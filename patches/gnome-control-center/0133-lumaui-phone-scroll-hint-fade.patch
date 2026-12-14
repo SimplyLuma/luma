@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 12:00:00 -0600
+Subject: [PATCH] LumaUI Settings: a phone page that scrolls shows a fade at
+ its foot
+
+A phone has no scroll bar at rest (overlay scrolling), so a Settings page
+with more below its last visible row looked finished. On Bluetooth the
+devices found nearby are listed under the scan line; a headset further
+down was never seen and nothing said the page scrolled. While a page can
+scroll down, its foot now fades darker; the fade goes once the last row is
+reached. Computers keep their scroll bars and are unchanged.
+---
+ shell/luma-settings.css | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/shell/luma-settings.css b/shell/luma-settings.css
+index e8a46b6..edbe4ec 100644
+--- a/shell/luma-settings.css
++++ b/shell/luma-settings.css
+@@ -163,3 +163,13 @@ window.lumaui-phone-device.lumaui-bleed .cf-panel-host { padding-top: var(--luma
+               inset 0 -1px 0 @luma_well_lip;
+ }
+ .cf-bt-discovery-row { min-height: 44px; }
++
++/* A phone has no scroll bar at rest (overlay scrolling), so a page with more below its last visible row looked
++ * finished: a Bluetooth device further down the list was never found. While a page can scroll down, the
++ * foot of the page fades darker; the fade goes when the last row is reached. */
++window.lumaui-phone-device scrolledwindow#cf-body > undershoot.bottom {
++  background-image: linear-gradient(to top, alpha(@luma_ink, 0.16), alpha(@luma_ink, 0));
++  background-size: 100% 100%;
++  background-repeat: no-repeat;
++  background-position: bottom;
++}
+-- 
+2.51.0

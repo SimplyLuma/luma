@@ -35,7 +35,7 @@ from .model import (
 )
 from .playback import PlaybackUnavailable
 from .subsonic import (
-    AuthenticationFailed, Cancelled, ServerInfo, SubsonicClient, SubsonicError, Throttled,
+    AuthenticationFailed, Cancelled, NoArtwork, ServerInfo, SubsonicClient, SubsonicError, Throttled,
     Unreachable, is_encrypted,
 )
 
@@ -64,6 +64,12 @@ COVERS_FILE = "covers.json"
 VALIDATORS_FILE = "validators.json"
 REVALIDATE_SECONDS = 14 * 24 * 3600
 REVALIDATE_BATCH = 100
+MAX_REVALIDATE_SECONDS = 365 * 24 * 3600
+# Covers the server answered with no picture (Navidrome: 200, empty, for an
+# album whose files carry none). Asked about again only this rarely, so
+# opening Tide doesn't fetch, and announce, the same missing covers each time.
+NO_ARTWORK_FILE = "no-artwork.json"
+NO_ARTWORK_RETRY_SECONDS = REVALIDATE_SECONDS
 
 Progress = Callable[[str, int, int], None]
 Changed = Callable[[], None]
@@ -682,8 +688,11 @@ class RemoteSources:
         source for a while: a busy server gets no new queue from Tide.
         """
         folder = self.artwork_root / source_id
+        now = time.time()
+        none_here = {name: checked for name, checked in self._no_artwork(source_id).items()
+                     if name in covers and now - checked < NO_ARTWORK_RETRY_SECONDS}
         wanted = [(cover_id, folder / name) for name, cover_id in covers.items()
-                  if not (folder / name).is_file()]
+                  if name not in none_here and not (folder / name).is_file()]
         if time.monotonic() < self._artwork_resume_at.get(source_id, 0):
             return len(wanted)
         if not wanted:
@@ -694,13 +703,17 @@ class RemoteSources:
             progress("artwork", 0, len(wanted))
         stop = threading.Event()
         lock = threading.Lock()
-        state = {"done": 0, "fetched": 0, "strikes": 0}
+        state = {"done": 0, "fetched": 0, "none": 0, "strikes": 0}
 
         def fetch(cover_id: str, path: Path) -> None:
             if stop.is_set() or cancel.is_set():
                 return
             try:
                 client.cover_art(cover_id, path)
+            except NoArtwork:
+                with lock:
+                    none_here[path.name] = time.time()
+                    state["none"] += 1
             except Throttled:
                 stop.set()
             except Unreachable:
@@ -725,11 +738,29 @@ class RemoteSources:
         ) as pool:
             for cover_id, path in wanted:
                 pool.submit(fetch, cover_id, path)
+        if state["none"]:
+            self._save_no_artwork(source_id, none_here)
         if stop.is_set():
             self._artwork_resume_at[source_id] = time.monotonic() + ARTWORK_BACKOFF_SECONDS
         elif not cancel.is_set():
             self._revalidate_artwork(client, source_id, covers, cancel)
-        return len(wanted) - state["fetched"]
+        return len(wanted) - state["fetched"] - state["none"]
+
+    def _no_artwork(self, source_id: str) -> dict[str, float]:
+        try:
+            saved = json.loads((self.artwork_root / source_id / NO_ARTWORK_FILE).read_text())
+            return {str(name): float(checked) for name, checked in saved.items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
+    def _save_no_artwork(self, source_id: str, records: dict[str, float]) -> None:
+        folder = self.artwork_root / source_id
+        try:
+            partial = folder / f".{NO_ARTWORK_FILE}.{os.getpid()}.part"
+            partial.write_text(json.dumps(records, sort_keys=True))
+            os.replace(partial, folder / NO_ARTWORK_FILE)
+        except OSError:
+            pass
 
     def _revalidate_artwork(self, client: SubsonicClient, source_id: str, covers: dict[str, str],
                             cancel: threading.Event) -> int:
@@ -755,7 +786,13 @@ class RemoteSources:
                 continue
             record = records.get(name) or {}
             checked = float(record.get("checked") or mtime)
-            if now - checked >= REVALIDATE_SECONDS:
+            # A cover the server says stays fresh longer (Navidrome: ten years,
+            # its cover IDs change with the picture) is asked about that rarely.
+            try:
+                fresh_for = min(max(int(record.get("max_age") or 0), REVALIDATE_SECONDS), MAX_REVALIDATE_SECONDS)
+            except ValueError:
+                fresh_for = REVALIDATE_SECONDS
+            if now - checked >= fresh_for:
                 if not record.get("etag") and not record.get("last_modified"):
                     record = {"last_modified": email.utils.formatdate(mtime, usegmt=True)}
                 due.append((checked, name, cover_id, record))
@@ -765,15 +802,15 @@ class RemoteSources:
             if cancel.is_set():
                 break
             try:
-                fresh = ask(cover_id, folder / name, record)
+                replaced, fresh = ask(cover_id, folder / name, record)
             except (Throttled, Unreachable):
                 break
             except (SubsonicError, OSError):
                 fresh = record  # unusable answer: keep the cover and ask again next time
             else:
-                if fresh is not None:
+                if replaced:
                     changed += 1
-            records[name] = {**(fresh if fresh is not None else record), "checked": now}
+            records[name] = {**fresh, "checked": now}
         if due:
             try:
                 partial = folder / f".{VALIDATORS_FILE}.{os.getpid()}.part"

@@ -22,7 +22,6 @@ remote reaches one (then the key).
 """
 from __future__ import annotations
 
-import weakref
 from typing import Sequence
 
 import gi
@@ -31,13 +30,14 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gio, Gtk, Pango  # noqa: E402
 
 from . import icons  # noqa: E402
+from ._weakly import Alive  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
 __all__ = ["TvTopBar", "TvTab", "TvButton", "TvField", "TvSwitchRow", "TvActionBar", "top_bars"]
 
 TV = tokens.TV
 # Every TV bar alive, for TvFocus to adopt its cluster.
-_BARS: "weakref.WeakSet[TvTopBar]" = weakref.WeakSet()
+_BARS = Alive()
 
 
 def top_bars() -> list["TvTopBar"]:
@@ -211,7 +211,7 @@ class _WeatherFeed:
 
     def __init__(self) -> None:
         self.reading: dict = {}
-        self._bars: "weakref.WeakSet[TvTopBar]" = weakref.WeakSet()
+        self._bars = Alive()
         self._proxy = None
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
                                   "org.project_luma.ShellState1", "/org/project_luma/ShellState1",

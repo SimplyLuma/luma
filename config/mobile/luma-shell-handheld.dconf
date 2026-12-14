@@ -24,15 +24,18 @@ picture-uri='file:///usr/share/backgrounds/luma/luma-prism.png'
 picture-options='zoom'
 
 [org/gnome/settings-daemon/plugins/power]
-# The handheld Shell owns a short press as display sleep/wake. System shutdown
-# and restart remain deliberate actions in the authenticated power menu.
-power-button-action='nothing'
+# Sleep: on a handheld the Shell's power button locks and turns the screen
+# off (never system suspend); holding it opens the power menu.
+power-button-action='suspend'
 # Keep display blanking and locking, but do not suspend the whole handset until
 # modem wake and IMS resume have passed physical incoming-call acceptance.
 # Full suspend currently drops Qualcomm modem enumeration, which would make a
 # sleeping phone unable to receive calls or notifications.
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
+# Where a device does suspend (Husky), a resume woken by Wi-Fi or a timer
+# leaves the screen off; the power key wakes it (gnome-settings-daemon 0004).
+display-on-resume=false
 
 [org/gnome/desktop/interface]
 # The phone status bar is deliberately time-only. The shared desktop retains
@@ -133,5 +136,6 @@ dash-max-icon-size=48
 icon-size-fixed=true
 
 [org/gnome/settings-daemon/plugins/media-keys]
-# Shared Shell owns handheld lock-and-blank; avoid a competing static grab.
+# The Shell owns the power button (lumaPresentation/powerButton.js); avoid a
+# competing static grab. The shared desktop profile sets the same.
 power-static=@as []

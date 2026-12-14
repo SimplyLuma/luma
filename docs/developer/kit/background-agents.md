@@ -106,10 +106,9 @@ Who is on by default:
   ask: the system grants them background activity (and the camera and
   microphone) at sign-in and after every install. Only the app itself can
   decline.
-- **Third-party apps** ask once, the first time the app requests background
-  activity: "Let *App* work in the background?" with the category sentence,
-  **Allow** or **Don't Allow**. The answer is remembered and can be changed in
-  Settings or the dock menu.
+- **Third-party apps** are allowed from the first time the app requests
+  background activity. Nobody is asked. The person can turn an app off in
+  Settings or the dock menu, and that decision stands.
 
 Only apps the system installed can be on by default, and an app cannot make
 itself Always On.

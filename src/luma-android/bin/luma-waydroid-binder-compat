@@ -9,6 +9,64 @@ from pathlib import Path
 
 
 NODES = ("binder", "hwbinder", "vndbinder")
+# Waydroid's binderfs node names (tools/helpers/drivers.py BINDER_DRIVERS).
+BINDERFS_NAMES = {name: f"anbox-{name}" for name in NODES}
+
+
+def _rewrite(path: Path, text: str) -> None:
+    metadata = path.stat()
+    temporary = path.with_name(f".{path.name}.luma-binder")
+    temporary.write_text(text, encoding="utf-8")
+    os.chown(temporary, metadata.st_uid, metadata.st_gid)
+    temporary.chmod(stat.S_IMODE(metadata.st_mode))
+    os.replace(temporary, path)
+
+
+def repoint_waydroid(state: Path, dev_root: Path) -> list[Path]:
+    """Point a binderfs-era Waydroid at the kernel's built-in Binder nodes.
+
+    Waydroid chooses its Binder node names once, at init or upgrade
+    (setupBinderNodes), and every start reads them back from waydroid.cfg
+    and bind-mounts them through lxc/waydroid/config_nodes. A runtime
+    initialized on a binderfs kernel keeps naming /dev/anbox-binder after
+    the kernel switches to built-in devices: the host services spin on a
+    missing node and Android starts without /dev/binder. Only names whose
+    binderfs node is gone are changed; anything else is left alone.
+    """
+    gone = {name: old for name, old in BINDERFS_NAMES.items()
+            if not os.path.lexists(dev_root / old)}
+    changed = []
+    config = state / "waydroid.cfg"
+    if config.is_file() and not config.is_symlink():
+        lines = config.read_text(encoding="utf-8").splitlines(keepends=True)
+        section = None
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                section = stripped[1:-1]
+                continue
+            if section != "waydroid" or "=" not in stripped:
+                continue
+            key, value = (part.strip() for part in stripped.split("=", 1))
+            if key in gone and value == gone[key]:
+                lines[index] = f"{key} = {key}\n"
+        text = "".join(lines)
+        if text != config.read_text(encoding="utf-8"):
+            _rewrite(config, text)
+            changed.append(config)
+    nodes = state / "lxc/waydroid/config_nodes"
+    if nodes.is_file() and not nodes.is_symlink():
+        lines = nodes.read_text(encoding="utf-8").splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            for name, old in gone.items():
+                prefix = f"lxc.mount.entry = /dev/{old} dev/{name} "
+                if line.startswith(prefix):
+                    lines[index] = f"lxc.mount.entry = /dev/{name} dev/{name} " + line[len(prefix):]
+        text = "".join(lines)
+        if text != nodes.read_text(encoding="utf-8"):
+            _rewrite(nodes, text)
+            changed.append(nodes)
+    return changed
 
 
 def main() -> int:
@@ -36,8 +94,13 @@ def main() -> int:
         os.mknod(target, stat.S_IFCHR | 0o666, os.makedev(major, minor))
         target.chmod(0o666)
         os.chown(target, 0, 0)
+    state = Path(os.environ.get("LUMA_WAYDROID_STATE", "/var/lib/waydroid"))
+    changed = repoint_waydroid(state, dev_root)
+    for path in changed:
+        print(f"luma-waydroid-binder-compat: {path} now uses the built-in Binder nodes")
     if Path("/usr/sbin/restorecon").is_file():
-        subprocess.run(["/usr/sbin/restorecon", *[str(dev_root / n) for n in NODES]], check=False)
+        subprocess.run(["/usr/sbin/restorecon", *[str(dev_root / n) for n in NODES],
+                        *[str(path) for path in changed]], check=False)
     return 0
 
 

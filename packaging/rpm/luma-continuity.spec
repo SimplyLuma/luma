@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.71.experiment%{?dist}
+Release:        0.72.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -144,6 +144,10 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.72.experiment
+- Connect: pages laid out for a TV, a proper name suggested for this computer,
+  and nothing read or redrawn while the window is not shown.
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.71.experiment
 - Build: stage the pinned xdg-desktop-portal the installer requires.
 

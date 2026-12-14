@@ -26,13 +26,14 @@ docs/developer-platform/tv-mode.md ("Typing").
 """
 from __future__ import annotations
 
-import weakref
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+from ._weakly import ref
 
 __all__ = ["set_keyboard_action", "keyboard_action", "watch_tv_keyboard", "tv_keyboard_state", "dock_stage"]
 
@@ -126,9 +127,9 @@ def set_keyboard_action(widget: Gtk.Widget, label: str | None) -> None:
     setattr(widget, _ATTR, label or "")
     if first:
         focus = Gtk.EventControllerFocus()
-        ref = weakref.ref(widget)
-        focus.connect("enter", lambda *_a: _focus(ref(), True))
-        focus.connect("leave", lambda *_a: _focus(ref(), False))
+        field = ref(widget)
+        focus.connect("enter", lambda *_a: _focus(field(), True))
+        focus.connect("leave", lambda *_a: _focus(field(), False))
         widget.add_controller(focus)
         widget.connect("realize", lambda w: _follow_window(w))
         if widget.get_realized():
@@ -144,10 +145,10 @@ def _follow_window(widget: Gtk.Widget) -> None:
     if not isinstance(root, Gtk.Window) or getattr(root, "_lumaui_keyboard_follow", False):
         return
     root._lumaui_keyboard_follow = True
-    ref = weakref.ref(root)
+    reference = ref(root)
 
     def active(*_a) -> None:
-        window = ref()
+        window = reference()
         if window is None or not window.is_active():
             return
         focused = window.get_focus()
@@ -185,11 +186,11 @@ def watch_tv_keyboard(callback: Callable[[bool, float], None]) -> Callable[[], N
 
 def dock_stage(stage) -> Callable[[], None]:
     """Keep `stage.docked` at "keyboard" while the TV keyboard is up (TvStage does this itself)."""
-    ref = weakref.ref(stage)
+    reference = ref(stage)
     state = {"before": None}
 
     def changed(visible: bool, _height: float) -> None:
-        target = ref()
+        target = reference()
         if target is None:
             return
         if visible and target.docked != "keyboard":

@@ -38,6 +38,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GObject, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens  # noqa: E402
 from . import media_style as style  # noqa: E402
 
@@ -114,16 +115,16 @@ class AudioWaveform(Gtk.Widget):
         self.connect("query-tooltip", self._tooltip)
 
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        click.connect("pressed", self._pressed)
+        click.connect("pressed", weakly(self._pressed))
         self.add_controller(click)
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
-        drag.connect("drag-begin", self._drag_begin)
-        drag.connect("drag-update", self._drag_update)
-        drag.connect("drag-end", self._drag_end)
+        drag.connect("drag-begin", weakly(self._drag_begin))
+        drag.connect("drag-update", weakly(self._drag_update))
+        drag.connect("drag-end", weakly(self._drag_end))
         self.add_controller(drag)
         self._drag = drag
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     # ── State ──

@@ -3,6 +3,7 @@
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
+from ._weakly import weakly
 from .content_type import TypeLabel
 
 
@@ -49,9 +50,9 @@ class ChoiceList(Gtk.Box):
             if detail:
                 button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [detail])
             button.update_state([Gtk.AccessibleState.CHECKED], [Gtk.AccessibleTristate.FALSE])
-            button.connect("clicked", lambda _button, key=key: self.set_selected(key, notify=True))
+            button.connect("clicked", weakly(self, lambda self, _button, key=key: self.set_selected(key, notify=True)))
             keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", lambda _controller, code, _scan, _state, key=key: self._key(key, code))
+            keys.connect("key-pressed", weakly(self, lambda self, _controller, code, _scan, _state, key=key: self._key(key, code)))
             button.add_controller(keys)
             self.buttons[key] = button
             self.append(button)

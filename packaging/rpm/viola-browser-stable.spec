@@ -9,7 +9,7 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 57
+%global native_release 58
 # The native host is shared. Both CPUs use source-built engines from the same
 # tree (engine patches 0001-0013); each has its own release number.
 %ifarch aarch64
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261211.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261213.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -286,6 +286,11 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native58.creator20261213.1
+- A page's own fullscreen (a video) fills the window, and the on-screen keyboard
+  opens only while the page edits text. Host release native58; engines native58
+  (x86) and native59 (ARM), unchanged.
+
 * Fri Dec 11 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native57.creator20261211.1
 - ARM desktop: pages arrive as DMA-BUF frames on a checked GPU (Adreno, msm) instead of
   shared memory, removing a GPU readback, a full-frame copy and a full texture upload per

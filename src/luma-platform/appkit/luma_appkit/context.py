@@ -69,6 +69,10 @@ class AppContext:
     #: px; 0 on the desktop or when unknown (ADR-058, API level 16).
     status_height: int = 0
     gesture_height: int = 0
+    #: The Shell makes a window full screen on a tablet or phone only when the
+    #: application asked. False from a Shell that does not say: an older one
+    #: makes every window full screen there (API level 28).
+    client_fullscreen: bool = False
 
     @property
     def tv(self) -> bool:
@@ -111,7 +115,8 @@ class AppContext:
 def context_from_session(base: AppContext, mode: str,
                          capabilities: Mapping[str, bool],
                          posture: str | None = None, *,
-                         status_height: int = 0, gesture_height: int = 0) -> AppContext:
+                         status_height: int = 0, gesture_height: int = 0,
+                         client_fullscreen: bool = False) -> AppContext:
     """Project a resolved service choice; never resolve hardware policy here.
 
     `posture` is the service's effective posture (desktop, tablet, mobile or
@@ -127,7 +132,8 @@ def context_from_session(base: AppContext, mode: str,
     forced = os.environ.get("LUMA_POSTURE", "").strip()
     resolved = base.posture if posture is None or forced else (TV_POSTURE if posture == TV_POSTURE else "")
     return AppContext(presentation, input_mode, device, resolved,
-                      max(0, int(status_height)), max(0, int(gesture_height)))
+                      max(0, int(status_height)), max(0, int(gesture_height)),
+                      client_fullscreen is True)
 
 
 def _set_session_context(context: AppContext) -> None:

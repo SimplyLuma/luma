@@ -57,6 +57,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens  # noqa: E402
 from . import media_style as style  # noqa: E402
 from .structure_adapt import _LayoutWatch
@@ -287,7 +288,7 @@ class MediaTransport(Gtk.Box):
         self.on_loop, self.on_shuffle, self.on_repeat = on_loop, on_shuffle, on_repeat
         self.on_volume, self.on_speed, self.on_record, self.on_fullscreen = on_volume, on_speed, on_record, on_fullscreen
 
-        self.play_key = _key("play", TITLES.get(variant, {}).get("play", "Play"), self.toggle_play, filled=True,
+        self.play_key = _key("play", TITLES.get(variant, {}).get("play", "Play"), weakly(self.toggle_play), filled=True,
                              size=TR["memo_play_icon"] if variant == "waveform" else TR["play_icon"],
                              css=("lumaui-media-play",))
         self.scrub: Gtk.Scale | None = None
@@ -322,12 +323,12 @@ class MediaTransport(Gtk.Box):
     def _build_deck(self, **_kw) -> None:
         keys = self._keyrow("lumaui-media-keys")
         if self._shuffle is not None:
-            self._add_key(keys, "shuffle", "shuffle", "Shuffle", self._flip_shuffle, css=("toggle",))
-        self._add_key(keys, "previous", "skip-back", "Previous", lambda: self._step(-1), filled=True)
+            self._add_key(keys, "shuffle", "shuffle", "Shuffle", weakly(self._flip_shuffle), css=("toggle",))
+        self._add_key(keys, "previous", "skip-back", "Previous", weakly(self, lambda self: self._step(-1)), filled=True)
         keys.append(self.play_key)
-        self._add_key(keys, "next", "skip-forward", "Next", lambda: self._step(1), filled=True)
+        self._add_key(keys, "next", "skip-forward", "Next", weakly(self, lambda self: self._step(1)), filled=True)
         if self._repeat is not None:
-            self._add_key(keys, "repeat", "repeat", "Repeat", self._flip_repeat, css=("toggle",))
+            self._add_key(keys, "repeat", "repeat", "Repeat", weakly(self._flip_repeat), css=("toggle",))
         self.append(keys)
         scrub = Gtk.Box()
         scrub.add_css_class("lumaui-media-scrub")
@@ -335,7 +336,7 @@ class MediaTransport(Gtk.Box):
         self._elapsed.set_xalign(0)
         self._left = _label("lumaui-media-time")
         self._left.set_xalign(1)
-        self.scrub = self._range("Position", self._seek_to)
+        self.scrub = self._range("Position", weakly(self._seek_to))
         self.scrub.set_hexpand(True)
         scrub.append(self._elapsed)
         scrub.append(self.scrub)
@@ -346,7 +347,7 @@ class MediaTransport(Gtk.Box):
     def _build_now(self, **_kw) -> None:
         """A phone's Now Playing (v71 `.tnowph`): the scrub across, the elapsed time and the time left under
         its ends, shuffle · previous · play · next · repeat spread across, then (given `volume=`) the volume."""
-        self.scrub = self._range("Position", self._seek_to)
+        self.scrub = self._range("Position", weakly(self._seek_to))
         self.scrub.set_hexpand(True)
         self.append(self.scrub)
         times = Gtk.Box()
@@ -363,12 +364,12 @@ class MediaTransport(Gtk.Box):
         keys.add_css_class("lumaui-media-keys")
         self.play_key.glyph.set_size(32)
         if self._shuffle is not None:
-            self._add_key(keys, "shuffle", "shuffle", "Shuffle", self._flip_shuffle, css=("toggle",), size=22)
-        self._add_key(keys, "previous", "skip-back", "Previous", lambda: self._step(-1), filled=True, size=32)
+            self._add_key(keys, "shuffle", "shuffle", "Shuffle", weakly(self._flip_shuffle), css=("toggle",), size=22)
+        self._add_key(keys, "previous", "skip-back", "Previous", weakly(self, lambda self: self._step(-1)), filled=True, size=32)
         keys.append(self.play_key)
-        self._add_key(keys, "next", "skip-forward", "Next", lambda: self._step(1), filled=True, size=32)
+        self._add_key(keys, "next", "skip-forward", "Next", weakly(self, lambda self: self._step(1)), filled=True, size=32)
         if self._repeat is not None:
-            self._add_key(keys, "repeat", "repeat", "Repeat", self._flip_repeat, css=("toggle",), size=22)
+            self._add_key(keys, "repeat", "repeat", "Repeat", weakly(self._flip_repeat), css=("toggle",), size=22)
         self.append(self._spread(keys))
         self._sync_toggles()
 
@@ -389,19 +390,19 @@ class MediaTransport(Gtk.Box):
         center.set_start_widget(self._build_lcd_box([None, None]))
         keys = self._keyrow("lumaui-media-keys")
         keys.add_css_class("middle")
-        self._add_key(keys, "start", "skip-back", "Start", lambda: self._seek_to(0.0, user=True))
-        self._add_key(keys, "back", "step-back", "Back one frame", lambda: self._step(-1))
+        self._add_key(keys, "start", "skip-back", "Start", weakly(self, lambda self: self._seek_to(0.0, user=True)))
+        self._add_key(keys, "back", "step-back", "Back one frame", weakly(self, lambda self: self._step(-1)))
         keys.append(self.play_key)
-        self._add_key(keys, "forward", "step-forward", "Forward one frame", lambda: self._step(1))
-        self._add_key(keys, "end", "skip-forward", "End", lambda: self._seek_to(self._duration, user=True))
+        self._add_key(keys, "forward", "step-forward", "Forward one frame", weakly(self, lambda self: self._step(1)))
+        self._add_key(keys, "end", "skip-forward", "End", weakly(self, lambda self: self._seek_to(self._duration, user=True)))
         center.set_center_widget(keys)
         end = Gtk.Box(halign=Gtk.Align.END)
         end.add_css_class("lumaui-media-keys")
         self._phone_hidden = [end]
         if self._loop is not None:
-            self._add_key(end, "loop", "repeat", "Loop", self._flip_loop, css=("toggle",))
+            self._add_key(end, "loop", "repeat", "Loop", weakly(self._flip_loop), css=("toggle",))
         if self.on_fullscreen is not None:
-            self._add_key(end, "fullscreen", "maximize-2", "Full screen", lambda: self.on_fullscreen())
+            self._add_key(end, "fullscreen", "maximize-2", "Full screen", weakly(self, lambda self: self.on_fullscreen()))
         center.set_end_widget(end)
         self.append(center)
         self._phone_hidden += [self._keys["back"], self._keys["forward"]]
@@ -411,7 +412,7 @@ class MediaTransport(Gtk.Box):
     def _build_lcd(self, lcd: Sequence[tuple] | None = None, readouts: Sequence[tuple] = (), **_kw) -> None:
         keys = Gtk.Box()
         keys.add_css_class("lumaui-media-keys")
-        self._add_key(keys, "start", "skip-back", "Back to start", lambda: self._seek_to(0.0, user=True))
+        self._add_key(keys, "start", "skip-back", "Back to start", weakly(self, lambda self: self._seek_to(0.0, user=True)))
         keys.append(self.play_key)
         if self._recording is not None:
             record = Gtk.Button(tooltip_text=self._title("record", "Record"))
@@ -420,7 +421,7 @@ class MediaTransport(Gtk.Box):
             dot.add_css_class("dot")
             record.set_child(dot)
             record.update_property([Gtk.AccessibleProperty.LABEL], [self._title("record", "Record")])
-            record.connect("clicked", lambda _b: self._flip_record())
+            record.connect("clicked", weakly(self, lambda self, _b: self._flip_record()))
             self._keys["record"] = record
             keys.append(record)
         self.append(keys)
@@ -439,7 +440,7 @@ class MediaTransport(Gtk.Box):
             self.append(separator)
             end = Gtk.Box()
             end.add_css_class("lumaui-media-keys")
-            self._add_key(end, "loop", "repeat", "Loop", self._flip_loop, css=("toggle",))
+            self._add_key(end, "loop", "repeat", "Loop", weakly(self._flip_loop), css=("toggle",))
             self.append(end)
         self._sync_toggles()
 
@@ -449,7 +450,7 @@ class MediaTransport(Gtk.Box):
             if hasattr(waveform, "set_kind"):
                 waveform.set_kind("deck")
             if hasattr(waveform, "connect") and GObject.signal_lookup("seek", type(waveform)):
-                waveform.connect("seek", lambda _w, seconds: self._seek_to(seconds, user=True))
+                waveform.connect("seek", weakly(self, lambda self, _w, seconds: self._seek_to(seconds, user=True)))
             self.append(waveform)
         controls = Gtk.CenterBox()
         controls.add_css_class("lumaui-media-controls")
@@ -463,9 +464,9 @@ class MediaTransport(Gtk.Box):
         time_box.append(self._total)
         controls.set_start_widget(time_box)
         keys = self._keyrow("lumaui-media-keys")
-        self._add_key(keys, "back", "rotate-ccw", "Back 15 seconds", lambda: self._skip(-15))
+        self._add_key(keys, "back", "rotate-ccw", "Back 15 seconds", weakly(self, lambda self: self._skip(-15)))
         keys.append(self.play_key)
-        self._add_key(keys, "forward", "rotate-cw", "Forward 15 seconds", lambda: self._skip(15))
+        self._add_key(keys, "forward", "rotate-cw", "Forward 15 seconds", weakly(self, lambda self: self._skip(15)))
         controls.set_center_widget(keys)
         if self._speed is not None:
             speed = Gtk.Button(halign=Gtk.Align.END, valign=Gtk.Align.CENTER, tooltip_text="Speed")
@@ -477,7 +478,7 @@ class MediaTransport(Gtk.Box):
             chevron.add_css_class("chevron")
             row.append(chevron)
             speed.set_child(row)
-            speed.connect("clicked", self._speed_menu)
+            speed.connect("clicked", weakly(self._speed_menu))
             self._keys["speed"] = speed
             controls.set_end_widget(speed)
             self.set_speed(self._speed)
@@ -511,7 +512,7 @@ class MediaTransport(Gtk.Box):
         box.add_css_class("lumaui-media-volume")
         now = self.variant == "now"  # v71 .tnvol: volume-1, the range, volume-2, 18 each
         box.append(MediaGlyph("volume-1" if now else "volume-2", 18 if now else TR["icon"]))
-        self._volume_range = self._range("Volume", self._volume_to, upper=1.0)
+        self._volume_range = self._range("Volume", weakly(self._volume_to), upper=1.0)
         self._volume_range.set_hexpand(now)
         box.append(self._volume_range)
         if now:
@@ -538,17 +539,17 @@ class MediaTransport(Gtk.Box):
             scale.set_range(0, upper)
             scale.set_increments(0.05, 0.1)
 
-        def changed(_scale: Gtk.Scale, _scroll: Gtk.ScrollType, value: float) -> bool:
+        def changed(self, _scale: Gtk.Scale, _scroll: Gtk.ScrollType, value: float) -> bool:
             if not self._updating:
                 callback(min(max(value, 0.0), _scale.get_adjustment().get_upper()), user=True)
             return False
 
-        scale.connect("change-value", changed)
+        scale.connect("change-value", weakly(self, changed))
         press = Gtk.GestureClick()
         press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        press.connect("pressed", lambda *_: setattr(self, "_scrubbing", True))
-        press.connect("stopped", lambda *_: self._release())
-        press.connect("released", lambda *_: self._release())
+        press.connect("pressed", weakly(self, lambda self, *_: setattr(self, "_scrubbing", True)))
+        press.connect("stopped", weakly(self, lambda self, *_: self._release()))
+        press.connect("released", weakly(self, lambda self, *_: self._release()))
         scale.add_controller(press)
         return scale
 
@@ -563,7 +564,7 @@ class MediaTransport(Gtk.Box):
         if root is None:
             return
         if not hasattr(self, "_phone_layout"):
-            self._phone_layout = _LayoutWatch(self, self._check_phone_layout)
+            self._phone_layout = _LayoutWatch(self, weakly(self._check_phone_layout))
         self._sync_phone()
 
     def _check_phone_layout(self, *_args) -> None:
@@ -878,14 +879,14 @@ class MediaTransport(Gtk.Box):
             controller.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string(trigger),
                                                      Gtk.CallbackAction.new(run)))
 
-        add("space", self.toggle_play)
+        add("space", weakly(self.toggle_play))
         if self.variant == "waveform":
-            add("Left", lambda: self._skip(-15))
-            add("Right", lambda: self._skip(15))
+            add("Left", weakly(self, lambda self: self._skip(-15)))
+            add("Right", weakly(self, lambda self: self._skip(15)))
         else:
-            add("Left", lambda: self._step(-1))
-            add("Right", lambda: self._step(1))
-        add("Home", lambda: self._seek_to(0.0, user=True))
-        add("End", lambda: self._seek_to(self._duration, user=True))
+            add("Left", weakly(self, lambda self: self._step(-1)))
+            add("Right", weakly(self, lambda self: self._step(1)))
+        add("Home", weakly(self, lambda self: self._seek_to(0.0, user=True)))
+        add("End", weakly(self, lambda self: self._seek_to(self._duration, user=True)))
         widget.add_controller(controller)
         return controller

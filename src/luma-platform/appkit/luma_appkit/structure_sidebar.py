@@ -55,6 +55,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .commands import Command, CommandGroup, CommandRegistry  # noqa: E402
@@ -142,26 +143,26 @@ class SidebarFoot(Gtk.Box):
             self.entry.set_max_width_chars(12)
             self.entry.add_css_class("lumaui-foot-search-text")
             self.entry.update_property([Gtk.AccessibleProperty.LABEL], [search])
-            self.entry.connect("changed", self._changed)
+            self.entry.connect("changed", weakly(self._changed))
             keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", self._key)
+            keys.connect("key-pressed", weakly(self._key))
             self.entry.add_controller(keys)
             click = Gtk.GestureClick()
-            click.connect("released", lambda *_a: self.entry.grab_focus())
+            click.connect("released", weakly(self, lambda self, *_a: self.entry.grab_focus()))
             self.field.add_controller(click)
             focus = Gtk.EventControllerFocus()
-            focus.connect("enter", lambda *_a: self.field.add_css_class("focused"))
-            focus.connect("leave", lambda *_a: self.field.remove_css_class("focused"))
+            focus.connect("enter", weakly(self, lambda self, *_a: self.field.add_css_class("focused")))
+            focus.connect("leave", weakly(self, lambda self, *_a: self.field.remove_css_class("focused")))
             self.entry.add_controller(focus)
             self.field.append(self.entry)
             self.clear_button = icon_button("x", "Clear search", "lumaui-foot-search-clear")
             self.clear_button.set_valign(Gtk.Align.CENTER)
             self.clear_button.set_visible(False)
-            self.clear_button.connect("clicked", lambda _b: self._clear_search())
+            self.clear_button.connect("clicked", weakly(self, lambda self, _b: self._clear_search()))
             self.field.append(self.clear_button)
             self.append(self.field)
 
-        self.heading = FilterHeading(on_show_all=lambda: self.set_filter(self._filters[0][0], notify=True))
+        self.heading = FilterHeading(on_show_all=weakly(self, lambda self: self.set_filter(self._filters[0][0], notify=True)))
         self.heading.set_visible(False)
 
         self.filter_button: Gtk.Button | None = None
@@ -169,7 +170,7 @@ class SidebarFoot(Gtk.Box):
         if self._filters:
             self.filter_button = icon_button("list-filter", "Show", "lumaui-foot-square")
             self.filter_button.update_property([Gtk.AccessibleProperty.HAS_POPUP], [True])
-            self.filter_button.connect("clicked", lambda _b: self.open_filters())
+            self.filter_button.connect("clicked", weakly(self, lambda self, _b: self.open_filters()))
             self.append(self.filter_button)
         if add is not None:
             label, icon, callback = add
@@ -226,8 +227,8 @@ class SidebarFoot(Gtk.Box):
     def filter_registry(self) -> CommandRegistry:
         """The picker's menu as commands: one checked row per view, with its count."""
         commands = tuple(Command(id=f"lumaui-filter.{key}", label=label, icon=icons.icon_name(icon),
-                                 execute=lambda k=key: self.set_filter(k, notify=True),
-                                 checked=lambda k=key: self._filter == k, count=self._counts.get(key))
+                                 execute=weakly(self, lambda self, k=key: self.set_filter(k, notify=True)),
+                                 checked=weakly(self, lambda self, k=key: self._filter == k), count=self._counts.get(key))
                          for key, label, icon in self._filters)
         return CommandRegistry([CommandGroup("Show", commands)])
 
@@ -289,9 +290,9 @@ class SidebarToggle(Gtk.ToggleButton):
         if not self._split and closed is None:
             self._revealer = _wrap_in_revealer(sidebar)
             if self._revealer is not None:
-                sidebar.connect("notify::visible", self._sync_revealer_visibility)
+                sidebar.connect("notify::visible", weakly(self._sync_revealer_visibility))
                 for prop in ("child", "reveal-child", "child-revealed"):
-                    self._revealer.connect(f"notify::{prop}", self._sync_revealer_visibility)
+                    self._revealer.connect(f"notify::{prop}", weakly(self._sync_revealer_visibility))
                 self._sync_revealer_visibility()
         self.set_active(shown)
         self._apply_desktop(shown, animate=False)
@@ -300,7 +301,8 @@ class SidebarToggle(Gtk.ToggleButton):
         # F9 anywhere in the window, as GNOME Files.
         shortcuts = Gtk.ShortcutController(scope=Gtk.ShortcutScope.GLOBAL)
         shortcuts.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("F9"),
-                                            action=Gtk.CallbackAction.new(lambda *_a: (self.toggle(), True)[1])))
+                                            action=Gtk.CallbackAction.new(
+                                                weakly(self, lambda self, *_a: (self.toggle(), True)[1]))))
         self.add_controller(shortcuts)
         self._watch = WidthWatch(self, lambda _w: self._reflow(), threshold=drawer_below - 1,
                                  on_tier=lambda _tier: self._reflow())

@@ -39,6 +39,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .commands import CommandRegistry  # noqa: E402
@@ -137,7 +138,7 @@ class ModeSwitch(Gtk.Box):
         self.indicator = Gtk.Box(can_target=False, accessible_role=Gtk.AccessibleRole.PRESENTATION)
         self.indicator.add_css_class("lumaui-modes-indicator")
         self.row.append(self.indicator)
-        self._layout = _ModesLayout(self, fill)
+        self._layout = _ModesLayout(fill)
         self.row.set_layout_manager(self._layout)
         if fill and stop_width is None:
             self.set_hexpand(True)
@@ -183,7 +184,7 @@ class ModeSwitch(Gtk.Box):
             button.set_tooltip_text(text)
             button.update_property([Gtk.AccessibleProperty.LABEL], [text])
             button.set_active(key == self._current)
-            button.connect("toggled", self._toggled, key)
+            button.connect("toggled", weakly(self._toggled), key)
             self.buttons[key] = button
             self.row.append(button)
         arrow_keys(self.row, activate=True)
@@ -296,12 +297,16 @@ class ModeSwitch(Gtk.Box):
 class _ModesLayout(Gtk.LayoutManager):
     """Buttons side by side (equal when `fill`), and the chip over the current one."""
 
-    def __init__(self, switch: "ModeSwitch", fill: bool) -> None:
+    def __init__(self, fill: bool) -> None:
         super().__init__()
-        self.switch, self.fill = switch, fill
+        self.fill = fill
         self.start: tuple[float, float] | None = None   # where a slide began
         self.progress = 1.0
         self.shown: tuple[float, float] | None = None   # where the chip is now
+
+    @property
+    def switch(self) -> "ModeSwitch":
+        return self.get_widget().get_parent()
 
     def _buttons(self, widget):
         child = widget.get_first_child()
@@ -531,7 +536,7 @@ class CornerPill(Gtk.Box):
             button = icon_button("ellipsis", "More", "lumaui-corner-button")
             button.add_css_class("more")
             button.update_property([Gtk.AccessibleProperty.HAS_POPUP], [True])
-            button.connect("clicked", lambda b: self._more(b, more))
+            button.connect("clicked", weakly(self, lambda self, b: self._more(b, more)))
             self._add("more", button)
         if not self.controls:
             raise ValueError("a corner pill holds at least one control")
@@ -549,9 +554,9 @@ class CornerPill(Gtk.Box):
                         placed.add(name)
 
         self.cancel_button = self._button(None, "Cancel", True)
-        self.cancel_button.connect("clicked", lambda _b: self._finish(0))
+        self.cancel_button.connect("clicked", weakly(self, lambda self, _b: self._finish(0)))
         self.done_button = self._button(None, "Done", True, primary=True)  # v70: words only
-        self.done_button.connect("clicked", lambda _b: self._finish(1))
+        self.done_button.connect("clicked", weakly(self, lambda self, _b: self._finish(1)))
         self.editing.append(self.cancel_button)
         self.editing.append(self.done_button)
         if orientation == "vertical":

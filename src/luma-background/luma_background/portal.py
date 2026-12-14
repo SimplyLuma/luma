@@ -151,15 +151,13 @@ class BackgroundPortal:
 
     def __init__(self, connection: Gio.DBusConnection,
                  notify: Callable[[str, Callable[[int], None]], None],
-                 cancel: Callable[[str], None],
                  is_frontend: Callable[[str], bool] | None = None) -> None:
         self.connection = connection
-        # Only xdg-desktop-portal may ask: NotifyBackground decides for, or
-        # spends the one prompt of, the app it names, and GetAppState passes
-        # on the Shell's window state that Introspect keeps to the backends.
+        # Only xdg-desktop-portal may ask: NotifyBackground decides for the app
+        # it names, and GetAppState passes on the Shell's window state that
+        # Introspect keeps to the backends.
         self._is_frontend = is_frontend or (lambda _sender: False)
         self._notify = notify
-        self._cancel = cancel
         self._requests: dict[str, tuple[int, str]] = {}
         node = Gio.DBusNodeInfo.new_for_xml(BACKEND_XML)
         self._request_info = Gio.DBusNodeInfo.new_for_xml(REQUEST_XML).interfaces[0]
@@ -243,7 +241,5 @@ class BackgroundPortal:
         self._notify(app, reply)
 
     def _close_request(self, handle: str, invocation) -> None:
-        entry = self._requests.get(handle)
-        if entry is not None:
-            self._cancel(entry[1])
+        # The portal withdrew its question. It has been answered already.
         invocation.return_value(None)

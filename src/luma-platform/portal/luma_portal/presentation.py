@@ -16,6 +16,9 @@ Keys (all read-only, emitted with SettingChanged when they change):
   status-height   u  the Shell's status bar, logical px (0 on the desktop)
   gesture-height  u  the Shell's gesture bar, logical px (0 on the desktop)
   touchscreen     b  only while the Shell knows
+  client-fullscreen  b  full screen on a tablet or phone is the application's
+                     own request (the Shell maximizes other windows); absent
+                     from a Shell that makes every window full screen there
 
 The host state comes from ShellState1 (Presentation, Posture,
 InputCapabilities) and from the bar heights the Shell writes to
@@ -111,6 +114,9 @@ def presentation_settings(shell: Mapping[str, Any] | None,
     touch = capabilities.get("touchscreen") if isinstance(capabilities, Mapping) else None
     if isinstance(touch, bool):
         settings["touchscreen"] = GLib.Variant("b", touch)
+    client = (bars or {}).get("clientFullscreen")
+    if isinstance(client, bool):
+        settings["client-fullscreen"] = GLib.Variant("b", client)
     settings["presentation"] = GLib.Variant("s", presentation)
     settings["mode"] = GLib.Variant("s", mode)
     return settings

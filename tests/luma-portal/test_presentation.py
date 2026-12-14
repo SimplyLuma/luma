@@ -168,6 +168,15 @@ class Backend(unittest.TestCase):
                                        InputCapabilities={"touchscreen": False}))
         self.assertEqual(self.changed(), {"mode": "tv"})
 
+    def test_client_fullscreen_only_from_a_shell_that_says_so(self):
+        self.backend.update(shell=TABLET, bars=BARS)
+        self.assertNotIn("client-fullscreen", self.backend.settings)
+        self.connection.signals.clear()
+        self.backend.update(bars=dict(BARS, clientFullscreen=True))
+        self.assertEqual(self.changed(), {"client-fullscreen": True})
+        self.backend.update(bars=dict(BARS, clientFullscreen="yes"))
+        self.assertNotIn("client-fullscreen", self.backend.settings)
+
     def test_bars_change_alone(self):
         self.backend.update(shell={"Presentation": "mobile"}, bars=BARS)
         self.connection.signals.clear()

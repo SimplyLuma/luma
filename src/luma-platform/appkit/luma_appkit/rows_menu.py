@@ -41,6 +41,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from .action_bubble import MenuItem  # noqa: E402
 
@@ -178,14 +179,14 @@ class _RichRow(Gtk.Button):
             button.set_child(icons.image(action.icon))
             button.update_property([Gtk.AccessibleProperty.LABEL], [action.label])
             renaming = item.rename and action is actions[0]
-            button.connect("clicked", lambda _b, a=action, r=renaming: a.on_activate() if r else self._run(a.on_activate))
+            button.connect("clicked", weakly(self, lambda self, _b, a=action, r=renaming: a.on_activate() if r else self._run(a.on_activate)))
             action_box.append(button)
             self.trail_buttons.append(button)
         self.set_child(line)
         self._speak()
         self.connect("clicked", lambda _b: self._activated())
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     def _speak(self) -> None:
@@ -256,10 +257,10 @@ class _RichRow(Gtk.Button):
         entry = Gtk.Entry(text=self.item.label, hexpand=True)
         entry.add_css_class("lumaui-menu-rename")
         entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Rename {self.item.label}"])
-        entry.connect("activate", lambda e: self._finish(e.get_text()))
+        entry.connect("activate", weakly(self, lambda self, e: self._finish(e.get_text())))
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, keyval, *_a: (self._finish(None), True)[1]
-                     if keyval == Gdk.KEY_Escape else False)
+        keys.connect("key-pressed", weakly(self, lambda self, _c, keyval, *_a: (self._finish(None), True)[1]
+                     if keyval == Gdk.KEY_Escape else False))
         entry.add_controller(keys)
         self._text.insert_child_after(entry, self.title)
         self.title.set_visible(False)

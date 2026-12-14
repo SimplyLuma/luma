@@ -48,6 +48,10 @@ class Sources(unittest.TestCase):
         self.assertTrue(context.tv)
         self.assertIs(context.presentation, PresentationMode.WINDOWED)
 
+    def test_client_fullscreen_needs_the_shells_word(self):
+        self.assertFalse(context_from_session(DESKTOP, "tablet", {}).client_fullscreen)
+        self.assertTrue(context_from_session(DESKTOP, "tablet", {}, client_fullscreen=True).client_fullscreen)
+
     def test_context_carries_the_insets(self):
         mode, capabilities, posture, status, gesture = session_facts(
             dict(PORTAL, mode="tablet", presentation="tablet"), None)

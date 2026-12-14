@@ -10,6 +10,11 @@
   </description>
   <launchable type="desktop-id">org.projectluma.Phone.desktop</launchable>
   <releases>
+    <release version="0.1.13" date="2026-12-13">
+      <description>
+        <p>Phone opens on phones, and calls work on phones whose modem Luma reaches through ModemManager.</p>
+      </description>
+    </release>
     <release version="0.1.12" date="2026-12-12" />
     <release version="0.1.11" date="2026-12-09" />
     <release version="0.1.10" date="2026-12-08" />

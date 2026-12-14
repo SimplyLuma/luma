@@ -22,6 +22,7 @@ static GDBusConnection *stub;
 static const char *shell_presentation = "tablet";
 static const char *portal_mode = "mobile";
 static gboolean portal_has_namespace = TRUE;
+static gboolean portal_client_fullscreen = TRUE;
 
 static GVariant *shell_get(GDBusConnection *c, const char *sender, const char *path,
                            const char *iface, const char *name, GError **error,
@@ -45,6 +46,8 @@ static GVariant *portal_namespace(void) {
   g_variant_builder_add(&keys, "{sv}", "status-height", g_variant_new_uint32(44));
   g_variant_builder_add(&keys, "{sv}", "gesture-height", g_variant_new_uint32(28));
   g_variant_builder_add(&keys, "{sv}", "touchscreen", g_variant_new_boolean(TRUE));
+  if (portal_client_fullscreen)
+    g_variant_builder_add(&keys, "{sv}", "client-fullscreen", g_variant_new_boolean(TRUE));
   return g_variant_builder_end(&keys);
 }
 
@@ -108,6 +111,7 @@ static void test_portal_first(void) {
   g_autoptr(LumaContext) context = luma_context_new_from_environment();
   settle(context, "mobile", 44);
   g_assert_cmpint(luma_context_get_gesture_height(context), ==, 28);
+  g_assert_true(luma_context_get_client_fullscreen(context));
   g_assert_false(luma_context_get_decorated(context));
   g_assert_true(luma_context_get_touch_targets(context)); /* the portal's, over the shell's FALSE */
 
@@ -126,6 +130,23 @@ static void test_portal_first(void) {
   settle(context, "desktop", 0);
   g_assert_false(luma_context_get_tv(context));
   g_assert_true(luma_context_get_decorated(context));
+}
+
+/* A Shell from before it kept full screen for the application's own request. */
+static void test_older_shell(void) {
+  own("org.project_luma.ShellState1", TRUE);
+  own("org.freedesktop.portal.Desktop", TRUE);
+  portal_mode = "tablet";
+  portal_has_namespace = TRUE;
+  portal_client_fullscreen = FALSE;
+  g_autoptr(LumaContext) context = luma_context_new_from_environment();
+  settle(context, "tablet", 44);
+  g_assert_false(luma_context_get_client_fullscreen(context));
+  setting_changed("client-fullscreen", g_variant_new_boolean(TRUE));
+  for (gint64 end = g_get_monotonic_time() + 300000; g_get_monotonic_time() < end;)
+    g_main_context_iteration(NULL, FALSE);
+  g_assert_true(luma_context_get_client_fullscreen(context));
+  portal_client_fullscreen = TRUE;
 }
 
 static void test_shell_without_namespace(void) {
@@ -181,6 +202,7 @@ int main(int argc, char **argv) {
       portal->interfaces[0], &portal_vtable, NULL, NULL, &error);
   g_assert_no_error(error);
   g_test_add_func("/luma/context/sources/portal-first", test_portal_first);
+  g_test_add_func("/luma/context/sources/older-shell", test_older_shell);
   g_test_add_func("/luma/context/sources/shell-without-namespace", test_shell_without_namespace);
   g_test_add_func("/luma/context/sources/shell-without-portal", test_shell_without_portal);
   g_test_add_func("/luma/context/sources/defaults", test_defaults);

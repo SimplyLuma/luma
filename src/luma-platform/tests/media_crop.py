@@ -75,7 +75,11 @@ class CropTests(unittest.TestCase):
                     view.set_adjustments({'rot': rotation, 'flip': flip, 'crop_rect': [.2, .2, .5, .5]})
                     view.set_crop_editing(True, on_change=changes.append)
                     window = Gtk.Window(decorated=False, child=view, default_width=width, default_height=740)
-                    window.present(); settle(.3)
+                    window.present()
+                    deadline = time.monotonic() + 15   # a busy builder maps it late
+                    while not window.get_width() and time.monotonic() < deadline:
+                        settle(.05)
+                    settle(.3)
                     self.assertEqual(window.get_width(), width)
                     try:
                         self.drag(window, point(view, .45, .45), point(view, .55, .5))

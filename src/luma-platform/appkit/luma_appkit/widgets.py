@@ -22,7 +22,8 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango, LumaAppearance, LumaUI  # noqa: E402
 
-from . import lumaui_tokens, window_frame, window_policy
+from . import _popovers, lumaui_tokens, window_frame, window_policy
+from ._weakly import weakly
 from .commands import CommandRegistry
 # The menu is one component, defined once, in menus.py.
 from .menus import Menu, command_popover
@@ -192,6 +193,7 @@ def _portal_prefers_dark() -> bool:
 
 
 def install_appkit() -> None:
+    _popovers.install()
     display = Gdk.Display.get_default()
     if display is None or display in _appkit_providers:
         return
@@ -998,8 +1000,8 @@ class ScrollView(Gtk.ScrolledWindow):
         self._fade_top_start, self._fade_top_end = fade_top_start, end
         self._fade_top_always = fade_top_always
         adjustment = self.get_vadjustment()
-        adjustment.connect("value-changed", lambda *_: self.queue_draw())
-        adjustment.connect("changed", lambda *_: self.queue_draw())
+        adjustment.connect("value-changed", weakly(self, lambda self, *_: self.queue_draw()))
+        adjustment.connect("changed", weakly(self, lambda self, *_: self.queue_draw()))
         if child is not None:
             self.set_child(child)
 
@@ -1148,7 +1150,7 @@ class NavigationSidebar(Gtk.Box):
         self._scroll = scroll
         self.list.connect("realize", lambda lb: lb.set_adjustment(None))
         keys = Gtk.EventControllerKey()
-        keys.connect("key-released", self._key_moved)
+        keys.connect("key-released", weakly(self._key_moved))
         self.list.add_controller(keys)
         self.append(scroll)
         # Anything that belongs to the sidebar as a whole rather than to one
@@ -1483,10 +1485,10 @@ class InlineRenameField(Gtk.Entry):
         self.add_css_class("luma-inline-rename")
         self.connect("activate", lambda *_: self.finish())
         focus = Gtk.EventControllerFocus()
-        focus.connect("leave", lambda *_: self.finish())
+        focus.connect("leave", weakly(self, lambda self, *_: self.finish()))
         self.add_controller(focus)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key_pressed)
+        keys.connect("key-pressed", weakly(self._key_pressed))
         self.add_controller(keys)
 
     def begin(self) -> None:
@@ -1593,12 +1595,12 @@ class NumericField(Gtk.Box):
 
         self.entry = Gtk.Entry(hexpand=True, width_chars=3, xalign=0)
         self.entry.add_css_class("luma-numeric-entry")
-        self.entry.connect("activate", lambda *_: self._commit())
+        self.entry.connect("activate", weakly(self, lambda self, *_: self._commit()))
         leave = Gtk.EventControllerFocus()
-        leave.connect("leave", lambda *_: self._commit())
+        leave.connect("leave", weakly(self, lambda self, *_: self._commit()))
         self.entry.add_controller(leave)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key_pressed)
+        keys.connect("key-pressed", weakly(self._key_pressed))
         self.entry.add_controller(keys)
         self.append(self.entry)
 
@@ -1608,12 +1610,12 @@ class NumericField(Gtk.Box):
             self.append(suffix)
 
         drag = Gtk.GestureDrag()
-        drag.connect("drag-begin", self._drag_begin)
-        drag.connect("drag-update", self._drag_update)
+        drag.connect("drag-begin", weakly(self._drag_begin))
+        drag.connect("drag-update", weakly(self._drag_update))
         self.label.add_controller(drag)
         pointer = Gtk.EventControllerMotion()
-        pointer.connect("enter", lambda *_: self.label.set_cursor_from_name("ew-resize"))
-        pointer.connect("leave", lambda *_: self.label.set_cursor_from_name(None))
+        pointer.connect("enter", weakly(self, lambda self, *_: self.label.set_cursor_from_name("ew-resize")))
+        pointer.connect("leave", weakly(self, lambda self, *_: self.label.set_cursor_from_name(None)))
         self.label.add_controller(pointer)
         self.update_property([Gtk.AccessibleProperty.LABEL], [label])
 
@@ -1724,7 +1726,7 @@ class AlignCluster(Gtk.Box):
             button.add_css_class("luma-icon-button")
             button.set_tooltip_text(label)
             button.update_property([Gtk.AccessibleProperty.LABEL], [label])
-            button.connect("clicked", lambda _b, value=action: self.emit("align", value))
+            button.connect("clicked", weakly(self, lambda self, _b, value=action: self.emit("align", value)))
             self.append(button)
             self.buttons[action] = button
 
@@ -2134,6 +2136,11 @@ class AppWindow(Adw.ApplicationWindow):
         self._status_ink = Gio.SimpleAction.new_stateful("luma-status-ink", None, GLib.Variant("s", "auto"))
         self._status_ink.set_enabled(False)
         self.add_action(self._status_ink)
+        # Tells the Shell that this window keeps its status inset when Tablet maximizes it. Windows without it
+        # (earlier toolkits) are made full screen there instead.
+        tablet_maximized = Gio.SimpleAction.new("luma-tablet-maximized", None)
+        tablet_maximized.set_enabled(False)
+        self.add_action(tablet_maximized)
         from .session_context import session_context
         self._context_unsubscribe = session_context().watch(self._apply_session_context)
         # Maximized on a handheld means below the Shell's status bar: re-apply,
@@ -2195,7 +2202,8 @@ class AppWindow(Adw.ApplicationWindow):
         """Full screen, the content is the whole screen (a remote desktop, a video): no title
         row, no gutter, no window or island corner or shadow (API level 18). Followed live:
         leaving full screen brings the frame back, and with it the close control. The app keeps
-        its own way out of full screen on screen or on Escape. Desktop only."""
+        its own way out of full screen on screen or on Escape. On a tablet or phone any full
+        screen window already drops the frame and its safe areas; this adds the desktop's."""
         enabled = bool(enabled)
         if getattr(self, "_immersive_fullscreen", False) == enabled:
             return
@@ -2209,12 +2217,26 @@ class AppWindow(Adw.ApplicationWindow):
     def get_immersive_fullscreen(self) -> bool:
         return getattr(self, "_immersive_fullscreen", False)
 
+    def set_immersive(self, enabled: bool = True) -> None:
+        """Take the whole screen, or give it back: one call in every presentation (API level 28).
+
+        True asks for full screen with the immersive frame (`set_immersive_fullscreen`): no title
+        row, gutter, safe-area inset, corner or shadow. The shell hides its status bar and home bar
+        until an edge swipe peeks them for a few seconds. False leaves full screen."""
+        self.set_immersive_fullscreen(enabled)
+        (self.fullscreen if enabled else self.unfullscreen)()
+
+    def get_immersive(self) -> bool:
+        return self.get_immersive_fullscreen() and self.is_fullscreen()
+
     def _immersive_update(self) -> None:
         on = getattr(self, "_immersive_fullscreen", False) and self.is_fullscreen()
         if on == self.has_css_class("lumaui-immersive"):
             return
         (self.add_css_class if on else self.remove_css_class)("lumaui-immersive")
         self.title_bar.set_visible(self.get_decorated() and not on)
+        from . import tv_frame
+        tv_frame.schedule(self)
 
     def set_edge_to_edge(self, enabled: bool = True) -> None:
         """Paint through Tablet system areas; inset interactive UI explicitly.

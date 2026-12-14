@@ -52,6 +52,22 @@ class GraphicsWatchdog(unittest.TestCase):
         self.assertEqual(watchdog.stale_framework(watchdog.container_processes(self.proc)), 12)
         self.assertFalse(watchdog.still_running({}, self.proc))
 
+    def test_nothing_is_walked_until_android_runs(self):
+        payload = self.proc / "payload"
+        turns = []
+
+        def sleep(_seconds):
+            turns.append(True)
+            if len(turns) == 100:
+                payload.mkdir()
+            elif len(turns) == 101:
+                raise KeyboardInterrupt
+
+        with patch.object(watchdog, "container_processes", return_value={}) as walk:
+            with self.assertRaises(KeyboardInterrupt):
+                watchdog.monitor(self.proc, sleep=sleep, payload=payload)
+        walk.assert_called_once()
+
     def test_surfaceflinger_newer_than_framework_is_stale(self):
         self.assertEqual(watchdog.stale_framework(
             {"surfaceflinger": (10, 500), "system_server": (12, 300)}), 12)
@@ -71,7 +87,7 @@ class GraphicsWatchdog(unittest.TestCase):
 
         with patch("luma_android.graphics_watchdog.restart_android") as restart:
             with self.assertRaises(StopIteration):
-                watchdog.monitor(self.proc, sleep=sleep, clock=lambda: now[0])
+                watchdog.monitor(self.proc, sleep=sleep, clock=lambda: now[0], payload=self.proc)
         restart.assert_called()
         self.assertLessEqual(restart.call_count, watchdog.MAX_RESTARTS)
 
@@ -87,7 +103,7 @@ class GraphicsWatchdog(unittest.TestCase):
 
         with patch("luma_android.graphics_watchdog.restart_android") as restart:
             with self.assertRaises(StopIteration):
-                watchdog.monitor(self.proc, sleep=sleep, clock=lambda: now[0])
+                watchdog.monitor(self.proc, sleep=sleep, clock=lambda: now[0], payload=self.proc)
         self.assertEqual(restart.call_count, watchdog.MAX_RESTARTS)
 
     def test_recovery_starts_the_owner_unit(self):

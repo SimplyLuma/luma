@@ -36,6 +36,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from ._weakly import kept
 from .action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from .rows_menu import RichMenuItem  # noqa: E402
 
@@ -106,9 +107,8 @@ class _BoundedLayout(Gtk.BoxLayout):
 
     __gtype_name__ = "LumaUIContextMenuLayout"
 
-    def __init__(self, menu: Gtk.Widget) -> None:
+    def __init__(self) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self._menu = menu
 
     def do_measure(self, widget, orientation, for_size):
         minimum, natural, min_base, nat_base = Gtk.BoxLayout.do_measure(self, widget, orientation, for_size)
@@ -131,7 +131,7 @@ class ContextMenu(FloatingMenu):
         self.add_css_class("lumaui-context-menu")
         self.pointing_to: Gdk.Rectangle | None = None
         # A Gtk.Box measures through its layout manager, so the width bounds live there.
-        self.set_layout_manager(_BoundedLayout(self))
+        self.set_layout_manager(_BoundedLayout())
 
     def _items(self):
         # Only cascading rows are the menu's plain rows; every other row is a ContextItem (a rich row).
@@ -208,6 +208,7 @@ def on_context_press(widget: Gtk.Widget, callback: Callable[[Gtk.Gesture | None,
     stays paste), a touch long-press, and the Menu key or Shift+F10. `callback(gesture, x, y)` gets the
     press point in `widget`'s coordinates (gesture, x and y are None from the keyboard); it claims the
     gesture when it opens a menu and returns whether it did."""
+    callback = kept(widget, callback)       # it usually closes over the widget
     controllers: list[Gtk.EventController] = []
     click = Gtk.GestureClick(button=0)
 
