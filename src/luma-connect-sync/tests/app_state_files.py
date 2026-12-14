@@ -529,8 +529,10 @@ class Files:
                 return "failed"                 # said, and nothing done
             raise Fault("error", f"{d}: {error.code}: {error}") from error
         except (OSError, sqlite3.OperationalError, pkg.hub.HubError) as error:
-            if getattr(error, "code", "") == "signature_required" and abs(self.w.skew[d]) > 600_000:
-                self.w.strict = False           # the Hub takes nothing from a device whose clock is that wrong
+            if getattr(error, "code", "") == "signature_required" and self.w.skew[d]:
+                if self.name != "today" and d not in self.w.old:        # decision 19: the Hub's answer tells the time
+                    raise Fault("clock", f"{d}, its clock {self.w.skew[d] // 3_600_000} h off, is refused for it") from error
+                self.w.strict = False
                 self.w.count["refused for its clock"] += 1
                 return "not now"
             if faults.kind == "full" or d in self.w.bad:

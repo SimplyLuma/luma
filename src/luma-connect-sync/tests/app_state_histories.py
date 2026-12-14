@@ -150,6 +150,7 @@ class World:
         self.failed = Counter()                 # passes in a row that brought nothing about, while the server could be reached
         self.newest: dict[str, tuple[str, int]] = {}        # version -> its device and time, of all there ever were
         self.superseded: set[str] = set()       # versions of which the same device has a newer one
+        self.equal: dict[str, Content] = {}     # device -> its folder when it last was the account's state
         self.meanwhile = lambda: None           # what another device does in the middle of a person's choice
         self.elsewhere: set[str] = set()        # the file over the limit in their state was on another device when they synced last
         self.old: set[str] = set(history["old"])
@@ -161,6 +162,7 @@ class World:
         self.seen_at: dict[str, tuple[int, Content]] = {}
         self.saved: dict[str, int] = {}
         self.backup_state: dict[str, int] = {}
+        self.backup_equal: dict[str, Content] = {}
         self.strict = True          # the order of all uses can be known and nobody chose a version or put a backup back
         self.trouble: list[str] = []
         self.count = Counter()
@@ -211,7 +213,7 @@ class World:
         elif what == "backup":
             if d in self.bad or d in self.dirty or d in self.open:
                 return False
-            self.backup_state[d] = self.oracle.at.get(d, 0)
+            self.backup_state[d], self.backup_equal[d] = self.oracle.at.get(d, 0), self.equal.get(d, {})
             self.adapter.backup(d)
         elif what == "restore":
             return self.restore(d, *rest)
@@ -268,7 +270,7 @@ class World:
 
     def merge(self, d: str, n: int):
         """OtherState, then the app puts both together in its own folder, then Merged. Every device may do that for the same pair."""
-        if d in self.old or d in self.open or d in self.offline or d in self.dirty or abs(self.skew[d]) > 600_000 or not (given := self.adapter.other(d)):
+        if d in self.old or d in self.open or d in self.offline or d in self.dirty or not (given := self.adapter.other(d)):
             return False
         ident, other = given
         self.known(other, f"{d}: the other state")
@@ -315,6 +317,13 @@ class World:
                 there, here = next(iter(self.adapter.account()), {}), self.adapter.read(d) or {}
                 if not getattr(self.adapter, "hidden", False) and not self.oracle.matches(there, here):
                     raise Fault("false-synced", f"{where}: {d} says it is synced\n      here    {show(here)}\n      account {show(there)}")
+        if d not in self.offline:
+            self.compare(d)
+        elif not fault and d not in self.old and d not in self.bad and not {"false-synced", "offline-synced"} & ACCEPT:
+            here = self.adapter.read(d) or {}           # decision 20: what is in the folder now, also without a server
+            if here != self.equal.get(d, {}) and self.adapter.status(d)[0] == "synced":
+                raise Fault("offline-synced", f"{where}: {d} is offline and says it is synced\n      here    {show(here)}\n"
+                                            f"      last the account's: {show(self.equal.get(d))}")
         if result == "killed":
             self.dirty.add(d)
             if d in self.old:
@@ -350,6 +359,13 @@ class World:
         elif self.adapter.own(d) != own != "gone":
             raise Fault("own-files", f"{where}: files that never sync were touched: {own} -> {self.adapter.own(d)}")
 
+    def compare(self, d: str) -> None:
+        """Remembers the folder if it is the account's state at this moment."""
+        if d not in self.old and d not in self.bad:
+            here = self.adapter.read(d) or {}
+            if getattr(self.adapter, "hidden", False) or self.oracle.matches(next(iter(self.adapter.account()), {}), here):
+                self.equal[d] = here
+
     def between(self, other: str) -> None:
         """Another device syncs while one is in the middle of it."""
         self.contact[other, self.boot[other]] = self.now
@@ -362,6 +378,7 @@ class World:
                 self.oracle.sent(content)
             if (content := self.adapter.read(other)) is not None:
                 self.oracle.found(other, content, f"{other} in between")
+                self.compare(other)
                 self.joined.add(other)
 
     def good(self, d: str) -> None:
@@ -378,7 +395,7 @@ class World:
         self.strict = False
         if what == "all":                   # everything on the device, what Sync remembers too: the device is back in that time
             self.dirty.discard(d)
-            self.oracle.at[d] = state
+            self.oracle.at[d], self.equal[d] = state, self.backup_equal[d]
             self.oracle.any_base = True
             self.freed_by_restore(d)
             return None
@@ -399,8 +416,8 @@ class World:
                 node.free = "backup"
 
     def versions(self, d: str, what: str, which: int = 0, fault: str = "", at: int = 0, other: str = ""):
-        if d in self.old or d in self.dirty or d in self.bad or d in self.offline or abs(self.skew[d]) > 600_000:
-            return False                        # (the Hub refuses a clock that wrong)
+        if d in self.old or d in self.dirty or d in self.bad or d in self.offline:
+            return False
         listed = self.adapter.versions(d)
         self.adapter.fault = fault, at
         if what == "seen":
@@ -423,7 +440,7 @@ class World:
             return None
         self.strict = False
         if fault == "race":
-            if other in self.lost | self.offline | self.old | set(self.bad) | self.dirty or other == d or abs(self.skew[other]) > 600_000:
+            if other in self.lost | self.offline | self.old | set(self.bad) | self.dirty or other == d:
                 self.adapter.fault = "", 0
             else:
                 self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"))
@@ -441,6 +458,7 @@ class World:
             if seen:                            # what the person replaced by their own choice has no notice to wait for
                 self.seen_at.setdefault(each, (self.now, body))
         self.joined.add(d)                      # with the state the person chose
+        self.compare(d)
         if done and self.adapter.read(d) is not None:
             seen, before = self.adapter.read(d), self.oracle.at.get(d, 0)
             self.oracle.any_base = True
