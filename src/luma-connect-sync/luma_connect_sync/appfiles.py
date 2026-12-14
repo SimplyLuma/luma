@@ -335,8 +335,8 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     """What became of a database, by how much of what was in it is gone:
     "anew": the app made a new one. "small": the same, but it had few rows, so it says nothing alone; "tiny": and it has more
     than half as many; "less": and most of them are still there (an app's own first rows), or the app always writes new files.
-    "most": most of it, in another file. "much": most of it, deleted in the same one, or a part that may be all the person
-    had, or nobody can read it any more. "" else.
+    "most": most of it, in another file. "much": most of it, deleted in the same one, or a part, in another one, that may be
+    all the person had, or nobody can read it any more. "" else.
     ``known``, ``now``: [content, which file, some rows, how many, changes counted, size, what was in the new files the app
     was seen to save it as (AppData._remember_rows)]; ``whole``: the rows of all the app's databases.
 
@@ -353,17 +353,17 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
         return ""
     left, fewer = min(left, has / had), 2 * has <= had
     other = now[1] != known[1] or sizes < size and counts is not None and counts in (count, 1, 2, 3, 4)
-    renews = len([one for one in renews or () if one != now[0]]) >= (2 if had < ENOUGH else 1)        # the first time nobody can tell
+    renews = len([one for one in renews or () if one != now[0]]) >= 2        # the first time nobody can tell
     proven = count is not None and counts is not None and counts < count and not (renews and count <= 4) or not renews and other     # a file just written counts 1 to 4
     if had < ENOUGH:
         if left == 1 or not (proven and not renews or other and has < had and left <= 0.5):
-            return ""
+            return "much" if fewer and had >= 4 else ""
         return "less" if left > 0.5 or renews and not fewer else "small" if fewer and had >= 4 else "tiny"
     if fewer and (proven or other and left <= FEW and 2 * had >= whole):
         return "anew"
     if proven and has + ENOUGH <= had or fewer and (other or sizes < size):
         return "most"
-    return "much" if fewer or proven and left < 0.5 or other and has + ENOUGH <= had else ""
+    return "much" if fewer or proven and (left < 0.5 or has < had and left < 1) or other and has + ENOUGH <= had else ""
 
 
 def shrunk_library(before: dict[str, dict], now: dict[str, dict]) -> bool:

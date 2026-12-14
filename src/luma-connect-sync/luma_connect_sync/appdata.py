@@ -59,7 +59,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, replaced_library, share, shares, shrunk_library,
+    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, ENOUGH, replaced_library, share, shares, shrunk_library,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, passed_on, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -1246,9 +1246,9 @@ class AppData(Journal, Versions, OldPlace):
 
     def _remember_rows(self, target: Target, base: dict, look: dict, moved: bool) -> None:
         """Notes the databases of the common state, and which of them the app saves as a new file ("renews": the contents of the
-        first two seen, or True and one that has all that was in it). Only a library that goes on shows that: in the same
-        folder, with nothing else missing and no fewer rows than before; one that was begun anew is a new file, too. One
-        seen once says nothing any more when the app writes into its file after it."""
+        first two seen, or True and one that proves it). Only a library that goes on shows that: in the same folder, with
+        nothing else missing. No app that begins anew has all the known rows in the new file; anything else has to be seen
+        twice, and says nothing when the app writes into its file after the first."""
         account, contents, was, now = view(base, self.arch), look["_rows"], self._rows(target), {}
         renews = {rel: list(seen) for rel, seen in (self.info(target.app).get("renews") or {}).items() if rel in account}
         goes_on = not moved and not self._gone(base, look)[0]
@@ -1259,8 +1259,11 @@ class AppData(Journal, Versions, OldPlace):
                 now[rel], here = was[rel], contents.get(rel)            # the app wrote since: into this file, or as a new one
                 if here and here[1] == was[rel][1] and len(renews.get(rel, ())) < 2:
                     renews.pop(rel, None)
-                elif here and goes_on and here[3] >= was[rel][3] and len(seen := renews.setdefault(rel, [])) < 2 and here[0] not in seen:
-                    seen.extend([True, here[0]] if not seen and here[2] and share(was[rel][2], here[2]) == 1 else here[:1])
+                elif here and goes_on and 2 * here[3] > was[rel][3] and len(seen := renews.setdefault(rel, [])) < 2 and here[0] not in seen:
+                    if here[3] >= was[rel][3] and here[2] and share(was[rel][2], here[2]) == 1:
+                        seen[:] = [True, here[0]]
+                    elif here[3] >= was[rel][3] or was[rel][3] >= ENOUGH:
+                        seen.append(here[0])
         if renews != (self.info(target.app).get("renews") or {}):
             self.set_info(target.app, renews=renews)
         if now != was:
