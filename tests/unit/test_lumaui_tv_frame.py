@@ -101,6 +101,10 @@ class TvFrame(unittest.TestCase):
         row = sidebar.list.get_row_at_index(0)
         self.assertFalse(row._labels.get_last_child().get_visible())          # no subtitle in the island
         self.assertFalse(sidebar.list.get_row_at_index(2).get_child().get_first_child().get_visible())  # hairline
+        sidebar.append_section("Garden")       # one that comes later, as the first ones
+        late = [r for r in tv_frame._walk(sidebar.list) if r.has_css_class("luma-navigation-section")][-1]
+        self.assertFalse(late.get_child().get_first_child().get_visible())
+        sidebar.list.remove(late)
         self.assertTrue(any(w.has_css_class("lumaui-part-row") for w in tv_frame._walk(island)))
         # The island is as tall as its rows.
         ok, bounds = sidebar.compute_bounds(window)

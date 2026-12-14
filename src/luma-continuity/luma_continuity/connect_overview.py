@@ -22,7 +22,7 @@ ITEMS = {"notes": "notes", "photos": "photos", "contacts": "contacts", "calendar
          "weather": "places", "books": "books", "music": "sources", "apps": "apps", "app_data": "apps"}
 CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-window", "settings": "sliders-horizontal", "appearance": "palette",
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
-                 "tasks": "list-checks"}
+                 "tasks": "list-checks", "dock": "panel-bottom"}
 ONLINE_SECONDS = 15 * 60
 
 
@@ -93,6 +93,12 @@ def device_header(device: dict, now: float | None = None) -> dict:
     first = " · ".join(x for x in (kind(device), device.get("model"), device.get("cpu"), arch(device)) if x)
     second = " · ".join(x for x in (os_line, "online" if device.get("this_device") else seen(device, now).lower()) if x)
     return {"name": device["name"], "icon": icon(device), "me": bool(device.get("this_device")), "lines": [first, second]}
+
+
+def tv_device_line(device: dict, here: str = "this TV", now: float | None = None) -> str:
+    """A device page's one line on a TV: kind · CPU · arch · seen (or "this TV" for the TV itself)."""
+    when = here if device.get("this_device") else seen(device, now).lower()
+    return " · ".join(x for x in (kind(device), device.get("cpu") or device.get("model"), arch(device), when) if x)
 
 
 def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dict]:
@@ -209,6 +215,27 @@ def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str 
     if mark == "bad" and row.get("problem"):
         return mark, row["problem"].get("detail") or MARK[mark]
     return mark, MARK.get(mark, MARK[None])
+
+
+GROUP_PLURAL = {"computer": "computers", "phone": "phones", "tablet": "tablets", "tv": "TVs"}
+
+
+def dock_switch(row: dict, devices: list[dict]) -> tuple[str, str]:
+    """(title, words) for this device's dock switch: "Use the same dock as your other computers", and with whom."""
+    title = row.get("label") or "Use the same dock as your other devices"
+    me = next((d for d in devices if d.get("this_device")), {})
+    if row["state"] == "own":
+        return title, f"This {noun(me)} keeps its own dock"
+    same = [d["name"] for d in devices if not d.get("this_device") and row["devices"].get(d["device"]) not in {"na", None}]
+    if not same:
+        return title, "Its apps, position and look follow your other devices of this kind"
+    return title, "Same apps, position and look as " + (" and ".join([", ".join(same[:-1]), same[-1]]) if len(same) > 1 else same[0])
+
+
+def dock_question(ask: dict) -> str:
+    """The line over the bar while turning the dock switch back on: the docks differ, which one stays."""
+    many = GROUP_PLURAL.get(ask.get("group", ""), "devices")
+    return f"Your other {many} have a different dock"
 
 
 def keep_own_label(device: dict) -> str:

@@ -65,8 +65,7 @@ def why(row: dict) -> str:
     if reason == "app-open":
         return f"Waits until {name} is closed here"
     if reason == "other-source":
-        return (f"This copy comes from another source than the one on {device}, so they don’t share data" if device else
-                "This copy comes from another source than on your other devices, so they don’t share data")
+        return f"Comes from another source than on {device or 'your other devices'}, so it isn’t synced"
     if reason == "app-update":
         return f"Waits until {name} is updated here"
     if reason == "device-update":
@@ -82,22 +81,33 @@ def why(row: dict) -> str:
         files = "1 large file is" if count == 1 else f"{count} large files are" if count else "Large files are"
         return f"{files} only on {device}" if device else f"{files} not synced"
     if reason == "large-database":
-        return (f"A large database is only on {device}, so this device keeps the data it has" if device else
-                "A large database isn’t synced, so this device keeps the data it has")
+        return f"Keeps its own data because a large database is {f'only on {device}' if device else 'not synced'}"
     if reason == "offline":
         return "Waits until this device is online"
     return ""
 
 
 def line(row: dict, now: float | None = None) -> tuple[str, str]:
-    """(sentence, tone) under an app's name. tone: '' | wait | bad."""
+    """(sentence, tone) under an app's name: how it is, or the reason alone. tone: '' | wait (it goes on by itself) |
+    bad (it needs the person)."""
     status, since = row.get("status"), last(row.get("since"), now)
     if status == "synced":
         return f"Synced {since}" if since else "Synced", ""
     if status == "syncing":
         return "Syncing", ""
-    words = why(row) or STATUS.get(status, "Not syncing")
-    return f"{words} · last synced {since}" if since else words, {"problem": "bad", "waiting": "wait"}.get(status, "")
+    return why(row) or STATUS.get(status, "Not syncing"), {"problem": "bad", "waiting": "wait"}.get(status, "")
+
+
+def before(row: dict, now: float | None = None) -> str:
+    """On an app's own page, under the reason: when it last synced."""
+    since = last(row.get("since"), now)
+    return f"Last synced {since}" if since and row.get("status") not in ("synced", "syncing") else ""
+
+
+def under(row: dict, now: float | None = None) -> str:
+    """The second line of an app's own page: when it last synced, and the folder that can't be read."""
+    path = (row.get("detail") or {}).get("path", "") if row.get("reason") == "unreadable" else ""
+    return " · ".join(part for part in (path, before(row, now)) if part)
 
 
 def notice(row: dict, now: float | None = None) -> dict | None:
