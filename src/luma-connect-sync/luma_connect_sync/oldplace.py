@@ -44,14 +44,14 @@ class OldPlace:
         info = self.info(target.app)
         if info.get("v") != 3:
             self.set_info(target.app, v=3, **self._moved(target, info))
-        elif info.get("base") and info["base"] not in (info.get("own"), f"old:{info.get('old')}"):
+        elif info.get("own") and (base := str(info.get("base") or "").removeprefix("old:")) and base not in (info["own"], info.get("old")):
             mirrored = self.engine.get(target.old_zone, "head")[1] or {}
-            if info.get("own") and info["base"] in (mirrored.get("snapshot"), mirrored.get("parent")):
+            if base in (mirrored.get("snapshot"), mirrored.get("parent")):
                 # An older Luma ran here again meanwhile. It went on from the old place and from this folder.
-                self.set_info(target.app, base=info["own"], back=info["own"], old=info["base"], olds=self._olds(info["base"], mirrored))
+                self.set_info(target.app, base=info["own"], back=info["own"], old=base, olds=self._olds(base, mirrored))
 
     def _moved(self, target: Target, info: dict) -> dict:
-        base, old = info.get("base"), self._manifest_path(target, old=True)
+        base, old = str(info.get("base") or "").removeprefix("old:"), self._manifest_path(target, old=True)     # "old:": signed in anew (device_data.py)
         if not base or info.get("owner") != target.owner or not old.is_file():
             return {}
         self._manifest_path(target).write_bytes(old.read_bytes())
