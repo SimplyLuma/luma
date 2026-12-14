@@ -1629,9 +1629,11 @@ class AppData:
             self.local.delete(key)          # made since, where nothing was
             return
         info = self.info(target.app)
-        if info.get("base") and self._folder_noted(info) is None and _inode(target.folder.parent) == was[0] and \
-                target.folder.stat().st_dev == target.folder.parent.stat().st_dev:
-            # An earlier version synced it since, into folders it doesn't note: this one is no disk that came back.
+        noted = self._folder_noted(info)
+        if info.get("base") and (noted == _inode(target.folder) or noted is None and _inode(target.folder.parent) == was[0] and
+                                 target.folder.stat().st_dev == target.folder.parent.stat().st_dev):
+            # No disk that came back: the folder synced last (an update was stopped before it was noted here), or one that
+            # an earlier version made, which doesn't note them.
             self.local.put(key, [_inode(target.folder.parent), _inode(target.folder)])
             return
         self.local.put("foreign:app_data", sorted({*self.local.get("foreign:app_data", []), target.app}))

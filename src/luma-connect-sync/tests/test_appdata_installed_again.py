@@ -126,6 +126,26 @@ class Tests(test_appdata_gone.GoneTests):
         self.put(self.a, "data/private", "another account's")
         self.both(OLD)
 
+    def test_an_update_stopped_after_a_start_with_nothing(self) -> None:
+        for number, files in enumerate(({}, {"cache/x": "cache"})):
+            with self.subTest(files):
+                self.again(files)
+                self.folder.mkdir(exist_ok=True)
+                self.sync(self.a, self.a, self.b, self.a)
+                self.put(self.b, NOTE, f"note {number}")
+                self.sync(self.b)
+                finish = self.a.appdata._finish
+
+                def stopped(*args):
+                    finish(*args)
+                    raise KeyboardInterrupt
+                with mock.patch.object(self.a.appdata, "_finish", stopped), self.assertRaises(KeyboardInterrupt):
+                    self.a.appdata.sync_app(self.a.target(test_appdata_gone.APP), quiet=True)
+                self.put(self.a, OTHER, f"work since {number}")
+                self.sync(self.a, self.b, self.a)
+                self.assertEqual([self.files(one)[OTHER] for one in (self.a, self.b)], [f"work since {number}"] * 2)
+                shutil.rmtree(self.disk)
+
     def test_a_folder_moved_to_another_disk_is_the_same(self) -> None:
         self.folder.rename(self.disk)
         shutil.copytree(self.disk, self.folder, copy_function=shutil.copy2)
