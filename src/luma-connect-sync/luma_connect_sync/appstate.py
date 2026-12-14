@@ -99,12 +99,12 @@ def _same(a: Entry | None, b: Entry | None) -> bool:
 
 
 def changes(base: State | None, side: State) -> dict[str, Entry | None]:
-    """What the side changed since the common state: path -> its entry there, None where it was deleted. What a state
-    leaves out was never deleted."""
+    """What the side changed since the common state: path -> its entry there, None where it was deleted. What the side
+    leaves out was never deleted there; what it knew but never had is in its files, as the account has it (AppData.look)."""
     before: Mapping[str, Entry] = base.files if base else {}
     out: dict[str, Entry | None] = {rel: entry for rel, entry in side.files.items() if not _same(before.get(rel), entry)}
     for rel in before:
-        if rel not in side.files and not covered(rel, side.left_out) and not covered(rel, base.left_out if base else {}):
+        if rel not in side.files and not covered(rel, side.left_out):
             out[rel] = None
     return out
 

@@ -937,7 +937,7 @@ class AppData:
         temporary.write_text(json.dumps(manifest))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-        self.set_info(target.app, base=snapshot, owner=target.owner, folder=_inode(target.folder))
+        self.set_info(target.app, base=snapshot, owner=target.owner, folder=_inode(target.folder), next=None)
 
     def _away(self, target: Target, base: dict) -> bool:
         """The app's folder is missing, or another one than was synced last and without a file in it, while files were
@@ -1288,8 +1288,33 @@ class AppData:
             remove_tree(old)
         self.set_info(target.app, swap=None)
 
+    def _note_next(self, target: Target, staging: Path, manifest: dict, account: dict | None, foreign: set[str]) -> None:
+        """What the new folder has in common with the account, before it is in place: stopped right after, the app may run in
+        it, and what the person does there is a change to this state, not a folder that never synced."""
+        common = account or manifest
+        if not common.get("_snapshot") or self.local.get(f"hollow:app_data:{target.app}") is not None:
+            return
+        body = {**{key: value for key, value in common.items() if not key.startswith("_")},
+                "files": {rel: entry for rel, entry in common["files"].items() if rel not in foreign}}
+        path = self._manifest_path(target).with_suffix(".next")
+        path.write_text(json.dumps(body))
+        path.chmod(0o600)
+        self.set_info(target.app, next=[staging.stat().st_ino, common["_snapshot"], target.owner])
+
     def _recover(self, target: Target) -> None:
-        """An update that was stopped between its two renames left the app without its folder: the old one goes back."""
+        """An update that was stopped between its two renames left the app without its folder: the old one goes back. One that
+        was stopped after them is finished."""
+        self._recover_folder(target)
+        pending = self.info(target.app).get("next")
+        if pending:
+            path = self._manifest_path(target).with_suffix(".next")
+            if pending[0] == _inode(target.folder) and pending[2] == target.owner and path.is_file():
+                with contextlib.suppress(ValueError):
+                    self._keep_base(target, json.loads(path.read_text()), pending[1])
+                    log.info("%s: an update that was stopped is finished", target.app)
+            self.set_info(target.app, next=None)
+
+    def _recover_folder(self, target: Target) -> None:
         folder, before = target.folder, self.local.get(f"base:app:{target.app}") or {}
         if before.get("swap"):              # stopped under an earlier sign-in of this account
             self.set_info(target.app, swap=before["swap"])
@@ -1442,6 +1467,7 @@ class AppData:
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
                 dconf_load(path, carry_window_state(dump, dconf_dump(path)))
+            self._note_next(target, staging, manifest, account, foreign)
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
                 self.set_info(target.app, swap=[old.name, staging.stat().st_ino, whole])
@@ -1451,7 +1477,8 @@ class AppData:
             else:
                 os.rename(staging, folder)
         except BaseException:
-            remove_tree(staging)
+            if staging.is_dir():
+                remove_tree(staging)
             self._recover(target)
             raise
         finally:
@@ -1634,6 +1661,12 @@ class AppData:
         for rel, entry in account.items():
             if entry.get("large") and rel not in here and rel not in stay and (entry["large"] != self.device or moved):
                 files[rel] = dict(entry)                    # it is on another device only: nobody deleted it
+        never = {rel for rel in self.info(target.app).get("never") or () if rel in account and rel not in here}
+        for rel in never - set(files):
+            files[rel], reasons[rel] = dict(account[rel]), EXCLUDED     # it didn't sync here before, so nobody deleted it here
+        never |= {rel for rel in stay if rel in files and rel not in here}
+        if sorted(never) != (self.info(target.app).get("never") or []):
+            self.set_info(target.app, never=sorted(never))
         for rel, info in here.items():
             if rel in stay and rel not in regular:
                 continue
