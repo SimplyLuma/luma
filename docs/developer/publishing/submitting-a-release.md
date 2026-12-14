@@ -11,6 +11,9 @@ You submit apps and updates in Luma Connect, at
 [`simplyluma.com/connect/developer`](https://simplyluma.com/connect/developer).
 You need an approved [developer program](developer-program.md) account.
 
+Once an app is in Depot, you can also
+[submit new versions from a terminal](submit-from-a-terminal.md), CI or an agent.
+
 ## Submit a new app
 
 Start at [`/connect/developer/new`](https://simplyluma.com/connect/developer/new)
