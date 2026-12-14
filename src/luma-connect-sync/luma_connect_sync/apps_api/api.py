@@ -32,6 +32,7 @@ from .accounts import LOCAL, Accounts, Binding, in_account, owned
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
                      MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, MAX_VERSIONS, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY,
                      ApiError, Bucket, CallGate, check_base, check_label, check_name, check_options, check_value)
+from .one_state import OneState
 from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore, app_key
 
 log = logging.getLogger("luma-connect-sync")
@@ -164,6 +165,7 @@ class AppsApi(Accounts):
         self.cycle = None
         self.open_budget: dict[str, Bucket] = {}
         self.copies = asset_io.OpenCopies(*OPEN_COPIES)
+        self.one_state = OneState(folder.parent / "device-files.json")
         self._start_accounts(Binding(engine=engine, account=account, device=device, device_name=device_name, device_class=device_class,
                                      settings=settings or (lambda: {"enabled": True}), hub_refuses=lambda: False,
                                      devices=devices or (lambda: {}), directory=dirmod.Directory(engine)), accounts_here)

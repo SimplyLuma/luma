@@ -1,0 +1,37 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Each app's synced state for Luma's own UI (Luma Connect, the notice when an app opens), on the same object as
+     org.projectluma.ConnectSync1 (/org/projectluma/ConnectSync1). Apps in a sandbox are refused, as on Overview; an app
+     reaches its own state through org.projectluma.portal.Sync. Answers are JSON (luma_connect_sync/appdata_dbus.py).
+     Times are seconds since the Unix epoch, sizes bytes.
+     Errors: UnknownApp, NoVersion (deleted meanwhile), AppRunning (close the app first), NoRoom, SignedOut. -->
+<node>
+  <interface name="org.projectluma.ConnectSync1.AppData">
+    <!-- [{app, name, status: synced|syncing|waiting|off|held|problem, reason, since, detail: {}, versions (how many are
+          kept), notice: null | {kind: replaced, id, device, time} | {kind: both-open, id, devices: [name]}}]
+         reason says why an app isn't synced, "" when it is: off | app-open | other-source | app-update | device-update |
+         no-room | unreadable | large-files | large-database | offline. since is when it was last the same as the account
+         (null: never). detail holds what the sentence needs: device (a name), devices, needed and free (bytes),
+         count and size (large files), path. A reason without its detail is still true: show the shorter sentence. -->
+    <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
+    <!-- The other complete states kept for an app, newest first: [{id, device, time, size, seen}]. time is when the app
+         was last used in that state; size what deleting it frees; seen whether its notice was seen on this account. -->
+    <method name="Versions"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- Makes a kept state the one on every device; the present one is then kept. -->
+    <method name="UseVersion"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>
+    <method name="DeleteVersion"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>
+    <!-- A folder with the whole state, read-only, to look at and copy from. -->
+    <method name="OpenVersion">
+      <arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/>
+      <arg name="path" type="s" direction="out"/>
+    </method>
+    <!-- The notice with this id was seen and answered: it isn't shown again on any device. -->
+    <method name="SeenNotice"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>
+    <!-- Devices that hold app data no other device has: [{device, name, class, last_seen, apps: [{app, name}]}] -->
+    <method name="Devices"><arg name="json" type="s" direction="out"/></method>
+    <!-- Takes a device off that list. It stays in the account; if it returns, what it has enters like any other side. -->
+    <method name="RemoveDevice"><arg name="id" type="s" direction="in"/></method>
+    <!-- Something ListApps, Versions or Devices says about this app changed ("": anything). -->
+    <signal name="Changed"><arg name="app" type="s"/></signal>
+  </interface>
+</node>

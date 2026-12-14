@@ -34,6 +34,7 @@ from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
 from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
+from . import appdata_dbus  # noqa: E402
 from .records_dbus import RecordsMethods, register as register_records  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
@@ -91,7 +92,7 @@ def for_one_sign_in(method):
     return call
 
 
-class Service(OverviewMethods, RecordsMethods):
+class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
     _sync: Sync | None = None
     _pins = threading.local()
     sign_in: SignIn | None = None       # the registration on disk; None: a test handed the Sync over
@@ -128,6 +129,21 @@ class Service(OverviewMethods, RecordsMethods):
             self._pins.__dict__.clear()
             self._pins.__dict__.update(before)
 
+    def _app_data_of(self, binding):
+        """The app data of the sign-in a call of the apps API is for; None when another account is here by now."""
+        sync = self._sync
+        return sync.appdata if sync is not None and getattr(sync, "apps_binding", None) is binding else None
+
+    @staticmethod
+    def _app_folder(app: str) -> Path | None:
+        target = appdata.targets().get(app)
+        return target.folder if target is not None else None
+
+    def _app_state_changed(self, app: str) -> None:
+        if self._sync is not None:
+            GLib.idle_add(self._signal, "AppDataChanged", (app,))
+        self.wake.set()
+
     def next_sign_in(self) -> None:
         """For a thread that loops: from here on it works for the account signed in now."""
         try:
@@ -143,6 +159,9 @@ class Service(OverviewMethods, RecordsMethods):
         if self.apps[0] is not None:
             self.apps[0].wake = lambda: self.wake.set()
             self.apps[0].offer = self._offer
+            self.apps[0].one_state.source = self._app_data_of
+            self.apps[0].one_state.folder_of = self._app_folder
+            self.apps[0].one_state.changed = self._app_state_changed
         self.loop = GLib.MainLoop()
         self.wake = threading.Event()
         self.poll_wake = threading.Event()  # set once Sync is on here: the long-poll starts
@@ -420,6 +439,9 @@ class Service(OverviewMethods, RecordsMethods):
     def _signal(self, name: str, args: tuple) -> bool:
         if self.connection is None:
             return False
+        if name == "AppDataChanged":
+            self.connection.emit_signal(None, OBJECT_PATH, appdata_dbus.INTERFACE, "Changed", GLib.Variant("(s)", tuple(args)))
+            return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
                      "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()",
@@ -451,6 +473,7 @@ class Service(OverviewMethods, RecordsMethods):
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
             register_overview(connection, OBJECT_PATH, self._call)
             register_records(connection, OBJECT_PATH, self._call)
+            appdata_dbus.register(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
@@ -474,15 +497,17 @@ class Service(OverviewMethods, RecordsMethods):
                 self.sync.cameras.shutdown()      # streams end with the service; asks are withdrawn
             self.watcher.stop()
 
-    def _call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
-        handler = getattr(self, f"m_{method}", None)
+    def _call(self, connection, sender, _path, interface, method, parameters, invocation) -> None:
+        # AppData's methods share names with this interface's own and have their rule: any caller outside a sandbox.
+        app_data = interface == appdata_dbus.INTERFACE
+        handler = appdata_dbus.handler(self, method) if app_data else getattr(self, f"m_{method}", None)
         if handler is None:
             invocation.return_dbus_error(f"{ERROR}.UnknownMethod", method)
             return
-        kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
+        kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=not app_data and method in TRUSTED_ONLY,
                                          name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers,
-                                         approvers=callers.session_approvers() if method in APPROVAL_METHODS else None)
-        if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
+                                         approvers=callers.session_approvers() if method in APPROVAL_METHODS and not app_data else None)
+        if kind == "sandbox" and pid > 0 and not app_data and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
             kind = ""
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:

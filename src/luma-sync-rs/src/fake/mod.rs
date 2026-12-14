@@ -48,8 +48,8 @@ use std::os::fd::BorrowedFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::client::{Backend, Client, Delete, Put};
-use crate::error::{Error, Result};
+use crate::client::{Backend, Client, Delete, OtherState, Put};
+use crate::error::{Error, ErrorKind, Result};
 use crate::signals::{Mailbox, Signals};
 use crate::types::*;
 use world::{Fault, Subscription, World};
@@ -157,6 +157,17 @@ impl FakeDevice {
     /// their status. It no longer knows which versions it has given the app.
     pub fn restart_service(&self) {
         lock(&self.world).service_is_back(self.index);
+    }
+
+    /// A state of the app from another device waits to be merged here ([`Client::other_state`]); `None`: no longer.
+    /// `path` is a folder the test made.
+    pub fn set_other_state(&self, other: Option<OtherState>) {
+        lock(&self.world).folders.entry(self.index).or_default().0 = other;
+    }
+
+    /// What the app last named with [`Client::set_device_files`] on this device.
+    pub fn device_files(&self) -> Vec<String> {
+        lock(&self.world).folders.entry(self.index).or_default().1.clone()
     }
 
     /// This device lost its copy of the data, with the writes that hadn't left. Tokens from before start over.
@@ -318,6 +329,33 @@ impl Backend for App {
 
     fn resolve_siblings(&self, zone: &str, record: &str, keep: &str) -> Result<WriteResult> {
         self.result(zone, |w| w.resolve_siblings(self.device, self.connection, zone, record, keep))
+    }
+
+    fn other_state(&self) -> Result<Option<OtherState>> {
+        self.call(|w| Ok(w.folders.entry(self.device).or_default().0.clone()))
+    }
+
+    fn merged(&self, id: &str) -> Result<()> {
+        self.call(|w| {
+            let other = &mut w.folders.entry(self.device).or_default().0;
+            if other.as_ref().is_none_or(|o| o.id != id) {
+                return Err(Error::new(ErrorKind::NotFound, "That isn't the other state of this app any more."));
+            }
+            *other = None;
+            Ok(())
+        })
+    }
+
+    fn set_device_files(&self, globs: &[&str]) -> Result<()> {
+        let bad = |g: &&str| g.is_empty() || g.len() > 200 || g.trim_end_matches('/').split('/').any(|p| matches!(p, "" | "." | ".."));
+        if globs.len() > 64 || globs.iter().any(bad) {
+            return Err(Error::new(ErrorKind::Invalid, "A device file is a path from the top of the app's folder."));
+        }
+        let globs = globs.iter().map(|g| (*g).to_owned()).collect();
+        self.call(|w| {
+            w.folders.entry(self.device).or_default().1 = globs;
+            Ok(())
+        })
     }
 
     fn delete_zone(&self, zone: &str) -> Result<()> {
