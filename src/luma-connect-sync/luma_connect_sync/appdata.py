@@ -59,7 +59,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, replaced_library, shares, shrunk_library,
+    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, replaced_library, share, shares, shrunk_library,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, passed_on, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -1245,11 +1245,12 @@ class AppData(Journal, Versions, OldPlace):
             return {}
 
     def _remember_rows(self, target: Target, base: dict, look: dict, moved: bool) -> None:
-        """Notes the databases of the common state, and which of them the app saves as a new file ("renews": the first one seen).
-        Only a library that goes on shows that: in the same folder, with nothing else missing and no fewer rows than before; one
-        that was begun anew is a new file, too. An app that writes into its file doesn't do it, whatever was seen before."""
+        """Notes the databases of the common state, and which of them the app saves as a new file ("renews": the contents of the
+        first two seen, or True and one that has all that was in it). Only a library that goes on shows that: in the same
+        folder, with nothing else missing and no fewer rows than before; one that was begun anew is a new file, too. An app
+        that writes into its file doesn't do it, whatever was seen before."""
         account, contents, was, now = view(base, self.arch), look["_rows"], self._rows(target), {}
-        renews = {rel: content for rel, content in (self.info(target.app).get("renews") or {}).items() if rel in account}
+        renews = {rel: list(seen) for rel, seen in (self.info(target.app).get("renews") or {}).items() if rel in account}
         goes_on = not moved and not self._gone(base, look)[0]
         for rel, entry in account.items():
             if entry.get("c") and rel in contents and contents[rel][0] == entry["c"]:
@@ -1258,8 +1259,8 @@ class AppData(Journal, Versions, OldPlace):
                 now[rel], here = was[rel], contents.get(rel)            # the app wrote since: into this file, or as a new one
                 if here and here[1] == was[rel][1]:
                     renews.pop(rel, None)
-                elif here and goes_on and here[3] >= was[rel][3]:
-                    renews.setdefault(rel, here[0])
+                elif here and goes_on and here[3] >= was[rel][3] and len(seen := renews.setdefault(rel, [])) < 2 and here[0] not in seen:
+                    seen.extend([True, here[0]] if not seen and here[2] and share(was[rel][2], here[2]) == 1 else here[:1])
         if renews != (self.info(target.app).get("renews") or {}):
             self.set_info(target.app, renews=renews)
         if now != was:
@@ -1282,7 +1283,7 @@ class AppData(Journal, Versions, OldPlace):
         have = {one for rel, entry in now.items() if entry["t"] != "d" for one in what(now, rel)}
         there = {rel for rel in files if rel in now and now[rel]["t"] != "d"}
         return ([rel for rel in files if rel not in there and not what(was, rel) & have],
-                [rel for rel in there if not what(was, rel) & what(now, rel) and rel not in SETTINGS_KEYFILES], len(files))
+                [rel for rel in there if not what(was, rel) & what(now, rel)], len(files))
 
     def _libraries(self, target: Target, base: dict, look: dict) -> set[str]:
         """What became of the databases of the common state: the words of replaced_library(). A reset app may keep its
@@ -1312,6 +1313,7 @@ class AppData(Journal, Versions, OldPlace):
         base = base.get("given") or base.get("chosen") or base          # what the folder was given last
         gone, changed, count = self._gone(base, look)
         moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
+        changed = [rel for rel in changed if rel not in SETTINGS_KEYFILES or moved and count == 1]     # settings say it only where they are all there was
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
         if not moved:

@@ -202,6 +202,28 @@ class BeganAnew(one.OneStateTests):
         at.unlink(); shapes.make(at, app, self.rng, False)
         self.goes_on(1, 0)
 
+    def test_a_small_one_that_is_always_a_new_file_and_goes_on(self) -> None:
+        """Everything that was in it is in the new file, too: no app that begins anew does that, so it is known the first time."""
+        at = self.start(app := shapes.Prefs(), (), uses=0)
+        for what in (lambda db: app.add(db, self.rng, 1), lambda db: app.all_of_them(db, self.rng), lambda db: app.all_of_them(db, self.rng)):
+            shapes.change(at, app, self.rng, what, "anew")
+            self.goes_on(0, 0)
+
+    def test_settings_were_all_there_was(self) -> None:
+        """Installed again, opened, and the app wrote its settings file: the account's settings come back."""
+        name = appdata.SETTINGS_KEYFILES[0]
+        self.put(self.a, name, b"[ui]\nsize=3\n")
+        self.sync(self.a, self.b, self.a)
+        before, folder = self.files(self.a), self.b.target(APP).folder
+        aside = folder.rename(folder.with_name("removed"))
+        self.put(self.b, name, b"[ui]\nsize=1\n")
+        shutil.rmtree(aside)
+        self.assertEqual((self.after()[1], self.files(self.b)), (before, before))
+        self.assertEqual(len(self.told()), 1)
+        self.put(self.b, name, b"[ui]\nsize=5\n")
+        self.assertEqual(self.after()[1], self.files(self.b))
+        self.assertEqual((self.files(self.b)[name], len(self.told())), (b"[ui]\nsize=5\n", 1), "a change of the settings is one")
+
     def test_a_habit_that_was_none(self) -> None:
         """A new file was taken for the app's way of saving; then the app writes into it."""
         at = self.start(app := shapes.Notes(), uses=1, how="anew")
@@ -212,8 +234,8 @@ class BeganAnew(one.OneStateTests):
         self.assertNotIn(DB, renews())
 
     def test_a_small_one_alone_that_is_always_a_new_file(self) -> None:
-        """Nothing else tells, so the first time it counts as begun anew; from then on it is known to be saved like that."""
-        at = self.start(app := shapes.Counter(), (), uses=1, how="anew")
+        """Nothing else tells, so the first two times it counts as begun anew; from then on it is known to be saved like that."""
+        at = self.start(app := shapes.Counter(), (), uses=2, how="anew")
         told = len(self.told())
         for _ in range(3):
             shapes.change(at, app, self.rng, lambda db: app.all_of_them(db, self.rng), "anew")

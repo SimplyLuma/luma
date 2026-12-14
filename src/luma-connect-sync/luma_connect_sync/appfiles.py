@@ -337,8 +337,8 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     than half as many; "less": and most of them are still there (an app's own first rows), or the app always writes new files.
     "most": most of it, in another file. "much": most of it, deleted in the same one, or a part that may be all the person
     had, or nobody can read it any more. "" else.
-    ``known``, ``now``: [content, which file, some rows, how many, changes counted, size, what was in the first new file
-    the app was seen to save it as, with most of its rows]; ``whole``: the rows of all the app's databases.
+    ``known``, ``now``: [content, which file, some rows, how many, changes counted, size, what was in the new files the app
+    was seen to save it as (AppData._remember_rows)]; ``whole``: the rows of all the app's databases.
 
     Another database is one with fewer changes counted (that only grows), another file, or a smaller one: with half of the
     rows at most the app began anew. Of an app that writes a new file each time it saves only the count tells this; else
@@ -353,7 +353,7 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
         return ""
     left, fewer = min(left, has / had), 2 * has <= had
     other = now[1] != known[1] or sizes < size and counts is not None and counts in (count, 1, 2, 3, 4)
-    renews = renews not in (None, now[0])         # the first time nobody can tell
+    renews = len([one for one in renews or () if one != now[0]]) >= (2 if had < ENOUGH else 1)        # the first time nobody can tell
     proven = count is not None and counts is not None and counts < count or not renews and other
     if had < ENOUGH:
         if left == 1 or not (proven and not renews or other and has < had and left <= 0.5):
