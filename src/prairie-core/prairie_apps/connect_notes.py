@@ -1568,20 +1568,15 @@ class NotesDeltaSync:
                 elif not same and not conflict.get("deleted"):
                     title = str(conflict.get("title", "")) or "Untitled page"
                     folder = conflict.get("folder_id")
-                    try:
-                        store.get_folder(folder) if isinstance(folder, str) else None
-                    except KeyError:
-                        folder = None
-                    copy = store.create_note(folder_id=folder if isinstance(folder, str) else None,
-                                             title=f"{title}{CONFLICT_SUFFIX}")
                     body = str(conflict.get("body", ""))
                     pictures = [sha for sha in conflict.get("attachments", []) or [] if _is_sha(sha)]
                     for sha in pictures:
                         if self._fetch_picture(sha) != PICTURE_HERE:
                             self.record["absent"][sha] = self.clock()
                     runs = self._runs_for(body, pictures, None)
-                    store.update_note(copy.id, title=copy.title, body=body, runs=runs)
-                    store.remember_kept_version(version)
+                    # In one step: a pass cut off half way would leave an empty page, which goes up.
+                    store.keep_other_copy(version, title=f"{title}{CONFLICT_SUFFIX}", body=body, runs=runs,
+                                          folder_id=folder if isinstance(folder, str) else None)
                     kept_versions.append(version)
                     del kept_versions[:-MAX_KEPT_VERSIONS]
                     kept += 1

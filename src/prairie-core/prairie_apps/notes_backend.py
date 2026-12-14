@@ -145,13 +145,6 @@ class NotesStore:
         return self.connection.execute(
             "SELECT 1 FROM kept_versions WHERE version=?", (version,)).fetchone() is not None
 
-    def remember_kept_version(self, version: str) -> bool:
-        """False when this version was already kept."""
-        with self.connection:
-            cursor = self.connection.execute(
-                "INSERT OR IGNORE INTO kept_versions(version,kept_at) VALUES (?,?)", (version, _now()))
-        return cursor.rowcount == 1
-
     def keep_other_copy(self, version: str, *, title: str, body: str,
                         runs: tuple[dict[str, object], ...], folder_id: str | None) -> Note | None:
         """Keep one version of a page as a page of its own, once: the guard
