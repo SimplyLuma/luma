@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import stat
+import tempfile
 import time
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from .account import SyncStateError
 from .appdisk import write_note
 from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, _stat_key, decided, manifest_state, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
-from .apptargets import Target, denied, safe_relative
+from .apptargets import SQLITE_SUFFIXES, Target, denied, safe_relative
 from .appuse import boottime
 from .hub import HubError
 
@@ -32,6 +33,9 @@ SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long aft
 SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
 GONE_DAYS = 7                    # a device not seen this long is named with what only it has
 FLIPS, FLIP_DAYS = 3, 7          # this many states replaced in this time, of two devices: the app is open on both
+
+
+SETTINGS_COPY = ".luma-settings.json"       # in a copy that an earlier version kept of a whole state: the app's settings, {dconf path: dump}
 
 
 class Versions:
@@ -72,7 +76,7 @@ class Versions:
                 at = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M")))
             except ValueError:
                 at = int(version.stat().st_mtime)
-            files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
+            files = sorted("settings" if p.name == SETTINGS_COPY else p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
             out.append({"label": version.name, "device": device, "at": at, "files": files[:50]})
         told = self.local.get(f"copies:{app}", {})
         now, agree = {row["label"]: told.get(row["label"]) or self.now() for row in out}, self._clocks_agree()
@@ -88,16 +92,32 @@ class Versions:
         version = root / label
         if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
             raise SnapshotAborted("That copy isn't kept on this device any more.")
-        replaced = []
-        for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
-            rel = source.relative_to(version).as_posix()
+        replaced, who = [], self.device_name or "this device"
+        sources = {p.relative_to(version).as_posix(): p for p in sorted(version.rglob("*")) if p.is_file() and not p.is_symlink()}
+        if settings := sources.pop(SETTINGS_COPY, None):
+            from .appdata import dconf_dump, dconf_load, dconf_paths
+            dumps, paths = json.loads(settings.read_text()), dconf_paths(target.app) if target.kind == "flatpak" else []
+            if now := {path: dump for path in paths if (dump := dconf_dump(path))}:
+                with tempfile.TemporaryDirectory(dir=self.root) as scratch:
+                    (copy := Path(scratch) / SETTINGS_COPY).write_text(json.dumps(now))
+                    self.keep_version(target, SETTINGS_COPY, copy, who)
+            for path in paths:
+                if isinstance(dumps.get(path), str):
+                    dconf_load(path, dumps[path])
+        for rel in sources:
+            for suffix in SQLITE_SUFFIXES:      # the log of the database that goes would be read into this one
+                log_here = target.folder / f"{rel}{suffix}"
+                if f"{rel}{suffix}" not in sources and safe_relative(rel) and log_here.is_file() and not log_here.is_symlink():
+                    self.keep_version(target, f"{rel}{suffix}", log_here, who)
+                    log_here.unlink()
+        for rel, source in sources.items():
             if not safe_relative(rel):
                 raise SnapshotAborted("a kept version names a path outside the app's folder")
             current = target.folder / rel
             if current.is_symlink() or current.parent.resolve() != target.folder.resolve() / Path(rel).parent:
                 raise SnapshotAborted("a kept version would write through a link")
             if current.is_file():
-                self.keep_version(target, rel, current, self.device_name or "this device")
+                self.keep_version(target, rel, current, who)
             current.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, current, follow_symlinks=False)
             replaced.append(rel)

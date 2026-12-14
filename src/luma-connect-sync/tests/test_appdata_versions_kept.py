@@ -28,6 +28,22 @@ class KeptTests(one.OneStateTests):
         row, = self.b.appdata.versions(self.b.target(APP))
         return row
 
+    def test_a_copy_an_earlier_version_kept_of_a_whole_state(self) -> None:
+        """Files, a database without its log, and the settings beside them: listed, used whole, and what it replaces is kept."""
+        self.put(self.a, "data/lib.db", b"now"), self.put(self.a, "data/lib.db-wal", b"log of now"), self.sync(self.a)
+        target, label = self.a.target(APP), "20261214-1200 A (replaced by another device)"
+        kept = self.a.appdata.versions_root / APP / label
+        (kept / "data").mkdir(parents=True)
+        (kept / "data/lib.db").write_bytes(b"then"), (kept / ".luma-settings.json").write_text('{"/org/example/": "[/]\\nkey=1\\n", "/other/": "x"}')
+        row, = self.a.appdata.kept_versions(APP)
+        self.assertEqual((row["label"], row["files"]), (label, ["data/lib.db", "settings"]))
+        loaded = []
+        with mock.patch.object(appdata, "dconf_paths", lambda _app: ["/org/example/"]), mock.patch.object(appdata, "dconf_dump", lambda _path: "[/]\nkey=2\n"), \
+                mock.patch.object(appdata, "dconf_load", lambda *row: loaded.append(row)):
+            self.a.appdata.use_copy(target, label)
+        self.assertEqual((self.files(self.a), loaded), ({"data/lib.db": b"then"}, [("/org/example/", "[/]\nkey=1\n")]))
+        self.assertEqual(sorted(name for row in self.a.appdata.kept_versions(APP) for name in row["files"]), ["data/lib.db", "data/lib.db-wal", "settings"])
+
     def test_the_only_copy_of_a_large_file_stays(self) -> None:
         row = self.replaced()
         target = self.b.target(APP)
