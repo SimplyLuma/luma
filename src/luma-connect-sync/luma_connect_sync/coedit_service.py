@@ -33,10 +33,13 @@ import json
 import logging
 import os
 import random
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from urllib.parse import quote
 
 import gi
 gi.require_version("Gio", "2.0")
@@ -91,6 +94,16 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
     return parser.get("Application", "name", fallback="")
 
 
+def _last_checked(mark: dict) -> bool:
+    """Whether the Notes library is the one the last pass looked at: that left a mark in it."""
+    try:
+        with closing(sqlite3.connect(f"file:{quote(mark['path'])}?mode=ro", uri=True, timeout=2)) as library:
+            row = library.execute("SELECT value FROM metadata WHERE key='sync-owner'").fetchone()
+        return bool(row) and json.loads(row[0]).get("mark") in (mark["mark"], mark.get("was", mark["mark"]))
+    except (OSError, sqlite3.Error, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
 def check_library(app: str, doc: str, registration, *, joining: bool = False) -> None:
     """Refuse live editing of notes that aren't the signed-in account's, whatever Notes asks for (an older one
     doesn't look). prairie-core-apps keeps the record, ``libraries.json`` (prairie_apps/connect_library.py); a
@@ -103,15 +116,18 @@ def check_library(app: str, doc: str, registration, *, joining: bool = False) ->
     try:
         data = json.loads((connect_directory() / "libraries.json").read_text())
         signed, held = data["signed_in"], data["held"]
-        left = data.get("libraries", {}).get("notes", {}).get("left") or ()
+        entry = data.get("libraries", {}).get("notes", {})
+        left, mark = entry.get("left") or (), entry.get("mark")
         known = (signed.get("account")
                  and signed.get("registration") == hashlib.sha256(registration.device.encode()).hexdigest())
     except FileNotFoundError:
         return
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        known, held, left = False, {}, ()
+        known, held, left, mark = False, {}, (), None
     if not known or "notes" in held or doc in left:
         raise PermissionError("These notes don't sync with the Luma account signed in here.")
+    if mark and not _last_checked(mark):
+        raise PermissionError("The Notes library was replaced since the last sync.")
     if joining:
         try:
             state = json.loads((connect_directory() / "sync-state.json").read_text())

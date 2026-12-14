@@ -128,6 +128,8 @@ class Libraries(unittest.TestCase):
         import hashlib
         import json
         import os
+        import sqlite3
+        from contextlib import closing
         from unittest import mock
         from luma_connect_sync import coedit_service
         from luma_connect_sync.hub import Registration
@@ -163,6 +165,24 @@ class Libraries(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 check()
             check(doc="another")
+            # A library put back since the last pass: that left a mark in the one it looked at.
+            library = root / "notes ?#1.sqlite3"
+            with closing(sqlite3.connect(library)) as database:
+                database.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)")
+                database.execute("INSERT INTO metadata VALUES('sync-owner', ?)", (json.dumps({"mark": "m2"}),))
+                database.commit()
+            for mark, allowed in (({"mark": "m2"}, True), ({"mark": "m3", "was": "m2"}, True), ({"mark": "m3"}, False),
+                                  ({"mark": "m2", "path": str(root / "gone")}, False)):
+                record()
+                data = json.loads((connect / "libraries.json").read_text())
+                data["libraries"]["notes"]["mark"] = {"path": str(library), **mark}
+                (connect / "libraries.json").write_text(json.dumps(data))
+                with self.subTest(mark=mark):
+                    if allowed:
+                        check(doc="another")
+                    else:
+                        with self.assertRaises(PermissionError):
+                            check(doc="another")
             (connect / "libraries.json").write_text("{")
             with self.assertRaises(PermissionError):
                 check(doc="another")

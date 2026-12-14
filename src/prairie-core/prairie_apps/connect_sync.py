@@ -621,6 +621,9 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     if collaboration_only and (dry_run or http is None or transport is not send_json):
         raise ConnectError('Live collaboration requires the authenticated Hub transport.')
     for _round in range(MAX_SETTLE_ROUNDS):
+        if not dry_run and load_identity(environment) is not None:
+            from .connect_library import note_use
+            note_use(environment)       # before any waiting: a backup may be made meanwhile
         if settle > 0:
             sleep(settle)
         before = stamp()
@@ -746,6 +749,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         candidate = notes_sync(libraries)(address=address, token=identity.token, device_id=identity.device_id,
                                    http=http, state=state, scope=scope, store_path=notes_store,
                                    observed_at=observed_at, away=libraries.pages_away())
+        candidate.library_mark = libraries.notes_mark()
         try:
             if candidate.supported():
                 notes_delta = candidate

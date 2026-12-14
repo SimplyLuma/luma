@@ -236,6 +236,7 @@ class NotesDeltaSync:
         # changed here in that time that couldn't be dealt with yet; after the first pass only those are looked at.
         self.away = away
         self.left: set[str] = set()
+        self.library_mark: str | None = None       # of the library this pass was allowed to sync (connect_library.py)
         self._waiting: set[str] = set()
         self.address = address
         self.token = token
@@ -415,6 +416,7 @@ class NotesDeltaSync:
         self.revived, self.recalled, self._written = set(), set(), False
         store = NotesStore(self.store_path)
         try:
+            self._same_library(store)
             self.versions, here = notes_versions.rows(store), notes_versions.library(store)
             for note_id, written in notes_versions.apart(store).items():
                 if note_id not in acked:
@@ -539,11 +541,17 @@ class NotesDeltaSync:
                 return None
         return self._since is not None and item["id"] not in self._since
 
+    def _same_library(self, store: NotesStore) -> None:
+        from .connect_sync import ConnectError
+        if self.library_mark and (notes_versions.owner(store) or {}).get("mark") != self.library_mark:
+            raise ConnectError("The Notes library was replaced during this sync. The next sync looks at it first.")
+
     def _exchange(self) -> dict | None:
         from .connect_sync import ConnectError
         acked: dict[str, dict] = self.record["notes"]
         store = NotesStore(self.store_path)
         try:
+            self._same_library(store)
             withheld = self.record["withheld"]
             live = [note for note in store.list_notes()
                     if note.id not in self._waiting and withheld.get(note.id) != note.modified_at]

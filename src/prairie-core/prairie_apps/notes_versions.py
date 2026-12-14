@@ -108,12 +108,21 @@ def owner(store) -> dict | None:
     return said if isinstance(said, dict) and isinstance(said.get("account"), str) and isinstance(said.get("sign_ins"), list) else None
 
 
-def put_owner(store, account: str, sign_ins: list[str]) -> None:
-    said = {"account": account, "sign_ins": sign_ins}
+def put_owner(store, account: str, sign_ins: list[str], mark: str = "") -> None:
+    said = {"account": account, "sign_ins": sign_ins, **({"mark": mark} if mark else {})}
     if said != owner(store):
         with store.connection:
             store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                                      (OWNER, json.dumps(said, sort_keys=True)))
+
+
+def used(store, sign_in: str) -> dict:
+    """The library, also when nobody knows whose, is used under this sign-in from now on."""
+    said = owner(store) or {"account": "", "sign_ins": []}
+    if sign_in not in said["sign_ins"]:
+        said["sign_ins"].append(sign_in)
+        put_owner(store, said["account"], said["sign_ins"], said.get("mark", ""))
+    return said
 
 
 def renew_library(connection, *seen) -> list:
