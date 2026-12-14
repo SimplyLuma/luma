@@ -9,8 +9,8 @@ by that record, never by an empty page:
   written in since, or brought back after a deletion the account had, it is taken whole, as a page never seen here.
 - Delete Now is passed on when the question said so (``everywhere``) and the account has the deletion: the host is
   told once which deletion it was, by its revision, and which version this device last had in common with it. What the
-  host refuses is let go: the page was restored or deleted again meanwhile, or holds text of another device that never
-  came here. Delete Now removes only what this device knew, so that page keeps its own 30 days everywhere else.
+  host refuses is let go: the page was restored or deleted again meanwhile, or holds text, formatting or handwriting of
+  another device that never came here. Delete Now removes only what this device knew, so that page keeps its own 30 days everywhere else.
 - Here, a page another device cleared by Delete Now is cleared only while it lies in Recently Deleted from that very
   deletion, with nothing in it the account never had. Any other page keeps its own 30 days.
 """
@@ -37,7 +37,7 @@ class Cleared:
     favorite: bool
     etag: str                 # the page as it was cleared
     runs: str                 # its formatting
-    synced: dict              # {"etag", "meta"}: the version last synced
+    synced: dict              # {"etag", "meta", "lossy"}: the version last synced
 
 
 def cleared_pages(store: NotesStore) -> dict[str, Cleared]:
@@ -68,7 +68,8 @@ def pass_on(sync, store: NotesStore) -> None:
         memory = page.everywhere and followed(sync, store, page.id, any_sign_in=True)
         if memory and memory.get("at") == page.deleted_at:
             # (A deletion followed by an earlier version of this app names its text here: only the same text passes.)
-            entries[page.id] = {"id": page.id, "rev": memory["rev"], "etag": memory.get("synced") or memory["etag"]}
+            entries[page.id] = {"id": page.id, "rev": memory["rev"], "etag": memory.get("synced") or memory["etag"],
+                                **({"meta_etag": memory["synced_meta"]} if memory.get("synced_meta") else {})}
     wanted = sorted(entries)
     for start in range(0, len(wanted), MOST):
         reply = sync.http.post_json(f"{sync.address}/api/hub/sync/notes/changes", {

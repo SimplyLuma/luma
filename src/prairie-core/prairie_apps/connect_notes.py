@@ -81,7 +81,7 @@ from . import notes_clearing, notes_versions
 from .connect_guard import mass_drop
 from .connect_notes_clearing import OFFERED, cleared_pages, deletion_stands, follow, pass_on
 from .connect_notes_deletions import (
-    _changes, _Later, _looked, brought_back, deletion_memory, follow_records, forget_listed, library_changed,
+    _changes, _Later, _looked, all_there, brought_back, deletion_memory, follow_records, forget_listed, library_changed,
     move_to_recently_deleted, not_brought_back, still_deleted,
 )
 from .notes_attachments import (
@@ -824,12 +824,15 @@ class NotesDeltaSync:
                         acked.pop(note_id, None)   # The version deleted here is the newer one: its text is kept.
                     if still_deleted(self, store, gone, item, revision, back=note_id in back):
                         # Deleted here after this very text: delete it there.
-                        acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names), **_meta_fields(None, item.get("meta"))}
+                        acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
+                        acked[note_id].update(_meta_fields(None, item.get("meta"), lossy=not all_there(
+                            self, store, gone, {"etag": etag, "meta": _details_digest(item)})))
                         continue
                     _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
                          "bringing it back")
                 elif note_id in cleared and deletion_stands(self, store, cleared[note_id], item, revision, back=note_id in back):
-                    acked[note_id] = {"etag": etag, "sent": ""}
+                    acked[note_id] = {"etag": etag, "sent": "", **_meta_fields(
+                        None, item.get("meta"), lossy=bool(cleared[note_id].synced.get("lossy")))}
                     continue
                 if self._take(store, item, gone):
                     counts["received"] += 1

@@ -504,8 +504,8 @@ class NotesStore:
     def account_deletion(self, note_id: str) -> dict | None:
         """{"scope", "rev", "etag", "at", "kept"}: the last deletion record followed for this page, the page's
         version then, when it was deleted here, and what Notes said of text that was never synced ("" if none).
-        Also "synced", the version this device last had in common with the account, and "changed", where something in the
-        page was never sent (connect_notes_deletions.deletion_memory)."""
+        Also "synced" and "synced_meta", the version this device last had in common with the account, and "changed", where
+        something in the page was never sent (connect_notes_deletions.deletion_memory)."""
         row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (DELETION_KEY + note_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
@@ -622,7 +622,8 @@ class NotesStore:
             "SELECT value FROM metadata WHERE key IN (?,?)", ("sync-version:" + note.id, "cloud-ack:" + note.id)).fetchone()
         try:
             known = json.loads(row[0]) if row else {}
-            synced = {"etag": known.get("etag"), "meta": known.get("meta") or known.get("meta_etag")}
+            synced = {"etag": known.get("etag"), "meta": known.get("meta") or known.get("meta_etag"),
+                      "lossy": bool(known.get("lossy"))}
         except (ValueError, AttributeError):
             synced = {}
         return {"at": note.deleted_at, "folder": note.folder_id, "favorite": note.favorite, "now": bool(everywhere),

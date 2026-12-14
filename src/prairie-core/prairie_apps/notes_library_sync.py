@@ -9,7 +9,7 @@ import uuid
 from . import notes_clearing, notes_versions
 from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
 from .connect_notes_clearing import OFFERED, cleared_pages, deletion_stands, follow, pass_on
-from .connect_notes_deletions import brought_back, deletion_memory, follow_records, forget_listed, still_deleted
+from .connect_notes_deletions import all_there, brought_back, deletion_memory, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
@@ -311,8 +311,10 @@ class NotesLibrarySync:
                     continue
                 if mine is not None and mine.deleted_at is not None:
                     if still_deleted(records,store,mine,item,back=note_id in back):
+                        theirs = {'etag':item['etag'],'meta_etag':item['meta_etag']}
+                        lossy = not all_there(records,store,mine,theirs)
                         with store.connection:     # The deletion goes up below.
-                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)},item['modified_at'])
+                            self._remember(store,note_id,{**theirs,'sent':expected,'content':self._content(item),'lossy':lossy},item['modified_at'])
                         continue
                     try:
                         self._write(store,item,expected)
@@ -321,7 +323,8 @@ class NotesLibrarySync:
                     continue
                 if mine is None and note_id in cleared and deletion_stands(records,store,cleared[note_id],item,back=note_id in back):
                     with store.connection:     # The deletion goes up below.
-                        self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)},item['modified_at'])
+                        self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item),
+                                                     'lossy':bool(cleared[note_id].synced.get('lossy'))},item['modified_at'])
                     continue
                 mine_content = self._content(payload(store,mine)) if mine else None
                 try:

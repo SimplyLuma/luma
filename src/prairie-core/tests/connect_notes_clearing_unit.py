@@ -14,6 +14,7 @@ from connect_notes_deletions_unit import Case, Hub
 from prairie_apps import notes_clearing
 from prairie_apps.connect_sync import ConnectError
 from prairie_apps.notes_backend import NotesStore
+from prairie_apps.notes_sync_metadata import digest
 
 
 class ClearingHub(Hub):
@@ -52,7 +53,8 @@ class ClearingHub(Hub):
                 continue
             reason = ("unknown" if row is None else "live" if not row["deleted"] else
                       "changed" if row["rev"] != entry["rev"] and not row.get("cleared") else
-                      "other_text" if row["etag"] != entry["etag"] and not row.get("cleared") else "")
+                      "other_text" if not row.get("cleared") and (row["etag"] != entry["etag"] or row["meta"] is not None
+                                                                  and digest(row["meta"]) != entry.get("meta_etag")) else "")
             if reason:
                 refused.append({"id": entry["id"], "reason": reason})
                 continue
@@ -72,6 +74,8 @@ def clear(store: NotesStore, *ids: str, everywhere: bool = False) -> None:
 class SystemSync(Case):
     """Two devices with the system's sync."""
     clears = True
+    #: Something the page's text and its etag say nothing of.
+    strokes = {"start": 0, "end": 0, "style": "ink", "id": "layer", "src": "a" * 64 + ".ink"}
 
     def setUp(self) -> None:
         patch = mock.patch.object(notes_clearing, "CLEARING", True)
@@ -81,6 +85,9 @@ class SystemSync(Case):
         self.hub.__class__, self.hub.clears, self.hub.refusals = ClearingHub, self.clears, []
         self.hub.refuses = True
         self.stores = {"a": self.a.store, "b": self.b.store}
+        for store in self.stores.values():
+            (store.path.parent / "attachments").mkdir(exist_ok=True)
+            (store.path.parent / "attachments" / self.strokes.get("src", "none")).write_bytes(b"made-up handwriting")
 
     def go(self, names: str) -> None:
         for name in names:
@@ -273,6 +280,53 @@ class SystemSync(Case):
         self.assertEqual(self.bin("a"), {sent: "text 0", met: "text 1", back: "text 2"})
         self.quiet()
 
+    def test_strokes_of_another_device_that_never_came_here_stay_there(self) -> None:
+        followed, owed, _ = self.pages()
+        for page in (followed, owed):
+            self.edit("b", page, self.stores["b"].get_note(page).body, (self.strokes,))
+        self.stores["a"].soft_delete_note(owed)
+        clear(self.stores["a"], owed, everywhere=True)      # nobody knows of the deletion yet
+        self.go("b")
+        self.stores["b"].soft_delete_note(followed)
+        self.go("ba")
+        self.assertEqual([run["style"] for run in self.stores["a"].get_note(owed).runs], [self.strokes["style"]],
+                         "written in there before the deletion got there: the page is back, whole")
+        clear(self.stores["a"], followed, everywhere=True)
+        self.go("ab")
+        self.assertEqual((self.hub.refusals, self.bin("a"), self.bin("b")), (["other_text"], {}, {followed: "text 0"}))
+        self.assertEqual([run["style"] for run in self.stores["b"].get_note(followed).runs], [self.strokes["style"]])
+        self.quiet()
+        self.assertEqual(len(self.wishes()), 1)
+
+    def test_deleted_on_both_where_one_has_strokes_the_other_never_saw(self) -> None:
+        page, *_ = self.pages()
+        self.edit("b", page, "text 0", (self.strokes,))
+        self.go("b")
+        self.stores["a"].soft_delete_note(page)             # its deletion goes up: the text is the one deleted here
+        self.stores["b"].soft_delete_note(page)
+        self.go("ab")
+        self.assertEqual(self.hub.live() & {page}, set())
+        clear(self.stores["a"], page, everywhere=True)
+        self.go("ab")
+        self.assertEqual((self.hub.refusals, self.bin("b")), (["other_text"], {page: "text 0"}))
+        self.quiet()
+
+    def test_a_page_taken_without_its_details(self) -> None:
+        """What the record says of the details then is the host's, not what came here."""
+        page, *_ = self.pages()
+        key = "sync-version:" if type(self) is SystemSync else "cloud-ack:"
+        with self.stores["a"].connection as connection:
+            connection.execute("UPDATE metadata SET value=json_set(value,'$.lossy',json('true')) WHERE key=?", (key + page,))
+        for record in self.a.state.values():
+            if isinstance(record, dict) and page in record.get("notes", ()):
+                record["notes"][page]["lossy"] = True
+        self.stores["a"].soft_delete_note(page)
+        clear(self.stores["a"], page, everywhere=True)
+        self.go("ab")
+        self.assertEqual((self.hub.refusals, self.bin("b")), (["other_text"], {page: "text 0"}))
+        self.assertNotIn("meta_etag", self.wishes()[0])
+        self.quiet()
+
     def test_changes_made_here_and_never_sent_go_along(self) -> None:
         mine, theirs, _ = self.pages()
         for page in (mine, theirs):
@@ -363,6 +417,8 @@ class SystemSync(Case):
 
 class StandaloneApp(SystemSync):
     """The same, with the standalone app's own sync."""
+    strokes = {"start": 0, "end": 4, "style": "bold"}       # ink needs its file there: notes_library_sync_unit
+
     def setUp(self) -> None:
         super().setUp()
         from notes_library_sync_unit import DeletionTests
