@@ -393,7 +393,8 @@ class AppData(Journal, Versions, OldPlace):
         changed here since the common state stay and go out, unless others changed them, too: then both are kept."""
         look, common = self.look(target, None), base.get("dconf") or {}
         remote = self.remote_manifest(target, head) if head else None
-        if remote is None or any(entry["t"] != "d" for entry in view(look, self.arch).values()) or look["left_out"] or look["dconf"] != common != (remote.get("dconf") or {}):
+        if remote is None or any(entry["t"] != "d" for entry in view(look, self.arch).values()) or look["left_out"] or look["dconf"] != common != (remote.get("dconf") or {}) or \
+                self._decide(target, None, look, remote).act is not Act.TAKE:
             return self.info(target.app).get("base"), None
         changed = look["dconf"] != common
         self._take(target, head, {**remote, "dconf": look["dconf"]} if changed else remote, look, remote if changed else None)     # type: ignore[arg-type]
