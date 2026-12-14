@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A library that says whose it is, put back at any moment: never another account's text in this one, and no
 question where none is needed. Made-up data."""
+import os
 import sqlite3
 import time
 import unittest
@@ -388,6 +389,96 @@ class Moments(mod.PutBack):
             self.assertLessEqual(len(opened), 2)
             self.edit(one, "more of A"); library.why_held("notes", self.env); self.assertLessEqual(len(opened), 3)
             opened.clear(); library.held_row("notes", self.env); self.assertEqual(opened, [], "status only reads")
+
+    def test_replaced_in_place_with_the_same_size_and_time(self):
+        """cp -p over the file, no -wal on either side: the window's answer and who uses it."""
+        self.join("A"); self.write("a", "of A"); self.sync(); self.close(); path = sync.notes_store_path(self.env)
+        library._asked.clear(); self.assertEqual(library.why_held("notes", self.env), "")
+        library.why_held("notes", self.env)
+        at = path.stat(); raw = path.read_bytes(); mark = self.owner()["mark"].encode(); self.close()
+        now = path.stat(); self.assertEqual(now.st_size, at.st_size)
+        with open(path, "r+b") as file: file.write(raw.replace(mark, b"0" * 16))
+        os.utime(path, ns=(now.st_atime_ns, now.st_mtime_ns))
+        self.assertNotEqual(library.why_held("notes", self.env), "")
+
+    def taken_up(self, back):
+        self.join("A"); self.write("a", "of A"); self.sync(); self.switch("B"); self.sync(); one = self.write("b", "of B")
+        self.switch("A"); self.sync(); self.sync(); saved = self.save("s"); time.sleep(1.1)
+        self.edit(one, "A goes on")
+        if back in ("sent between", "put back"): self.sync()
+        if back in ("sent between", "unsent"): time.sleep(1.1); self.edit(one, "of B")      # A's own words now
+        self.sync(); self.sync()
+        return saved, one
+
+    def test_changed_and_changed_back(self):
+        for back in ("sent between", "unsent"):
+            with self.subTest(back=back):
+                self.setUp(); self.taken_up(back); self.sync()
+                self.assertEqual(self.all(), ["of A", "of B"], "A wrote it itself")
+
+    def test_put_back_after_it_was_changed_back(self):
+        """The account has the very words; nothing may be lost, doubled or go on for ever."""
+        for back in ("sent between", "put back"):
+            with self.subTest(back=back):
+                self.setUp(); saved, one = self.taken_up(back); had = self.all(); self.put_back(saved)
+                for _ in range(3): self.sync()
+                here = self.bodies(); sent = []
+                self.assertEqual(self.all(), had); self.assertIn("of B", here); self.assertIn("of A", here)
+                if back == "put back": self.assertIn("A goes on", here)
+                post = type(self.hub).post_json
+                with mock.patch.object(type(self.hub), "post_json", lambda h, *a, **k: (sent.append(a[0]), post(h, *a, **k))[1]):
+                    for _ in range(3): self.sync()
+                self.assertEqual((sent, self.bodies(), self.all()), ([], here, had))
+                self.edit(one, "taken up again"); self.sync(); self.sync()
+                self.assertIn("taken up again", self.all())
+
+    def test_settles_after_another(self):
+        """Replaced once between look and mark: how many passes fail, and nothing is left of it."""
+        for what in ("b_time", "of_b", "own"):
+            with self.subTest(what=what):
+                self.setUp()
+                if what == "own": self.join("A"); self.write("a", "of A"); self.sync(); saved = self.save("s"); self.join("A")
+                else: saved = getattr(self, what)()
+                real, done = library.Libraries._reason, []
+                def reason(this, service, on):
+                    if service == "contacts" and not done: done.append(1); self.put_back(saved)
+                    return real(this, service, on)
+                failed = []
+                with mock.patch.object(library.Libraries, "_reason", reason):
+                    for _ in range(4):
+                        try: sync.push(environment=self.env, http=self.hub, force=True, out=__import__("io").StringIO()); failed.append(0)
+                        except sync.ConnectError: failed.append(1)
+                self.assertEqual((failed[1:], self.all()), ([0, 0, 0], ["of A"]))
+                self.assertEqual(self.reason(), library.OWNER_UNKNOWN if what == "of_b" else "")
+
+    def test_sync_off_or_held_library_marked_another(self):
+        """Held as another account's: a replacement meanwhile doesn't make the pass fail again and again."""
+        self.join("A"); self.write("a", "of A"); self.sync(); saved = self.save("s"); self.switch("B")
+        real, done = library.Libraries._reason, []
+        def reason(this, service, on):
+            if service == "contacts" and not done: done.append(1); self.put_back(saved)
+            return real(this, service, on)
+        with mock.patch.object(library.Libraries, "_reason", reason):
+            for _ in range(3): self.sync()
+        self.write("b", "of B"); self.sync(); self.switch("A")
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.reason()), (["of A"], ""))
+
+    def test_one_write_per_pass_state(self):
+        self.join("A"); self.write("a", "of A"); self.sync(); self.sync(); n = []
+        real = notes_versions.put_owner
+        with mock.patch.object(notes_versions, "put_owner", lambda *a: (n.append(1), real(*a))):
+            for _ in range(3): self.sync()
+        self.assertEqual(n, [])
+
+    def test_a_quiet_pass_leaves_the_files_alone(self):
+        """Notes open: else the next presence (every 15 s with someone else in the page) opens the library again,
+        its directory says so, and the path unit starts the next pass, for as long as the page is open."""
+        self.join("A"); self.write("a", "of A"); path = sync.notes_store_path(self.env); keep = self.store(); keep.list_notes()
+        for _ in range(3): self.sync()
+        files = lambda: [(f.stat().st_ino, f.stat().st_size, f.stat().st_ctime_ns) for f in (path, path.with_name(path.name + "-wal"))]
+        before = files(); self.sync()
+        self.assertEqual(files(), before)
 
     # ---- a pass cut off
     def test_cut_off_around_the_mark(self):

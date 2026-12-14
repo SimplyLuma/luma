@@ -104,7 +104,7 @@ def _last_checked(mark: dict) -> bool:
         files = []
         for name in (mark["path"], mark["path"] + "-wal"):
             found = Path(name)
-            files.append((found.stat().st_ino, found.stat().st_size, found.stat().st_mtime_ns) if found.exists() else None)
+            files.append((found.stat().st_ino, found.stat().st_size, found.stat().st_ctime_ns) if found.exists() else None)
         known = _marks.get(mark["path"])
         if known is None or known[0] != files:
             with closing(sqlite3.connect(f"file:{quote(mark['path'])}?mode=ro", uri=True, timeout=2)) as library:
