@@ -1175,10 +1175,9 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
                  BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
                  BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                  self.insert_item]
-        if not ink.has_pen():
-            # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
-            after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
-                                        on_activate=lambda: ink.set_markup(False))]
+        # Done is the way back to typing for a finger (a tap on the text is too; a note may have none).
+        after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                    on_activate=lambda: ink.set_markup(False))]
         return before, after
 
     def _sync_lasso_actions(self):
@@ -1282,7 +1281,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             self.page.ink.block_layout = self.document_layout
 
     def _show_tools(self):
-        self.style_picker = BarMenu("Text", self._style_menu, name="Paragraph style")
+        self.style_picker = BarMenu("Text", panel=lambda: self._style_choices('nt-style-', closes=True),
+                                    name="Paragraph style")
         items = [self.style_picker, SEPARATOR]
         for style, icon, label in (("bold", "bold", "Bold"), ("italic", "italic", "Italic"),
                                    ("strike", "strikethrough", "Strikethrough"),
@@ -1445,13 +1445,32 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         menu.popup(anchor)
         href.grab_focus()
 
+    BLOCK_STYLES = (("heading", "Heading"), ("text", "Text"), ("quote", "Quote"))
+
+    def _block_style(self):
+        """The style of the paragraph the caret is in."""
+        block = self.page.block_of_line(self.page.cursor_line())
+        return 'heading' if block & {'heading', 'heading-1'} else 'quote' if 'quote' in block else 'text'
+
+    def _style_choices(self, prefix, **options):
+        """The paragraph styles as chips, the caret's one raised: in the bar, and in the phone's Aa."""
+        from luma_appkit import PanelChoices
+        styles = PanelChoices(self.BLOCK_STYLES, selected=self._block_style(), on_choose=self._set_block_style,
+                              document_style=True, **options)
+        styles.set_name(prefix + 'styles')
+        for style, chip in styles.buttons.items():
+            chip.set_name(prefix + style)
+        return styles
+
     def _style_menu(self, anchor=None):
+        """The same over a selection, where no bar can grow."""
+        now = self._block_style()
         menu = FloatingMenu(["Style"] + [
-            MenuItem(label, on_activate=lambda s=style: self._set_block_style(s))
-            for style, label in (("heading", "Heading"), ("text", "Text"), ("quote", "Quote"))
+            MenuItem(label, selected=style == now, on_activate=lambda s=style: self._set_block_style(s))
+            for style, label in self.BLOCK_STYLES
         ], label="Paragraph style")
         menu.set_name("nt-style-menu")
-        menu.popup(anchor or self.style_picker.widget, align="start")
+        menu.popup(anchor or self.selection_style_picker.widget, align="start")
         self._label_menu_controls({"Heading": "nt-style-heading", "Text": "nt-style-text", "Quote": "nt-style-quote"})
 
     def _set_block_style(self, style):

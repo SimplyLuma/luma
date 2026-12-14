@@ -454,14 +454,7 @@ class NotesPhone:
         panel.set_name('nt-format-panel')
         panel.add_css_class('nt-format-panel')
         block = self.page.block_of_line(self.page.cursor_line())
-        current = 'heading' if 'heading' in block else 'quote' if 'quote' in block else 'text'
-        from luma_appkit import PanelChoices
-        styles = PanelChoices([('heading', 'Heading'), ('text', 'Text'), ('quote', 'Quote')],
-                              selected=current, on_choose=self._set_block_style, document_style=True)
-        styles.set_name('nt-format-styles')
-        for style, chip in styles.buttons.items():
-            chip.set_name('nt-format-' + style)
-        panel.append(styles)
+        panel.append(self._style_choices('nt-format-'))
         inline = self.page.inline_state()
         grid = Gtk.Grid(column_homogeneous=True, row_spacing=10)
         grid.add_css_class('nt-format-grid')
