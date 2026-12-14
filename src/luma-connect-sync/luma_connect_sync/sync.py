@@ -59,8 +59,6 @@ DECLARED = (Path("/etc/luma-device-class"), Path("/run/luma/experience"))
 DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
                     "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
                     "laptop": "computer"}
-# App data (folder snapshots) syncs between computers only (ADR-054 §3: handhelds in Phase 3, never on a TV).
-APP_DATA_CLASSES = {"computer"}
 
 
 def device_class() -> str:
@@ -297,8 +295,6 @@ class Sync:
         off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
         categories = {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
                       for name in CATEGORIES}
-        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
-            categories["app_data"] = False      # not on this kind of device, whatever was stored
         follow = values.get("apps_follow") if values.get("apps_follow") in {"on", "ask"} else "on"
         return {"enabled": values.get("enabled", True), "categories": categories,
                 "apps_follow": follow if categories["apps"] else "off"}
@@ -1321,7 +1317,7 @@ class Sync:
 
     def recent_conflicts(self) -> list[dict]:
         """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
-        recorded before app data was kept to computers no longer shows: both copies are kept either way)."""
+        from when it did no longer shows: both copies are kept either way)."""
         if not self.settings()["categories"].get("app_data", True):
             return []
         return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]

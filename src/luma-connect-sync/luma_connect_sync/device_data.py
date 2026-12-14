@@ -56,7 +56,7 @@ TYPES: dict[str, tuple[str, bool, tuple[str, ...], tuple[str, ...]]] = {
     "continue": ("What is open on this device", False, (), ("cycle_seq",)),
 }
 # zone label, or its start when it ends in ":" or "-" -> data type
-SYSTEM = {"apps": "apps", "appdata:": "app_data", "keychain": "passwords", "keychain-tv": "passwords", "wifi": "wifi",
+SYSTEM = {"apps": "apps", "appstate:": "app_data", "appdata:": "app_data", "keychain": "passwords", "keychain-tv": "passwords", "wifi": "wifi",
           "settings-": "settings", "continue": "continue"}
 APART = {
     "api:": "an app's own zones: each account has its own stores (apps_api/accounts.py)",

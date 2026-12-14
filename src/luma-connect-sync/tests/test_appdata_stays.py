@@ -263,7 +263,8 @@ os._exit(0)"""], check=True)
         self.assertEqual(self.at(self.b, "data/index/one").read_bytes(), b"B's own")
         self.b.appdata.patterns = patterns
         self.sync(self.b, self.a)
-        everywhere = [p.read_bytes() for p in self.root.rglob("one")]
+        everywhere = [p.read_bytes() for d in (self.a, self.b) for p in (self.at(d, "data/index/one"),
+                      *(d.appdata.open_version(d.target(APP), row["id"]) / "data/index/one" for row in d.appdata.versions(d.target(APP)))) if p.exists()]
         self.assertIn(b"B's own", everywhere)
         self.assertIn(b"A's new one", everywhere)
 
