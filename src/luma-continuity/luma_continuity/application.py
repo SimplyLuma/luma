@@ -877,6 +877,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.sidebar_status.add_css_class('caption');self.sidebar_status.add_css_class('dim-label')
         self.sidebar.append_footer(self.sidebar_status)
         self.sidebar.list.connect('row-selected',self._selected)
+        self.sidebar.list.connect('row-activated',self._selected)   # App data stays lit on an app's page, and leads back
         self._fill_sidebar()
         island=Island();island.set_name('cn-island');island.set_hexpand(True)
         overlay=Gtk.Overlay(vexpand=True,hexpand=True)
@@ -889,7 +890,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.back_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Back')
         self.back_button.add_css_class('cn-float')
         self.back_button.set_child(Gtk.Image(icon_name='lumaui-chevron-left-symbolic'))
-        self.back_button.connect('clicked',lambda *_:self.ov_go('home') if self.ov else self.select_panel('account'))
+        self.back_button.connect('clicked',lambda *_:self.ov_go('apps' if self.panel.startswith('app:') else 'home') if self.ov else self.select_panel('account'))
         overlay.add_overlay(self.back_button)
         island.append(overlay)
         self.host=ToastHost(island)
@@ -988,7 +989,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         """The chosen place lit: the account card (.cn-me.on) or its sidebar row; Phones has no row."""
         self.marking=True
         try:
-            row=self.rows.get(self.panel)
+            row=self.rows.get('apps' if self.panel.startswith('app:') else self.panel)
             if row is not None:self.sidebar.list.select_row(row)
             else:self.sidebar.list.unselect_all()
             (self.account_card.add_css_class if self.panel=='account' else self.account_card.remove_css_class)('on')
@@ -996,8 +997,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
 
     def select_panel(self,panel):
         if getattr(self,'sidebar',None) is None:return
-        self.panel=panel;self.ov_place=panel;self.ov_selected=None
-        if not panel.startswith('dev:'):self.remember('panel',panel)
+        self.panel=panel;self.ov_place=panel;self.ov_selected=None;self.ov_version=None
+        if not panel.startswith(('dev:','app:')) and panel!='apps':self.remember('panel',panel)
         self._mark_place()
         if self.compact and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
         self.page_key=None;self._place_chrome();self._render_page()
@@ -1009,10 +1010,20 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
     def _render_page(self):
         panel='phones' if self.shape=='phones-only' else self.panel
         if self.ov and panel!='phones' and self.shape!='phones-only':
+            current=self.content_bin.get_child();same=getattr(current,'panel',None)==panel
+            self.ov_place=panel
+            if same and getattr(current,'cn_refresh',None) is not None and current.cn_mode==self._ov_mode():
+                # The App data places change in place, row by row.
+                current.cn_refresh();key=self.ap_bar_key()
+                if key!=getattr(current,'bar_key',None):current.bar_key=key;self.ov_bar()
+                return
             key=self.ov_key()
-            if key==self.page_key:return
-            self.page_key=key;self.ov_place=panel
-            page=self.ov_page(panel);page.panel=panel;self.content_bin.set_child(page);return
+            if key==self.page_key and same:return
+            self.page_key=key
+            at=current.get_vadjustment().get_value() if same and hasattr(current,'cn_box') else 0
+            page=self.ov_page(panel);page.panel=panel;page.bar_key=self.ap_bar_key();self.content_bin.set_child(page)
+            if at:self._keep_place(page.get_vadjustment(),at)
+            return
         if getattr(self,'ov_center',None) is not None:self.ov_center.set_visible(False)
         key=json.dumps([panel,self.compact,stable(self.state),stable(self.cloud),sorted(self.cloud_busy),self.syncing_now,self.cloud_problem],sort_keys=True,default=str)
         if key==self.page_key:return
@@ -1025,6 +1036,13 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if self.compact and self.shape=='account' and panel!='account':page.box.set_margin_top(102)   # under the floating Back, as box.cn-pagebox
         self.content_bin.set_child(page)
         if scroll:GLib.idle_add(lambda:(page.get_vadjustment().set_value(scroll),False)[1])
+
+    def _keep_place(self,adjustment,value):
+        """A rebuilt page stands where the one it replaces was scrolled to, from its first frame."""
+        def sized(*_):
+            if adjustment.get_upper()-adjustment.get_page_size()<=0:return
+            adjustment.disconnect(handler);adjustment.set_value(value)
+        handler=adjustment.connect('changed',sized)
 
     def _back(self):
         return None  # a phone's Back floats over the island (_place_chrome)

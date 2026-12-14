@@ -269,6 +269,53 @@ def status_changed(bus, game):
     game.fetch_from_the_start()
 ```
 
+## Your app's own folder
+
+Luma keeps your app's folder the same on every device, also for an app that
+never calls this API. The folder is one state: a device takes it whole or not
+at all. If the person used your app on two devices before they met, the state
+of the device used last is used everywhere and the other is kept. Files are
+only combined by Luma when no database changed and nothing overlaps.
+
+Your app can do better, because it knows what its files mean. These calls need
+version 2 of the portal; check the `version` property first. Your app stays
+safe without them.
+
+### Merge the other state
+
+Ask once at each start, before you open your own files:
+
+1. `OtherState()` answers `(id, path, device, time_ms)`. `id` is `""` when
+   there is nothing to merge.
+2. `path` is the whole folder of the other device, as it was there: the same
+   layout as `~/.var/app/<your app>`. It is a read-only copy in your app's
+   cache. Open a SQLite database in it with `mode=ro&immutable=1`.
+3. Merge it into your own files. Leave your files valid at every step: your app
+   may be stopped halfway, and then gets the same state again.
+4. `Merged(id)` when your folder holds both. The copy goes away, and the merged
+   state goes to the other devices. The kept version stays under Other
+   Versions, so the person can still go back to it.
+
+A large state is copied once, which can take longer than other calls (up to
+130 seconds). If the call times out, ask again at the next start.
+
+`Merged` with an `id` that isn't the current one is `NotFound`: a newer state
+took its place. Ask again.
+
+### Files that stay on this device
+
+`SetDeviceFiles(globs)` names files that belong to this device only, such as
+notes on what you synced yourself. Call it at each start; the list replaces the
+one before, and `[]` clears it.
+
+- A path from the top of your app's folder: `data/sync-notes.json`. `*`, `?`
+  and `[…]` match within one name. A folder covers everything in it.
+- At most 64 paths of 200 characters. An absolute path, `..` or the whole
+  folder is `Invalid`.
+- A path that covers a SQLite database is `Refused`, and nothing changes: your
+  other files may depend on it. A database that matches later stays in the
+  state.
+
 ## Declare that your app syncs
 
 Add the zone labels your app uses to its AppStream metainfo, separated by
@@ -697,10 +744,10 @@ The crate's own tests have one for python-dbusmock:
 
 ## D-Bus reference
 
-Interface `org.projectluma.portal.Sync`, version 1, on bus name
+Interface `org.projectluma.portal.Sync`, version 2, on bus name
 `org.freedesktop.portal.Desktop`, object `/org/freedesktop/portal/desktop`.
 Every Flatpak can reach it; no `--talk-name` is needed. Dictionaries may gain
-keys within version 1: ignore keys you don't know.
+keys: ignore keys you don't know.
 
 All times are milliseconds since the Unix epoch, UTC (`_ms`), from the clock
 that orders versions.
@@ -727,8 +774,12 @@ that orders versions.
 | `GetLease(s zone, s record) → a{sv} lease` | Reads it without taking it |
 | `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose. `conflict` when there is a version your app hasn't been given |
 | `DeleteZone(s zone)` | On every device; restorable in Settings for 30 days |
+| `OtherState() → s id, s path, s device, x time_ms` | Version 2. The whole state [kept from another device](#merge-the-other-state), as a read-only copy; `id` `""`: none |
+| `Merged(s id)` | Version 2. Your app's folder now holds both |
+| `SetDeviceFiles(as globs)` | Version 2. [Files that stay on this device](#files-that-stay-on-this-device) |
 
-Property `version` (`u`): `1`.
+Property `version` (`u`): `2`. Version 1 has no `OtherState`, `Merged` and
+`SetDeviceFiles`.
 
 ### Signals
 
@@ -848,9 +899,9 @@ message starts with the limit's name: `record_bytes: …`.
 | `TooLarge` | Over a size cap |
 | `BadDescriptor` | Not a sealed memfd or a regular file outside FUSE, or it changed while copied |
 | `TimedOut` | The call or the copy ran past its deadline. [A write may still happen](#calls-that-time-out) |
-| `NotFound` | No such record |
-| `Refused` | Your app's status doesn't allow it (`unverified`) |
-| `Quota` | Over a quota: `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `held_bytes` |
+| `NotFound` | No such record, or no such other state |
+| `Refused` | Your app's status doesn't allow it (`unverified`), or a device file is a database |
+| `Quota` | Over a quota: `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `held_bytes`, or `disk` (no room here for the other state) |
 | `RateLimited` | Too many calls or writes; try later |
 | `Failed` | Something else went wrong |
 | `NotSupported` | An option this Luma doesn't keep yet, such as `classes` |
