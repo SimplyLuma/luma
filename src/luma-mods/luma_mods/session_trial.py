@@ -9,18 +9,21 @@ here, and exits when none is.
   untried/MOD) or after the person used another session. It passes once the session has run 60 s and
   its session-shells.d provider answers (/usr/libexec/luma-os/session-shell, the lookup greenboot uses).
   It fails when the session ends before the provider answered, or the provider has not answered after
-  90 s (the session is then ended). A session whose provider answered did start: ending it soon after is
+  90 s (the session is then ended), unless the disk is still busy loading it: a first start from a slow
+  disk gets up to 4 minutes. A session whose provider answered did start: ending it soon after is
   a person signing out or switching, not a failure, and the next sign-in is still a trial.
 - Crash loops: sessions of the same Mod that end within 30 s, in a row with no other session between,
   are a failure too: two if the shell never answered, three if it did (it comes up and falls over, or a
   person signs out that fast, which nothing here can tell apart).
-- Turning a Mod off (not a pause) drops its untried marker and failure count.
+- Turning a Mod off (not a pause) drops its untried marker and failure count, and the last one off the
+  per-person records too.
 - A failure: the person's AccountsService session goes back to "gnome" (Prairie), a note waits for
-  Prairie (notices/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
+  Prairie (NOTICES/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
   Two failures in a row pause the Mod: the engine turns it off through its usual transaction, keeps its
   download, and Mods shows it as paused.
 
-State: /var/lib/luma/mods/session-trial. Failure drill: "MOD:session" in /run/luma/mods/inject-failure
+State: /var/lib/luma/mods/session-trial, for root alone like all of /var/lib/luma/mods; the notes are in
+/var/lib/luma/mod-notices, where the person's session can read them. Failure drill: "MOD:session" in /run/luma/mods/inject-failure
 makes the Mod's session wrapper fail.
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import time
@@ -36,11 +40,15 @@ from pathlib import Path
 from typing import Callable
 
 STATE = Path(os.environ.get("LUMA_MODS_SESSION_TRIAL", "/var/lib/luma/mods/session-trial"))
+NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"))
 UNIT = "luma-mod-session-trial.service"
 SESSION_SHELL = "/usr/libexec/luma-os/session-shell"
 PRAIRIE = "gnome"
 PASS_AFTER = 60
 ANSWER_WITHIN = 90
+ANSWER_AT_MOST = 240
+DISK_BUSY = 20.0  # percent of the last 10 s in which something waited for the disk (/proc/pressure/io)
+IO_PRESSURE = Path("/proc/pressure/io")
 SHORT = 30
 SHORT_LOOP = 2
 SHORT_LOOP_ANSWERED = 3
@@ -79,7 +87,15 @@ def disarm(mod: str) -> None:
     Mod turned on and off leaves nothing behind. A pause keeps them (the trial still writes its count)."""
     (STATE / "untried" / mod).unlink(missing_ok=True)
     (STATE / "failures" / f"{mod}.json").unlink(missing_ok=True)
-    for folder in (STATE / "untried", STATE / "failures", STATE):
+    for notice in NOTICES.glob("*.json"):
+        if _read(notice).get("mod") == mod:
+            notice.unlink(missing_ok=True)
+    if not any(any((STATE / folder).glob("*")) for folder in ("untried", "failures")):
+        # No desktop Mod is left to try: what each person last signed in to means nothing either.
+        for record in STATE.glob("*.json"):
+            record.unlink(missing_ok=True)
+    shutil.rmtree(STATE / "notices", ignore_errors=True)  # up to luma-mods 1.luma.33: no person could read it
+    for folder in (STATE / "untried", STATE / "failures", NOTICES, STATE):
         try:
             folder.rmdir()
         except OSError:
@@ -93,14 +109,25 @@ def run(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(list(args), 1, "", str(error))
 
 
+def disk_busy() -> bool:
+    """Whether programs are waiting for the disk right now: a session on a cold, slow disk is still loading."""
+    try:
+        for line in IO_PRESSURE.read_text(encoding="utf-8").splitlines():
+            if line.startswith("some "):
+                return float(dict(part.split("=", 1) for part in line.split()[1:])["avg10"]) >= DISK_BUSY
+    except (OSError, ValueError, KeyError):
+        pass
+    return False
+
+
 class Trials:
     """The rules, without logind: the service feeds it sessions and ticks."""
 
     def __init__(self, *, set_session: Callable[[int, str], None], provider_answers: Callable[[int, str, str], bool],
                  pause: Callable[[str, str], bool], end_session: Callable[[str], None],
-                 titles: Callable[[str], str] = lambda mod: mod) -> None:
+                 titles: Callable[[str], str] = lambda mod: mod, loading: Callable[[], bool] = lambda: False) -> None:
         self.set_session, self.provider_answers, self.pause = set_session, provider_answers, pause
-        self.end_session, self.titles = end_session, titles
+        self.end_session, self.titles, self.loading = end_session, titles, loading
         self.sessions: dict[str, dict] = {}
 
     def _user(self, uid: int) -> dict:
@@ -134,7 +161,7 @@ class Trials:
                 continue
             if entry["answered"] and age >= PASS_AFTER:
                 self._passed(entry)
-            elif not entry["answered"] and age >= ANSWER_WITHIN:
+            elif not entry["answered"] and age >= ANSWER_WITHIN and (age >= ANSWER_AT_MOST or not self.loading()):
                 self._failed(entry, "its shell did not answer")
                 self.end_session(session)
 
@@ -177,7 +204,7 @@ class Trials:
             text = f"{title} didn't start twice, so it's paused and you're back in Prairie. " \
                    "Turn it on in Mods to try again."
         _write(STATE / "failures" / f"{mod}.json", {"count": count, "last": reason})
-        _write(STATE / "notices" / f"{uid}.json", {"id": uuid.uuid4().hex, "mod": mod, "text": text}, mode=0o644)
+        _write(NOTICES / f"{uid}.json", {"id": uuid.uuid4().hex, "mod": mod, "text": text}, mode=0o644)
 
 
 # ── the service ─────────────────────────────────────────────────────────
@@ -294,7 +321,8 @@ def main() -> int:
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     loop = GLib.MainLoop()
     trials = Trials(set_session=accounts_set_session, provider_answers=provider_answers, pause=pause,
-                    end_session=lambda session: run("loginctl", "terminate-session", session), titles=title)
+                    end_session=lambda session: run("loginctl", "terminate-session", session), titles=title,
+                    loading=disk_busy)
     waiting: dict[str, tuple[int, float, str]] = {}
     quick = False
 

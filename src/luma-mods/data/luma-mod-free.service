@@ -1,0 +1,8 @@
+[Unit]
+Description=Delete a turned-off Mod's image once nothing uses it
+Documentation=file:///usr/share/doc/luma-mods/README.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-builtin free
+TimeoutStartSec=30min

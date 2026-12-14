@@ -58,6 +58,17 @@ class Listing(unittest.TestCase):
         self.assertTrue(gnome.current({"XDG_SESSION_DESKTOP": "luma-gnome", "XDG_CURRENT_DESKTOP": "GNOME"}))
 
 
+class UseNow(unittest.TestCase):
+    def test_use_now_is_offered_only_where_the_service_can_do_it(self):
+        self.assertFalse(desktops.parse_listing(json.dumps(LISTING)).use)
+        self.assertTrue(desktops.parse_listing(json.dumps({**LISTING, "use": True})).use)
+
+    def test_the_app_asks_the_service_not_a_program_of_its_sandbox(self):
+        view = (ROOT / "src/luma-mods/luma_mods/desktops_view.py").read_text(encoding="utf-8")
+        self.assertNotIn("Subprocess", view)
+        self.assertIn("self.client.use(name", view)
+
+
 class Words(unittest.TestCase):
     def desktop(self, **values):
         return desktops.Desktop(**{"name": "kde-plasma", "title": "KDE Plasma", "summary": "", "on": False,
@@ -92,7 +103,7 @@ class Words(unittest.TestCase):
 
 try:
     from gi.repository import GLib
-    from luma_mods import system_service
+    from luma_mods import sessions, system_service
     from luma_mods import builtin_engine as engine
 except ImportError:  # the service needs PyGObject
     GLib = None
@@ -148,6 +159,45 @@ class Service(unittest.TestCase):
                                    ("SetDesktop", GLib.Variant("(sbb)", ("kde-plasma", True, False)))):
             self.call(method, parameters).return_dbus_error.assert_called_once()
         self.service._authority.check.assert_not_called()
+
+    def use(self, name):
+        self.service._connection.call_sync.return_value = GLib.Variant("(u)", (1000,))
+        with mock.patch.object(sessions, "set_session") as saved, \
+                mock.patch.object(system_service.GLib, "idle_add") as later, \
+                mock.patch.object(engine, "enabled", lambda manifest: manifest.get("on", False)), \
+                mock.patch.object(sessions.os.path, "exists", lambda path: str(path).endswith(".desktop")):
+            invocation = self.call("UseDesktop", GLib.Variant("(s)", (name,)))
+        return invocation, saved, later
+
+    def test_use_now_signs_the_caller_in_there_next_and_ends_their_session(self):
+        self.manifests["kde-plasma"].update(on=True, desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
+        for name, session in (("kde-plasma", "plasma"), ("prairie", "gnome")):
+            invocation, saved, later = self.use(name)
+            invocation.return_value.assert_called_once_with(None)
+            saved.assert_called_once_with(1000, session)
+            later.assert_called_once()
+            self.assertEqual(self.service._authority.check.call_args.args[1:],
+                             ("org.projectluma.mods.switch-desktop", False))
+
+    def test_use_now_of_a_desktop_that_is_off_changes_nothing(self):
+        self.manifests["kde-plasma"].update(desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
+        invocation, saved, later = self.use("kde-plasma")
+        self.assertIn("is off", invocation.return_dbus_error.call_args.args[1])
+        saved.assert_not_called()
+        later.assert_not_called()
+
+    def test_use_now_needs_the_person_at_the_computer(self):
+        self.service._authority.check.side_effect = system_service.TransactionError("not authorized")
+        invocation, saved, later = self.use("prairie")
+        invocation.return_dbus_error.assert_called_once()
+        saved.assert_not_called()
+        later.assert_not_called()
+
+    def test_depot_cannot_use_a_desktop(self):
+        self.service._admit = mock.Mock(return_value="org.projectluma.Depot")
+        invocation, saved, _later = self.use("prairie")
+        invocation.return_dbus_error.assert_called_once()
+        saved.assert_not_called()
 
     def test_the_gallery_is_still_itself_after_a_merge(self):
         """A switch merges or unmerges /usr: the running gallery's Python is then named /bin/python3.14,
