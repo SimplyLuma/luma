@@ -320,7 +320,10 @@ class World:
                 there, here = next(iter(self.adapter.account()), {}), self.adapter.read(d) or {}
                 if not getattr(self.adapter, "hidden", False) and not self.oracle.matches(there, here):
                     raise Fault("false-synced", f"{where}: {d} says it is synced\n      here    {show(here)}\n      account {show(there)}")
-        if d not in self.offline:
+        if d not in self.offline and d in self.old:
+            if result == "ok" and not was_open and d not in self.bad:
+                self.equal[d] = self.adapter.read(d) or {}          # the old place's state is the account's until there is a new one
+        elif d not in self.offline:
             self.compare(d)
         elif not fault and d not in self.old and d not in self.bad and not {"false-synced", "offline-synced"} & ACCEPT:
             here = self.adapter.read(d) or {}           # decision 20: what is in the folder now, also without a server
@@ -613,7 +616,9 @@ class World:
             return near + int(later * 1e-3) if self.contact[device, run] >= when else later         # a short one hides in the drift
         if any(other != d and before + off(before, other, b, o) >= at - off(at, d, boot, near) for before, other, b, _n, o in self.uses):
             return                          # the bounds touch
-        if not self.oracle.from_(final, number) and not self.oracle.holds(final, number):
+        mine = self.oracle.nodes[number].content        # the same content made on two devices is one state, two emptied folders too
+        same = [n.number for n in self.oracle.nodes[1:] if n.content == mine and not (n.number != number and self.oracle.from_(number, n.number))]
+        if not any(self.oracle.from_(final, n) for n in same) and not self.oracle.holds(final, number):
             raise Fault("not-last-used", f"{d} was used last, but the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
                                          f"      and not on {show(self.oracle.nodes[number].content)}")
 
