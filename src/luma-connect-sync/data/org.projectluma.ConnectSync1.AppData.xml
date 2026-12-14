@@ -13,7 +13,9 @@
          reason says why an app isn't synced, "" when it is: off | app-open | missing-folder (the app's folder is gone or
          suddenly empty: nothing is changed) | other-source | app-update | device-update | no-room (in the account) |
          no-room-here (on this device's disk) | failed (tried again by itself) | clock (this device's clock is wrong, and
-         the Hub's time didn't help) | unreadable | large-files | large-database | offline. since is when it was last the
+         the Hub's time didn't help) | unreadable | large-files | large-database | offline |
+         older-device (held: those devices have an older version of Luma. Their changes arrive here, they get new ones only after
+         their update; to be said once per device, not per app). since is when it was last the
          same as the account (null: never). detail holds what the sentence needs: device (a name), devices, needed and
          free (bytes), count and size (large files), path, wanted (large files this app waits for: [{path, device}], device being the
          last known to have it; it comes back by itself once a device that has it syncs). A reason without its detail is still true: show the shorter

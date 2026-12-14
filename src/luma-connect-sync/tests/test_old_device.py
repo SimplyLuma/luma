@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Next to a device that stays on an older Luma, which can't say whether its app began anew, and after that one's update.
+The older version runs for real (LUMA_97: review3_rig.py). Each test with a database and with plain files."""
+from __future__ import annotations
+
+import os
+import shutil
+import unittest
+
+from review3_rig import World
+
+
+@unittest.skipUnless(os.environ.get("LUMA_43") and os.environ.get("LUMA_97"), "needs the older versions' code")
+class OldDevice(unittest.TestCase):
+    def world(self, kind: str) -> World:
+        self.kind, w = kind, World(Old="97", New="new")
+        self.addCleanup(w.close)
+        w.use("Old", self.lib(*"abcdefgh")); w.round(); w.round()
+        self.assertEqual(w.now("New"), self.has(*"abcdefgh"))
+        return w
+
+    def lib(self, *words) -> dict:
+        return {"lib.db": set(words)} if self.kind == "db" else {**{f"{word}.txt": word for word in words}, "library.json": " ".join(sorted(words))}
+
+    def has(self, *words) -> dict:
+        return {"lib.db": tuple(sorted(words))} if self.kind == "db" else self.lib(*words)
+
+    def test_what_it_sends_is_taken(self):
+        for kind in ("db", "file"):
+            with self.subTest(kind=kind):
+                w = self.world(kind)
+                for more in ("i", "ij", "ijk"):
+                    w.use("Old", self.lib(*"abcdefgh", *more)); w.round()
+                    self.assertEqual(w.now("New"), self.has(*"abcdefgh", *more))
+
+    def test_a_library_that_is_another_one_is_taken_and_stays(self):
+        """Most of it is others now, in one that goes on: taken, not mistaken here for an app that began anew. What was here is a version."""
+        w = self.world("db")
+        w.use("Old", self.lib(*"ijklmnopq", *"abcdefgh")); w.use("Old", self.lib(*"ijklmnopq")); w.round(); w.round()
+        self.assertEqual(w.now("New"), self.has(*"ijklmnopq"))
+
+    def test_started_over_there_and_updated_later(self):
+        for kind in ("db", "file"):
+            with self.subTest(kind=kind):
+                w = self.world(kind)
+                w.use("Old", self.lib(*"abcdefgh", "i")); w.round()      # how the app writes is known by one change
+                shutil.rmtree(w.target("Old").folder)
+                w.use("Old", self.lib("z")); w.round(); w.round()
+                self.assertEqual(w.now("New"), self.has(*"abcdefgh", "i"), "an app that began anew takes nothing away here")
+                self.assertIn(self.has("z"), w.kept("New"), "and what it has is a version")
+                w.use("Old", self.lib("z", "y")); w.round()
+                w.use("New", self.lib(*"abcdefgh", "i", "n")); w.round()
+                self.assertEqual(w.now("New"), self.has(*"abcdefgh", "i", "n"))
+                told = [row for row in w.dev["New"].data._versions(w.target("New")).values() if not row["seen"]]
+                self.assertEqual(len(told), 1, "said once")
+                w.start("Old", "new"); w.round("Old"); w.round()
+                self.assertEqual([w.now("Old"), w.now("New")], [self.has(*"abcdefgh", "i", "n")] * 2)
+
+    def test_nobody_says_synced_for_it(self):
+        w = self.world("file")
+        data, target = w.dev["New"].data, w.target("New")
+        data.older_devices = lambda: ["Old"]
+        self.assertEqual(data._words(target, data.info(target.app)), ("held", "older-device", {"device": "Old", "devices": ["Old"]}))
+        data.older_devices = lambda: []
+        self.assertEqual(data._words(target, data.info(target.app))[0], "synced")
+
+
+if __name__ == "__main__":
+    unittest.main()

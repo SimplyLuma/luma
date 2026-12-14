@@ -641,6 +641,8 @@ class Versions:
             wanted = [{"path": records.shown(row["path"]), "device": (names.get(row["device"]) or {}).get("name", "")} for row in large if row["wanted"]]
             return "held", "large-files", {"device": devices[0], "devices": devices, "count": len(large), "size": sum(row["size"] for row in large),
                                            **({"wanted": wanted} if wanted else {})}
+        if (older := self.older_devices()) and self._head(target.old_zone)[1]:     # what is sent here doesn't arrive there
+            return "held", "older-device", {"device": older[0], "devices": older}
         return "synced", "", {}
 
     def overview(self) -> list[dict]:

@@ -48,6 +48,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import appdata_records as records, apps, crypto, digests
+from .startedover import habit
 from .appdisk import sync_folder, sync_tree, write_note
 from .account import SyncStateError
 from .appstate import Act, covered, decide, Decision, DEVICE, EXCLUDED, State, UNREADABLE
@@ -302,6 +303,13 @@ def folder_bytes(folder: Path, patterns: list[str]) -> int:
 # ---------------------------------------------------------------- the sync of one app
 
 
+def _arrived(manifest: dict, folder: Path) -> dict:
+    """A chosen version as it is in the folder: a large file it waited for and that came back is held. Deleted after that, it is deleted."""
+    return {**manifest, "files": {rel: {key: value for key, value in entry.items() if key != "wanted"}
+                                  if entry.get("wanted") and (folder / rel).is_file() and not (folder / rel).is_symlink() else entry
+                                  for rel, entry in manifest["files"].items()}}
+
+
 class AppData(Journal, Versions, OldPlace):
     def __init__(self, engine: Engine, local: LocalState, device: str, device_name: str = "") -> None:
         self.engine = engine
@@ -321,6 +329,7 @@ class AppData(Journal, Versions, OldPlace):
         self.changed: Callable[[str], None] = lambda app: None        # something overview(), versions() or devices() says
         self.device_globs: Callable[[str], list[str]] = lambda app: []          # what the app keeps here (SetDeviceFiles)
         self.older_luma: Callable[[], bool] = lambda: True          # whether a device of the account may still use the old place
+        self.older_devices: Callable[[], list[str]] = lambda: []    # the names of those that are known to
         self.account_state: Callable[[], dict] = lambda: {}           # the Hub's last answer about the account
 
     def patterns_for(self, target: Target) -> list[str]:
@@ -373,8 +382,9 @@ class AppData(Journal, Versions, OldPlace):
             return None
 
     def _keep_base(self, target: Target, manifest: dict, snapshot: str) -> None:
+        known = habit(view(self.base_manifest(target), self.arch), view(manifest, self.arch))
         write_note(self._manifest_path(target), json.dumps(manifest))
-        self.set_info(target.app, base=snapshot, own=snapshot, back=None, owner=target.owner, folder=_inode(target.folder), next=None)
+        self.set_info(target.app, **({"habit": known} if known else {}), base=snapshot, own=snapshot, back=None, owner=target.owner, folder=_inode(target.folder), next=None)
 
     def _away(self, target: Target, base: dict) -> bool:
         """The app's folder is missing, or another one than was synced last and without a file in it, while files were
@@ -944,6 +954,8 @@ class AppData(Journal, Versions, OldPlace):
             settings = {path: "" for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])} | (manifest.get("dconf") or {})
             if settings:                        # what the state has none of goes here, too
                 self.set_info(target.app, settings=[staging.stat().st_ino, settings])
+            if account and account.get("chosen"):
+                account = {**account, "chosen": _arrived(account["chosen"], staging)}
             self._note_next(target, staging, manifest, account, foreign)
             sync_tree(staging)                  # before it is seen: a name without its contents would be read as a change
             sync_tree(self.root / "manifests")
@@ -1009,7 +1021,7 @@ class AppData(Journal, Versions, OldPlace):
                 return new if new and [new.get(k) for k in ("t", "h", "to", "m")] == [entry.get(k) for k in ("t", "h", "to", "m")] else entry
             self._keep_base(target, {**{key: value for key, value in account.items() if not key.startswith("_")},
                                      "files": {rel: as_here(rel, entry) for rel, entry in account["files"].items() if rel not in foreign},
-                                     **({"chosen": {key: value for key, value in applied.items() if key != "chosen"}} if account.get("chosen") else {})},
+                                     **({"chosen": _arrived({key: value for key, value in applied.items() if key != "chosen"}, folder)} if account.get("chosen") else {})},
                             account["_snapshot"])
         return applied
 
@@ -1279,6 +1291,7 @@ class AppData(Journal, Versions, OldPlace):
         with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same
         one: a database in another file with half of the rows at most, or most of the files gone while the app didn't run;
         an empty one has its own rule (_emptied)."""
+        base = base.get("given") or base.get("chosen") or base          # what the folder was given last
         gone, changed, count = self._gone(base, look)
         moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
@@ -1570,7 +1583,7 @@ class AppData(Journal, Versions, OldPlace):
                 return self._state(app, "waiting", reason="")       # in a moment: the next cycle
             theirs = {**remote, "_blobs": source["manifest"], "_device_name": source.get("device_name")} if remote and source else None
             if choice.keep == "remote":
-                self._keep_state(target, theirs, winner=self.device_name, label=label)      # type: ignore[arg-type]
+                self._keep_state(target, theirs, winner=self.device_name, label=label, notice=choice.reason != "still-apart")      # type: ignore[arg-type]
             elif choice.keep == "local":
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look, remote if label == target.zone else None)
                 self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
@@ -1580,7 +1593,7 @@ class AppData(Journal, Versions, OldPlace):
             if choice.keep == "local" and head:
                 self._tell_old(target, head)        # the old state this folder comes from is in what was kept
             if choice.act is Act.SEND:
-                if not choice.keep and base and not base.get("chosen") and head and (older := self._replaces_older(target, base, look)):
+                if not choice.keep and base and not base.get("chosen") and not base.get("given") and head and (older := self._replaces_older(target, base, look)):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
                                               "_device_name": head.get("device_name")}, winner=self.device_name, notice=older == "most")
                 if label == target.old_zone:
@@ -1619,6 +1632,8 @@ class AppData(Journal, Versions, OldPlace):
     def _worth_telling(choice: Decision, look: dict, remote: dict | None) -> bool:
         """Whether the person hears that this device's state was replaced. Not where only the app itself wrote on both since
         uses are counted, nor where the first sync replaced nothing but settings nobody made."""
+        if choice.reason == "replaces-much":
+            return False                    # a change made in the app on a device with an older Luma, kept to be safe
         if choice.reason == "nobody-used":
             return not look["used"] and not (remote or {}).get("used")
         return choice.reason != "first-sync" or bool(look["used"]) or any(entry["t"] != "d" for rows in (look["files"], *look["arch_files"].values())
