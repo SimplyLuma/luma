@@ -52,9 +52,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import apps, crypto
+from .appdisk import sync_folder, sync_tree
 from .account import SyncStateError
 from .appstate import DEVICE, EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, content_id, covered, decide
-from .appuse import UseLog, boottime, later, parse as parse_use
+from .appuse import Use, UseLog, boottime, later, parse as parse_use
 from .engine import Engine, LocalState
 from .hub import HubError
 
@@ -67,6 +68,7 @@ QUIET_SECONDS = 20
 VERSION_DAYS = 90                # another version goes this long after the person saw its notice, an unseen one never
 SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long after a sweep began that wasn't ended
 SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
+AHEAD = 600                      # a time this much ahead of now is no time (s)
 GONE_DAYS = 7                    # a device not seen this long is named with what only it has
 FLIPS, FLIP_DAYS = 3, 7          # this many states replaced in this time, of two devices: the app is open on both
 PLACE = 3                        # which place in the account app data uses; every device's list of apps says it (sync.py)
@@ -839,7 +841,12 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
     emptied = bool(manifest.get("emptied")) and not files
     return State(manifest.get("state") or content_id(files, None, emptied), manifest.get("parent") or "", manifest.get("device") or "",
-                 parse_use(manifest.get("used")), files, left, emptied)
+                 _use(manifest.get("used")), files, left, emptied)
+
+
+def _use(value: object) -> Use | None:
+    """A use as a state names it; one that is ahead of now has no time (it would win for ever)."""
+    return parse_use(value, now=int((time.time() + AHEAD) * 1000))
 
 
 def pieces(manifest: dict) -> set[str]:
@@ -1323,6 +1330,9 @@ class AppData:
             except OSError as error:
                 log.warning("%s: %s couldn't be moved over yet: %s", target.app, rel, error)      # the next cycle tries again
                 return
+        sync_folder(target.folder.parent)       # also where a stop left it: the swap is on the disk before the old folder goes
+        for above in {(target.folder / rel).parent for rel in whole}:
+            sync_folder(above)                  # what moved over has its new name
         remove_tree(old)
         self.set_info(target.app, swap=None)
 
@@ -1571,15 +1581,19 @@ class AppData:
             for path, dump in (manifest.get("dconf") or {}).items():
                 dconf_load(path, carry_window_state(dump, dconf_dump(path)))
             self._note_next(target, staging, manifest, account, foreign)
+            sync_tree(staging)                  # before it is seen: a name without its contents would be read as a change
+            sync_tree(self.root / "manifests")
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
                 self.set_info(target.app, swap=[old.name, staging.stat().st_ino, whole])
                 os.rename(folder, old)
                 os.rename(staging, folder)
+                sync_folder(folder.parent)
                 self._finish(target, old, whole)
                 self._tidy_large(target)
             else:
                 os.rename(staging, folder)
+                sync_folder(folder.parent)
         except BaseException:
             if staging.is_dir():
                 remove_tree(staging)
@@ -1747,13 +1761,14 @@ class AppData:
 
     def prune_versions(self) -> None:
         """What the person saw VERSION_DAYS ago goes. A version nobody has seen the notice of stays."""
+        aged = self._aged()
         cutoff = self.now() - VERSION_DAYS * 86400
         for app, target in targets(self.device).items():
             for label, told in self.local.get(f"copies:{app}", {}).items():
-                if told < cutoff and label and "/" not in label and not label.startswith("."):
+                if aged and told < cutoff and label and "/" not in label and not label.startswith("."):
                     remove_tree(self.versions_root / app / label)
             for row in self.versions(target) if target.syncs else ():
-                if row["until"] and row["until"] < self.now() and row["id"] != self._offered(app):
+                if aged and row["until"] and row["until"] < self.now() and row["id"] != self._offered(app):
                     self._forget_version(target, row["id"])
             try:
                 self._prune_large(target)
@@ -1770,9 +1785,24 @@ class AppData:
 
     # -- the folder and the account as states (appstate.py)
     def now(self) -> int:
-        """Seconds, by the Hub's clock when this device has measured it."""
+        """Seconds, by the Hub's clock when this device has measured it and its own agrees within a day; else by its own."""
+        return int(self.use_log.now() / 1000) if self._clocks_agree() else int(time.time())        # type: ignore[operator]
+
+    def _clocks_agree(self) -> bool:
         at = self.use_log.now()
-        return int(at / 1000) if at else int(time.time())
+        return at is not None and abs(at / 1000 - time.time()) < 86400
+
+    def _aged(self) -> bool:
+        """Whether anything may go by its age now: both clocks agree, and did on an earlier day, too (every sync looks). One
+        jump of the Hub's clock or of this device's is never enough."""
+        if not self._clocks_agree():
+            return False
+        today, days = self.now() // 86400, self.local.get("aged:app_data", [])
+        days = [day for day in days if day <= today]
+        if today not in days:
+            days = [*days, today][-7:]
+            self.local.put("aged:app_data", days)
+        return len(days) > 1
 
     def last_use(self, app: str) -> dict | None:
         """The last time a person used the app here since this device's state was last the account's."""
@@ -1785,7 +1815,7 @@ class AppData:
     def _latest(own: dict | None, common: dict | None) -> dict | None:
         """The last use in a state made here from the common one, which may hold a later one: two devices' changes were
         combined. Where the order can't be told, the use on this device came after what it had."""
-        return common if own is None or later(parse_use(own), parse_use(common)) == -1 else own
+        return common if own is None or later(_use(own), _use(common)) == -1 else own
 
     def _seen(self, target: Target) -> dict:
         """What look() read last: {path: [inode, size, time, mode], entry, content}."""
@@ -2110,7 +2140,9 @@ class AppData:
         if not isinstance(sweep, dict) or sweep.get("device") == self.device:
             return False
         now = self.use_log.now()
-        return now is None or not isinstance(sweep.get("at"), int) or now - sweep["at"] < SWEEP_LEASE * 1000
+        if now is None or type(sweep.get("at")) is not int:
+            return True
+        return -AHEAD * 1000 < now - sweep["at"] < SWEEP_LEASE * 1000       # ahead of now: no time, and never an end
 
     def _steady(self, target: Target, at: int, state: str = "") -> bool:
         """Whether the account's state is still the one seen before ``state`` was kept: no sweep began since, so every piece
@@ -2452,6 +2484,7 @@ class AppData:
         from . import portal_secrets
         app, flatpak = target.app, target.kind == "flatpak"
         self._uses = self.use_log.count(app)        # what comes after this belongs to the next sync
+        self._aged()
         if not self.enabled(app):
             return self._state(app, "off")
         if not target.syncs:
@@ -2667,7 +2700,7 @@ class AppData:
         """OLD_PLACE_DAYS after the first state in the new place, once no device of the account uses an older Luma: that one
         can't do without it (zone_unknown at every sync), and a state without its pieces would be worse."""
         since = (head or {}).get("since")
-        if since and not self.older_luma() and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
+        if since and not self.older_luma() and self._aged() and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
             old = self.engine.get(target.old_zone, "head")[1]
             if not old or self.now() - int(old.get("created") or 0) > OLD_PLACE_DAYS * 86400:
                 self.engine.delete_zone(target.old_zone)
