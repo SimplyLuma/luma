@@ -5,6 +5,7 @@ More random pages: LUMA_NOTES_HISTORIES, LUMA_NOTES_FIRST_SEED."""
 import json
 import os
 import random
+import time
 import unittest
 
 from prairie_apps import notes_merge
@@ -82,6 +83,41 @@ class Merge(unittest.TestCase):
         self.lists(base, ["- cheese", "- eggs"], ["- oat milk", "- eggs"], None)
         self.lists(base, ["- oat milk", "- eggs"], ["- oat milk", "x eggs"], ["- oat milk", "x eggs"])
         self.lists([""], ["one"], ["two"], None)
+
+    def test_long_pages_are_quick(self):
+        """The open page is merged while its window waits. What would take long is not compared: both versions stay."""
+        rng = random.Random(1)
+        words = "the milk house garden and then we went over because tomorrow shopping a of letter page writes".split()
+        took = {}
+
+        def timed(name, call, *arguments):
+            start = time.perf_counter()
+            result = call(*arguments)
+            took[name] = time.perf_counter() - start
+            return result
+        for size in (10_000, 30_000, 200_000):
+            text = " ".join(rng.choice(words) for _ in range(size // 4))[:size]
+            here = text[:size // 2] + " new " + text[size // 2:]
+            self.assertEqual(timed(f"caret {size}", notes_merge.moved, text, here, size * 2 // 3), size * 2 // 3 + 5)
+            other = " ".join(rng.choice(words) for _ in range(size // 4))[:size]
+            timed(f"caret {size}, other words", notes_merge.moved, text, other, size // 2)
+            base = page(text, "- tea")
+            for name, there in (("ticked", page(text, "x tea")), ("other words", page(other, "x tea")),
+                                ("bold", styled(base, text[:size // 2], "bold"))):
+                result = timed(f"merge {size}, {name}", notes_merge.merge, base, page(here, "- tea"), there)
+                if name == "ticked":
+                    self.assertEqual(shown(result), [here, "x tea"])
+        base = [f"- item {n} {rng.choice(words)}" for n in range(4_990)]
+        ticked = ["x" + line[1:] if n % 3 else line for n, line in enumerate(base)]
+        for name, here in (("a line", ["- new", *base]), ("sorted", sorted(base, key=lambda line: line[::-1])),
+                           ("every other changed", [line + " more" if n % 2 else line for n, line in enumerate(base)]),
+                           ("other lines", [f"- other {n}" for n in range(4_990)]), ("equal lines", ["- tea"] * 4_990)):
+            pages = page(*base), page(*here), page(*ticked)
+            result = timed(f"merge of 5,000 lines, {name}", notes_merge.merge, *pages)
+            timed(f"caret in 5,000 lines, {name}", notes_merge.moved, pages[0]["body"], pages[1]["body"], 40_000)
+            if name == "a line":
+                self.assertEqual(shown(result), ["- new", *ticked])
+        self.assertLess(max(took.values()), .25, took)
         self.lists(["one", "two"], ["one", "two more"], ["another text"], None)
 
     def test_lines_moved(self):

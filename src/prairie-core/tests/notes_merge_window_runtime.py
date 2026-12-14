@@ -3,7 +3,9 @@
 """A page that changes on another device while it is written here, in the window that ships (NotesLumaWindow), at
 desktop and at phone width: merged line by line, or both versions kept, and what was typed is always saved. Made-up
 text. Also the cases of notes_live_reload_runtime for the same thing."""
+import random
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -147,6 +149,36 @@ class Desktop(unittest.TestCase):
         with mock.patch.object(self.window.store, "update_note", update):
             self.window.buffer.insert(self.window.buffer.get_end_iter(), "!")
             self.all_saved("Text of page 00\nsecond line!")
+
+    def test_long_pages(self):
+        """How long the window stands still for the merge and the caret; showing a page takes what it always took."""
+        rng = random.Random(1)
+        words = [f"word{n}" for n in range(300)] + ["the", "a", "of"] * 30
+        for size in (10_000, 30_000, 200_000):
+            text = " ".join(rng.choice(words) for _ in range(size // 5))[:size]
+            self.window._flush_save()
+            self.take_from_elsewhere(self.opened, "Page 00", text)
+            self.assertTrue(pump_until(lambda: self.editor_text() == text, 30))
+            pump(.5)
+            took = {"merge": 0.0, "moved": 0.0}
+
+            def timed(name, real):
+                def call(*arguments, **named):
+                    start = time.perf_counter()
+                    try:
+                        return real(*arguments, **named)
+                    finally:
+                        took[name] = max(took[name], time.perf_counter() - start)
+                return call
+            with mock.patch.object(notes_merge, "merge", timed("merge", notes_merge.merge)), \
+                    mock.patch.object(notes_merge, "moved", timed("moved", notes_merge.moved)):
+                self.window.buffer.insert(self.window.buffer.get_end_iter(), " typed")
+                self.take_from_elsewhere(self.opened, "Page 00", "new\n" + text[:size // 2] + " new " + text[size // 2:])
+                self.assertTrue(pump_until(lambda: self.saved().endswith(" typed"), 60))
+            print(f"\n  {size} letters: merge {took['merge'] * 1000:.0f} ms, caret {took['moved'] * 1000:.0f} ms",
+                  file=sys.stderr)
+            self.assertLess(max(took.values()), .25, size)
+            pump(.5)
 
 
 class Phone(Desktop):

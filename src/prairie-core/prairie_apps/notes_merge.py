@@ -3,8 +3,9 @@
 
 A page is a dict: ``title``, ``body``, ``runs``, and where it is and how it is marked (``folder_id``, ``favorite``,
 ``mark``, ``order``, ``parent``). ``merge`` goes line by line and takes each line from the side that changed it; a box
-is one line. It returns None unless the result is certain, and the caller then keeps both versions. Title, text and
-formatting come out the same whichever side asks. Nothing here reads or writes a library, and every line of the
+is one line. It returns None unless the result is certain, and the caller then keeps both versions: where a line may
+be the same one or another, where it was changed on both sides, and where comparing would take long (WORK), as the
+open page is merged while its window waits. Title, text and formatting come out the same whichever side asks. Nothing here reads or writes a library, and every line of the
 result is on one of the two sides: the version both had only decides.
 
 Without that version (``base`` None) only two pages with the same words are merged: ticked wins, the formatting is
@@ -12,9 +13,11 @@ combined.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections import Counter
 from datetime import datetime, timedelta
-from difflib import SequenceMatcher
 import json
+import re
 
 OBJECTS = ("image", "file")
 KINDS = frozenset({"heading", "heading-1", "quote", "bulleted", "numbered", "checklist", "divider"})
@@ -22,30 +25,53 @@ LEVELS = frozenset(f"indent-{level}" for level in range(1, 5))
 ALIGNS = frozenset({"align-center", "align-right"})
 CHECKED = "checked"
 BLOCKS = KINDS | LEVELS | ALIGNS | {CHECKED}
-SIMILAR = 0.5               # from here on, a line with other words is the same line changed
+SIMILAR = 0.6               # from here on, a line with other words in the same place is the same line changed
 MAX_LINES = 5000
-MAX_PAIRS = 2500            # lines compared for their likeness in one changed part
+LONG = 40_000               # letters; a longer line that was changed is another line
+FORMATTED = 20_000          # letters with formatting of their own, in the pages of one merge
+WORK = 10_000               # words compared with words in one merge
 MAX_BODY = 256 * 1024       # UTF-16 units, what the host and Notes take
 
 
 class _Unclear(Exception):
-    """Both sides changed the same thing differently."""
+    """Both sides changed the same thing differently, or perhaps did."""
+
+
+class _Work:
+    """What is left of WORK."""
+    def __init__(self) -> None:
+        self.left = WORK
+
+    def take(self, count: int) -> None:
+        self.left -= count
+        if self.left < 0:
+            raise _Unclear
+
+
+_WORDS = re.compile(r"\w+")
 
 
 class _Line:
     """A line: its text, its paragraph styles, and its other formatting as ``{run without its place: positions}``."""
-    __slots__ = ("text", "block", "inline", "token")
+    __slots__ = ("text", "block", "inline", "token", "_words")
 
     def __init__(self, text: str, block: frozenset, inline: dict) -> None:
         self.text, self.block, self.inline = text, block, inline
         objects = sorted((min(at), json.loads(key).get("src", "")) for key, at in inline.items() if _is_object(key))
         self.token = text if not objects else text + "\0" + json.dumps(objects)
+        self._words = None
 
     def __eq__(self, other) -> bool:
         return (self.text, self.block, self.inline) == (other.text, other.block, other.inline)
 
     def filled(self) -> bool:
         return bool(self.text.strip())
+
+    def words(self, work: _Work) -> Counter:
+        if self._words is None:
+            work.take(len(self.text) // 8)
+            self._words = Counter(_WORDS.findall(self.text.casefold()))
+        return self._words
 
 
 def _is_object(key: str) -> bool:
@@ -122,7 +148,8 @@ def _page(lines: list[_Line], ink: dict | None) -> tuple[str, tuple[dict, ...]]:
         start += size + 1
     if ink is not None:
         runs.append(ink)
-    return body, tuple(sorted(runs, key=lambda run: (run["start"], run["end"], str(run["style"]), _key(run))))
+    return body, tuple(sorted(runs, key=lambda run: (run["start"], run["end"], str(run["style"]),
+                                                  _key(run) if len(run) > 3 else "")))
 
 
 def _ink(page: dict) -> dict | None:
@@ -144,16 +171,113 @@ def _three(base, one, other):
     raise _Unclear
 
 
+# ---------------------------------------------------------- what is where in two texts
+
+def _ends(old, new) -> tuple[int, int]:
+    """How much of two texts (or lists) is the same at the start, and then at the end."""
+    size = min(len(old), len(new))
+    first = bisect_left(range(1, size + 1), True, key=lambda n: old[:n] != new[:n])
+    last = bisect_left(range(1, size - first + 1), True, key=lambda n: old[-n:] != new[-n:])
+    return first, last
+
+
+def _aligned(old: list[str], new: list[str], work: _Work, like) -> dict[int, int]:
+    """``{place in old: place in new}`` of what is the same, in order: what is there once in both, what is the same
+    next to that, and between those the best by ``like(place in old, place in new)``."""
+    pairs: dict[int, int] = {}
+
+    def between(i1: int, i2: int, j1: int, j2: int, once: bool) -> None:
+        first, last = _ends(old[i1:i2], new[j1:j2])
+        pairs.update((i1 + n, j1 + n) for n in range(first))
+        pairs.update((i2 - n, j2 - n) for n in range(1, last + 1))
+        i1, i2, j1, j2 = i1 + first, i2 - last, j1 + first, j2 - last
+        if i1 == i2 or j1 == j2:
+            return
+        if once:
+            counts = Counter(old[i1:i2]), Counter(new[j1:j2])
+            where = {value: j for j, value in enumerate(new[j1:j2], j1) if counts[1][value] == 1}
+            found = _rising([(i, where[value]) for i, value in enumerate(old[i1:i2], i1)
+                             if value in where and counts[0][value] == 1 and value.strip()])
+            pairs.update(found)
+            for (i, j), (later, then) in zip([(i1 - 1, j1 - 1), *found], [*found, (i2, j2)]):
+                between(i + 1, later, j + 1, then, False)
+            return
+        rows, columns = i2 - i1, j2 - j1
+        work.take(rows * columns)
+        likes = [[like(i, j) for j in range(j1, j2)] for i in range(i1, i2)]
+        best = [[0.0] * (columns + 1) for _ in range(rows + 1)]
+        for i in range(rows - 1, -1, -1):
+            for j in range(columns - 1, -1, -1):
+                best[i][j] = max(best[i + 1][j], best[i][j + 1], likes[i][j] and likes[i][j] + best[i + 1][j + 1])
+        i = j = 0
+        while i < rows and j < columns:
+            if likes[i][j] and best[i][j] == likes[i][j] + best[i + 1][j + 1]:
+                pairs[i1 + i] = j1 + j
+                i, j = i + 1, j + 1
+            elif best[i][j] == best[i + 1][j]:
+                i += 1
+            else:
+                j += 1
+
+    between(0, len(old), 0, len(new), True)
+    return pairs
+
+
+def _rising(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The most of them that are in the same order on both sides."""
+    ends: list[int] = []        # The lowest end of a row of each length, and its last pair.
+    last: list[int] = []
+    before: list[int | None] = []
+    for at, (_i, j) in enumerate(pairs):
+        size = bisect_left(ends, j)
+        before.append(last[size - 1] if size else None)
+        ends[size:size + 1], last[size:size + 1] = [j], [at]
+    found, at = [], last[-1] if last else None
+    while at is not None:
+        found.append(pairs[at])
+        at = before[at]
+    return found[::-1]
+
+
+def _stays(old: str, new: str, work: _Work) -> list[tuple[int, int, int]]:
+    """The parts of ``old`` that are in ``new``, word by word: ``(place in old, place in new, letters)``."""
+    first, last = _ends(old, new)
+    found = [(0, 0, first)]
+    a, b = old[first:len(old) - last], new[first:len(new) - last]
+    if a and b:
+        work.take((len(a) + len(b)) // 8)
+        words = [re.findall(r"\w+|\W", text) for text in (a, b)]
+        pairs = _aligned(*words, work, lambda i, j: len(words[0][i]) if words[0][i] == words[1][j] else 0)
+        places = []
+        for each in words:
+            places.append([first])
+            for word in each:
+                places[-1].append(places[-1][-1] + len(word))
+        before = (-1, -1)
+        for i, j in [*sorted(pairs.items()), (len(words[0]), len(words[1]))]:
+            # Of a word that was changed, its start and its end.
+            (i1, j1), (i2, j2) = (places[0][before[0] + 1], places[1][before[1] + 1]), (places[0][i], places[1][j])
+            start, end = _ends(old[i1:i2], new[j1:j2])
+            found += [(i1, j1, start), (i2 - end, j2 - end, end)]
+            if i < len(words[0]):
+                found.append((i2, j2, len(words[0][i])))
+            before = (i, j)
+    return [part for part in (*found, (len(old) - last, len(new) - last, last)) if part[2]]
+
+
+def _moved(at: set[int], parts: list[tuple[int, int, int]]) -> set[int]:
+    """Where those letters are now; those that went are left out."""
+    found = set()
+    for place in at:
+        old, new, size = parts[bisect_left(parts, place + 1, key=lambda part: part[0]) - 1] if parts else (0, 0, 0)
+        if old <= place < old + size:
+            found.add(new + place - old)
+    return found
+
+
 # ------------------------------------------------------------------- one line
 
-def _positions(old: str, new: str) -> dict[int, int]:
-    if old == new:
-        return {at: at for at in range(len(old))}
-    return {a + step: b + step for a, b, size in SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
-            for step in range(size)}
-
-
-def _line(base: _Line | None, one: _Line, other: _Line, settle: _Line | None = None) -> _Line:
+def _line(base: _Line | None, one: _Line, other: _Line, work: _Work, settle: _Line | None = None) -> _Line:
     """``settle``: where both changed the same formatting differently, this side's."""
     if base is None:
         if one.token != other.token:
@@ -176,22 +300,28 @@ def _line(base: _Line | None, one: _Line, other: _Line, settle: _Line | None = N
         if "checklist" in block or not any("checklist" in side.block for side in (one, other)):
             block.add(CHECKED)
 
-    # Formatting letter by letter, at the places of the text that stays. A side without a letter has no say on it.
-    sides = []
-    for side in (base, one, other):
-        places = _positions(side.text, line.text) if side is not None else {}
-        sides.append((set(places.values()),
-                      {key: {places[at] for at in found if at in places} for key, found in side.inline.items()}
-                      if side is not None else {}))
+    # Formatting letter by letter, at the places of the text that stays.
+    second = other if line is one else one
+    was = base.inline if base is not None else {}
+    if base is not None and second.text == base.text and second.inline == was:
+        return _Line(line.text, frozenset(block), line.inline)
+    then = second.inline
+    if base is not None and base.text != line.text and (was or then):
+        parts = _stays(base.text, line.text, work)
+        places = {key: _moved(at, parts) for key, at in was.items()}
+        if second.text == base.text:
+            for key in {*was, *then}:
+                changed = was.get(key, set()) ^ then.get(key, set())
+                if changed and not _moved(changed, parts):
+                    raise _Unclear      # Formatted there, and other words here.
+            then = {key: _moved(at, parts) for key, at in then.items()}
+        was = places
     inline, styles = {}, {}
-    for key in sorted(set(sides[1][1]) | set(sides[2][1])):
-        was, a, b = (found.get(key, set()) for _known, found in sides)
-        for at in a | b:
-            if at in a and at in b or (at not in sides[0][0] or (at not in was)) or (
-                    at in was and at not in (sides[2][0] if at in a else sides[1][0])):
-                inline.setdefault(key, set()).add(at)
+    for key in sorted({*line.inline, *then}):
+        a, b, c = line.inline.get(key, set()), then.get(key, set()), was.get(key, set())
+        inline[key] = (a & b) | (a - c) | (b - c)
         style = json.loads(key)["style"]
-        for at in inline.get(key, ()):
+        for at in sorted(inline[key]):
             before = styles.setdefault((style, at), key)
             if before != key:
                 if settle is None:
@@ -205,40 +335,25 @@ def _line(base: _Line | None, one: _Line, other: _Line, settle: _Line | None = N
 
 # -------------------------------------------------------------- which line is which
 
-def _like(one: _Line, other: _Line) -> float:
-    if not (one.filled() and other.filled()):
+def _like(one: _Line, other: _Line, work: _Work) -> float:
+    """How much of two lines is the same: words, and letters at the start and the end. Of those that cannot be
+    the same line, 0."""
+    if one.token == other.token:
+        return 100.0 if one.filled() else 0.01
+    if not (one.filled() and other.filled()) or one.token.partition("\0")[2] != other.token.partition(
+            "\0")[2] or max(len(one.text), len(other.text)) > LONG:
         return 0.0
-    if "\0" in one.token + other.token and one.token.partition("\0")[2] != other.token.partition("\0")[2]:
-        return 0.0
-    a, b = one.text.casefold(), other.text.casefold()
-    return SequenceMatcher(None, *sorted((a, b)), autojunk=False).ratio()
+    a, b = one.words(work), other.words(work)
+    work.take(2 + min(len(a), len(b)))
+    both = max(sum(_ends(one.text.casefold(), other.text.casefold())), sum(map(len, (a & b).elements())))
+    like = 2 * both / (len(one.text) + len(other.text))
+    return like if like >= SIMILAR else 0.0
 
 
-def _matched(base: list[_Line], side: list[_Line]) -> tuple[dict[int, int], dict[int, int]]:
+def _matched(base: list[_Line], side: list[_Line], work: _Work) -> tuple[dict[int, int], dict[int, int]]:
     """``{line of base: line of side}``: those in their order, and those moved elsewhere."""
-    pairs: dict[int, int] = {}
-    matcher = SequenceMatcher(None, [line.token for line in base], [line.token for line in side], autojunk=False)
-    for kind, i1, i2, j1, j2 in matcher.get_opcodes():
-        if kind == "equal":
-            pairs.update(zip(range(i1, i2), range(j1, j2)))
-        elif kind == "replace" and (i2 - i1) * (j2 - j1) <= MAX_PAIRS:
-            # The best pairs of like lines that keep their order.
-            rows, columns = i2 - i1, j2 - j1
-            likes = [[_like(base[i1 + i], side[j1 + j]) for j in range(columns)] for i in range(rows)]
-            best = [[0.0] * (columns + 1) for _ in range(rows + 1)]
-            for i in range(rows - 1, -1, -1):
-                for j in range(columns - 1, -1, -1):
-                    both = likes[i][j] + best[i + 1][j + 1] if likes[i][j] >= SIMILAR else 0.0
-                    best[i][j] = max(best[i + 1][j], best[i][j + 1], both)
-            i = j = 0
-            while i < rows and j < columns:
-                if likes[i][j] >= SIMILAR and best[i][j] == likes[i][j] + best[i + 1][j + 1]:
-                    pairs[i1 + i] = j1 + j
-                    i, j = i + 1, j + 1
-                elif best[i][j] == best[i + 1][j]:
-                    i += 1
-                else:
-                    j += 1
+    pairs = _aligned([line.token for line in base], [line.token for line in side], work,
+                     lambda i, j: _like(base[i], side[j], work))
     left, free = {}, {}
     for found, lines, used in ((left, base, set(pairs)), (free, side, set(pairs.values()))):
         for at, line in enumerate(lines):
@@ -262,62 +377,61 @@ def _rewritten(base: list[_Line], side: list[_Line], pairs: dict, moved: dict) -
     return found | {i for i, j in pairs.items() if base[i].token != side[j].token}
 
 
-def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[_Line] | None) -> list[_Line]:
+def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[_Line] | None,
+          work: _Work) -> list[_Line]:
     sides = (one, other)
-    found = [_matched(base, side) for side in sides]
-    changed = [_rewritten(base, side, *match) for side, match in zip(sides, found)]
-    for i in changed[0] & changed[1]:
-        ends = [side[pairs[i]].token if i in pairs else None for side, (pairs, _moved) in zip(sides, found)]
-        if None in ends or ends[0] != ends[1]:
-            raise _Unclear          # The same line, with other words on both sides.
+    found = [_matched(base, side, work) for side in sides]
     for side, (pairs, moved) in zip(sides, found):
         if not any(base[i].filled() for i in (*pairs, *moved)) and not all(
                 "checklist" in line.block for line in side if line.filled()):
             raise _Unclear          # Another text altogether.
-    came: list[list[list[tuple[_Line, str]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
-    where: dict[int, tuple[int, int]] = {}      # Of a moved line: (the side, its gap).
+
+    # The lines that came to each gap of base: ``(line, its line of base)``.
+    came: list[list[list[tuple[_Line, int | None]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
     for which, (side, (pairs, moved)) in enumerate(zip(sides, found)):
         back, origin, gap = {j: i for i, j in pairs.items()}, {j: i for i, j in moved.items()}, 0
         for j, line in enumerate(side):
             if j in back:
                 gap = back[j] + 1
-            elif j in origin:
-                i = origin[j]
-                if i not in where or gap < where[i][1]:
-                    where[i] = (which, gap)
-                came[which][gap].append((line, i))
-            else:
-                came[which][gap].append((line, None))
+                continue
+            came[which][gap].append((line, origin.get(j)))
+    changed = [_rewritten(base, side, *match) for side, match in zip(sides, found)]
+    for i in changed[0] & changed[1]:
+        ends = [side[pairs[i]].token if i in pairs else None for side, (pairs, _moved) in zip(sides, found)]
+        if None in ends or ends[0] != ends[1]:
+            raise _Unclear          # The same line, with other words on both sides.
+    where: dict[int, tuple[int, int]] = {}      # Of a moved line in two places: the first, as (gap, side).
+    for which in (0, 1):
+        for gap, lines in enumerate(came[which]):
+            for _line_there, origin in lines:
+                if origin is not None:
+                    where[origin] = min(where.get(origin, (gap, which)), (gap, which))
+
+    def own(*pair: _Line) -> _Line | None:
+        return next((line for line, side in zip(pair, sides) if side is settle), None)
 
     def kept(i: int) -> _Line | None:
-        partners = []
-        for side, (pairs, moved) in zip(sides, found):
-            j = pairs.get(i, moved.get(i))
-            partners.append(None if j is None else side[j])
-        if all(partner is not None for partner in partners):
-            return _line(base[i], *partners, settle=next(
-                (partner for partner, side in zip(partners, sides) if side is settle), None))
-        stays = partners[0] if partners[0] is not None else partners[1]
+        places = [pairs.get(i, moved.get(i)) for pairs, moved in found]
+        if None not in places:
+            partners = [side[j] for side, j in zip(sides, places)]
+            return _line(base[i], *partners, work, own(*partners))
+        stays = next((side[j] for side, j in zip(sides, places) if j is not None), None)
         return stays if stays is not None and stays.token != base[i].token else None
 
     result: list[_Line] = []
     for gap in range(len(base) + 1):
-        lists = []
-        for which in (0, 1):
-            lines = []
-            for line, origin in came[which][gap]:
-                if origin is None:
-                    lines.append(line)
-                elif where[origin] == (which, gap) and (merged := kept(origin)) is not None:
-                    lines.append(merged)
-            lists.append(lines)
-        a, b = lists
-        for kind, i1, i2, j1, j2 in SequenceMatcher(None, [line.token for line in a], [line.token for line in b],
-                                                    autojunk=False).get_opcodes():
-            if kind == "equal":     # Written on both sides: once.
-                result.extend(_line(None, *pair) for pair in zip(a[i1:i2], b[j1:j2]))
-            else:
-                result += a[i1:i2] + b[j1:j2]
+        a, b = [[merged for line, origin in came[which][gap]
+                 if (merged := line if origin is None else kept(origin) if where[origin] == (gap, which) else None)
+                 is not None] for which in (0, 1)]
+        pairs = _aligned([line.token for line in a], [line.token for line in b], work,
+                         lambda i, j: a[i].token == b[j].token) if a and b else {}
+        i = j = 0
+        for until in [*sorted(pairs.items()), (len(a), len(b))]:
+            result += a[i:until[0]] + b[j:until[1]]
+            i, j = until
+            if i < len(a):          # Written on both sides: once.
+                result.append(_line(None, a[i], b[j], work, own(a[i], b[j])))
+            i, j = i + 1, j + 1
         if gap < len(base) and gap not in where and (line := kept(gap)) is not None:
             result.append(line)
     return result
@@ -340,6 +454,10 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
     ``place``: without a base, whose folder, order and icon count.
     """
     try:
+        if sum(run["end"] - run["start"] for page in (base, mine, theirs) if page for run in page["runs"]
+               if run["style"] not in BLOCKS) > FORMATTED:
+            return None
+        work = _Work()
         ours, yours = _lines(mine), _lines(theirs)
         parts = _parts(mine, ours), _parts(theirs, yours)
         written = [_page(lines, _ink(page)) for lines, page in ((ours, mine), (yours, theirs))]
@@ -347,7 +465,7 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
             if (mine["title"], mine["body"]) != (theirs["title"], theirs["body"]) or parts[0] != parts[1]:
                 return None
             title = mine["title"]
-            lines = [_line(None, *pair, settle=pair[0] if settle else None) for pair in zip(ours, yours)]
+            lines = [_line(None, *pair, work, pair[0] if settle else None) for pair in zip(ours, yours)]
             ink = parts[0][2]
         else:
             title = _three(base["title"], mine["title"], theirs["title"])
@@ -360,11 +478,14 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
             elif yours == old:
                 lines = ours
             elif mine["body"] == theirs["body"] == base["body"]:
-                lines = [_line(*each, settle=each[1] if settle else None) for each in zip(old, ours, yours)]
+                lines = [_line(*each, work, each[1] if settle else None) for each in zip(old, ours, yours)]
             else:
                 # In one order, whichever side asks: the order of lines added in the same place depends on it.
-                sides = sorted((ours, yours), key=lambda lines: json.dumps(_page(lines, None), sort_keys=True))
-                lines = _body(old, *sides, ours if settle else None)
+                first = [mine["body"], theirs["body"]]
+                if first[0] == first[1]:
+                    first = [json.dumps(page, sort_keys=True) for page in written]
+                sides = (ours, yours) if first[0] <= first[1] else (yours, ours)
+                lines = _body(old, *sides, ours if settle else None, work)
         body, runs = _page(lines, ink)
     except _Unclear:
         return None
@@ -379,23 +500,29 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
 
 def moved(old: str, new: str, at: int) -> int:
     """Where a cursor at ``at`` in ``old`` belongs in ``new``: on the same line, after the same letters."""
-    if old == new:
+    work, (first, last) = _Work(), _ends(old, new)
+    if at <= first:
         return at
+    if at >= len(old) - last:
+        return at + len(new) - len(old)
     lines = [[_Line(text, frozenset(), {}) for text in body.split("\n")] for body in (old, new)]
     line, column = old.count("\n", 0, at), at - old.rfind("\n", 0, at) - 1
-    if max(map(len, lines)) > MAX_LINES:
-        return min(at, len(new))
-    pairs, elsewhere = _matched(*lines)
-    target = {**elsewhere, **pairs}.get(line)
-    if target is None:
-        # The line went: the next one that is still there, or the end.
-        later = min((i for i in pairs if i > line), default=None)
-        if later is None:
-            return len(new)
-        target, column = pairs[later], 0
-    else:
-        places = _positions(lines[0][line].text, lines[1][target].text)
-        column = next((places[i] + 1 for i in range(column - 1, -1, -1) if i in places), 0)
+    try:
+        if max(map(len, lines)) > MAX_LINES:
+            return first
+        pairs, elsewhere = _matched(*lines, work)
+        target = {**elsewhere, **pairs}.get(line)
+        if target is None:
+            # The line went: the next one that is still there, or the end.
+            later = min((i for i in pairs if i > line), default=None)
+            if later is None:
+                return len(new)
+            target, column = pairs[later], 0
+        elif column:
+            parts = _stays(lines[0][line].text, lines[1][target].text, work)
+            column = max((b + min(size, column - a) for a, b, size in parts if a < column), default=0)
+    except _Unclear:
+        return first
     return sum(len(text.text) + 1 for text in lines[1][:target]) + column
 
 
