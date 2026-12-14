@@ -152,8 +152,12 @@ class ReviewTests(one.OneStateTests):
         self.library(self.a, "one"); self.put(self.a, "data/doc", b"first"); self.sync(self.a, self.b)
         self.library(self.a, "two"); self.put(self.a, "data/doc", b"second"); self.used(self.a); self.sync(self.a)
         good, durable = self.files(self.a), set()
-        fsync = os.fsync
-        with mock.patch.object(os, "fsync", lambda fd: (durable.add(os.fstat(fd).st_ino), fsync(fd))[1]), \
+        fsync, sync_tree = os.fsync, appdata.sync_tree
+
+        def synced(folder):                             # syncfs on Linux: all that is in it at this moment
+            sync_tree(folder)
+            durable.update(path.lstat().st_ino for path in folder.rglob("*"))
+        with mock.patch.object(appdata, "sync_tree", synced), mock.patch.object(os, "fsync", lambda fd: (durable.add(os.fstat(fd).st_ino), fsync(fd))[1]), \
                 mock.patch.object(os, "sync", lambda: durable.add("all")):
             self.sync(self.b)
         self.assertEqual(self.files(self.b), good)

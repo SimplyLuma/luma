@@ -70,20 +70,17 @@ class OldPlace:
 
     def _settled_olds(self, target: Target, head: dict | None) -> tuple[dict, set[str]]:
         """(the account's record of the old place, every old state that is settled). Without a state in the new place none is."""
-        record = self._old_record(target) if head else {}
+        record = self._old_record(self.engine.get(target.zone, "old")[1]) if head else {}
         return record, {one for one in (*record.get("ids", ()), (head or {}).get("old")) if isinstance(one, str)}
 
-    def _old_record(self, target: Target) -> dict:
-        value = self.engine.get(target.zone, "old")[1]
+    @staticmethod
+    def _old_record(value: object) -> dict:
+        """A bad one counts as none, and is written anew."""
         try:
-            return records.read_old(value) if value else {}
+            return dict(records.read_old(value)) if value is not None else {}
         except records.BadRecord as error:
-            log.warning("%s: %s", target.app, error)
+            log.warning("%s", error)
             return {}
-
-    def _old_files(self, target: Target) -> dict | None:
-        """The record, if it names a list of files: its pieces are needed."""
-        return record if (record := self._old_record(target)).get("manifest") else None
 
     def _era(self, target: Target) -> dict[str, str]:
         """Tells the old place from one that was made again after it was emptied: the keys differ."""
@@ -139,8 +136,9 @@ class OldPlace:
 
     def _tell_old(self, target: Target, head: dict | None) -> None:
         """This device and the account agree: the old state it comes from, or has looked at, is settled."""
-        info, record = self.info(target.app), self._old_record(target)
+        info, at = self.info(target.app), self.engine.get(target.zone, "old")
         old, parent, later = info.get("olds") or [info.get("old"), None, None]
+        record = self._old_record(at[1])
         if not old or old in record.get("ids", ()) or self._sweeping(head):
             return
         values = {key: record.get(key) for key in ("old", "snapshot", "manifest", "era")}
@@ -159,12 +157,11 @@ class OldPlace:
 
     def _old_copy(self, target: Target) -> dict | None:
         """The old place's state, if it can be read whole."""
-        if self.engine.zone(target.old_zone, create=False) is None:
-            if self.engine.get(target.old_zone, "head")[1]:
-                self.engine.local.forget_zone(self.engine.zone_id(target.old_zone))     # emptied while this device was away
-            return None
         old = self.engine.get(target.old_zone, "head")[1]
         if not old:
+            return None
+        if self.engine.zone(target.old_zone, create=False) is None:
+            self.engine.local.forget_zone(self.engine.zone_id(target.old_zone))     # emptied while this device was away
             return None
         try:
             needed = pieces(self.remote_manifest(target, old, target.old_zone))
