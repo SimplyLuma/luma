@@ -14,7 +14,7 @@ import shutil
 import unittest
 import uuid
 
-from harness import enrol_fake, make_device, temporary_root
+from harness import enrol_fake, make_device, remove_root, temporary_root
 
 from luma_connect_sync import coedit, crypto
 from luma_connect_sync.crypto import CryptoError
@@ -44,7 +44,7 @@ class Devices(unittest.TestCase):
     def tearDown(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-        shutil.rmtree(self.root, ignore_errors=True)
+        remove_root(self.root)
 
     def device(self, name: str):
         device, token = enrol_fake(self.url, self.account, name)

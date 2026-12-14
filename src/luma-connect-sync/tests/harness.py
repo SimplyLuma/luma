@@ -3,8 +3,11 @@
 and Hub credential, and talks to a Hub over HTTP (the fake, or a real one)."""
 from __future__ import annotations
 
+import atexit
+import contextlib
 import json
 import os
+import shutil
 import time
 import sys
 import tempfile
@@ -61,7 +64,19 @@ def enrol_fake(hub_url: str, account: str, name: str, device_id: str | None = No
 
 
 def temporary_root() -> Path:
-    return Path(tempfile.mkdtemp(prefix="luma-connect-sync-"))
+    root, pid = Path(tempfile.mkdtemp(prefix="luma-connect-sync-")), os.getpid()
+    atexit.register(lambda: remove_root(root) if os.getpid() == pid else None)      # not at the end of a child
+    return root
+
+
+def remove_root(root: Path) -> None:
+    """A test's folder goes, also with what it can't write to: an opened version is read-only."""
+    for folder, names, _files in os.walk(root):
+        for name in names:
+            with contextlib.suppress(OSError):
+                if not os.path.islink(path := os.path.join(folder, name)):
+                    os.chmod(path, 0o700)       # before os.walk goes into it
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def tree(folder: Path) -> dict[str, bytes]:
