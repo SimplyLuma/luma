@@ -17,6 +17,8 @@ import os
 import time
 from pathlib import Path
 
+from . import device_data
+
 ZONE = "device-profiles"
 VERSION = 1
 REFRESH = 86400
@@ -94,7 +96,7 @@ def local(device_class: str) -> dict:
 
 
 def category_states(sync) -> dict[str, str]:
-    """Per category on this device: ok | wait | bad | own (turned off here: it keeps its own) | paused | soon | new.
+    """Per category on this device: ok | held (another account's, or nobody knows whose) | wait | bad | own (turned off here: it keeps its own) | paused | soon | new.
     Only states, no times: see the module docstring."""
     from .sync import CATEGORIES, PHASE_ONE
     settings = sync.settings()
@@ -113,6 +115,8 @@ def category_states(sync) -> dict[str, str]:
             out[name] = "own"
         elif paused:
             out[name] = "paused"
+        elif getattr(sync, "owners", None) is not None and sync.owners.reason(name if name in device_data.TYPES else "settings"):
+            out[name] = "held"
         elif name == "app_data":
             out[name] = "bad" if conflicts else "wait" if any(i.get("state") in {"waiting", "waiting_update", "restoring"} for i in infos) else \
                 "ok" if any(i.get("last_synced") for i in infos) or not infos else "new"

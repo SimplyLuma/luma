@@ -17,7 +17,8 @@ import subprocess
 import threading
 import time
 
-from . import profile, settings_sync
+from . import device_data, profile, settings_sync
+from .keystore import KeystoreError
 
 PRAIRIE_TTL = 60
 STORAGE_TTL = 300
@@ -92,7 +93,17 @@ class Overview:
     def _profiles(self) -> dict[str, dict]:
         if not self.sync.account.activated():
             return {}
-        return profile.read_all(self.sync)
+        try:
+            self.sync.account.bundle_to_show()
+            return profile.read_all(self.sync)
+        except KeystoreError:
+            return {}                           # GetState says it
+
+    def _held(self, kind: str) -> dict | None:
+        """Why a data type doesn't sync because of whose it is, as a category's problem. Being checked passes by itself."""
+        owners = getattr(self.sync, "owners", None)
+        reason = owners.reason(kind) if owners is not None else ""
+        return {"reason": reason, "detail": owners.held(kind)} if reason and (reason != device_data.CHECKING or owners.problem) else None
 
     # ------------------------------------------------------------ devices
     def devices(self) -> list[dict]:
@@ -161,7 +172,8 @@ class Overview:
             elif engine == "connect-sync":
                 if cid == "continue":
                     row["enabled"] = bool(settings["enabled"])
-                    row["state"] = "ok" if settings["enabled"] else "own"
+                    row["problem"] = self._held("continue") if settings["enabled"] else None
+                    row["state"] = "own" if not settings["enabled"] else "held" if row["problem"] else "ok"
                     for m in members:
                         row["devices"][m["device"]] = row["state"] if m["this_device"] else None
                 else:
@@ -200,6 +212,11 @@ class Overview:
                         row["last_success_at"] = (self.sync.local.get("settings_last") or {}).get("at")
                     elif cid in {"wifi", "passwords"} and row["state"] != "soon":
                         row["last_success_at"] = (self.sync.local.get(f"{cid}_last") or {}).get("at")
+                    if row["state"] == "held":
+                        row["problem"] = self._held(cid if cid in device_data.TYPES else "settings")
+                    elif cid == "app_data" and row["state"] not in {"soon", "own", "paused"} and not row["problem"] \
+                            and getattr(self.sync, "owners", None) is not None and "sign_ins" in self.sync.owners.rows():
+                        row["problem"] = self._held("sign_ins")         # they have no category of their own
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet
             for m in members:
