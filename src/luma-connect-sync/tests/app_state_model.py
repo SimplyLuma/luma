@@ -165,7 +165,8 @@ def allowed(base: Content | None, local: Content, remote: Content, *, app_open: 
     if theirs and not mine:
         return {("TAKE", "")}
     if base is None and local:                  # never one state before: the account's wins, however fresh this one is
-        used, local_used, remote_used = -1, True, True
+        return {("TAKE", "local")} | ({("COMBINE", "local" if SETTINGS in local and SETTINGS in remote and local[SETTINGS] != remote[SETTINGS] else "")}
+                                      if separate({}, local, remote) else set())
     if separate(old, local, remote):
         clash = changes(old, local).get(SETTINGS, 0) != changes(old, remote).get(SETTINGS, 0) and \
             SETTINGS in changes(old, local) and SETTINGS in changes(old, remote)
