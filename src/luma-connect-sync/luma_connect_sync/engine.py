@@ -24,7 +24,7 @@ from pathlib import Path
 from . import crypto
 from .crypto import CryptoError, b64, unb64
 from .device_data import Held
-from .hub import Hub, HubError
+from .hub import Hub, HubError, whole_writes
 
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
 MAX_RECORD_PLAIN = 4 * 1024 * 1024  # a record's inflated size; more is refused (review L2)
@@ -351,7 +351,8 @@ class Engine:
         read = None             # how far to remember, when a record's key comes with the next account key
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
-            for row in page["records"]:
+            rows, upto = whole_writes(page)
+            for row in rows:
                 try:
                     name, value, _deleted, writer = self._open(zone, row)
                 except KeyComes:
@@ -361,7 +362,7 @@ class Engine:
                     continue        # unreadable or forged: ignored, never applied
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
-            after = page["seq"]
+            after = upto
             if not page["more"]:
                 break
         self.local.set_token(zone, after if read is None else read)
@@ -444,7 +445,8 @@ class Engine:
         page, to be asked for again."""
         page = self.hub.get(f"zones/{zone}/changes?after={int(after)}&limit={int(limit)}")
         rows = []
-        for row in page["records"]:
+        records, upto = whole_writes(page)
+        for row in records:
             try:
                 name, value, _deleted, writer = self._open(zone, row)
             except KeyComes:
@@ -452,7 +454,7 @@ class Engine:
             except (CryptoError, ValueError, KeyError):
                 continue
             rows.append((name, value, row["version"], writer, row.get("updated_at", 0)))
-        return rows, page["seq"], bool(page["more"])
+        return rows, upto, bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
