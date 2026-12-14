@@ -259,6 +259,25 @@ class NotesStore:
         with self.connection:
             self.connection.execute("UPDATE note_crdt SET taken_from=? WHERE note_id=?", (device or None, note_id))
 
+    def forget_sync(self) -> None:
+        """What is left in an empty library of the account it synced with: the next exchange is the first."""
+        with self.connection:
+            for table in ("note_crdt", "kept_versions"):
+                self.connection.execute(f"DELETE FROM {table}")
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','sidebar-root-order') "
+                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%'")
+        self.forget_versions()
+
+    def forget_versions(self) -> None:
+        """Which versions were synced (notes_versions) says nothing of another account's pages."""
+        with self.connection:
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('sync-library','sync-apart') OR key LIKE 'sync-version:%'")
+
+    def drop_page_state(self, note_id: str) -> None:
+        """The page's live document is another account's work: the next one comes from the account."""
+        with self.connection:
+            self.connection.execute("DELETE FROM note_crdt WHERE note_id=?", (note_id,))
+
     def put_page_state(self, note_id: str, state: bytes, sv: bytes, versions: dict) -> None:
         with self.connection:
             self._put_page_state(note_id, state, sv, versions)
@@ -302,13 +321,14 @@ class NotesStore:
 
     def put_synced_note(self, note_id: str, *, title: str, body: str, runs: tuple[dict[str, object], ...],
                         folder_id: str | None, folder_name: str, favorite: bool,
-                        created_at: str, modified_at: str, expected: object = ...) -> Note:
+                        created_at: str, modified_at: str, expected: object = ..., version: dict | None = None) -> Note:
         """Write a page as another device left it, keeping its id and times.
 
         A page in Recently Deleted comes back. A folder this device does not
         have yet is made, with the same id, so the page's version matches.
         With ``expected`` (the page as it was read here, or None for no page),
         nothing is written if the page changed here since: NoteChangedError.
+        ``version``: the record of the version it then has (notes_versions), written with it.
         """
         _validate_runs(body, runs)
         if any(run.get("style") == "file" for run in runs):
@@ -345,6 +365,9 @@ class NotesStore:
                     """UPDATE notes SET title=?,body=?,runs_json=?,created_at=?,modified_at=?,folder_id=?,
                        favorite=?,deleted_at=NULL,sort_order=COALESCE(?,sort_order) WHERE id=?""",
                     (*values, order, note_id))
+            if version is not None:
+                from .notes_versions import put_row
+                put_row(self.connection, note_id, version)
         return self.get_note(note_id)
 
     def _backup_before_v70_write(self, kind: str = "v70") -> None:

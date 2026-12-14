@@ -14,7 +14,7 @@ from luma_connect_sync.sync import PHASE_ONE, Sync
 
 NOTHING = {"sent": 0, "applied": 0, "added": 0, "removed": 0, "kept": 0, "skipped": 0}
 HOME = "HomeWifi"
-DEVICE_BITS = {"connection": {"interface-name": "wlp0s20f3", "permissions": ["user:nick:"]},
+DEVICE_BITS = {"connection": {"interface-name": "wlp0s20f3", "permissions": ["user:alex:"]},
                wifi.WIRELESS: {"mac-address": b"\x8c\xed\xe1\xdc\x82\x44", "cloned-mac-address": "random",
                                "seen-bssids": ["8C:ED:E1:DC:82:42"]},
                "ipv4": {"method": "manual", "addresses": [[16820416, 24, 16820416]]}}
@@ -34,7 +34,7 @@ class WifiTests(Base):
 
     def wifi(self, device, name: str) -> wifi.Wifi:
         part = wifi.Wifi(device.engine, device.local, device.hub.device, backend=self.nm[name], keyring=self.keyrings[name])
-        part.user = "nick"
+        part.user = "alex"
         return part
 
     def run_all(self, *names: str) -> dict[str, dict]:
@@ -55,7 +55,7 @@ class WifiTests(Base):
     # -------------------------------------------------------------- following
     def test_a_network_follows_with_its_password_and_never_this_devices_hardware(self) -> None:
         self.nm["a"].make(HOME, psk="correct horse", extra={**DEVICE_BITS, "connection": {"interface-name": "wlp0s20f3",
-                                                                                          "permissions": ["user:nick:"], "metered": 1}})
+                                                                                          "permissions": ["user:alex:"], "metered": 1}})
         self.assertEqual(self.w["a"].run()["sent"], 1)
         record = self.record(self.a)
         text = json.dumps(record)
@@ -128,7 +128,7 @@ class WifiTests(Base):
         self.w["a"].run()
         self.nm["b"].allow_system = False
         self.assertEqual(self.w["b"].run()["added"], 1)
-        self.assertEqual(self.nm["b"].one(HOME)["settings"]["connection"]["permissions"], ["user:nick"])
+        self.assertEqual(self.nm["b"].one(HOME)["settings"]["connection"]["permissions"], ["user:alex"])
 
     # -------------------------------------------------------------- staying on the device
     def test_this_device_only_is_honoured_by_sender_and_receiver(self) -> None:

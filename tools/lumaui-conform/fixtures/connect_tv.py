@@ -61,22 +61,22 @@ SERVICES = [("calendar", "Calendar", True), ("photos", "Photos", True), ("weathe
             ("notes", "Notes", False), ("leaf-books", "Books", False), ("messages", "Messages", False), ("calls", "Calls", False)]
 CLOUD = {
     "signed_in": True, "reachable": True, "hub": "https://hub.simplyluma.com",
-    "account": {"name": "Nick"},
-    "profile": {"name": "Nick", "email": "nick@simplyluma.com", "email_verified": True, "email_verified_by": "Google",
+    "account": {"name": "Alex"},
+    "profile": {"name": "Alex", "email": "alex@example.com", "email_verified": True, "email_verified_by": "Google",
                 "phone": "+14155550199", "phone_verified": True, "discoverable_by_phone": True,
                 "sign_in": {"method": "google", "name": "Google", "manage_url": "https://hub.simplyluma.com/account"}},
     "device": {"id": "tv"},
     "devices": [{"id": "tv", "name": "Living room", "model": "Raspberry Pi 5", "services": [{"last_success_at": _AT(20, 45)}]},
-                {"id": "xps", "name": "Nick’s XPS", "services": [{"last_success_at": _AT(21, 2)}]},
-                {"id": "thinkpad", "name": "ThinkPad", "services": [{"last_success_at": NOW - 81120}]},  # Oct 31, 11:40 PM CDT
-                {"id": "fold", "name": "Nick’s Fold", "services": [{"last_success_at": _AT(20, 51)}]}],
+                {"id": "laptop", "name": "Alex’s work laptop", "services": [{"last_success_at": _AT(21, 2)}]},
+                {"id": "office", "name": "Office laptop", "services": [{"last_success_at": NOW - 81120}]},  # Oct 31, 11:40 PM CDT
+                {"id": "phone", "name": "Alex’s phone", "services": [{"last_success_at": _AT(20, 51)}]}],
     "services": [{"id": k, "name": n, "enabled": e, "last_success_at": _AT(20, 45) if e else None} for k, n, e in SERVICES],
 }
-FOLD = {"fingerprint": "fold", "name": "Nick’s Fold", "model": "Pixel 9 Pro Fold", "reachable": True,
+PHONE = {"fingerprint": "phone", "name": "Alex’s phone", "model": "Phone", "reachable": True,
         "status": {"battery": 78, "network": "wifi"},
         "outgoing": ["device.ring", "media.control", "screen.view", "camera.stream", "bluetooth.bond"],
         "incoming": ["notifications.mirror", "device.status", "links.open", "media.mirror", "input.remote"]}
-PIXEL = {"fingerprint": "p9", "name": "Pixel 9", "model": "Pixel 9", "reachable": False, "last_seen_at": _AT(8, 12),
+OLD_PHONE = {"fingerprint": "old", "name": "Old phone", "model": "Phone", "reachable": False, "last_seen_at": _AT(8, 12),
          "outgoing": ["device.ring", "media.control", "screen.view"],
          "incoming": ["notifications.mirror", "device.status", "media.mirror"]}
 SIGNED_OUT = {"account_status": "signed_out", "enabled": True, "companion_devices": []}
@@ -96,14 +96,14 @@ def build(app: Adw.Application) -> None:
     state, cloud, panel = dict(SIGNED_OUT), {"signed_in": False, "services": [], "devices": []}, None
     if which in ("account", "sync", "devices", "phones", "nophones", "off"):
         cloud = CLOUD
-        state = dict(SIGNED_OUT, companion_devices=[FOLD, PIXEL])
+        state = dict(SIGNED_OUT, companion_devices=[PHONE, OLD_PHONE])
         panel = "phones" if which in ("phones", "nophones", "off") else which
         if which == "nophones":
             state["companion_devices"] = []
         if which == "off":
             state["enabled"] = False
     elif which == "solo":
-        state = dict(SIGNED_OUT, companion_devices=[FOLD, PIXEL])
+        state = dict(SIGNED_OUT, companion_devices=[PHONE, OLD_PHONE])
         window.phones_only = True
     elif which == "unavailable":
         cloud = None

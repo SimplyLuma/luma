@@ -649,6 +649,12 @@ class Service(OverviewMethods, RecordsMethods):
         self.wake.set()
         return self._json(done)
 
+    def m_AnswerDeviceData(self, sender, answer, kinds, device):
+        self._require(sender, MANAGE_ACTION)
+        done = self.sync.answer_device_data(answer, kinds, device)
+        self.wake.set()
+        return self._json(done)
+
     def m_UndoSettings(self, _sender, pass_id, keep_here):
         return GLib.Variant("(u)", (self.sync.undo_settings(pass_id, keep_here=keep_here),))
 

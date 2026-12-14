@@ -95,6 +95,7 @@ def paper_look(colour: str | None) -> tuple[str, bool, str, str] | None:
     return colour.lower(), False, "rgba(0,0,0,0.13)", "rgba(0,0,0,0.15)"
 
 PAGE_GAP = 32.0
+DARK_SHEET = "rgba(200,185,245,0.055)"          # over the dark page's surface: #2e3038
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # least room to pan past the content on every side (sheet units)
 # The Canvas has no edge (Freeform): the scrollable room is the content and the view, with ROOM_VIEWS
@@ -902,7 +903,9 @@ def _frame_class():
             page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
             x, top = origin
             tint = paper_look(self.paper_colour)
-            paper = self._rgba(tint[0] if tint else "#2e3038" if self.dark else "#ffffff")
+            # A sheet without a colour of its own is the page's surface (on dark a little lighter), see-through:
+            # the page's light lies under it and shows on it.
+            paper = self._rgba(tint[0]) if tint else self._rgba(DARK_SHEET) if self.dark else None
             edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
             shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
             for k in range(self.pages):
@@ -912,7 +915,8 @@ def _frame_class():
                 rounded.init_from_rect(rect, 6 * s)
                 snapshot.append_outset_shadow(rounded, shade, 0, 2, 0, 14)
                 snapshot.push_rounded_clip(rounded)
-                snapshot.append_color(paper, rect)
+                if paper is not None:
+                    snapshot.append_color(paper, rect)
                 if self.paper != "plain":
                     margin = 28 * s
                     self._rule(snapshot, s, origin, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,

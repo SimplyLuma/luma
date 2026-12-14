@@ -55,6 +55,12 @@ def _when(raw_at, modified_at):
     return edited.strftime('%b %-d')
 
 
+def own_name() -> str:
+    """The name of whoever is signed in to this device; "You" where the system has none."""
+    name = GLib.get_real_name()
+    return name if name and name != 'Unknown' else GLib.get_user_name() or 'You'
+
+
 class NotesPhone:
     """Mixed into NotesLumaWindow: the phone shape, and redrawing when a window crosses 560."""
 
@@ -369,7 +375,7 @@ class NotesPhone:
         for key in ['me'] + shares:
             person = people.get(key)
             name = 'You' if key == 'me' else (person.name if person else key)
-            face = PersonAvatar(person.name if person else 'Nick', 34,
+            face = PersonAvatar(person.name if person else own_name() if key == 'me' else key, 34,
                                 picture=getattr(person, 'picture', None), hue=getattr(person, 'hue', None))
             rows.append(PanelRow(name, lead=face, closes=False, appearance='person', live=raw.get('live') == key,
                                  subtitle='Owner' if key == 'me' else 'Here now' if raw.get('live') == key else 'Can edit'))

@@ -32,7 +32,7 @@ KEY_EDGE = "inset 0 1.5tv 0 rgba(255, 255, 255, 0.85), 0 0 0 1.5tv rgba(0, 0, 0,
 WELL_EDGE = "inset 0 0 0 1.5tv rgba(0, 0, 0, 0.42), inset 0 2tv 4tv rgba(0, 0, 0, 0.38), 0 1.5tv 0 rgba(255, 255, 255, 0.07)"
 # A device's page: what each mark says there (tv.html).
 STATUS = {"ok": "Synced", "wait": "Waiting", "bad": "Needs a look", "own": "Keeps its own", "soon": "Not syncing yet",
-          "paused": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
+          "paused": "Paused", "held": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
 
 
 def _line(size: float) -> int:
@@ -559,7 +559,8 @@ class TvPagesMixin:
             for row in shown:
                 kind = row["devices"].get(device["device"])
                 self._tv_row(card, self._tv_lead(row), row["name"], STATUS.get(kind, STATUS[None]),
-                             tone=kind if kind in {"wait", "bad"} else "", trail=[_mark(kind, device["name"])],
+                             tone="wait" if kind == "held" else kind if kind in {"wait", "bad"} else "",
+                             trail=[_mark(*V.marks(row, [device]), device["name"])],
                              soon=row["state"] == "soon")
         return scroller
 

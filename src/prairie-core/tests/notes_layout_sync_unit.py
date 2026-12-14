@@ -52,6 +52,31 @@ class FolderDeleteTests(unittest.TestCase):
         self.sync.run(self.b)
         self.assertNotIn('Trips', self.names(self.b))
 
+    def test_a_new_page_put_somewhere_stays_there_everywhere(self):
+        """The device that gets the page has no say in its place, and an entry too many is no reason to publish."""
+        for title in ('one', 'two'):
+            self.a.put_synced_note(title, title=title, body='', runs=(), folder_id=None, folder_name='', favorite=False,
+                                   created_at='2026-12-13T08:00:00+00:00', modified_at='2026-12-13T08:00:00+00:00')
+        order = lambda store: [item.id for item in store.root_items()]
+        def have():
+            for note in self.a.list_notes():
+                if note.id not in order(self.b):
+                    self.b.put_synced_note(note.id, title=note.title, body='', runs=(), folder_id=None, folder_name='',
+                                           favorite=False, created_at=note.created_at, modified_at=note.modified_at)
+        self.sync.run(self.a); have(); self.sync.run(self.b)
+        new = self.a.create_note(title='new').id
+        self.a.place_root('note', new, 'note:one')
+        self.sync.run(self.a); have(); self.sync.run(self.b)
+        self.assertEqual((order(self.a), order(self.b)), ([new, 'one', 'two'],) * 2)
+        self.b.soft_delete_note('one')
+        before = self.account.revision
+        for _ in range(3):
+            self.sync.run(self.b); self.sync.run(self.a)
+        self.assertEqual(self.account.revision, before)
+        self.b.place_root('note', 'two', 'note:' + new)
+        self.sync.run(self.b)
+        self.assertEqual(self.account.items['root']['order'], ['note:two', 'note:' + new])
+
     def test_folder_new_on_the_account_still_arrives(self):
         self.a.create_folder('Recipes')
         self.sync.run(self.b)

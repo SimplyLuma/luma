@@ -118,7 +118,7 @@ class _KeptToast:
 class _SaveStatusBridge:
     """The existing save controller reports through Notes' visible kit parts."""
     def __init__(self, window):
-        self.window, self.error = window, None
+        self.window, self.error, self.held = window, None, ''
 
     def pending(self):
         if self.window.fixture and self.window.current:
@@ -130,6 +130,22 @@ class _SaveStatusBridge:
 
     def saved(self, *_args):
         self.error = None
+        if self.window.fixture:
+            return
+        from .connect_library import ask_held
+        ask_held('notes', self._held)
+
+    def _held(self, held):
+        """Saved here but not synced: said once, when a page opens or is saved. May come later than the save."""
+        from .connect_library import passing
+        if getattr(self.window, '_closed', False):
+            return
+        if held and held != self.held and not passing('notes', held):
+            Toast.show(self.window.document_host, held, kind='error')
+        self.held = held
+        if held and getattr(self.window, 'live', None) is not None:
+            # A page open in live editing when another account signed in: it goes on as a saved page only.
+            GLib.idle_add(lambda: self.window.live.close_page() and GLib.SOURCE_REMOVE)
 
     def failed(self, message):
         if message != self.error:
@@ -540,13 +556,14 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self.light.set_name("nt-light")
         self.document_layers = Gtk.Overlay(hexpand=True, vexpand=True)
         island.append(self.document_layers)
-        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.document_layers.set_child(document)
-        self.document_layers.add_overlay(self.light)
-        self.document_layers.set_measure_overlay(self.light, False)
+        # An overlay's layers are drawn in the order they are added: the page's light and grain first, so the text,
+        # the pictures and the ink over them keep their own colours. Only the document says how big it must be.
+        self.document_layers.set_child(Gtk.Box())
         self.grain = _NotesGrain()
-        self.document_layers.add_overlay(self.grain)
-        self.document_layers.set_measure_overlay(self.grain, False)
+        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for layer in (self.light, self.grain, document):
+            self.document_layers.add_overlay(layer)
+            self.document_layers.set_measure_overlay(layer, layer is document)
         self.canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
                               margin_top=32, margin_bottom=140, margin_start=40, margin_end=40)
         self.canvas.set_name("nt-page")

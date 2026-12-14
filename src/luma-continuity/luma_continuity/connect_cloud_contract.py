@@ -19,6 +19,17 @@ def command_plan(request):
         if values['id'] not in SERVICES or type(values['enabled']) is not bool:
             raise ValueError('A maintained service and explicit switch are required.')
         return ['service', values['id'], 'on' if values['enabled'] else 'off'], 180, None
+    if operation == 'library' and set(values) == {'choice', 'account', 'device', 'services'}:
+        import re
+        services = values['services']
+        if (values['choice'] not in ('adopt', 'keep')
+                or not isinstance(values['account'], str) or not re.fullmatch('[0-9a-f]{64}', values['account'])
+                or not isinstance(values['device'], str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9-]{0,127}', values['device'])
+                or not isinstance(services, list) or not services or not all(isinstance(s, str) and s in SERVICES for s in services)
+                or len(set(services)) != len(services)):
+            raise ValueError('An answer names the account, device and services it was given for.')
+        return [values['choice'], '--account', values['account'], '--device', values['device'],
+                '--services', ','.join(services)], 300, None
     if operation == 'sign-out' and set(values) == {'device'}:
         device = values['device']
         if not isinstance(device, str) or len(device) > 128 or any(ord(c) < 32 for c in device):

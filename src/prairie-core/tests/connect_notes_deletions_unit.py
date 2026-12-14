@@ -223,7 +223,7 @@ class Device:
             try:
                 assert delta.supported()
                 delta.run()
-                NotesLayoutSync(self._layout).run(self.store)
+                NotesLayoutSync(self._layout).run(self.store, pages=delta.account_pages())
             finally:
                 self.state = json.loads(json.dumps(self.state))     # as it is kept on disk
                 self.log = said.getvalue()
@@ -796,7 +796,7 @@ class HostTests(Case):
         self.assertIn("a morning of writing", self.b.trash().values(), "deleted here, and nowhere else by now")
         self.round(3)
         for device in (self.a, self.b):
-            self.assertLessEqual({"a day of writing", "text 0"}, {note.body for note in device.store.list_notes()})
+            self.assertEqual(["a day of writing"], [note.body for note in device.store.list_notes() if note.id == page])
 
     def test_a_deletion_the_host_lost_goes_up_again(self) -> None:
         page, other = self.fill(2)
