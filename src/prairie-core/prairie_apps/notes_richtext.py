@@ -415,7 +415,7 @@ class NotePicture(Gtk.Widget):
         self.status.append(self.status_label)
         self.shrink_button = Gtk.Button(label="Shrink and attach", valign=Gtk.Align.CENTER)
         self.shrink_button.add_css_class("notes-picture-status-button")
-        self.shrink_button.connect("clicked", lambda _button: self.page.shrink(self))
+        self._shrink_clicked = self.shrink_button.connect("clicked", lambda _button: self.page.shrink(self))
         self.status.append(self.shrink_button)
         self.status.set_visible(False)
         self.overlay.add_overlay(self.status)
@@ -431,6 +431,7 @@ class NotePicture(Gtk.Widget):
         # Keep picture selection on the image itself. A click controller on
         # the parent also sees handle presses and steals its drag sequence.
         frame.add_controller(click)
+        self._gestures = [(self, turn), (self.handle, drag), (frame, click)]
         self._start_width = 0
         self.update_property([Gtk.AccessibleProperty.LABEL], ["Picture"])
         self.load()
@@ -536,6 +537,18 @@ class NotePicture(Gtk.Widget):
             self.page.view.queue_draw()
             if self.page.ink is not None:
                 self.page.ink.frame.queue_draw()
+
+    def close(self) -> None:
+        """Its note is gone from the window: the decoded image goes now. The gestures' handlers hold this
+        widget, which holds the gestures: a ring neither GTK nor Python can see whole, so it is cut here."""
+        self.texture = self._mips = None
+        self.picture.set_paintable(None)
+        for widget, gesture in self._gestures:
+            widget.remove_controller(gesture)
+        self._gestures = []
+        if self._shrink_clicked:
+            self.shrink_button.disconnect(self._shrink_clicked)
+            self._shrink_clicked = 0
 
     def do_dispose(self) -> None:
         overlay = getattr(self, "overlay", None)
@@ -1813,6 +1826,8 @@ class RichTextPage:
         self.view.set_cursor_visible(picture is None and self.caret)
         if changed:
             self.on_chosen()
+            if self.ink is not None:
+                self.ink.frame.queue_draw()          # the outline and handles are drawn by the note's frame
         if picture is None:
             if self.picture_bar is not None:
                 self.picture_bar.popdown()
@@ -1985,6 +2000,8 @@ class RichTextPage:
             for tag in self.link_tags:
                 table.remove(tag)
             self.link_tags.clear()
+            for picture in self.pictures:
+                picture.close()
             self.pictures.clear()
             self.files.clear()
         finally:

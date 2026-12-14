@@ -716,3 +716,74 @@ class LiveNotes:
     def close(self) -> None:
         self.close_page(wait=True)
         self.channel.close()
+
+
+class PageHistory:
+    """Undo for a page no other device is on. GTK's own brings text back without its pictures, files and
+    styles (it records characters only), and the next save wrote the page without them. So the same document
+    and undo as a live page, kept here only: a step back is the whole edit back."""
+
+    QUIET_MS = 250
+
+    def __init__(self, window) -> None:
+        self.window = window
+        self.note_id = window.current.id
+        self._before = None
+        self._source = 0
+        title, body, runs = window._saved_state
+        self.doc = PageDoc.genesis(self.note_id, title, body, runs)
+        from pycrdt import UndoManager
+        self.undo = UndoManager(scopes=[self.doc.title, self.doc.body], capture_timeout_millis=500)
+        self.undo.include_origin(LOCAL)
+        self.subscriptions = [(self.doc.body, self.doc.body.observe(self._body_event)),
+                              (self.doc.title, self.doc.title.observe(self._title_event))]
+
+    def changed(self) -> None:
+        if not self._source:
+            self._source = GLib.timeout_add(self.QUIET_MS, self._flush_timer)
+
+    def _flush_timer(self) -> bool:
+        ink = getattr(self.window.page, "ink", None)
+        if ink is not None and ink.busy():
+            return GLib.SOURCE_CONTINUE
+        self._source = 0
+        self.flush()
+        return GLib.SOURCE_REMOVE
+
+    def _shown(self) -> bool:
+        window = self.window
+        return (self.doc is not None and self._before is None and not window.loading and not window.page.loading
+                and window.current is not None and window.current.id == self.note_id == window._page_note_id)
+
+    def flush(self) -> None:
+        if self._source:
+            GLib.source_remove(self._source)
+            self._source = 0
+        if self._shown():
+            self.doc.set_content(*self.window._page_state(), origin=LOCAL)
+
+    def step(self, redo: bool = False) -> bool:
+        if not self._shown():
+            return False
+        self.flush()
+        self._before = self.doc.body_tokens()[0]
+        try:
+            return bool(self.undo.redo() if redo else self.undo.undo())
+        finally:
+            self._before = None
+
+    def _body_event(self, event) -> None:
+        if event.transaction.origin != LOCAL and self._before is not None:
+            self.window.page.apply_remote_edits(notes_crdt.delta_edits(event.delta, self._before), local=True)
+
+    def _title_event(self, event) -> None:
+        if event.transaction.origin != LOCAL and self._before is not None:
+            self.window.live_title(str(self.doc.title))
+
+    def close(self) -> None:
+        if self._source:
+            GLib.source_remove(self._source)
+            self._source = 0
+        for owner, subscription in self.subscriptions:
+            owner.unobserve(subscription)
+        self.subscriptions, self.undo, self.doc = [], None, None

@@ -50,6 +50,12 @@ _SELECT = '#3d8bff'
 _PALM_MS = 500
 
 
+def from_pen(event) -> bool:
+    """Whether a pen made this event. Asked of its tool: on Wayland GTK hands a pen's events over with a
+    pointer device whose source says "mouse", so a pen taken by its source counts as the mouse."""
+    return event is not None and event.get_device_tool() is not None
+
+
 class InkCanvas(Gtk.Widget):
     __gtype_name__ = 'LumaInkCanvas'
     __gsignals__ = {
@@ -617,7 +623,8 @@ class InkCanvas(Gtk.Widget):
 
     def _on_pointer_motion(self, motion, _x, _y) -> None:
         device = motion.get_current_event_device()
-        if device is not None and device.get_source() not in (Gdk.InputSource.PEN, Gdk.InputSource.TOUCHSCREEN):
+        if (device is not None and not from_pen(motion.get_current_event())
+                and device.get_source() != Gdk.InputSource.TOUCHSCREEN):
             self._pen_cursor(False)   # the mouse or touchpad is back: its cursor shows again
 
     def _on_leave(self, *_args) -> None:
@@ -656,7 +663,7 @@ class InkCanvas(Gtk.Widget):
     def _on_drag_begin(self, gesture, x, y) -> None:
         device = gesture.get_current_event_device()
         source = device.get_source() if device is not None else None
-        if source == Gdk.InputSource.PEN or source == Gdk.InputSource.TABLET_PAD:
+        if from_pen(gesture.get_current_event()) or source == Gdk.InputSource.TABLET_PAD:
             gesture.set_state(Gtk.EventSequenceState.DENIED)  # the stylus gesture has it
             return
         touch = source == Gdk.InputSource.TOUCHSCREEN

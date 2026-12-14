@@ -88,14 +88,15 @@ def synth_pinch(c, d0, d1, ms=720, steps=48, hold=0):
     return events + [(t, 'end', 0, cx - d1 / 2, cy), (t + 4, 'end', 1, cx + d1 / 2, cy)]
 
 
-def synth_drag(a, b, ms=600, steps=40, hold=0):
-    """One finger from a to b (window px); `hold` ms still at b before it lifts (no flick)."""
+def synth_drag(a, b, ms=600, steps=40, hold=0, rest=120):
+    """One finger from a to b (window px); `hold` ms still at b before it lifts, then `rest` ms without an
+    update (a short rest: a flick)."""
     events = [(0, 'begin', 0, a[0], a[1])]
     for k in range(1, steps + 1):
         events.append((int(k * ms / steps), 'update', 0, a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps))
     for t in range(16, hold + 1, 16):
         events.append((ms + t, 'update', 0, b[0] + (t // 16) % 2 * 0.01, b[1]))
-    return events + [(ms + hold + 120, 'end', 0, b[0], b[1])]
+    return events + [(ms + hold + rest, 'end', 0, b[0], b[1])]
 
 
 def scribble(ink, x, y, size, colour, width=40.0, rows=12):
@@ -606,7 +607,7 @@ class TouchTest(InkWindow):
         h.connect('value-changed', lambda a: lows.append(a.get_value() - a.get_lower()))
         for _ in range(6):                                  # finger to the right: the view goes left
             a, b = (sx + 150, sy + sh / 2), (sx + sw - 150, sy + sh / 2 + 30)
-            self.play(synth_drag(a, b, ms=500))
+            self.play(synth_drag(a, b, ms=500, rest=8))
             travel += b[0] - a[0]
         now = frame.view_box()
         self.assertGreater(min(lows), 0.5, 'the pan hit the edge of the canvas')
@@ -738,8 +739,33 @@ class TouchTest(InkWindow):
         pump(1.0)
         x0, y0, x1, y1 = self.board_on_screen()
         shown = min(x1, sx + sw) - max(x0, sx)
-        self.assertGreater(shown, frame.RESCUE_PX - 2, f'not rescued: {shown:.1f} px of the board show')
-        self.assertLess(shown, frame.RESCUE_PX + 12, f'moved more than needed: {shown:.1f} px show')
+        part = frame.RESCUE_PART * sw
+        self.assertGreater(shown, part - 2, f'not rescued: {shown:.1f} px of the board show')
+        self.assertLess(shown, part + 12, f'moved more than needed: {shown:.1f} px show')
+
+    def test_a_finger_at_rest_lifts_without_a_glide(self):
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        m = self.middle_of_note()
+        self.play(synth_drag((m[0] + 150, m[1]), (m[0] - 150, m[1]), ms=300, rest=8))
+        self.assertIsNotNone(self.ink.touch._glide, 'a flick glides')
+        self.ink.touch._stop_glide()
+        self.play(synth_drag((m[0] + 150, m[1]), (m[0] - 150, m[1]), ms=300, rest=250))
+        self.assertIsNone(self.ink.touch._glide, 'glided on from a finger at rest')
+
+    def test_a_glide_caught_with_the_board_out_of_sight_brings_it_back(self):
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        frame = self.ink.frame
+        sx, sy, sw, sh = self.scroller_rect()
+        for _ in range(5):                                          # flicks one after the other, to the left
+            RIG.run(synth_drag((sx + sw - 60, sy + sh / 2), (sx + 60, sy + sh / 2), ms=220, rest=8), settle_ms=60)
+        x1 = self.board_on_screen()[2]
+        self.assertLess(x1, sx, 'the board is still in sight')
+        self.play([(0, 'begin', 0, sx + sw / 2, sy + sh / 2), (60, 'end', 0, sx + sw / 2, sy + sh / 2)])
+        pump(1.2)
+        x1 = self.board_on_screen()[2]
+        self.assertGreater(x1 - sx, frame.RESCUE_PART * sw - 2, 'the board stayed out of sight')
 
     def test_pinch_frame_times_on_a_heavy_note(self):
         """3000 handwritten strokes over a big board: a pinch from 100 % to 15 % and back draws every
@@ -868,6 +894,35 @@ class TouchTest(InkWindow):
         self.assertIsNone(self.ink.frame.pinch_from, 'the pinch picture stayed up after the pen came near')
         self.assertIsNone(router._pinch_at)
         self.assertGreater(self.ink.frame.zoom, 1.2, 'the pinch did not settle where it showed')
+
+    def test_a_lift_a_menu_took_leaves_no_finger_behind(self):
+        """A menu opens while fingers rest on the note and takes their lift: one finger pans again after.
+        The third finger matters, one or two never come back to its place."""
+        from gi.repository import Gtk
+        router, (mx, my) = self.ink.touch, self.middle_of_note()
+        menu = Gtk.Popover(autohide=True, child=Gtk.Label(label='Menu'))
+        menu.set_parent(self.w.body_scroll)
+        self.addCleanup(menu.unparent)
+        down = [(k * 30, 'begin', k, mx + 40 * k, my) for k in range(3)]
+        self.play(down + [(120, 'end', 0, mx, my), (150, 'end', 1, mx + 40, my)])
+        self.assertEqual(len(router.fingers), 1)
+        menu.popup()
+        pump(.4)
+        self.play([(0, 'end', 2, mx + 80, my)])
+        menu.popdown()
+        pump(.4)
+        at = self.scroll()
+        self.play([(0, 'begin', 0, mx, my)] + [(16 * k, 'update', 0, mx, my - 8 * k) for k in range(1, 16)]
+                  + [(400, 'end', 0, mx, my - 120)])
+        self.assertGreater(self.scroll()[1], at[1] + 60, 'one finger no longer pans')
+        self.assertEqual(router.fingers, {})
+
+    def test_a_pen_is_known_by_its_tool(self):
+        """GTK gives a pen's events a device whose source is the mouse; only the tool tells."""
+        from types import SimpleNamespace as Event
+        from prairie_apps.notes_touch import TouchRouter
+        self.assertTrue(TouchRouter._is_pen(Event(get_device_tool=lambda: object())))
+        self.assertFalse(TouchRouter._is_pen(Event(get_device_tool=lambda: None)))
 
     def test_a_palm_pan_just_before_the_pen_is_undone(self):
         """The hand lands, the screen takes it for a finger and the note pans; the pen comes near within
