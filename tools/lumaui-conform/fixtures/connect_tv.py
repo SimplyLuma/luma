@@ -67,7 +67,7 @@ CLOUD = {
                 "sign_in": {"method": "google", "name": "Google", "manage_url": "https://hub.simplyluma.com/account"}},
     "device": {"id": "tv"},
     "devices": [{"id": "tv", "name": "Living room", "model": "Raspberry Pi 5", "services": [{"last_success_at": _AT(20, 45)}]},
-                {"id": "laptop", "name": "Alex’s laptop", "services": [{"last_success_at": _AT(21, 2)}]},
+                {"id": "laptop", "name": "Alex’s work laptop", "services": [{"last_success_at": _AT(21, 2)}]},
                 {"id": "office", "name": "Office laptop", "services": [{"last_success_at": NOW - 81120}]},  # Oct 31, 11:40 PM CDT
                 {"id": "phone", "name": "Alex’s phone", "services": [{"last_success_at": _AT(20, 51)}]}],
     "services": [{"id": k, "name": n, "enabled": e, "last_success_at": _AT(20, 45) if e else None} for k, n, e in SERVICES],

@@ -32,9 +32,9 @@ A.ConnectWindow._ov_start = lambda self: setattr(self, "ov_bus", None)
 NOW = time.time()
 MIN = 60
 DEVICES = [
-    {"device": "laptop", "name": "Laptop", "class": "computer", "form": "laptop", "cpu": "Intel Core 5", "arch": "x86_64",
+    {"device": "laptop", "name": "Work laptop", "class": "computer", "form": "laptop", "cpu": "Intel Core 5", "arch": "x86_64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": True, "last_seen": NOW - 2 * MIN, "online": True},
-    {"device": "tablet", "name": "Tablet", "class": "computer", "form": "tablet", "cpu": "Snapdragon X", "arch": "aarch64",
+    {"device": "tablet", "name": "Studio tablet", "class": "computer", "form": "tablet", "cpu": "Snapdragon X", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": False, "last_seen": NOW - 48 * MIN, "online": None},
     {"device": "phone", "name": "Phone", "class": "handheld", "form": "phone", "cpu": "Snapdragon 8", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.25"}, "this_device": False, "last_seen": NOW - 6 * MIN, "online": True},
@@ -69,7 +69,7 @@ CATEGORIES = [
     row("apps", "apps", "Apps installed", "connect-sync", ["ok"] * 4, count=64),
     row("apps", "app_data", "App data", "connect-sync", ["bad", "bad", "ok", "na"], count=12, state="bad",
         problem={"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "tablet",
-                 "from_name": "Tablet"}),
+                 "from_name": "Studio tablet"}),
     row("setup", "settings", "System settings", "connect-sync", ["ok"] * 4),
     row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
     row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
@@ -122,7 +122,7 @@ def plain(window) -> None:
              "weather-places": "Weather", "leaf-books": "Books", "tide-sources": "Music", "messages": "Messages", "calls": "Call history"}
     held = {item["id"]: {**item, "name": names[item["id"]]} for item in window.cloud["services"]}
     window.ov = None
-    window.cloud = {**window.cloud, "devices": [{"id": "laptop", "name": "Laptop"}, {"id": "phone", "name": "Phone"}], "services": [
+    window.cloud = {**window.cloud, "devices": [{"id": "laptop", "name": "Work laptop"}, {"id": "phone", "name": "Phone"}], "services": [
         held.get(i) or {"id": i, "name": name, "enabled": True, "last_success_at": NOW - 2 * MIN, "item_count": 5} for i, name in names.items()]}
 
 
