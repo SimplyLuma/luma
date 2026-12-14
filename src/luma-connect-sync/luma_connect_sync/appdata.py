@@ -53,7 +53,7 @@ from pathlib import Path
 
 from . import apps, crypto
 from .account import SyncStateError
-from .appstate import DEVICE, EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, content_id, decide
+from .appstate import DEVICE, EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, content_id, covered, decide
 from .appuse import UseLog, boottime, parse as parse_use
 from .engine import Engine, LocalState
 from .hub import HubError
@@ -1737,7 +1737,8 @@ class AppData:
         never = {rel for rel in self.info(target.app).get("never") or () if rel in account and rel not in here}
         for rel in never - set(files):
             files[rel], reasons[rel] = dict(account[rel]), EXCLUDED     # it didn't sync here before, so nobody deleted it here
-        never |= {rel for rel in stay if rel in files and rel not in here}
+        # What nobody can read now may have landed here, and be deleted once it can be read again.
+        never |= {rel for rel in stay if rel in files and rel not in here and not covered(rel, {name for name, why in left.items() if why == "unreadable"})}
         if sorted(never) != (self.info(target.app).get("never") or []):
             self.set_info(target.app, never=sorted(never))
         for rel, info in here.items():

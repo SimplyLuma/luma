@@ -114,6 +114,13 @@ def _missing(base: State | None, side: State) -> bool:
     return bool(base and base.files) and not side.files and not side.emptied
 
 
+def _half_known(base: State | None, side: State) -> bool:
+    """Something in the common state can't be read here now: what else changed would go out beside its old version, a mix. A
+    part that was never in it is only named."""
+    closed = {rel for rel, why in side.left_out.items() if why == UNREADABLE}
+    return bool(base and closed) and any(covered(rel, closed) for rel in base.files)
+
+
 def _same_result(local: State, remote: State, ours: dict, theirs: dict) -> bool:
     return all(_same(local.files.get(rel), remote.files.get(rel)) for rel in {*ours, *theirs})
 
@@ -214,7 +221,7 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
     if not ours and not theirs:
         return Decision(Act.NOTHING, reason="unchanged")
     if not theirs:
-        return Decision(Act.SEND, reason="one-side")
+        return Decision(Act.HOLD, reason="unreadable") if _half_known(base, local) else Decision(Act.SEND, reason="one-side")
     if not ours:
         return _settled(local, remote, Decision(Act.TAKE, reason="one-side"), app_open)
     if _same_result(local, remote, ours, theirs):

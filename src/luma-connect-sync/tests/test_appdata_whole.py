@@ -98,6 +98,21 @@ class WholeTests(room.one.OneStateTests):
         self.assertEqual((target.folder / "data/disc").stat().st_nlink, 1)          # the app writes in no other file
         self.assertEqual(self.a.appdata.only_elsewhere(APP), [])
 
+    def test_a_folder_that_cant_be_read_for_a_while(self) -> None:
+        """What changed beside it doesn't go out with the old version of what's in it; a file deleted in it later is deleted."""
+        self.put(self.a, "data/list", b"1"), self.put(self.a, "config/x", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/list", b"2"), self.put(self.b, "config/x", b"2")
+        closed = self.b.target(APP).folder / "data"
+        closed.chmod(0)
+        self.addCleanup(lambda: closed.exists() and closed.chmod(0o700))
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.b.appdata.info(APP)["reason"]), ({"data/list": b"1", "config/x": b"1"}, "unreadable"))
+        closed.chmod(0o700)
+        (closed / "list").unlink()
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({"config/x": b"2"}, {"config/x": b"2"}))
+
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
 

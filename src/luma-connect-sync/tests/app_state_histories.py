@@ -137,6 +137,7 @@ class World:
         self.dirty: set[str] = set()
         self.joined: set[str] = set()           # had a state in common with the account once
         self.synced: set[str] = set()           # in this step
+        self.elsewhere: set[str] = set()        # the file over the limit in their state was on another device when they synced last
         self.old: set[str] = set(history["old"])
         self.skew, self.boot = Counter(), Counter()
         self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
@@ -218,6 +219,8 @@ class World:
         before = self.oracle.content(d)
         if kind == "del-big" and "data/disc.iso" not in (self.adapter.read(d) or {}):
             return False
+        if kind == "del-big" and d in self.elsewhere:
+            return False        # an own one put there since and deleted again: in the folder, nothing happened
         if kind == "vacuum":
             return self.adapter.vacuum(d) if DB in before else False
         if kind == "fat":
@@ -336,8 +339,8 @@ class World:
                 node.free = "backup"
 
     def versions(self, d: str, what: str, which: int = 0):
-        if d in self.old or d in self.dirty or d in self.bad or d in self.offline:
-            return False
+        if d in self.old or d in self.dirty or d in self.bad or d in self.offline or abs(self.skew[d]) > 600_000:
+            return False                        # (the Hub refuses a clock that wrong)
         listed = self.adapter.versions(d)
         if what == "seen":
             for ident, content, _seen in listed:
@@ -410,6 +413,9 @@ class World:
             if wrong := torn(content) if not self.h["old"] else "":
                 raise Fault("torn", f"{where}: on {d} {wrong}\n      {show(content)}")
             self.oracle.found(d, content, where, d in self.synced)
+        for d in self.synced & {d for d in self.devices if d not in self.old and d not in self.bad}:
+            here = "data/disc.iso" in self.oracle.content(d) and "data/disc.iso" not in (self.adapter.read(d) or {})
+            self.elsewhere = self.elsewhere | {d} if here else self.elsewhere - {d}
         self.expire()
         if self.dirty - self.lost:
             return

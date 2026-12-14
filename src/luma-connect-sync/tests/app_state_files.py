@@ -325,14 +325,31 @@ class Files:
             for rel, entry in sorted(manifest["files"].items()):
                 if entry["t"] != "f":
                     continue
+                (place / rel).parent.mkdir(parents=True, exist_ok=True)
+                if entry.get("large") and is_db(rel.removesuffix("-wal")) and (there := self.on_a_device(entry["h"])):
+                    shutil.copyfile(there, place / rel)
+                    continue
                 if entry.get("large"):
                     large[rel] = self.tokens.get(entry["h"])
                     continue
-                (place / rel).parent.mkdir(parents=True, exist_ok=True)
                 dev.appdata._assemble(zone, entry, place / rel, pieces)
             unread = "unreadable" in (manifest.get("left_out") or {}).values()      # the state says itself that a part is missing
-            self.cache[record["snapshot"]] = None if unread or any(v is None for v in large.values()) else {**(self.content(place) or {}), **large}
+            if any(v is None for v in large.values()):
+                return None
+            content = {**(self.content(place) or {}), **large}
+            if unread and self.w.oracle.known(content) is None:
+                return None                     # with what the account had of it: no state, and it doesn't pass for one
+            self.cache[record["snapshot"]] = content
         return self.cache[record["snapshot"]]
+
+    def on_a_device(self, digest: str) -> Path | None:
+        """A database over the limit: wherever it is."""
+        for d in self.w.devices:
+            folder = self.folder(d)
+            for path in (folder.parent / f".{APP}.luma-sync-large" / digest, folder / DB, folder / f"{DB}-wal"):
+                if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                    return path
+        return None
 
     def versions(self, d) -> list[tuple[str, Content, bool]]:
         if self.name == "today" or d in self.w.old:
