@@ -420,8 +420,9 @@ class Owners:
 
     # -- back on its own account
     def local_rows(self, start: str) -> dict[str, dict]:
-        return {key: json.loads(value) for key, value in
-                self.local.db.execute("SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(start), start)).fetchall()}
+        with self.local.lock:
+            rows = self.local.db.execute("SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(start), start)).fetchall()
+        return {key: json.loads(value) for key, value in rows}
 
     def _old(self, kind: str, device: str | None, *starts: str) -> dict[str, object]:
         """Rows an earlier registration of this account left; none when there is nothing to read."""
@@ -547,8 +548,9 @@ def unanswered(local, kind: str, nothing: bool, sure: bool = True) -> bool:
     the return goes on until something is listed."""
     if not returning(local, kind) or not nothing:
         return False
-    had = any(local.db.execute("SELECT 1 FROM kv WHERE substr(key,1,?)=? LIMIT 1", (len(start) + 5, f"base:{start}")).fetchone()
-              for start in TYPES[kind][2])
+    with local.lock:
+        had = any(local.db.execute("SELECT 1 FROM kv WHERE substr(key,1,?)=? LIMIT 1", (len(start) + 5, f"base:{start}")).fetchone()
+                  for start in TYPES[kind][2])
     if sure and not had:
         return False
     since = local.get(f"empty:{kind}") or time.time()
