@@ -68,5 +68,20 @@ class OverviewWords(unittest.TestCase):
         self.assertEqual(V.tv_device_line(tv, "this TV", NOW), "TV · Raspberry Pi 5 · ARM · this TV")
 
 
+class HeldTests(unittest.TestCase):
+    """A type that doesn't sync because of whose it is: paused, said once, and only of this device."""
+    row = {"id": "passwords", "state": "held", "problem": {"reason": "owner-unknown", "detail": "These may be another's."},
+           "devices": {"me": "held", "other": "bad", "third": "held"}}
+    me, other, third = {"device": "me", "this_device": True}, {"device": "other"}, {"device": "third"}
+
+    def test_the_overview_and_the_devices_pages(self):
+        self.assertEqual(V.category_line(self.row, []), ("These may be another's.", "wait"))
+        self.assertEqual(V.device_rows(self.row, self.me), ("wait", "These may be another's."))
+        self.assertEqual(V.device_rows(self.row, self.other), ("bad", "Needs a look"))
+        self.assertEqual(V.device_rows(self.row, self.third), ("wait", "Paused"))
+        self.assertEqual(V.device_rows({**self.row, "problem": None}, self.me), ("wait", "Paused"), "kept here")
+        self.assertEqual(V.marks(self.row, [self.me, self.other]), ["wait", "bad"])
+
+
 if __name__ == "__main__":
     unittest.main()

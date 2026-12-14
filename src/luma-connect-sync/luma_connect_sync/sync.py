@@ -388,7 +388,7 @@ class Sync:
 
     def idle(self, remote_seq: int | None) -> bool:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
-        if self.recheck or remote_seq is None or remote_seq != self.local.get("cycle_seq"):
+        if self.recheck or remote_seq is None or remote_seq != self.local.get("cycle_seq") or self.last.get("code") == "keys_unreadable":
             return False
         if self.apps_cycle is not None and self.apps_cycle.has_work():
             return False
@@ -1174,7 +1174,7 @@ class Sync:
                 theirs = {"computer": "computer", "tv": "tv"}.get(member["class"], "tablet" if form == "tablet" else "phone")
                 if theirs == group:
                     devices.append({"device": member["device"], "name": member["name"]})
-        except (HubError, Offline, SyncStateError):
+        except (HubError, Offline, SyncStateError, KeystoreError):
             devices = []
         out = {"group": group, "on": on, "label": f"Use the same dock as your other {many}", "device_word": one,
                "devices": devices, "group_has_dock": None, "differs": None if not on else False}

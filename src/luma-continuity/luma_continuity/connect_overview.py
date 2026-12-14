@@ -16,7 +16,7 @@ NOUN = {"desktop": "computer", "laptop": "computer", "tablet": "tablet", "phone"
 ICON = {"desktop": "monitor", "laptop": "laptop", "tablet": "tablet", "phone": "smartphone", "tv": "tv", "handheld": "gamepad-2"}
 ARCH = {"x86_64": "x86-64", "aarch64": "ARM", "arm64": "ARM", "armv7l": "ARM", "riscv64": "RISC-V"}
 MARK = {"ok": "Synced", "wait": "Waiting", "bad": "Needs a look", "own": "Keeps its own", "soon": "Not syncing yet",
-        "na": "Doesn’t apply", "paused": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
+        "na": "Doesn’t apply", "paused": "Paused", "held": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
 LEGEND = (("ok", "Synced"), ("wait", "Waiting"), ("bad", "Needs a look"), ("own", "Keeps its own"), ("soon", "Not yet"))
 ITEMS = {"notes": "notes", "photos": "photos", "contacts": "contacts", "calendar": "events", "clocks": "cities",
          "weather": "places", "books": "books", "music": "sources", "apps": "apps", "app_data": "apps"}
@@ -202,7 +202,7 @@ def groups(categories: list[dict]) -> list[tuple[str, list[dict]]]:
 
 def marks(row: dict, devices: list[dict]) -> list[str | None]:
     """One mark per device, in the device list's order."""
-    return [row["devices"].get(d["device"]) for d in devices]
+    return ["wait" if (mark := row["devices"].get(d["device"])) == "held" else mark for d in devices]
 
 
 def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str | None, str] | None:
@@ -213,8 +213,11 @@ def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str 
     if mark == "ok":
         when = ago(row.get("last_success_at"), now) if device.get("this_device") else ago(device.get("last_seen"), now)
         return mark, f"Synced {when}" if when else "Synced"
-    if mark == "bad" and row.get("problem"):
-        return mark, row["problem"].get("detail") or MARK[mark]
+    problem = row.get("problem") if device.get("this_device") else None        # it is this device's
+    if mark in {"bad", "held", "wait"} and problem:
+        return "wait" if mark == "held" else mark, problem.get("detail") or MARK[mark]
+    if mark == "held":
+        return "wait", MARK[mark]
     return mark, MARK.get(mark, MARK[None])
 
 

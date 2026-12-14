@@ -373,7 +373,7 @@ class OverviewMixin:
         held = {i["id"] for i in self._ov_held() if i.get("held_reason")}
         paused = {r["id"] for r in rows if held & self._ov_kinds(r)}
         me = self._ov_me()["device"]
-        return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
+        return [{**r, "state": "paused", "devices": {**r["devices"], me: "held"}} if r["id"] in paused else r for r in rows]
 
     @staticmethod
     def _ov_kinds(row: dict) -> set[str]:

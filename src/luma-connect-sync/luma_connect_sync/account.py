@@ -53,6 +53,9 @@ def step_name(bundle: Bundle, device: str) -> str:
                               f"{bundle.epoch}:{device}:{hashlib.sha256(bundle.to_bytes()).hexdigest()}")
 
 
+UNOPENED_S = 30         # keys that couldn't be opened aren't asked for again so soon
+
+
 class SyncStateError(Exception):
     """A plain-words reason Sync can't go on, with a code the UI acts on."""
 
@@ -89,6 +92,7 @@ class Account:
         self.device_class = device_class
         self._keys: DeviceKeys | None = None
         self._bundle: Bundle | None = None
+        self._unopened: tuple[float, str] | None = None     # (monotonic time, why) of the last try that failed
         self._state: dict | None = None
         self._state_at = 0.0            # monotonic time of the last account fetch
         self._log: tuple[object, list[dict]] | None = None   # (the membership it was fetched for, the log)
@@ -108,7 +112,15 @@ class Account:
 
     def bundle(self) -> Bundle | None:
         if self._bundle is None:
-            raw = self.keystore.get(self.device, "bundle")
+            # A failure can take the credential service 16 s, and one GetState asks for every data type.
+            if self._unopened is not None and time.monotonic() - self._unopened[0] < UNOPENED_S:
+                raise KeystoreError(self._unopened[1])
+            try:
+                raw = self.keystore.get(self.device, "bundle")
+            except KeystoreError as error:
+                self._unopened = (time.monotonic(), str(error))
+                raise
+            self._unopened = None
             self._bundle = Bundle.from_bytes(raw) if raw else None
         return self._bundle
 

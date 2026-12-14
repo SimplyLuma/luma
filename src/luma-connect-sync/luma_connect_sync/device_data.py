@@ -323,7 +323,7 @@ class Owners:
                     out[kind]["local_count"] = count
                 if reason == OWNER_UNKNOWN:
                     out[kind]["answers"] = True
-                    if (self._data().get("types", {}).get(kind) or {}).get("answer"):
+                    if self.kept(kind):
                         out[kind]["answer"] = "keep"
         return out
 
@@ -346,6 +346,11 @@ class Owners:
         for kind in ("passwords", "wifi"):
             count[kind] = sum(bool(row and row.get("foreign")) for row in self.local_rows(TYPES[kind][2][0]).values())
         return {kind: number for kind, number in count.items() if number and not self.reason(kind)}
+
+    def kept(self, kind: str) -> bool:
+        """The person said that it stays here and doesn't sync."""
+        entry = self._data().get("types", {}).get(kind) or {}
+        return "unknown" in entry and entry.get("answer") == "keep"
 
     def keep(self, kinds: list[str]) -> list[str]:
         """The person says that these stay here and don't sync. Only where nobody can tell whose they are; claim() still
