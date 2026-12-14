@@ -344,8 +344,22 @@ def _frame_class():
         def pitch(self) -> float:
             return PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])[1] + PAGE_GAP
 
+        _kept = None                            # (where the frame sat, scroll moved): scrolled, not laid out yet
+
+        def _sits(self, scroller):
+            found = self.translate_coordinates(scroller, 0, 0)
+            return tuple(found[-2:])
+
         def to_sheet(self, x: float, y: float) -> tuple[float, float]:
             x, y = x + self.lag[0], y + self.lag[1]
+            if self._kept is not None:
+                # The scroll has what `lag` held back, but the frame moves with it only at the next layout:
+                # until then its pixels, and what is on screen, are still the ones before.
+                scroller = self._scroller()
+                if scroller is not None and self._sits(scroller) == self._kept[0]:
+                    x, y = x + self._kept[1][0], y + self._kept[1][1]
+                else:
+                    self._kept = None
             return (x - self.origin[0]) / self.scale, (y - self.origin[1]) / self.scale
 
         def text_top(self) -> float:
@@ -506,11 +520,12 @@ def _frame_class():
             return (origin[0] + (x0 + ox) * scale, origin[1] + (y0 + oy) * scale,
                     origin[0] + (x1 + ox) * scale, origin[1] + (y1 + oy) * scale)
 
-        RESCUE_PX = 48.0
+        RESCUE_PART = 0.1                       # of the window's width or height
+        RESCUE_MS = 400
 
         def rescue(self) -> bool:
-            """After a gesture: if less than RESCUE_PX of the board shows on an axis, glide the least way
-            that brings that much back (the one thing that moves the view on its own)."""
+            """After a gesture: if less than RESCUE_PART of the window shows board on an axis, glide the
+            least way that brings that much back (the one thing that moves the view on its own)."""
             scroller = self._scroller()
             if self.layout != "canvas" or scroller is None or self.pinch_from is not None or self.focus is not None:
                 return False
@@ -518,10 +533,9 @@ def _frame_class():
             if view is None:
                 return False
             bx0, by0, bx1, by1 = self.board()
-            need = self.RESCUE_PX / self.scale
             move = []
             for lo, hi, v0, v1 in ((bx0, bx1, view[0], view[2]), (by0, by1, view[1], view[3])):
-                want = min(need, hi - lo)
+                want = min(self.RESCUE_PART * (v1 - v0), hi - lo)
                 if min(hi, v1) - max(lo, v0) >= want - 1e-6:
                     move.append(0.0)
                 elif v0 > hi - want:
@@ -550,7 +564,28 @@ def _frame_class():
                 return
             self._watched = scroller
             for adj in (scroller.get_hadjustment(), scroller.get_vadjustment()):
-                adj.connect("value-changed", lambda *_: self._near_edge())
+                adj.connect("value-changed", lambda *_: (self._near_edge(), self._settle()))
+
+        _settling = 0
+        _moved_at = 0
+
+        def _settle(self) -> None:
+            """The scroll moved (a finger, a trackpad, the wheel): once it has lain still, _rescue. A finger that
+            catches a glide, or a trackpad, ends no pan of the touch router's: the board stayed out of sight."""
+            from gi.repository import GLib
+            self._moved_at = GLib.get_monotonic_time()
+            if self._settling or self.layout != "canvas":
+                return
+
+            def still():
+                touch = self.ink.touch
+                if (GLib.get_monotonic_time() - self._moved_at < self.RESCUE_MS * 1000
+                        or (touch is not None and touch.fingers) or self.ink.over.busy):
+                    return True
+                self._settling = 0
+                self.rescue()
+                return False
+            self._settling = GLib.timeout_add(self.RESCUE_MS // 2, still)
 
         def _near_edge(self) -> None:
             """Panned to within a window of the room's edge: lay out again, which makes more room."""
@@ -611,8 +646,12 @@ def _frame_class():
             def keep():
                 self._keeping = False
                 lag, self.lag = self.lag, (0.0, 0.0)
+                h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
+                before, sat = (h.get_value(), v.get_value()), self._sits(scroller)
                 for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
                     adj.set_value(adj.get_value() + d)
+                went = (h.get_value() - before[0], v.get_value() - before[1])
+                self._kept = (sat, went) if any(went) else None
                 if self.ink.touch is not None:
                     self.ink.touch.rebase(*lag)          # a pan under way goes on from the moved scroll
                 self.queue_draw()

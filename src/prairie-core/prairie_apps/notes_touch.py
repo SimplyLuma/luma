@@ -33,6 +33,7 @@ TAP_MS = 500             # longer than this is not a tap
 PALM_MS = 600            # a finger still down that went down this soon before the pen came is the hand
 PALM_EASE_MS = 160       # how long the note takes to slide back from a pan the hand made
 FLING_DECAY = 0.998      # per ms (UIScrollView "normal" deceleration)
+FLING_REST_MS = 80       # a finger that has not moved for this long lifts without a glide
 FLING_MIN = 0.05         # px/ms below which a glide stops
 
 
@@ -241,14 +242,16 @@ class TouchRouter:
         _log("end", mode, ms - self._t0)
         if mode == "press" and ms - self._t0 <= TAP_MS:
             _log("tap", self.ink.touch_tap(*self._start))
-        elif mode == "pan" and not self._fling():
+        elif mode == "pan" and not self._fling(ms):
             self.ink.frame.rescue()                     # let go with the board out of sight
         if self._inking:
             self._inking = False
             self.ink.finger_stroke("end")
 
     # ── the flick ──
-    def _fling(self) -> bool:
+    def _fling(self, ms) -> bool:
+        if ms - self._samples[-1][0] > FLING_REST_MS:
+            return False                                # the finger lay still before it lifted
         old = [s for s in self._samples if self._samples[-1][0] - s[0] <= 100]
         if len(old) < 2 or old[-1][0] <= old[0][0]:
             return False
