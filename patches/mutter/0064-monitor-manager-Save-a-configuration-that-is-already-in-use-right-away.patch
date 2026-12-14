@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 13 Dec 2026 12:00:00 -0600
+Subject: [PATCH] monitor-manager: Save a configuration that is already
+ in use right away
+
+ApplyMonitorsConfig with the persistent method asks the shell for a
+confirmation and only saves once it is given; without an answer the
+previous configuration returns. A client that first applies the
+configuration temporarily and lets the user keep it then gets that
+question for what is on the screen already. When nobody answers, what
+returns is the preview itself: everything looks kept, but nothing was
+saved and the next session starts without it.
+
+The question is there to get back from a configuration one can't see.
+When the requested one is in use and nothing is waiting for an answer,
+save it without asking.
+
+Also forget the source that restores the previous configuration once it
+ran, so that the next change doesn't remove it again.
+
+/backends/monitor/display-settings/keep-preview fails without this.
+---
+ src/backends/meta-monitor-config-utils.c    |  77 ++++++++++++++
+ src/backends/meta-monitor-config-utils.h    |   3 +
+ src/backends/meta-monitor-manager-private.h |   1 +
+ src/backends/meta-monitor-manager.c         |  33 +++++-
+ src/backends/meta-monitor-private.h         |   3 +
+ src/backends/meta-monitor.c                 |   6 +-
+ src/tests/monitor-display-settings-tests.c  | 111 ++++++++++++++++++++
+ 7 files changed, 230 insertions(+), 4 deletions(-)
+
+diff --git a/src/backends/meta-monitor-config-utils.c b/src/backends/meta-monitor-config-utils.c
+index b24c5f9..64eb289 100644
+--- a/src/backends/meta-monitor-config-utils.c
++++ b/src/backends/meta-monitor-config-utils.c
+@@ -106,6 +106,83 @@ meta_monitors_config_copy (MetaMonitorsConfig *monitors_config)
+   return new_monitors_config;
+ }
+ 
++static int
++compare_monitor_config (gconstpointer a,
++                        gconstpointer b)
++{
++  const MetaMonitorConfig *config = a;
++  const MetaMonitorConfig *other_config = b;
++
++  if (meta_monitor_spec_equals (config->monitor_spec,
++                                other_config->monitor_spec) &&
++      meta_monitor_mode_spec_equals (config->mode_spec,
++                                     other_config->mode_spec) &&
++      config->enable_underscanning == other_config->enable_underscanning &&
++      config->has_max_bpc == other_config->has_max_bpc &&
++      (!config->has_max_bpc || config->max_bpc == other_config->max_bpc) &&
++      config->rgb_range == other_config->rgb_range &&
++      config->color_mode == other_config->color_mode)
++    return 0;
++
++  return 1;
++}
++
++static gboolean
++has_same_elements (GList        *list,
++                   GList        *other_list,
++                   GCompareFunc  compare_func)
++{
++  GList *l;
++
++  if (g_list_length (list) != g_list_length (other_list))
++    return FALSE;
++
++  for (l = list; l; l = l->next)
++    {
++      if (!g_list_find_custom (other_list, l->data, compare_func))
++        return FALSE;
++    }
++
++  return TRUE;
++}
++
++static int
++compare_logical_monitor_config (gconstpointer a,
++                                gconstpointer b)
++{
++  const MetaLogicalMonitorConfig *config = a;
++  const MetaLogicalMonitorConfig *other_config = b;
++
++  if (mtk_rectangle_equal (&config->layout, &other_config->layout) &&
++      config->transform == other_config->transform &&
++      G_APPROX_VALUE (config->scale, other_config->scale, FLT_EPSILON) &&
++      config->is_primary == other_config->is_primary &&
++      config->is_presentation == other_config->is_presentation &&
++      has_same_elements (config->monitor_configs,
++                         other_config->monitor_configs,
++                         compare_monitor_config))
++    return 0;
++
++  return 1;
++}
++
++/* Whether two configurations look the same on the monitors. */
++gboolean
++meta_monitors_config_equal (MetaMonitorsConfig *config,
++                            MetaMonitorsConfig *other_config)
++{
++  return (config->layout_mode == other_config->layout_mode &&
++          has_same_elements (config->logical_monitor_configs,
++                             other_config->logical_monitor_configs,
++                             compare_logical_monitor_config) &&
++          has_same_elements (config->disabled_monitor_specs,
++                             other_config->disabled_monitor_specs,
++                             (GCompareFunc) meta_monitor_spec_compare) &&
++          has_same_elements (config->for_lease_monitor_specs,
++                             other_config->for_lease_monitor_specs,
++                             (GCompareFunc) meta_monitor_spec_compare));
++}
++
+ static GList *
+ find_adjacent_neighbours (GList                    *logical_monitor_configs,
+                           MetaLogicalMonitorConfig *logical_monitor_config)
+diff --git a/src/backends/meta-monitor-config-utils.h b/src/backends/meta-monitor-config-utils.h
+index ee6223b..534df11 100644
+--- a/src/backends/meta-monitor-config-utils.h
++++ b/src/backends/meta-monitor-config-utils.h
+@@ -26,6 +26,9 @@ GList * meta_clone_logical_monitor_config_list (GList *logical_monitor_configs);
+ META_EXPORT_TEST
+ MetaMonitorsConfig * meta_monitors_config_copy (MetaMonitorsConfig *monitors_config);
+ 
++gboolean meta_monitors_config_equal (MetaMonitorsConfig *config,
++                                     MetaMonitorsConfig *other_config);
++
+ gboolean meta_verify_logical_monitor_config_list (GList                         *logical_monitor_configs,
+                                                   MetaLogicalMonitorLayoutMode   layout_mode,
+                                                   MetaMonitorManager            *monitor_manager,
+diff --git a/src/backends/meta-monitor-manager-private.h b/src/backends/meta-monitor-manager-private.h
+index be08820..f791578 100644
+--- a/src/backends/meta-monitor-manager-private.h
++++ b/src/backends/meta-monitor-manager-private.h
+@@ -298,6 +298,7 @@ void                meta_monitor_manager_power_save_mode_changed (MetaMonitorMan
+                                                                   MetaPowerSave              mode,
+                                                                   MetaPowerSaveChangeReason  reason);
+ 
++META_EXPORT_TEST
+ void                meta_monitor_manager_confirm_configuration (MetaMonitorManager *manager,
+                                                                 gboolean            ok);
+ 
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index fab1f79..0bcdeac 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -2077,6 +2077,15 @@ restore_previous_config (MetaMonitorManager *manager)
+   meta_monitor_manager_ensure_configured (manager);
+ }
+ 
++static void
++restore_config_idle (gpointer user_data)
++{
++  MetaMonitorManager *manager = user_data;
++
++  manager->restore_config_id = 0;
++  restore_previous_config (manager);
++}
++
+ int
+ meta_monitor_manager_get_display_configuration_timeout (MetaMonitorManager *manager)
+ {
+@@ -2971,6 +2980,8 @@ meta_monitor_manager_handle_apply_monitors_config (MetaDBusDisplayConfig *skelet
+   GList *logical_monitor_configs = NULL;
+   GList *disabled_monitor_specs = NULL;
+   GList *for_lease_monitor_specs = NULL;
++  MetaMonitorsConfig *current_config;
++  gboolean is_confirmation_pending;
+   g_autoptr (GError) error = NULL;
+ 
+   if (serial != manager->serial)
+@@ -3085,12 +3096,32 @@ meta_monitor_manager_handle_apply_monitors_config (MetaDBusDisplayConfig *skelet
+       return G_DBUS_METHOD_INVOCATION_HANDLED;
+     }
+ 
++  is_confirmation_pending = (manager->persistent_timeout_id ||
++                             manager->restore_config_id);
++
+   if (method != META_MONITORS_CONFIG_METHOD_VERIFY)
+     {
+       g_clear_handle_id (&manager->restore_config_id, g_source_remove);
+       g_clear_handle_id (&manager->persistent_timeout_id, g_source_remove);
+     }
+ 
++  /* The question is there to get back from a configuration one can't see. When
++   * keeping the one that is already in use, for example after a temporary
++   * preview, there is nothing to get back from; asking would only lose it once
++   * nobody answers. */
++  current_config =
++    meta_monitor_config_manager_get_current (manager->config_manager);
++  if (method == META_MONITORS_CONFIG_METHOD_PERSISTENT &&
++      !is_confirmation_pending &&
++      current_config &&
++      meta_monitors_config_equal (config, current_config))
++    {
++      meta_monitor_config_manager_save_current (manager->config_manager);
++      meta_dbus_display_config_complete_apply_monitors_config (skeleton,
++                                                               invocation);
++      return G_DBUS_METHOD_INVOCATION_HANDLED;
++    }
++
+   if (!meta_monitor_manager_apply_monitors_config (manager,
+                                                    config,
+                                                    method,
+@@ -3132,7 +3163,7 @@ meta_monitor_manager_confirm_configuration (MetaMonitorManager *manager,
+   else
+     {
+       manager->restore_config_id =
+-        g_idle_add_once ((GSourceOnceFunc) restore_previous_config, manager);
++        g_idle_add_once (restore_config_idle, manager);
+     }
+ }
+ 
+diff --git a/src/backends/meta-monitor-private.h b/src/backends/meta-monitor-private.h
+index c668f3c..06497f4 100644
+--- a/src/backends/meta-monitor-private.h
++++ b/src/backends/meta-monitor-private.h
+@@ -184,6 +184,9 @@ META_EXPORT_TEST
+ MetaMonitorMode * meta_monitor_get_mode_from_id (MetaMonitor *monitor,
+                                                  const char  *monitor_mode_id);
+ 
++gboolean meta_monitor_mode_spec_equals (const MetaMonitorModeSpec *monitor_mode_spec,
++                                        const MetaMonitorModeSpec *other_monitor_mode_spec);
++
+ META_EXPORT_TEST
+ gboolean meta_monitor_mode_spec_has_similar_size (MetaMonitorModeSpec *monitor_mode_spec,
+                                                   MetaMonitorModeSpec *other_monitor_mode_spec);
+diff --git a/src/backends/meta-monitor.c b/src/backends/meta-monitor.c
+index d8c3865..e7348ec 100644
+--- a/src/backends/meta-monitor.c
++++ b/src/backends/meta-monitor.c
+@@ -2205,9 +2205,9 @@ meta_monitor_mode_spec_has_similar_size (MetaMonitorModeSpec *monitor_mode_spec,
+                          target_ratio, epsilon);
+ }
+ 
+-static gboolean
+-meta_monitor_mode_spec_equals (MetaMonitorModeSpec *monitor_mode_spec,
+-                               MetaMonitorModeSpec *other_monitor_mode_spec)
++gboolean
++meta_monitor_mode_spec_equals (const MetaMonitorModeSpec *monitor_mode_spec,
++                               const MetaMonitorModeSpec *other_monitor_mode_spec)
+ {
+   return (monitor_mode_spec->width == other_monitor_mode_spec->width &&
+           monitor_mode_spec->height == other_monitor_mode_spec->height &&
+diff --git a/src/tests/monitor-display-settings-tests.c b/src/tests/monitor-display-settings-tests.c
+index b1b6c3f..ba4f72a 100644
+--- a/src/tests/monitor-display-settings-tests.c
++++ b/src/tests/monitor-display-settings-tests.c
+@@ -662,6 +662,115 @@ meta_test_mirrored (void)
+   assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
+ }
+ 
++static void
++on_confirm_display_change (MetaMonitorManager *monitor_manager,
++                           int                *n_questions)
++{
++  (*n_questions)++;
++}
++
++static void
++on_monitors_config_applied (GObject      *source_object,
++                            GAsyncResult *result,
++                            gpointer      user_data)
++{
++  g_autoptr (GVariant) ret = NULL;
++  g_autoptr (GError) error = NULL;
++  gboolean *done = user_data;
++
++  ret = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source_object),
++                                       result, &error);
++  g_assert_no_error (error);
++  *done = TRUE;
++}
++
++static void
++apply_laptop_scale (MetaMonitorsConfigMethod method,
++                    double                   scale)
++{
++  MetaMonitorMode *mode =
++    meta_monitor_get_preferred_mode (get_display_monitor (&laptop));
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GError) error = NULL;
++  GVariantBuilder monitors;
++  GVariantBuilder logical_monitors;
++  gboolean done = FALSE;
++
++  connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
++  g_assert_no_error (error);
++
++  g_variant_builder_init (&monitors, G_VARIANT_TYPE ("a(ssa{sv})"));
++  g_variant_builder_add (&monitors, "(ssa{sv})", laptop.connector,
++                         meta_monitor_mode_get_id (mode), NULL);
++  g_variant_builder_init (&logical_monitors,
++                          G_VARIANT_TYPE ("a(iiduba(ssa{sv}))"));
++  g_variant_builder_add (&logical_monitors, "(iiduba(ssa{sv}))",
++                         0, 0, scale, 0, TRUE, &monitors);
++  g_dbus_connection_call (connection,
++                          "org.gnome.Mutter.DisplayConfig",
++                          "/org/gnome/Mutter/DisplayConfig",
++                          "org.gnome.Mutter.DisplayConfig",
++                          "ApplyMonitorsConfig",
++                          g_variant_new ("(uua(iiduba(ssa{sv}))a{sv})",
++                                         get_monitor_manager ()->serial,
++                                         method, &logical_monitors, NULL),
++                          NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL,
++                          on_monitors_config_applied, &done);
++  while (!done)
++    g_main_context_iteration (NULL, TRUE);
++}
++
++static void
++meta_test_keep_preview (void)
++{
++  MetaMonitorManager *monitor_manager = get_monitor_manager ();
++  int n_questions = 0;
++  unsigned int signal_id;
++  gulong handler_id;
++
++  load_configs ("", NULL);
++
++  /* The default plugin confirms everything. */
++  signal_id = g_signal_lookup ("confirm-display-change",
++                               META_TYPE_MONITOR_MANAGER);
++  g_signal_handlers_block_matched (monitor_manager, G_SIGNAL_MATCH_ID,
++                                   signal_id, 0, NULL, NULL, NULL);
++  handler_id = g_signal_connect (monitor_manager, "confirm-display-change",
++                                 G_CALLBACK (on_confirm_display_change),
++                                 &n_questions);
++
++  /* Keeping a preview needs no second question, and stays without one. */
++  connect_displays (&laptop, NULL);
++  apply_laptop_scale (META_MONITORS_CONFIG_METHOD_TEMPORARY, 1.5);
++  apply_laptop_scale (META_MONITORS_CONFIG_METHOD_PERSISTENT, 1.5);
++  g_assert_cmpint (n_questions, ==, 0);
++  start_new_session ();
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  /* A change nobody has seen yet does. */
++  apply_laptop_scale (META_MONITORS_CONFIG_METHOD_PERSISTENT, 2.0);
++  g_assert_cmpint (n_questions, ==, 1);
++  assert_display (&laptop, 0, 0, 1440, 900, 2.0);
++  meta_monitor_manager_confirm_configuration (monitor_manager, FALSE);
++  while (g_main_context_iteration (NULL, FALSE));
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  /* Asking for it again isn't an answer. */
++  apply_laptop_scale (META_MONITORS_CONFIG_METHOD_PERSISTENT, 2.0);
++  apply_laptop_scale (META_MONITORS_CONFIG_METHOD_PERSISTENT, 2.0);
++  g_assert_cmpint (n_questions, ==, 3);
++  meta_monitor_manager_confirm_configuration (monitor_manager, FALSE);
++  while (g_main_context_iteration (NULL, FALSE));
++  start_new_session ();
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  g_signal_handler_disconnect (monitor_manager, handler_id);
++  g_signal_handlers_unblock_matched (monitor_manager, G_SIGNAL_MATCH_ID,
++                                     signal_id, 0, NULL, NULL, NULL);
++}
++
+ static void
+ init_display_settings_tests (void)
+ {
+@@ -685,6 +794,8 @@ init_display_settings_tests (void)
+                          meta_test_lid);
+   meta_add_monitor_test ("/backends/monitor/display-settings/mirrored",
+                          meta_test_mirrored);
++  meta_add_monitor_test ("/backends/monitor/display-settings/keep-preview",
++                         meta_test_keep_preview);
+ }
+ 
+ int
