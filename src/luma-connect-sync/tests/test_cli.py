@@ -58,6 +58,7 @@ class CliTests(unittest.TestCase):
 
     def test_claim_gives_what_lets_someone_in_only_by_name(self) -> None:
         self.assertEqual(self.sync("setup", "--words-file", str(self.root / "words.txt")).returncode, 0)
+        self.assertEqual(json.loads(self.sync("claim").stdout), {"claimed": [], "other_account": {}})
         owners = self.home / ".local/state/luma/connect-sync/owners.json"
         data = json.loads(owners.read_text())
         data["types"] = {kind: {"unknown": True} for kind in data["types"]}
