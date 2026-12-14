@@ -199,7 +199,7 @@ class Sync:
         self.device_class = self._device_class(service)
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
-        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub)
+        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub, self.account.bundle_to_show)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
@@ -1151,6 +1151,7 @@ class Sync:
         on = bool(self.settings()["categories"].get("dock"))
         devices = []
         try:
+            self.account.bundle_to_show()
             profiles = profile.read_all(self, fetch=False) if self.account.activated() else {}
             for member in self.devices(fresh=False):
                 if member["this_device"]:

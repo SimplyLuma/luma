@@ -53,7 +53,7 @@ def step_name(bundle: Bundle, device: str) -> str:
                               f"{bundle.epoch}:{device}:{hashlib.sha256(bundle.to_bytes()).hexdigest()}")
 
 
-UNOPENED_S = 30         # keys that couldn't be opened aren't asked for again so soon
+UNOPENED_S = 30         # what is only shown doesn't ask again so soon for keys that couldn't be opened
 
 
 class SyncStateError(Exception):
@@ -112,9 +112,6 @@ class Account:
 
     def bundle(self) -> Bundle | None:
         if self._bundle is None:
-            # A failure can take the credential service 16 s, and one GetState asks for every data type.
-            if self._unopened is not None and time.monotonic() - self._unopened[0] < UNOPENED_S:
-                raise KeystoreError(self._unopened[1])
             try:
                 raw = self.keystore.get(self.device, "bundle")
             except KeystoreError as error:
@@ -123,6 +120,15 @@ class Account:
             self._unopened = None
             self._bundle = Bundle.from_bytes(raw) if raw else None
         return self._bundle
+
+    def bundle_to_show(self) -> Bundle | None:
+        """bundle() for what is only said or shown (GetState, the overview). A failure can take the credential service
+        16 s and one answer asks for every data type, so the last one counts for UNOPENED_S. A cycle, a sign-in and
+        everything else that acts asks anew with bundle(), and ends this when the keys open."""
+        failed = self._unopened
+        if self._bundle is None and failed is not None and time.monotonic() - failed[0] < UNOPENED_S:
+            raise KeystoreError(failed[1])
+        return self.bundle()
 
     def _keep(self, bundle: Bundle) -> None:
         previous = self.bundle()
@@ -138,7 +144,7 @@ class Account:
             self.local.put("zone_floor_next", {"epoch": bundle.epoch, "floor": {
                 zone: generation + bundle.epoch - previous.epoch for zone, generation in floor.items()}})
         self.keystore.put(self.device, "bundle", bundle.to_bytes())
-        self._bundle = bundle
+        self._bundle, self._unopened = bundle, None
         removed = set(self.local.get("removed", [])) | set(bundle.removed)
         self.local.put("removed", sorted(removed))
         self.zone_floor()
@@ -177,7 +183,7 @@ class Account:
     def forget(self) -> None:
         """This device was removed: its copy of the account key goes; local data stays."""
         self.keystore.delete(self.device, "bundle")
-        self._bundle = None
+        self._bundle = self._unopened = None
 
     # ------------------------------------------------------------ the Hub's view
     def state(self, fresh: bool = True, max_age: float | None = None) -> dict:

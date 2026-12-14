@@ -138,18 +138,34 @@ class RunningService(AccountsBase):
             self.addCleanup(self.service.stop.set)
             self.service._try_sign_in()
             sync, overview = self.service.sync, Overview(self.service.sync, prairie=dict)
-            sync.account.keys = mock.Mock(side_effect=KeystoreError("This device's Sync keys can't be opened any more."))
             sync.state(), overview.categories(), overview.devices(), overview.storage(), sync.dock()
-            self.assertLessEqual(asked.count("bundle"), 1)
+            self.assertLessEqual(asked.count("bundle"), 1, asked)
             for _ in range(2):
+                asked.clear()
                 said = self.service.sync.cycle()
+                self.assertEqual(asked.count("bundle"), 1, "a cycle always asks, and once")
                 self.assertEqual((said["state"], said["code"]), ("attention", "keys_unreadable"))
                 self.assertEqual(self.service.sync.state()["attention"]["reason"], "keys_unreadable")
                 if hasattr(self.service.sync, "_counted"):
                     self.service.sync._counted -= 60            # as long as it takes to the next one
             seq = sync.local.get("cycle_seq")
-        sync.account._unopened, sync.account.keys = None, type(sync.account).keys.__get__(sync.account)
-        self.assertEqual(sync.cycle(remote_seq=seq)["state"], "up_to_date", "they open again: not idle over the old word")
+            with self.assertRaises(KeystoreError):
+                sync.account.bundle_to_show()
+        # They open again, with the failure still remembered: the next cycle neither idles nor waits, and what is shown follows.
+        self.assertEqual(sync.cycle(remote_seq=seq)["state"], "up_to_date")
+        self.assertIsNotNone(sync.account.bundle_to_show())
+        self.assertNotIn("attention", sync.state()["state"])
+
+    def test_a_remembered_failure_reaches_nothing_that_acts(self) -> None:
+        self.service.sync.cycle()
+        account = self.service.sync.account
+        for act in (account.bundle, account.refresh, lambda: account._keep(account.bundle())):
+            account._bundle, account._unopened = None, (time.monotonic(), "not now")
+            with self.assertRaises(KeystoreError):
+                account.bundle_to_show()
+            act()
+            self.assertIsNotNone(account.bundle_to_show(), "and it ends the memory")
+            self.assertIsNone(account._unopened)
 
     def test_work_under_way_keeps_its_account_and_the_next_accounts_waits_for_it(self) -> None:
         service, first = self.service, self.service.sync

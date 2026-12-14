@@ -498,7 +498,8 @@ class ReturnTests(base.DeviceDataTests):
         os.utime(path, (time.time() + 60,) * 2)
         member.appdata.sync_app(member.target(base.APP), quiet=True)
         self.portal = saved
-        self.assertEqual(sorted(self.sync.claim_device_data()), sorted(device_data.TYPES))
+        self.assertEqual({*self.sync.claim_device_data(), *device_data.SECRETS}, {*device_data.TYPES})
+        self.assertEqual([self.sync.claim_device_data(kind) for kind in device_data.SECRETS], [[kind] for kind in device_data.SECRETS])
         self.cycles(3)
         here, text = self.secrets(), json.dumps(self.held_by(self.other))
         self.assertEqual(here["keep"], "keep 2 elsewhere")
@@ -586,7 +587,8 @@ class ClaimOverDBus(test_service.ServiceTests):
         data["types"]["wifi"] = {"owner": "0" * 32, "device": "other", "away": True}
         path.write_text(json.dumps(data))
         self.assertIn("belong to another", self.refused(bus, "wifi"))
-        self.assertEqual(self.claim(bus, ""), ["passwords"])
+        self.assertEqual(self.claim(bus, ""), [], "passwords are only given by name")
+        self.assertEqual(self.claim(bus, "passwords"), ["passwords"])
         self.assertEqual(set(json.loads(self.call(bus, "GetState", None, "(s)")[0])["other_account"]), {"wifi"})
 
     def test_claim_needs_the_password_and_no_sandbox(self) -> None:

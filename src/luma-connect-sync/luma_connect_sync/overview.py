@@ -94,6 +94,7 @@ class Overview:
         if not self.sync.account.activated():
             return {}
         try:
+            self.sync.account.bundle_to_show()
             return profile.read_all(self.sync)
         except KeystoreError:
             return {}                           # GetState says it

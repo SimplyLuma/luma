@@ -56,6 +56,8 @@ TYPES: dict[str, tuple[str, bool, tuple[str, ...], tuple[str, ...]]] = {
     "settings": ("These settings", True, ("setting:",), ("setting:",)),
     "continue": ("What is open on this device", False, (), ("cycle_seq",)),
 }
+# What lets someone in elsewhere goes to an account only when the person names it (Owners.claim).
+SECRETS = ("passwords", "wifi", "sign_ins")
 # zone label, or its start when it ends in ":" or "-" -> data type
 SYSTEM = {"apps": "apps", "appdata:": "app_data", "keychain": "passwords", "keychain-tv": "passwords", "wifi": "wifi",
           "settings-": "settings", "continue": "continue"}
@@ -157,8 +159,9 @@ LABELS = ("apps", "keychain", "keychain-tv", "wifi", "continue", "clipboard", "g
 
 
 class Owners:
-    def __init__(self, local, device: str, bundle, hub) -> None:
+    def __init__(self, local, device: str, bundle, hub, bundle_to_show=None) -> None:
         self.local, self.device, self.bundle, self.hub = local, device, bundle, hub
+        self.bundle_to_show = bundle_to_show or bundle
         self.folder = local.path.parent                 # this registration's
         self.root = self.folder.parent
         self.path = self.root / "owners.json"
@@ -234,7 +237,7 @@ class Owners:
     def settled(self) -> bool:
         data = self._data()
         try:
-            if self.bundle() is None:
+            if self.bundle_to_show() is None:
                 return True
         except KeystoreError:
             return False
@@ -288,7 +291,7 @@ class Owners:
     def reason(self, kind: str) -> str:
         """Why nothing of this data type syncs for the account signed in now, "" when it may."""
         try:
-            if self.bundle() is None:
+            if self.bundle_to_show() is None:
                 return ""               # not in Sync: there is nothing to send with
         except KeystoreError:
             return CHECKING             # the cycle says it (keys_unreadable)
@@ -330,7 +333,7 @@ class Owners:
     def only_here(self) -> dict[str, int]:
         """{data type: how many of its items stay on this device only}: made here while another account was signed in."""
         try:
-            if self.bundle() is None:
+            if self.bundle_to_show() is None:
                 return {}
         except KeystoreError:
             return {}
@@ -345,7 +348,8 @@ class Owners:
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:
-        data known to be another account's stays that account's. Returns the types that changed."""
+        data known to be another account's stays that account's. Without a type it is everything but SECRETS: those are
+        given one by one, by name. Returns the types that changed."""
         if kind and kind not in TYPES:
             raise ValueError(f"There is no {kind} data type.")
         bundle = self.bundle()
@@ -357,7 +361,7 @@ class Owners:
             mine = self._account(data)
             if not mine:
                 raise Held(sentence(kind or "settings", CHECKING))
-            for one in [kind] if kind else list(TYPES):
+            for one in [kind] if kind else [one for one in TYPES if one not in SECRETS]:
                 entry = data["types"][one]
                 if "unknown" in entry:
                     data["types"][one] = {"owner": mine, "device": self.device}
