@@ -1456,6 +1456,8 @@ class AppData(Journal, Versions, OldPlace):
                                  notice=told and self._worth_telling(choice, look, remote))
             if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
+            if choice.keep == "local" and head:
+                self._tell_old(target, head)        # the old state this folder comes from is in what was kept
             if choice.act is Act.SEND:
                 if not choice.keep and base and head and (older := self._replaces_older(target, base, look)):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
