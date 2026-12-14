@@ -494,7 +494,7 @@ class Versions:
     def only_elsewhere(self, app) -> list[tuple[str, str]]:
         """For the app (LeftOut): its files that are on another device only, with that device's name."""
         names = self._devices()
-        return [(row["path"], (names.get(row["device"]) or {}).get("name", "")) for row in self._elsewhere(self._target(app))]
+        return [(records.shown(row["path"]), (names.get(row["device"]) or {}).get("name", "")) for row in self._elsewhere(self._target(app))]
 
     def devices(self) -> list[dict]:
         """The devices that have what no other has and weren't seen for GONE_DAYS: [{device, name, class, last_seen,
@@ -504,11 +504,11 @@ class Versions:
         for app, target in sorted(targets(self.device).items()):
             if not target.syncs:
                 continue
-            records = self.engine.all(target.zone)
-            only = {row["device"] for row in self._elsewhere(target)} | {name[7:] for name, row in records.items() if name.startswith("unsent:") and row[1]}
+            marks = self._zone(target).marks
+            only = {row["device"] for row in self._elsewhere(target)} | {name[7:] for name in marks if name.startswith("unsent:")}
             for device in only - {self.device}:
                 row = known.get(device)
-                gone = (records.get(f"gone:{device}") or (0, None, ""))[1]
+                gone = marks.get(f"gone:{device}")
                 if row is None or now - (row["last_seen"] or 0) < GONE_DAYS * 86400 or gone and gone["at"] >= (row["last_seen"] or 0):
                     continue
                 out.setdefault(device, {**row, "apps": []})["apps"].append({"app": app, "name": target.name or app})
@@ -551,7 +551,7 @@ class Versions:
         if state == "waiting_update":
             return "waiting", "app-update", detail
         if info.get("unreadable"):
-            return "problem", "unreadable", {"path": info["unreadable"]}
+            return "problem", "unreadable", {"path": records.shown(info["unreadable"])}
         if state == "held":
             return {"no-room": "problem", "no-room-here": "problem", "unreadable": "problem", "too-much": "problem", "name-refused": "problem", "large-database": "held"}.get(reason, "waiting"), reason, detail
         if state == "waiting":
