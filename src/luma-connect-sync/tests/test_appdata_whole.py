@@ -184,13 +184,15 @@ class WholeTests(room.one.OneStateTests):
     def test_a_file_whose_piece_was_swept_goes_up_again_as_it_is_here(self) -> None:
         self.put(self.a, "data/list", b"1")
         self.sync(self.a, self.b)
-        self.put(self.b, "data/list", b"2"), self.put(self.b, "data/own", b"b"), self.used(self.b)
+        self.put(self.b, "data/list", b"2"), self.put(self.b, "data/disc", b"b" * 5000), self.used(self.b)
         self.sync(self.b)
         zone = self.a.engine.zone(self.a.target(APP).zone)["zone"]
         self.a.engine.delete_blobs(zone, sorted(appdata.pieces(self.a.appdata.base_manifest(self.a.target(APP)))))
-        self.put(self.a, "data/own", b"a"), self.used(self.a)               # used last: its state wins, with the list it has
+        self.put(self.a, "data/disc", b"a" * 5000), self.used(self.a)       # used last: its state wins, with the list it has
         self.sync(self.a, self.b)
-        self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"1", "data/own": b"a"},) * 2)
+        self.assertEqual([self.files(device)["data/list"] for device in (self.a, self.b)], [b"1", b"1"])
+        kept = [row["device"] for row in self.a.appdata.versions(self.a.target(APP))]
+        self.assertEqual(kept, [self.b.appdata.device_name or self.b.appdata.device], "no state in between that was never here")
 
     def test_its_own_large_database_is_gone_with_the_folder(self) -> None:
         with mock.patch.object(appdata, "MAX_FILE", 50_000):
