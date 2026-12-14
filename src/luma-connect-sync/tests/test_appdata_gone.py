@@ -109,11 +109,12 @@ class GoneTests(test_sync.Base):
         self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2", OTHER: "other 1"},) * 2)       # a new folder takes the account's state
         self.put(self.b, "data/more", "more")
         self.sync(self.b, self.a)
-        self.back()                                     # what this one never had is kept, whatever is in use then
-        self.both({NOTE: "note 1", OTHER: "other 1"})
+        test_sync.used(self.a, APP)
+        self.back()                                     # another folder, without all of the common state: no change of it
+        self.both({NOTE: "note 2", OTHER: "other 1", "data/more": "more"})
         target = self.a.target(APP)
-        more = [self.a.appdata.open_version(target, row["id"]) / "data/more" for row in self.a.appdata.versions(target)]
-        self.assertIn("more", [path.read_text() for path in more if path.exists()], "the state before is kept whole")
+        kept = [test_sync.tree(self.a.appdata.open_version(target, row["id"])) for row in self.a.appdata.versions(target)]
+        self.assertIn({NOTE: b"note 1", OTHER: b"other 1"}, kept, "what was put back is kept whole")
 
     # -- the same folder: as ever
     def test_deleted_in_the_app(self) -> None:
@@ -125,8 +126,10 @@ class GoneTests(test_sync.Base):
         self.sync(self.b)
         self.assertEqual(self.files(self.b), {OTHER: "other 1"})
         self.put(self.a, "list", "1")
+        test_sync.used(self.a, APP)                     # most of it gone: only the app running here makes it a change
         self.both({"list": "1"})
         (self.folder / "list").unlink()
+        test_sync.used(self.a, APP)
         self.put(self.a, "settings", "set")
         self.put(self.a, "albums/one", "1")
         self.both({"settings": "set", "albums/one": "1"})

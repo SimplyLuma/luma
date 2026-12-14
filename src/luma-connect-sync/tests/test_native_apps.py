@@ -11,7 +11,7 @@ from pathlib import Path
 
 from test_sync import Base
 
-from luma_connect_sync import appdata, quiet
+from luma_connect_sync import appdata, apptargets, quiet
 from luma_connect_sync.appdata import NATIVE_OWNER, Target
 
 
@@ -31,13 +31,13 @@ class ListTests(unittest.TestCase):
                 '[[apps]]\nid = "org.example.Escape"\nfolder = "data:../../etc"\n'
                 '[[apps]]\nid = "org.example.Home"\nfolder = "home:x"\n'
                 '[[apps]]\nid = "nodots"\nfolder = "data:x"\n')
-            with unittest.mock.patch.object(appdata, "DATA_DIRS", [Path(root)]):
+            with unittest.mock.patch.object(apptargets, "DATA_DIRS", [Path(root)]):
                 self.assertEqual([spec["id"] for spec in appdata.native_apps()], ["org.example.Good"])
 
     def test_targets_only_for_installed_apps(self) -> None:
         with tempfile.TemporaryDirectory() as applications:
             Path(applications, "org.projectluma.Maps.desktop").write_text("[Desktop Entry]\n")
-            with unittest.mock.patch.object(appdata, "APPLICATIONS", Path(applications)), \
+            with unittest.mock.patch.object(apptargets, "APPLICATIONS", Path(applications)), \
                     unittest.mock.patch("luma_connect_sync.apps.installed_flatpaks", return_value={}), \
                     unittest.mock.patch("luma_connect_sync.apps.store_records", return_value=[]):
                 targets = appdata.targets("dev")

@@ -34,7 +34,7 @@ class Entry:
     digest: str                         # SHA-256 of the bytes; a database's of its content; a link's target
     size: int = 0
     mode: int = 0o600
-    kind: str = "file"                  # file | link | db | settings
+    kind: str = "file"                  # file | link | db | settings | "": from before version 3, which had no name for a database
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,7 @@ class State:
     files: Mapping[str, Entry] = field(default_factory=dict)
     left_out: Mapping[str, str] = field(default_factory=dict)      # path -> large | excluded | device | unreadable
     emptied: bool = False
+    tied: frozenset[str] = frozenset()      # folders with a lock or journal in them: their files may be one database
 
 
 class Act(Enum):
@@ -73,7 +74,7 @@ def content_id(files: Mapping[str, Entry], left_out: Mapping[str, str] | None = 
     """The name of a state: what is in it, not when or where it was made. "" for nothing."""
     if not files and not emptied:
         return ""
-    body = [sorted((rel, e.digest, e.size if e.kind != "db" else 0, e.mode, e.kind) for rel, e in files.items()),
+    body = [sorted((rel, e.digest, e.size if e.kind != "db" else 0, e.mode, e.kind or "file") for rel, e in files.items()),
             sorted(rel for rel, why in (left_out or {}).items() if why == LARGE)]
     return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
@@ -95,7 +96,8 @@ def _same(a: Entry | None, b: Entry | None) -> bool:
     if a is None or b is None:
         return a is b
     # A database's size is its file's, not its content's: the same rows can take more or less room.
-    return (a.digest, a.mode, a.kind) == (b.digest, b.mode, b.kind)
+    # A state from before version 3 doesn't know what is a database (""): the other side does.
+    return (a.digest, a.mode) == (b.digest, b.mode) and (a.kind == b.kind or not a.kind or not b.kind)
 
 
 def changes(base: State | None, side: State) -> dict[str, Entry | None]:
@@ -141,9 +143,10 @@ def _used_since(base: State | None, side: State) -> Use | None:
     return side.used if side.used is not None and (base is None or side.used != base.used) else None
 
 
-def _winner(base: State | None, local: State, remote: State) -> tuple[str, str]:
+def _winner(base: State | None, local: State, remote: State, old_place: bool = False) -> tuple[str, str]:
     """(local | remote, reason): whose state becomes the common one when both changed. Never by who asks: what can't be told
-    by the uses goes by the parents, then by what the account has."""
+    by the uses goes by the parents, then by what the account has. The old place isn't the account's state, and a use of
+    unknown time there proves nothing: what this device has goes first then."""
     here, there = _used_since(base, local), _used_since(base, remote)
     if here is None and there is None:
         return "remote", "nobody-used"  # only the app itself wrote, on both
@@ -152,6 +155,8 @@ def _winner(base: State | None, local: State, remote: State) -> tuple[str, str]:
     if here is None:
         return "remote", "used-there"
     order = later(here, there)
+    if order is None and old_place:
+        return "local", "unknown-order"
     if order is None or order == 0:
         if local.parent and local.parent == remote.id:
             return "local", "unknown-order"
@@ -161,17 +166,19 @@ def _winner(base: State | None, local: State, remote: State) -> tuple[str, str]:
     return ("remote", "used-last") if order < 0 else ("local", "used-last")
 
 
-def _combine(base: State | None, local: State, remote: State, ours: dict, theirs: dict) -> Decision | None:
+def _combine(base: State | None, local: State, remote: State, ours: dict, theirs: dict, old_place: bool) -> Decision | None:
     """Both changes together, or None where the parts could depend on each other."""
     before: Mapping[str, Entry] = base.files if base else {}
     for rel in {*ours, *theirs}:
+        if any(rel.rpartition("/")[0] in side.tied for side in (base, local, remote) if side):
+            return None
         if any(entry is not None and entry.kind == "db" for entry in (before.get(rel), local.files.get(rel), remote.files.get(rel))):
             return None
     both = {rel for rel in ours if rel in theirs and not _same(ours[rel], theirs[rel])}
     for rel in both:
         if any(entry is None or entry.kind != "settings" for entry in (ours[rel], theirs[rel])):
             return None
-    side, reason = _winner(base, local, remote) if both else ("local", "separate-files")
+    side, reason = _winner(base, local, remote, old_place) if both else ("local", "separate-files")
     combined: dict[str, str] = {}
     for rel in {*before, *local.files, *remote.files}:
         if rel in both:
@@ -202,9 +209,9 @@ def _settled(local: State, remote: State, decision: Decision, app_open: bool) ->
     return decision
 
 
-def decide(base: State | None, local: State, remote: State, *, app_open: bool) -> Decision:
+def decide(base: State | None, local: State, remote: State, *, app_open: bool, old_place: bool = False) -> Decision:
     """``base``: the last state this device had in common with the account; None: never one. ``local``: the folder now.
-    ``remote``: the account's state. A SEND is the caller's to read from a closed app's folder."""
+    ``remote``: the account's state, or with ``old_place`` what a device from before version 3 left there. A SEND is the caller's to read from a closed app's folder."""
     if not remote.files and not remote.emptied:
         # The account has nothing, or suddenly nothing: that deletes nothing here.
         if not local.files and not local.emptied or base and not changes(base, local):
@@ -232,10 +239,10 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
     if base is None:
         # Never one state before: a new device joins the account's, however fresh its own is. What it had is kept.
         return _settled(local, remote, Decision(Act.TAKE, "local", reason="first-sync"), app_open)
-    combined = _combine(base, local, remote, ours, theirs)
+    combined = _combine(base, local, remote, ours, theirs, old_place)
     if combined is not None:
         return _settled(local, remote, combined, app_open)
-    side, reason = _winner(base, local, remote)
+    side, reason = _winner(base, local, remote, old_place)
     if side == "local":
         if _unreadable(local):
             return Decision(Act.HOLD, reason="unreadable")

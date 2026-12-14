@@ -1,0 +1,618 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The other versions of an app's data: kept, listed, used, opened, merged and swept."""
+from __future__ import annotations
+
+import errno
+import filecmp
+import glob
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import stat
+import time
+from pathlib import Path
+
+from . import appdata_records as records, crypto, digests
+from .account import SyncStateError
+from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, pieces, remove_tree, state_of, travels, unit_of, view
+from .appstate import Act
+from .apptargets import Target, denied, safe_relative
+from .appuse import boottime
+from .hub import HubError
+
+log = logging.getLogger("luma-connect-sync")
+
+VERSION_DAYS = 90                # another version goes this long after the person saw its notice, an unseen one never
+SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long after a sweep began that wasn't ended
+SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
+GONE_DAYS = 7                    # a device not seen this long is named with what only it has
+FLIPS, FLIP_DAYS = 3, 7          # this many states replaced in this time, of two devices: the app is open on both
+
+
+class Versions:
+    """The other versions of an app's data: kept, listed, used, opened, merged and swept."""
+
+    def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
+        if not safe_relative(rel):
+            raise SnapshotAborted("a kept version names a path outside the app's folder")
+        for same in sorted((self.versions_root / target.app).glob(f"* {glob.escape(who)}")):
+            # An update that is stopped again and again keeps one copy, not one each time.
+            if (same / rel).is_file() and not (same / rel).is_symlink() and filecmp.cmp(source, same / rel, shallow=False):
+                os.utime(same)
+                return same / rel
+        stamp = time.strftime("%Y%m%d-%H%M")
+        # A copy already kept is never replaced: another one in the same minute goes into a folder of its own.
+        for number in range(1, 10_000):
+            destination = self.versions_root / target.app / f"{stamp} {who}{f' {number}' if number > 1 else ''}" / rel
+            if not os.path.lexists(destination):
+                break
+            if destination.is_file() and source.is_file() and filecmp.cmp(source, destination, shallow=False):
+                return destination
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copy2(source, destination, follow_symlinks=False)
+        return destination
+
+    def kept_versions(self, app: str) -> list[dict]:
+        """The copies of an app's files kept on this device after a conflict, newest first:
+        [{label, device, at, kept_until, files}] (label is the version's folder name, "<stamp> <device>")."""
+        root = self.versions_root / app
+        if not root.is_dir():
+            return []
+        out = []
+        for version in root.iterdir():
+            if not version.is_dir() or version.is_symlink() or version.name.startswith("."):
+                continue
+            stamp, _, device = version.name.partition(" ")
+            try:
+                at = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M")))
+            except ValueError:
+                at = int(version.stat().st_mtime)
+            files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
+            out.append({"label": version.name, "device": device, "at": at, "files": files[:50]})
+        told = self.local.get(f"copies:{app}", {})
+        now = {row["label"]: told.get(row["label"]) or self.now() for row in out}
+        if now != told:
+            self.local.put(f"copies:{app}", now)            # the person sees them in Settings from now on
+        for row in out:
+            row["kept_until"] = now[row["label"]] + VERSION_DAYS * 86400
+        return sorted(out, key=lambda v: -v["at"])
+
+    def use_copy(self, target: Target, label: str) -> list[str]:
+        """Put a kept copy back in the app's folder (the app is closed); what it replaces is kept the same way."""
+        root = self.versions_root / target.app
+        version = root / label
+        if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
+            raise SnapshotAborted("That copy isn't kept on this device any more.")
+        replaced = []
+        for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
+            rel = source.relative_to(version).as_posix()
+            if not safe_relative(rel):
+                raise SnapshotAborted("a kept version names a path outside the app's folder")
+            current = target.folder / rel
+            if current.is_symlink() or current.parent.resolve() != target.folder.resolve() / Path(rel).parent:
+                raise SnapshotAborted("a kept version would write through a link")
+            if current.is_file():
+                self.keep_version(target, rel, current, self.device_name or "this device")
+            current.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, current, follow_symlinks=False)
+            replaced.append(rel)
+        shutil.rmtree(version, ignore_errors=True)
+        return replaced
+
+    def prune_versions(self) -> None:
+        """What the person saw VERSION_DAYS ago goes. A version nobody has seen the notice of stays."""
+        from .appdata import targets
+        aged = self._aged()
+        cutoff = self.now() - VERSION_DAYS * 86400
+        for app, target in targets(self.device).items():
+            for label, told in self.local.get(f"copies:{app}", {}).items():
+                if aged and told < cutoff and label and "/" not in label and not label.startswith("."):
+                    remove_tree(self.versions_root / app / label)
+            for row in self.versions(target) if target.syncs else ():
+                if aged and row["until"] and row["until"] < self.now() and row["id"] != self._offered(app):
+                    self._forget_version(target, row["id"])
+            try:
+                self._prune_large(target)
+                self.sweep(target)
+            except HubError as error:
+                if error.status == 0 or error.code in ("quota", "stale_generation"):
+                    raise
+                log.warning("%s: what no state needs any more stays in the account: %s", app, error)
+            except SnapshotAborted as error:
+                log.warning("%s: what no state needs any more stays in the account: %s", app, error)
+            for opened in self._opened(target).glob("*"):
+                if opened.name != self._offered(app) and opened.stat().st_ctime < time.time() - 7 * 86400:
+                    remove_tree(opened)         # unpacked again when it is asked for
+                    (self.root / "manifests" / f"opened-{opened.name}.json").unlink(missing_ok=True)
+
+    def _keep_state(self, target: Target, manifest: dict, *, winner: str, notice: bool = True, label: str | None = None,
+                    picked: bool = False) -> None:
+        """Keep a state whole before another takes its place. Nothing else has happened yet: stopped here, it is kept twice
+        under one name at most."""
+        state = manifest.get("state") or state_of(manifest, None).id          # type: ignore[union-attr]
+        was = self.engine.get(target.zone, f"version:{state}")[1]
+        if was and self._readable(target, state):       # replaced once more: its time here starts again, and a choice stays one
+            again = {**was, "kept": self.now(), "seen": None if notice else self.now(), "winner": winner, "picked": picked or bool(was.get("picked"))}
+            if (again["seen"] is None, again["picked"]) != (was.get("seen") is None, bool(was.get("picked"))) or self.now() - was["kept"] > 600:
+                self.engine.save(target.zone, f"version:{state}", again)
+                self.changed(target.app)
+            return
+        if label and label != target.zone:
+            manifest = self._carried(target, {**manifest, "state": state}, label)
+        record = {"state": state, "snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": manifest.get("device", ""),
+                  "device_name": manifest.get("_device_name") or (self.device_name if manifest.get("device") == self.device else ""),
+                  "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or manifest.get("created") or self.now(), "kept": self.now(), "size": travels(manifest), "winner": winner,
+                  "seen": None if notice else self.now(), "picked": picked,
+                  "large": sorted({(entry["h"], entry["large"], entry["s"]) for rows in (manifest["files"], *manifest["arch_files"].values())
+                                   for entry in rows.values() if entry.get("large")})[:200]}
+        if not travels(manifest) and not any(entry["t"] != "d" for entry in view(manifest, self.arch).values()) and \
+                not any(dump.strip() for dump in (manifest.get("dconf") or {}).values()):
+            return                          # nothing in it
+        ok, current = self.engine.save(target.zone, f"version:{state}", record)
+        if not ok and not current:
+            raise SnapshotAborted("the state that would be replaced couldn't be kept")
+        self.changed(target.app)
+
+    def _readable(self, target: Target, state: str) -> bool:
+        """Whether every piece of a kept version is in the account: one that was kept while a sweep ran may lack some."""
+        record, zone = self.engine.get(target.zone, f"version:{state}")[1], self.engine.zone(target.zone)["zone"]      # type: ignore[index]
+        own = [blob for blob, _generation in (record or {}).get("manifest") or []]                                     # type: ignore[union-attr]
+        if not own or self.engine.missing(zone, own):
+            return False
+        try:
+            manifest = self.remote_manifest(target, {**record, "owner": target.owner})      # type: ignore[dict-item]
+        except SnapshotAborted:
+            return False
+        return (manifest.get("state") or state_of(manifest, None).id) == state and not self.engine.missing(zone, sorted(pieces(manifest)))    # type: ignore[union-attr]
+
+    def _carried(self, target: Target, manifest: dict, label: str) -> dict:
+        """A state of the old place, piece by piece in the new one."""
+        source, zone = (self.engine.zone(name, create=name == target.zone)["zone"] for name in (label, target.zone))     # type: ignore[index]
+        uploads, moved = Uploads(self.engine, zone, self.root / f".spool-{secrets.token_hex(4)}"), {}
+        manifest = json.loads(json.dumps({key: value for key, value in manifest.items() if key != "_blobs"}))
+        try:
+            for rows in (manifest["files"], *manifest["arch_files"].values()):
+                for entry in rows.values():
+                    for part in [*(entry.get("p") or []), *(entry.get("pad") or [])]:
+                        if part[0] not in moved:
+                            data = self.engine.get_blob(source, part[0])
+                            moved[part[0]] = uploads.add(data, crypto.padme(len(data)))
+                        part[:2] = moved[part[0]]
+            name = manifest.get("_device_name")
+            out = self.store_manifest(zone, manifest, None, uploads)
+            uploads.send()
+            return {**out, "_device_name": name}
+        finally:
+            uploads.close()
+
+    def _versions(self, target: Target) -> dict[str, dict]:
+        zone = self._zone(target)
+        return {state: row for state, row in zone.versions.items() if state != (zone.head or {}).get("state")}      # type: ignore[misc]
+
+    def _zone(self, target: Target) -> records.Zone:
+        """The app's records in the account, checked: what is bad is named in the log, the rest counts."""
+        zone = records.read_zone(self.engine.all(target.zone), owner=target.owner)
+        for error in zone.bad.values():
+            log.warning("%s: %s", target.app, error)
+        return zone
+
+    def _only_copies(self, target: Target, row: dict) -> int:
+        """How many large files the version names that no other place is known to have: not this device's folder, nor, by the
+        common state, another device than the version's."""
+        if not row.get("large"):
+            return 0
+        held: dict[str, set[str]] = {}
+        for rel, entry in view(self.base_manifest(target), self.arch).items():
+            if entry.get("large") and (entry["large"] != self.device or (target.folder / rel).is_file()):
+                held.setdefault(entry["h"], set()).add(entry["large"])
+        return sum(1 for digest, device, _size in row["large"] if not held.get(digest, set()) - ({device} - {self.device}))
+
+    def versions(self, app) -> list[dict]:
+        """[{id, device, time, size, seen, until, only}], newest first. ``until``: when it goes by itself (s), VERSION_DAYS after
+        its notice was seen; None: not while nobody has seen it, and never the newest one kept of each device or one with the
+        only copy of a large file (``only``: how many, to be said before the person deletes it)."""
+        target = self._target(app)
+        rows = self._versions(target)
+        only = {state: self._only_copies(target, row) for state, row in rows.items()}
+        newest: dict[str, tuple[int, str]] = {}
+        for state, row in rows.items():
+            newest[row.get("device", "")] = max(newest.get(row.get("device", ""), (0, "")), (row.get("kept", 0), state))
+        return sorted(({"id": state, "device": row.get("device_name") or row.get("device", ""), "time": row.get("time", 0),
+                        "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state],
+                        "until": row["seen"] + VERSION_DAYS * 86400 if row.get("seen") and newest[row.get("device", "")][1] != state and not only[state] else None}
+                       for state, row in rows.items()), key=lambda row: -row["time"])
+
+    def _version(self, target: Target, state: str) -> dict:
+        record = self._versions(target).get(state)
+        if record is None:
+            raise SyncStateError("no_version", "That version isn't kept any more.")
+        return self.remote_manifest(target, {**record, "owner": target.owner})
+
+    def use_version(self, app, state: str) -> list[str]:
+        """Make another version the common one; the present one is kept. The app is closed. Sent with the next sync."""
+        target = self._target(app)
+        if not self.still_quiet(target.app):
+            raise SyncStateError("app_running", f"Close {target.name or target.app} first.")
+        if not re.fullmatch(r"[0-9a-f]{32}", state):
+            return self.use_copy(target, state)
+        with self._asked(target):
+            for _attempt in range(3):
+                used = self._use_version(target, state)
+                if used is not None:
+                    return used
+            raise SnapshotAborted("The account is busy. Try again in a moment.")
+
+    def _use_version(self, target: Target, state: str) -> list[str] | None:
+        manifest = self._version(target, state)
+        self._recover(target)
+        self._settle(target)
+        at, head = self.engine.get(target.zone, "head")
+        if self._sweeping(head):                                    # type: ignore[arg-type]
+            return None
+        account = self.remote_manifest(target, head)                # type: ignore[arg-type]
+        look = self.look(target, self.base_manifest(target))
+        if self._decide(target, None, look, manifest).act is Act.HOLD:
+            raise SyncStateError("large_database", "A large database of this version is only on another device.")
+        if look["state"] and look["state"] != account.get("state"):
+            _snapshot, mine = self.snapshot(target, None, self.base_manifest(target), look=look, now=account)
+            self._keep_state(target, mine, winner=self.device_name, notice=False, picked=True)
+        self._keep_state(target, {**account, "_blobs": head["manifest"], "_device_name": head.get("device_name")},     # type: ignore[index]
+                         winner=self.device_name, notice=False, picked=True)
+        if not self._steady(target, at):
+            return None
+        self.apply(target, manifest, sent=look, account=account)
+        self.local.delete(f"merged:{target.app}")                   # the account's list stays: what was turned down isn't offered
+        self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
+        if manifest.get("emptied"):
+            self.set_info(target.app, emptied=_inode(target.folder))
+        self.changed(target.app)
+        return sorted(manifest["files"])
+
+    def delete_version(self, app, state: str) -> None:
+        """The person doesn't want it any more: its room in the account is free again."""
+        target = self._target(app)
+        if not re.fullmatch(r"[0-9a-f]{32}", state):
+            if any(row["label"] == state for row in self.kept_versions(target.app)):
+                remove_tree(self.versions_root / target.app / state)
+                self.changed(target.app)
+                return
+            raise SyncStateError("no_version", "That version isn't kept any more.")
+        if state not in self._versions(target):
+            raise SyncStateError("no_version", "That version isn't kept any more.")
+        with self._asked(target):
+            if state == self._offered(target.app):
+                self.local.delete(f"offered:{target.app}")
+            self._forget_version(target, state)
+            try:
+                self._prune_large(target)
+                self.sweep(target, force=True)
+            except (HubError, SnapshotAborted) as error:
+                log.info("%s: its room is freed later: %s", target.app, error)      # prune_versions, once a day
+
+    def _forget_version(self, target: Target, state: str) -> None:
+        self.engine.save(target.zone, f"version:{state}", None)
+        self.local.delete(f"swept:{target.app}")
+        opened = self._opened(target) / state
+        if opened.is_dir():
+            os.chmod(opened, 0o700)
+            remove_tree(opened)
+        self.changed(target.app)
+
+    def _sweeping(self, head: dict | None) -> bool:
+        """Another device deletes pieces of this zone now: nothing is uploaded here until it says it is done, since a piece
+        that is there now may be gone when the state that names it is. One that never says so counts for SWEEP_LEASE."""
+        sweep = (head or {}).get("sweep")
+        if not isinstance(sweep, dict) or sweep.get("device") == self.device:
+            return False
+        now = self.use_log.now()
+        if now is None or type(sweep.get("at")) is not int:
+            return True
+        return -AHEAD * 1000 < now - sweep["at"] < SWEEP_LEASE * 1000       # ahead of now: no time, and never an end
+
+    def _needed(self, target: Target) -> set[str]:
+        """The pieces of every state in the account, the manifests' own included."""
+        return {blob for own, manifest in self._states(target) for blob in (*own, *pieces(manifest))}
+
+    def _large_named(self, target: Target) -> set[str]:
+        return {entry["h"] for _own, manifest in self._states(target) for rows in (manifest["files"], *manifest["arch_files"].values())
+                for entry in rows.values() if entry.get("large")}
+
+    def _states(self, target: Target):
+        """(its own pieces, the manifest) of every state in the account."""
+        zone = self._zone(target)
+        try:
+            zone.stop()                     # what a bad one names can't be known
+            if "old" in zone.bad:
+                raise zone.bad["old"]
+        except records.BadRecord as error:
+            raise SnapshotAborted(str(error)) from None
+        for record in (zone.head, zone.old, *zone.versions.values()):
+            if not record or not record.get("manifest"):
+                continue
+            own = [blob for blob, _generation in record["manifest"]]
+            try:
+                manifest = self.remote_manifest(target, {**record, "owner": target.owner})
+            except HubError as error:
+                if error.status != 404 or record is zone.head:
+                    raise
+                continue                # stopped while it was kept, during a sweep: what it was is still where it came from
+            yield own, manifest
+
+    def sweep(self, target: Target, force: bool = False) -> int:
+        """Delete the pieces no state in the account names. Returns how many.
+
+        Another device may be sending at the same time: it was told a piece is there, and names it a moment later. So the
+        head is written again first, saying that a sweep runs. Who is in the middle of sending can't publish any more (its
+        head is an older one), who keeps a version looks at the head after it (_steady), and who comes now waits
+        (_sweeping). What is needed is read after that. A sweep that isn't ended counts for SWEEP_LEASE, and no sweep
+        deletes for longer than SWEEP_SECONDS."""
+        info = self.engine.zone(target.zone, create=False) if target.syncs else None
+        if info is None:
+            return 0
+        head = self.engine.get(target.zone, "head")[1]
+        if not head or self._sweeping(head) or not force and not head.get("sweep") and self.local.get(f"swept:{target.app}") == head.get("snapshot"):
+            return 0
+        self.engine.fetch(target.zone)
+        head, zone = self.engine.get(target.zone, "head")[1] or {}, info["zone"]
+        plain = {key: value for key, value in head.items() if key != "sweep"}
+        if not head or self._sweeping(head) or self.use_log.now() is None:
+            return 0
+        if not {row["id"] for row in self.engine.list_blobs(zone)} - self._needed(target):
+            if plain != head:
+                self.engine.save(target.zone, "head", plain)
+            self.local.put(f"swept:{target.app}", head["snapshot"])
+            return 0
+        started, count = boottime(), 0
+        if not self.engine.save(target.zone, "head", {**plain, "sweep": {"device": self.device, "at": self.use_log.now()}})[0]:
+            return 0
+        try:
+            self.engine.fetch(target.zone)
+            needed = self._needed(target)
+            extra = sorted({row["id"] for row in self.engine.list_blobs(zone)} - needed)
+            for start in range(0, len(extra), 500):
+                if boottime() - started > SWEEP_SECONDS * 1000:
+                    break
+                self.engine.delete_blobs(zone, extra[start:start + 500])
+                count += len(extra[start:start + 500])
+        finally:
+            self.engine.save(target.zone, "head", plain)
+        if count == len(extra):
+            self.local.put(f"swept:{target.app}", head["snapshot"])
+        log.info("%s: %d pieces no state needs any more are gone from the account", target.app, count)
+        return count
+
+    def open_version(self, app, state: str) -> Path:
+        """The version's files in a folder of their own, whole and read-only, with the times they had. Looked at again each
+        time it is given: an app that could write there has no say in what another one merges."""
+        target = self._target(app)
+        if not re.fullmatch(r"[0-9a-f]{32}", state):
+            raise SyncStateError("no_version", "That version isn't kept any more.")
+        place = self._opened(target) / state
+        with self._asked(target):
+            note = self.root / "manifests" / f"opened-{state}.json"
+            if place.is_dir() and note.is_file() and state not in self._versions(target):
+                manifest = json.loads(note.read_text())     # tidied away on another device while the app is in the middle of it
+                if self._sound(place, manifest):
+                    return place
+            manifest = self._version(target, state)
+            if place.is_dir():
+                if self._sound(place, manifest):
+                    os.utime(place)             # used: not tidied away for a while
+                    return place
+                os.chmod(place, 0o700)
+                remove_tree(place)
+            place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if sum(entry["s"] for entry in view(manifest, self.arch).values() if entry["t"] == "f" and not entry.get("large")) > \
+                    shutil.disk_usage(place.parent).free:
+                raise OSError(errno.ENOSPC, "no room for the version")
+            note.write_text(json.dumps({key: value for key, value in manifest.items() if not key.startswith("_")}))
+            note.chmod(0o600)
+            staging, cache = place.with_name(f"{state}-{secrets.token_hex(4)}"), {}
+            staging.mkdir(mode=0o700)
+            try:
+                for rel, entry in sorted(view(manifest, self.arch).items()):
+                    path = staging / rel
+                    (path if entry["t"] == "d" else path.parent).mkdir(mode=0o700, parents=True, exist_ok=True)
+                    if entry["t"] == "l":
+                        path.symlink_to(entry["to"])
+                    elif entry.get("large") and (kept := self._large_place(target) / entry["h"]).is_file():
+                        os.link(kept, path)             # on this device; _tidy_large ends it when the app writes in it again
+                    elif entry["t"] == "f" and not entry.get("large"):
+                        self._assemble(self.engine.zone(target.zone)["zone"], entry, path, cache)      # type: ignore[index]
+                        os.utime(path, ns=(entry["mt"], entry["mt"]))
+                        path.chmod(0o500 if entry["m"] & 0o100 else 0o400)
+                try:
+                    staging.rename(place)
+                except OSError:
+                    if not place.is_dir():
+                        raise
+                    remove_tree(staging)        # asked for twice at once: the other one was faster
+            except BaseException:
+                remove_tree(staging)
+                raise
+        for root, _dirs, _files in os.walk(place, topdown=False):
+            os.chmod(root, 0o500)
+        return place
+
+    def _opened(self, target: Target) -> Path:
+        """Where versions are unpacked: a folder for each account, in ~/.var/app, which Flatpak keeps from apps that may read
+        the rest of the home folder."""
+        home = Path.home()
+        root = home / ".var/app/.luma-connect-sync" if self.versions_root.is_relative_to(home / ".local") else self.versions_root.parent
+        return root / "opened" / hashlib.sha256(self.engine.bundle().account.encode()).hexdigest()[:24] / target.app
+
+    def _sound(self, place: Path, manifest: dict) -> bool:
+        """Whether what was unpacked is still the version, and nothing else."""
+        want = view(manifest, self.arch)
+        folders = {above.as_posix() for rel in want for above in Path(rel).parents} | {rel for rel, entry in want.items() if entry["t"] == "d"}
+        try:
+            root = digests.open_folder(place)
+            try:
+                for rel, info in digests.everything(place):
+                    entry = want.get(rel)
+                    if stat.S_ISDIR(info.st_mode):
+                        if rel not in folders:
+                            return False
+                    elif entry is None or entry["t"] != ("l" if stat.S_ISLNK(info.st_mode) else "f" if stat.S_ISREG(info.st_mode) else "") or \
+                            (os.readlink(place / rel) != entry["to"] if entry["t"] == "l" else self.digests.file(root, rel, info).h != entry["h"]):
+                        return False
+                return all(os.path.lexists(place / rel) for rel, entry in want.items() if not entry.get("large"))
+            finally:
+                os.close(root)
+        except (OSError, digests.Changed, digests.Unreadable, digests.TooMuch):
+            return False
+
+    def seen(self, app, state: str) -> None:
+        """The person saw the notice: from now on the version goes after VERSION_DAYS."""
+        target = self._target(app)
+        rows = self._versions(target)
+        if state.startswith("both-"):
+            self.engine.save(target.zone, f"said:{state}", {"at": self.now()})
+            states = [row["state"] for row in rows.values() if row.get("device") == self.device and not row.get("seen")]
+        else:
+            states = [state] if state in rows and not rows[state].get("seen") else []
+        for one in states:
+            self.engine.save(target.zone, f"version:{one}", {**rows[one], "seen": self.now()})
+        if states or state.startswith("both-"):
+            self.changed(target.app)
+
+    def _devices(self) -> dict[str, dict]:
+        """Every device of the account, also one that was removed: {id: {device, name, class, last_seen (s)}}."""
+        return {row["device"]: {"device": row["device"], "name": row.get("name", ""), "class": row.get("class", "computer"),
+                                "last_seen": (row.get("last_seen_at") or 0) // 1000 or None}
+                for row in (self.account_state() or {}).get("devices") or []}
+
+    def _elsewhere(self, target: Target) -> list[dict]:
+        """The large files of the state in use here that are on another device only: [{path, size, device}]."""
+        if self.info(target.app).get("owner") != target.owner or not self.info(target.app).get("base"):
+            return []
+        return [{"path": rel, "size": entry["s"], "device": entry["large"]} for rel, entry in sorted(view(self.base_manifest(target), self.arch).items())
+                if entry.get("large") and entry["large"] != self.device and unit_of(rel) == rel and not (target.folder / rel).is_file()]
+
+    def only_elsewhere(self, app) -> list[tuple[str, str]]:
+        """For the app (LeftOut): its files that are on another device only, with that device's name."""
+        names = self._devices()
+        return [(records.shown(row["path"]), (names.get(row["device"]) or {}).get("name", "")) for row in self._elsewhere(self._target(app))]
+
+    def devices(self) -> list[dict]:
+        """The devices that have what no other has and weren't seen for GONE_DAYS: [{device, name, class, last_seen,
+        apps: [{app, name}]}]. Large files stay on their device; changes are there until they are sent (``unsent:``)."""
+        from .appdata import targets
+        known, out, now = self._devices(), {}, self.now()
+        for app, target in sorted(targets(self.device).items()):
+            if not target.syncs:
+                continue
+            marks = self._zone(target).marks
+            only = {row["device"] for row in self._elsewhere(target)} | {name[7:] for name in marks if name.startswith("unsent:")}
+            for device in only - {self.device}:
+                row = known.get(device)
+                gone = marks.get(f"gone:{device}")
+                if row is None or now - (row["last_seen"] or 0) < GONE_DAYS * 86400 or gone and gone["at"] >= (row["last_seen"] or 0):
+                    continue
+                out.setdefault(device, {**row, "apps": []})["apps"].append({"app": app, "name": target.name or app})
+        return sorted(out.values(), key=lambda row: row["last_seen"] or 0)
+
+    def remove_device(self, device: str) -> None:
+        """Take a device off the list of devices(). It stays in the account, and is listed again if it comes back and goes."""
+        from .appdata import targets
+        row = next((row for row in self.devices() if row["device"] == device), None)
+        if row is None:
+            raise SyncStateError("unknown_device", "That device isn't in the list.")
+        for app in row["apps"]:
+            self.engine.save(targets(self.device)[app["app"]].zone, f"gone:{device}", {"at": self.now()})
+            self.changed(app["app"])
+
+    def _notice(self, target: Target, versions: dict[str, dict]) -> dict | None:
+        """What to tell when the app is opened here: this device's state was replaced, or it keeps going back and forth."""
+        mine = sorted((row for row in versions.values() if row.get("device") == self.device and not row.get("seen")), key=lambda row: -row["kept"])
+        if not mine:
+            return None
+        lately = [row for row in versions.values() if not row.get("picked") and self.now() - row["kept"] < FLIP_DAYS * 86400]
+        pair = {row["device"]: row.get("device_name", "") for row in lately}
+        if len(lately) >= FLIPS and len(pair) > 1:
+            both = "both-" + hashlib.sha256(" ".join(sorted(pair)).encode()).hexdigest()[:16]
+            if not self.engine.get(target.zone, f"said:{both}")[1]:
+                return {"kind": "both-open", "id": both, "devices": sorted(pair.values())}
+        return {"kind": "replaced", "id": mine[0]["state"], "device": mine[0]["winner"], "time": mine[0]["time"]}
+
+    def _words(self, target: Target, info: dict) -> tuple[str, str, dict]:
+        """(status, reason, detail) as data/org.projectluma.ConnectSync1.AppData.xml names them."""
+        state, reason, detail = info.get("state", "waiting"), info.get("reason") or "", dict(info.get("detail") or {})
+        if denied(target.app):
+            return "off", "syncs-itself", {}
+        if not self.enabled(target.app):
+            return "off", "off", {}
+        if state == "local_only":
+            return "held", "other-source", {}
+        if state == "restoring":
+            return "syncing", "", {}
+        if state == "waiting_update":
+            return "waiting", "app-update", detail
+        if info.get("unreadable"):
+            return "problem", "unreadable", {"path": records.shown(info["unreadable"])}
+        if state == "held":
+            return {"no-room": "problem", "no-room-here": "problem", "unreadable": "problem", "too-much": "problem", "name-refused": "problem", "large-database": "held"}.get(reason, "waiting"), reason, detail
+        if state == "waiting":
+            return "problem" if reason in ("missing-folder", "clock") else "waiting", reason, detail
+        if large := self._elsewhere(target):
+            names = self._devices()
+            devices = sorted({(names.get(row["device"]) or {}).get("name", "") for row in large})
+            return "held", "large-files", {"device": devices[0], "devices": devices, "count": len(large), "size": sum(row["size"] for row in large)}
+        return "synced", "", {}
+
+    def overview(self) -> list[dict]:
+        """[{app, name, status, reason, since, detail, versions, until, notice}] of the apps on this device. ``until``: when the
+        next version goes by itself, or None."""
+        from .appdata import targets
+        out = []
+        for app, target in sorted(targets(self.device).items()):
+            info = self.info(app)
+            versions = self._versions(target) if target.syncs else {}
+            status, reason, detail = self._words(target, info)
+            out.append({"app": app, "name": target.name or app, "status": status, "reason": reason, "since": info.get("last_synced") or None,
+                        "detail": detail, "versions": len(versions), "notice": self._notice(target, versions),
+                        "until": min((row["until"] for row in self.versions(target) if row["until"]), default=None) if versions else None})
+        return out
+
+    def other_state(self, app) -> dict | None:
+        """The newest other version the app hasn't merged yet: {id, device, time}. The same one until merged(), whatever comes
+        or is tidied away meanwhile: the app may be in the middle of it. Only a person's Delete here ends it early."""
+        target = self._target(app)
+        key, zone = f"offered:{target.app}", self.engine.zone_id(target.zone)
+        given = self.local.get(key)
+        rows = self._versions(target)
+        if given and given["zone"] == zone and ((self._opened(target) / given["row"]["id"]).is_dir() or given["row"]["id"] in rows):
+            return given["row"]
+        done = self.local.get(f"merged:{target.app}", [])
+        shared = [one for one in (self.base_manifest(target) or {}).get("merged") or [] if one not in rows or not self._holds_for_it(target, rows[one])]
+        row = next(({name: row[name] for name in ("id", "device", "time")} for row in self.versions(target)
+                    if row["id"] not in done and row["id"] not in shared and not rows[row["id"]].get("picked")), None)
+        if row:
+            try:
+                self.open_version(target, row["id"])    # whole on this device before it is promised
+            except (HubError, SyncStateError) as error:
+                log.info("%s: the other state can't be read now: %s", target.app, error)
+                return None
+            self.local.put(key, {"zone": zone, "row": row})
+        return row
+
+    def _holds_for_it(self, target: Target, record: dict) -> bool:
+        """Whether this device keeps large files with the version that aren't in its folder: another device merged it without
+        having them, and only the app here can fetch them back."""
+        kept = {path.name for path in self._large_place(target).glob("*")} & {digest for digest, _device, _size in record.get("large") or []}
+        return bool(kept - {entry["h"] for rel, entry in view(self.base_manifest(target), self.arch).items()
+                            if entry.get("large") and (target.folder / rel).is_file()})
+
+    def merged(self, app, state: str) -> None:
+        """The app's own folder holds both now. The version stays. The next state sent from here says so (look)."""
+        target = self._target(app)
+        done = [known for known in self.local.get(f"merged:{target.app}", []) if known != state]
+        self.local.put(f"merged:{target.app}", [*done, state][-200:])
+        self.local.delete(f"offered:{target.app}")
+
+    def _offered(self, app: str) -> str:
+        return ((self.local.get(f"offered:{app}") or {}).get("row") or {}).get("id", "")
