@@ -185,10 +185,15 @@ def _keep(engine, local, target, items, entries) -> None:
 def _put_back(engine, local, target) -> str:
     """Whether this is the keyring file synced last. One from another account's time is kept apart."""
     seen, stamp = local.get(f"portal:{target.zone}") or {}, _stamp(target.app)
-    if not stamp or stamp == seen.get("stamp") or local.get(f"foreign:sign_ins:{target.zone}"):
+    if not stamp or local.get(f"foreign:sign_ins:{target.zone}"):
         return store_mark.SAME
+    said = mark(engine, local, target)
     try:
-        found = mark(engine, local, target).compare()
+        found = said.compare()
+        if stamp == seen.get("stamp"):
+            if found != store_mark.SAME:
+                said.renew(True)            # the very file synced last, with a mark from before
+            return store_mark.SAME
     except OSError:
         found = store_mark.OTHER            # nobody can tell whose it is
     if found == store_mark.OTHER:
