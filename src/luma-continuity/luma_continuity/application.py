@@ -50,7 +50,7 @@ from .connect_pages import OverviewMixin,style as overview_style
 from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
-from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,profile_subtitles,provider_name,
+from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,profile_subtitles,provider_name,
     format_phone as connect_format_phone,not_synced_text,paused_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
@@ -1282,8 +1282,9 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
     def _offer_paused(self):
         """Opens the question by itself, once, while it has no answer."""
         cloud=self.cloud or {}
-        items=answerable(cloud.get('services'),unanswered=True)
-        key=((cloud.get('library_question') or {}).get('account'),tuple(sorted(item['id'] for item in items)))
+        items=answerable(self._ov_held(),unanswered=True)
+        key=((cloud.get('library_question') or {}).get('account'),((self.ov or {}).get('state') or {}).get('this_device'),
+            tuple(sorted(item['id'] for item in items)))
         if items and held_things(items)[0] and key!=self.paused_offered and not self.cloud_busy and self.is_visible():
             self.paused_offered=key
             self._ask_paused()
@@ -1291,26 +1292,36 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
     def _ask_paused(self):
         """Whose are these? Nothing is sent, received or deleted before an answer; closing keeps them here."""
         cloud=self.cloud or {}
-        question=paused_question(cloud.get('services'),(cloud.get('account') or {}).get('name'),
-            device_noun() if device_noun else here(),later=True)
         shown=cloud.get('library_question') or {}
-        if question is None or not shown.get('account') or self.paused_dialog is not None:return None
+        # What luma-connect-syncd holds itself (passwords, app sign-ins, settings, Wi-Fi, installed apps) is in the same
+        # question; its part of the answer goes there, for the sign-in it was shown for.
+        state=(self.ov or {}).get('state') or {}
+        types={item['id'] for item in held_types(state)}
+        question=paused_question([item for item in self._ov_held() if item.get('id') in types or shown.get('account')],(cloud.get('account') or {}).get('name'),
+            device_noun() if device_noun else here(),later=True)
+        if question is None or self.paused_dialog is not None:return None
         dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])
         dialog.add_response('sync',question['sync']);dialog.add_response('keep',question['keep'])
         dialog.set_response_appearance('keep',Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response('keep');dialog.set_close_response('keep')
         def answered(_dialog,response):
             self.paused_dialog=None
+            choice='adopt' if response=='sync' else 'keep'
+            theirs=[item for item in question['services'] if item not in types]
+            mine=[item for item in question['services'] if item in types]
+            waiting,problems=[part for part in (theirs,mine) if part],[]
             def done(problem):
+                waiting.pop()
+                if problem and problem not in problems:problems.append(problem)
+                if waiting:return
                 self.cloud_busy.discard('paused')
                 if self.closed:return
-                if problem:self._say(problem)
+                if problems:self._say(' '.join(problems))
                 self.paused_offered=None
                 self._refresh_cloud()
             self.cloud_busy.add('paused')
-            # HERE: the same answer for luma-connect-syncd (passwords, app sign-ins, settings, Wi-Fi, installed apps),
-            # ConnectSync1.ClaimDeviceData, once its GetState says which of them have no known account.
-            self.cloud_sync.answer('adopt' if response=='sync' else 'keep',shown,question['services'],done)
+            if theirs:self.cloud_sync.answer(choice,shown,theirs,done)
+            if mine:self._ov_answer(choice,mine,state.get('this_device') or '',done)
         dialog.connect('response',answered);self.paused_dialog=dialog
         dialog.present(self)
         return dialog

@@ -228,6 +228,21 @@ class Sync:
         if self.apps_api is not None:
             self.apps_binding = self.apps_api.attach(self)
 
+    def answer_device_data(self, answer: str, kinds: list[str], device: str) -> list[str]:
+        """The answer to "Sync what's on this computer?": "adopt" or "keep", for the types that were shown and the sign-in
+        they were shown for (GetState's this_device). Nothing changes when one of them isn't asked about any more."""
+        asked = {kind for kind, row in self.owners.rows().items() if row.get("answers")}
+        if answer not in ("adopt", "keep") or not kinds:
+            raise SyncStateError("unknown_answer", "The answer is adopt or keep, for at least one data type.")
+        if device != self.hub.device or not set(kinds) <= asked:
+            raise SyncStateError("changed", "What isn’t syncing has changed since you were asked. Nothing was changed.")
+        if answer == "adopt":
+            return [one for kind in kinds for one in self.claim_device_data(kind)]
+        done = self.owners.keep(kinds)
+        if done:
+            self.emit("StateChanged")
+        return done
+
     def claim_device_data(self, kind: str = "") -> list[str]:
         try:
             done = self.owners.claim(kind)

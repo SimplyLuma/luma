@@ -23,6 +23,7 @@ from .connect_view import answerable, held_rows, held_types
 SERVICES = {"messages": ("messages", "calls"), "clocks": ("world-clocks",), "weather": ("weather-places",),
             "books": ("leaf-books",), "music": ("tide-sources",)}
 
+HELD_TYPES = {"apps", "app_data", "passwords", "wifi", "continue"}      # categories named like their data type; the rest are settings
 SYNC_BUS = "org.projectluma.ConnectSync1"
 SYNC_PATH = "/org/projectluma/ConnectSync1"
 OVERVIEW = "org.projectluma.ConnectSync1.Overview"
@@ -323,6 +324,8 @@ class OverviewMixin:
                     self.panel = "home"     # a TV opens on Overview (tv.html)
                 self.ov = answers
                 self._update()
+                if self.cloud is not None:      # else with its answer: one question about everything
+                    self._offer_paused()
         for key, interface, method in calls:
             self.ov_bus.call(SYNC_BUS, SYNC_PATH, interface, method, None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE,
                              25000, None, got, key)
@@ -368,9 +371,19 @@ class OverviewMixin:
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
         held = {i["id"] for i in self._ov_held() if i.get("held_reason")}
-        paused = {r["id"] for r in rows if held & set(SERVICES.get(r["id"], (r["id"],)))}
+        paused = {r["id"] for r in rows if held & self._ov_kinds(r)}
         me = self._ov_me()["device"]
         return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
+
+    @staticmethod
+    def _ov_kinds(row: dict) -> set[str]:
+        """The names under which a category's data is held: its services, or a data type of luma-connect-syncd."""
+        if row.get("state") == "held" and row["id"] not in HELD_TYPES:
+            return {"settings"}
+        return set(SERVICES.get(row["id"], (row["id"],)))
+
+    def _ov_answer(self, answer: str, kinds: list[str], device: str, done) -> None:
+        self._ov_call("AnswerDeviceData", "(sass)", (answer, kinds, device), done)
 
     def _ov_held(self) -> list[dict]:
         """The services, and what luma-connect-syncd holds back itself."""
@@ -832,7 +845,8 @@ class OverviewMixin:
         self.select_panel(place)
 
     def ov_select(self, category: str | None) -> None:
-        if category and {i["id"] for i in answerable((self.cloud or {}).get("services"))} & set(SERVICES.get(category, (category,))):
+        row = next((r for r in (self.ov or {}).get("categories", []) if r["id"] == category), {"id": category})
+        if category and {i["id"] for i in answerable(self._ov_held())} & self._ov_kinds(row):
             self._ask_paused()      # paused until that is answered, or answered with Keep and asked about again
             return
         self.ov_selected = category

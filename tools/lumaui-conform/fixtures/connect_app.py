@@ -108,6 +108,14 @@ def paused(window, phone: bool) -> None:
                                   "local_count": int(os.environ.get("LUMA_CONFORM_CONNECT_COUNT", "12"))} for i in held]}
     window.ov = {**window.ov, "devices": devices, "categories": rows,
                  "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True}}
+    # What luma-connect-syncd holds itself (passwords, wifi, settings...).
+    types = os.environ.get("LUMA_CONFORM_CONNECT_TYPES", "").split()
+    kept = {"answer": "keep"} if os.environ.get("LUMA_CONFORM_CONNECT_STATE", "").endswith("kept") else {}
+    window.ov["state"].update(this_device="fixture", held={kind: {"held": "", "held_reason": "owner-unknown", "answers": True, "local_count": 12, **kept} for kind in types})
+    named = {"passwords": "These passwords", "wifi": "These Wi-Fi networks", "app_data": "The app data on this device"}
+    window.ov["categories"] = [{**r, "state": "held", "problem": None if kept else {
+        "reason": "owner-unknown", "detail": f"{named[r['id']]} may belong to another Luma account, so {'it isn' if r['id'] == 'app_data' else 'they aren'}'t syncing."}}
+        if r["id"] in types and r["id"] in named else r for r in window.ov["categories"]]
 
 
 def plain(window) -> None:

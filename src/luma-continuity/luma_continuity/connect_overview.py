@@ -166,7 +166,8 @@ def category_line(row: dict, devices: list[dict], now: float | None = None) -> t
     """(words, tone) under a category on the Overview: its problem, else its last sync and count, and who keeps
     their own. tone: '' | wait | bad."""
     if row.get("problem"):
-        return row["problem"].get("detail") or "Needs a look", "bad"
+        held = row["problem"].get("reason") in {"owner-unknown", "other-account", "checking"}      # paused, nothing went wrong
+        return row["problem"].get("detail") or "Needs a look", "wait" if held else "bad"
     if row["state"] == "soon":
         return "Not syncing yet", ""
     parts = []

@@ -466,7 +466,18 @@ class DeviceDataTests(AccountsBase):
         rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
         self.assertEqual({row["problem"]["reason"] for row in rows.values() if row["state"] == "held"}, {"owner-unknown"})
         self.assertIn("may belong", rows["passwords"]["problem"]["detail"])     # under its name in Luma Connect
-        self.sync.claim_device_data()
+        device, held = self.sync.state()["this_device"], self.sync.state()["held"]
+        self.assertTrue(held["passwords"]["answers"])
+        for answer, kinds, of in (("adopt", ["passwords"], "another sign-in"), ("keep", ["passwords", "nonsense"], device), ("yes", ["passwords"], device)):
+            with self.assertRaises(SyncStateError):
+                self.sync.answer_device_data(answer, kinds, of)
+        self.assertEqual(self.sync.state()["held"], held)
+        self.assertEqual(self.sync.answer_device_data("keep", ["passwords", "wifi"], device), ["passwords", "wifi"])
+        self.cycles()
+        self.assertEqual({kind for kind, row in self.sync.state()["held"].items() if row.get("answer") == "keep"}, {"passwords", "wifi"})
+        rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
+        self.assertEqual((rows["passwords"]["state"], rows["passwords"]["problem"]), ("held", None))
+        self.assertEqual(self.sync.answer_device_data("adopt", sorted(held), device), sorted(held))        # changed their mind
         self.cycles()
         self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
 

@@ -202,7 +202,8 @@ class Overview:
                         row["last_success_at"] = (self.sync.local.get("settings_last") or {}).get("at")
                     elif cid in {"wifi", "passwords"} and row["state"] != "soon":
                         row["last_success_at"] = (self.sync.local.get(f"{cid}_last") or {}).get("at")
-                    if row["state"] == "held" and (why := held.get(cid if cid in device_data.TYPES else "settings")):
+                    if row["state"] == "held" and (why := held.get(cid if cid in device_data.TYPES else "settings")) \
+                            and not why.get("answer"):
                         row["problem"] = {"reason": why["held_reason"], "detail": why["held"]}
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet

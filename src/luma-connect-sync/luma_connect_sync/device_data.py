@@ -321,6 +321,10 @@ class Owners:
                 out[kind] = {"held": sentence(kind, reason), "held_reason": reason}
                 if count is not None:
                     out[kind]["local_count"] = count
+                if reason == OWNER_UNKNOWN:
+                    out[kind]["answers"] = True
+                    if (self._data().get("types", {}).get(kind) or {}).get("answer"):
+                        out[kind]["answer"] = "keep"
         return out
 
     def status(self) -> dict[str, str]:
@@ -342,6 +346,18 @@ class Owners:
         for kind in ("passwords", "wifi"):
             count[kind] = sum(bool(row and row.get("foreign")) for row in self.local_rows(TYPES[kind][2][0]).values())
         return {kind: number for kind, number in count.items() if number and not self.reason(kind)}
+
+    def keep(self, kinds: list[str]) -> list[str]:
+        """The person says that these stay here and don't sync. Only where nobody can tell whose they are; claim() still
+        works afterwards. Returns the types that changed."""
+        done = []
+        with self._writing() as data:
+            for kind in kinds:
+                entry = data.get("types", {}).get(kind) or {}
+                if "unknown" in entry and entry.get("answer") != "keep":
+                    entry["answer"] = "keep"
+                    done.append(kind)
+        return done
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:
