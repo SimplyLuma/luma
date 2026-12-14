@@ -433,10 +433,16 @@ class Files:
         self.hidden = bool(head) and content is None        # there is one, with a database that is on no device any more
         return [content] if content is not None else []
 
-    def zone(self, dev, target) -> bool:
-        if dev.engine.zone(target.zone, create=False) is None:
+    def in_the_old_place(self) -> Content | None:
+        """What the old place has, read as a device that was just added would."""
+        watch, target = self.dev["Watch"], self.target("Watch")
+        old = self.zone(watch, target, target.old_zone) and watch.appdata._old_copy(target)
+        return self.assembled(watch, target, old, target.old_zone) if old else None
+
+    def zone(self, dev, target, label: str = "") -> bool:
+        if dev.engine.zone(label or target.zone, create=False) is None:
             return False
-        dev.engine.fetch(target.zone)
+        dev.engine.fetch(label or target.zone)
         return True
 
     def state_in(self, dev, target, record: dict) -> Content | None:
@@ -446,12 +452,12 @@ class Files:
         except dev.hub_error as error:
             raise Fault("missing-piece", f"a state in the account can't be read any more: {error.code or error}") from None
 
-    def assembled(self, dev, target, record: dict) -> Content | None:
+    def assembled(self, dev, target, record: dict, label: str = "") -> Content | None:
         if record["snapshot"] not in self.cache:
-            manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}), self.root / "whole"
+            manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}, label or target.zone), self.root / "whole"
             shutil.rmtree(place, ignore_errors=True)
             place.mkdir()
-            zone, large, pieces = dev.engine.zone(target.zone, create=False)["zone"], {}, {}
+            zone, large, pieces = dev.engine.zone(label or target.zone, create=False)["zone"], {}, {}
             for rel, entry in sorted(manifest["files"].items()):
                 if entry["t"] != "f":
                     continue

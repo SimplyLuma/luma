@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import app_state_apart as apart  # noqa: E402
 import app_state_histories as histories  # noqa: E402
+from luma_connect_sync import appdata, appuse  # noqa: E402
 
 
 class Found(unittest.TestCase):
-    def good(self, steps: str, profile: str, app: str, devices: int = 2) -> None:
+    def good(self, steps: str, profile: str, app: str, devices: int = 2, old: tuple[str, ...] = ()) -> None:
         names = ["Desk", "Lap", "Watch"][:devices]
-        history = {"seed": 0, "profile": profile, "app": app, "devices": names, "old": [], "steps": json.loads(steps)}
+        history = {"seed": 0, "profile": profile, "app": app, "devices": names, "old": list(old), "steps": json.loads(steps)}
         fault = histories.trial(history, "new")
         self.assertIsNone(fault, fault and histories.report(history, fault))
 
@@ -186,6 +189,18 @@ class Found(unittest.TestCase):
                 self.good(f'[["edit", "Desk", "play", 3, 3], ["sync", "Desk"], ["reinstall", "Desk", "{first}", 2, 4], ["edit", "Desk", "first", 0, 5], '
                           '["sync", "Desk"], ["reinstall", "Desk", "reset", 3, 7]]',
                           "again", "library")
+
+    @unittest.skipUnless(os.environ.get("LUMA_OLD_SYNC"), "needs an older version's code")
+    def test_updated_while_the_app_is_open(self) -> None:
+        """1, 20: nothing is in the new place yet, and the folder is what the old place has, where every device finds it: synced.
+        What the app wrote since isn't (older@43, 228)."""
+        steps = '[["edit", "Desk", "play", 2, 2], ["sync", "Desk"], ["update", "Desk"], ["open", "Desk"], ["sync", "Desk"]'
+        for more in (']', ', ["edit", "Desk", "play", 2, 3], ["sync", "Desk"]]'):
+            with self.subTest(more):
+                self.good(steps + more, "older", "library", old=("Desk", "Lap"))
+        with mock.patch.object(appdata.AppData, "local_changed", lambda *_a: False), mock.patch.object(appuse.UseLog, "count", lambda *_a: 0), \
+                self.assertRaisesRegex(AssertionError, "false-synced"):
+            self.good(steps + more, "older", "library", old=("Desk", "Lap"))
 
 
 if __name__ == "__main__":

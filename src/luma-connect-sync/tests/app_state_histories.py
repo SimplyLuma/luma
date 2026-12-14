@@ -554,7 +554,9 @@ class World:
             if status == "synced" and (self.failed[d] > 1 or self.failed[d] and d in self.bad):
                 raise Fault("false-synced", f"{where}: {d} says it is synced after {self.failed[d]} passes that failed")
             if status == "synced" and result == "ok" and d not in self.bad:
-                there, here = next(iter(self.adapter.account()), {}), self.adapter.read(d) or {}
+                there, here = next(iter(self.adapter.account()), None), self.adapter.read(d) or {}
+                if there is None:       # 1, 41: until a device sent the first whole state, the account's is the one in the old place
+                    there = self.h["old"] and self.adapter.in_the_old_place() or {}
                 if not getattr(self.adapter, "hidden", False) and not self.oracle.matches(there, here):
                     raise Fault("false-synced", f"{where}: {d} says it is synced\n      here    {show(here)}\n      account {show(there)}")
         if d not in self.offline and d in self.old:
