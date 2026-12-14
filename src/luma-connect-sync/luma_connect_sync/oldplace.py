@@ -235,6 +235,8 @@ class OldPlace:
             record, _ids = self._settled_olds(target, head)
             if self._apart(record) and not self._sent_again(target, old["snapshot"]):
                 same = self._decide(target, None, look, remote, old_place=True).act is Act.NOTHING
+                if not same and old.get("parent") != record["old"] and (before := self._files_then(target, record)):
+                    self._keep_unseen(target, old, head, before, look, apart=True)
                 return remote, Decision(Act.NOTHING, reason="same-result") if same else Decision(Act.SEND, "remote", reason="still-apart")
             before = self._files_then(target, record) if self._follows(target, old["snapshot"], old.get("parent"), record) else None
             if before is None:
@@ -248,7 +250,7 @@ class OldPlace:
         # "own": the device says that what is gone went in the very folder that held it (1.luma.51)
         if (compared.empty or compared.anew) and not (follows and old.get("own") is True):
             self.set_info(target.app, apart=old["snapshot"])
-            kept = not follows and self._keep_unseen(target, old, head, before, look)       # type: ignore[arg-type]
+            kept = not follows and self._keep_unseen(target, old, head, before, look, tell=True)       # type: ignore[arg-type]
             return remote, Decision(Act.SEND, "remote", reason="started-over-kept" if kept else "started-over")
         if head:                    # two uses in an older Luma look the same: their times aren't known, so what is in both isn't one since
             before, look = {**before, "used": None}, {**look, "used": None} if look["used"] == before.get("used") else look
@@ -258,18 +260,22 @@ class OldPlace:
                 return remote, Decision(Act.SEND, "remote", reason="nobody-used")     # what the account has stays, and that is here
             if compared.much or compared.gone:
                 choice = replace(choice, keep="local", reason="replaces-much")
+                if not follows:
+                    self._keep_unseen(target, old, head, before, look)      # type: ignore[arg-type]
         return remote, choice
 
-    def _keep_unseen(self, target: Target, old: dict, head: dict | None, before: dict, look: dict) -> bool:
+    def _keep_unseen(self, target: Target, old: dict, head: dict | None, before: dict, look: dict, tell: bool = False, apart: bool = False) -> bool:
         """What an older Luma had sent before the app began anew there, if that was replaced before anybody here saw it."""
         from .earlier import Earlier
         if self._sweeping(head):
             return False                        # this pass ends here, the next one looks again
 
         def began_anew(one: dict) -> bool:
+            if apart:
+                return False
             compared = self._compare_old(target, before, look, one, False)
             return compared.empty or compared.anew or state_of(one, None).id == state_of(before, None).id       # type: ignore[union-attr]
-        return Earlier(self, target).before_it_began_anew(old, int(before.get("created") or 0), began_anew)     # type: ignore[arg-type]
+        return Earlier(self, target).before_it_began_anew(old, int(before.get("created") or 0), self._settled_olds(target, head)[1], tell, began_anew)     # type: ignore[arg-type]
 
     def _compare_old(self, target: Target, before: dict, look: dict, remote: dict, follows: bool) -> Compared:
         rows = {"before": view(before, self.arch), "here": view(look, self.arch), "there": view(remote, self.arch)}

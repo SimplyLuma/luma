@@ -101,14 +101,17 @@ class Earlier:
         self.partly -= set(out)
         return list(out.values())
 
-    def before_it_began_anew(self, old: dict, since: int, began_anew: Callable[[dict], bool]) -> bool:
+    def before_it_began_anew(self, old: dict, since: int, known: set[str], tell: bool, began_anew: Callable[[dict], bool]) -> bool:
         """``old`` is a state of the old place whose app began anew, or that replaced much, and no device here saw what its
-        device had sent before. Keeps the newest of those, made after ``since``, that isn't such a one itself."""
-        found = [one for one in self._in(self.target.old_zone) if one["_whole"] and one["_snapshot"] != old["snapshot"] and one.get("device") == old.get("device")
+        device had sent before. Keeps the newest of those, made after ``since`` and not ``known``, that isn't such a one itself."""
+        found = [one for one in self._in(self.target.old_zone) if one["_whole"] and one["_snapshot"] not in {old["snapshot"], *known} and one.get("device") == old.get("device")
                  and since <= int(one.get("created") or 0) <= int(old.get("created") or 0) and travels(one)]
-        for one in sorted(found, key=lambda one: (one["_snapshot"] == old.get("parent"), int(one.get("created") or 0)), reverse=True):
+
+        def order(one: dict) -> tuple:
+            return int(one.get("created") or 0), max((entry["mt"] for entry in one["files"].values() if entry["t"] == "f"), default=0)
+        for one in sorted(found, key=order, reverse=True):
             if not began_anew(one):
-                self._keep(one, str(old.get("device_name") or ""), asked=False)
+                self._keep(one, str(old.get("device_name") or ""), notice=tell, picked=False)
                 return True
         return False
 
@@ -143,7 +146,7 @@ class Earlier:
                 self.data._forget_version(self.target, state)
             raise SnapshotAborted("The account is busy. Try again in a moment.")
 
-    def _keep(self, manifest: dict, name: str, asked: bool = True) -> None:
+    def _keep(self, manifest: dict, name: str, notice: bool = False, picked: bool = True) -> None:
         label, blobs = manifest["_label"], []
         if label == self.target.zone:                   # its own pieces have no other name; the same ones again aren't sent
             uploads = Uploads(self.engine, self.engine.zone(label)["zone"], self.data.root / f".spool-{manifest['_snapshot'][:8]}")     # type: ignore[index]
@@ -154,4 +157,4 @@ class Earlier:
                 uploads.close()
         # "picked": the person asked for it, so no app is told to merge it, and nobody hears that it was replaced
         self.data._keep_state(self.target, {**{key: value for key, value in manifest.items() if key not in ("_parts", "_label", "_whole")}, "_blobs": blobs, "_device_name": name},
-                              winner="", notice=not asked, picked=asked, label=label)
+                              winner="", notice=notice, picked=picked, label=label)
