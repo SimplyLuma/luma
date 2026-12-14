@@ -24,13 +24,14 @@ import hashlib
 import json
 import logging
 import os
+import subprocess
 import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import device_data
+from . import device_data, store_mark
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -153,6 +154,14 @@ def allow_list(folders: list[Path] | None = None) -> list[dict]:
     return tables
 
 
+# The mark (store_mark.py), in dconf itself, so that it goes wherever its file goes. No schema lists it.
+MARK_PATH = "/org/projectluma/connect-sync/mark"
+
+
+class Unreadable(Exception):
+    """The settings store can't say whether it is the one synced last: nothing is compared or sent."""
+
+
 class Backend:
     """GSettings, through GIO: what the person's session uses. Tests swap in a keyfile backend and their own schemas."""
 
@@ -164,7 +173,40 @@ class Backend:
         self.source = Gio.SettingsSchemaSource.new_from_directory(str(schema_dir), None, True) if schema_dir \
             else Gio.SettingsSchemaSource.get_default()
         self.store = Gio.keyfile_settings_backend_new(str(keyfile), "/", None) if keyfile else None
+        self._mark_file = keyfile.with_name(f"{keyfile.name}.mark") if keyfile else None
+        self._memory = keyfile is None and os.environ.get("GSETTINGS_BACKEND") == "memory"     # then no setting is in dconf
+        self._said: dict | None = None
         self._settings: dict[str, object] = {}
+
+    def mark(self) -> dict | None:
+        """What the store says about itself (store_mark.py)."""
+        if self._memory:
+            return self._said
+        try:
+            if self._mark_file is not None:
+                text = self._mark_file.read_text() if self._mark_file.exists() else ""
+            else:
+                text = self._dconf("read", MARK_PATH)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Unreadable(f"dconf can't be read ({type(error).__name__})") from None
+        try:
+            return json.loads(self.unpack("s", text.strip()) or "null")
+        except ValueError:
+            return None
+
+    def put_mark(self, said: dict) -> None:
+        if self._memory:
+            self._said = said
+            return
+        text = self.GLib.Variant("s", json.dumps(said)).print_(False)
+        if self._mark_file is not None:
+            self._mark_file.write_text(text)
+        else:
+            self._dconf("write", MARK_PATH, text)
+
+    @staticmethod
+    def _dconf(*args: str) -> str:
+        return subprocess.run(["dconf", *args], capture_output=True, text=True, timeout=20, check=True).stdout
 
     def schema(self, schema: str):
         return self.source.lookup(schema, True) if self.source else None
@@ -290,6 +332,8 @@ class SystemSettings:
         from .settings_choice import Choices
         self.choices = Choices(local)
         self.changes: list[dict] = []          # what the last pass applied here, with what it replaced (for Undo)
+        self._had: store_mark.Had | None = None         # the values each setting had here, from the first pass on
+        self.replaced = False                  # the store was put back while the last pass ran
 
     @property
     def backend(self) -> Backend:
@@ -298,10 +342,11 @@ class SystemSettings:
         return self._backend
 
     # -- what syncs on this device
-    def entries(self, categories: set[str] | None = None, watch: bool = False) -> list[Entry]:
-        """The keys that sync. ``watch``: also those that stay here only until the person changes them (_apart)."""
+    def entries(self, categories: set[str] | None = None, watch: bool = False, every: bool = False) -> list[Entry]:
+        """The keys that sync. ``watch``: also those that stay here only until the person changes them (_apart).
+        ``every``: also those the person keeps on this device only."""
         out: dict[str, Entry] = {}
-        kept_here = self.choices.device_only()          # keys the person keeps on this device only
+        kept_here = self.choices.device_only() if not every else set()
         if watch:
             kept_here -= set(self.local.get("foreign:settings", {}))
         for table in self._tables if self._tables is not None else allow_list():
@@ -338,8 +383,9 @@ class SystemSettings:
         return {entry.category for entry in self.entries(watch=True) if entry.name in names}
 
     def fingerprint(self, categories: set[str]) -> str:
-        """Cheap, no Hub request: every synced key's current value here."""
-        parts = []
+        """Cheap, no Hub request: every synced key's current value here, and whether the store is the one synced last."""
+        mark = self.mark()
+        parts = [f"{mark.compare()} {mark.known()}"]
         for entry in sorted(self.entries(categories, watch=True), key=lambda e: e.name):
             parts.append(f"{entry.name}={self.backend.read(entry.schema, entry.key)}")
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -413,11 +459,120 @@ class SystemSettings:
         return sum(self.backend.read(entry.schema, entry.key) is not None and self.backend.chosen(entry.schema, entry.key)
                    for entry in self.entries(categories))
 
+    # -- whether the store is the one synced last (store_mark.py)
+    def mark(self, had: store_mark.Had | None = None) -> store_mark.Mark:
+        return store_mark.Mark(self.engine, self.local, self.device, "settings", lambda: self.backend.mark(),
+                               lambda said: self.backend.put_mark(said), had)
+
+    def _put(self, state_key: str, state: dict) -> None:
+        if (self.local.get(state_key) or {}).get("v") != state["v"]:
+            self.mark().due()
+            if self._had is not None:
+                self._had.saw(state_key.split(":", 2)[2], state["v"])
+        self.local.put(state_key, state)
+
+    def _list(self, mark: store_mark.Mark) -> bool:
+        """Every value here is one this device had, those that don't sync too: before the store is marked, and before
+        anything waits for the Hub. False: the store was put back meanwhile."""
+        here = {entry.name: self.backend.read(entry.schema, entry.key) for entry in self.entries(every=True)}
+        if not mark.still():
+            return False
+        for name, now in here.items():
+            if now is not None:
+                mark.had.saw(name, now[1])
+        return True
+
+    def _look(self, mark: store_mark.Mark) -> bool:
+        """A store that isn't the one synced last: before anything else every state follows it, those of the categories
+        that are off too. That needs no Hub, so it is marked at once and all that changes from here on is an edit.
+        False: it was put back while it was read."""
+        found, back = mark.compare(), device_data.returning(self.local, "settings")
+        if found == store_mark.OTHER and not (back and mark.known()):
+            kept = set(self.local.get("foreign:settings", {}))
+            self.engine.owners.put_back("settings", again=True)
+            self.choices.set_device_only(kept, False)           # compared again, like everything
+        elif found == store_mark.OLDER:
+            log.info("Settings: these aren't the ones synced last; the account's count")
+            if not self._older(mark, back):
+                return False
+        else:
+            return device_data.returning(self.local, "settings") or self._list(mark)
+        self.local.delete("dock_seed")                          # the answer was about another dock
+        whole = found == store_mark.OLDER
+        return mark.renew(True, whole=whole) and (not whole or self._list(mark))
+
+    def _states(self, start: str) -> list[tuple[str, dict]]:
+        rows = self.local.db.execute("SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(start), start)).fetchall()
+        return [(key, json.loads(value) or {}) for key, value in rows]
+
+    def _older(self, mark: store_mark.Mark, back: bool) -> bool:
+        """The state of every setting in a store from before: an old value is no edit and older than the account's, one
+        made here since is the person's edit (``new``), and one that nobody can tell stays here, unsent."""
+        foreign, kept = dict(self.local.get("foreign:settings", {})), self.choices.device_only()
+        said = (self.local.get("unsure:settings") or {}).get("names", {})
+        states = {key.removeprefix("base:"): state for start in (("base:setting:", "setting:") if back else ("setting:",))
+                  for key, state in self._states(start)}
+        rows, unsure = {}, {}
+        for state_key, state in states.items():
+            category, name = state_key.split(":", 2)[1:]
+            now = self.backend.read(*name.split("/", 1))
+            if now is None:
+                rows[state_key] = None
+                continue
+            text = now[1]
+            if name in foreign and (name not in said or foreign[name] == text):
+                continue                            # below
+            if state.get("v") != text or self._image_gone(name, text):
+                kept_by_choice = name in kept and name not in foreign
+                whose = store_mark.OLD if kept_by_choice or self._image_gone(name, text) or \
+                    not self.backend.chosen(*name.split("/", 1)) else \
+                    store_mark.NEW if state.get("new") == text else mark.had.whose(name, text, [mark])
+                foreign.pop(name, None)
+                if whose == store_mark.NEW:
+                    rows[state_key] = {**state, "new": text}
+                    continue
+                if whose == store_mark.UNSURE:
+                    foreign[name], unsure[name] = text, category
+                rows[state_key] = {"v": text, "c": [0, 0, ""]}
+            elif back:
+                rows[state_key] = state
+        for name in foreign.keys() - unsure.keys():     # only this device's, as before, unless it was changed here since
+            now = self.backend.read(*name.split("/", 1))
+            if now is not None and now[1] != foreign[name] and mark.had.whose(name, now[1], [mark]) != store_mark.NEW:
+                foreign[name] = now[1]
+        if not mark.still():
+            return False
+        for state_key, state in rows.items():
+            if state is None:
+                self.local.delete(state_key)
+            else:
+                self.local.put(state_key, state)
+        marked = set(self.local.get("foreign:settings", {}))
+        if marked - set(foreign):
+            self.choices.set_device_only(marked - set(foreign), False)
+        if unsure:
+            log.info("Settings: %d of these may be older or newer than the account's; they stay here", len(unsure))
+            self.choices.set_device_only(set(unsure), True)
+            self.local.put("unsure:settings", {"at": time.time(), "names": {**{n: c for n, c in said.items() if n in foreign}, **unsure}})
+        if foreign != self.local.get("foreign:settings", {}):
+            self.local.put("foreign:settings", foreign)
+        if back:                                # only this account used this one: there is nothing to keep apart in it
+            self.local.put("compared:settings", sorted(entry.name for entry in self.entries(watch=True)))
+            device_data.returned(self.local, "settings")
+        return True
+
+    @staticmethod
+    def _image_gone(name: str, text: str) -> bool:
+        uri = text.strip("'")
+        return tuple(name.split("/", 1)) in WALLPAPER_KEYS and uri.startswith("file://") and \
+            not uri.startswith(tuple(f"file://{folder}" for folder in SHARED_IMAGES)) and not Path(unquote(urlparse(uri).path)).is_file()
+
     # -- one pass
-    def _apart(self, compared: set[str] | None) -> dict[str, dict]:
-        """The marks of what stays here since another account was signed in (``foreign:settings``: name -> value), and the
-        names that were changed since by the person: theirs now, so they sync again."""
-        marks = dict(self.local.get("foreign:settings", {}) if compared is not None else {})
+    def _apart(self) -> None:
+        """The marks of what stays here since another account was signed in, or an older store was put back
+        (``foreign:settings``: name -> value). What the person changed since is theirs now: it syncs again, as a change of
+        what was marked."""
+        marks = dict(self.local.get("foreign:settings", {}))
         kept, edited = self.choices.device_only(), {}
         for name, was in list(marks.items()):
             schema, _, key = name.partition("/")
@@ -430,24 +585,43 @@ class SystemSettings:
                 else:
                     edited[name] = marks.pop(name)
         if edited:
+            for entry in self.entries(watch=True):
+                if entry.name in edited:
+                    self._put(f"setting:{entry.category}:{entry.name}", {"v": edited[entry.name], "c": [0, 0, ""]})
             self.choices.set_device_only(set(edited), False)
         if marks != self.local.get("foreign:settings", {}):
             self.local.put("foreign:settings", marks)
-        return edited
+
+    def _as_the_account(self, categories: set[str], remote: dict[str, dict]) -> None:
+        """What stayed here because nobody could tell syncs again once the account has the same."""
+        marks, names = dict(self.local.get("foreign:settings", {})), (self.local.get("unsure:settings") or {}).get("names", {})
+        for entry in self.entries(categories, watch=True) if names.keys() & marks.keys() else ():
+            record = remote.get(f"{self.zone_of(entry)}\0{entry.name}")
+            if entry.name in names and entry.name in marks and self._valid(record) and record.get("v") == marks[entry.name]:
+                self._put(f"setting:{entry.category}:{entry.name}", {"v": marks.pop(entry.name), "c": record["c"]})
+                self.choices.set_device_only({entry.name}, False)
+        if marks != self.local.get("foreign:settings", {}):
+            self.local.put("foreign:settings", marks)
 
     def run(self, categories: set[str], listed: bool = False) -> dict[str, int]:
         """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped.
         ``listed``: the zones were just listed for the Hub's current sequence (Sync.list_zones); no second listing."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
-        self.changes = []
+        known, self._had = self.local.get("had:settings"), store_mark.Had(self.engine, self.local, "settings")
+        for state_key, state in self._states("setting:") if (known or {}).get("list") != self._had.list else ():
+            for value in (state.get("was"), state.get("v")):        # the list begins with what the states know
+                if value is not None:
+                    self._had.saw(state_key.split(":", 2)[2], value)
+        self.changes, mark = [], self.mark(self._had)
+        self.replaced = not self._look(mark)
+        if self.replaced:
+            return counts
         # The keys compared since another account was signed in here (device_data.py), None where nobody was. A key not
         # among them (its app wasn't installed, this version is the first to sync it) is compared when it is first seen.
         compared = self.local.get("compared:settings", [] if device_data.returning(self.local, "settings") else None)
         self._compared = compared = set(compared) if compared is not None else None
-        edited = self._apart(compared)
-        entries = self.entries(categories)
-        zones = sorted({self.zone_of(entry) for entry in entries})
-        self._migrate_dock(entries)
+        self._apart()
+        zones = sorted({self.zone_of(entry) for entry in self.entries(categories, watch=True)})
         remote: dict[str, dict] = {}
         known = getattr(self.engine, "known", None)
         if known is not None and not listed:
@@ -461,14 +635,14 @@ class SystemSettings:
                     self.engine.fetch(zone)
                 for name, (_version, value, _writer) in self.engine.all(zone).items():
                     remote[f"{zone}\0{name}"] = value
+        self._as_the_account(categories, remote)
+        entries = self.entries(categories)
+        self._migrate_dock(entries)
         outgoing: dict[str, dict[str, tuple]] = {}               # zone -> name -> (entry, value, text, state key)
         # The person turned "Use the same dock" back on and kept this device's: it goes to the group as a change.
         seed_dock = self.local.get("dock_seed") == "device" and any(entry.category == "dock" for entry in entries)
         for entry in entries:
             zone = self.zone_of(entry)
-            if entry.name in edited:
-                record = remote.get(f"{zone}\0{entry.name}")
-                self.local.put(f"setting:{entry.category}:{entry.name}", {"v": edited[entry.name], "c": record["c"] if self._valid(record) else [0, 0, ""]})
             try:
                 if seed_dock and entry.category == "dock":
                     result = self._seed(entry, zone, remote.get(f"{zone}\0{entry.name}"))
@@ -483,6 +657,9 @@ class SystemSettings:
                 counts[result] += 1
                 if result == "applied":
                     self._note_change(entry)
+        if outgoing and not mark.still():
+            self.replaced = True                # put back since it was compared: nobody knows whose values these are
+            return counts
         # What changed here goes in one request per zone (a first turn-on sends every key).
         for zone, items in outgoing.items():
             answers = self.engine.save_many(zone, {name: item[1] for name, item in items.items()})
@@ -498,13 +675,16 @@ class SystemSettings:
                 if not saved:
                     saved, _now = self.engine.save(zone, name, value)
                 if saved:
-                    self.local.put(state_key, {"v": text, "c": value["c"]})
+                    self._put(state_key, {"v": text, "c": value["c"]})
                 counts["sent" if saved else "skipped"] += 1     # not saved: tried again at the next cycle
         if seed_dock:
             self.local.delete("dock_seed")
         if compared is not None and self._compared != set(self.local.get("compared:settings", [])):
             self.local.put("compared:settings", sorted(self._compared))
-        if device_data.returning(self.local, "settings") and set(CATEGORIES) <= set(categories):
+        back = device_data.returning(self.local, "settings")
+        ended = back and set(CATEGORIES) <= set(categories)
+        self.replaced = ended and not self._list(mark) or not mark.renew(ended, whole=ended or not back)
+        if ended and not self.replaced:
             device_data.returned(self.local, "settings")
         return counts
 
@@ -554,10 +734,10 @@ class SystemSettings:
         record = record if self._valid(record) else None
         if self._compared is not None and entry.name not in self._compared:
             # First look after another account was signed in here: a value this account didn't leave here stays, on
-            # this device only (Settings lists it), and isn't sent. One nobody ever set isn't anybody's.
+            # this device only (Settings lists it), and isn't sent. One that isn't set here isn't anybody's: the account's comes back.
             base = self.local.get(f"base:{state_key}") or {}
             if state is None and base.get("v") != text and not (record is not None and record.get("v") == text) and \
-                    (base or self.backend.chosen(entry.schema, entry.key)):
+                    self.backend.chosen(entry.schema, entry.key):
                 self.local.put("foreign:settings", {**self.local.get("foreign:settings", {}), entry.name: text})
                 self.choices.set_device_only({entry.name}, True)
                 self._compared.add(entry.name)
@@ -569,14 +749,15 @@ class SystemSettings:
         if record is not None and remote_newer and state is None and self.choices.seed() == "device":
             # The person chose to keep this device's look when it joined: the account's clock is noted, nothing is
             # applied or sent, until the person changes the key here (or another device changes it later).
-            self.local.put(state_key, {"v": text, "c": record["c"]})
+            self._put(state_key, {"v": text, "c": record["c"]})
             return None
         if record is not None and remote_newer and (state is None or not local_changed):
             # A device that just joined takes the account's settings; otherwise the newer clock wins.
             return self._apply(entry, zone, record, kind, text, state_key)
         if not local_changed and record is not None:
             return None
-        if self._starting(state, record, entry.name):
+        made = state is not None and state.get("new") == text       # changed here in an older store that was put back
+        if not made and self._starting(state, record, entry.name):
             # A session that just started (or this service, restarted with it) found a value that differs from what it
             # last synced, without the person's input: a login default or a program, not a choice. The account's
             # value stays and is put back here; only what the person changes after the start goes out.
@@ -585,12 +766,12 @@ class SystemSettings:
                 log.info("%s: changed without the person while this session started; the account's value is kept",
                          entry.name)
             return self._apply(entry, zone, record, kind, text, state_key)
-        if self._reassert(state, record, text, entry.name):
+        if not made and self._reassert(state, record, text, entry.name):
             # Once: should the old value come back again, it is the person's and goes out like any change.
             log.info("%s: the value from before %s's change came back %.0f s after it was applied; applied again",
                      entry.name, record["c"][2], time.time() - float(state["at"]))
             result = self._apply(entry, zone, record, kind, text, state_key)
-            self.local.put(state_key, {**(self.local.get(state_key) or {}), "reasserted": True})
+            self._put(state_key, {**(self.local.get(state_key) or {}), "reasserted": True})
             return result
         return self._send(entry, zone, kind, text, record, state, state_key)
 
@@ -598,14 +779,16 @@ class SystemSettings:
         """Changed here (or never sent): what to send, with a clock newer than anything seen for the key."""
         if (entry.schema, entry.key) in APP_LISTS:
             text = self._keep_missing(entry, kind, text, record, state)
-        clock = self._tick(record["c"] if record else None)
         body = self._wallpaper_out(zone, text) if (entry.schema, entry.key) in WALLPAPER_KEYS else {"v": text}
+        if body is None and record is None and (state or {}).get("v") == text:
+            return "skipped"                # as at the last pass: nothing to write down
+        clock = self._tick(record["c"] if record else None)
         if (entry.schema, entry.key) == ARRANGEMENT:
             groups = self.backend.unpack(kind, text)
             if isinstance(groups, list):
                 body = {"v": self.backend.pack(kind, shared_groups(groups))}
         if body is None:
-            self.local.put(state_key, {"v": text, "c": clock})
+            self._put(state_key, {"v": text, "c": clock})
             return "skipped"
         return (entry, {"t": kind, "c": clock, **body}, text, state_key)
 
@@ -629,7 +812,7 @@ class SystemSettings:
                 continue
             if current[1] == change["was"] or self.backend.write(schema, key, current[0], str(change["was"])):
                 now = self.backend.read(schema, key)
-                self.local.put(state_key, {"v": now[1] if now else change["was"], "c": state.get("c")})
+                self._put(state_key, {"v": now[1] if now else change["was"], "c": state.get("c")})
                 restored += 1
         if keep_here:
             self.choices.set_device_only({str(change["name"]) for change in changes}, True)
@@ -669,7 +852,7 @@ class SystemSettings:
 
     def _apply(self, entry: Entry, zone: str, record: dict, kind: str, text: str, state_key: str) -> str | None:
         if record["t"] != kind:
-            self.local.put(state_key, {"v": text, "c": record["c"]})
+            self._put(state_key, {"v": text, "c": record["c"]})
             return "skipped"                                   # this device's schema has another type
         value = self._wallpaper_in(zone, record) if (entry.schema, entry.key) in WALLPAPER_KEYS else record.get("v")
         if (entry.schema, entry.key) == ARRANGEMENT and value is not None:
@@ -677,13 +860,13 @@ class SystemSettings:
             if isinstance(remote, list) and isinstance(local, list):
                 value = self.backend.pack(kind, merge_arrangement(remote, local))
         if value is not None and value == text:
-            self.local.put(state_key, {"v": text, "c": record["c"]})
+            self._put(state_key, {"v": text, "c": record["c"]})
             return None
         if value is not None and self.expect is not None:
             self.expect(entry.schema, entry.key, value)
         if value is None or not self.backend.write(entry.schema, entry.key, kind, value):
-            self.local.put(state_key, {"v": text, "c": record["c"]})
+            self._put(state_key, {"v": text, "c": record["c"]})
             return "skipped"
         now = self.backend.read(entry.schema, entry.key)
-        self.local.put(state_key, {"v": now[1] if now else value, "c": record["c"], "was": text, "at": time.time()})
+        self._put(state_key, {"v": now[1] if now else value, "c": record["c"], "was": text, "at": time.time()})
         return "applied"

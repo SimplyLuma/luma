@@ -277,7 +277,7 @@ class Passwords:
         mark, had = self.mark(), self.had()
         found = mark.compare()
         items = self._local(known)
-        if not self.keyring.available() or mark.moved() or device_data.unanswered(self.local, "passwords", not items):
+        if not self.keyring.available() or not mark.still() or device_data.unanswered(self.local, "passwords", not items):
             return counts                       # it locked or was put back while it was read: what isn't in the list isn't gone
         contents = {name: fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
                     for name, item in items.items()}

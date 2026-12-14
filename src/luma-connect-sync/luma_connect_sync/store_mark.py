@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Whether a store on this device (the keyring, NetworkManager's profiles, an app's sign-ins) is the one synced last.
+"""Whether a store on this device (the keyring, NetworkManager's profiles, an app's sign-ins, dconf) is the
+one synced last.
 
 Stores are put back from backups, start over and roll back with the system; the sync state doesn't go with them. So the
 store carries a mark: ``id``, random and renewed after every pass that changed something, and ``used``, the sign-ins on
@@ -14,7 +15,7 @@ this device it was used under since it was last synced (hashes of their random i
 
 A mark is no item of the store: it never syncs and nothing here lists or counts it. It is taken out when the person turns
 the type or Sync off, and at a sign-out. The store then proves nothing when it syncs again: what was deleted in between
-comes back.
+comes back. The settings' mark stays: a setting changed while they were off is an edit, and dconf holds no items.
 """
 from __future__ import annotations
 
@@ -120,11 +121,19 @@ class Mark:
             return OLDER if row.get("now") else SAME
         if self.owners is not None and set(said["used"]) - self.owners.own_sign_ins(self.name):
             return OTHER
-        return SAME if not row.get("now") or said["id"] in (row["now"], row.get("next")) else OLDER
+        return SAME if not row.get("now") or self.known() else OLDER
 
-    def moved(self) -> bool:
-        """Another store was put in place since it was compared."""
-        return self.seen is not UNSEEN and self.read() != self.seen
+    def known(self) -> bool:
+        """The store as it was read carries the mark this device gave it last."""
+        row = self.local.get(f"mark:{self.name}") or {}
+        return bool(row.get("now")) and valid(self.seen) and self.seen["id"] in (row["now"], row.get("next"))
+
+    def still(self) -> bool:
+        """The store is the one that was compared. One put back since, or that can't say now, is the next pass's."""
+        try:
+            return self.seen is UNSEEN or self.read() == self.seen
+        except Exception:  # noqa: BLE001
+            return False
 
     def due(self) -> None:
         """Something synced changed: the mark is renewed when the pass ends, or by the next one."""
@@ -132,16 +141,15 @@ class Mark:
         if not row.get("due"):
             self.local.put(f"mark:{self.name}", {**row, "due": True})
 
-    def renew(self, always: bool = False) -> None:
+    def renew(self, always: bool = False, whole: bool = True) -> bool:
+        """``whole``: all of it was compared; else it goes on saying who used it. False: it isn't the one compared."""
         row = self.local.get(f"mark:{self.name}") or {}
         if not always and row.get("now") and not row.get("due"):
-            return
-        try:
-            if self.moved():
-                return                  # while the pass ran: this one was never compared
-        except Exception:  # noqa: BLE001 - it can't say now: the next pass does it
-            return
-        said = {"id": self.had.new_id() if self.had else secrets.token_hex(12), "used": [sign_in(self.device)]}
+            return True
+        if not self.still():
+            return False
+        used = [] if whole else self.seen["used"] if valid(self.seen) else ["unknown"]
+        said = {"id": self.had.new_id() if self.had and whole else secrets.token_hex(12), "used": sorted({*used, sign_in(self.device)})}
         # Both are the store's until it has the new one: a process that ends in between knows it again.
         now = row["next"] if row.get("next") and self._says(row["next"]) else row.get("now")
         self.local.put(f"mark:{self.name}", {**row, "now": now, "next": said["id"], "due": True})
@@ -149,10 +157,12 @@ class Mark:
             self.write(said)
         except Exception as error:  # noqa: BLE001 - locked or not allowed meanwhile: the next pass does it
             log.info("The mark of %s wasn't written: %s", self.name.split(":")[0], type(error).__name__)
-            return
+            return True
+        self.seen = said if self.seen is not UNSEEN else UNSEEN
         self.local.put(f"mark:{self.name}", {"now": said["id"], "at": time.time()})
         if self.owners is not None and not self.name.startswith("sign_ins:"):      # an app installed again has none
             self.owners.mark(self.name)
+        return True
 
     def _says(self, what: str) -> bool:
         try:
@@ -164,10 +174,10 @@ class Mark:
         """The store is used under this sign-in, and its own pass doesn't run: it may be another account's."""
         said, me = self.read(), sign_in(self.device)
         if not valid(said):
-            said = {"id": secrets.token_hex(12), "used": []}
+            unknown = self.owners is not None and self.owners.marked(self.name) and not self.owners.alone(self.name)
+            said = {"id": secrets.token_hex(12), "used": ["unknown"] if unknown else []}
         if me not in said["used"]:
             self.write({**said, "used": [*said["used"], me]})
-
 
     def clear(self) -> None:
         if self.read() is not None:

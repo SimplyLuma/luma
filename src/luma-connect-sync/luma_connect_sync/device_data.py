@@ -307,11 +307,14 @@ class Owners:
             with self._writing() as data:
                 data["marked"] = sorted({*data.get("marked", []), name})
 
-    def put_back(self, kind: str) -> None:
-        """The store is one from under another account: compared as after a return to this one."""
+    def put_back(self, kind: str, again: bool = False) -> None:
+        """The store is one from under another account: compared as after a return to this one. ``again``: from the
+        start, when another store was being compared."""
         if not returning(self.local, kind):
             log.info("What is here was put back from when another account was signed in: %s", kind)
-            self._begin_return(kind, self.device)
+        elif not again:
+            return
+        self._begin_return(kind, self.device)
 
     # -- the one check
     def reason(self, kind: str) -> str:
@@ -366,8 +369,9 @@ class Owners:
             count[kind] = sum(bool(row and row.get("foreign")) for row in self.local_rows(TYPES[kind][2][0]).values())
         return {kind: number for kind, number in count.items() if number and not self.reason(kind)}
 
-    def unsure(self) -> str:
-        """What isn't the same here and in the account, and nobody can tell which is the newer one (store_mark.UNSURE)."""
+    def unsure(self, settings: set[str] = frozenset()) -> str:
+        """What isn't the same here and in the account, and nobody can tell which is the newer one (store_mark.UNSURE).
+        ``settings``: the categories of settings that sync here."""
         rows = {kind: [row["unsure"] for row in self.local_rows(start).values() if isinstance(row, dict) and row.get("unsure")]
                 for kind, start in (("passwords", "password:"), ("wifi", "wifi:"), ("sign_ins", "foreign:sign_ins:"))
                 if self.bundle() is not None and not self.reason(kind)}
@@ -380,7 +384,14 @@ class Owners:
         if apps := sorted(rows.get("sign_ins", [])):
             return f"Your sign-in in {apps[0]} isn’t the same here and in your account. Both were kept. Sign out of {apps[0]} here to use " \
                    "your account’s."
+        said = self.local.get("unsure:settings") or {}
+        if self.bundle() is not None and not self.reason("settings") and 0 <= time.time() - said.get("at", 0) < self.SAID:
+            apart = set(self.local.get("foreign:settings", {})) & set(self.local.get("settings_device_only", []) or [])
+            if any(category in settings for name, category in said["names"].items() if name in apart):
+                return "Some settings aren’t the same here and in your account. Both were kept. Change one here to sync it again."
         return ""
+
+    SAID = 7 * 86400        # one sentence for all settings, for a week: there can be many, and they just stay as they are
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:
@@ -483,7 +494,8 @@ class Owners:
         elif kind == "settings":
             kept = set(self.local.get("settings_device_only", []) or [])
             theirs = set(self._old(kind, device, "settings_device_only").get("settings_device_only") or [])
-            rows.update(self._old(kind, device, "return:settings", "base:setting:"))      # a category that is off isn't compared yet
+            rows.update(self._old(kind, device, "return:settings", "base:setting:", "unsure:settings"))      # a category that is off isn't compared yet
+            rows.update({f"base:{key}": row for key, row in self._old(kind, device, "setting:").items()})
             rows["settings_device_only"] = sorted(kept | theirs & set(rows.get("foreign:settings") or {}))
         with self.local.lock:
             self.local.db.executemany("INSERT OR REPLACE INTO kv VALUES(?,?)", [(key, json.dumps(row)) for key, row in rows.items()])
@@ -521,13 +533,16 @@ class Owners:
         if kind == "sign_ins":          # what was another account's then still is
             for key in self._old(kind, device, "foreign:sign_ins:"):
                 base.pop(f"base:portal:{key[len('foreign:sign_ins:'):]}", None)
+        if kind == "settings":
+            apart = self._old(kind, device, "foreign:settings").get("foreign:settings") or {}
+            base = {key: row for key, row in base.items() if key.split(":", 3)[-1] not in apart}
         base.update(self._old(kind, device, f"apart:{starts[0]}", f"left:{starts[0]}", f"had:{kind}"))
         with self.local.lock:
             db = self.local.db
             db.execute("BEGIN IMMEDIATE")
             try:
                 for start in (*starts, *(f"base:{start}" for start in starts),
-                              *(f"{mark}:{kind}" for mark in ("foreign", "compared", "pending", "hollow", "empty"))):
+                              *(f"{mark}:{kind}" for mark in ("foreign", "compared", "pending", "hollow", "empty", "unsure"))):
                     if start != "app:":         # an app's switch stays; only what its folder is compared with goes
                         db.execute("DELETE FROM kv WHERE substr(key,1,?)=?", (len(start), start))
                 rows = {**base, f"return:{kind}": True}

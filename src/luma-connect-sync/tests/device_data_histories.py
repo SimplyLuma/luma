@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_device_data as base  # noqa: E402
 from fakes_wifi_passwords import FakeKeyring  # noqa: E402
-from luma_connect_sync import appdata, engine, passwords, sync as sync_module, wifi  # noqa: E402
+from luma_connect_sync import appdata, engine, passwords, settings_sync, sync as sync_module, wifi  # noqa: E402
 from luma_connect_sync.hub import Hub, HubError, Offline  # noqa: E402
 try:
     from luma_connect_sync import device_data
@@ -47,6 +47,7 @@ class History(HELD):
         self.rng, self.n, self.left, self.log = random.Random(self.SEED), 0, None, []
         self.now = "N"              # whose sign-in this is, N while signed out or not joined
         self.snap = None            # A's server as A was left
+        self.stores: list = []      # dconf as it was at some time, whoever was signed in
         self.hook()
         patch = mock.patch("luma_connect_sync.account.Account.JOIN_ANSWERS_PER_DAY", 10_000)
         patch.start()
@@ -84,6 +85,9 @@ class History(HELD):
         wrap(FakeKeyring, "delete", True)
         wrap(base.FakeNetworkManager, "add", True)
         wrap(base.FakeNetworkManager, "update", True)
+        wrap(settings_sync.Backend, "write", True)
+        if hasattr(settings_sync.Backend, "put_mark"):
+            wrap(settings_sync.Backend, "put_mark", True)
         if device_data:
             wrap(device_data.Owners, "_save", True)
         post = Hub.post
@@ -132,6 +136,23 @@ class History(HELD):
         if psk is not None:
             self.nm.make(name, psk=psk)
 
+    DCONF = ("gsettings.ini", "gsettings.ini.mark")
+
+    def keep_settings(self) -> None:
+        if self.rng.random() < .4:
+            self.stores.append([path.read_bytes() if path.exists() else None for path in (self.home / name for name in self.DCONF)])
+
+    def put_settings_back(self) -> None:
+        """dconf from a backup, or a fresh one."""
+        saved = self.rng.choice([*self.stores, [None, None]])
+        self.log.append(f"{self.now} dconf {self.stores.index(saved) if saved in self.stores else 'reset'}: {saved[0]}")
+        for name, content in zip(self.DCONF, saved):
+            (self.home / name).unlink(missing_ok=True)
+            if content is not None:
+                (self.home / name).write_bytes(content)
+        self.backend = settings_sync.Backend(self.schemas, self.home / self.DCONF[0])
+        self.sync.system_settings._backend = self.backend
+
     def big(self) -> str:
         """A file around the limit: made, written on, cut off, renamed, replaced as apps save, or deleted."""
         path = self.home / ".var/app" / base.APP / "data" / self.rng.choice(BIG)
@@ -157,7 +178,7 @@ class History(HELD):
     def change(self) -> str:
         if self.LARGE and self.rng.random() < .5:
             return self.big()
-        what, value = self.rng.choice(("password", "password", "file", "file", "wifi", "look", "sign", "app", "del-password", "del-file",
+        what, value = self.rng.choice(("password", "password", "file", "file", "wifi", "look", "accent", "accent", "sign", "app", "del-password", "del-file",
                                        "del-wifi")), self.value()
         if what == "password":
             name = self.rng.choice(NAMES)
@@ -170,6 +191,8 @@ class History(HELD):
             self.net(name, value)
         elif what == "look":
             self.look(name := self.rng.choice(("default", "prefer-dark", "prefer-light")))
+        elif what == "accent":
+            self.backend.write(base.LOOK, name := "accent-color", "s", f"'{value}'")
         elif what == "sign":
             self.sign(value)
             name = ""
@@ -260,7 +283,7 @@ class History(HELD):
         for path in sorted(root.rglob("*")) if root.is_dir() else []:
             if path.is_file():
                 versions.setdefault(path.name, []).append(path.read_text())
-        return {"passwords": self.secrets(), "sign": self.portal, "look": self.look(),
+        return {"passwords": self.secrets(), "sign": self.portal, "look": self.look(), "accent": self.backend.read(base.LOOK, "accent-color")[1],
                 "files": {p.name: p.read_text() for p in folder.rglob("*.txt")} if folder.is_dir() else {},
                 "wifi": {v["settings"][wifi.WIRELESS]["ssid"].decode(): v["secrets"].get(wifi.SECURITY, {}).get("psk") for v in self.nm.profiles.values()},
                 "versions": {k: sorted(v) for k, v in versions.items()}}
@@ -302,13 +325,23 @@ class History(HELD):
         for step in range(rng.randint(2, 3)):
             for _ in range(rng.randint(0, 3)):
                 self.log.append(f"A {self.change()}")
+                self.keep_settings()
             self.cycle(kill=rng.randint(0, 60) if self.KILLS and rng.random() < .3 else None)
             self.cycle()
             if rng.random() < .4:
                 self.log.append(self.elsewhere(self.account))
                 if rng.random() < .5:
                     self.cycle()
+            self.cycle()
             self.snap = self.account_holds(self.account)
+            if rng.random() < .4:
+                self.put_settings_back()
+                for _ in range(2):
+                    self.cycle(kill=rng.randint(0, 25) if self.KILLS and rng.random() < .3 else None)
+                self.cycle()
+                self.assertEqual(self.account_holds(self.account)["settings"], self.snap["settings"], "settings put back on A")
+                self.assertEqual(self.device_holds()["accent"], self.snap["settings"]["settings-appearance-shared"][f"{base.LOOK}/accent-color"]
+                                 if f"{base.LOOK}/accent-color" not in self.sync.device_only_settings() else self.device_holds()["accent"])
             self.away()
             self.back()
 
@@ -325,8 +358,11 @@ class History(HELD):
             self.now = "B"
             for _ in range(rng.randint(1, 4)):
                 what = rng.random()
-                if what < .6:
+                if what < .5:
                     self.log.append(f"B {self.change()}")
+                    self.keep_settings()
+                elif what < .6:
+                    self.put_settings_back()
                 elif what < .7 and join:
                     self.log.append(self.elsewhere(self.other))
                 elif what < .8:
@@ -402,6 +438,11 @@ class History(HELD):
             self.assertIn(name, now["passwords"], f"A's password {name} didn't come back")
         self.assertEqual({n: now["files"].get(n) for n in self.snap["files"] if n.endswith(".txt") for n in [Path(n).name]},
                          {Path(n).name: v for n, v in self.snap["files"].items() if n.endswith(".txt")}, "A's files")
+        for _ in range(rng.randint(0, 2)):
+            self.put_settings_back()
+            self.cycle(kill=rng.randint(0, 25) if self.KILLS and rng.random() < .3 else None)
+            self.cycle()
+            self.check_apart("settings put back on A again")
         self.snap = None
         for path in (self.home / ".var/app" / base.APP / "data").glob("big*") if self.LARGE else ():
             os.truncate(path, min(path.stat().st_size, 40))
@@ -483,7 +524,7 @@ def main() -> int:
                        (("signed_in", lambda _s: None), ("settle", lambda _s: None), ("held", lambda *_: ""), ("status", lambda _s: {}))]
             if hasattr(device_data, "store_mark"):      # nor did the version before mark the stores
                 patches += [mock.patch.object(device_data.store_mark.Mark, n, f) for n, f in
-                            (("compare", lambda _s: "same"), ("renew", lambda *_: None), ("use", lambda _s: None))]
+                            (("compare", lambda _s: "same"), ("renew", lambda *_, **_kw: True), ("use", lambda _s: None))]
             for patch in patches:
                 patch.start()
             one.UPGRADE = [lambda p=patches: [x.stop() for x in p]]

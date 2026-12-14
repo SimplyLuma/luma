@@ -248,11 +248,14 @@ class Sync:
         person turned off here says nothing."""
         running = {name for name, _part in self._parts()} if self.account.activated() and self.owners.settled() else set()
         settings = self.settings()
+        if self._setting_categories() and self.account.activated() and not self.owners.reason("settings"):
+            running.add("settings")
         for name, use, unmark, category in (
                 ("passwords", lambda: self.passwords.use(), lambda: self.passwords.unmark(), "passwords"),
                 ("wifi", lambda: self.wifi.use(), lambda: self.wifi.unmark(), "wifi"),
-                ("sign_ins", self._sign_ins_used, portal_secrets.unmark, "app_data")):
-            off = self.account.activated() and not (settings["enabled"] and settings["categories"][category]) and not _held(self, name)
+                ("sign_ins", self._sign_ins_used, portal_secrets.unmark, "app_data"),
+                ("settings", lambda: self.system_settings.mark().use(), None, "")):     # its mark stays (store_mark.py)
+            off = unmark and self.account.activated() and not (settings["enabled"] and settings["categories"][category]) and not _held(self, name)
             if off or name not in running:
                 try:
                     unmark() if off else use()
@@ -1091,6 +1094,11 @@ class Sync:
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return None
+        except settings_sync.Unreadable as error:
+            log.warning("Settings don't sync this time: %s", error)
+            return None
+        if self.system_settings.replaced:
+            self.recheck = True                 # put back while the pass ran: the next cycle compares it
         if categories is None and choices.seed() == "device":
             choices.seeded()                    # the first full pass after "keep this device's" ran
         shown = choices.record_pass(changes)
@@ -1332,7 +1340,7 @@ class Sync:
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
-        unsure = self.owners.unsure() if getattr(self, "owners", None) is not None else ""
+        unsure = self.owners.unsure(self._setting_categories()) if getattr(self, "owners", None) is not None else ""
         if unsure and not attention:
             attention = {"reason": "unsure", "detail": unsure}
         shown = {"up_to_date": "up_to_date", "paused": "paused", "offline": "paused", "syncing": "syncing", "new": "off",
