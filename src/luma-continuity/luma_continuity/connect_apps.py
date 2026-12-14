@@ -84,6 +84,8 @@ def why(row: dict, here: str = "this device") -> str:
         return f"Keeps its own data because a large database is {f'only on {device}' if device else 'not synced'}"
     if reason == "offline":
         return f"Waits until {here} is online"
+    if reason == "failed":
+        return "Couldn’t sync, trying again"
     return ""
 
 
@@ -130,7 +132,8 @@ def notice(row: dict, now: float | None = None) -> dict | None:
 
 
 def version(row: dict, me: str = "", now: float | None = None, hours24: bool = True) -> dict:
-    parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else ""]
+    parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else "",
+             f"Kept until {date(row['until'], row['until'])}" if row.get("until") else ""]
     return {"id": row["id"], "title": row.get("device") or "Unknown device", "line": " · ".join(p for p in parts if p),
             "me": bool(me) and row.get("device") == me}
 

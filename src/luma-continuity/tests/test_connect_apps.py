@@ -39,6 +39,7 @@ class Words(unittest.TestCase):
         self.assertEqual(said["Maps"], ("No room on this device: 2.9 GB needed, 1.1 GB free", "bad"))
         self.assertEqual(W.line(self.rows["Maps"], NOW, "this TV"), ("No room on this TV: 2.9 GB needed, 1.1 GB free", "bad"))
         self.assertEqual(W.line(self.rows["Voice Memos"], NOW, "this TV")[0], "Off on this TV")
+        self.assertEqual(said["Recipes"], ("Couldn’t sync, trying again", "wait"))
         self.assertEqual(said["Films"], ("1 large file is only on Zenbook", ""))
         self.assertEqual(said["Scans"][0], "A folder of this app can’t be read")
 
@@ -72,7 +73,7 @@ class Words(unittest.TestCase):
     def test_versions_and_devices(self):
         rows = self.full["versions"]["com.openlator.OpenLator"]
         self.assertEqual(W.version(rows[0], "Surface", NOW), {"id": "v-games-1", "title": "Surface", "line": "10 December, 21:00 · 393 MB", "me": True})
-        self.assertEqual(W.version(rows[1], "", NOW, hours24=False)["line"], "25 November, 9:00 PM · 34 MB")
+        self.assertEqual(W.version(rows[1], "", NOW, hours24=False)["line"], "25 November, 9:00 PM · 34 MB · Kept until 23 February")
         self.assertEqual(W.delete_body(rows[0], NOW), "The version from Surface, 10 December, is deleted on every device. This can’t be undone.")
         dell = {**self.full["devices"][0], "last_seen": time.mktime((2026, 9, 3, 12, 0, 0, 0, 0, -1))}
         self.assertEqual(W.only_on(dell, NOW), "Only on Dell, last seen 3 September")
