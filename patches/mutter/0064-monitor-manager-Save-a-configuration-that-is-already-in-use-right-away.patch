@@ -247,10 +247,10 @@ index d8c3865..e7348ec 100644
    return (monitor_mode_spec->width == other_monitor_mode_spec->width &&
            monitor_mode_spec->height == other_monitor_mode_spec->height &&
 diff --git a/src/tests/monitor-display-settings-tests.c b/src/tests/monitor-display-settings-tests.c
-index 240b649..b54c19e 100644
+index b1b6c3f..ba4f72a 100644
 --- a/src/tests/monitor-display-settings-tests.c
 +++ b/src/tests/monitor-display-settings-tests.c
-@@ -628,6 +628,115 @@ meta_test_mirrored (void)
+@@ -662,6 +662,115 @@ meta_test_mirrored (void)
    assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
  }
  
@@ -366,7 +366,7 @@ index 240b649..b54c19e 100644
  static void
  init_display_settings_tests (void)
  {
-@@ -649,6 +758,8 @@ init_display_settings_tests (void)
+@@ -685,6 +794,8 @@ init_display_settings_tests (void)
                           meta_test_lid);
    meta_add_monitor_test ("/backends/monitor/display-settings/mirrored",
                           meta_test_mirrored);

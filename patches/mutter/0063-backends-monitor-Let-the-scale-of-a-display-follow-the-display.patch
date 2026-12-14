@@ -15,41 +15,46 @@ preferred one, and whenever the display itself had been away.
 
 Make such a configuration from how each display was last used: as it is
 now, or else as it was last saved, with whatever other displays. This
-covers the scale, the mode and the rotation. A display is recognized by
-vendor, product and serial, so it may be on another connector, unless
-another connected display is the one that was there. Without an EDID only
-the connector identifies it. A scale the mode doesn't support becomes the
-closest one, for another resolution the one that keeps the same size of
-things. Positions follow from the resulting sizes. Built-in panels that
-follow the accelerometer, virtual monitors and GPUs whose modes follow a
-viewer keep their own rotation and size.
+covers the scale and the rotation, and the mode of a built-in panel. An
+external display starts with its preferred mode, as before: next to other
+displays, or through another dock or cable, the mode it last used may not
+work and leave it black. A configuration saved for the same monitors still
+decides everything, the mode included.
+
+A display is recognized by vendor, product and serial, so it may be on
+another connector, unless another connected display is the one that was
+there. Without an EDID only the connector identifies it. A scale the mode
+doesn't support becomes the closest one, for another resolution the one
+that keeps the same size of things. Positions follow from the resulting
+sizes. Built-in panels that follow the accelerometer keep their own
+rotation.
 
 A display has one scale: when a change of it is saved, the other saved
 configurations with the display in the same resolution get it too, and
 the displays next to it move along, unless that leaves them overlapping
-or apart. Configurations whose scale differed before stay as they are.
+or apart. Saving anything else doesn't touch a scale that differs there.
 
 monitors.xml keeps its format; its configurations are now written in the
 order they were saved, the last one at the end. Copying a configuration
 also keeps its RGB range and color mode.
 
 /backends/monitor/display-settings covers new combinations, other
-connectors, a chosen refresh rate, changes in either direction, identical
+connectors, chosen refresh rates, changes in either direction, identical
 displays, missing modes, the lid and mirroring.
 ---
- src/backends/meta-monitor-config-manager.c  | 424 ++++++++++++-
+ src/backends/meta-monitor-config-manager.c  | 431 +++++++++++-
  src/backends/meta-monitor-config-store.c    | 171 +++--
  src/backends/meta-monitor-config-store.h    |   7 +
  src/backends/meta-monitor-config-utils.c    |   4 +-
  src/backends/meta-monitor-manager-private.h |   2 +
  src/backends/meta-monitor-manager.c         |  47 +-
  src/tests/meson.build                       |  11 +
- src/tests/monitor-display-settings-tests.c  | 659 ++++++++++++++++++++
- 8 files changed, 1237 insertions(+), 88 deletions(-)
+ src/tests/monitor-display-settings-tests.c  | 695 ++++++++++++++++++++
+ 8 files changed, 1274 insertions(+), 94 deletions(-)
  create mode 100644 src/tests/monitor-display-settings-tests.c
 
 diff --git a/src/backends/meta-monitor-config-manager.c b/src/backends/meta-monitor-config-manager.c
-index d9f5085..dc7dd50 100644
+index d9f5085..ad1bbe4 100644
 --- a/src/backends/meta-monitor-config-manager.c
 +++ b/src/backends/meta-monitor-config-manager.c
 @@ -727,28 +727,25 @@ scale_logical_monitor_width (MetaLogicalMonitorLayoutMode  layout_mode,
@@ -58,16 +63,22 @@ index d9f5085..dc7dd50 100644
  static MetaLogicalMonitorConfig *
 -create_preferred_logical_monitor_config (MetaMonitorManager           *monitor_manager,
 -                                         MetaMonitor                  *monitor,
-+create_logical_monitor_config (MetaMonitor                  *monitor,
-+                                         MetaMonitorMode              *mode,
-+                                         MtkMonitorTransform           transform,
-                                          int                           x,
-                                          int                           y,
-                                          float                         scale,
-                                          MetaColorMode                 color_mode,
-                                          MetaLogicalMonitorLayoutMode  layout_mode)
- {
+-                                         int                           x,
+-                                         int                           y,
+-                                         float                         scale,
+-                                         MetaColorMode                 color_mode,
+-                                         MetaLogicalMonitorLayoutMode  layout_mode)
+-{
 -  MetaMonitorMode *mode;
++create_logical_monitor_config (MetaMonitor                  *monitor,
++                               MetaMonitorMode              *mode,
++                               MtkMonitorTransform           transform,
++                               int                           x,
++                               int                           y,
++                               float                         scale,
++                               MetaColorMode                 color_mode,
++                               MetaLogicalMonitorLayoutMode  layout_mode)
++{
    int width, height;
 -  MtkMonitorTransform transform;
    MetaMonitorConfig *monitor_config;
@@ -84,7 +95,7 @@ index d9f5085..dc7dd50 100644
    if (mtk_monitor_transform_is_rotated (transform))
      {
        int temp = width;
-@@ -812,23 +809,236 @@ get_relevant_configs (MetaMonitorConfigManager *config_manager)
+@@ -812,23 +809,231 @@ get_relevant_configs (MetaMonitorConfigManager *config_manager)
    return configs;
  }
  
@@ -185,32 +196,31 @@ index d9f5085..dc7dd50 100644
 +}
 +
 +static MetaMonitorMode *
-+get_last_mode_for_monitor (MetaMonitorConfigManager *config_manager,
-+                           MetaMonitor              *monitor)
++get_initial_mode_for_monitor (MetaMonitorConfigManager *config_manager,
++                              MetaMonitor              *monitor)
 +{
-+  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
 +  MetaLogicalMonitorConfig *logical_monitor_config;
++  MetaMonitorMode *mode = NULL;
 +
-+  /* The size of a virtual display follows its viewer. */
-+  if (!meta_monitor_manager_has_hotplug_mode_update (monitor_manager) &&
-+      !meta_monitor_is_virtual (monitor))
++  /* An external display may now be on a dock or a cable, or share bandwidth
++   * with displays, that can't drive the mode it last used. It would stay black,
++   * so only a configuration saved for these monitors chooses another mode than
++   * the preferred one. */
++  if (!meta_monitor_is_builtin (monitor))
++    return meta_monitor_get_preferred_mode (monitor);
++
++  logical_monitor_config =
++    find_last_logical_monitor_config (config_manager, monitor);
++  if (logical_monitor_config)
 +    {
-+      logical_monitor_config =
-+        find_last_logical_monitor_config (config_manager, monitor);
-+      if (logical_monitor_config)
-+        {
-+          MetaMonitorConfig *monitor_config =
-+            logical_monitor_config->monitor_configs->data;
-+          MetaMonitorMode *mode;
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
 +
-+          mode = meta_monitor_get_mode_from_spec (monitor,
-+                                                  monitor_config->mode_spec);
-+          if (mode)
-+            return mode;
-+        }
++      mode = meta_monitor_get_mode_from_spec (monitor,
++                                              monitor_config->mode_spec);
 +    }
 +
-+  return meta_monitor_get_preferred_mode (monitor);
++  return mode ? mode : meta_monitor_get_preferred_mode (monitor);
 +}
 +
 +static MtkMonitorTransform
@@ -298,7 +308,6 @@ index d9f5085..dc7dd50 100644
    MetaLogicalMonitorLayoutMode layout_mode;
 -  MetaMonitorMode *monitor_mode;
 +  MetaLogicalMonitorConfig *logical_monitor_config;
-+  float scale;
  
    if ((meta_monitor_manager_get_capabilities (monitor_manager) &
         META_MONITOR_MANAGER_CAPABILITY_GLOBAL_SCALE_REQUIRED) &&
@@ -308,11 +317,8 @@ index d9f5085..dc7dd50 100644
 +      primary_monitor != monitor)
 +    {
 +      target_monitor = primary_monitor;
-+      monitor_mode = get_last_mode_for_monitor (config_manager, target_monitor);
++      monitor_mode = get_initial_mode_for_monitor (config_manager, target_monitor);
 +    }
-+
-+  if (meta_monitor_get_default_scale (target_monitor, monitor_mode, &scale))
-+    return scale;
 +
 +  logical_monitor_config =
 +    find_last_logical_monitor_config (config_manager, target_monitor);
@@ -325,7 +331,7 @@ index d9f5085..dc7dd50 100644
  
    return meta_monitor_manager_calculate_monitor_mode_scale (monitor_manager,
                                                              layout_mode,
-@@ -944,6 +1154,8 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
+@@ -944,6 +1149,8 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
      {
        MetaMonitor *monitor = l->data;
        MetaLogicalMonitorConfig *logical_monitor_config;
@@ -334,12 +340,12 @@ index d9f5085..dc7dd50 100644
  #ifndef G_DISABLE_ASSERT
        gboolean has_suggested_position;
  #endif
-@@ -962,18 +1174,19 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
+@@ -962,18 +1169,19 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
            break;
          }
  
 -      scale = compute_scale_for_monitor (config_manager, monitor,
-+      mode = get_last_mode_for_monitor (config_manager, monitor);
++      mode = get_initial_mode_for_monitor (config_manager, monitor);
 +      transform = get_last_transform_for_monitor (config_manager, monitor);
 +      scale = compute_scale_for_monitor (config_manager, monitor, mode,
                                           primary_monitor);
@@ -360,7 +366,7 @@ index d9f5085..dc7dd50 100644
        logical_monitor_config->is_primary = (monitor == primary_monitor);
        logical_monitor_configs = g_list_append (logical_monitor_configs,
                                                 logical_monitor_config);
-@@ -1284,7 +1497,7 @@ create_for_switch_config_all_mirror (MetaMonitorConfigManager *config_manager)
+@@ -1284,7 +1492,7 @@ create_for_switch_config_all_mirror (MetaMonitorConfigManager *config_manager)
        if (!mode)
          continue;
  
@@ -369,7 +375,7 @@ index d9f5085..dc7dd50 100644
                                           primary_monitor);
        best_scale = MAX (best_scale, scale);
  
-@@ -1418,11 +1631,188 @@ meta_monitor_config_manager_set_current (MetaMonitorConfigManager *config_manage
+@@ -1418,11 +1626,188 @@ meta_monitor_config_manager_set_current (MetaMonitorConfigManager *config_manage
    g_set_object (&config_manager->current_config, config);
  }
  
@@ -1040,10 +1046,10 @@ index b214838..90d235d 100644
      'suite': 'backend',
 diff --git a/src/tests/monitor-display-settings-tests.c b/src/tests/monitor-display-settings-tests.c
 new file mode 100644
-index 0000000..240b649
+index 0000000..b1b6c3f
 --- /dev/null
 +++ b/src/tests/monitor-display-settings-tests.c
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,695 @@
 +/*
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + *
@@ -1378,6 +1384,39 @@ index 0000000..240b649
 +}
 +
 +static void
++meta_test_external_refresh_rate (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++
++  load_configs ("", NULL);
++
++  /* An external display that was at its preferred 60 Hz first. */
++  connect_displays (&desk, NULL);
++  assert_refresh_rate (&desk, 60.0);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &desk), 0, 0, 2.0,
++                  MTK_MONITOR_TRANSFORM_90, 144.0);
++  keep_config (config);
++
++  /* 144 Hz may not work next to another display; the scale and the rotation
++   * do. */
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&laptop, 0, 0, 2880, 1800, 1.0);
++  assert_display (&desk, 2880, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 60.0);
++
++  start_new_session ();
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&desk, 2880, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 60.0);
++
++  /* What was saved for these displays stays as it is. */
++  connect_displays (&desk, NULL);
++  assert_display (&desk, 0, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 144.0);
++}
++
++static void
 +meta_test_other_connector (void)
 +{
 +  g_autoptr (MetaMonitorsConfig) config = NULL;
@@ -1403,7 +1442,7 @@ index 0000000..240b649
 +  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
 +  assert_refresh_rate (&laptop, 120.0);
 +  assert_display (&docked_desk, 1920, 0, 1080, 1920, 2.0);
-+  assert_refresh_rate (&docked_desk, 144.0);
++  assert_refresh_rate (&docked_desk, 60.0);
 +
 +  /* Another display of the same model isn't the same display. */
 +  other_desk.serial = "other desk";
@@ -1635,6 +1674,7 @@ index 0000000..240b649
 +  connect_displays (&laptop, &desk, NULL);
 +  g_assert_null (meta_monitor_get_logical_monitor (get_display_monitor (&laptop)));
 +  assert_display (&desk, 0, 0, 1920, 1080, 2.0);
++  assert_refresh_rate (&desk, 144.0);
 +
 +  meta_backend_test_set_is_lid_closed (META_BACKEND_TEST (backend), FALSE);
 +  meta_monitor_manager_lid_is_closed_changed (get_monitor_manager ());
@@ -1647,7 +1687,7 @@ index 0000000..240b649
 +    meta_logical_monitor_get_scale (
 +      meta_monitor_get_logical_monitor (get_display_monitor (&desk))),
 +    2.0, 0.001);
-+  assert_refresh_rate (&desk, 144.0);
++  assert_refresh_rate (&desk, 60.0);
 +}
 +
 +static void
@@ -1681,6 +1721,8 @@ index 0000000..240b649
 +                         meta_test_new_combination);
 +  meta_add_monitor_test ("/backends/monitor/display-settings/chosen-refresh-rate",
 +                         meta_test_chosen_refresh_rate);
++  meta_add_monitor_test ("/backends/monitor/display-settings/external-refresh-rate",
++                         meta_test_external_refresh_rate);
 +  meta_add_monitor_test ("/backends/monitor/display-settings/other-connector",
 +                         meta_test_other_connector);
 +  meta_add_monitor_test ("/backends/monitor/display-settings/change-everywhere",
