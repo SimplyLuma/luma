@@ -70,8 +70,8 @@ CLEARED_KEY = "cleared:"
 CLEARED_FILES_KEY = "cleared-files"
 # Cleared pages that are still in a copy of the library (see _clear_copies).
 CLEARED_COPIES_KEY = "cleared-copies"
-# Nothing deleted before secure_delete was always on is left in this file (see _scrub).
-SCRUBBED_KEY = "scrubbed"
+# The journal still holds what was cleared (see tidy).
+CLEARED_JOURNAL_KEY = "cleared-journal"
 
 
 def _erase_pages(connection: sqlite3.Connection, note_ids) -> None:
@@ -79,14 +79,6 @@ def _erase_pages(connection: sqlite3.Connection, note_ids) -> None:
     connection.executemany("DELETE FROM notes WHERE id=?", [(note_id,) for note_id in note_ids])
     connection.executemany("DELETE FROM metadata WHERE key=?", [
         (key + note_id,) for note_id in note_ids for key in ("mark:note:", "deleted-since:", NOTICE_KEY, "sync-version:")])
-
-
-def _scrub(connection: sqlite3.Connection) -> None:
-    """Once per file: written anew, without the remnants of what was edited or deleted while those were only let go."""
-    if connection.execute("SELECT 1 FROM metadata WHERE key=?", (SCRUBBED_KEY,)).fetchone() is None:
-        connection.execute("VACUUM")
-        with connection:
-            connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,'1')", (SCRUBBED_KEY,))
 
 
 def _tidy(path: Path) -> None:
@@ -109,7 +101,9 @@ class NotesStore:
         self.connection = sqlite3.connect(self.path)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys=ON")
-        self.connection.execute("PRAGMA secure_delete=ON")      # what is edited or deleted is overwritten, not only let go
+        # What is edited or deleted is overwritten, not only let go. SQLite as Luma and its Flatpak runtime have it is
+        # built so; this keeps it so with any other.
+        self.connection.execute("PRAGMA secure_delete=ON")
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=FULL")
         self._create_schema()
@@ -635,6 +629,8 @@ class NotesStore:
                 files |= set(self._cleared_files())
                 self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                                         (CLEARED_FILES_KEY, json.dumps(sorted(files))))
+            if gone:
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,'1')", (CLEARED_JOURNAL_KEY,))
             if gone and self.copies():
                 self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (
                     CLEARED_COPIES_KEY, json.dumps(sorted({*gone, *self._names(CLEARED_COPIES_KEY)}))))
@@ -643,25 +639,36 @@ class NotesStore:
             self.tidy()
         return gone
 
-    #: A window tidies in a thread: a file is written anew once, which takes half a second for 10,000 pages.
+    #: A window tidies in a thread: the copies can be as many and as large as it likes.
     tidies_aside = False
 
     def tidy(self) -> None:
-        """What was cleared leaves the disk: its files, the copies of the library, remnants and the journal. What
-        cannot be done now (another process is in the library, no room) is done at the next look."""
+        """What was cleared leaves the disk: its files, the copies of the library, and the journal, which is emptied into
+        the library. Nothing is written anew, so it never takes more room than what was cleared. What cannot be done now
+        (another process is in the library) is done at the next look."""
         if self.tidies_aside:
             Thread(target=_tidy, args=(self.path,)).start()
             return
         self.remove_cleared_files()
         self._clear_copies()
         try:
-            _scrub(self.connection)
             self.connection.execute("PRAGMA busy_timeout=0")        # it would keep writers waiting while it waits
-            self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            busy = self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            if not busy and self._has(CLEARED_JOURNAL_KEY):
+                with self.connection:
+                    self.connection.execute("DELETE FROM metadata WHERE key=?", (CLEARED_JOURNAL_KEY,))
         except sqlite3.Error as error:
-            print(f"luma-notes: remnants in the library stay until the next look: {error}", file=sys.stderr)
+            print(f"luma-notes: the library's journal stays until the next look: {error}", file=sys.stderr)
         finally:
             self.connection.execute("PRAGMA busy_timeout=5000")
+
+    def untidy(self) -> bool:
+        """Whether something that was cleared may still be on the disk."""
+        return self._has(CLEARED_FILES_KEY, CLEARED_COPIES_KEY, CLEARED_JOURNAL_KEY)
+
+    def _has(self, *keys: str) -> bool:
+        return self.connection.execute(f"SELECT 1 FROM metadata WHERE key IN ({','.join('?' * len(keys))})",
+                                       keys).fetchone() is not None
 
     def copies(self) -> list[str]:
         """The safety copies beside the library (_backup_before_v70_write)."""
@@ -685,11 +692,10 @@ class NotesStore:
                     copy.execute("PRAGMA secure_delete=ON")
                     with copy:
                         _erase_pages(copy, pages)
-                    _scrub(copy)
                 finally:
                     copy.close()
             except sqlite3.Error as error:
-                left = True
+                left = left or isinstance(error, sqlite3.OperationalError)      # not a library: it goes after its days
                 print(f"luma-notes: cleared pages are still in {name}: {error}", file=sys.stderr)
         if not left:
             with self.connection:       # unless another process cleared more meanwhile
@@ -751,8 +757,9 @@ class NotesStore:
                 except OSError:
                     left.append(name)
             if left:
-                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
-                                        (CLEARED_FILES_KEY, json.dumps(left)))
+                if left != self._cleared_files():
+                    self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                            (CLEARED_FILES_KEY, json.dumps(left)))
             else:
                 self.connection.execute("DELETE FROM metadata WHERE key=?", (CLEARED_FILES_KEY,))
 

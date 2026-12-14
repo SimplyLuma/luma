@@ -131,14 +131,55 @@ class CountTests(Library):
         self.assertEqual(self.each_day(40), [])
         self.assertIsNone(self.store.get_note(note).deleted_at)
 
-    def test_a_page_with_a_notice_not_answered_is_held_once(self):
+    def noticed(self):
+        """A page deleted elsewhere with words the account never got."""
         note = self.page(deleted=False)
         self.store.trash_synced_note(note, expected=self.store.get_note(note), notice='edited',
                                      deletion={'scope': 's', 'rev': 1, 'etag': 'e'})
         self.look()
-        self.assertEqual(self.each_day(30), [])
-        self.assertEqual(self.left(note), 1)
+        return note
+
+    def shown(self, note):
+        clearing.notice_shown(self.store, [note], self.computer.now)
+
+    def test_a_notice_gives_a_week_more_from_when_it_was_shown(self):
+        for day, total in ((0, 37), (3, 37), (29, 37), (30, 37), (50, 57), (70, 77), (84, 90), (89, 90), (None, 90)):
+            for answered in (False, True):
+                with self.subTest(shown=day, answered=answered):
+                    note = self.noticed()
+                    if day is not None:
+                        self.assertEqual(self.each_day(day), [])
+                        self.shown(note)
+                        self.assertEqual(self.left(note), total - day)
+                        if answered:
+                            self.store.answer_deletion_notices([note])
+                    self.assertEqual(self.each_day(total - (day or 0) - 1), [])
+                    self.assertEqual(self.left(note), 1)
+                    self.assertEqual(self.each_day(1), [note])
+
+    def test_shown_again_at_every_start_gives_no_more(self):
+        note = self.noticed()
+        for _ in range(36):
+            self.shown(note)
+            self.assertEqual(self.each_day(1), [])
         self.assertEqual(self.each_day(1), [note])
+
+    def test_shown_after_a_long_time_off_does_not_hide_that_from_the_next_look(self):
+        note, other = self.noticed(), self.page('Other')
+        self.look()
+        self.computer.off(60)
+        self.shown(note)            # the window says it first, then it looks
+        self.store.answer_deletion_notices([note])
+        self.assertEqual(self.look(), [])
+        self.assertEqual((self.left(note), self.left(other)), (7, 7))
+        self.assertEqual(self.each_day(6), [])
+        self.assertEqual(set(self.each_day(1)), {note, other})
+
+    def test_off_for_long_before_the_notice_was_shown(self):
+        note = self.noticed()
+        self.computer.off(200)
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.left(note), 7)
 
     def test_notes_opened_rarely_clears_too(self):
         for every in (6, 8, 10, 29, 40):
@@ -152,8 +193,8 @@ class CountTests(Library):
                     held += self.left(page) == 7 and days > 23      # held from this look on
                     self.assertLessEqual(self.left(page), max(30 - days, 7))
                     self.look()
-                    self.assertLess(days, 37 + 2 * every)
-                self.assertLessEqual(held, 1)
+                    self.assertLess(days, 37 + 3 * every)
+                self.assertLessEqual(held, 2, "and moved once, when it ran out with nobody looking")
 
     def test_the_days_shown_are_the_days_it_has(self):
         for away in (0, 10, 25, 60):
@@ -249,6 +290,30 @@ class ClockTests(Library):
         self.computer.passes(2)
         self.assertEqual(self.look(), [])
         self.assertEqual(self.left(self.note), 7)
+
+    def test_a_library_put_back_from_a_hold(self):
+        """The page has the time it had left when the copy was made, at least a day, and that once."""
+        self.each_day(24)
+        self.computer.off(8)
+        self.look()                             # held for 7 days
+        for used, has in ((2, 5), (4, 1)):
+            self.assertEqual(self.each_day(used), [])
+            self.computer.passes(.5 if has == 1 else 0)
+            self.assertEqual(self.look(), [])
+            saved = self.store.connection.execute('SELECT key,value FROM metadata').fetchall()
+            self.computer.passes(20)            # and then the library as it was 20 days ago
+            with self.store.connection:
+                self.store.connection.execute('DELETE FROM metadata')
+                self.store.connection.executemany('INSERT INTO metadata VALUES(?,?)', map(tuple, saved))
+            self.assertEqual(self.look(), [])
+            self.assertEqual(self.left(self.note), has)
+            if has > 1:                         # back to the hold, as if nothing had been put back
+                with self.store.connection:
+                    self.store.connection.executemany('UPDATE metadata SET value=? WHERE key=?',
+                                                      [(value, key) for key, value in saved])
+                self.computer.running -= 20 * DAY
+                self.computer.date -= 20 * DAY
+        self.assertEqual(self.each_day(1), [self.note])
 
     def test_a_clock_row_that_cannot_be_read(self):
         with self.store.connection:

@@ -12,11 +12,19 @@ early. The library keeps the seconds that have passed as far as this computer ca
 A page's own count starts at the first look that finds it deleted, and again when its text or its deletion
 changed since. So it starts when this device learns of a deletion, however old that is.
 
-A page that is due within a week when the person may not have seen that (no look for more than a week: the computer
-was off, the clock jumped, an older copy of the library was put back; or its notice is not answered) is held for a
-week from then on. That hold is written down with the page and given once, so no look ever renews it.
+A page the person may not have had the chance to look at is held for a week more:
 
-The safety copies beside the library (``notes.sqlite3.before-*``) are counted and removed in the same way.
+- one that is due within a week after no look for more than a week (the computer was off, the clock jumped, an older
+  copy of the library was put back): from that look on;
+- one with a notice, as it has words the account never got: after its 30 days, but not before a Notes window showed
+  the notice. Shown late or never, it goes 90 days after this device learned of the deletion.
+
+That hold is written down with the page and given once, so no look ever renews it. Only when it ran out with nobody
+looking (a library put back from then), the page gets the time it had left, at least a day; that once, too.
+
+The safety copies beside the library (``notes.sqlite3.before-*``) are removed after 30 counted days as well.
+
+Any write in the library starts a sync. So with nothing in Recently Deleted no look writes anything.
 """
 from __future__ import annotations
 
@@ -33,13 +41,16 @@ import time
 CLEARING = True
 
 KEEP_DAYS = 30
+#: A page whose notice was never shown goes after this many.
+LATEST_DAYS = 90
 DAY = 86400
 #: No look for this long, and what would go soon is held for as long, once.
 AWAY = 7 * DAY
-#: Looks closer together than this, with nothing new among the pages, write nothing.
+#: The clock is written this often while there are deleted pages. The copies do without: their time is as provable later.
 WRITE_EVERY = 3600
 CLOCK_KEY = "deletion-clock"
 SINCE_KEY = "deleted-since:"
+COPY = "copy"
 OFFERED_KEY = "sync-clears"
 STANDALONE = "notes-app"
 
@@ -101,30 +112,65 @@ def _seen(store) -> dict[str, str]:
         "SELECT key,value FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
 
 
-def _counts(store, stamps: dict[str, str], known: dict, clock: dict) -> dict[str, dict]:
-    """{page or copy: {stamp, elapsed, hold}} for each of ``stamps``: the count it started at, now when it was not seen
-    yet, and the one its hold ends at, when it has one."""
+def _counts(store, stamps: dict[str, str], known: dict, clock: dict, shown=()) -> tuple[dict[str, dict], dict[str, float]]:
+    """{page or copy: what is written down for it} for each of ``stamps``, and {page or copy: the seconds it has left}.
+    Written down: its stamp, the count it started at (``elapsed``), the one its notice was ``shown`` at (now, for those in
+    ``shown``), the one its ``hold`` ends at, and the one that hold was ``moved`` at."""
     elapsed, seen, unanswered = clock["elapsed"], _seen(store), store.deletion_notices()
-    away = bool(known) and elapsed - float(known.get("elapsed", 0)) > AWAY
-    found = {}
+    looked = float(known.get("elapsed", elapsed))
+    rows, left = {}, {}
     for name, stamp in stamps.items():
         row = {"stamp": stamp, "elapsed": elapsed}
         try:
             before = json.loads(seen.get(name, "{}"))
             if before.get("stamp") == stamp:
                 row["elapsed"] = min(elapsed, float(before["elapsed"]))
-                if "hold" in before:
-                    row["hold"] = float(before["hold"])
+                row.update({key: float(before[key]) for key in ("shown", "hold", "moved") if key in before})
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
-        if "hold" not in row and (away or name in unanswered) and _left(row, elapsed) < AWAY:
-            row["hold"] = elapsed + AWAY
-        found[name] = row
-    return found
+        if name in shown:
+            row.setdefault("shown", elapsed)
+        noticed = name in unanswered or "shown" in row
+        has = _ends(row, noticed) - elapsed
+        if stamp == COPY:
+            pass
+        elif "hold" not in row:
+            if elapsed - looked > AWAY > has:
+                row["hold"] = elapsed + AWAY
+            elif noticed and has <= AWAY:
+                row["hold"] = elapsed + has
+        elif elapsed - looked > DAY > has and "moved" not in row:
+            row.update(hold=elapsed + max(DAY, row["hold"] - looked), moved=elapsed)
+        rows[name], left[name] = row, _ends(row, noticed) - elapsed
+    return rows, left
 
 
-def _left(row: dict, elapsed: float) -> float:
-    return max(row["elapsed"] + KEEP_DAYS * DAY, row.get("hold", 0)) - elapsed
+def _ends(row: dict, noticed: bool) -> float:
+    ends = row["elapsed"] + KEEP_DAYS * DAY
+    if "hold" in row:
+        return max(ends, row["hold"])
+    if noticed:
+        return min(max(ends, row.get("shown", float("inf"))) + AWAY, row["elapsed"] + LATEST_DAYS * DAY)
+    return ends
+
+
+def _new_rows(store, rows: dict[str, dict]) -> list[tuple[str, str]]:
+    seen = _seen(store)
+    return [(SINCE_KEY + name, text) for name, row in rows.items()
+            if (text := json.dumps(row, sort_keys=True)) != seen.get(name)]
+
+
+def notice_shown(store, note_ids, now: Clock | None = None) -> None:
+    """A Notes window shows the notice about these pages. The clock stays as the last look left it: the next one has to
+    see how long ago that was."""
+    if not CLEARING:
+        return
+    with store.connection:
+        store.connection.execute("BEGIN IMMEDIATE")
+        known, pages = _read(store, CLOCK_KEY), store.deleted_stamps()
+        rows, _left = _counts(store, {i: pages[i] for i in note_ids if i in pages}, known,
+                              _counted(known, now or clock_now()), shown=note_ids)
+        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", _new_rows(store, rows))
 
 
 def offered(store, by: str | None) -> None:
@@ -189,9 +235,8 @@ def days_left(store, now: Clock | None = None) -> dict[str, int]:
     if not CLEARING:
         return {}
     known = _read(store, CLOCK_KEY)
-    clock = _counted(known, now or clock_now())
-    return {note_id: max(1, round(_left(row, clock["elapsed"]) / DAY))
-            for note_id, row in _counts(store, store.deleted_stamps(), known, clock).items()}
+    _rows, left = _counts(store, store.deleted_stamps(), known, _counted(known, now or clock_now()))
+    return {note_id: max(1, round(seconds / DAY)) for note_id, seconds in left.items()}
 
 
 def days_left_line(days: int) -> str:
@@ -207,20 +252,19 @@ def clear_due(store, now: Clock | None = None) -> list[str]:
         known = _read(store, CLOCK_KEY)
         clock = _counted(known, now or clock_now())
         pages = store.deleted_stamps()
-        counts = _counts(store, {**pages, **dict.fromkeys(store.copies(), "copy")}, known, clock)
-        rows, kept = {name: json.dumps(row, sort_keys=True) for name, row in counts.items()}, _seen(store)
-        if (known.get("boot") == clock["boot"] and rows == kept
-                and clock["elapsed"] - float(known["elapsed"]) < WRITE_EVERY):
-            return []
-        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", [
-            (CLOCK_KEY, json.dumps(clock, sort_keys=True)),
-            *((SINCE_KEY + name, row) for name, row in rows.items() if row != kept.get(name))])
-        store.connection.executemany("DELETE FROM metadata WHERE key=?",
-                                     [(SINCE_KEY + name,) for name in kept.keys() - rows.keys()])
-    due = {name for name, row in counts.items() if _left(row, clock["elapsed"]) <= 0}
+        rows, left = _counts(store, {**pages, **dict.fromkeys(store.copies(), COPY)}, known, clock)
+        due = {name for name, seconds in left.items() if seconds <= 0}
+        new, gone = _new_rows(store, rows), _seen(store).keys() - rows.keys()
+        late = bool(pages) and (known.get("boot") != clock["boot"]
+                                or clock["elapsed"] - float(known["elapsed"]) >= WRITE_EVERY)
+        if new or late:
+            new.append((CLOCK_KEY, json.dumps(clock, sort_keys=True)))
+        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", new)
+        store.connection.executemany("DELETE FROM metadata WHERE key=?", [(SINCE_KEY + name,) for name in gone])
     cleared = store.clear_deleted({name: pages[name] for name in due & pages.keys()})
     store.remove_copies(due - pages.keys())
-    store.tidy()
+    if not cleared and store.untidy():
+        store.tidy()
     if cleared:
         print(f"luma-notes: {len(cleared)} page(s) left Recently Deleted after {KEEP_DAYS} days", file=sys.stderr)
     return cleared

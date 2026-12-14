@@ -22,6 +22,14 @@ class Disk(base.Library):
         return {path.name.split("-", 2)[1] if ".before-" in path.name else path.name
                 for path in self.path.parent.glob("notes.sqlite3*") if WORDS in path.read_bytes()}
 
+    def journal(self):
+        return self.path.with_name(self.path.name + "-wal").stat()
+
+    def files_now(self):
+        """What a watcher of the directory goes by."""
+        return {path.name: (path.stat().st_size, path.stat().st_ctime_ns) for path in self.path.parent.iterdir()
+                if not path.name.endswith("-shm")}
+
     def clear(self, *ids):
         stamps = self.store.deleted_stamps()
         with redirect_stderr(io.StringIO()):
@@ -43,15 +51,31 @@ class RemnantTests(Disk):
         self.store.tidy()
         self.assertEqual(self.holding(), set())
 
-    def test_remnants_from_before_go_once(self):
-        self.store.connection.execute("PRAGMA secure_delete=OFF")       # as the library was kept until now
-        note = self.store.create_note(title="Page", body="Zebrawords " * 2000)
-        self.store.update_note(note.id, title="Page", body="short")
-        self.store.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        self.assertEqual(self.holding(), {"notes.sqlite3"})
+    def test_the_journal_takes_no_more_room_than_what_was_cleared(self):
+        """A nearly full disk: the library is never written anew for one page."""
+        self.store.create_note(title="Large", body="Quaggawords " * 400_000)
+        page = self.page(body="Zebrawords " * 2000)
         self.look()
-        self.assertEqual(self.holding(), set())
-        self.assertEqual(self.store.get_note(note.id).body, "short")
+        reader = sqlite3.connect(self.path, isolation_level=None)       # so the journal stays to be looked at
+        self.addCleanup(reader.close)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM notes").fetchone()
+        self.store.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        before = self.journal().st_size
+        self.clear(page)
+        self.assertLess(self.journal().st_size - before, 200_000)
+        reader.execute("COMMIT")
+        self.look()
+        self.assertEqual((self.holding(), self.store.untidy()), (set(), False))
+
+    def test_the_journal_is_emptied_when_a_copy_cannot_be_cleared(self):
+        page = self.page(body="Zebrawords")
+        self.copy("v70")
+        with base.mock.patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError("database or disk is full")):
+            self.clear(page)
+        self.assertEqual((self.holding(), self.store.untidy()), ({"v70"}, True))
+        self.look()
+        self.assertEqual((self.holding(), self.store.untidy()), (set(), False))
 
     def test_the_journal_goes_at_the_next_look_when_another_process_reads(self):
         page = self.page(body="Zebrawords")
@@ -67,6 +91,61 @@ class RemnantTests(Disk):
         self.computer.passes(.1)
         self.look()
         self.assertEqual(self.holding(), set())
+
+
+class QuietTests(Disk):
+    def quiet(self):
+        before = self.files_now()
+        for _ in range(24 * 12):
+            self.computer.passes(1 / 24)
+            self.look()
+            self.assertEqual(self.files_now(), before)
+        self.computer.off(1)                # and after a restart
+        self.look()
+        self.assertEqual(self.files_now(), before)
+
+    def test_nothing_deleted_nothing_written(self):
+        self.store.create_note(title="Page")
+        self.look()
+        self.quiet()
+
+    def test_after_the_last_one_went_or_came_back(self):
+        back, gone = self.page(), self.page()
+        self.look()
+        self.computer.passes(1)
+        self.look()
+        self.store.restore_note(back)
+        self.clear(gone)
+        self.look()
+        self.assertEqual(self.store.untidy(), False)
+        self.quiet()
+
+    def test_with_a_copy_beside_the_library(self):
+        """It still goes after its 30 days."""
+        self.store.create_note(title="Page")
+        name = self.copy("v70")
+        self.look()
+        self.quiet()
+        self.assertEqual(self.store.copies(), [name])
+        self.each_day(16)
+        self.assertEqual(self.store.copies(), [name])
+        self.each_day(1)
+        self.assertEqual(self.store.copies(), [])
+        self.look()
+        self.quiet()
+
+    def test_with_a_copy_that_is_no_library(self):
+        """Nothing can be taken out of it: not tried for ever, and it goes after its days."""
+        page = self.page()
+        name = self.path.name + ".before-ink-x"
+        (self.path.parent / name).write_bytes(b"not a library" * 999)
+        self.look()
+        self.clear(page)
+        self.look()
+        self.quiet()
+        with redirect_stderr(io.StringIO()):
+            self.each_day(17)
+        self.assertEqual(self.store.copies(), [])
 
 
 class CopyTests(Disk):
