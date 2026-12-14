@@ -57,7 +57,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _part_ok, _stat_key, _use, apart, BLOCK, database_digest, database_files,
+    _bytes_key, _device_names, _inode, _part_ok, _stat_key, _use, apart, BLOCK, database_digest, database_files, read_database, shares,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -1069,20 +1069,23 @@ class AppData(Journal, Versions, Return):
                 continue
             members = [rel, *(rel + suffix for suffix in SQLITE_SUFFIXES if rel + suffix in regular)]
             key, was = [keys[member] for member in members], seen.get(rel)
-            if was and was[2] and was[2][0] == key:
-                content = was[2][1]
+            sample = None
+            if was and was[2] and was[2][0] == key and len(was[2]) == 3:
+                _key, content, sample = was[2]
             elif any(files[member].get("large") for member in members):
                 content = None                              # too large to copy: by its bytes
             else:
-                content = database_digest(folder, rel, members, self.root / f".db-{secrets.token_hex(4)}")
+                content, sample = read_database(folder, rel, members, self.root / f".db-{secrets.token_hex(4)}")
             content = content or hashlib.sha256("+".join(files[m]["h"] for m in members if not m.endswith("-shm")).encode()).hexdigest()
             files[rel]["c"] = content
-            now_seen[rel][2] = [key, content]
+            now_seen[rel][2] = [key, content, sample]
         if now_seen != seen:
             temporary = cache_path.with_suffix(".seen-tmp")
             temporary.write_text(json.dumps(now_seen))
             temporary.chmod(0o600)
             temporary.replace(cache_path)
+        if base is not None:
+            self._remember_rows(target, account, now_seen)
         arch_files = {arch: dict(rows) for arch, rows in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
@@ -1109,8 +1112,7 @@ class AppData(Journal, Versions, Return):
         if info.get("emptied") == inode:
             return True
         opened, wiped = float(self.local.get(f"opened:{app}", 0) or 0), info.get("wiped")
-        ran = opened >= float(info.get("last_synced") or 0) and bool(opened) or self.use_log.count(app) != (info.get("use_synced") or 0)
-        if inode == info.get("folder") and not set(info.get("beside") or ()) - set(beside) and ran and (
+        if inode == info.get("folder") and not set(info.get("beside") or ()) - set(beside) and self._ran(app) and (
                 not wiped or opened <= wiped + QUIET_SECONDS * 2):       # the watcher may tell of the close a moment later
             self.set_info(app, emptied=inode, wiped=None)
             return True
@@ -1128,12 +1130,61 @@ class AppData(Journal, Versions, Return):
         theirs = state_of(remote, self.arch, known=known, own=own)      # also its own large file may be gone here: it can't come back from the account
         return decide(before, ours, theirs or State(""), app_open=False)
 
+    def _rows(self, target: Target) -> dict[str, list]:
+        """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample]}."""
+        try:
+            return json.loads(self._manifest_path(target).with_suffix(".rows").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _remember_rows(self, target: Target, account: dict[str, dict], seen: dict[str, list]) -> None:
+        was, now = self._rows(target), {}
+        for rel, entry in account.items():
+            if entry.get("c") and rel in seen and seen[rel][2] and seen[rel][2][1] == entry["c"]:
+                now[rel] = [entry["c"], seen[rel][0][0], seen[rel][2][2]]
+            elif rel in was and was[rel][0] == entry.get("c"):
+                now[rel] = was[rel]
+        if now != was:
+            path = self._manifest_path(target).with_suffix(".rows")
+            temporary = path.with_suffix(".rows-tmp")
+            temporary.write_text(json.dumps(now))
+            temporary.chmod(0o600)
+            temporary.replace(path)
+
+    def _ran(self, app: str) -> bool:
+        """Whether the app ran here since this device synced it last."""
+        opened, info = float(self.local.get(f"opened:{app}", 0) or 0), self.info(app)
+        return bool(opened) and opened >= float(info.get("last_synced") or 0) or self.use_log.count(app) != (info.get("use_synced") or 0)
+
+    def _gone(self, base: dict, look: dict) -> tuple[list[str], list[str], int]:
+        """What of the common state isn't in the folder any more, not under another name either; what is another file now;
+        and how many it had."""
+        was, now = view(base, self.arch), view(look, self.arch)
+
+        def what(entry: dict) -> set[str]:
+            return {"l:" + entry["to"]} if entry["t"] == "l" else {entry[key] for key in ("c", "h") if entry.get(key)}
+        files = {rel: entry for rel, entry in was.items() if entry["t"] != "d" and (unit_of(rel) == rel or unit_of(rel) not in was)}
+        have = {one for entry in now.values() if entry["t"] != "d" for one in what(entry)}
+        there = {rel for rel in files if rel in now and now[rel]["t"] != "d"}
+        return ([rel for rel in files if rel not in there and not what(files[rel]) & have],
+                [rel for rel in there if not what(files[rel]) & what(now[rel]) and rel not in SETTINGS_KEYFILES], len(files))
+
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
-        """Another folder than was synced last, and nothing in it is from then (a reinstall): nobody deleted what it lacks."""
-        if self.info(target.app).get("folder") in (None, _inode(target.folder)):
+        """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
+        no common state. In another folder than was synced last, everything of that state has to be there, or a database
+        that came from its. In the same one: a database that is another one, or most of the files gone while the app
+        didn't run; an empty one has its own rule (_emptied)."""
+        gone, changed, count = self._gone(base, look)
+        moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
+        if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
-        mine, files = state_of(look, self.arch).files, state_of(base, self.arch).files      # type: ignore[union-attr]
-        return not any(not entry.kind == "settings" and rel in mine and mine[rel].digest == entry.digest for rel, entry in files.items())
+        seen, rows = self._seen(target), self._rows(target)
+        for rel in changed:
+            entry, known = (seen.get(rel) or [None, None, None]), rows.get(rel)
+            same = shares(known[2], entry[2][2]) if known and entry[2] else None
+            if moved and not same or same is False and entry[0][0] != known[1]:     # type: ignore[index]
+                return True
+        return bool(gone) if moved else 2 * len(gone) > count and not self._ran(target.app)
 
     # -- other versions: whole states in the account, found there by every device
 
@@ -1380,9 +1431,9 @@ class AppData(Journal, Versions, Return):
             if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
             if choice.act is Act.SEND:
-                if not choice.keep and base and head and self._replaces_older(target, base, look):
+                if not choice.keep and base and head and (older := self._replaces_older(target, base, look)):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
-                                              "_device_name": head.get("device_name")}, winner=self.device_name, notice=False)
+                                              "_device_name": head.get("device_name")}, winner=self.device_name, notice=older == "most")
                 if label == target.old_zone:
                     self._note_old(target, old, remote)                                     # type: ignore[arg-type]
                 self.set_info(app, since_new=(head or {}).get("since") or self.now())

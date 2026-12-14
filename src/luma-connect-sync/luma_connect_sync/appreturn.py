@@ -21,13 +21,15 @@ OLD_PLACE_DAYS = 90              # the place versions before 3 use is emptied th
 class Return:
     """App data that was on this device before, or in the place older versions of Luma used."""
 
-    def _replaces_older(self, target: Target, base: dict, look: dict) -> bool:
-        """What goes out is from another folder than was synced last, or an older file takes a newer one's place (a copy put
-        back): the state before is kept."""
-        now = view(look, self.arch)
-        return self.info(target.app).get("folder") not in (None, _inode(target.folder)) or any(
+    def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
+        """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
+        back), or most files are gone ("most"): the state before is kept."""
+        now, gone = view(look, self.arch), self._gone(base, look)
+        if 2 * len(gone[0]) > gone[2] and not look["emptied"]:
+            return "most"
+        return "older" if self.info(target.app).get("folder") not in (None, _inode(target.folder)) or any(
             entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
-            for rel, entry in view(base, self.arch).items())
+            for rel, entry in view(base, self.arch).items()) else ""
 
     def _old_base(self, target: Target) -> dict | None:
         for path in (self._manifest_path(target, old=True),):

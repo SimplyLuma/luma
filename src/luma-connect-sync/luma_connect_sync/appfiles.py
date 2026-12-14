@@ -218,9 +218,18 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
+SAMPLE = 64                      # this many rows of a database are remembered, by digest (shares)
+
+
 def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -> str | None:
-    """What is in a SQLite database: its tables and rows, not how the file holds them, with what is still in its log.
-    Read from a copy. None where it can't be told (another kind of database, a module this device hasn't)."""
+    """What is in a SQLite database (read_database)."""
+    return read_database(folder, rel, members, scratch)[0]
+
+
+def read_database(folder: Path, rel: str, members: list[str], scratch: Path) -> tuple[str | None, list[str] | None]:
+    """What is in a SQLite database: its tables and rows, not how the file holds them, with what is still in its log; and
+    the SAMPLE rows with the smallest digests. Read from a copy. None where it can't be told (another kind of database,
+    a module this device hasn't)."""
     scratch.mkdir(mode=0o700)
     try:
         for member in members:
@@ -228,13 +237,16 @@ def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -
                 shutil.copyfile(folder / member, scratch / ("db" + member[len(rel):]), follow_symlinks=False)
         with contextlib.closing(sqlite3.connect(scratch / "db")) as db:
             db.text_factory = bytes
-            digest = hashlib.sha256()
+            digest, sample = hashlib.sha256(), set()
 
-            def add(row: tuple) -> None:
-                for value in row:
-                    data = value if isinstance(value, bytes) else repr(value).encode()
-                    digest.update(f"{type(value).__name__}:{len(data)}:".encode() + data)
-                digest.update(b"\n")
+            def add(row: tuple, table: bytes | None = None) -> None:
+                line = b"".join(f"{type(value).__name__}:{len(data)}:".encode() + data for value in row
+                                for data in (value if isinstance(value, bytes) else repr(value).encode(),)) + b"\n"
+                digest.update(line)
+                if table is not None:
+                    sample.add(hashlib.sha256(table + b"\n" + line).hexdigest()[:16])
+                    if len(sample) > SAMPLE * 64:
+                        sample.difference_update(sorted(sample)[SAMPLE:])
             for pragma in ("user_version", "application_id", "encoding"):
                 add(db.execute(f"PRAGMA {pragma}").fetchone())
             tables = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
@@ -243,12 +255,24 @@ def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -
                 if row[0] == b"table" and not (row[3] or b"").upper().startswith(b"CREATE VIRTUAL"):
                     name = row[1].decode().replace('"', '""')
                     for values in db.execute(f'SELECT * FROM "{name}" NOT INDEXED'):
-                        add(values)
-            return digest.hexdigest()
+                        add(values, row[1])
+            return digest.hexdigest(), sorted(sample)[:SAMPLE]
     except (sqlite3.Error, OSError, UnicodeDecodeError):
-        return None
+        return None, None
     finally:
         remove_tree(scratch)
+
+
+def shares(before: list[str] | None, now: list[str] | None) -> bool | None:
+    """Whether a database came from the one ``before`` was: half of the rows that can be compared are still in it.
+    None: its sample doesn't tell."""
+    if before is None or now is None:
+        return None
+    if len(now) == SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
+        before = [row for row in before if row <= now[-1]]
+        if not before:
+            return None
+    return not before or 2 * len(set(before) & set(now)) >= len(before)
 
 
 def travels(manifest: dict) -> int:
