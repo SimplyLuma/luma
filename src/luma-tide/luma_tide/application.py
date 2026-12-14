@@ -236,6 +236,8 @@ class TideApplication(Adw.Application):
             # True once for a library whose tracks predate multi-artist
             # credits: every source is read again, even if unchanged.
             reindex = self.store.consume_pending_artist_reindex()
+            # And once for local songs scanned before this build read tags.
+            untagged = self.store.consume_untagged_scan(self.indexer.reads_tags)
             if not self.store.sources():
                 music = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or Path.home() / "Music")
                 self.store.add_source("This device", "local-folder", music, local=True)
@@ -250,7 +252,7 @@ class TideApplication(Adw.Application):
                             self.store.set_sync_marker(source.id, None)
                     self.scan_source(source, quiet=True)
                 elif source.local:
-                    self.scan_source(source, quiet=True, force=reindex)
+                    self.scan_source(source, quiet=True, force=reindex or untagged)
             self._rebuild_monitors()
         except Exception:
             log.exception("Tide startup failed while preparing the library's sources")
