@@ -190,6 +190,18 @@ class Found(unittest.TestCase):
                           '["sync", "Desk"], ["reinstall", "Desk", "reset", 3, 7]]',
                           "again", "library")
 
+    def test_installed_again_where_settings_were_all_there_was(self) -> None:
+        """21: a new folder with the app's own settings in it is a first start, too (again with many resets, 10 and 172)."""
+        self.good('[["edit", "Desk", "set", 1, 1], ["sync", "Desk"], ["reinstall", "Desk", "reset", 1, 4], ["edit", "Desk", "first", 0, 5], ["edit", "Desk", "set", 1, 6]]',
+                  "again", "both")
+        self.good('[["edit", "Desk", "set", 1, 1], ["sync", "Desk"], ["edit", "Desk", "doc", 1, 4], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 10], ["edit", "Lap", "set", 2, 13]]',
+                  "again", "docs")
+
+    def test_an_empty_library_reset_twice(self) -> None:
+        """35: also between two empty libraries the account's stays (again with many resets, 168)."""
+        self.good('[["edit", "Desk", "start", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 3], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 5]]',
+                  "again", "library")
+
     def test_a_chosen_version_is_deleted_elsewhere_meanwhile(self) -> None:
         """7, 14: the choice is refused, and what was kept for it goes: the other device's sweep may have taken its pieces, so it
         was a version nobody could open (picks, 300 and 397)."""
