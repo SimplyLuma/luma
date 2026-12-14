@@ -120,7 +120,7 @@ def separate(base: Content, one: Content, two: Content) -> bool:
     a, b = changes(base, one), changes(base, two)
     if any(is_db(rel) for rel in (*a, *b)):
         return False
-    return all(a[rel] == b[rel] or rel == SETTINGS for rel in a.keys() & b.keys())
+    return all(a[rel] == b[rel] or rel == SETTINGS and a[rel] and b[rel] for rel in a.keys() & b.keys())
 
 
 def combined(base: Content, one: Content, two: Content) -> list[tuple[Content, str]]:
@@ -158,7 +158,7 @@ def allowed(base: Content | None, local: Content, remote: Content, *, app_open: 
     if mine and not theirs:
         return {("SEND", "")} | ({("HOLD", "")} if app_open else set())
     if app_open:
-        return {("HOLD", ""), ("HOLD", "local"), ("HOLD", "remote")}
+        return {("HOLD", ""), ("HOLD", "local"), ("HOLD", "remote"), ("SEND", "remote")}     # a SEND waits for the app to close
     if theirs and not mine:
         return {("TAKE", "")}
     if separate(old, local, remote):

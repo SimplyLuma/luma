@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app_state_model import DB, Content, Fault, Oracle, allowed, combined, edit, is_db, is_large, key, rows_of, separate, show, torn  # noqa: E402
 
 NAMES = ("Desk", "Lap", "Tab")
-ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=first-sync
+ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=REASON,REASON
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
 PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat")
@@ -626,13 +626,13 @@ def by_decide(base, local, head, is_open, here, there, ideal, d):
     old = base["content"] if base else None
     me = ideal.dev[d]
     said = appstate.decide(state(old, ident(old), "", base["device"], base["used"]) if base else None,
-                           state(local, ident(local), ident(old) if old else "", d, me["used"]),
+                           state(local, ident(local), ident(old) if old else "", d, here or (base and base["used"])),
                            state(remote, ident(remote), "", head["device"] if head else "", head["used"] if head else None), app_open=is_open)
     act, kept = said.act.name, said.keep
     a, b = ideal.when(here), ideal.when(there)
     used = None if a is None or b is None else (a > b) - (a < b)
     options = allowed(old, local, remote, app_open=is_open, used=used, local_used=bool(here), remote_used=bool(there))
-    if "first-sync" in ACCEPT and base is None and (act, kept) == ("TAKE", "local"):
+    if said.reason in ACCEPT and (act, kept) not in options:
         ideal.w.strict = False
     elif (act, kept) not in options and not any(is_large(v) for c in (old or {}, local, remote) for v in c.values()):
         raise Fault("decide", f"decide() says {act}, keeps {kept or 'nothing'} ({said.reason}); the design allows {sorted(options)}\n      base   {show(old)}\n"
