@@ -470,6 +470,19 @@ class DeviceDataTests(AccountsBase):
         self.cycles()
         self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
 
+    def test_everything_held_is_named_under_its_category(self) -> None:
+        self.first_account()
+        self.sign_in(self.other)
+        self.cycles()
+        problems = lambda: {row["id"]: (row["problem"] or {}).get("detail", "") for row in Overview(self.sync, prairie=dict).categories()}  # noqa: E731
+        self.assertIn("belong", problems()["continue"])
+        self.keyring.items.clear()              # no password is left here, and the account's don't come in either
+        self.sync._count_held(again=True)
+        self.assertIn("belong", problems()["passwords"])
+        reason = type(self.sync.owners).reason
+        with mock.patch.object(type(self.sync.owners), "reason", lambda owners, kind: reason(owners, kind) if kind == "sign_ins" else ""):
+            self.assertIn("sign-ins", problems()["app_data"])
+
     # -- 6. two devices, one of them on the version before
     def test_the_other_device_on_the_version_before(self) -> None:
         self.first_account()
