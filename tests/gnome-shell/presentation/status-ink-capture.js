@@ -43,10 +43,13 @@ assert.equal(JSON.stringify(points.slice(0,4)),JSON.stringify([[70,66],[310,66],
 assert.deepEqual({...app._statusTint},{red:40,green:41,blue:44},'the bar takes the shared top colour, not the outlier');
 assert.deepEqual({...app._sampledInk},{all:'40',left:'40',right:'40',bottom:'5,6'},'ink follows the tint');
 
-// A client fullscreen, a minimized window or Home: no tint.
+// A client fullscreen, a minimized window, Home or the app switcher: no tint. Tablet never tints: its
+// windows draw their own background under the bar, side by side too.
 for (const [label, setup] of [['client fullscreen',p=>{p._statusWindow={...window,clientFullscreen:true};}],
     ['minimized',p=>{p._statusWindow={...window,minimized:true};}],
-    ['home',p=>{p._statusWindow=window;p._home={visible:true};}]]) {
+    ['home',p=>{p._statusWindow=window;p._home={visible:true};}],
+    ['the app switcher',p=>{p._statusWindow=window;p._tasks={_switcherPopup:{}};}],
+    ['Tablet',p=>{p._statusWindow=window;p.mode='tablet';}]]) {
     const p=presentation(true); setup(p);
     assert.equal(p._tintsStatus(p._statusWindow),false,`${label} keeps the bar untinted`);
 }
