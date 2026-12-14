@@ -251,17 +251,23 @@ class World:
         own = self.adapter.own(d)
         mine, first = self.oracle.at.get(d, 0), d not in self.joined and d not in self.old
         theirs = [c for c in self.adapter.account()[:1] if c] if first else []
+        if first and fault == "race":
+            self.strict = False                 # the other one may be the account's first
         if d not in self.offline:
             self.contact[d, self.boot[d]] = self.now
         result = self.adapter.sync(d, fault, at, other)
         self.count[f"sync {result}"] += 1
         if result == "killed":
             self.dirty.add(d)
+            if d in self.old:
+                self.joined.add(d)
             if first and self.adapter.account():
-                self.joined.add(d)              # it may have been sent before the end
-                self.strict = self.strict and not mine
+                self.joined.add(d)              # it may have been sent before the end, or not: then the account's wins later
+                self.strict = False
         elif result == "ok" and d not in self.offline:
             self.dirty.discard(d)
+            if d in self.old and d not in self.bad:
+                self.joined.add(d)              # what it had in common with the old place counts after its update
         if result == "ok" and not was_open and d not in self.offline:
             self.synced.add(d)
         if d in self.bad:
@@ -285,6 +291,8 @@ class World:
     def between(self, other: str) -> None:
         """Another device syncs while one is in the middle of it."""
         self.contact[other, self.boot[other]] = self.now
+        if other not in self.joined:
+            self.strict = False
         if self.adapter.sync(other, "", 0, "") == "ok" and other not in self.bad and other not in self.old:
             for content in self.adapter.account():
                 self.known(content, f"{other} in between: the account")
@@ -321,7 +329,7 @@ class World:
 
     def freed_by_restore(self, d: str) -> None:
         """Versions kept only on this device and gone with the files the backup replaced."""
-        there = self.oracle.covered([c for _w, c in self.present()])
+        there = self.oracle.covered([c for _w, c in self.present()], gone=False)
         for node in self.oracle.nodes[1:]:
             if not node.free and node.number not in there and d in node.been:
                 node.free = "backup"
@@ -392,6 +400,9 @@ class World:
                 raise Fault("gone", f"{where}: {d}'s folder is gone")
             if d in self.old:
                 if content != self.oracle.content(d):
+                    if self.oracle.known(content) is None and (made := self.oracle.combination(content)) is not None:
+                        self.oracle.at[d] = self.oracle.made(made, d)       # even the older one's mix can be an allowed one
+                        continue
                     self.oracle.at[d] = self.oracle.add(content, {self.oracle.at.get(d, 0)}, d, f"{d}, older Luma")
                     self.oracle.nodes[self.oracle.at[d]].free = "older Luma"
                 continue
@@ -466,7 +477,7 @@ class World:
         final, (at, d, _boot, number, near) = self.oracle.at.get(new[0], 0), self.uses[-1]
         if any(other != d and before + off >= at - near for before, other, _b, _n, off in self.uses):
             return                          # the bounds touch
-        if not self.oracle.from_(final, number):
+        if not self.oracle.from_(final, number) and not self.oracle.holds(final, number):
             raise Fault("not-last-used", f"{d} was used last, but the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
                                          f"      and not on {show(self.oracle.nodes[number].content)}")
 
@@ -514,12 +525,12 @@ class Ideal:
         return (self.head["id"] if self.head else 0, len(self.kept))
 
     def bad(self, d, how) -> None:
-        self.dev[d]["aside"], self.dev[d]["folder"] = (self.dev[d]["folder"], self.dev[d]["ident"]), None if how != "unreadable" else "unreadable"
+        self.dev[d]["aside"], self.dev[d]["folder"] = (self.dev[d]["folder"], self.dev[d]["ident"], self.dev[d].pop("missing", {})), None if how != "unreadable" else "unreadable"
         if how != "unreadable":         # another folder, or none, where this one was
             self.dev[d]["ident"] = self.w.now
 
     def good(self, d, _how) -> None:
-        self.dev[d]["folder"], self.dev[d]["ident"] = self.dev[d].pop("aside")
+        self.dev[d]["folder"], self.dev[d]["ident"], self.dev[d]["missing"] = self.dev[d].pop("aside")
 
     def backup(self, d) -> None:
         self.dev[d]["backup"] = copy.deepcopy({k: v for k, v in self.dev[d].items() if k != "backup"})

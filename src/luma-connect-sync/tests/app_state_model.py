@@ -207,6 +207,7 @@ class Oracle:
         self.by: dict[str, int] = {key({}): 0}
         self.at: dict[str, int] = {}            # device -> the state in its folder
         self.after: dict[int, set[int]] = {}    # state -> those it took the place of in the account: common states, not its origin
+        self.undone: dict[int, set[int]] = {}   # state -> combinations in which a person's going back led to it again
         self.account = 0
         self.gone: set[str] = set()             # large files a person deleted or replaced
         self.any_base = False                   # a device forgot what it had synced: older common states count, too
@@ -250,9 +251,23 @@ class Oracle:
         """The account's state. ``content`` is remembered as coming after the one before it."""
         number = self.known(content, self.account)
         if number is not None and number != self.account:
+            if self.account and number in self.ancestors(self.account, True) and self.went_back(number, self.account):
+                self.undone.setdefault(number, set()).add(self.account)
             if self.account and number not in self.ancestors(self.account, True):
                 self.after.setdefault(number, set()).add(self.account)
             self.account = number
+
+    def went_back(self, number: int, before: int) -> bool:
+        """Whether the older state is what ``before`` and a person's going back make together: nothing of it was lost unasked."""
+        want, content = self.nodes[number].content, self.nodes[before].content
+        return any(made == want for node in self.nodes[1:] if node.number not in (number, before)
+                   for base in self.bases(node.number, before) for made, _loser in combined(base, node.content, content))
+
+    def holds(self, number: int, used: int) -> bool:
+        """Whether all that was changed in the state ``used`` is in the other one, which took the place of the one before it."""
+        mine, final = self.nodes[used], self.nodes[number].content
+        return bool(mine.parents) and all(final.get(rel) == value for p in mine.parents for rel, value in
+                                          changes(self.nodes[p].content, mine.content).items())
 
     def edited(self, device: str, content: Content, how: str) -> None:
         """``content``: the folder after the edit, with the large files that are named in it and only elsewhere."""
@@ -307,12 +322,15 @@ class Oracle:
 
     def combination(self, seen: Content):
         """``seen`` as a combination of two known states, or of one with a combination that only ever was on its way."""
+        return self.combined_of(lambda content: content == seen) or self.combined_of(lambda content: self.matches(content, seen))
+
+    def combined_of(self, fits):
         pool = {n.number: n.content for n in self.nodes[1:]}
         pairs, second, whole, parents = list(itertools.combinations(pool, 2)), None, None, set()
         for one, two in reversed(pairs):
             for base in self.bases(one, two):
                 for content, loser in combined(base, pool[one], pool[two]):
-                    if self.matches(content, seen):
+                    if fits(content):
                         found = content, {number for number, side in ((one, "one"), (two, "two")) if side != loser}, one, two
                         if not loser:           # every pair that explains it: it holds the changes of all of them
                             whole, parents = whole or found, parents | {one, two}
@@ -325,14 +343,16 @@ class Oracle:
             common = {c for c in common if not any(o != c and c in self.ancestors(o, True) for o in common)} or {0}
         return [self.nodes[c].content for c in common]
 
-    def covered(self, present: list[Content]) -> set[int]:
+    def covered(self, present: list[Content], gone: bool = True) -> set[int]:
         there: set[int] = set()
         values = {v for content in present for v in content.values()}
-        tokens = values | self.gone
+        tokens = values | (self.gone if gone else set())
         for node in self.nodes:
             if node.number not in there and any(self.matches(node.content, content) for content in present) and \
                     {v for v in node.content.values() if is_large(v)} <= tokens:
                 there |= self.ancestors(node.number, values=values)
+        for number in list(there):
+            there |= {older for undone in self.undone.get(number, ()) for older in self.ancestors(undone, values=values)}
         return there
 
     def safe(self, present: list[tuple[str, Content]], lost: set[str], skip: set[str], where: str) -> None:
