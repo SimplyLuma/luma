@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: Apache-2.0
+"""How often an app's data changed on two devices since their last common state, counted from what Sync on this device
+already keeps. Reads only; prints app ids, numbers and days, never a file's name, a device's name or any content.
+
+  conflicts   times both sides had changed the same file (the records of them in the account, as this device last saw
+              them, so every device's are counted once)
+  used-both   of these, the ones noticed here where the app had been opened on both devices (the last 50 of all apps)
+  kept-here   times a copy was set aside on this device (the last 30 days)
+  taken       times this device took another device's state with no change of its own (as far back as the journal goes)
+
+Both sides changing different files leaves no record today, so it isn't counted: `conflicts` is the least it was.
+"""
+import json
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+import os
+
+APPLIED = re.compile(r"(?:^|\s)([A-Za-z0-9][\w.+-]*): state from .+ applied$")
+APP = re.compile(r"[A-Za-z0-9][\w.+-]{0,200}\Z")
+
+
+def rows(database: Path, query: str, *values):
+    connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
+    try:
+        return connection.execute(query, values).fetchall()
+    finally:
+        connection.close()
+
+
+def count(state: Path, versions: Path, journal: list[str]) -> dict:
+    out = defaultdict(lambda: {"conflicts": 0, "used-both": 0, "kept-here": 0, "taken": 0, "first": 0, "last": 0})
+    for database in sorted(state.glob("*/state.sqlite")):
+        bases, zones, events = {}, {}, defaultdict(int)
+        for key, text in rows(database, "SELECT key, value FROM kv WHERE key LIKE 'app:%'"):
+            info = json.loads(text)
+            if isinstance(info, dict) and info.get("base"):
+                bases[info["base"]] = key[4:]
+                out[key[4:]]
+        for zone, text in rows(database, "SELECT zone, value FROM mirror WHERE name='head' AND deleted=0"):
+            head = json.loads(text or "null")
+            if isinstance(head, dict) and head.get("snapshot") in bases:
+                zones[zone] = bases[head["snapshot"]]
+        for zone, text in rows(database, "SELECT zone, value FROM mirror WHERE name LIKE 'sibling:%' AND value IS NOT NULL"):
+            record = json.loads(text)
+            if isinstance(record, dict):        # every file of one merge names the same state
+                event = zone, record.get("current")
+                events[event] = max(events[event], int(record.get("at") or 0))
+        for (zone, _state), at in events.items():
+            app = out[zones.get(zone, "(app not known here)")]
+            app["conflicts"] += 1
+            if at:
+                app["first"], app["last"] = min(app["first"] or at, at), max(app["last"], at)
+        for (text,) in rows(database, "SELECT value FROM kv WHERE key='conflicts'"):
+            for record in json.loads(text):
+                out[str(record.get("app"))]["used-both"] += 1
+    for folder in versions.iterdir() if versions.is_dir() else ():
+        if folder.is_dir():
+            out[folder.name]["kept-here"] = sum(1 for version in folder.iterdir() if version.is_dir())
+    for line in journal:
+        found = APPLIED.search(line)
+        if found:
+            out[found[1]]["taken"] += 1
+    return {app if app.startswith("(") or APP.match(app) else "(other)": row for app, row in out.items()}
+
+
+def main() -> int:
+    home = Path.home()
+    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "luma/connect-sync"
+    try:
+        journal = subprocess.run(["journalctl", "--user", "--unit=luma-connect-syncd", "--output=cat", "--no-pager", "--quiet"],
+                                 capture_output=True, text=True, timeout=60).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        journal = []
+    found = count(state, home / ".local/share/luma/connect-sync/versions", journal)
+    day = lambda at: time.strftime("%Y-%m-%d", time.gmtime(at)) if at else "-"
+    print(f"{'app':44} conflicts used-both kept-here taken first      last")
+    for app, row in sorted(found.items(), key=lambda item: (-item[1]["conflicts"], item[0])):
+        print(f"{app[:44]:44} {row['conflicts']:9} {row['used-both']:9} {row['kept-here']:9} {row['taken']:5} {day(row['first']):10} {day(row['last'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
