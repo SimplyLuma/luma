@@ -114,7 +114,10 @@ export class EdgePush {
     }
 
     _fade(time) {
-        this._sum *= Math.exp(-Math.max(0, time - this._fadedAt) / PUSH.FADE);
+        // After a slow frame the motions that waited are older than the frame that was drawn.
+        if (time <= this._fadedAt)
+            return;
+        this._sum *= Math.exp(-(time - this._fadedAt) / PUSH.FADE);
         this._fadedAt = time;
     }
 

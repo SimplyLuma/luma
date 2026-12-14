@@ -45,6 +45,19 @@ for (const [name, speed, brake] of [['slow', 0.8, 400], ['normal', 7, 280], ['fa
     check(thrown(speed, brake) === 0, `a ${name} throw to the edge shows nothing (${thrown(speed, brake).toFixed(2)})`);
 check(thrown(1.7, 680) < 0.3, 'a slow overshoot of 500 px hardly moves the desktops');
 
+// The same push on a computer that draws two frames a second.
+{
+    const push = new EdgePush();
+    let went = null;
+    for (let frame = 600; frame <= 2400 && went === null; frame += 600) {
+        for (let t = frame - 600; t < frame; t += 8)
+            push.motion(t, {edge: 'RIGHT', touching: true, past: 8, along: 400});
+        if (push.progress(frame) >= 1)
+            went = frame;
+    }
+    check(went !== null && went <= 1200, `slow frames are no pause (${went} ms)`);
+}
+
 const hard = pushed(2), firm = pushed(1), light = pushed(0.4);
 check(hard !== null && hard < 450, `a hard push goes at once (${hard} ms)`);
 check(firm !== null && firm > hard && firm < 750, `a firm push goes (${firm} ms)`);

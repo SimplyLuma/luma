@@ -34,6 +34,11 @@ for (const target of ['LEFT', 'RIGHT', 'UP', 'DOWN', 'LAST', ...Array(12).keys()
 
 const onDesktop = () => Main.sessionMode.hasWorkspaces && (Main.presentation?.mode ?? 'desktop') === 'desktop';
 const now = () => GLib.get_monotonic_time() / 1000;
+// When an event happened. After a slow frame several arrive at once, which is neither a pause nor a burst.
+const moment = time => {
+    const t = now(), late = (Math.floor(t) - time) >>> 0;
+    return late < 5000 ? t - late : t;
+};
 
 export class WindowCarry {
     constructor(wm, animation) {
@@ -233,7 +238,7 @@ export class WindowCarry {
         if (distance > EDGE.LEAVE || side && !this._neighbour(side))
             side = null;
         const touching = side !== null && distance <= (dwells ? EDGE.TOUCH : EDGE.POINTER);
-        this._push.motion(now(), {edge: side, touching, past: touching ? 0 : -distance, along: vertical ? x : y, dwells});
+        this._push.motion(moment(event.get_time()), {edge: side, touching, past: touching ? 0 : -distance, along: vertical ? x : y, dwells});
         if (this._push.edge)
             this._follow();
     }
@@ -264,11 +269,11 @@ export class WindowCarry {
         }
     }
 
-    _onHit(side, {dx, dy, x, y}) {
+    _onHit(side, {dx, dy, x, y, time}) {
         if (this._push.edge !== side || this._swiping || this._animation.busy)
             return;
         const past = {LEFT: -dx, RIGHT: dx, UP: -dy, DOWN: dy}[side];
-        this._push.motion(now(), {
+        this._push.motion(moment(time), {
             edge: side, touching: true, past: Math.max(0, past), along: side === 'LEFT' || side === 'RIGHT' ? y : x,
         });
         this._follow();
