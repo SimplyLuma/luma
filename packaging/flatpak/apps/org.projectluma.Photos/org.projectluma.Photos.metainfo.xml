@@ -21,6 +21,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.14" date="2026-12-14">
+      <description>
+        <p>Photos stay with the Luma account they belong to.</p>
+      </description>
+    </release>
     <release version="0.1.13" date="2026-12-13" />
     <release version="0.1.12" date="2026-12-12" />
     <release version="0.1.11" date="2026-12-09" />
