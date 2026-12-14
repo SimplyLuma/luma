@@ -259,6 +259,7 @@ class World:
             self.oracle.gone.add(before[rel])           # by the person's hand, where it was
         if kind == "clear":                         # by the person's hand
             self.oracle.cleared(d)
+            self.strict = self.strict and d in self.joined      # never a common state: the account's wins over nothing, too
         else:
             self.oracle.edited(d, after, f"{d}, edit {n}")
         if kind in PERSON:
@@ -446,8 +447,8 @@ class World:
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
             self.oracle.found(d, seen, "Use This Version")
-            if self.oracle.at[d] != before:
-                self.oracle.after.setdefault(self.oracle.at[d], set()).add(before)
+            for other_one in {before, self.oracle.account} - {self.oracle.at[d]}:       # what it takes the place of, here and there
+                self.oracle.after.setdefault(self.oracle.at[d], set()).add(other_one)
 
     def free(self, content: Content, why: str, ident: str = "") -> None:
         """This state, and those it was made from, unless they are somewhere else."""
