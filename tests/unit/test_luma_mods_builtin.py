@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -450,7 +451,8 @@ class Units(unittest.TestCase):
 
     def test_refresh_unmerges_before_merging(self):
         calls = []
-        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+        with CacheLayer() as caches, mock.patch.object(engine, "restart_polkit"), \
+                mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
             caches.files = []
             engine.refresh()
             # The worker pools restart onto the new /usr (else an idle worker pins the old overlay's loop).
@@ -465,9 +467,29 @@ class Units(unittest.TestCase):
             self.assertTrue((caches.layer / "usr/share/mime/mime.cache").is_file())
             self.assertEqual(engine.system_caches.problems(caches.record), [])
 
+    def test_polkit_is_restarted_only_when_it_misses_a_mods_actions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, calls = Path(folder), []
+            now, seen = root / "usr/share/polkit-1/actions", root / "proc/7/root/usr/share/polkit-1/actions"
+            for actions in (now, seen):
+                actions.mkdir(parents=True)
+                (actions / "org.example.base.policy").touch()
+
+            def run(*args, **_kwargs):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, 0, "7\n" if "show" in args else "", "")
+
+            with mock.patch.object(engine, "run", run):
+                self.assertFalse(engine.restart_polkit(root, root / "proc"))
+                (now / "org.kde.powerdevil.backlighthelper.policy").touch()
+                self.assertTrue(engine.restart_polkit(root, root / "proc"))
+            self.assertEqual([call for call in calls if "show" not in call],
+                             [("systemctl", "try-restart", "polkit.service")])
+
     def test_the_shipped_set_keeps_the_base_caches(self):
         calls = []
-        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+        with CacheLayer() as caches, mock.patch.object(engine, "restart_polkit"), \
+                mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
             caches.files = ["/usr/share/mime/mime.cache"]
             caches.layer.mkdir(parents=True)
             caches.shipped = True
@@ -507,7 +529,8 @@ class Units(unittest.TestCase):
 
     def test_boot_merge_is_not_repeated_without_a_cache_layer(self):
         calls = []
-        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+        with CacheLayer() as caches, mock.patch.object(engine, "restart_polkit"), \
+                mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
             caches.files = []
             engine.refresh(remerge=False)
             self.assertEqual(calls, [])

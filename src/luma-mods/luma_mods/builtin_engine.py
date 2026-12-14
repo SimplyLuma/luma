@@ -821,6 +821,7 @@ def refresh(remerge: bool = True) -> dict:
                                        stale=unmerged_default_icon_themes)
     if remerge:
         restart_worker_pools()
+        restart_polkit()
     return record
 
 
@@ -832,6 +833,28 @@ def restart_worker_pools() -> None:
     until the worker exits, and an idle pool keeps its workers. Both services are socket-activated and
     hold no state, so a restart after every merge change moves their workers onto the /usr merged now."""
     run("systemctl", "try-restart", *WORKER_POOLS, check=False, timeout=120)
+
+
+def polkit_files(root: Path) -> set[tuple[str, str]]:
+    found = set()
+    for folder in ("actions", "rules.d"):
+        try:
+            found.update((folder, entry.name) for entry in (root / "usr/share/polkit-1" / folder).iterdir())
+        except OSError:
+            pass
+    return found
+
+
+def restart_polkit(root: Path = Path("/"), proc: Path = Path("/proc")) -> bool:
+    """polkitd has a mount namespace of its own (ProtectSystem=strict), where the /usr of its start stays on top
+    of every later merge: the actions a Mod brings don't exist for it, and KDE's power helpers then never answer.
+    A reload reads the same old /usr. Restarted only when its files differ from the merged ones; the sessions'
+    agents register again by themselves."""
+    pid = (run("systemctl", "show", "polkit.service", "-p", "MainPID", "--value", check=False).stdout or "").strip()
+    if not pid.isdigit() or pid == "0" or polkit_files(proc / pid / "root") == polkit_files(root):
+        return False
+    run("systemctl", "try-restart", "polkit.service", check=False, timeout=60)
+    return True
 
 
 def image_loops(path: Path) -> list[str]:
