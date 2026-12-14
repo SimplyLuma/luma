@@ -1120,7 +1120,7 @@ class AppData(Journal, Versions, OldPlace):
             self.set_info(app, wiped=time.time())
         return False
 
-    def _decide(self, target: Target, base: dict | None, look: dict, remote: dict | None) -> Decision:
+    def _decide(self, target: Target, base: dict | None, look: dict, remote: dict | None, old_place: bool = False) -> Decision:
         known: dict[str, str] = {}
         own = {path.name for path in self._large_place(target).glob("*")}
         for manifest in (base, look, remote):
@@ -1128,7 +1128,7 @@ class AppData(Journal, Versions, OldPlace):
             known.update({_bytes_key(rows, rel): entry["c"] for rel, entry in rows.items() if entry.get("c")})
         before, ours = (state_of(manifest, self.arch, here=self.device, known=known, own=own) for manifest in (base, look))
         theirs = state_of(remote, self.arch, known=known, own=own)      # also its own large file may be gone here: it can't come back from the account
-        return decide(before, ours, theirs or State(""), app_open=False)
+        return decide(before, ours, theirs or State(""), app_open=False, old_place=old_place)
 
     def _rows(self, target: Target) -> dict[str, list]:
         """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample]}."""

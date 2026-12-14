@@ -44,7 +44,7 @@ class OldPlace:
         remote = self.remote_manifest(target, old, target.old_zone)
         remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
         before = self._old_base(target)
-        return remote, self._decide(target, before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
+        return remote, self._decide(target, before, look, remote, old_place=True) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
 
     def _old_account(self, target: Target, old: dict, head: dict | None, remote: dict, taken: dict, act: Act) -> dict | None:
         """What this device and the account have in common once ``taken`` from the old place is in the folder: the account's

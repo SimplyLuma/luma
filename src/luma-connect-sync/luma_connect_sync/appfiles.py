@@ -299,7 +299,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             if entry["t"] == "l":
                 files[start + rel] = Entry(entry["to"], 0, 0, "link")
                 continue
-            kind = "db" if entry.get("k") == "db" else "settings" if rel in SETTINGS_KEYFILES else "file"
+            kind = "db" if entry.get("k") == "db" else "settings" if rel in SETTINGS_KEYFILES else "file" if manifest.get("v") == 3 else ""
             digest = entry.get("c") or (known or {}).get(_bytes_key(rows, rel)) or entry["h"]
             files[start + rel] = Entry(digest, entry["s"], entry["m"], kind)
             if entry.get("large") and entry["large"] != here and entry["h"] not in own:
