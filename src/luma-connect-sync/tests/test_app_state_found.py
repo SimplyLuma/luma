@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import app_state_apart as apart  # noqa: E402
 import app_state_histories as histories  # noqa: E402
 
 
@@ -91,6 +92,12 @@ class Found(unittest.TestCase):
         self.good('[["edit", "Desk", "doc", 2, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "set", 1, 6], '
                   '["bad", "Lap", "missing"], ["sync", "Lap"]]',
                   "settings", "settings")
+
+    def test_a_record_that_is_no_object(self) -> None:
+        """25: it stops its own app only."""
+        for seed in (2, 27):
+            with self.subTest(seed):
+                self.assertIsNone(apart.trial(seed, "record"))
 
 
 if __name__ == "__main__":
