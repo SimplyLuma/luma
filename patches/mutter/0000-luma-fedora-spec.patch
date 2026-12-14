@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,62 @@
+@@ -37,6 +37,63 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -69,10 +69,11 @@
 +Patch1059:     0060-backends-Double-tap-to-wake-the-screens.patch
 +Patch1060:     0061-backends-Draw-no-cursor-for-a-tool-on-a-display-tablet.patch
 +Patch1061:     0062-backends-Show-the-pointer-before-routing-a-click-or-a-touchpad-gesture.patch
++Patch1062:     0063-backends-monitor-Let-the-scale-of-a-display-follow-the-display.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +226,14 @@
+@@ -170,6 +227,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -87,7 +88,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +244,39 @@
+@@ -180,6 +245,41 @@
  
  %find_lang %{name}
  
@@ -122,12 +123,14 @@
 +# Luma: a click or a touchpad gesture after touching the screen reaches the
 +# window under the hidden pointer (0062).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:hidden-pointer
++# Luma: the scale of a display follows the display (0063).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-display-settings-tests
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 +
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +298,7 @@
+@@ -201,6 +301,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
