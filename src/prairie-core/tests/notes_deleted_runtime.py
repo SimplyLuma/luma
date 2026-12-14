@@ -849,14 +849,17 @@ class ClearingTests(Window):
     clearing = True
 
     def test_a_notice_gives_its_page_a_week_more(self):
-        """In the view at once, and for good."""
+        """In the view at once. (A phone shows the notice in its list, so the view is not open then.)"""
         w = self.open()
-        w._show_deleted(self.hills.id)
+        if not w.phone:
+            w._show_deleted(self.hills.id)
         pump(.3)
         self.seed.trash_synced_note(self.kept.id, expected=self.seed.get_note(self.kept.id), notice='edited',
                                     deletion={'scope': 's', 'rev': 1, 'etag': 'e'})
-        self.assertTrue(pump_until(lambda: w.deleted.days.get(self.kept.id) == 37), w.deleted.days)
-        self.look(36)
+        self.assertTrue(pump_until(lambda: notes_clearing.days_left(self.seed).get(self.kept.id) == 37))
+        self.assertTrue(w.phone or pump_until(lambda: w.deleted.days.get(self.kept.id) == 37))
+        for _ in range(6):
+            self.look(6)
         self.assertIn(self.kept.id, self.seed.deleted_stamps())
         self.look(1)
         self.assertNotIn(self.kept.id, self.seed.deleted_stamps())
