@@ -809,8 +809,13 @@ class Libraries:
         else:       # a copy from before libraries said it, or of unknown origin
             another = bool(entry.get("mark") and self.data.get("accounts", {}).keys() - {self.account})
         if another:
+            own = {self.data["signed_in"]["registration"], *self.data.get("accounts", {}).get(entry["account"], ())}
             if entry["account"] == self.account:
                 entry["account"] = ""
+            elif not _last_seen(self.data, said) and (not whose or set(said["sign_ins"]) - own):
+                # Put back while its account is away: what was here when this one signed in says nothing of it.
+                entry["away"] = {"before": None}
+                entry.pop("left", None)
             return True
         others = set(said.get("sign_ins", ())) - _own(self.data)
         if others and (not entry.get("away") or not _last_seen(self.data, said)):

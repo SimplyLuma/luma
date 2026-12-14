@@ -192,6 +192,21 @@ class Moments(mod.PutBack):
         for _ in range(3): self.sync()
         self.assertEqual(self.all(), ["of A"])
 
+    def test_leak_put_back_under_b_and_seen_by_its_pass(self):
+        """The backup of B's first time is put back in its second: B's pass looks at it, then A is back."""
+        for said in (True, False):
+            for lost in (False, True):
+                with self.subTest(said=said, lost=lost):
+                    self.setUp(); self.join("A"); self.write("a", "of A"); self.sync()
+                    self.switch("B"); self.sync(); self.write("b", "of B")
+                    if not said: self.store().connection.execute("DELETE FROM metadata WHERE key='sync-owner'").connection.commit()
+                    saved = self.save("saved"); self.switch("A"); self.sync(); self.sync()
+                    self.switch("B"); self.put_back(saved); self.sync(); self.sync()
+                    self.switch("A")
+                    if lost: sync.state_file(self.env).unlink(missing_ok=True)
+                    for _ in range(3): self.sync()
+                    self.assertEqual(self.all(), ["of A"])
+
     # ---- a pass cut off
     def test_cut_off_around_the_mark(self):
         """Between the record and the library: neither put back nor asked about."""
