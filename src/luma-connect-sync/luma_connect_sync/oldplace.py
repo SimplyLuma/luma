@@ -70,16 +70,15 @@ class OldPlace:
 
     def _settled_olds(self, target: Target, head: dict | None) -> tuple[dict, set[str]]:
         """(the account's record of the old place, every old state that is settled). Without a state in the new place none is."""
-        record = self._old_record(self.engine.get(target.zone, "old")[1]) if head else {}
+        record = self._old_record(target) if head else {}
         return record, {one for one in (*record.get("ids", ()), (head or {}).get("old")) if isinstance(one, str)}
 
-    @staticmethod
-    def _old_record(value: object) -> dict:
-        """A bad one counts as none, and is written anew."""
+    def _old_record(self, target: Target) -> dict:
+        value = self.engine.get(target.zone, "old")[1]
         try:
-            return dict(records.read_old(value)) if value is not None else {}
+            return records.read_old(value) if value else {}
         except records.BadRecord as error:
-            log.warning("%s", error)
+            log.warning("%s: %s", target.app, error)
             return {}
 
     def _era(self, target: Target) -> dict[str, str]:
@@ -136,9 +135,8 @@ class OldPlace:
 
     def _tell_old(self, target: Target, head: dict | None) -> None:
         """This device and the account agree: the old state it comes from, or has looked at, is settled."""
-        info, at = self.info(target.app), self.engine.get(target.zone, "old")
+        info, record = self.info(target.app), self._old_record(target)
         old, parent, later = info.get("olds") or [info.get("old"), None, None]
-        record = self._old_record(at[1])
         if not old or old in record.get("ids", ()) or self._sweeping(head):
             return
         values = {key: record.get(key) for key in ("old", "snapshot", "manifest", "era")}
@@ -201,7 +199,10 @@ class OldPlace:
         self._tell_old(target, head)
         record, _ids = self._settled_olds(target, head)
         before = self._files_then(target, record) if self._follows(target, old["snapshot"], old.get("parent"), record) else None
-        return remote, self._decide(target, before, look, remote, old_place=True) if before else Decision(Act.SEND, "remote", reason="unknown-order")
+        choice = self._decide(target, before, look, remote, old_place=True) if before else Decision(Act.SEND, "remote", reason="unknown-order")
+        if choice.act is Act.TAKE and choice.reason == "nobody-used":
+            choice = Decision(Act.SEND, "remote", reason="nobody-used")         # what the account has stays, and that is here
+        return remote, choice
 
     def _old_account(self, target: Target, old: dict, head: dict | None, remote: dict, taken: dict, act: Act) -> dict | None:
         """What this device and the account have in common once ``taken`` from the old place is in the folder: the account's

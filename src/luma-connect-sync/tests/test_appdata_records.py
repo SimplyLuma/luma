@@ -106,7 +106,7 @@ class WhatIsFine(unittest.TestCase):
         for good in ({"ids": []}, {"old": "1" * 32, "snapshot": "2" * 32, "manifest": [["3" * 64, 1]], "era": {"1": "a" * 16}, "ids": ["1" * 32]}):
             self.assertEqual(records.read_zone({"old": (1, good, "")}).old, good)
         for bad in ([], {}, {"ids": "1"}, {"ids": [5]}, {"ids": [], "era": {"1": 5}}, {"ids": [], "manifest": [["3" * 64, 1]]}):
-            self.assertEqual(list(records.read_zone({"old": (1, bad, "")}).bad), ["old"])
+            self.assertEqual(list(records.read_zone({"old": (1, bad, "")}).bad), ["old"], bad)
 
 
 class NamesThatAreNoText(unittest.TestCase):

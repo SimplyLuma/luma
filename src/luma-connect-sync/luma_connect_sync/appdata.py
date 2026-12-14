@@ -362,7 +362,7 @@ class AppData(Journal, Versions, OldPlace):
         temporary.write_text(json.dumps(manifest))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-        self.set_info(target.app, base=snapshot, own=snapshot, owner=target.owner, folder=_inode(target.folder), next=None)
+        self.set_info(target.app, base=snapshot, own=snapshot, back=None, owner=target.owner, folder=_inode(target.folder), next=None)
 
     def _away(self, target: Target, base: dict) -> bool:
         """The app's folder is missing, or another one than was synced last and without a file in it, while files were
@@ -1408,7 +1408,8 @@ class AppData(Journal, Versions, OldPlace):
                 self.local.delete(f"merged:{app}")      # that was in the folder that is gone
                 base, look = None, self.look(target, None)
             elif base:
-                base = self._common(target, base_id, base, head, look)
+                was, base = base, self._common(target, base_id, base, head, look)
+                fresh_head = fresh_head or bool(head) and base is not was       # what both had isn't what the account has now
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
             choice, source = self._decide(target, base, look, remote), head
             if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
@@ -1455,6 +1456,8 @@ class AppData(Journal, Versions, OldPlace):
                                  notice=told and self._worth_telling(choice, look, remote))
             if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
+            if choice.keep == "local" and head:
+                self._tell_old(target, head)        # the old state this folder comes from is in what was kept
             if choice.act is Act.SEND:
                 if not choice.keep and base and head and (older := self._replaces_older(target, base, look)):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],

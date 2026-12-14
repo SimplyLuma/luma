@@ -4,6 +4,7 @@
 Older versions run for real (LUMA_43, LUMA_97: review3_rig.py). Each test with a database and with a plain file."""
 from __future__ import annotations
 import functools
+import importlib.util
 import os
 import unittest
 from unittest import mock
@@ -56,6 +57,16 @@ class OldPlace(unittest.TestCase):
         w.use("Lap", self.lib("a", "lap")); w.sync("Lap")
         w.start("Lap", "new"); w.round("Lap"); w.round()
         self.assertEqual([w.now("Desk"), w.now("Lap")], [self.has("a", "lap")] * 2)
+
+    @each
+    def test_the_app_wrote_by_itself_on_both(self, old):
+        """Used on neither side: the account's state stays, whoever sent last (decision 2)."""
+        w = self.world(Desk=old, Lap=old)
+        w.use("Desk", self.lib("a")); w.round(); w.t += 100
+        w.start("Desk", "new"); w.sync("Desk"); w.put("Desk", self.lib("a", "itself on desk")); w.sync("Desk")
+        w.t += 100; w.put("Lap", self.lib("a", "itself on lap")); w.sync("Lap")
+        w.round("Desk"); w.start("Lap", "new"); w.round()
+        self.assertEqual([w.now("Desk"), w.now("Lap")], [self.has("a", "itself on desk")] * 2)
 
     @each
     def test_separate_documents_sent_to_both_places(self, old):
@@ -131,6 +142,17 @@ class OldPlace(unittest.TestCase):
         self.assertEqual(len(every), len({repr(one) for one in every}))
 
     @each
+    def test_an_older_luma_for_a_while_and_another_device_settled_it(self, old):
+        """What Lap sent with the older Luma gave way on Desk: Lap goes on from the account's state, too."""
+        w = self.world(Desk=old, Lap=old)
+        w.use("Desk", self.lib("a")); w.round()
+        w.start("Lap", "new"); w.use("Lap", self.lib("a", "b")); w.sync("Lap")
+        w.start("Lap", "97"); w.use("Lap", self.lib("a", "b", "c")); w.round("Lap", "Desk")
+        w.start("Desk", "new"); w.sync("Desk"); w.start("Lap", "new"); w.round()
+        self.assertEqual(w.now("Desk"), w.now("Lap"))
+        self.assertIn(self.has("a", "b", "c"), [w.now("Desk"), *w.kept("Desk")])
+
+    @each
     def test_stopped_before_the_account_is_told(self, old):
         """The first device stops for good right after it sent its state: the second one's evening is still somewhere."""
         w = self.world(Desk=old, Lap=old)
@@ -153,7 +175,7 @@ class OldPlace(unittest.TestCase):
         self.assertEqual(set(data._files_then(w.target("Desk"), record)["files"]), {"lib.db" if self.kind == "db" else "library.json"})
 
 
-@unittest.skipUnless(os.environ.get("LUMA_97"), "needs the older version's code")
+@unittest.skipUnless(os.environ.get("LUMA_97") and importlib.util.find_spec("gi"), "needs the older version's code and gi")
 class Accounts(unittest.TestCase):
     def test_changed_under_another_account_before_the_update(self):
         """The folder isn't as the own account left it, and no device of it has moved: its state in the old place comes back,
