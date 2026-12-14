@@ -1629,7 +1629,8 @@ class AppData:
             self.local.delete(key)          # made since, where nothing was
             return
         info = self.info(target.app)
-        if info.get("base") and self._folder_noted(info) is None:
+        if info.get("base") and self._folder_noted(info) is None and _inode(target.folder.parent) == was[0] and \
+                target.folder.stat().st_dev == target.folder.parent.stat().st_dev:
             # An earlier version synced it since, into folders it doesn't note: this one is no disk that came back.
             self.local.put(key, [_inode(target.folder.parent), _inode(target.folder)])
             return
@@ -1702,7 +1703,7 @@ class AppData:
         here = {rel: state for rel, state in quick_state(target.folder, self.patterns_for(target)).items() if rel not in stay}
         dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
         if not here and not dconf:
-            if not target.folder.is_dir() or not os.listdir(target.folder):
+            if when != "another account" or not target.folder.is_dir() or not os.listdir(target.folder):
                 # Nothing at all: maybe a disk that isn't there now. The inodes tell when it is (_turned_up).
                 self.local.put(f"hollow:app_data:{target.app}", [_inode(target.folder.parent), _inode(target.folder)])
             return {}

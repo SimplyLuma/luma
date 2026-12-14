@@ -82,6 +82,8 @@ class LocalState:
 
     def set_token(self, zone: str, seq: int) -> None:
         with self.lock:
+            if self.get(f"read_whole:{zone}") == self.token(zone) != seq:
+                self.put(f"read_whole:{zone}", seq)
             self.db.execute("INSERT INTO tokens VALUES(?,?) ON CONFLICT(zone) DO UPDATE SET seq=excluded.seq", (zone, seq))
 
     def mirror(self, zone: str, name: str) -> tuple[int, object | None]:
@@ -104,9 +106,10 @@ class LocalState:
 
     def read_whole(self, zone: str) -> bool:
         """Whether nothing of the zone was missed: earlier versions lost records of a write that a page of 200 changes cut.
-        A zone with few records here never had such a page."""
+        Noted with the read position it is true for: an earlier version, run since, only moves the position. A zone with
+        few records here never had such a page."""
         with self.lock:
-            return bool(self.get(f"read_whole:{zone}")) or \
+            return self.get(f"read_whole:{zone}") == self.token(zone) or \
                 self.db.execute("SELECT COUNT(*) FROM mirror WHERE zone=?", (zone,)).fetchone()[0] < LONG_ZONE
 
     def forget_zone(self, zone: str) -> None:
@@ -355,7 +358,8 @@ class Engine:
         zone = info["zone"]
         changed = []
         before = after = self.local.token(zone)
-        again = bool(before) and not self.local.read_whole(zone)
+        whole = not before or self.local.read_whole(zone)
+        again = not whole
         if again:
             after = 0           # once: what is known here is passed over, so nothing but a missed change comes of it
         elif (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
@@ -372,16 +376,17 @@ class Engine:
                     continue
                 except (CryptoError, ValueError, KeyError):
                     continue        # unreadable or forged: ignored, never applied
-                if again and row["version"] <= self.local.mirror(zone, name)[0]:
+                if again and row["seq"] <= before and row["version"] <= self.local.mirror(zone, name)[0]:
                     continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
             after = upto
             if not page["more"]:
                 break
-        self.local.set_token(zone, max(before, after if read is None else read))
-        if read is None and (again or not before):
-            self.local.put(f"read_whole:{zone}", True)
+        upto = max(before, after if read is None else read)
+        self.local.set_token(zone, upto)
+        if (whole or read is None) and self.local.get(f"read_whole:{zone}") != upto:
+            self.local.put(f"read_whole:{zone}", upto)
         return changed
 
     def get(self, label: str, name: str) -> tuple[int, object | None]:

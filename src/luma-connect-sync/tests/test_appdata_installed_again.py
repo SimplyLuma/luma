@@ -100,6 +100,32 @@ class Tests(test_appdata_gone.GoneTests):
         self.put(self.a, NOTE, "changed before the update")
         self.both({**OLD, NOTE: "changed before the update", WORK: "from the other device"})
 
+    def test_the_disk_comes_back_after_a_start_without_it(self) -> None:
+        """Its older files don't replace what another device did since."""
+        for files in ({}, {"cache/x": "cache"}):
+            with self.subTest(files):
+                self.again(files)
+                self.folder.mkdir(exist_ok=True)
+                self.sync(self.a, self.a)
+                self.put(self.b, NOTE, f"a day of work {len(files)}")
+                self.sync(self.b, self.a)
+                shutil.rmtree(self.folder)
+                self.disk.rename(self.folder)
+                self.sync(self.a, self.b, self.a)
+                self.assertEqual((self.files(self.a)[NOTE], self.files(self.b)[NOTE]), (f"a day of work {len(files)}",) * 2)
+
+    def test_a_disk_comes_back_after_an_earlier_version_ran(self) -> None:
+        """That version's folders aren't noted, but a disk lies elsewhere than they do."""
+        self.again({})
+        self.folder.mkdir()
+        self.both(OLD)
+        info = self.a.appdata.info(test_appdata_gone.APP)
+        self.a.local.put(f"app:{test_appdata_gone.APP}", {**info, "folder_of": "a state before"})
+        self.folder.parent.rename(self.folder.parent.with_name("away"))
+        self.put(self.a, NOTE, "another account's")
+        self.put(self.a, "data/private", "another account's")
+        self.both(OLD)
+
     def test_a_folder_moved_to_another_disk_is_the_same(self) -> None:
         self.folder.rename(self.disk)
         shutil.copytree(self.disk, self.folder, copy_function=shutil.copy2)

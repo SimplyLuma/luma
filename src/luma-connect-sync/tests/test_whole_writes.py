@@ -110,6 +110,47 @@ class WholeWriteTests(Base):
         self.look(a)
         self.assertEqual(len(a.engine.all("passwords")), 204)
 
+    def reads_again(self, device) -> bool:
+        with mock.patch.object(device.engine.hub, "get", side_effect=device.engine.hub.get) as get:
+            self.look(device)
+        return any("after=0" in call.args[0] for call in get.call_args_list)
+
+    def test_once_also_after_this_devices_own_changes(self) -> None:
+        a, b = self.missing()
+        self.assertTrue(self.reads_again(a))
+        for i in range(3):
+            a.engine.refresh_zones()
+            a.engine.save("passwords", f"own{i}", {"v": i})
+            self.assertFalse(self.reads_again(a))
+            b.engine.save_many("passwords", {f"theirs{i}": {"v": i}})
+            self.assertFalse(self.reads_again(a))
+
+    def test_again_after_an_earlier_version_ran(self) -> None:
+        """It moves the position but not the note."""
+        a, b = self.missing()
+        self.look(a)
+        zone = a.engine.zone("passwords")["zone"]
+        b.engine.save_many("passwords", {"later": {"v": 1}})
+        with a.local.lock:
+            a.local.db.execute("UPDATE tokens SET seq=seq+1 WHERE zone=?", (zone,))
+        b.engine.save_many("passwords", {"last": {"v": 1}})
+        self.assertTrue(self.reads_again(a))
+        self.assertLessEqual({"later", "last"}, set(a.engine.all("passwords")))
+        self.assertFalse(self.reads_again(a))
+
+    def test_a_list_made_again_meanwhile(self) -> None:
+        """Its versions start at 1 again: they are new all the same."""
+        a, b = self.device("a"), self.device("b")
+        a.account.setup(os.urandom(32))
+        self.joined(a, b)
+        b.engine.save_many("passwords", {f"p{i}": {"v": i} for i in range(160)})
+        self.look(a)
+        a.local.delete(f"read_whole:{a.engine.zone('passwords')['zone']}")      # as after an earlier version
+        b.engine.delete_zone("passwords")
+        b.engine.save_many("passwords", {f"p{i}": {"v": f"new {i}"} for i in range(160)})
+        self.look(a)
+        self.assertEqual(a.engine.all("passwords")["p7"][1], {"v": "new 7"})
+
     def test_a_short_list_is_not_read_again(self) -> None:
         a, b = self.device("a"), self.device("b")
         a.account.setup(os.urandom(32))
