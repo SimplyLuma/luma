@@ -424,9 +424,9 @@ class Sync:
         settings = self.settings()
         started = time.time()
         requests_at_start = self.hub.requests
-        if only_app is None and self.account.activated():
-            self._count_held()
         if only_app is None and self.idle(remote_seq):
+            if self.account.activated():
+                self._count_held()
             return self.last
         if not self.account.activated():
             # Off until the person turns it on here: no Hub request, no network at all.
@@ -1231,8 +1231,9 @@ class Sync:
             if on and not was:
                 if not keep:
                     try:
+                        self.account.bundle()
                         _has, differs = self._dock_differs()
-                    except (HubError, Offline):
+                    except (HubError, Offline, KeystoreError):
                         differs = True                 # couldn't look: ask rather than guess
                     if differs:
                         raise SyncStateError("dock_choice", "Choose which dock to keep: this one or your other devices'.")

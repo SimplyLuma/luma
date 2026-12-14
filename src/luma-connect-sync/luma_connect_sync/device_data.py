@@ -308,6 +308,10 @@ class Owners:
         return sentence(kind, reason) if reason else ""
 
     def refuses(self, label: str, name: str = "") -> str:
+        try:
+            self.bundle()               # something acts on this zone: not from an earlier failure (bundle_to_show)
+        except KeystoreError:
+            pass                        # still not: held() refuses it
         kind = type_of(label, name)
         if kind == "passwords" and not name:        # the whole zone: it holds both
             return self.held(kind) and self.held("sign_ins")

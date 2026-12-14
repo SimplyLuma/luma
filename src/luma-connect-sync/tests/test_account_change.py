@@ -142,6 +142,7 @@ class RunningService(AccountsBase):
             self.assertLessEqual(asked.count("bundle"), 1, asked)
             for _ in range(2):
                 asked.clear()
+                sync.account._unopened = (time.monotonic() - 300, "some minutes ago")
                 said = self.service.sync.cycle()
                 self.assertEqual(asked.count("bundle"), 1, "a cycle always asks, and once")
                 self.assertEqual((said["state"], said["code"]), ("attention", "keys_unreadable"))
@@ -151,6 +152,10 @@ class RunningService(AccountsBase):
             seq = sync.local.get("cycle_seq")
             with self.assertRaises(KeystoreError):
                 sync.account.bundle_to_show()
+            sync.set_dock(False)
+            with self.assertRaises(SyncStateError) as choice:
+                sync.set_dock(True)
+            self.assertEqual(choice.exception.code, "dock_choice", "whether they differ can't be told: ask")
         # They open again, with the failure still remembered: the next cycle neither idles nor waits, and what is shown follows.
         self.assertEqual(sync.cycle(remote_seq=seq)["state"], "up_to_date")
         self.assertIsNotNone(sync.account.bundle_to_show())
@@ -159,7 +164,8 @@ class RunningService(AccountsBase):
     def test_a_remembered_failure_reaches_nothing_that_acts(self) -> None:
         self.service.sync.cycle()
         account = self.service.sync.account
-        for act in (account.bundle, account.refresh, lambda: account._keep(account.bundle())):
+        for act in (account.bundle, account.refresh, lambda: account._keep(account.bundle()),
+                    lambda: self.assertEqual(self.service.sync.owners.refuses("settings-keyboard"), "")):
             account._bundle, account._unopened = None, (time.monotonic(), "not now")
             with self.assertRaises(KeystoreError):
                 account.bundle_to_show()
