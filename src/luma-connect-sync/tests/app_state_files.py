@@ -492,7 +492,9 @@ class Files:
     def kept(self, d) -> dict[str, tuple[str, int]]:
         if self.name == "today" or d in self.w.old or not self.zone(self.dev["Watch"], self.target("Watch")):
             return {}
-        return {v["id"]: (v["device"], v["time"]) for v in self.dev["Watch"].appdata.versions(self.target("Watch"))}
+        data, target = self.dev["Watch"].appdata, self.target("Watch")
+        rows = data._versions(target)
+        return {v["id"]: (v["device"], rows[v["id"]]["kept"]) for v in data.versions(target)}
 
     def status(self, d) -> tuple[str, str]:
         """What Luma Connect shows for the app."""

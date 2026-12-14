@@ -210,7 +210,7 @@ class World:
         self.joined: set[str] = set()           # had a state in common with the account once
         self.synced: set[str] = set()           # in this step
         self.failed = Counter()                 # passes in a row that brought nothing about, while the server could be reached
-        self.newest: dict[str, tuple[str, int]] = {}        # version -> its device and time, of all there ever were
+        self.newest: dict[str, tuple[str, tuple[int, int]]] = {}        # version -> its device and time, of all there ever were
         self.superseded: set[str] = set()       # versions of which the same device has a newer one
         self.equal: dict[str, Content] = {}     # device -> its folder when it last was the account's state
         self.stopped: dict[str, tuple[Content | None, set[str]]] = {}     # device -> the state it was taking, its large files before
@@ -231,6 +231,10 @@ class World:
         self.trouble: list[str] = []
         self.count = Counter()
         self.kept_at: dict[str, int] = {}
+        self.order: dict[str, tuple[int, int]] = {}     # version -> when it was kept last, by the judge's own clock
+        self.never_held: dict[str, int] = {}    # device -> the state in a folder that was emptied before the first sync of all
+        self.old_place = 0                      # the state the old place has from the last device with an older Luma
+        self.halfway: set[str] = set()          # stopped with the settings, which are outside the folder, not loaded yet
         self.calm: set[str] | None = None       # devices that synced since the Hub's date is right again
         self.off = self.picked = False          # the Hub's date was wrong; a version was chosen
         self.strict_then = True
@@ -284,6 +288,15 @@ class World:
                 return False
             self.bad[d] = rest[0]
             self.adapter.bad(d, rest[0])
+            if rest[0] == "empty" and d not in self.old and getattr(self.adapter, "dconf", None) is not None and not self.equal.get(d, {}).keys() - {SETTINGS}:
+                # 39b: "A folder emptied before the very first sync was never held: nothing is owed." The same when the state
+                # synced last has no files: none of what the account holds is missing here (21). What is there now are the
+                # settings, outside the folder. When the folder comes back, so does what is owed.
+                self.never_held[d] = at = self.oracle.at[d]
+                for number in self.oracle.ancestors(at) - {0}:
+                    self.oracle.nodes[number].free = "emptied before the first sync"
+                left = {r: v for r, v in self.oracle.content(d).items() if r == SETTINGS}
+                self.oracle.at[d] = self.oracle.add(left, set(), d, f"{d}, the settings alone") if left else 0
         elif what == "good":
             self.good(d)
         elif what == "backup":
@@ -348,7 +361,7 @@ class World:
             return None
         if what == "save":
             self.adapter.hub("save")
-            self.hub_saved = dict(self.seen_at), dict(self.newest), set(self.superseded)
+            self.hub_saved = dict(self.seen_at), dict(self.newest), set(self.superseded), dict(self.kept_at), dict(self.order)
             return False
         if self.hub_saved is None or self.dirty:
             return False
@@ -357,6 +370,7 @@ class World:
         others = all(self.oracle.from_(before, self.oracle.at.get(d, 0)) for d in self.devices if d not in self.lost)
         self.adapter.hub(what)
         self.seen_at, self.newest, self.superseded = dict(self.hub_saved[0]), dict(self.hub_saved[1]), set(self.hub_saved[2])
+        self.kept_at, self.order = dict(self.hub_saved[3]), dict(self.hub_saved[4])
         self.strict, self.oracle.any_base = False, True
         there = self.oracle.covered([c for _w, c in self.present()])
         for node in self.oracle.nodes[1:]:
@@ -397,6 +411,8 @@ class World:
             self.count["opened without its folder"] += 1        # the app starts afresh; what was there is still owed
             self.oracle.at[d] = 0
             self.strict = False
+        if d in self.halfway:
+            return False                        # Sync starts before the app is opened, and ends what it began (32)
         before = self.oracle.content(d)
         if kind == "merge":
             return self.merge(d, n)
@@ -417,6 +433,8 @@ class World:
         if after == before:
             return False
         self.adapter.write(d, before, after)
+        if DB in after and DB not in before and DB in self.equal.get(d, {}):
+            self.strict = False     # 39a: "the account's state comes back, ... also when the old library file is gone and the new one doesn't descend from it"
         for rel in before.keys() & {r for r, v in before.items() if is_large(v) and after.get(r) != v}:
             self.oracle.gone.add(before[rel])           # by the person's hand, where it was
         if kind == "clear":                         # by the person's hand
@@ -520,7 +538,8 @@ class World:
                 self.strict = self.strict and self.empty[d] < 2     # taken for a new one by now: what comes back is another folder
             return
         self.empty[d] = 0
-        if first and result == "ok" and d not in self.offline and not was_open and (theirs or self.adapter.account()):
+        if first and result == "ok" and d not in self.offline and not was_open and (theirs or self.adapter.account()) and \
+                not (theirs and not (here := self.adapter.read(d)) and not self.oracle.matches(next(iter(self.adapter.account()), {}), here or {})):       # an empty folder that waits has nothing in common yet (39a)
             self.joined.add(d)
             if mine and theirs:
                 self.strict = False             # no common state: the account's wins, whoever was used last
@@ -529,7 +548,8 @@ class World:
                         key(now) == key(c) for c, _l in combined({}, self.oracle.nodes[mine].content, theirs[0])):
                     raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
                                             f"      {show(theirs[0])}\n      with {show(now)}")
-        if was_open and self.adapter.read(d) != before:
+        halfway = {SETTINGS} if d in self.halfway else set()      # 32: the settings are finished at the next start, whatever is open
+        if was_open and {r: v for r, v in (self.adapter.read(d) or {}).items() if r not in halfway} != {r: v for r, v in (before or {}).items() if r not in halfway}:
             raise Fault("open", f"{where}: the folder was changed while the app is open")
         if result not in ("ok", "not now"):
             self.count["own files away after a stop"] += self.adapter.own(d) != own     # until the next sync
@@ -571,8 +591,46 @@ class World:
                 self.joined.add(other)
 
     def good(self, d: str) -> None:
-        if d in self.bad:
-            self.adapter.good(d, self.bad.pop(d))
+        if d not in self.bad:
+            return
+        how = self.bad.pop(d)
+        # 38: "Putting back a folder that was moved aside later is compared like any other folder; what differs is kept." With a
+        # folder made anew meanwhile it is another one (21: "New inode ... = a first start"): the account's state may win.
+        self.strict = self.strict and not (how == "missing" and hasattr(self.adapter, "folder") and self.adapter.content(self.adapter.folder(d)))
+        self.adapter.good(d, how)
+        away = self.oracle.at.get(d, 0)
+        if d in self.never_held:
+            away = self.never_held.pop(d)
+            self.oracle.nodes[away].free = ""
+        if (here := self.adapter.read(d)) is None or getattr(self.adapter, "dconf", None) is None:
+            return
+        files, value = {r: v for r, v in self.oracle.nodes[away].content.items() if r != SETTINGS}, here.get(SETTINGS)
+        if {r: v for r, v in here.items() if r != SETTINGS} == files and value != self.oracle.nodes[away].content.get(SETTINGS):
+            # The settings, outside the folder, are today's: the test made this mix, not Sync, so it is owed to nobody. The
+            # state before still is: what is made from here holds its files, and its settings have to be somewhere (29).
+            had = self.oracle.nodes[away].content.get(SETTINGS)
+            new = self.oracle.by.get(key(here)) is None
+            self.oracle.at[d] = number = self.oracle.add(here, set() if had else {away}, d, f"{d}, its folder came back beside newer settings")
+            if had and not self.oracle.from_(away, number):
+                self.oracle.nodes[number].soft[away] = had
+            if new:
+                self.oracle.nodes[number].free = "a folder that came back beside newer settings"
+        else:
+            self.oracle.at[d] = away
+
+    def between_settings(self, d: str, seen: Content, taking: Content | None) -> bool:
+        """32: "Settings (dconf) are loaded in the same journal step as the swap, finished at the next start before the app is
+        read." A device that was stopped in that step has the files of one side, whole, and the settings of either or none."""
+        if getattr(self.adapter, "dconf", None) is None or d not in self.dirty:
+            return False
+        before = self.oracle.content(d)
+        files = {r: v for r, v in seen.items() if r != SETTINGS}
+        for side in filter(None, (taking, before)):
+            if {r: v for r, v in side.items() if r != SETTINGS} == files and seen.get(SETTINGS) in (None, before.get(SETTINGS), (taking or {}).get(SETTINGS)) \
+                    and (number := self.oracle.known(side)) is not None:
+                self.oracle.at[d] = number
+                return True
+        return False
 
     def restore(self, d: str, what: str, n: int):
         if d not in self.backup_state or d in self.bad:
@@ -709,7 +767,18 @@ class World:
             if wrong := torn(content) if not self.h["old"] else "":
                 raise Fault("torn", f"{where}: on {d} {wrong}\n      {show(content)}")
             taking, had = self.stopped.pop(d, (None, set()))
+            self.halfway.discard(d)
+            if self.oracle.known(content) is None and self.between_settings(d, content, taking):
+                self.halfway.add(d)             # until it starts again: after its next whole pass this is a mix like any other
+                self.count["stopped between folder and settings"] += 1
+                self.stopped[d] = taking, had
+                continue
             self.oracle.found(d, content, where, d in self.synced, taking, had - set(content.values()))
+        for d in self.synced - set(self.bad):
+            if d in self.old:
+                self.old_place = self.oracle.at.get(d, 0)
+            elif self.old_place:
+                self.oracle.old_places.add(self.old_place)
         for d in self.synced & {d for d in self.devices if d not in self.old and d not in self.bad}:
             here = "data/disc.iso" in self.oracle.content(d) and "data/disc.iso" not in (self.adapter.read(d) or {})
             self.elsewhere = self.elsewhere | {d} if here else self.elsewhere - {d}
@@ -758,13 +827,16 @@ class World:
     def expire(self) -> None:
         """Decision 11: the newest version of each device never goes by time."""
         listed = {i: row for d in self.devices if d not in self.lost and d not in self.old for i, row in self.adapter.kept(d).items()}
-        self.newest |= listed
-        for ident, row in listed.items():               # kept again: its dates start again (29)
-            if ident in self.kept_at and self.kept_at[ident] != row[1]:
-                self.seen_at.pop(ident, None)
+        for ident, row in listed.items():               # kept again: its dates start again (29), and it is its device's newest
+            if self.kept_at.get(ident) != row[1]:
+                if ident in self.kept_at:
+                    self.seen_at.pop(ident, None)
+                self.superseded.discard(ident)
+                self.order[ident] = self.now, row[1]    # no clock decides (24), so what is newest is what was kept last, by the judge's
             self.kept_at[ident] = row[1]
+        self.newest |= {ident: (row[0], self.order[ident]) for ident, row in listed.items()}
         for ident, (device, at) in self.newest.items():
-            if any(other != ident and row[0] == device and row[1] >= at for other, row in listed.items()):
+            if any(other != ident and row[0] == device and self.order[other] > at for other, row in listed.items()):
                 self.superseded.add(ident)
         for ident, (at, content) in list(self.seen_at.items()):
             if self.now - at > 89 * DAY and (ident in self.superseded or "newest-goes" in ACCEPT):

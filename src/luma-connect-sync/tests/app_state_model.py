@@ -233,6 +233,7 @@ class Oracle:
         self.undone: dict[int, set[int]] = {}   # state -> combinations in which a person's going back led to it again
         self.account = 0
         self.gone: set[str] = set()             # large files a person deleted or replaced
+        self.old_places: set[int] = set()       # what the old place held when a device with whole states read it
         self.any_base = False                   # a device forgot what it had synced: older common states count, too
 
     def add(self, content: Content, parents: set[int], device: str, how: str) -> int:
@@ -380,6 +381,8 @@ class Oracle:
         common = self.ancestors(one, True) & self.ancestors(two, True)
         if not self.any_base:
             common = {c for c in common if not any(o != c and c in self.ancestors(o, True) for o in common)} or {0}
+        # 39c, and 1: "Moving from the old place: the old place's last common state is the base, so the ordinary rule applies".
+        common |= {p for p in self.old_places for new in (one, two) if p != new and self.from_(new, p)}
         return [self.nodes[c].content for c in common]
 
     def covered(self, present: list[Content], gone: bool = True) -> set[int]:
