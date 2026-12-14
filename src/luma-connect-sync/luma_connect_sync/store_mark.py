@@ -20,6 +20,7 @@ import logging
 import secrets
 
 log = logging.getLogger("luma-connect-sync")
+UNSEEN = object()
 SAME, OLDER, OTHER = "same", "older", "other"
 
 
@@ -36,10 +37,11 @@ class Mark:
 
     def __init__(self, engine, local, device: str, name: str, read, write) -> None:
         self.owners, self.local, self.device = getattr(engine, "owners", None), local, device
-        self.name, self.read, self.write = name, read, write
+        self.name, self.read, self.write, self.seen = name, read, write, UNSEEN
 
     def compare(self) -> str:
         said, row = self.read(), self.local.get(f"mark:{self.name}") or {}
+        self.seen = said
         if not valid(said):
             if self.owners is not None and self.owners.marked(self.name) and not self.owners.alone(self.name):
                 return OTHER
@@ -58,6 +60,12 @@ class Mark:
         row = self.local.get(f"mark:{self.name}") or {}
         if not always and row.get("now") and not row.get("due"):
             return
+        if self.seen is not UNSEEN:
+            try:
+                if self.read() != self.seen:
+                    return              # put back while the pass ran: this one was never compared
+            except Exception:  # noqa: BLE001 - it can't say now: the next pass does it
+                return
         said = {"id": secrets.token_hex(12), "used": [sign_in(self.device)]}
         # Both are the store's until it has the new one: a process that ends in between knows it again.
         now = row["next"] if row.get("next") and self._says(row["next"]) else row.get("now")

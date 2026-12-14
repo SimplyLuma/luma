@@ -444,7 +444,8 @@ class DeviceDataTests(AccountsBase):
 
     def test_upgrade_of_a_device_that_had_already_mixed_two_accounts_holds(self) -> None:
         self.first_account()
-        with mock.patch("luma_connect_sync.device_data.Owners.held", lambda *_: ""):
+        with mock.patch("luma_connect_sync.device_data.Owners.held", lambda *_: ""), \
+                mock.patch("luma_connect_sync.store_mark.Mark.compare", lambda _m: "same"):
             self.sign_in(self.other)                # what the version before did
             self.cycles()
         self.assertIn("keep of A", json.dumps(self.held_by(self.other)))

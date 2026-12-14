@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -28,9 +29,14 @@ class StoreMarkTests(HELD):
         folder = self.home / ".var/app" / base.APP / "data/keyrings"
         folder.mkdir(parents=True)
         self.ring_file, self.mark_file, self.time = folder / "default.keyring", folder / ".luma-sync", 1
+        self.clock = 1
         patch = mock.patch.object(portal_secrets, "_stamp", lambda _a: [len(json.dumps(self.portal)), self.time] if self.portal else [])
         patch.start()
         self.addCleanup(patch.stop)
+
+    def _portal_write(self, app: str, entries: list[dict]) -> None:
+        super()._portal_write(app, entries)
+        self.time = self.clock = self.clock + 1
 
     # -- one word for the three stores: what is in them, by name
     def put(self, kind: str, name: str, value: str | None) -> None:
@@ -44,7 +50,7 @@ class StoreMarkTests(HELD):
             if value:
                 self.nm.make(name, psk=value)
         else:
-            self.time += 1
+            self.time = self.clock = self.clock + 1
             self.ring_file.write_text("sealed")
             self.portal = [e for e in self.portal if e["attributes"]["service"] != name]
             if value:
@@ -102,6 +108,8 @@ class StoreMarkTests(HELD):
                     member.nm.update(found["path"], {}, {wifi.SECURITY: {"psk": value}})
                 else:
                     del member.nm.profiles[found["path"]]
+            if value and not member.nm.by_ssid(name):
+                member.nm.make(name, psk=value)
         member.parts[kind].run()
 
     def start_with(self, values: dict) -> None:
@@ -288,6 +296,72 @@ class StoreMarkTests(HELD):
         self.cycles(2)
         for kind in ("passwords", "wifi"):
             self.assertEqual(self.holds(kind), {"one": f"value 1 {kind}", "two": f"value 1 {kind}", "new": f"value 3 {kind}"})
+
+    def test_an_app_unchanged_under_the_other_account_goes_on_syncing(self) -> None:
+        self.start_with({"one": "value 1"})
+        self.sign_in(self.other)
+        self.cycles()
+        self.sign_in(self.account)
+        self.cycles(3)
+        self.put("sign_ins", "one", "value 2 sign_ins")
+        self.cycles()
+        self.same({"one": "value 2"}, ("sign_ins",))
+
+    def test_a_store_put_back_while_a_pass_runs_is_compared_by_the_next(self) -> None:
+        self.start_with({"one": "value 1", "two": "value 1"})
+        old = self.backup()
+        for kind in ("passwords", "wifi"):
+            self.put(kind, "one", f"value 2 {kind}")
+            self.put(kind, "added", f"value 2 {kind}")
+        self.cycles()
+        for kind in ("passwords", "wifi"):
+            self.put(kind, "two", f"value 3 {kind}")
+            real = self.sync.engine.save_many
+
+            def swap(*args, **kw):
+                answers = real(*args, **kw)
+                self.restore(old)
+                return answers
+            with mock.patch.object(self.sync.engine, "save_many", swap):
+                getattr(self.sync, kind).run()
+            self.cycles(3)
+            self.assertEqual(self.holds(kind), {n: f"{v} {kind}" for n, v in (("one", "value 2"), ("added", "value 2"), ("two", "value 3"))})
+
+    def history(self, seed: int) -> None:
+        """Changes on two devices and stores put back at random: the account always has what was changed last."""
+        rng, n, names, saved = random.Random(seed), 0, ("a", "b", "c", "d"), []
+        self.start_with({"a": "value 0", "b": "value 0"})
+        want = {kind: {"a": f"value 0 {kind}", "b": f"value 0 {kind}"} for kind in KINDS}
+        for kind in ("passwords", "wifi"):
+            self.elsewhere(kind, "a", f"value 0 {kind}")        # the other device is there from the start
+        for step in range(14):
+            kind, name, n, what = rng.choice(KINDS), rng.choice(names), n + 1, rng.random()
+            value = None if rng.random() < .3 and kind != "sign_ins" else f"value {n} {kind}"
+            if what < .45 or what >= .65 and not saved:
+                self.put(kind, name, value)
+                if rng.random() < .3:
+                    saved.append(self.backup())         # with a change that wasn't sent yet
+            elif what < .65:
+                if kind == "sign_ins" and not value:
+                    continue
+                self.elsewhere(kind, name, value)
+            else:
+                self.restore(rng.choice(saved))
+                value = want[kind].get(name)
+            want[kind].pop(name, None)
+            if value:
+                want[kind][name] = value
+            self.cycles(2)
+            if rng.random() < .4:
+                saved.append(self.backup())
+            for one in KINDS:
+                self.assertEqual(self.holds(one), want[one], f"seed {seed}, step {step}: {one}")
+
+    def test_histories(self) -> None:
+        self.history(1)
+
+    def test_another_history(self) -> None:
+        self.history(2)
 
     # -- the mark itself
     def test_a_mark_is_no_entry_and_says_nothing(self) -> None:

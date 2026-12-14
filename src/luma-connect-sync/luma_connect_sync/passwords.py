@@ -267,7 +267,8 @@ class Passwords:
         items = self._local(known)
         if not self.keyring.available() or device_data.unanswered(self.local, "passwords", not items):
             return counts                       # it locked while it was read: what isn't in the list isn't gone
-        found = self.mark().compare()
+        mark = self.mark()
+        found = mark.compare()
         if not self.keyring.available():
             return counts
         if found == store_mark.OTHER and self.engine.owners is not None:
@@ -325,7 +326,7 @@ class Passwords:
             device_data.returned(self.local, "passwords")
             self.local.put("compared:passwords", [json.dumps(query, sort_keys=True) for query in self._searches()])
         if not device_data.returning(self.local, "passwords"):
-            self.mark().renew(found != store_mark.SAME)
+            mark.renew(found != store_mark.SAME)
         return counts
 
     def _not_compared(self, items: dict[str, dict]) -> set[str]:

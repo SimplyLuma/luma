@@ -187,7 +187,10 @@ def _put_back(engine, local, target) -> str:
     seen, stamp = local.get(f"portal:{target.zone}") or {}, _stamp(target.app)
     if not stamp or stamp == seen.get("stamp") or local.get(f"foreign:sign_ins:{target.zone}"):
         return store_mark.SAME
-    found = mark(engine, local, target).compare()
+    try:
+        found = mark(engine, local, target).compare()
+    except OSError:
+        found = store_mark.OTHER            # nobody can tell whose it is
     if found == store_mark.OTHER:
         local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
     elif seen.get("stamp") and stamp[1] < seen["stamp"][1]:
@@ -199,7 +202,7 @@ def changed(engine, local, target) -> bool:
     """Cheap: the app's keyring file moved since we last read it."""
     if engine.refuses(ZONE, target.keychain_name):
         return False
-    _look_back(local, target)
+    _look_back(engine, local, target)
     _put_back(engine, local, target)
     if local.get(f"foreign:sign_ins:{target.zone}"):
         return False
@@ -207,7 +210,7 @@ def changed(engine, local, target) -> bool:
     return bool(_stamp(target.app)) and seen.get("stamp") != _stamp(target.app)
 
 
-def _look_back(local, target) -> None:
+def _look_back(engine, local, target) -> None:
     """Once after another account was signed in here, the first time the app is listed (AppData.look_back): are its sign-ins
     as this account last had them?"""
     pending = local.get("pending:sign_ins", [])
@@ -216,6 +219,7 @@ def _look_back(local, target) -> None:
     stamp, base = _stamp(target.app), local.get(f"base:portal:{target.zone}") or {}
     if stamp and stamp == base.get("stamp"):
         local.put(f"portal:{target.zone}", base)
+        mark(engine, local, target).renew(True)
     elif stamp:
         local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
     local.put("pending:sign_ins", [app for app in pending if app != target.app])
@@ -232,7 +236,7 @@ def kept_apart(engine, local, target) -> bool:
     enough: an app renews its tokens by itself."""
     if engine.refuses(ZONE, target.keychain_name):
         return True
-    _look_back(local, target)
+    _look_back(engine, local, target)
     _put_back(engine, local, target)
     row = f"foreign:sign_ins:{target.zone}"
     stamp = _stamp(target.app)

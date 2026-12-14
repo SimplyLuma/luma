@@ -430,8 +430,7 @@ class Wifi:
         if back and not unread and whole and (profiles or not self.local.get("empty:wifi")):
             device_data.returned(self.local, "wifi")
         if whole and not unsure and not device_data.returning(self.local, "wifi"):
-            agent = any(_agent_owned(rows[0]["settings"]) for rows in self._profiles().values())
-            for mark, said in zip(self.marks(agent), [*found, store_mark.SAME]):
+            for mark, said in zip(marks, found):        # one not compared isn't marked either
                 mark.renew(said != store_mark.SAME)
         return counts
 
@@ -830,10 +829,10 @@ class NetworkManager:
         try:
             return self._call(self.SETTINGS, "org.freedesktop.NetworkManager.Settings", "GetConnectionByUuid",
                               self.GLib.Variant("(s)", (self._mark_uuid(),)), "(o)").unpack()[0]
-        except BackendError:
+        except BackendError as error:
             paths = self._call(self.SETTINGS, "org.freedesktop.NetworkManager.Settings", "ListConnections", None, "(ao)").unpack()[0]
-            if not paths:
-                raise                           # it is starting: nobody can tell yet
+            if not paths or "No connection" not in str(error):
+                raise                           # it is starting, or didn't answer: nobody can tell yet
             return None
 
     def mark(self) -> dict | None:
