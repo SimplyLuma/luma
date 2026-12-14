@@ -43,6 +43,12 @@ def acquired(_c, _name):
                                  "org.projectluma.Background1", "Wake", GLib.Variant("(ss)", tuple(arguments)), None,
                                  Gio.DBusCallFlags.NONE, 30000, None)
             result["value"] = True
+        elif method in {"GetAgent", "ListAgents"}:
+            reply = connection.call_sync("org.projectluma.Background1", "/org/projectluma/Background1",
+                                         "org.projectluma.Background1", method,
+                                         GLib.Variant("(s)", tuple(arguments)) if arguments else None,
+                                         None, Gio.DBusCallFlags.NONE, 10000, None)
+            result["value"] = reply.unpack()[0]
         elif method in {"GetLoginItem", "SetLoginItem"}:
             parameters = (GLib.Variant("(s)", (arguments[0],)) if method == "GetLoginItem"
                           else GLib.Variant("(sb)", (arguments[0], arguments[1] == "true")))

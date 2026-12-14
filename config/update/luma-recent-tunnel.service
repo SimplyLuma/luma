@@ -2,7 +2,6 @@
 
 [Unit]
 Description=Private transport for Project Luma Recent updates
-Documentation=https://gitlab.com/simplyluma/luma/-/blob/stage/docs/build/recent-ostree-channel.md
 After=network-online.target
 Wants=network-online.target
 Before=luma-recent-update.service

@@ -11319,6 +11319,9 @@
     "packaging/rpm/intel-crashlog.spec": [
       "MIT"
     ],
+    "packaging/rpm/libssc.spec": [
+      "GPL-3.0-or-later"
+    ],
     "packaging/rpm/luma-agenda.spec": [
       "Apache-2.0"
     ],

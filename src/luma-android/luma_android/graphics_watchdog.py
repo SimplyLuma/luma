@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 
 CONTAINER_CGROUP = "0::/lxc.payload.waydroid"
+# There while Android runs; the container service alone has no processes in it.
+PAYLOAD = Path("/sys/fs/cgroup/lxc.payload.waydroid")
 POLL_SECONDS = 2
 # SurfaceFlinger must stay newer than system_server this long; a framework
 # start that is merely in progress never reaches it.
@@ -97,15 +99,16 @@ def stale_framework(found: dict[str, tuple[int, int]]) -> int | None:
     return pid if found["surfaceflinger"][1] > framework_start else None
 
 
-def monitor(proc: Path = Path("/proc"), sleep=time.sleep, clock=time.monotonic) -> int:
+def monitor(proc: Path = Path("/proc"), sleep=time.sleep, clock=time.monotonic, payload: Path = PAYLOAD) -> int:
     restarts: list[float] = []
     stale_since: float | None = None
     found: dict[str, tuple[int, int]] = {}
     while True:
         # Walking every process every two seconds cost ~2% of a core on an
-        # idle phone; while both processes live on, two stat reads suffice.
+        # idle phone; while both processes live on, two stat reads suffice,
+        # and while Android isn't running there is nothing to look for.
         if not still_running(found, proc):
-            found = container_processes(proc)
+            found = container_processes(proc) if payload.exists() else {}
         pid = stale_framework(found)
         now = clock()
         if pid is None:

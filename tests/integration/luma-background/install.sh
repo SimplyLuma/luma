@@ -133,6 +133,15 @@ chmod 0755 /usr/bin/flatpak
 # The stand-in Shell is the Python interpreter under the Shell's executable
 # name, so /proc/<pid>/exe names /usr/bin/gnome-shell as the checks require.
 cp "$(readlink -f /usr/bin/python3)" /usr/bin/gnome-shell
+# The same for the portal frontend, in the unit the checks ask for.
+rm -f /usr/libexec/xdg-desktop-portal
+cp "$(readlink -f /usr/bin/python3)" /usr/libexec/xdg-desktop-portal
+cat >/etc/systemd/user/xdg-desktop-portal.service <<EOF
+[Service]
+Type=dbus
+BusName=org.freedesktop.portal.Desktop
+ExecStart=/usr/libexec/xdg-desktop-portal $I/fakes/fake_frontend.py
+EOF
 
 install -d -o luma -g luma /home/luma/.config/systemd/user/default.target.wants \
   /home/luma/.config/systemd/user/luma-background.service.d

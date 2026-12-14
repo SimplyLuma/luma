@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Headless test of luma_window_shape_v1 and of the configure that ends an
-# interactive resize (patches/mutter 0032, 0033). Runs GNOME Shell on a
+# interactive resize (mutter 50.6 itself, and patches/mutter 0033). Runs GNOME Shell on a
 # virtual 1920x1080 monitor with the Mutter under test and drives real
 # pointer drags (driver.js). Needs Fedora 44 with gnome-shell and that
 # Mutter, gtk4-devel, wayland-devel, libadwaita, gtk3, python3-gobject,

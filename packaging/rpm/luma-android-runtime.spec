@@ -5,7 +5,7 @@
 
 Name:           luma-android-runtime
 Version:        0.1.0
-Release:        1.luma.122%{?dist}
+Release:        1.luma.123%{?dist}
 Summary:        Project Luma integration for Android applications
 License:        Apache-2.0 AND GPL-3.0-or-later
 URL:            https://project-luma.local/android
@@ -16,6 +16,7 @@ Source1:        LICENSE.md
 Source2:        counted-unittest.py
 
 BuildRequires:  desktop-file-utils
+BuildRequires:  glib2
 BuildRequires:  python3-devel
 BuildRequires:  shared-mime-info
 BuildRequires:  systemd-rpm-macros
@@ -88,6 +89,8 @@ install -D -m 0644 data/org.projectluma.AndroidInstaller.desktop \
 # Keep the provider-owned Waydroid entry intact; removal restores its visibility.
 install -D -m 0644 data/Waydroid.desktop \
   %{buildroot}%{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
+install -D -m 0644 data/org.projectluma.android.gschema.xml \
+  %{buildroot}%{_datadir}/glib-2.0/schemas/org.projectluma.android.gschema.xml
 install -D -m 0644 data/org.projectluma.AndroidSettings.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.AndroidSettings.desktop
 install -D -m 0644 data/org.projectluma.AndroidSettings.svg \
@@ -140,6 +143,7 @@ install -D -m 0644 config/fp6-software-weston.ini \
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 %{SOURCE2} tests 158
+glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop %{buildroot}%{_datadir}/luma/desktop-overrides/applications/*.desktop
 
 %post
@@ -202,6 +206,7 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_datadir}/applications/org.projectluma.AndroidInstaller.desktop
 %{_datadir}/applications/org.projectluma.AndroidSettings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.AndroidSettings.svg
+%{_datadir}/glib-2.0/schemas/org.projectluma.android.gschema.xml
 %{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
 %{_datadir}/mime/packages/luma-android.xml
 %{_datadir}/dbus-1/services/org.projectluma.Android1.service
@@ -225,6 +230,12 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.123
+- The sign-in prewarm follows the device profile too: handheld (KEEP_WARM=false)
+  starts Android only when an Android app is opened, even with apps installed
+- A Waydroid initialized on a binderfs kernel uses the built-in Binder nodes:
+  luma-waydroid-binder-compat repoints waydroid.cfg and config_nodes
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.119
 - Android starts in the background at sign-in only once an Android app is
   installed; launchers for the image's own apps no longer count. A fresh
