@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 
-from . import profile, settings_sync
+from . import device_data, profile, settings_sync
 
 PRAIRIE_TTL = 60
 STORAGE_TTL = 300
@@ -139,6 +139,8 @@ class Overview:
         forms = {m["device"]: (profiles.get(m["device"], {}).get("form") or ("tv" if m["class"] == "tv" else None)) for m in members}
         if self.sync.hub.device in forms:
             forms[self.sync.hub.device] = profile.form()
+        owners = getattr(self.sync, "owners", None)
+        held = owners.rows() if owners is not None else {}
         out = []
         for group, cid, name, owner, engine, services in CATEGORIES:
             row = {"id": cid, "group": group, "group_name": GROUPS[group], "name": name, "owner_app": owner or None, "engine": engine,
@@ -200,6 +202,8 @@ class Overview:
                         row["last_success_at"] = (self.sync.local.get("settings_last") or {}).get("at")
                     elif cid in {"wifi", "passwords"} and row["state"] != "soon":
                         row["last_success_at"] = (self.sync.local.get(f"{cid}_last") or {}).get("at")
+                    if row["state"] == "held" and (why := held.get(cid if cid in device_data.TYPES else "settings")):
+                        row["problem"] = {"reason": why["held_reason"], "detail": why["held"]}
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet
             for m in members:

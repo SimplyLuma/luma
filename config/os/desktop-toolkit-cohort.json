@@ -15,6 +15,7 @@
   "interim": {
     "commit": "81bbe701db1040bf8aee490381f1fd0acd93ab2c",
     "records": {
+      "aarch64": "f1e14263a3e47870e911a34ff0ee9bd0f3b6231b3d7aa41d6fe206501619a74f",
       "x86_64": "0a3921953ca8ee34fdc8459cbda13f1cd5deef2fbe7d6dc4c3d7e0fccb321c1c"
     }
   }

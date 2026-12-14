@@ -7,7 +7,7 @@ local and active only). It reads one JSON object on stdin -- the answers,
 the password among them, never on argv or in the environment -- and writes
 one line per step on stdout, so the sheet can tick the rows off in turn:
 
-    step account ok @nick
+    step account ok @sam
     step language ok
     step timezone ok
     step name ok

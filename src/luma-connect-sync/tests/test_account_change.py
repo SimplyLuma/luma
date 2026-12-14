@@ -21,6 +21,7 @@ from harness import enrol_fake  # noqa: E402
 from luma_connect_sync import service as service_module  # noqa: E402
 from luma_connect_sync.account import SyncStateError  # noqa: E402
 from luma_connect_sync.hub import HubError, Offline  # noqa: E402
+from luma_connect_sync.keystore import FileKeystore, KeystoreError  # noqa: E402
 from test_service import Gio, GLib, ServiceTests, write_registration  # noqa: E402
 
 ZONE = "photos-library"
@@ -118,6 +119,26 @@ class RunningService(AccountsBase):
         self.service.sync.cycle()
         self.assertEqual(self.names(self.b), {"of-a"})
         self.assertEqual(self.names(third), {"of-b"})
+
+    def test_keys_that_cant_be_opened_are_said(self) -> None:
+        """The security chip was reset, or the folders moved to another computer: every cycle after the next start says
+        so, and Settings and Connect can still ask for the state."""
+        self.service.sync.cycle()
+        self.assertEqual(self.service.sync.state()["state"], "up_to_date")
+        self.service.stop.set()
+
+        def get(_store, _device, _kind):
+            raise KeystoreError("This device's Sync keys can't be opened any more.")
+        with mock.patch.object(FileKeystore, "get", get):
+            self.service = service_module.Service()
+            self.addCleanup(self.service.stop.set)
+            self.service._try_sign_in()
+            for _ in range(2):
+                said = self.service.sync.cycle()
+                self.assertEqual((said["state"], said["code"]), ("attention", "keys_unreadable"))
+                self.assertEqual(self.service.sync.state()["attention"]["reason"], "keys_unreadable")
+                if hasattr(self.service.sync, "_counted"):
+                    self.service.sync._counted -= 60            # as long as it takes to the next one
 
     def test_work_under_way_keeps_its_account_and_the_next_accounts_waits_for_it(self) -> None:
         service, first = self.service, self.service.sync
