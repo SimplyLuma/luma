@@ -1262,6 +1262,7 @@ class NavigationSidebar(Gtk.Box):
         line.add_css_class("luma-navigation-heading-line")
         heading = Gtk.Label(label=label, xalign=0)
         heading.add_css_class("luma-navigation-heading")
+        heading.set_visible(not getattr(self, "_tv_state", (False, False))[0])  # a section is a hairline on a TV, as append_row
         line.append(heading)
         rule = Gtk.Box(hexpand=True, valign=Gtk.Align.CENTER,
                        accessible_role=Gtk.AccessibleRole.PRESENTATION)

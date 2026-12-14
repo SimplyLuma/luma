@@ -5,6 +5,13 @@ The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: ficti
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
 LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused | question | kept, and plain-paused |
 plain-question | plain-kept | plain-account for an account without Connect Sync. Nothing talks to D-Bus or the network.
+
+App data (the service's own made-up scenes, luma_connect_sync/appdata_fake.py, answered as D-Bus would): apps |
+apps-synced | apps-empty | apps-error | apps-reading | app | app-chosen | app-delete | app-used | app-changed | app-gone,
+with LUMA_CONFORM_CONNECT_APP for the app and LUMA_CONFORM_CONNECT_SCROLL for how far down.
+
+With LUMA_POSTURE=tv (scenario connect-app-tv, mockups/apps/connect/tv.html) the window is this TV ("Living room
+TV", as tv.html sets it): home (the remote on Sync now), fold and tv (a device's page, the remote on its island row).
 """
 from __future__ import annotations
 
@@ -17,7 +24,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
 from luma_continuity import application as A, cloud_sync  # noqa: E402
@@ -38,6 +45,11 @@ DEVICES = [
     {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.24"}, "this_device": False, "last_seen": NOW - 26 * 60 * MIN, "online": None},
 ]
+TV = os.environ.get("LUMA_POSTURE") == "tv"
+if TV:
+    # tv.html: this TV is "me" (seen now), the Dell another device seen 2 min ago.
+    DEVICES[0].update(this_device=False)
+    DEVICES[3].update(this_device=True, last_seen=NOW, online=True)
 IDS = [d["device"] for d in DEVICES]
 
 
@@ -66,6 +78,8 @@ CATEGORIES = [
     row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
     row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
     row("setup", "keyboard", "Keyboard", "connect-sync", ["ok", "ok", "ok", "na"]),
+    {**row("setup", "dock", "Dock", "connect-sync", ["ok", "ok", "na", "na"]), "label": "Use the same dock as your other computers",
+     "dock_group": "computer"},
     row("setup", "wifi", "Wi-Fi networks", "connect-sync", ["soon"] * 4, state="soon", enabled=False),
     row("setup", "passwords", "Passwords", "connect-sync", ["soon"] * 3 + ["na"], state="soon", enabled=False),
     row("between", "continue", "Continue", "connect-sync", ["ok"] * 4),
@@ -75,7 +89,7 @@ STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "reco
 STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
            "kinds": [{"kind": "things", "bytes": 920 * 2 ** 20}, {"kind": "app_data", "bytes": 520 * 2 ** 20},
                      {"kind": "settings", "bytes": 180 * 2 ** 20}]}
-CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "dell"}, "devices": [],
+CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "tv" if TV else "dell"}, "devices": [],
          "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
                      "sign_in": {"method": "google", "name": "Google"}},
          "services": []}
@@ -110,14 +124,107 @@ def plain(window) -> None:
         held.get(i) or {"id": i, "name": name, "enabled": True, "last_success_at": NOW - 2 * MIN, "item_count": 5} for i, name in names.items()]}
 
 
+class Bus:
+    """org.projectluma.ConnectSync1.AppData on a session bus that isn't there."""
+    ANSWERS = {"ListApps": "overview", "Versions": "versions", "Devices": "devices"}
+    ACTS = {"UseVersion": "use_version", "DeleteVersion": "delete_version", "SeenNotice": "seen", "RemoveDevice": "remove_device"}
+
+    def __init__(self, scene: str) -> None:
+        sys.path.insert(0, str(Path(A.__file__).resolve().parents[2] / "luma-connect-sync"))
+        import types
+        package = types.ModuleType("luma_connect_sync")     # only the scenes: not the service's imports
+        package.__path__ = [sys.path[0] + "/luma_connect_sync"]
+        account = types.ModuleType("luma_connect_sync.account")
+        account.SyncStateError = type("SyncStateError", (Exception,), {})
+        sys.modules.update({"luma_connect_sync": package, "luma_connect_sync.account": account})
+        from luma_connect_sync.appdata_fake import FakeAppData
+        self.scene, self.data = scene, FakeAppData(scene if scene in ("synced", "empty") else "full", int(NOW))
+
+    def signal_subscribe(self, *_args) -> int:
+        return 0
+
+    def call(self, _name, _path, interface, method, values, _reply, _flags, _timeout, _cancel, got, *data) -> None:
+        arguments = values.unpack() if values else ()
+
+        class Answer:
+            def call_finish(_self, _result):
+                if self.scene == "error" or not interface.endswith("AppData"):
+                    raise GLib.Error("GDBus.Error:org.projectluma.ConnectSync1.Error.Failed: no answer")
+                if method in self.ACTS:
+                    getattr(self.data, self.ACTS[method])(*arguments)
+                    return None
+                import json
+                if arguments and not any(r["app"] == arguments[0] for r in self.data.state["apps"]):
+                    raise GLib.Error("GDBus.Error:org.projectluma.ConnectSync1.Error.UnknownApp: gone")
+                return GLib.Variant("(s)", (json.dumps(getattr(self.data, self.ANSWERS[method])(*arguments)),))
+        if self.scene != "reading":
+            GLib.idle_add(lambda: got(Answer(), None, *data) and False)
+
+
+def app_data(window, which: str) -> None:
+    place, _dash, state = which.partition("-")
+    app = os.environ.get("LUMA_CONFORM_CONNECT_APP", "com.openlator.OpenLator")
+    window.ov_bus = Bus(state)
+    window._ov_refresh = lambda: None
+    window.ov = {**window.ov, "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True},
+                 "devices": [{**d, "name": n} for d, n in zip(DEVICES, ("Surface", "Zenbook", "Phone", "Living room TV"))],
+                 "categories": [{**r, "state": "ok", "problem": None, "devices": {**r["devices"], "dell": "ok", "surface": "ok"}}
+                                if r["id"] == "app_data" else r for r in CATEGORIES]}
+    window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"}}
+    window._ap_start()
+    target = {"app": f"app:{app}", "apps": "apps"}.get(place, "home")
+    window.ov_go("apps" if TV and place == "app" else target)
+    steps = {"chosen": lambda: window._ap_select("v-games-1"), "delete": lambda: window._ap_delete(app, "v-games-2"),
+             "used": lambda: window._ap_use(app, "v-games-1"),
+             "more": lambda: more(window.content_bin).emit("clicked")}
+
+    def more(widget):
+        """The last version's ⋯."""
+        if widget.has_css_class("luma-icon-button"):
+            return widget
+        child, found = widget.get_first_child(), None
+        while child is not None:
+            found = more(child) or found
+            child = child.get_next_sibling()
+        return found
+
+    def changed() -> None:          # the service says Changed while the page is open and scrolled
+        rows = window.ov_bus.data.state["apps"]
+        rows[0].update(status="syncing", notice=None)
+        rows.insert(0, {**rows[1], "app": "org.example.Boards", "name": "Boards"})
+        rows.pop(4)
+        window._ap_soon()
+
+    def later() -> bool:
+        if state == "changed":
+            changed()
+        elif state == "gone":
+            window.ov_bus.data.state["apps"] = [r for r in window.ov_bus.data.state["apps"] if r["app"] != app]
+            window._ap_soon()
+        elif state in steps:
+            steps[state]()
+        return False
+
+    def scroll() -> bool:
+        adjustment = window.content_bin.get_child().get_vadjustment()
+        adjustment.set_value(float(os.environ.get("LUMA_CONFORM_CONNECT_SCROLL", "0")))
+        return False
+    GLib.timeout_add(300, scroll)
+    if TV and place == "app":       # as with a remote: the list, then OK on the app, once the TV frame stands
+        GLib.timeout_add(900, lambda: window.ov_go(target) and False)
+    GLib.timeout_add(1500 if TV else 500, later)
+
+
 def build(app: Adw.Application) -> None:
     A.install_appkit()
     A.install_style()
     theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
     theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
+    if os.environ.get("LUMA_CONFORM_CONNECT_ICONS"):     # an icon theme's folder, as the apps of the list have installed
+        theme.add_search_path(os.environ["LUMA_CONFORM_CONNECT_ICONS"])
     which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")
     window = A.ConnectWindow(app)
-    window.set_default_size(1180, 820)
+    window.set_default_size(*((1920, 1080) if TV else (1180, 820)))
     window.state = {"account_status": "signed_out", "enabled": True,
                     "companion_devices": [{"fingerprint": "fold", "name": "Pixel 9 Pro Fold", "reachable": True}],
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
@@ -128,9 +235,18 @@ def build(app: Adw.Application) -> None:
     if which.startswith("plain-"):
         plain(window)
         which = which.removeprefix("plain-")
+    if which.startswith("app"):
+        window._update()
+        app_data(window, which)
+        window.present()
+        return
     window._update()
     if window.ov is None:
         window.select_panel("account" if which == "account" else "sync")
+    elif TV and which in ("fold", "tv"):
+        # ?place=dev:<id>: that device's page, the remote on its row in the island.
+        window.ov_go(f"dev:{which}")
+        GLib.timeout_add(400, lambda: (window.set_focus_visible(True), window.rows[f"dev:{which}"].grab_focus(), False)[2])
     elif which == "device":
         window.ov_go("dev:surface")
     elif which == "account":

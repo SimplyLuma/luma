@@ -39,6 +39,23 @@ pub(crate) trait Backend: Send + Sync {
     fn resolve_siblings(&self, zone: &str, record: &str, keep: &str) -> Result<WriteResult>;
     fn delete_zone(&self, zone: &str) -> Result<()>;
     fn subscribe(&self, zones: &[&str]) -> Result<Signals>;
+    fn other_state(&self) -> Result<Option<OtherState>>;
+    fn merged(&self, id: &str) -> Result<()>;
+    fn set_device_files(&self, globs: &[&str]) -> Result<()>;
+}
+
+/// The app's whole folder as it was on another device, kept when this device's was replaced by it or the other way
+/// round ([`Client::other_state`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherState {
+    /// Names this state in [`Client::merged`].
+    pub id: String,
+    /// A read-only copy with the layout of the app's own folder (`~/.var/app/<app>`), in the app's cache.
+    pub path: std::path::PathBuf,
+    /// The name the person gave the device.
+    pub device: String,
+    /// When the app was last used in it, in milliseconds since the Unix epoch.
+    pub time_ms: i64,
 }
 
 fn check_label(label: &str) -> Result<()> {
@@ -120,6 +137,24 @@ impl Client {
     pub fn subscribe(&self, zones: &[&str]) -> Result<Signals> {
         zones.iter().try_for_each(|zone| check_label(zone))?;
         self.backend.subscribe(zones)
+    }
+
+    /// The app's state from another device that was kept and waits to be merged, or `None`. Ask once at each start,
+    /// before the app opens its own files. Needs version 2 of the portal; before it, [`ErrorKind::Unavailable`].
+    pub fn other_state(&self) -> Result<Option<OtherState>> {
+        self.backend.other_state()
+    }
+
+    /// The app's folder now holds both its own state and the one named `id`. [`ErrorKind::NotFound`] when a newer one
+    /// took its place: ask [`Client::other_state`] again.
+    pub fn merged(&self, id: &str) -> Result<()> {
+        self.backend.merged(id)
+    }
+
+    /// Files that belong to this device only, as paths from the top of the app's folder (`data/sync-notes.json`); `*`
+    /// matches within one name. Replaces the list before. [`ErrorKind::Refused`] when one is a SQLite database.
+    pub fn set_device_files(&self, globs: &[&str]) -> Result<()> {
+        self.backend.set_device_files(globs)
     }
 }
 
