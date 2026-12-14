@@ -221,6 +221,8 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
     ours = changes(base, local)
     if not ours and not theirs:
         return Decision(Act.NOTHING, reason="unchanged")
+    if base is None and not theirs:         # emptied by a person: a state like any other for a device that joins
+        return _settled(local, remote, Decision(Act.TAKE, "local", reason="first-sync"), app_open)
     if not theirs:
         return Decision(Act.HOLD, reason="unreadable") if _unreadable(local) else Decision(Act.SEND, reason="one-side")
     if not ours:

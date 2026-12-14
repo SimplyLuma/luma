@@ -2363,6 +2363,22 @@ class AppData:
             self.set_info(target.app, failed=int(time.time()))
             self._state(target.app, "waiting", reason=reason, detail={"text": text[:200]} if text else {})
 
+    def _offline(self, target: Target) -> None:
+        """The Hub can't be reached: what changed here since the last pass waits, and the row says so."""
+        info = self.info(target.app)
+        if info.get("state") != "synced":
+            return
+        with contextlib.suppress(OSError, sqlite3.Error):
+            base = self.base_manifest(target) if info.get("base") and info.get("owner") == target.owner else None
+            if self.local_changed(target, base):
+                self._state(target.app, "waiting", reason="offline", detail={})
+
+    def offline(self) -> None:
+        """A cycle that didn't get as far as the apps, because the Hub can't be reached."""
+        for app, target in targets(self.device).items():
+            if target.syncs and self.enabled(app):
+                self._offline(target)
+
     def _hold(self, target: Target, reason: str, state: str = "held", **detail) -> str:
         log.info("%s: nothing is changed this time (%s)", target.app, reason)
         return self._state(target.app, state, reason=reason, detail=detail)
@@ -2379,7 +2395,9 @@ class AppData:
                 if error.status == 404 and error.code == "blob_unknown":
                     raise SnapshotAborted("the account's state was replaced while it was read") from None
                 if error.code != "quota":
-                    if error.status:
+                    if error.code == "offline":
+                        self._offline(target)
+                    else:
                         self._failed(target, reason="clock" if error.code == "clock" else "failed")
                     raise
             except SnapshotAborted:

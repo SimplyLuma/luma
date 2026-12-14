@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_appdata_room as room  # noqa: E402
 from luma_connect_sync import appdata  # noqa: E402
+from luma_connect_sync.hub import Offline  # noqa: E402
 from luma_connect_sync.sync import Sync  # noqa: E402
 
 APP = room.APP
@@ -264,6 +265,37 @@ class WholeTests(room.one.OneStateTests):
             self.a.appdata.mark_opened(APP)
         self.sync(self.a, self.b)
         self.assertEqual((self.a.appdata.overview()[0]["status"], self.files(self.b)), ("synced", {}))
+
+    def test_offline_with_unsent_work(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        said = lambda: tuple(self.a.appdata.overview()[0][key] for key in ("status", "reason"))      # noqa: E731
+        with mock.patch.object(self.a.hub, "_send", side_effect=Offline("away")):
+            with self.assertRaises(Offline):
+                self.sync(self.a)
+            self.assertEqual(said(), ("synced", ""))                        # nothing is missing in the account
+            self.put(self.a, "data/list", b"1 and more")
+            self.a.appdata.offline()                                        # a cycle that ended before the apps
+            self.assertEqual(said(), ("waiting", "offline"))
+            with self.assertRaises(Offline):
+                self.sync(self.a)
+            self.assertEqual(said(), ("waiting", "offline"))
+        self.sync(self.a)
+        self.assertEqual(said(), ("synced", ""))
+
+    def test_a_new_device_joins_an_emptied_state_too(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        (self.a.target(APP).folder / "data/list").unlink()
+        self.used(self.a)
+        with mock.patch.object(appdata.time, "time", lambda now=time.time() + 60: now):
+            self.a.appdata.mark_opened(APP)
+        self.sync(self.a)
+        self.put(self.b, "data/own", b"b")
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({}, {}))
+        target = self.b.target(APP)
+        self.assertEqual([(self.b.appdata.open_version(target, row["id"]) / "data/own").read_bytes() for row in self.b.appdata.versions(target)], [b"b"])
 
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))

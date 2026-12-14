@@ -657,6 +657,8 @@ class Sync:
 
     def _offline(self, error: Exception) -> dict:
         """The Hub couldn't be reached: said so in the status ("Paused" with this line in Settings), never silence."""
+        if self.settings()["categories"].get("app_data"):
+            self.appdata.offline()
         return self._record("offline", OFFLINE + " Sync tries again on its own.", reason=str(error))
 
     def hub_refuses(self) -> bool:
