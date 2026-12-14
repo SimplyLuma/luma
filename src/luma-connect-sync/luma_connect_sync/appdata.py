@@ -662,6 +662,11 @@ def sqlite_changes(head: bytes) -> int | None:
     return int.from_bytes(head[24:28], "big") if head.startswith(b"SQLite format 3\0") and len(head) >= 28 else None
 
 
+def counts_writes(head: bytes) -> bool:
+    """Whether every write to this SQLite file changes its counter: with a log beside it (WAL) that only grows now and then."""
+    return head[18:20] == b"\x01\x01"
+
+
 def same_pages(ours: bytes, theirs: bytes) -> bool:
     """Whether two databases have half of the first one's pages in common, as one and the same has before and after a change."""
     size = int.from_bytes(ours[16:18], "big")
@@ -906,11 +911,12 @@ class AppData:
         Empty: files were synced and it has none; for an app without files, the same of its settings.
 
         Anew: not one file is as it was, most of the contents are nowhere in it, and it can't come from what was there: a
-        database has fewer changes than it had, and none has more. Or, right after the state synced last (``follows``), a
-        database has as many and most of its pages are others; or half of the files are gone by name, of an app that leaves
+        database has fewer changes than it had, or as many and was written again all the same, and none has more. Or, right
+        after the state synced last (``follows``), a database that doesn't count every write has most pages others; or half of the files are gone by name, of an app that leaves
         some alone when it is used. An earlier version may have put that together with the change this device made last: the
-        files of that change don't count then, if half are others. An app without files: most settings are gone, and no
-        other is as it was. Any doubt says no: then it is applied, with a version of what is here."""
+        files of that change don't count then, if half are others. What an app writes the same at each start is no content that was kept, if a
+        database with other content says that it began anew. An app without files: most settings are gone, and no other is as
+        it was. Any doubt says no: then it is applied, with a version of what is here."""
         out, base = Compared(), self.base_manifest(target) or {}
         before, there = view(base, self.arch), view(manifest, self.arch)
         was, synced, stay = manifest_state(base, self.arch), manifest_state(manifest, self.arch), self.left_out(target, there)
@@ -927,7 +933,7 @@ class AppData:
                 pieces[blob] = self.engine.get_blob(self.engine.zone(target.zone, create=False)["zone"], blob)  # type: ignore[index]
             return pieces[blob][offset:offset + length]
         here = {rel: state for rel, state in quick_state(target.folder, self.patterns_for(target)).items() if made(state) and counts(rel)}
-        replaced, more = set(), False
+        replaced, more, other = set(), False, False
         for rel, state in here.items():
             new = synced.get(rel)
             if new == was.get(rel) or new and new[:3] == state[:3]:        # only changed here, which a merge keeps, or the same
@@ -951,8 +957,11 @@ class AppData:
             more |= after > counted
             if after <= counted:                # the same number says nothing: its changes may still be in its log
                 out.gone.add(rel)
-            if after < counted or follows and after == counted and not same_pages(ours, theirs):
+            written = after == counted and counts_writes(ours) and counts_writes(theirs) and \
+                not any((files.get(f"{rel}-journal") or {}).get("s") for files in (before, there))      # one cut off in the middle
+            if after < counted or written or follows and after == counted and not same_pages(ours, theirs):
                 out.databases[rel] = after
+                other |= there[rel]["h"] != before[rel]["h"]
 
         def most(files: set[str], of: dict[str, int]) -> bool:
             return 2 * len(files) > len(of) or 2 * sum(of[rel] for rel in files) > sum(of.values())
@@ -972,8 +981,9 @@ class AppData:
 
             def anew(files: set[str]) -> bool:
                 lost = {rel for rel in files if before[rel]["h"] not in contents}
-                return 2 * len(files) >= len(held) and not any(synced.get(rel) == was[rel] for rel in files) and 2 * len(lost) > len(files) and \
-                    2 * sum(held[rel] for rel in lost) > sum(held[rel] for rel in files) and (
+                told = {rel for rel in files if not other or there.get(rel, {}).get("h") != before[rel]["h"]}
+                return 2 * len(files) >= len(held) and not any(synced.get(rel) == was[rel] for rel in files) and 2 * len(lost) > len(told) and \
+                    2 * sum(held[rel] for rel in lost) > sum(held[rel] for rel in told) and (
                         bool(out.databases) and not more
                         or follows and bool(lasting) and 2 * sum(not made(synced.get(rel) or ["d"]) for rel in files) >= len(files))
             out.empty = bool(here) and not any(made(state) and counts(rel) for rel, state in synced.items())
@@ -1084,7 +1094,7 @@ class AppData:
         if compared.empty or compared.anew and (not sent or recent):
             return compared, "refuse"
         # Sent back before, and for an hour: one that went on since is what the person there uses now.
-        went_on = all(compared.databases.get(rel, 0) > count for rel, count in sent["databases"].items()) if sent and sent["databases"] \
+        went_on = any(compared.databases.get(rel, 0) > count for rel, count in sent["databases"].items()) if sent and sent["databases"] \
             else bool(sent) and sent["contents"] != self._contents(remote)
         return compared, "refuse" if compared.anew and not went_on else ""
 

@@ -178,6 +178,70 @@ class Tests(test_appdata_gone.GoneTests):
         self.settled()
         self.assertEqual((count(here), count(there)), (9, 9))
 
+    def tree(self, device) -> dict[str, bytes]:
+        return {path.relative_to(device.target(APP).folder).as_posix(): path.read_bytes() for path in device.target(APP).folder.rglob("*") if path.is_file()}
+
+    def keys(self, device, made: bytes, rows: int = 1) -> None:
+        """A small database written once, as an app makes it at its first start: as many changes each time, not the same content."""
+        path = device.target(APP).folder / "data/key4.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        db = sqlite3.connect(path, isolation_level=None)
+        db.execute("CREATE TABLE k(t BLOB)")
+        for _number in range(rows):
+            db.execute("INSERT INTO k VALUES(?)", (made,))
+        db.close()
+
+    def test_most_files_come_with_the_app(self) -> None:
+        """A browser engine's folder: what it writes first is the same each time, and the person's data are in a few files without a database."""
+        same = {f"data/engine/{number}": f"engine {number}" for number in range(9)}
+        for name, text in {**same, "data/leveldb/3.log": "years of work" * 9, "data/leveldb/LOG": "opened on Monday"}.items():
+            self.put(self.a, name, text)
+        for name in (NOTE, OTHER):
+            (self.folder / name).unlink()
+        self.keys(self.a, b"a" * 32)
+        self.settled()
+        want = self.tree(self.b)
+        for number in range(2):
+            with self.subTest(number):
+                self.again({**same, CONFIG: ALL[CONFIG], "data/leveldb/3.log": "welcome", "data/leveldb/LOG": f"opened on Tuesday {number}"})
+                self.keys(self.a, b"b%d" % number * 16)
+                self.settled()
+                self.assertEqual((self.tree(self.a), self.tree(self.b)), (want, want))
+                self.assertEqual(len(self.cards()), 1 + number)
+
+    def test_its_empty_database_is_the_same_each_time(self) -> None:
+        self.keys(self.a, b"empty")
+        self.settled()
+        want = self.tree(self.b)
+        self.b.appdata.set_info(APP, lasting=False)     # an app that writes all of its files at each use
+        time.sleep(.01)
+        self.again({})
+        self.keys(self.a, b"empty")
+        self.settled()
+        self.assertEqual((self.tree(self.a), self.tree(self.b), len(self.cards())), (want, want, 1))
+
+    def test_one_of_its_databases_went_on(self) -> None:
+        """Used for an hour with what it began: a database that is written once doesn't hold it back."""
+        self.keys(self.a, b"a" * 32)
+        there, here = (one.target(APP).folder / "data/lib.db" for one in (self.a, self.b))
+        database(there, 9)
+        self.settled()
+        self.again({})
+        self.keys(self.a, b"b" * 32)
+        database(there, 2)
+        self.sync(self.a, self.b)
+        self.assertEqual(count(here), 9)
+        info = self.b.appdata.info(APP)
+        self.b.appdata.set_info(APP, sent_back={**info["sent_back"], "at": time.time() - 4000})
+        self.again({})
+        self.keys(self.a, b"b" * 32)
+        database(there, 2)
+        database(there, 1)
+        self.sync(self.a, self.b)
+        self.settled()
+        self.assertEqual((count(here), count(there)), (3, 3))
+
     def test_one_database_with_as_many_changes(self) -> None:
         """An app whose database keeps a log: its number of changes hardly grows."""
         here, there = (one.target(APP).folder / "data/lib.db" for one in (self.b, self.a))
@@ -387,6 +451,18 @@ class Tests(test_appdata_gone.GoneTests):
             appdata.os.utime(self.folder / name)
         self.settled()
         self.assertEqual((self.files(self.a), self.files(self.b), self.cards()), (want, want, []))
+
+    def test_copied_and_then_changed(self) -> None:
+        """The folder put back from a copy without its dates, a database in it, and one file edited: nobody began anew."""
+        self.keys(self.a, b"a" * 32)
+        self.settled()
+        time.sleep(.01)
+        for name in (*ALL, "data/key4.db"):
+            appdata.os.utime(self.folder / name)
+        self.put(self.a, NOTE, "written since")
+        self.settled()
+        got = self.tree(self.b)
+        self.assertEqual((got[NOTE], self.tree(self.a), self.cards()), (b"written since", got, []))
 
     def test_a_log_begins_anew(self) -> None:
         for name in (NOTE, OTHER, WORK):
