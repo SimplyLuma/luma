@@ -90,10 +90,17 @@ Imager is in Depot on Luma.
 
 ## Depot publishing
 
-**Not open yet.**
+**Open.**
 
-Publishing your own app to Depot opens with the developer program. Applying,
-managing your apps and suggesting an app for Depot open soon. Until then,
-Depot carries Luma’s own apps and apps Luma lists from other sources.
+[Apply to the developer program](publishing/developer-program.md), then submit
+your app in [Luma Connect](https://simplyluma.com/connect/developer). Read how
+it works: [Submitting a release](publishing/submitting-a-release.md).
 
-Read how it will work: [Submitting a release](publishing/submitting-a-release.md).
+## The `luma-depot` command
+
+**Available now, for Linux and macOS.**
+
+Submit new versions of your Depot apps from your computer, CI or an agent, and
+see what review said. It shows exactly what goes out before anything is sent.
+
+Get it: [Submit from a terminal](publishing/submit-from-a-terminal.md).
