@@ -209,6 +209,17 @@ class BeganAnew(one.OneStateTests):
             shapes.change(at, app, self.rng, what, "anew")
             self.goes_on(0, 0)
 
+    def test_a_part_goes_with_another_file(self) -> None:
+        """More than half of it came with the app, and the rest was the person's: a change, and the state before is there."""
+        at = self.start(app := shapes.Tasks(8), uses=0)
+        at.unlink(); shapes.make(at, app, self.rng, False)
+        self.goes_on(1, 0)
+
+    def test_a_small_one_emptied_in_the_app(self) -> None:
+        at = self.start(app := shapes.Prefs(), uses=1)
+        shapes.change(at, app, self.rng, lambda db: app.drop(db, self.rng, 1), "in place")
+        self.goes_on(1, 0)
+
     def test_settings_were_all_there_was(self) -> None:
         """Installed again, opened, and the app wrote its settings file: the account's settings come back."""
         name = appdata.SETTINGS_KEYFILES[0]
