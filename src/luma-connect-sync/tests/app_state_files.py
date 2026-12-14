@@ -129,6 +129,7 @@ class Files:
         self.real_time = time.time
         for patch in self.patches:
             patch.start()
+        self.fault, self.fired = ("", 0), False
         self.keys, self.dev, self.cache, self.tokens = {}, {}, {}, {}
         for d in ("Watch", *world.devices):
             self.keys[d] = enrol_fake(self.url, "acct-proof", d)
@@ -370,20 +371,43 @@ class Files:
             return len(self.fake.everything()), sum(1 for d in self.w.devices for _p in (self.root / d).rglob("*"))
 
     # -- what the person chooses
-    def pick(self, d, ident) -> bool:
+    def asked(self, d, call) -> str:
         self.zone(self.dev[d], self.target(d))
-        self.active = d
-        self.dev[d].appdata.use_version(self.target(d), ident)
-        self.note_use(d)
-        return True
+        (kind, at), self.fault, was, self.active = self.fault, ("", 0), self.active, d
+        try:
+            return self.guarded(d, Faults(self.pkg[d], kind, at), lambda: call(self.dev[d].appdata, self.target(d)))
+        finally:
+            self.active = was
+
+    def pick(self, d, ident) -> str:
+        result = self.asked(d, lambda data, target: data.use_version(target, ident))
+        if result == "ok":
+            self.note_use(d)
+        return result
 
     def seen(self, d, ident) -> None:
-        self.zone(self.dev[d], self.target(d))
-        self.dev[d].appdata.seen(self.target(d), ident)
+        self.asked(d, lambda data, target: data.seen(target, ident))
 
     def drop(self, d, ident) -> None:
-        self.zone(self.dev[d], self.target(d))
-        self.dev[d].appdata.delete_version(self.target(d), ident)
+        self.asked(d, lambda data, target: data.delete_version(target, ident))
+
+    def unneeded(self) -> int:
+        """Pieces in the account no state there names."""
+        if self.name == "today":
+            return 0
+        watch, target = self.dev["Watch"], self.target("Watch")
+        if not self.zone(watch, target):
+            return 0
+        zone, named = watch.engine.zone(target.zone, create=False)["zone"], set()
+        for _name, (_v, record, _w) in watch.engine.all(target.zone).items():
+            if not isinstance(record, dict) or not record.get("manifest"):
+                continue
+            named |= {p[0] for p in record["manifest"]}
+            manifest = watch.appdata.remote_manifest(target, {**record, "owner": target.owner})
+            for rows in (manifest["files"], *(manifest.get("arch_files") or {}).values()):
+                named |= {p[0] for entry in rows.values() for p in (*(entry.get("p") or ()), *(entry.get("pad") or ()))}
+        with self.fake.lock:
+            return len(set(next(a["zones"][zone]["blobs"] for a in self.fake.accounts.values() if zone in a["zones"])) - named)
 
     # -- accidents
     def bad(self, d, how) -> None:
@@ -426,7 +450,11 @@ class Files:
             self.active = was
 
     def one(self, d, faults) -> str:
+        return self.guarded(d, faults, lambda: self.dev[d].appdata.sync_app(self.target(d), quiet=d not in self.w.open))
+
+    def guarded(self, d, faults, call) -> str:
         pkg, dev = self.pkg[d], self.dev[d]
+        self.fired = False
         offline = d in self.w.offline
 
         def off(*_a, **_k):
@@ -434,11 +462,15 @@ class Files:
         try:
             with faults.on(), (mock.patch.object(dev.hub, "post", off) if offline else contextlib.nullcontext()), \
                     (mock.patch.object(dev.hub, "get", off) if offline else contextlib.nullcontext()):
-                dev.appdata.sync_app(self.target(d), quiet=d not in self.w.open)
+                try:
+                    call()
+                finally:
+                    self.fired = faults.over
                 if faults.over and faults.kind == "crash":
                     raise Killed                # it was caught on the way: the process is gone all the same
             return "ok"
         except Killed:
+            self.w.dirty.add(d)
             dev.local.db.close()
             self.restart(d)
             return "killed"

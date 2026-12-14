@@ -29,7 +29,7 @@ NAMES = ("Desk", "Lap", "Tab")
 ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=REASON,REASON
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
-PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first")
+PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first", "clear")
 
 
 # ================================================================ histories
@@ -110,7 +110,7 @@ def told(step: list) -> str:
         return f"{d}: " + {"doc": f"writes doc{name}=#{n}", "del-doc": f"deletes doc{name}", "set": f"changes a setting (#{n})",
                            "big": f"saves a file over the limit (L{n})", "del-big": "deletes the file over the limit",
                            "add": f"adds game{n} to the library", "play": f"plays a game (its save is now #{n})", "drop": "removes a game",
-                           "first": f"opens the app for the first time: an empty library (#{n})",
+                           "clear": "deletes everything in the app, one by one", "first": f"opens the app for the first time: an empty library (#{n})",
                            "start": f"the app starts and writes to its database (#{n}), nobody uses it", "vacuum": "the app rewrites its database, same rows",
                            "fat": "the library itself grows over the limit"}[kind]
     if what == "sync":
@@ -236,6 +236,9 @@ class World:
         self.adapter.write(d, before, after)
         for rel in before.keys() & {r for r, v in before.items() if is_large(v) and after.get(r) != v}:
             self.oracle.gone.add(before[rel])           # by the person's hand, where it was
+        if kind == "clear":                         # by the person's hand
+            for number in self.oracle.ancestors(self.oracle.at.get(d, 0)):
+                self.oracle.nodes[number].free = "deleted by the person"
         self.oracle.edited(d, after, f"{d}, edit {n}")
         if kind in PERSON:
             self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
@@ -345,10 +348,11 @@ class World:
             if not node.free and node.number not in there and d in node.been:
                 node.free = "backup"
 
-    def versions(self, d: str, what: str, which: int = 0):
+    def versions(self, d: str, what: str, which: int = 0, fault: str = "", at: int = 0):
         if d in self.old or d in self.dirty or d in self.bad or d in self.offline or abs(self.skew[d]) > 600_000:
             return False                        # (the Hub refuses a clock that wrong)
         listed = self.adapter.versions(d)
+        self.adapter.fault = fault, at
         if what == "seen":
             for ident, content, _seen in listed:
                 self.seen_at.setdefault(ident, (self.now, content))
@@ -364,7 +368,11 @@ class World:
         if d in self.open:
             return False
         self.strict = False
-        if self.adapter.pick(d, ident) and self.adapter.read(d) is not None:
+        done = self.adapter.pick(d, ident)
+        if done in ("killed", "failed"):
+            self.oracle.any_base = True
+            return None
+        if done and self.adapter.read(d) is not None:
             seen, before = self.adapter.read(d), self.oracle.at.get(d, 0)
             self.oracle.any_base = True
             if not self.oracle.matches(content, seen):
@@ -558,6 +566,9 @@ class Ideal:
         saved = self.dev[d]["backup"]
         if what == "all":
             self.dev[d] = {**copy.deepcopy(saved), "backup": saved}
+
+    def unneeded(self) -> int:
+        return 0
 
     def seen(self, _d, ident) -> None:
         self.kept[ident]["seen"] = self.kept[ident]["seen"] or self.w.now
