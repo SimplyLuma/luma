@@ -42,6 +42,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .hub import HubError
+from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -232,7 +233,12 @@ class Owners:
 
     def settled(self) -> bool:
         data = self._data()
-        return self.bundle() is None or bool(self._account(data)) and set(TYPES) <= set(data.get("types", {}))
+        try:
+            if self.bundle() is None:
+                return True
+        except KeystoreError:
+            return False
+        return bool(self._account(data)) and set(TYPES) <= set(data.get("types", {}))
 
     def settle(self) -> None:
         """Whose this sign-in is, asked of the Hub once, and what that means for every data type. Called by every cycle
@@ -281,8 +287,11 @@ class Owners:
     # -- the one check
     def reason(self, kind: str) -> str:
         """Why nothing of this data type syncs for the account signed in now, "" when it may."""
-        if self.bundle() is None:
-            return ""                   # not in Sync: there is nothing to send with
+        try:
+            if self.bundle() is None:
+                return ""               # not in Sync: there is nothing to send with
+        except KeystoreError:
+            return CHECKING             # the cycle says it (keys_unreadable)
         data = self._data()
         mine, entry = self._account(data), data.get("types", {}).get(kind)
         if not mine or entry is None:
@@ -320,7 +329,10 @@ class Owners:
 
     def only_here(self) -> dict[str, int]:
         """{data type: how many of its items stay on this device only}: made here while another account was signed in."""
-        if self.bundle() is None:
+        try:
+            if self.bundle() is None:
+                return {}
+        except KeystoreError:
             return {}
         get = self.local.get
         away = {app for app in get("foreign:app_data", []) if (get(f"app:{app}") or {}).get("state") == "local_only"} | {

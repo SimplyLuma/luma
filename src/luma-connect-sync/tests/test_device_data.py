@@ -24,6 +24,7 @@ from harness import enrol_fake, make_device, tree  # noqa: E402
 from luma_connect_sync import appdata, apps, apps_used, passwords, portal_secrets, settings_sync, sync as sync_module, wifi  # noqa: E402
 from luma_connect_sync.account import SyncStateError  # noqa: E402
 from luma_connect_sync.hub import HubError  # noqa: E402
+from luma_connect_sync.overview import Overview  # noqa: E402
 from test_service import write_registration  # noqa: E402
 from test_settings_sync import SCHEMAS, TABLES, gi  # noqa: E402
 
@@ -462,6 +463,12 @@ class DeviceDataTests(AccountsBase):
         self.sync = self.start()
         self.cycles()
         self.assertIn("may belong", self.sync.state()["other_account"]["passwords"])
+        rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
+        self.assertEqual({row["problem"]["reason"] for row in rows.values() if row["state"] == "held"}, {"owner-unknown"})
+        self.assertIn("may belong", rows["passwords"]["problem"]["detail"])     # under its name in Luma Connect
+        self.sync.claim_device_data()
+        self.cycles()
+        self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
 
     # -- 6. two devices, one of them on the version before
     def test_the_other_device_on_the_version_before(self) -> None:
