@@ -40,7 +40,8 @@ class World(rig.BeganAnew):
         stayed = rng.sample(tuple(rig.OTHERS), rng.randint(0, 3))
         log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
         self.start(app, stayed, uses := rng.randint(2, 5), how, wal)
-        devices, told, saves = {"a": self.a, "b": self.b}, {row["id"] for row in self.told()}, {"a": 0, "b": uses}       # how often each saw the app save
+        devices, told, saves = {"a": self.a, "b": self.b}, {row["id"] for row in self.told()}, {"a": 0, "b": uses}       # what each saw of how the app saves: 2 is enough
+        files = {"a": 0, "b": 0}        # and how many new files in a row, whoever made them
         at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
 
         def notices() -> int:
@@ -55,6 +56,8 @@ class World(rig.BeganAnew):
             if app.size < 10 and kind in ("some", "most"):
                 kind = "use"
             had = rows(at[d])
+            if kind == "all" and not had:
+                kind = "use"                    # else nothing changes but the bytes
             if kind == "reset":
                 ahead = rng.random() < .3
                 if ahead:
@@ -88,11 +91,11 @@ class World(rig.BeganAnew):
             # 43 d, 44 a: a small library that is all there is, saved as a new file: the first two times a device sees that, it
             # can't be told from one begun anew, so it is a version, and said.
             early = how != "in place" and not stayed and had < 16 and saves[d] < 2 and (what, after, gained) == ("taken back", 1, 1)
-            # 43, known limits: 16 rows fewer in the first new file a device sees are what a library that came with the app has
+            # 43, known limits: 16 rows fewer in a new file, before a device knows that the app saves like that, are what a library that came with the app has
             # when it is begun anew: a change, with a version, and said.
-            early = early or kind == "some" and how != "in place" and not saves[d] and (what, after, gained) == ("goes out", 1, 1)
+            early = early or kind == "some" and how != "in place" and saves[d] < 2 and (what, after, gained) == ("goes out", 1, 1)
             if kind != "reset":
-                saves[d] += 1
+                saves[d] += kind != "most"
             elif same and saves[d] < 2:
                 saves[d] = 0
             if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after) and not early:
@@ -101,8 +104,10 @@ class World(rig.BeganAnew):
             if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and gained) \
                     and (what != "taken back" or after != 1 and not again):
                 faults.append(f"{step} reset: {what}, told {after}")
-            if kind == "reset" and what == "goes out" and had > has and not same and how == "in place" and not gained:
+            if kind == "reset" and what == "goes out" and had > has and (not same or had >= 4 and 2 * has <= had) and how == "in place" and files[d] < 2 and not gained:
                 faults.append(f"{step} reset of a library with {had} rows: what was lost is in no version")
+            if files[d] < 2:
+                files[d] = files[d] + 1 if how != "in place" or kind == "reset" and not same else 0
             if faults:
                 break
         return faults, log, count
