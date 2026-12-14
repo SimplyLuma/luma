@@ -40,11 +40,14 @@ class World(rig.BeganAnew):
         stayed = rng.sample(tuple(rig.OTHERS), rng.randint(0, 3))
         log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
         self.start(app, stayed, uses := rng.randint(2, 5), how, wal)
-        devices, told, saves = {"a": self.a, "b": self.b}, 0, {"a": 0, "b": uses}       # how often each saw the app save
+        devices, told, saves = {"a": self.a, "b": self.b}, {row["id"] for row in self.told()}, {"a": 0, "b": uses}       # how often each saw the app save
         at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
 
         def notices() -> int:
-            return len(self.told())
+            """The new ones. A version that is just what is in use isn't listed, and is there again once that changes."""
+            new = {row["id"] for row in self.told()} - told
+            told.update(new)
+            return len(new)
         for step in range(rng.randint(3, 9)):
             d = rng.choice("ab")
             here, others = devices[d], [devices[key] for key in devices if key != d]
@@ -73,30 +76,33 @@ class World(rig.BeganAnew):
                               else (app.edit(db, rng), app.add(db, rng, rng.randint(1, 3))), how)
                 log.append(f"{d}: {kind}")
                 self.used(here)
-            mine, kept = self.files(here), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            mine, kept = self.files(here), {row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))}
             self.sync(here, *others, here, *others)
             self.sync(self.b)
-            now, theirs, after, versions = self.files(here), [self.files(one) for one in others], notices(), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            now, theirs, after = self.files(here), [self.files(one) for one in others], notices()
+            gained = len({row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))} - kept)
             if any(one != now for one in theirs):
                 faults.append(f"{step} apart")
             what = "taken back" if now == before and mine != before else "goes out" if now == mine else "mixed"
-            count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after - told}"] += 1
+            count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after}"] += 1
             # 43 d, 44 a: a small library that is all there is, saved as a new file: the first two times a device sees that, it
             # can't be told from one begun anew, so it is a version, and said.
-            early = how != "in place" and not stayed and had < 16 and saves[d] < 2 and (what, after, versions) == ("taken back", told + 1, kept + 1)
+            early = how != "in place" and not stayed and had < 16 and saves[d] < 2 and (what, after, gained) == ("taken back", 1, 1)
+            # 43, known limits: 16 rows fewer in the first new file a device sees are what a library that came with the app has
+            # when it is begun anew: a change, with a version, and said.
+            early = early or kind == "some" and how != "in place" and not saves[d] and (what, after, gained) == ("goes out", 1, 1)
             if kind != "reset":
                 saves[d] += 1
             elif same and saves[d] < 2:
                 saves[d] = 0
-            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after != told) and not early:
-                faults.append(f"{step} {kind}: {what}, told {after - told}")
+            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after) and not early:
+                faults.append(f"{step} {kind}: {what}, told {after}")
             again = kind == "reset" and not more and any("reset, 0" in one for one in log[:-1])      # the same empty library is one version
-            if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and versions > kept) \
-                    and (what != "taken back" or after != told + 1 and not again):
-                faults.append(f"{step} reset: {what}, told {after - told}")
-            if kind == "reset" and what == "goes out" and had > has and not same and how == "in place" and versions == kept:
+            if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and gained) \
+                    and (what != "taken back" or after != 1 and not again):
+                faults.append(f"{step} reset: {what}, told {after}")
+            if kind == "reset" and what == "goes out" and had > has and not same and how == "in place" and not gained:
                 faults.append(f"{step} reset of a library with {had} rows: what was lost is in no version")
-            told = after
             if faults:
                 break
         return faults, log, count
