@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ends the process, or fills the disk, at every single write of every operation of AppData, and checks what follows.
 
-    PYTHONPATH=.:tests python tests/app_state_every_step.py [SCENARIO ...] [part=N/M]
+    PYTHONPATH=.:tests python tests/app_state_every_step.py [SCENARIO ...] [part=N/M] [only=crash@25]
 
 A scenario is a short history; the step marked ``*`` is run again and again, stopped one write later each time, until it gets
 through. Each is run with nothing after the stop, and with the person using the app before Sync runs again."""
@@ -34,9 +34,38 @@ class Daily(app_state_files.Files):
                     data.prune_versions()
         return self.guarded(d, faults, both)
 
+    def guarded(self, d, faults, call) -> str:
+        try:
+            return super().guarded(d, faults, call)
+        except Exception as error:
+            if faults.kind == "full" and getattr(error, "code", "") == "no_room":
+                return "failed"                 # said, and nothing done
+            raise
+
 
 class Swept(World):
     """After the end: another 100 days with a change and a sync every few of them, then no piece is left that no state names."""
+
+    def sync(self, d, where, fault="", *rest):
+        out = super().sync(d, where, fault, *rest)
+        if fault and self.adapter.account():
+            self.joined.add(d)                  # stopped or not, it may have been sent
+        return out
+
+    def edit(self, d, kind, name, n):
+        if self.oracle.at.get(d) and self.adapter.read(d) is None:
+            self.count["opened without its folder"] += 1        # the app starts afresh; what was there is still owed
+            self.oracle.at[d] = 0
+            self.adapter.folder(d).mkdir(parents=True)
+        return super().edit(d, kind, name, n)
+
+    def versions(self, d, what, *rest):
+        out = super().versions(d, what, *rest)
+        if what == "pick":                      # what the person replaced by their own choice has no notice to wait for
+            for ident, content, seen in self.adapter.versions(d):
+                if seen:
+                    self.seen_at.setdefault(ident, (self.now, content))
+        return out
 
     def finish(self) -> None:
         super().finish()
@@ -98,13 +127,17 @@ def history(name: str, fault: str, at: int, then: bool) -> dict:
     return {"seed": name, "profile": f"{fault}@{at}", "app": "", "devices": ["Desk", "Lap"], "old": list(old), "steps": out}
 
 
-def every(name: str) -> dict[str, tuple[int, str]]:
+def every(name: str, only: str = "") -> dict[str, tuple[int, str]]:
     """Causes: (how often, the shortest history)."""
     found: dict[str, tuple[int, str]] = {}
     runs = 0
     for fault in ("crash", "full"):
         for then in (False, True):
             for at in range(1000):
+                if only and only != f"{fault}@{at}":
+                    if at > int(only.split("@")[1]) or not only.startswith(fault):
+                        break
+                    continue
                 made, told = Daily("new"), history(name, fault, at, then)
                 fired = []
                 guarded = made.guarded
@@ -140,10 +173,11 @@ def every(name: str) -> dict[str, tuple[int, str]]:
 
 def main() -> int:
     part = next((a[5:].split("/") for a in sys.argv[1:] if a.startswith("part=")), ("0", "1"))
-    names = [a for a in sys.argv[1:] if not a.startswith("part=")] or list(SCENARIOS)
+    only = next((a[5:] for a in sys.argv[1:] if a.startswith("only=")), "")
+    names = [a for a in sys.argv[1:] if not a.startswith(("part=", "only="))] or list(SCENARIOS)
     bad = 0
     for name in names[int(part[0])::int(part[1])]:
-        started, found = time.time(), every(name)
+        started, found = time.time(), every(name, only)
         runs = found.pop("runs")[0]
         print(f"{name}: {runs} stops, {sum(n for n, _t in found.values())} bad, {time.time() - started:.0f} s", flush=True)
         for cause, (number, text) in found.items():
