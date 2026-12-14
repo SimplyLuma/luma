@@ -1,8 +1,8 @@
 ---
-type: fix
+type: improvement
 component: Viola
 packages: [viola-browser-stable]
 highlight: false
 ---
-Summary: Clicks and taps work everywhere in a web page
-Details: Sign-in boxes, payment fields, maps and players that a page embeds from another site now respond to the mouse, touch and pen at every display scale. A file dropped on a page lands where you drop it.
+Summary: Updated Viola to 151.0.7922.72
+Details: Buttons inside embedded pages, such as CAPTCHAs, sign-in boxes, payment fields and maps, now react to clicks and taps at every display size. A file dropped on a page lands where you drop it.
