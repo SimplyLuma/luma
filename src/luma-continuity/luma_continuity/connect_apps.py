@@ -137,6 +137,7 @@ def notice(row: dict, now: float | None = None) -> dict | None:
 
 def version(row: dict, me: str = "", now: float | None = None, hours24: bool = True) -> dict:
     parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else "",
+             "Settings only" if row.get("part") == "settings" else "",
              f"Kept until {date(row['until'], row['until'])}" if row.get("until") else ""]
     return {"id": row["id"], "title": row.get("device") or "Unknown device", "line": " · ".join(p for p in parts if p),
             "me": bool(me) and row.get("device") == me}
@@ -145,7 +146,9 @@ def version(row: dict, me: str = "", now: float | None = None, hours24: bool = T
 def delete_body(row: dict, now: float | None = None) -> str:
     device, at = row.get("device"), row.get("time")
     which = "This version" if not device else f"The version from {device}" + (f", {date(at, now)}," if at else "")
-    return f"{which} is deleted on every device. This can’t be undone."
+    only = row.get("only") or 0
+    lost = f" This is the only copy of {only} large file{'s' if only > 1 else ''}." if only else ""
+    return f"{which} is deleted on every device.{lost} This can’t be undone."
 
 
 def only_on(device: dict, now: float | None = None) -> str:
