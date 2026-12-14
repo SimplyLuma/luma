@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.251%{?dist}
++Release:        1.luma.252%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -671,7 +671,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
-+* Mon Dec 14 2026 Project Luma <builds@project-luma.local> - 50.3-@RELEASE@
++* Mon Dec 14 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.252
 +- A held window goes along to another desktop: three-finger swipe, shortcut or a push at the screen edge.
 +- A minimized window opens on the desktop in use.
 +
