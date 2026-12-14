@@ -27,11 +27,11 @@ class Welcome(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_only_for_an_account_first_boot_made_and_only_once(self):
-        self.assertIsNone(welcome.pending("nick"))
-        (self.system / "nick").write_text(json.dumps({"accessibility": {"zoom": True}}))
-        self.assertEqual(welcome.pending("nick")["accessibility"], {"zoom": True})
+        self.assertIsNone(welcome.pending("sam"))
+        (self.system / "sam").write_text(json.dumps({"accessibility": {"zoom": True}}))
+        self.assertEqual(welcome.pending("sam")["accessibility"], {"zoom": True})
         welcome.mark_done("left")
-        self.assertIsNone(welcome.pending("nick"))
+        self.assertIsNone(welcome.pending("sam"))
 
     def test_presets_name_real_shelf_values(self):
         for keys in welcome.DASH_PRESETS.values():

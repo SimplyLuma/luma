@@ -112,6 +112,9 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/applications/org.projectluma.Setup.desktop
 
 %changelog
+* Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- The empty Username field shows a neutral example.
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.8
 - With the on-screen keyboard up, the setup sheet fits the shrunken window
   (its header no longer slides under the status bar) and the focused field
