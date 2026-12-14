@@ -54,7 +54,7 @@ from pathlib import Path
 from . import apps, crypto
 from .account import SyncStateError
 from .appstate import DEVICE, EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, content_id, covered, decide
-from .appuse import UseLog, boottime, parse as parse_use
+from .appuse import UseLog, boottime, later, parse as parse_use
 from .engine import Engine, LocalState
 from .hub import HubError
 
@@ -69,6 +69,8 @@ SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long aft
 SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
 GONE_DAYS = 7                    # a device not seen this long is named with what only it has
 FLIPS, FLIP_DAYS = 3, 7          # this many states replaced in this time, of two devices: the app is open on both
+PLACE = 3                        # which place in the account app data uses; every device's list of apps says it (sync.py)
+LINE = 40                        # how many states before it the account's state names: a device that was stopped finds its own
 OLD_PLACE_DAYS = 90              # the place versions before 3 use is emptied this long after the first state in the new one
 SQLITE_SUFFIXES = ("-wal", "-shm", "-journal")
 DEFAULT_EXCLUDES = [
@@ -703,6 +705,19 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
     return out
 
 
+def _join(source: Path, destination: Path) -> None:
+    """Move what only ``source`` has into ``destination``, which wins."""
+    if source.is_symlink() or destination.is_symlink() or not source.is_dir() or not destination.is_dir():
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(source, 0o700)
+        for name in os.listdir(source):
+            if os.path.lexists(destination / name):
+                _join(source / name, destination / name)
+            else:
+                os.rename(source / name, destination / name)
+
+
 def remove_tree(folder: Path) -> None:
     """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
     if folder.is_dir() and not folder.is_symlink():
@@ -896,6 +911,7 @@ class AppData:
         self.still_quiet: Callable[[str], bool] = lambda app: True    # the service sets this from its watcher
         self.changed: Callable[[str], None] = lambda app: None        # something overview(), versions() or devices() says
         self.device_globs: Callable[[str], list[str]] = lambda app: []          # what the app keeps here (SetDeviceFiles)
+        self.older_luma: Callable[[], bool] = lambda: True          # whether a device of the account may still use the old place
         self.account_state: Callable[[], dict] = lambda: {}           # the Hub's last answer about the account
 
     def patterns_for(self, target: Target) -> list[str]:
@@ -1166,6 +1182,9 @@ class AppData:
                 "version_date": manifest.get("version_date", 0), "version": manifest.get("version", ""), "state": manifest.get("state", ""), "old": self.info(target.app).get("old"),
                 "since": self.info(target.app).get("since_new") or self.now(),
                 "bytes": travels(manifest)}
+        if last := self.engine.get(target.zone, "head")[1]:
+            head["line"] = [last["snapshot"], *(last.get("line") or [])][:LINE]
+        self._note(target, manifest, snapshot, _inode(target.folder), self._uses, sent=True)
         ok, _current = self.engine.save(target.zone, "head", head)
         return ok
 
@@ -1269,16 +1288,14 @@ class AppData:
     def _finish(self, target: Target, old: Path, whole: list[str]) -> None:
         """After the swap: the folders that never sync move over, then the old folder goes. What can't move keeps it."""
         self.set_info(target.app, folder=_inode(target.folder))
-        stays = False
         for rel in whole:
             source, destination = old / rel, target.folder / rel
             try:
                 mode = stat.S_IMODE(os.lstat(source).st_mode)
             except FileNotFoundError:
                 continue                    # moved before an update was stopped
-            if os.path.lexists(destination):
-                log.warning("%s: the app made %s again; the one before stays in %s", target.app, rel, old.name)
-                stays = True
+            if os.path.lexists(destination):    # the app made it again already: the rest of what was in it joins it
+                _join(source, destination)
                 continue
             try:
                 destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1291,8 +1308,7 @@ class AppData:
             except OSError as error:
                 log.warning("%s: %s couldn't be moved over yet: %s", target.app, rel, error)      # the next cycle tries again
                 return
-        if not stays:
-            remove_tree(old)
+        remove_tree(old)
         self.set_info(target.app, swap=None)
 
     def _note_next(self, target: Target, staging: Path, manifest: dict, account: dict | None, foreign: set[str]) -> None:
@@ -1301,25 +1317,78 @@ class AppData:
         common = account or manifest
         if not common.get("_snapshot") or self.local.get(f"hollow:app_data:{target.app}") is not None:
             return
-        body = {**{key: value for key, value in common.items() if not key.startswith("_")},
-                "files": {rel: entry for rel, entry in common["files"].items() if rel not in foreign}}
+        self._note(target, {**common, "files": {rel: entry for rel, entry in common["files"].items() if rel not in foreign}},
+                   common["_snapshot"], staging.stat().st_ino, self._uses if account is None else None)
+
+    def _note(self, target: Target, common: dict, snapshot: str, folder: int, uses: int | None, sent: bool = False) -> None:
+        """The state this device and the account have in common once what comes next is done, whatever stops it after that.
+        ``folder``: where it is true; ``uses``: how many uses are in it then; ``sent``: only if the account has it, too
+        (_settle)."""
         path = self._manifest_path(target).with_suffix(".next")
-        path.write_text(json.dumps(body))
+        path.write_text(json.dumps({key: value for key, value in common.items() if not key.startswith("_")}))
         path.chmod(0o600)
-        self.set_info(target.app, next=[staging.stat().st_ino, common["_snapshot"], target.owner])
+        self.set_info(target.app, next={"folder": folder, "snapshot": snapshot, "owner": target.owner, "sent": sent, "uses": uses})
+
+    def _done(self, target: Target, note: dict) -> None:
+        """What was noted is so. Needs no room: the disk may have run full."""
+        path = self._manifest_path(target).with_suffix(".next")
+        if path.is_file():                  # else it is in place already
+            path.replace(path.with_suffix(".json"))
+        self.set_info(target.app, base=note["snapshot"], owner=note["owner"], folder=note["folder"], next=None,
+                      **({"use_synced": note["uses"]} if note["uses"] is not None else {}))
+        log.info("%s: what was stopped halfway is finished", target.app)
+
+    def _settle(self, target: Target) -> None:
+        """What a stop left and only the account can tell, or has to take in, before the folder is read. The app is closed."""
+        note, head = self.info(target.app).get("next"), self.engine.get(target.zone, "head")[1] or {}
+        if note and note["owner"] == target.owner and note["snapshot"] in (head.get("snapshot"), *(head.get("line") or [])):
+            self._done(target, note)        # it was sent, and others may have sent since
+        elif note:
+            self.set_info(target.app, next=None)
+        swap = self.info(target.app).get("swap")
+        if swap and target.folder.is_dir():
+            self._put_back(target, target.folder.parent / str(swap[0]))
+
+    def _put_back(self, target: Target, old: Path) -> None:
+        """An update was stopped between its two renames, and the app was opened before Sync came back: it made a folder of its
+        own. What the device had goes back, and what was made meanwhile is kept like any state that gives way."""
+        if app_is_foreign := target.app in self.local.get("foreign:app_data", []):
+            for rel, state in quick_state(target.folder, self.patterns_for(target)).items():
+                if state[0] == "f":
+                    self.keep_version(target, rel, target.folder / rel, f"{self.device_name or 'this device'} (replaced)")
+        look = self.look(target, None)
+        if not app_is_foreign and any(entry["t"] != "d" for entry in view(look, self.arch).values()):
+            at, head = self.engine.get(target.zone, "head")
+            if self._sweeping(head):
+                raise SnapshotAborted("another device tidies this app's versions up")
+            _snapshot, mine = self.snapshot(target, None, None, look=look)
+            self._keep_state(target, mine, winner=self.device_name, notice=bool(look["used"]))
+            if not self._steady(target, at, mine["state"]):
+                raise SnapshotAborted("the account changed meanwhile")
+        root = open_folder(target.folder)
+        try:
+            self._put_large(target, root, {rel: entry for rel, entry in view(look, self.arch).items() if entry.get("large") == self.device})
+        finally:
+            os.close(root)
+        if not self.still_quiet(target.app):
+            raise SnapshotAborted("the app opened meanwhile")
+        meanwhile = old.with_name(f".{target.folder.name}.luma-sync-{secrets.token_hex(4)}")
+        os.rename(target.folder, meanwhile)
+        os.rename(old, target.folder)           # stopped right before this, _recover does it
+        self.set_info(target.app, swap=None)
+        remove_tree(meanwhile)
+        log.info("%s: the folder from before an update that was stopped is back", target.app)
 
     def _recover(self, target: Target) -> None:
         """An update that was stopped between its two renames left the app without its folder: the old one goes back. One that
         was stopped after them is finished."""
         self._recover_folder(target)
-        pending = self.info(target.app).get("next")
-        if pending:
-            path = self._manifest_path(target).with_suffix(".next")
-            if pending[0] == _inode(target.folder) and pending[2] == target.owner and path.is_file():
-                with contextlib.suppress(ValueError):
-                    self._keep_base(target, json.loads(path.read_text()), pending[1])
-                    log.info("%s: an update that was stopped is finished", target.app)
-            self.set_info(target.app, next=None)
+        note = self.info(target.app).get("next")
+        if note and not note["sent"]:
+            if note["folder"] == _inode(target.folder) and note["owner"] == target.owner:
+                self._done(target, note)
+            else:
+                self.set_info(target.app, next=None)
         self._tidy_large(target)
 
     def _recover_folder(self, target: Target) -> None:
@@ -1345,13 +1414,7 @@ class AppData:
                 self._finish(target, old, swap[2])      # the new one is in place
                 return
             else:
-                # What isn't in the app's new folder was never deleted by anyone: without a base it comes back.
-                log.warning("%s: an update was stopped and the app made a new folder since; the one before is %s", target.app, old.name)
-                sent = manifest_state(self.base_manifest(target), self.arch)
-                for rel, state in quick_state(old, self.patterns_for(target)).items():
-                    if state[0] == "f" and state != sent.get(rel):      # Settings lists it: only there and in the old folder
-                        self.keep_version(target, rel, old / rel, f"{self.device_name or 'this device'} (replaced)")
-                self.set_info(target.app, base=None)
+                return                  # the app was opened in between and made a new one: _put_back
         self.set_info(target.app, swap=None)
 
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, sent: dict | None = None,
@@ -1674,9 +1737,9 @@ class AppData:
             for label, told in self.local.get(f"copies:{app}", {}).items():
                 if told < cutoff and label and "/" not in label and not label.startswith("."):
                     remove_tree(self.versions_root / app / label)
-            for state, record in self._versions(target).items() if target.syncs else ():
-                if record.get("seen") and record["seen"] < cutoff and state != self._offered(app):
-                    self._forget_version(target, state)
+            for row in self.versions(target) if target.syncs else ():
+                if row["until"] and row["until"] < self.now() and row["id"] != self._offered(app):
+                    self._forget_version(target, row["id"])
             try:
                 self._prune_large(target)
                 self.sweep(target)
@@ -1702,6 +1765,12 @@ class AppData:
             return None
         use = self.use_log.last(app)
         return use.record() if use else None
+
+    @staticmethod
+    def _latest(own: dict | None, common: dict | None) -> dict | None:
+        """The last use in a state made here from the common one, which may hold a later one: two devices' changes were
+        combined. Where the order can't be told, the use on this device came after what it had."""
+        return common if own is None or later(parse_use(own), parse_use(common)) == -1 else own
 
     def look(self, target: Target, base: dict | None) -> dict:
         """The app's folder as a manifest without pieces: what it holds, by digest, and what is left out and why."""
@@ -1801,7 +1870,7 @@ class AppData:
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
-               "left_out": reasons, "used": self.last_use(target.app) or (base or {}).get("used"),
+               "left_out": reasons, "used": self._latest(self.last_use(target.app), (base or {}).get("used")),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
         out["emptied"] = self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
@@ -1928,10 +1997,16 @@ class AppData:
             raise SyncStateError("no_room", "There is no room on this device.") from None
 
     def versions(self, app) -> list[dict]:
-        """[{id, device, time, size, seen}], newest first."""
+        """[{id, device, time, size, seen, until}], newest first. ``until``: when it goes by itself (s), VERSION_DAYS after its
+        notice was seen; None: not while nobody has seen it, and the newest one kept of each device never does."""
+        rows = self._versions(self._target(app))
+        newest: dict[str, tuple[int, str]] = {}
+        for state, row in rows.items():
+            newest[row.get("device", "")] = max(newest.get(row.get("device", ""), (0, "")), (row.get("kept", 0), state))
         return sorted(({"id": state, "device": row.get("device_name") or row.get("device", ""), "time": row.get("time", 0),
-                        "size": row.get("size", 0), "seen": bool(row.get("seen"))} for state, row in self._versions(self._target(app)).items()),
-                      key=lambda row: -row["time"])
+                        "size": row.get("size", 0), "seen": bool(row.get("seen")),
+                        "until": row["seen"] + VERSION_DAYS * 86400 if row.get("seen") and newest[row.get("device", "")][1] != state else None}
+                       for state, row in rows.items()), key=lambda row: -row["time"])
 
     def _version(self, target: Target, state: str) -> dict:
         record = self._versions(target).get(state)
@@ -1956,6 +2031,7 @@ class AppData:
     def _use_version(self, target: Target, state: str) -> list[str] | None:
         manifest = self._version(target, state)
         self._recover(target)
+        self._settle(target)
         at, head = self.engine.get(target.zone, "head")
         if self._sweeping(head):                                    # type: ignore[arg-type]
             return None
@@ -2223,14 +2299,16 @@ class AppData:
         return "synced", "", {}
 
     def overview(self) -> list[dict]:
-        """[{app, name, status, reason, since, detail, versions, notice}] of the apps on this device."""
+        """[{app, name, status, reason, since, detail, versions, until, notice}] of the apps on this device. ``until``: when the
+        next version goes by itself, or None."""
         out = []
         for app, target in sorted(targets(self.device).items()):
             info = self.info(app)
             versions = self._versions(target) if target.syncs else {}
             status, reason, detail = self._words(target, info)
             out.append({"app": app, "name": target.name or app, "status": status, "reason": reason, "since": info.get("last_synced") or None,
-                        "detail": detail, "versions": len(versions), "notice": self._notice(target, versions)})
+                        "detail": detail, "versions": len(versions), "notice": self._notice(target, versions),
+                        "until": min((row["until"] for row in self.versions(target) if row["until"]), default=None) if versions else None})
         return out
 
     # -- for apps that merge by themselves
@@ -2277,6 +2355,11 @@ class AppData:
             values.update(base=f"old:{base}", old=base)
         self.set_info(target.app, **values)
 
+    def _failed(self, target: Target, text: str = "") -> None:
+        """This pass came to no result, and the row says so: never "synced" from the pass before. The next one tries again."""
+        with contextlib.suppress(OSError, sqlite3.Error):       # the disk may be full
+            self._state(target.app, "waiting", reason="failed", detail={"text": text[:200]} if text else {})
+
     def _hold(self, target: Target, reason: str, state: str = "held", **detail) -> str:
         log.info("%s: nothing is changed this time (%s)", target.app, reason)
         return self._state(target.app, state, reason=reason, detail=detail)
@@ -2293,7 +2376,15 @@ class AppData:
                 if error.status == 404 and error.code == "blob_unknown":
                     raise SnapshotAborted("the account's state was replaced while it was read") from None
                 if error.code != "quota":
+                    if error.status:
+                        self._failed(target)
                     raise
+            except SnapshotAborted:
+                self._failed(target)
+                raise
+            except (OSError, sqlite3.Error) as error:
+                self._failed(target, str(error))
+                raise
             at = self.info(target.app).get("swept_full") or 0
             if not again or self.now() - at < 86400:
                 break
@@ -2343,6 +2434,8 @@ class AppData:
         if shown != self.info(app).get("shown"):
             self.set_info(app, shown=shown)
             self.changed(app)                   # a version was kept, seen or deleted somewhere
+        if quiet:
+            self._settle(target)
         head = self.engine.get(target.zone, "head")[1]
         if self.use_log.waiting(app):
             self.engine.refresh_zones()             # any answer of the Hub after the use gives it its time
@@ -2523,9 +2616,10 @@ class AppData:
         self.set_info(target.app, old=old["snapshot"])
 
     def _empty_old_place(self, target: Target, head: dict | None) -> None:
-        """OLD_PLACE_DAYS after the first state in the new place, whoever hasn't moved yet. A late device fills it again."""
+        """OLD_PLACE_DAYS after the first state in the new place, once no device of the account uses an older Luma: that one
+        can't do without it (zone_unknown at every sync), and a state without its pieces would be worse."""
         since = (head or {}).get("since")
-        if since and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
+        if since and not self.older_luma() and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
             old = self.engine.get(target.old_zone, "head")[1]
             if not old or self.now() - int(old.get("created") or 0) > OLD_PLACE_DAYS * 86400:
                 self.engine.delete_zone(target.old_zone)

@@ -198,16 +198,12 @@ class GoneTests(test_sync.Base):
         self.assertFalse(self.folder.exists())
         self.put(self.a, "data/new", "new")
         self.sync(self.a, self.b, self.a)
-        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "other 1"})        # a new folder takes the account's state
+        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "not sent yet"})   # what the device had goes on
         target = self.a.target(APP)
         made = [self.a.appdata.open_version(target, row["id"]) / "data/new" for row in self.a.appdata.versions(target)]
         self.assertEqual([path.read_text() for path in made], ["new"])
         self.assertEqual(self.files(self.b), self.files(self.a))
-        self.assertIn("not sent yet", self.kept(self.a))
-        old, = (path for path in self.folder.parent.iterdir() if path.name != APP)      # the app's old folder is never thrown away
-        self.assertEqual((old / OTHER).read_text(), "not sent yet")
-        self.sync(self.a, self.a)
-        self.assertEqual(len(os.listdir(self.folder.parent)), 2, "once, not each time")
+        self.assertEqual([name for name in os.listdir(self.folder.parent) if "old" in name], [], "nothing lives on in a hidden folder")
 
     def stopped_between_the_renames(self) -> Path:
         self.put(self.a, OTHER, "not sent yet")

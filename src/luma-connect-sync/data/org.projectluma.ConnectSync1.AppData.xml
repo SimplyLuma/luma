@@ -8,14 +8,16 @@
 <node>
   <interface name="org.projectluma.ConnectSync1.AppData">
     <!-- [{app, name, status: synced|syncing|waiting|off|held|problem, reason, since, detail: {}, versions (how many are
-          kept), notice: null | {kind: replaced, id, device, time} | {kind: both-open, id, devices: [name]}}]
+          kept), until (when the next of them goes by itself, or null), notice: null | {kind: replaced, id, device, time} | {kind: both-open, id, devices: [name]}}]
          reason says why an app isn't synced, "" when it is: off | app-open | other-source | app-update | device-update |
-         no-room | unreadable | large-files | large-database | offline. since is when it was last the same as the account
+         no-room | no-room-here (this device's disk: needed, free) | failed (the last pass came to no result; the
+         next one tries again) | unreadable | large-files | large-database | offline. since is when it was last the same as the account
          (null: never). detail holds what the sentence needs: device (a name), devices, needed and free (bytes),
          count and size (large files), path. A reason without its detail is still true: show the shorter sentence. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
-    <!-- The other complete states kept for an app, newest first: [{id, device, time, size, seen}]. time is when the app
-         was last used in that state; size what deleting it frees; seen whether its notice was seen on this account. -->
+    <!-- The other complete states kept for an app, newest first: [{id, device, time, size, seen, until}]. time is when the app
+         was last used in that state; size what deleting it frees; seen whether its notice was seen on this account; until
+         when it goes by itself, null: not by time (nobody saw its notice, or it is the newest one of that device). -->
     <method name="Versions"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- Makes a kept state the one on every device; the present one is then kept. -->
     <method name="UseVersion"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>

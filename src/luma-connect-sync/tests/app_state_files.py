@@ -177,6 +177,7 @@ class Files:
         data = pkg.appdata.AppData(engine, local, ident, d)
         data.versions_root = root / "versions"
         data.still_quiet = lambda _app: d not in getattr(self.w, "open", ())
+        data.older_luma = lambda: bool(self.w.old)          # sync.py reads it from the devices' presence records
         if hasattr(data, "use_log"):
             from luma_connect_sync import appuse
             data.use_log = appuse.UseLog(local, ident, lambda: appuse.Moment(f"{d}-{self.w.boot[d]}", self.w.now - self.w.booted[d],

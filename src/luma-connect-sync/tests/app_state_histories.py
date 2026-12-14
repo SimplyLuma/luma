@@ -155,6 +155,7 @@ class World:
         self.old: set[str] = set(history["old"])
         self.skew, self.boot, self.empty = Counter(), Counter(), Counter()
         self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
+        self.contacts: list[tuple[str, int]] = []
         self.contact: dict[tuple[str, int], int] = {}         # device, boot -> when it last heard the server
         self.uses: list[tuple[int, str, int, int, int]] = []     # when, device, boot, state, how far off that time can be
         self.seen_at: dict[str, tuple[int, Content]] = {}
@@ -301,6 +302,7 @@ class World:
             self.strict = False                 # the other one may be the account's first
         if d not in self.offline:
             self.contact[d, self.boot[d]] = self.now
+            self.contacts.append((d, self.now))
         result = self.adapter.sync(d, fault, at, other)
         self.count[f"sync {result}"] += 1
         if d not in self.offline and not fault and d not in self.old:
@@ -350,6 +352,7 @@ class World:
     def between(self, other: str) -> None:
         """Another device syncs while one is in the middle of it."""
         self.contact[other, self.boot[other]] = self.now
+        self.contacts.append((other, self.now))
         if other not in self.joined:
             self.strict = False
         if self.adapter.sync(other, "", 0, "") == "ok" and other not in self.bad and other not in self.old:
@@ -577,8 +580,15 @@ class World:
         if not self.strict or not self.uses or not new or self.h["old"] or self.ever_lost or \
                 any((d, boot) not in self.contact for _at, d, boot, _n, _near in self.uses):
             return
-        final, (at, d, _boot, number, near) = self.oracle.at.get(new[0], 0), self.uses[-1]
-        if any(other != d and before + off >= at - near for before, other, _b, _n, off in self.uses):
+        final, (at, d, boot, number, near) = self.oracle.at.get(new[0], 0), self.uses[-1]
+
+        def off(when: int, device: str, run: int, near: int) -> int:
+            """A start that ended without a contact after the use: a sleep its clock missed can't be ruled out, so the use
+            may have been as late as the device's next contact."""
+            if self.contact[device, run] >= when:
+                return near
+            return min((at for at in self.contacts if at[0] == device and at[1] > when), default=(device, self.now))[1] - when
+        if any(other != d and before + off(before, other, b, o) >= at - off(at, d, boot, near) for before, other, b, _n, o in self.uses):
             return                          # the bounds touch
         if not self.oracle.from_(final, number) and not self.oracle.holds(final, number):
             raise Fault("not-last-used", f"{d} was used last, but the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
