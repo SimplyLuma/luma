@@ -62,10 +62,12 @@ class _Records:
         with store.connection:
             store.connection.executemany('DELETE FROM metadata WHERE key=?',
                                          [('cloud-ack:'+note_id,) for note_id in self.known-set(self.record['notes'])])
-            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-cleared-looked',?)",
-                                     (json.dumps(self.record['cleared_looked'],sort_keys=True),))
-            if not self.held:
-                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-deletions-read','1')")
+            # (Only what is new: any write in the library starts a sync.)
+            store.connection.executemany(
+                'INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value '
+                'WHERE value IS NOT excluded.value',
+                [('cloud-cleared-looked',json.dumps(self.record['cleared_looked'],sort_keys=True)),
+                 *([] if self.held else [('cloud-deletions-read','1')])])
 
 
 class BlobLater(ConnectError):

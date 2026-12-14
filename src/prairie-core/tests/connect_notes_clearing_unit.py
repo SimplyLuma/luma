@@ -126,6 +126,20 @@ class SystemSync(Case):
     def wishes(self) -> list[dict]:
         return [entry for payload in self.hub.sent for entry in payload.get("cleared", ())]
 
+    def test_passes_with_nothing_to_do_write_nothing(self) -> None:
+        """A day of them, with nothing in Recently Deleted: any write beside the library starts the next pass."""
+        self.pages()
+        self.go("aa")
+        folder, now = self.stores["a"].path.parent, [1000.0]
+        files = lambda: {path.name: (path.stat().st_size, path.stat().st_ctime_ns) for path in (folder, *folder.iterdir())
+                         if not path.name.endswith("-shm")}
+        before = files()
+        with mock.patch.object(notes_clearing, "clock_now", lambda: notes_clearing.Clock("boot", now[0], 1.8e9 + now[0])):
+            for _ in range(48):
+                now[0] += 1800
+                self.go("a")
+        self.assertEqual(files(), before)
+
     def test_a_deletion_still_owed_goes_up_without_the_page(self) -> None:
         page, *rest = self.pages()
         self.stores["a"].soft_delete_note(page)
