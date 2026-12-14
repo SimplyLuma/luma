@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What Luma Connect says about each app's data (connect_apps.py), against the service's made-up scene."""
+import sys
+import time
+import types
+import unittest
+from pathlib import Path
+
+from luma_continuity import connect_apps as W
+
+NOW = int(time.mktime((2026, 12, 13, 21, 0, 0, 0, 0, -1)))
+SYNC = Path(__file__).resolve().parents[2] / "luma-connect-sync" / "luma_connect_sync"
+
+
+def scene(name="full"):
+    """appdata_fake's rows, without the service's imports."""
+    account = types.ModuleType("_scene.account")
+    account.SyncStateError = Exception
+    package = types.ModuleType("_scene")
+    package.__path__ = [str(SYNC)]
+    sys.modules.update({"_scene": package, "_scene.account": account})
+    from importlib import import_module
+    return import_module("_scene.appdata_fake").scene(name, NOW), import_module("_scene.app_notices")
+
+
+class Words(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.full, cls.notices = scene()
+        cls.rows = {r["name"]: r for r in cls.full["apps"]}
+
+    def test_every_state_says_why_and_since_when(self):
+        said = {name: W.line(row, NOW) for name, row in self.rows.items()}
+        self.assertEqual(said["OpenLator"], ("Synced 4 min ago", ""))
+        self.assertEqual(said["Player"], ("Off on this device · last synced 28 November", ""))
+        self.assertEqual(said["Editor"], ("This copy comes from another source than the one on Zenbook, so they don’t share data", ""))
+        self.assertEqual(said["Journal"], ("Waits until Journal is updated here · last synced 9 December", "wait"))
+        self.assertEqual(said["Models"], ("No room in your account: 2.9 GB needed, 1.1 GB free · last synced 11 December", "bad"))
+        self.assertEqual(said["Films"], ("1 large file is only on Zenbook · last synced yesterday", ""))
+        self.assertEqual(said["Scans"][0], "A folder of this app can’t be read · last synced yesterday")
+
+    def test_a_missing_detail_makes_it_shorter(self):
+        for name, row in self.rows.items():
+            words, _tone = W.line({**row, "detail": {}}, NOW)
+            self.assertTrue(words and "None" not in words and ": " not in words, (name, words))
+        self.assertEqual(W.line({"status": "waiting", "reason": "something new"}, NOW), ("Waiting", "wait"))
+        self.assertEqual(W.line({"status": "synced", "since": NOW + 500}, NOW), ("Synced now", ""))
+
+    def test_the_service_and_connect_say_the_same_notice(self):
+        for row in self.rows.values():
+            mine, theirs = W.notice(row, NOW), self.notices.words(row, NOW)
+            self.assertEqual((mine["title"], mine["body"]) if mine else None, theirs)
+        for days in (0, 1, 400):
+            row = {"name": "Recipes", "notice": {"kind": "replaced", "id": "v", "device": "Dell", "time": NOW - days * 86400}}
+            self.assertEqual(W.notice(row, NOW)["body"], self.notices.words(row, NOW)[1])
+
+    def test_versions_and_devices(self):
+        rows = self.full["versions"]["com.openlator.OpenLator"]
+        self.assertEqual(W.version(rows[0], "Surface", NOW), {"id": "v-games-1", "title": "Surface", "line": "10 December, 21:00 · 393 MB", "me": True})
+        self.assertEqual(W.version(rows[1], "", NOW, hours24=False)["line"], "25 November, 9:00 PM · 34 MB")
+        self.assertEqual(W.delete_body(rows[0], NOW), "The version from Surface, 10 December, is deleted on every device. This can’t be undone.")
+        dell = {**self.full["devices"][0], "last_seen": time.mktime((2026, 9, 3, 12, 0, 0, 0, 0, -1))}
+        self.assertEqual(W.only_on(dell, NOW), "Only on Dell, last seen 3 September")
+        self.assertEqual(W.names({"apps": [{"app": str(i), "name": str(i)} for i in range(6)]}), "0, 1, 2 and 3 more")
+
+    def test_the_order_never_follows_the_state(self):
+        before = [r["app"] for r in W.ordered(self.full["apps"])]
+        after = [r["app"] for r in W.ordered([{**r, "status": "problem", "since": None} for r in reversed(self.full["apps"])])]
+        self.assertEqual(before, after)
+
+    def test_the_overview_has_one_line_for_them(self):
+        found = W.issue(self.full["apps"], NOW)
+        self.assertEqual((found["title"], found["detail"], found["do"]), ("2 apps aren’t syncing", "Models and Scans", ("go", "apps")))
+        self.assertEqual(W.issue([self.rows["Scans"]], NOW)["title"], "Scans isn’t syncing")
+        self.assertIsNone(W.issue(scene("synced")[0]["apps"], NOW))
+
+    def test_refusals(self):
+        self.assertEqual(W.problem("org.projectluma.ConnectSync1.Error.AppRunning", "", "OpenLator"), "Close OpenLator first.")
+        self.assertEqual(W.problem(None, "Timeout", "OpenLator"), "That didn’t work. Try again in a moment.")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -35,6 +35,7 @@ from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
 from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
 from . import appdata_dbus  # noqa: E402
+from .app_notices import AppNotices  # noqa: E402
 from .records_dbus import RecordsMethods, register as register_records  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
@@ -177,7 +178,11 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
         self.settings_wake = threading.Event()
         self._settings_names: set[str] | None = set()
         self._settings_names_lock = threading.Lock()
-        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set, on_settings=self._settings_changed)
+        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set, on_settings=self._settings_changed,
+                               on_opened=lambda apps: self.pool.submit(self._app_notices, "opened", apps))
+        self.app_notices = AppNotices(self._notice_backend, lambda app, version: self.appdata_UseVersion(None, app, version),
+                                      lambda app, notice: self.appdata_SeenNotice(None, app, notice), self._show_app_notice,
+                                      self._hide_app_notice, self._open_app_in_connect, self.watcher.is_running)
         self.offers: dict[int, tuple[str, object]] = {}       # notification id -> the app, and the sign-in it is asked for
         self.settings_toasts: dict[int, str] = {}     # notification id -> the settings pass it offers to undo
         self.extra_callers = callers.extra_callers()
@@ -221,6 +226,7 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
             self.closed_at[app] = now
             if sync is not None:
                 sync.appdata.mark_opened(app)
+        self.pool.submit(self._app_notices, "closed", set(apps))
         self.wake.set()
 
     def _settings_changed(self, names: set[str] | None) -> None:
@@ -440,6 +446,7 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
         if self.connection is None:
             return False
         if name == "AppDataChanged":
+            self.pool.submit(self._app_notices, "changed", *args)
             self.connection.emit_signal(None, OBJECT_PATH, appdata_dbus.INTERFACE, "Changed", GLib.Variant("(s)", tuple(args)))
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
@@ -477,6 +484,9 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
+            connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "NotificationClosed",
+                                        "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE,
+                                        lambda *a: self.app_notices.closed_notice(int(a[5].unpack()[0])))
             self._watch_continue(connection)
 
         def lost(*_args) -> None:
@@ -1147,6 +1157,52 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
         except GLib.Error as error:
             log.info("The sync offer couldn't be shown: %s", error.message)
 
+    # ------------------------------------------------------------ the notice when an app opens (app_notices.py)
+    @for_one_sign_in
+    def _app_notices(self, what: str, *args) -> None:
+        if self.connection is None or self.stop.is_set():
+            return
+        try:
+            getattr(self.app_notices, what)(*args)
+            self._flush_events()
+        except Exception:  # noqa: BLE001 - a notice never stops the sync
+            log.exception("app notices: %s", what)
+
+    def _notice_backend(self):
+        return self.appdata_backend if self.sync is not None else None
+
+    def _show_app_notice(self, app: str, title: str, body: str, actions: list[tuple[str, str]], replaces: int) -> int | None:
+        try:
+            reply = self.connection.call_sync(
+                "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                GLib.Variant("(susssasa{sv}i)", ("Luma Connect", replaces, app, title, GLib.markup_escape_text(body),
+                                                 [part for action in [("default", ""), *actions] for part in action] if actions else [],
+                                                 {"desktop-entry": GLib.Variant("s", "org.projectluma.Connect")}, -1)),
+                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
+            return int(reply.unpack()[0])
+        except GLib.Error as error:
+            log.info("The notice of %s couldn't be shown: %s", app, error.message)
+            return None
+
+    def _hide_app_notice(self, notification: int) -> None:
+        self.connection.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                             "CloseNotification", GLib.Variant("(u)", (notification,)), None, Gio.DBusCallFlags.NONE, 5000, None, None)
+
+    def _open_app_in_connect(self, app: str) -> None:
+        self.connection.call("org.projectluma.Connect", "/org/projectluma/Connect", "org.freedesktop.Application", "ActivateAction",
+                             GLib.Variant("(sava{sv})", ("app-data", [GLib.Variant("s", app)], {})), None, Gio.DBusCallFlags.NONE,
+                             15000, None, None)
+
+    def _from_notifications(self, sender: str) -> bool:
+        """Only the notification server answers a notice, so an app can't press a button for itself."""
+        try:
+            return sender == self.connection.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                GLib.Variant("(s)", ("org.freedesktop.Notifications",)), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 2000,
+                None).unpack()[0]
+        except GLib.Error:
+            return False
+
     def _settings_toast(self, shown: dict) -> None:
         """One quiet notification for a pass that changed something visible here: Undo or Keep on this device only.
         A newer pass replaces the last one's notification."""
@@ -1190,6 +1246,10 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
 
     def _offer_answered(self, _conn, sender, _path, _iface, _signal, params) -> None:
         notification, action = params.unpack()
+        if self.app_notices.holds(int(notification)):
+            if self._from_notifications(sender):
+                self.pool.submit(self._app_notices, "answered", *self.app_notices.take(int(notification)), action)
+            return
         if int(notification) in self.settings_toasts:
             self._settings_toast_answered(sender, self.settings_toasts.pop(int(notification)), action)
             return

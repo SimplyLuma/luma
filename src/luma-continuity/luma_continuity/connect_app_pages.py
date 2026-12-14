@@ -269,7 +269,7 @@ class AppDataMixin:
         scroller, box = self._ap_page(None)
         lines = self._ov_header(box, face("cn-big", "app-window", 32), "App data", [" "])
         cards = self._ap_group(box, None)
-        only = self._ap_group(box, "Only on one device")
+        only = self._ap_group(box, None)
         quiet = self._ap_quiet(box)
 
         def make(row: dict) -> LiveRow:
@@ -321,7 +321,7 @@ class AppDataMixin:
 
     # ── one app ────────────────────────────────────────────────────────────
     def ov_app_page(self, app: str) -> Gtk.Widget:
-        from .connect_pages import face, label
+        from .connect_pages import face
         scroller, box = self._ap_page(None)
         phone = self._ov_mode() == "phone"
         first = self._ap_row(app) or {"app": app, "name": ""}
@@ -335,9 +335,7 @@ class AppDataMixin:
         told = self._ap_group(box, None)
         here = self._ap_group(box, None)
         kept = self._ap_group(box, "Other Versions")
-        none = label("No other versions.", "cn-note")
-        kept.section.append(none)
-        only = self._ap_group(box, "Only on one device")
+        only = self._ap_group(box, None)
         quiet = self._ap_quiet(box)
 
         def make_notice(said: dict) -> LiveRow:
@@ -380,6 +378,10 @@ class AppDataMixin:
 
         def make_version(row: dict) -> LiveRow:
             key = row["id"]
+            if not key:
+                made = LiveRow(None, [])
+                made.buttons = []
+                return made
             lead = face("cn-ri", "history", 16)
             if phone:
                 from .connect_pages import glyph
@@ -398,6 +400,9 @@ class AppDataMixin:
             return made
 
         def say_version(made: LiveRow, row: dict) -> None:
+            if not row["id"]:
+                made.say("No other versions")
+                return
             said = W.version(row, self._ap_my_name(), hours24=_hours24())
             busy = self.app_busy == (app, row["id"])
             made.say(said["title"] + (" (this device)" if said["me"] else ""), "One moment…" if busy else said["line"])
@@ -421,10 +426,7 @@ class AppDataMixin:
             rows = versions or []
             if self.ov_version and not any(v["id"] == self.ov_version for v in rows):
                 self.ov_version = None
-            kept.show([(v["id"], v) for v in rows], make_version, say_version)
-            none.set_visible(known and versions == [])
-            kept.card.set_visible(bool(rows))
-            kept.section.set_visible(bool(rows) or (known and versions == []))
+            kept.show([(v["id"], v) for v in rows or ([{"id": ""}] if known and versions == [] else [])], make_version, say_version)
             devices = [d for d in (self.apps or {}).get("devices") or [] if any(a["app"] == app for a in d.get("apps") or [])]
             only.show([(d["device"], d) for d in devices], lambda d: LiveRow(face("cn-ri", self._ap_device_icon(d), 16), []),
                       lambda made, d: made.say(W.only_on(d)))

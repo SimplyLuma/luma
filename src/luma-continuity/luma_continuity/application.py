@@ -95,7 +95,8 @@ def runs_on_tv(app_id):
         from gi.repository import GioUnix
         info=GioUnix.DesktopAppInfo.new(app_id+'.desktop')
     except (ImportError,TypeError,ValueError):
-        info=Gio.DesktopAppInfo.new(app_id+'.desktop') if hasattr(Gio,'DesktopAppInfo') else None
+        try:info=Gio.DesktopAppInfo.new(app_id+'.desktop') if hasattr(Gio,'DesktopAppInfo') else None
+        except TypeError:info=None  # not installed
     return info is not None and (info.get_string('X-Luma-TV') or '').strip().lower()=='true'
 
 def tv_keeps(action):
@@ -734,7 +735,16 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         or on the Syncing page of an account without it. As soon as it's known which of the two this account has."""
         self.paused_wanted=True;self._open_paused()
 
+    def show_app_data(self,app):
+        """An app's page, as soon as the Overview is there to lead to it."""
+        self.app_wanted=app;self._open_app_data()
+
+    def _open_app_data(self):
+        app=getattr(self,'app_wanted',None)
+        if app and self.shape=='account' and self.ov:self.app_wanted=None;self.ov_go('app:'+app)
+
     def _open_paused(self):
+        self._open_app_data()
         if not self.paused_wanted or self.shape!='account' or not (self.ov or self.cloud):return
         self.paused_wanted=False
         if self.ov:self.select_panel('home')
@@ -1703,6 +1713,9 @@ class ConnectApplication(Adw.Application):
         # running: D-Bus starts it as a service (data/org.projectluma.Connect.service), without an activation.
         paused=Gio.SimpleAction.new('paused',None)
         paused.connect('activate',lambda *_:self.open_window().show_paused());self.add_action(paused)
+        # The same for the notice of an app whose data was replaced (luma_connect_sync/app_notices.py): that app's page.
+        data=Gio.SimpleAction.new('app-data',GLib.VariantType('s'))
+        data.connect('activate',lambda _a,app:self.open_window().show_app_data(app.get_string()));self.add_action(data)
     def open_window(self):
         window=self.props.active_window or ConnectWindow(self);window.present();return window
     def do_activate(self):self.open_window()

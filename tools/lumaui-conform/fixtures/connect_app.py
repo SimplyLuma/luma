@@ -144,6 +144,8 @@ class Bus:
                     getattr(self.data, self.ACTS[method])(*arguments)
                     return None
                 import json
+                if arguments and not any(r["app"] == arguments[0] for r in self.data.state["apps"]):
+                    raise GLib.Error("GDBus.Error:org.projectluma.ConnectSync1.Error.UnknownApp: gone")
                 return GLib.Variant("(s)", (json.dumps(getattr(self.data, self.ANSWERS[method])(*arguments)),))
         if self.scene != "reading":
             GLib.idle_add(lambda: got(Answer(), None, *data) and False)

@@ -193,7 +193,8 @@ class Watcher:
     folders makes the look happen at once rather than at the next tick. ``on_closed(apps)`` is called once
     the apps have been closed for ``QUIET_SECONDS`` with no new launch: to send what changed. The same call
     comes for an app that ``wait_for`` named (newer state from another device waits on it) once it is quiet,
-    whether or not its close was seen. Runs of this service's own helpers count for neither.
+    whether or not its close was seen. Runs of this service's own helpers count for neither. ``on_opened(apps)``
+    is called at the look that first sees an app running, also for those that ran before this service did.
     """
 
     # A settings change goes out once the person stops for SETTLE seconds, and at most SETTLE_MAX after the first.
@@ -209,7 +210,8 @@ class Watcher:
     FLAP_COUNT, FLAP_WINDOW, FLAP_HOLD = 5, 60.0, 30.0
     EXPECT_SECONDS = 10.0
 
-    def __init__(self, on_closed=None, interval: float = 3.0, on_installed=None, on_settings=None) -> None:
+    def __init__(self, on_closed=None, interval: float = 3.0, on_installed=None, on_settings=None, on_opened=None) -> None:
+        self.on_opened = on_opened
         self.last_running: dict[str, float] = {}
         self.current: set[str] = set()
         self.on_closed = on_closed
@@ -307,6 +309,7 @@ class Watcher:
             for app in live | ran:
                 self.last_running[app] = now
             closed = (self.current - live) | (ran - live)
+            opened = live - self.current
             self.current = live
             self._primed = True
             self._closing |= closed
@@ -319,6 +322,8 @@ class Watcher:
             self._installed = stamp
             if self.on_installed:
                 self.on_installed()
+        if opened and self.on_opened:
+            self.on_opened(opened)
         if due and self.on_closed:
             self.on_closed(due)
         return closed
