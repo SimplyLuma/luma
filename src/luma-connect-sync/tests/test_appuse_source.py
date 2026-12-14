@@ -23,7 +23,8 @@ class Store(dict):
 
 def answer(*apps, controllers=False):
     return {"controllers": controllers, "apps": [
-        {"app": app, "sandbox": "", "used": used and [used, used], "front": [front, front]} for app, used, front in apps]}
+        {"app": app, "sandbox": "", "used": used and [used, used], "front": [front, front],
+         "since": since[0] if since else 0} for app, used, front, *since in apps]}
 
 
 class SourceTests(unittest.TestCase):
@@ -59,8 +60,13 @@ class SourceTests(unittest.TestCase):
         self.source.take(answer(("game.desktop", None, 30_000)))
         self.source.take(answer(("tv.desktop", None, 3_000_000), controllers=True))
         self.assertIsNone(self.log.last("tv"))
-        self.source.take(answer(("game.desktop", None, 3_000_000)))
+        self.source.take(answer(("game.desktop", None, 59_900)))        # the Shell's own minute without input
+        self.assertIsNone(self.log.last("game"))
+        self.source.take(answer(("game.desktop", None, 64_000)))
         self.assertFalse(self.log.last("game").sure)
+        self.source.take(answer(("game.desktop", None, 64_000)))
+        self.source.take(answer(("game.desktop", None, 900_000, 899_000)))      # only back in front, it was away
+        self.assertEqual(self.log.count("game"), 1)
 
     def test_controllers_are_found_by_their_keys(self):
         with tempfile.TemporaryDirectory() as folder:
