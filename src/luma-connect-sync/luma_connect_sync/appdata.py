@@ -1248,6 +1248,8 @@ class AppData:
                 whole = self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
                                 {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current),
                                         self.patterns_for(target))
+            # On the disk before the old folder goes: after a power cut, files without their contents would go out as a change.
+            os.sync()
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
