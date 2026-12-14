@@ -145,10 +145,13 @@ def dconf_paths(app: str) -> list[str]:
 
 
 def dconf_dump(path: str) -> str:
+    """"" = none. Settings that can't be read are no settings the person deleted: then nothing is synced this time."""
     try:
-        return subprocess.run(["dconf", "dump", path], capture_output=True, text=True, timeout=20, check=False).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
+        return subprocess.run(["dconf", "dump", path], capture_output=True, text=True, timeout=20, check=True).stdout
+    except FileNotFoundError:
+        return ""                       # no dconf on this system
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SnapshotAborted(f"the app's settings can't be read: {type(error).__name__}") from None
 
 
 # ---------------------------------------------------------------- window state in an app's own settings (REVIEW row 14)
@@ -856,8 +859,9 @@ class AppData(Journal, Versions, OldPlace):
                                         self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
-            if manifest.get("dconf"):
-                self.set_info(target.app, settings=[staging.stat().st_ino, manifest["dconf"]])
+            settings = {path: "" for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])} | (manifest.get("dconf") or {})
+            if settings:                        # what the state has none of goes here, too
+                self.set_info(target.app, settings=[staging.stat().st_ino, settings])
             self._note_next(target, staging, manifest, account, foreign)
             sync_tree(staging)                  # before it is seen: a name without its contents would be read as a change
             sync_tree(self.root / "manifests")
@@ -1019,7 +1023,7 @@ class AppData(Journal, Versions, OldPlace):
             elif stat.S_ISLNK(info.st_mode):
                 files[rel] = {"t": "l", "to": os.readlink(folder / rel)}
         heads: dict[str, bytes] = {}
-        contents: dict[str, list] = {}          # databases: [what is in it, inode, some of its rows]
+        contents: dict[str, list] = {}          # databases: [what is in it, inode, some of its rows, how many]
         root = open_folder(folder) if regular else None
         try:
             for rel, info in sorted(regular.items()):
@@ -1041,15 +1045,15 @@ class AppData(Journal, Versions, OldPlace):
             if unit_of(rel) != rel and unit_of(rel) in regular:
                 continue
             members = [rel, *(rel + suffix for suffix in SQLITE_SUFFIXES if rel + suffix in regular)]
-            content = sample = None
+            content, sample, count = None, None, 0
             if not any(files[member].get("large") for member in members):       # too large to read: by its bytes
-                content, sample = self._read_database(folder, rel, {member: regular[member] for member in members})
+                content, sample, count = self._read_database(folder, rel, {member: regular[member] for member in members})
             old = account.get(rel) or {}
             if not content and old.get("c") and [(account.get(m) or {}).get("h") for m in members if not m.endswith("-shm")] == [files[m]["h"] for m in members if not m.endswith("-shm")]:
                 content = old["c"]          # the same bytes, only too costly to read here: no change
             content = content or hashlib.sha256("+".join(files[m]["h"] for m in members if not m.endswith("-shm")).encode()).hexdigest()
             files[rel]["c"] = content
-            contents[rel] = [content, regular[rel].st_ino, sample]
+            contents[rel] = [content, regular[rel].st_ino, sample, count]
         if base is not None:
             self._remember_rows(target, account, contents)
         arch_files = {arch: dict(rows) for arch, rows in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
@@ -1119,22 +1123,22 @@ class AppData(Journal, Versions, OldPlace):
         finally:
             os.close(fd)
 
-    def _read_database(self, folder: Path, rel: str, members: dict[str, os.stat_result]) -> tuple[str | None, list[str] | None]:
-        """(what is in it, some of its rows), or None for both where that can't be told: then its bytes count."""
+    def _read_database(self, folder: Path, rel: str, members: dict[str, os.stat_result]) -> tuple[str | None, list[str] | None, int]:
+        """(what is in it, some of its rows, how many it has), or None for both where that can't be told: then its bytes count."""
         root = open_folder(folder)
         try:
             with _told():
                 found = self.digests.database(root, rel, members)
         except PermissionError:
-            return None, None
+            return None, None, 0
         finally:
             os.close(root)
         if found.why == digests.NO_ROOM:
             raise OSError(errno.ENOSPC, "no room to read a database")
-        return (found.digest, list(found.sample)) if found.digest else (None, None)
+        return (found.digest, list(found.sample), found.rows) if found.digest else (None, None, 0)
 
     def _rows(self, target: Target) -> dict[str, list]:
-        """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample]}."""
+        """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample, rows]}."""
         try:
             return json.loads(self._manifest_path(target).with_suffix(".rows").read_text())
         except (OSError, ValueError):
@@ -1171,9 +1175,11 @@ class AppData(Journal, Versions, OldPlace):
 
     def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
         """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
-        back), or most files are gone ("most"): the state before is kept."""
+        back), or most files are gone, or a library is another file now with fewer rows ("most"): the state before is kept."""
         now, gone = view(look, self.arch), self._gone(base, look)
-        if 2 * len(gone[0]) > gone[2] and not look["emptied"]:
+        here, rows = look.get("_rows") or {}, self._rows(target)
+        if 2 * len(gone[0]) > gone[2] and not look["emptied"] or any(
+                rel in here and rel in rows and here[rel][1] != rows[rel][1] and here[rel][3] < (rows[rel][3:] or [0])[0] for rel in gone[1]):
             return "most"
         return "older" if self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder)) or any(
             entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
@@ -1182,8 +1188,9 @@ class AppData(Journal, Versions, OldPlace):
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
         no common state. In another folder than was synced last, everything of that state has to be there, or a database
-        with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same one: a database that is another one, or most of the files gone while the app
-        didn't run; an empty one has its own rule (_emptied)."""
+        with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same
+        one: a database in another file with half of the rows at most, or most of the files gone while the app didn't run;
+        an empty one has its own rule (_emptied)."""
         gone, changed, count = self._gone(base, look)
         moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
@@ -1191,7 +1198,7 @@ class AppData(Journal, Versions, OldPlace):
         now, rows = look.get("_rows") or {}, self._rows(target)
         for rel in changed:
             here, known = now.get(rel), rows.get(rel)
-            same = shares(known[2], here[2], 1 if moved else 0.5) if known and here and (known[2] or not moved) else None
+            same = shares(known[2], here[2], 1 if moved else 0.51) if known and here and (known[2] or not moved) else None
             if moved and not same or same is False and here[1] != known[1]:     # type: ignore[index]
                 return True
         return bool(gone) if moved else 2 * len(gone) > count and not self._ran(target.app)
@@ -1253,7 +1260,7 @@ class AppData(Journal, Versions, OldPlace):
         info = self.info(target.app)
         if info.get("state") != "synced":
             return
-        with contextlib.suppress(OSError, sqlite3.Error):
+        with contextlib.suppress(OSError, sqlite3.Error, SnapshotAborted):
             base = self.base_manifest(target) if info.get("base") and info.get("owner") == target.owner else None
             if self.engine.behind(target.zone) or self.local_changed(target, base):
                 self._state(target.app, "waiting", reason="offline", detail={})
