@@ -87,7 +87,9 @@ class GoneTests(test_sync.Base):
     def test_missing_for_long_deletes_nothing(self) -> None:
         self.put(self.a, OTHER, "changed here before")
         self.folder.rename(self.disk)
-        self.sync(self.a, self.b, self.a, self.b, self.a)
+        self.sync(self.a, self.a, state="waiting")
+        self.sync(self.b)
+        self.sync(self.a, state="waiting")
         self.assertEqual(self.files(self.b), {NOTE: "note 1", OTHER: "other 1"})
         self.put(self.b, NOTE, "note 2")
         self.sync(self.b)
@@ -118,7 +120,9 @@ class GoneTests(test_sync.Base):
         (self.folder / NOTE).unlink()
         self.both({OTHER: "other 1"})
         (self.folder / OTHER).unlink()                  # the last one: an empty folder is no change
-        self.sync(self.a, self.b)
+        self.sync(self.a, state="waiting")
+        self.assertFalse(self.looks_again(), "only a change here or on another device makes a difference")
+        self.sync(self.b)
         self.assertEqual(self.files(self.b), {OTHER: "other 1"})
         self.put(self.a, "list", "1")
         self.both({"list": "1"})
@@ -135,6 +139,7 @@ class GoneTests(test_sync.Base):
         shutil.rmtree(self.folder)
         (self.folder / "data").mkdir(parents=True)
         want = {NOTE: "note 1", OTHER: "other 1"}
+        self.sync(self.a, state="waiting")
         self.both(want)                                 # nobody deleted what a new folder lacks
         shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         self.both(want)
