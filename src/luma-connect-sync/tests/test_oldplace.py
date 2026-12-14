@@ -142,6 +142,17 @@ class OldPlace(unittest.TestCase):
         self.assertEqual(len(every), len({repr(one) for one in every}))
 
     @each
+    def test_an_older_luma_for_a_while_and_another_device_settled_it(self, old):
+        """What Lap sent with the older Luma gave way on Desk: Lap goes on from the account's state, too."""
+        w = self.world(Desk=old, Lap=old)
+        w.use("Desk", self.lib("a")); w.round()
+        w.start("Lap", "new"); w.use("Lap", self.lib("a", "b")); w.sync("Lap")
+        w.start("Lap", "97"); w.use("Lap", self.lib("a", "b", "c")); w.round("Lap", "Desk")
+        w.start("Desk", "new"); w.sync("Desk"); w.start("Lap", "new"); w.round()
+        self.assertEqual(w.now("Desk"), w.now("Lap"))
+        self.assertIn(self.has("a", "b", "c"), [w.now("Desk"), *w.kept("Desk")])
+
+    @each
     def test_stopped_before_the_account_is_told(self, old):
         """The first device stops for good right after it sent its state: the second one's evening is still somewhere."""
         w = self.world(Desk=old, Lap=old)
