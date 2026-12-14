@@ -339,7 +339,7 @@ class InkTest(InkWindow):
         self.assertTrue(self.w.markup.get_visible())
         tools = ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-take-photo', 'nt-tool-scan-documents',
                  'nt-tool-insert']
-        # No pen here: fingers draw, and Done (the bar's end) is the way back to typing.
+        # Done (the bar's end) is the way back to typing, with a pen or without.
         self.assertFalse(self.ink.has_pen())
         self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools + ['nt-tool-done'])
         # One bar: the pen tools' keys sit in its row, their details over it in the same glass (no island).
@@ -347,9 +347,9 @@ class InkTest(InkWindow):
         self.assertIs(bar.tools, self.w.markup)
         self.assertTrue(self.w.markup.keys.is_ancestor(bar.bar_row))
         self.assertTrue(self.w.markup.is_ancestor(bar.head_row))
-        with mock.patch.object(self.ink, 'has_pen', return_value=True):   # a pen device: Draw is the way back
+        with mock.patch.object(self.ink, 'has_pen', return_value=True):   # a pen device too: a finger finds it
             self.w._render_tools()
-            self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools)
+            self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools + ['nt-tool-done'])
         self.w._render_tools()
         from prairie_apps.notes_lumaui import _children
         done = [c for c in _children(self.w.format_toolbar.bar_row) if c.get_name() == 'nt-tool-done'][0]
