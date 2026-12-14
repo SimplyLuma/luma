@@ -484,7 +484,8 @@ class Wifi:
             return state if state and state.get("foreign") else {}
         body = describe(profiles[0]["settings"], *read)
         theirs = bool(record and not record.get("gone") and not record.get("device_only") and content(record) == body)
-        return device_data.apart(self.local, f"wifi:{name}", fingerprint(body), state, record, theirs, back)
+        here = self._here[name] = fingerprint(body)
+        return device_data.apart(self.local, f"wifi:{name}", here, state, record, theirs, back)
 
     def _state_names(self) -> list[str]:
         with self.local.lock:

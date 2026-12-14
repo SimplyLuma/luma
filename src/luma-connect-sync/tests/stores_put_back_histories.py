@@ -9,7 +9,7 @@ and then, on this device and the other one.
 Every value is "<account>#<n> <kind>", n rising. For each account and item:
   1. never anything of the other account;
   2. the account's value only ever gets newer; it goes away only after a person deleted it, and stays away until made again;
-  3. a change made here is the account's after a good pass, unless the store was put back meanwhile;
+  3. a change made here is the account's after a good pass, unless the store was put back or its category was off meanwhile;
   4. after a good pass this device has the account's values, apart from what is kept apart;
   5. passes with nothing to do write nothing."""
 from __future__ import annotations
@@ -318,6 +318,8 @@ class History(author.StoreMarkTests):
                 category = rng.choice(("passwords", "wifi"))
                 on = not self.sync.settings()["categories"][category]
                 self.sync.set_setting(category=category, on=on)
+                self.pending[category] = {}
+                self.dirty.add(category)
                 self.log.append(f"{category} {on}")
             elif OLD and self.who == "A" and not self.dirty:
                 self.rolled = not self.rolled
@@ -334,6 +336,8 @@ class History(author.StoreMarkTests):
         if self.who == "B":
             self.enter_as("A")
         for category in ("passwords", "wifi"):
+            if not self.sync.settings()["categories"][category]:
+                self.pending[category] = {}
             self.sync.set_setting(category=category, on=True)
         self.run_passes("end")
         self.run_passes("end again")

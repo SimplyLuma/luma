@@ -453,6 +453,23 @@ class StoreMarkTests(HELD):
         self.cycles()
         self.same({"one": "value 2", "two": "value 1", "three": "value 1"}, ("passwords",))
 
+    def test_what_was_kept_apart_stays_apart_in_a_store_put_back(self) -> None:
+        self.start_with({"one": "value 1", "two": "value 1"})
+        self.sign_in(self.other)
+        self.cycles()
+        for kind in ("passwords", "wifi"):
+            self.put(kind, "two", f"of B {kind}")
+        self.sign_in(self.account)
+        self.cycles(3)
+        old = self.backup()
+        for kind in ("passwords", "wifi"):
+            self.put(kind, "two", f"value 2 {kind}")
+        self.cycles()
+        self.restore(old)
+        self.cycles(3)
+        for kind in ("passwords", "wifi"):
+            self.assertEqual(self.holds(kind), {"one": f"value 1 {kind}", "two": f"value 2 {kind}"})
+
     def test_signed_out_then_another_account_then_back(self) -> None:
         self.start_with({"one": "value 1", "two": "value 1"})
         self.sync.unmark()
@@ -495,9 +512,12 @@ class StoreMarkTests(HELD):
                 if value and rng.random() < .6:
                     self.put(kind, name, value)         # before any pass saw that the store was put back
                 else:
-                    if rng.random() < .3:
-                        self.put(kind, name, None)      # nobody can tell it from what the older store never had
                     value = want[kind].get(name)
+                    if rng.random() < .3 and kind != "sign_ins":
+                        said = self.keyring.said.get(kind) if kind == "passwords" else self.nm.said
+                        if (said or {}).get("id") == self.sync.local.get(f"mark:{kind}")["now"]:
+                            value = None                # the store synced last after all
+                        self.put(kind, name, None)      # else nobody can tell it from what that store never had
             want[kind].pop(name, None)
             if value:
                 want[kind][name] = value
