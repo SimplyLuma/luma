@@ -7,8 +7,9 @@ and a ProgressLine and every switch is off; the end is a toast, and a failure st
 service's words ("Nothing was changed"). The desktop the window runs in can't be turned off from inside
 it: its switch is off and the card says it is in use.
 
-A turned-on Mod's card has Use now: a confirmation sheet, then `luma-mods session NAME` (its session
-for the next sign-in, and this session ends). Inside a Mod's session, Prairie's card has Use Prairie.
+A turned-on Mod's card has Use now: a confirmation sheet, then the service's UseDesktop (its session for
+the next sign-in, and this session ends). Inside a Mod's session, Prairie's card has Use Prairie. Neither is
+shown where the service can't do it (a Luma before UseDesktop): the desktop is then picked at sign-in.
 
 On a phone (presentation profile "mobile") the service lists only the Mods made for it, mobile shells,
 and the section is titled Shells (one column of cards, the switch at each card's end). A tablet lists
@@ -54,6 +55,7 @@ class DesktopsSection:
         self.loaded = False
         self.unavailable = False
         self.shells = False
+        self.can_use = False
         self._listing = False
         self._poll = 0
         self._closed = False
@@ -85,6 +87,7 @@ class DesktopsSection:
         self.unavailable = False
         self.desktops, transaction = value
         self.shells = getattr(value, "shells", False)
+        self.can_use = getattr(value, "use", False)
         if transaction is not None and transaction.running and self._desktop(transaction.mod) is not None:
             self.transaction = transaction
             self._follow()
@@ -169,32 +172,18 @@ class DesktopsSection:
         self.client.switch(name, on, started)
 
     def use(self, where: Gtk.Widget, name: str, title: str) -> None:
-        """Use now (a Mod) or Use Prairie: the sheet, then luma-mods session."""
+        """Use now (a Mod) or Use Prairie: the sheet, then UseDesktop."""
         question, line = model.use_words(title)
         Confirm.ask(where, title=question, body=line, icon="log-out", destructive=False,
                     action="Use Prairie" if name == "prairie" else "Use now",
                     on_confirm=lambda _checked: self._use(name, title))
 
     def _use(self, name: str, title: str) -> None:
-        from gi.repository import Gio
+        def answered(_value, error) -> None:
+            if error is not None and not self._closed:
+                self.toast(f"Luma could not switch to {title}. {error.message}")
 
-        def ended(process, result) -> None:
-            try:
-                _ok, _out, err = process.communicate_utf8_finish(result)
-            except GLib.Error:
-                err = ""
-            if not process.get_successful() and not self._closed:
-                text = (err or "").strip().splitlines()[-1:] or [""]
-                reason = text[0].removeprefix("luma-mods session: ").strip()
-                self.toast(f"Luma could not switch to {title}." + (f" {reason[0].upper()}{reason[1:]}." if reason else ""))
-
-        try:
-            process = Gio.Subprocess.new(["luma-mods", "session", name],
-                                         Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
-        except GLib.Error:
-            self.toast(f"Luma could not switch to {title}.")
-            return
-        process.communicate_utf8_async(None, None, ended)
+        self.client.use(name, answered)
 
     def close(self) -> None:
         self._closed = True
@@ -234,7 +223,8 @@ class DesktopsSection:
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         section.append(SectionLabel("Shells" if self.shells else "Desktops", variant="content"))
         if not only_on:
-            section.append(_text("Turn one on, then use it now or pick it when you sign in. Prairie is always there.",
+            section.append(_text(("Turn one on, then use it now or pick it when you sign in." if self.can_use else
+                                  "Turn one on, then pick it when you sign in.") + " Prairie is always there.",
                                  "body", muted=True))
         if not only_on:
             section.append(self._prairie())
@@ -259,7 +249,7 @@ class DesktopsSection:
         current = not any(desktop.current(self.environ) for desktop in self.desktops)
         head, words = self._head(model.PRAIRIE, "Luma's own shell." if self.shells else "Luma's own desktop.",
                                  "In use now" if current else "Always on")
-        if not current:
+        if not current and self.can_use:
             self._use_button(words, "prairie", model.PRAIRIE, "Use Prairie")
         card = Card(head)
         card.update_property([Gtk.AccessibleProperty.LABEL], [model.PRAIRIE])
@@ -288,7 +278,7 @@ class DesktopsSection:
             lambda: self.switch(name, widget.get_active()) and False))
         head.append(switch)
         body.append(head)
-        if desktop.on and not desktop.needs_repair and not current and not self.busy:
+        if self.can_use and desktop.on and not desktop.needs_repair and not current and not self.busy:
             self._use_button(words, desktop.name, desktop.title, "Use now")
         if running is not None:
             line = ProgressLine(running.progress, label=running.step or "Working")

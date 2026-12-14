@@ -64,7 +64,8 @@ install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-mod-session-notice.service \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-mod-session-notice.service
 install -D -m 0644 data/90-luma-mods-loop.rules %{buildroot}%{_udevrulesdir}/90-luma-mods-loop.rules
-for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
+for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service \
+            luma-mod-free.service luma-mod-free.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
 done
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
@@ -180,6 +181,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/luma-mod-builtin.service
 %{_unitdir}/luma-mod-builtin-recover.service
 %{_unitdir}/luma-mod-builtin-recover-early.service
+%{_unitdir}/luma-mod-free.service
+%{_unitdir}/luma-mod-free.timer
 %{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
 %{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
 %{_prefix}/lib/luma/mods/drill/

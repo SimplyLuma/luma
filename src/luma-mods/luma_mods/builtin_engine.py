@@ -95,6 +95,7 @@ PRESENTATIONS = ("desktop", "tablet", "mobile")
 DEFAULT_PRESENTATIONS = ("desktop", "tablet")
 #: A turned-off desktop's image that a loop device still backed, kept until nothing does (free_parked).
 PARKED = Path(os.environ.get("LUMA_MODS_PARKED", "/var/lib/luma/mods/freeing"))
+FREE_TIMER = "luma-mod-free.timer"
 #: Services whose idle worker processes load code from /usr on demand and outlive a merge (restart_worker_pools).
 WORKER_POOLS = ("systemd-userdbd.service", "systemd-nsresourced.service")
 #: A desktop Mod: a session the person picks at sign-in. Switched on and off, never "uninstalled".
@@ -460,6 +461,7 @@ def listing(desktops: bool = False) -> dict:
     value = {"schema": DESKTOPS_SCHEMA if desktops else SCHEMA, "mods": mods, "transaction": public(current())}
     if desktops:
         value["presentation"] = presentation
+        value["use"] = True  # this service has UseDesktop: the Mods app offers Use now
     return value
 
 
@@ -885,6 +887,12 @@ def park_image(path: Path, name: str) -> Path | None:
         target = PARKED / f"{name}.{serial}.raw"
     os.rename(path, target)
     return target
+
+
+def watch_parked() -> None:
+    """Free a parked image once its last holder is gone (luma-mod-free.timer looks every few minutes and
+    ends with the last image), not only at the next change or boot."""
+    run("systemctl", "start", "--no-block", FREE_TIMER, check=False)
 
 
 def free_parked() -> list[str]:
@@ -1472,6 +1480,7 @@ def finish(journal: Journal, manifest: dict) -> None:
                 if held:
                     record["image_held"] = {"loops": held, "processes": detached_processes()}
                     record["image_parked"] = str(park_image(image, name))
+                    watch_parked()
                 drop_download(name)
         if manifest.get("data") or record.get("delete_data"):
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
@@ -1691,7 +1700,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="luma-mod-builtin")
     parser.add_argument("command", choices=("list", "desktops", "run", "remove", "reinstall", "on", "off", "recover",
-                                            "recover-early", "drill", "health", "refresh", "caches"))
+                                            "recover-early", "free", "drill", "health", "refresh", "caches"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
@@ -1722,6 +1731,13 @@ def main(argv: list[str] | None = None) -> int:
             with open(LOCK, "a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 print(recover())
+        elif args.command == "free":
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                freed = free_parked()
+                if not PARKED.is_dir():
+                    run("systemctl", "stop", "--no-block", FREE_TIMER, check=False)
+            print(json.dumps(freed))
         elif args.command in {"refresh", "caches"}:
             # refresh: merge what /etc/extensions enables now, rebuild the
             # caches and reload every manager and bus (for a layer linked or

@@ -272,6 +272,42 @@ class Trial(unittest.TestCase):
         self.assertFalse((root / "untried/phosh").exists())
         self.assertFalse((root / "failures/phosh.json").exists())
 
+    def test_the_last_desktop_off_drops_the_per_person_records(self):
+        root = Path(self.directory.name) / "state"
+        with mock.patch.object(session_trial, "STATE", root), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            session_trial.arm("kde-plasma")
+            (root / "1000.json").write_text('{"last": "phosh"}')
+            (root / "notices").mkdir()
+            (root / "notices/1000.json").write_text('{"mod": "kde-plasma"}')
+            session_trial.disarm("phosh")
+            self.assertTrue((root / "1000.json").exists())
+            self.assertTrue((root / "notices/1000.json").exists())
+            session_trial.disarm("kde-plasma")
+            self.assertFalse(root.exists())
+
+    def test_a_first_start_still_loading_from_a_slow_disk_gets_more_time(self):
+        self.answers, busy = False, [True]
+        self.trials.loading = lambda: busy[0]
+        self.trials.session_new("4", 1000, "phosh", "phosh", 0)
+        self.trials.tick(95)
+        self.assertEqual(self.ended, [])
+        self.answers = True
+        self.trials.tick(130)
+        self.assertEqual((self.ended, self.sessions_set), ([], []))
+        self.answers = False
+        self.trials.session_new("5", 1001, "phosh", "phosh", 200)
+        self.trials.tick(200 + session_trial.ANSWER_AT_MOST)
+        self.assertEqual(self.ended, ["5"])
+
+    def test_the_disk_is_busy_when_programs_wait_for_it(self):
+        pressure = Path(self.directory.name) / "io"
+        with mock.patch.object(session_trial, "IO_PRESSURE", pressure):
+            self.assertFalse(session_trial.disk_busy())
+            for value, busy in (("78.10", True), ("2.00", False)):
+                pressure.write_text(f"some avg10={value} avg60=1.00 avg300=0.10 total=1\nfull avg10=99.00 avg60=0 avg300=0 total=1\n")
+                self.assertEqual(session_trial.disk_busy(), busy)
+
     def test_a_shell_that_answers_for_a_minute_passes(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
         self.trials.tick(30)
@@ -450,6 +486,31 @@ class SessionCommand(unittest.TestCase):
         with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 0):
             with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
                 sessions.session_name("phosh")
+
+    def end(self, gnome: bool):
+        calls = []
+
+        def bridge(*args, **_kwargs):
+            calls.append(args)
+            return mock.Mock(returncode=0 if gnome else 1)
+
+        def host(*args, **_kwargs):
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="42\n")
+
+        with mock.patch.object(engine, "run", bridge), mock.patch.object(sessions, "run", host), \
+                mock.patch.object(sessions.pwd, "getpwuid", lambda uid: mock.Mock(pw_name="ann")):
+            self.assertTrue(sessions.end_session(1000))
+        return calls
+
+    def test_the_service_signs_the_person_out(self):
+        calls = self.end(gnome=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--machine=ann@.host", calls[0])
+        self.assertIn("--auto-start=no", calls[0])
+
+    def test_a_session_without_gnomes_manager_is_ended_by_logind(self):
+        self.assertEqual(self.end(gnome=False)[-1], ("loginctl", "terminate-session", "42"))
 
 
 if __name__ == "__main__":
