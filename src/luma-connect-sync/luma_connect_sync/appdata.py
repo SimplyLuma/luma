@@ -608,7 +608,10 @@ class AppData(Journal, Versions, OldPlace):
     def remote_manifest(self, target: Target, head: dict, label: str | None = None) -> dict:
         if head.get("owner") != target.owner:
             raise SnapshotAborted("the snapshot belongs to another publisher of this app")
-        zone = self.engine.zone(label or target.zone, create=False)["zone"]  # type: ignore[index]
+        there = self.engine.zone(label or target.zone, create=False)
+        if there is None:
+            raise SnapshotAborted("the account doesn't have this app's place any more")
+        zone = there["zone"]
         pieces = head.get("manifest") or []
         if not all(isinstance(p, list) and len(p) == 2 and _part_ok(p + [0, 0]) for p in pieces) or len(pieces) > 64:
             raise SnapshotAborted("the snapshot's manifest list is malformed")
