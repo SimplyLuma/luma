@@ -25,6 +25,7 @@ class Journal:
 
     def _finish(self, target: Target, old: Path, whole: list[str]) -> None:
         """After the swap: the folders that never sync move over, then the old folder goes. What can't move keeps it."""
+        self._manifest_path(target).with_suffix(".rows").unlink(missing_ok=True)       # its databases were the old folder's
         self.set_info(target.app, folder=_inode(target.folder))
         for rel in whole:
             source, destination = old / rel, target.folder / rel
