@@ -5,7 +5,7 @@ After=graphical-session.target
 PartOf=graphical-session.target
 ConditionUser=!@system
 # Inert without a note from the session trial (luma_mods/session_trial.py).
-ConditionPathExists=/var/lib/luma/mods/session-trial/notices/%U.json
+ConditionPathExists=/var/lib/luma/mod-notices/%U.json
 
 [Service]
 Type=oneshot

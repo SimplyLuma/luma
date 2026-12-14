@@ -889,6 +889,14 @@ def park_image(path: Path, name: str) -> Path | None:
     return target
 
 
+def forget_pause(name: str) -> None:
+    (PAUSED / f"{name}.json").unlink(missing_ok=True)
+    try:
+        PAUSED.rmdir()
+    except OSError:
+        pass  # missing, or another Mod is paused
+
+
 def watch_parked() -> None:
     """Free a parked image once its last holder is gone (luma-mod-free.timer looks every few minutes and
     ends with the last image), not only at the next change or boot."""
@@ -1487,7 +1495,7 @@ def finish(journal: Journal, manifest: dict) -> None:
         if record.get("delete_data"):
             delete_user_data(manifest, name)
     if record["action"] == "reinstall" and is_desktop(manifest) and not record.get("drill"):
-        (PAUSED / f"{name}.json").unlink(missing_ok=True)
+        forget_pause(name)
         from . import session_trial
         session_trial.arm(name)
     elif record["action"] == "remove" and is_desktop(manifest) and not record.get("pause") and not record.get("drill"):
@@ -1605,7 +1613,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
                 # A paused desktop is off already: turning it off drops its download.
                 if mod_refs.offer(name) or mod_refs.fetched(name):
                     drop_download(name)
-                (PAUSED / f"{name}.json").unlink(missing_ok=True)
+                forget_pause(name)
                 from . import session_trial
                 session_trial.disarm(name)
                 record.update(result="done", step="Done", progress=1.0, phase="done", finished=_now())

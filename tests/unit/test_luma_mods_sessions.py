@@ -173,7 +173,7 @@ class Engine(unittest.TestCase):
             result = engine.transact("phosh", "remove")
         self.assertEqual(result["result"], "done")
         drop.assert_called_once_with("phosh")
-        self.assertFalse((root / "paused/phosh.json").exists())
+        self.assertFalse((root / "paused").exists())
         self.assertFalse((root / "trial/untried/phosh").exists())
         self.assertFalse((root / "trial/failures/phosh.json").exists())
 
@@ -247,9 +247,11 @@ class Trial(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        patch = mock.patch.object(session_trial, "STATE", Path(self.directory.name))
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.notices = Path(self.directory.name) / "mod-notices"
+        for patch in (mock.patch.object(session_trial, "STATE", Path(self.directory.name)),
+                      mock.patch.object(session_trial, "NOTICES", self.notices)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.sessions_set: list[tuple[int, str]] = []
         self.paused: list[str] = []
         self.ended: list[str] = []
@@ -263,7 +265,7 @@ class Trial(unittest.TestCase):
             session_trial.arm("phosh")
 
     def notice(self) -> str:
-        return json.loads((Path(self.directory.name) / "notices/1000.json").read_text())["text"]
+        return json.loads((self.notices / "1000.json").read_text())["text"]
 
     def test_turning_it_off_leaves_no_trial_state(self):
         root = Path(self.directory.name)
@@ -278,13 +280,27 @@ class Trial(unittest.TestCase):
             session_trial.arm("phosh")
             session_trial.arm("kde-plasma")
             (root / "1000.json").write_text('{"last": "phosh"}')
-            (root / "notices").mkdir()
-            (root / "notices/1000.json").write_text('{"mod": "kde-plasma"}')
+            (root / "notices").mkdir()  # where they were before, unreadable for the person
+            self.notices.mkdir()
+            (self.notices / "1000.json").write_text('{"mod": "kde-plasma"}')
             session_trial.disarm("phosh")
             self.assertTrue((root / "1000.json").exists())
-            self.assertTrue((root / "notices/1000.json").exists())
+            self.assertTrue((self.notices / "1000.json").exists())
             session_trial.disarm("kde-plasma")
             self.assertFalse(root.exists())
+            self.assertFalse(self.notices.exists())
+
+    def test_the_person_can_read_the_note(self):
+        # /var/lib/luma/mods is for root alone: a note in it never reached anyone.
+        data = Path(session_trial.__file__).parents[1] / "data"
+        self.assertIn("ConditionPathExists=/var/lib/luma/mod-notices/%U.json",
+                      (data / "luma-mod-session-notice.service").read_text())
+        for module in (session_trial, session_scope):
+            self.assertIn('"LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"', Path(module.__file__).read_text())
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.session_removed("3", 5)
+        self.assertEqual((self.notices / "1000.json").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.notices.stat().st_mode & 0o005, 0o005)
 
     def test_a_first_start_still_loading_from_a_slow_disk_gets_more_time(self):
         self.answers, busy = False, [True]
@@ -345,7 +361,7 @@ class Trial(unittest.TestCase):
         for number, mod in enumerate(["phosh", None, "phosh", None, "phosh", "phosh", None, "phosh", "phosh"]):
             self.quick(str(number), mod, number * 20)
         self.assertEqual((self.sessions_set, self.paused), ([], []))
-        self.assertFalse((Path(self.directory.name) / "notices/1000.json").exists())
+        self.assertFalse((self.notices / "1000.json").exists())
         self.assertTrue((Path(self.directory.name) / "untried/phosh").exists())  # still on trial
 
     def test_a_shell_that_comes_up_and_falls_over_each_time_goes_back_to_prairie(self):

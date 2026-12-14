@@ -18,11 +18,12 @@ here, and exits when none is.
 - Turning a Mod off (not a pause) drops its untried marker and failure count, and the last one off the
   per-person records too.
 - A failure: the person's AccountsService session goes back to "gnome" (Prairie), a note waits for
-  Prairie (notices/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
+  Prairie (NOTICES/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
   Two failures in a row pause the Mod: the engine turns it off through its usual transaction, keeps its
   download, and Mods shows it as paused.
 
-State: /var/lib/luma/mods/session-trial. Failure drill: "MOD:session" in /run/luma/mods/inject-failure
+State: /var/lib/luma/mods/session-trial, for root alone like all of /var/lib/luma/mods; the notes are in
+/var/lib/luma/mod-notices, where the person's session can read them. Failure drill: "MOD:session" in /run/luma/mods/inject-failure
 makes the Mod's session wrapper fail.
 """
 from __future__ import annotations
@@ -30,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import time
@@ -38,6 +40,7 @@ from pathlib import Path
 from typing import Callable
 
 STATE = Path(os.environ.get("LUMA_MODS_SESSION_TRIAL", "/var/lib/luma/mods/session-trial"))
+NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"))
 UNIT = "luma-mod-session-trial.service"
 SESSION_SHELL = "/usr/libexec/luma-os/session-shell"
 PRAIRIE = "gnome"
@@ -84,14 +87,15 @@ def disarm(mod: str) -> None:
     Mod turned on and off leaves nothing behind. A pause keeps them (the trial still writes its count)."""
     (STATE / "untried" / mod).unlink(missing_ok=True)
     (STATE / "failures" / f"{mod}.json").unlink(missing_ok=True)
-    for notice in (STATE / "notices").glob("*.json"):
+    for notice in NOTICES.glob("*.json"):
         if _read(notice).get("mod") == mod:
             notice.unlink(missing_ok=True)
     if not any(any((STATE / folder).glob("*")) for folder in ("untried", "failures")):
         # No desktop Mod is left to try: what each person last signed in to means nothing either.
         for record in STATE.glob("*.json"):
             record.unlink(missing_ok=True)
-    for folder in (STATE / "untried", STATE / "failures", STATE / "notices", STATE):
+    shutil.rmtree(STATE / "notices", ignore_errors=True)  # up to luma-mods 1.luma.33: no person could read it
+    for folder in (STATE / "untried", STATE / "failures", NOTICES, STATE):
         try:
             folder.rmdir()
         except OSError:
@@ -200,7 +204,7 @@ class Trials:
             text = f"{title} didn't start twice, so it's paused and you're back in Prairie. " \
                    "Turn it on in Mods to try again."
         _write(STATE / "failures" / f"{mod}.json", {"count": count, "last": reason})
-        _write(STATE / "notices" / f"{uid}.json", {"id": uuid.uuid4().hex, "mod": mod, "text": text}, mode=0o644)
+        _write(NOTICES / f"{uid}.json", {"id": uuid.uuid4().hex, "mod": mod, "text": text}, mode=0o644)
 
 
 # ── the service ─────────────────────────────────────────────────────────

@@ -30,7 +30,7 @@ from pathlib import Path
 
 MODS = Path(os.environ.get("LUMA_MODS_SHARE", "/usr/share/luma/mods"))
 SESSIONS = Path("/run/systemd/sessions")
-NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mods/session-trial/notices"))
+NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"))
 JOURNAL = "session-scope.json"
 UNSCOPABLE = ("/org/gnome/shell/", "/org/project-luma/")
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
