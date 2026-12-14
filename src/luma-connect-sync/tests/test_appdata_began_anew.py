@@ -176,6 +176,14 @@ class BeganAnew(one.OneStateTests):
             shapes.change(at, app, self.rng, lambda db: app.all_of_them(db, self.rng), "anew")
             self.goes_on(None, told)
 
+    def test_histories(self) -> None:
+        """began_anew_histories.py; LUMA_ANEW_SEEDS: how many."""
+        from began_anew_histories import run
+        for seed in range(int(os.environ.get("LUMA_ANEW_SEEDS", "8"))):
+            with self.subTest(seed=seed):
+                _seed, faults, log, _count = run(seed)
+                self.assertEqual(faults, [], "\n".join(log))
+
     def test_a_library_that_is_no_database(self) -> None:
         for name in ("data/library.json", "data/library.txt"):
             with self.subTest(name=name):

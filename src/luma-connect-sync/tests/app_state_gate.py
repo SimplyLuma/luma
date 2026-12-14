@@ -27,8 +27,7 @@ PIECE, LONGEST = 20, 3600
 MOST = 12         # pieces at once, fewer from each temperature of the warmest NVMe on
 CORES = int(os.environ.get("CORES", MOST))        # fewer while others need the machine
 FEWER = ((74_000, 2), (70_000, 6))
-# Red in the released versions' own code, which these tests load.
-KNOWN = ("test_late_device_syncs (test_review3.MoveFrom43", "test_late_device_syncs (test_review3.Move.", "test_database_grows_too_large_and_shrinks (test_review3.LeftOut")
+KNOWN: tuple[str, ...] = ()         # red tests of the released code that a test file loads: none, they say what they expect
 VARIANTS = (["apps"], ["apps", "large"], ["apps", "absent"], [], ["large"], ["absent", "large"])      # of device_data_histories.py
 
 

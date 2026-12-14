@@ -6,7 +6,7 @@
 # For a build machine with systemd, podman and luma-heavy (one lock for heavy jobs, waits while the machine is hot). The gate runs in
 # chunks, each of which takes the lock anew, so that other work gets its turn; never on more than CORES (4).
 # ROOT holds trees/COMMIT (src/luma-connect-sync as of that commit, with guide.md, and stops-done: scenarios of stops that needn't run),
-# olds/base (the version before whole states), olds/43 47 49 safe 50 (released ones), units/luma_43 luma_97, and runs/COMMIT. IMAGE has python3,
+# olds/base (the version before whole states), olds/43 47 49 safe 50 51 (released ones), units/luma_43 luma_97, and runs/COMMIT. IMAGE has python3,
 # python3-cryptography and what the package check needs. Histories live in memory only, the root is read-only: just the finished
 # pieces and the table are written to the disk.
 set -eu
@@ -14,14 +14,14 @@ root=${ROOT:-/srv/ssd-build/appsync-proof} image=${IMAGE:-localhost/appsync-proo
 case $1 in start|table|stop|run) do=$1; shift ;; esac
 commit=$1; shift
 seeds=200; case ${1:-} in [0-9]*) seeds=$1; shift ;; esac
-unit=appsync-gate-$commit out=$root/runs/$commit tree=$root/trees/$commit olds="43 47 49 safe 50"
+unit=appsync-gate-$commit out=$root/runs/$commit tree=$root/trees/$commit olds="43 47 49 safe 50 51"
 
 chunk() {       # NUMBER PART..
     [ ! -e "$out/stop" ] || exit 1
     luma-heavy podman run --rm --init --name "$unit" --cpus "$cores" --network none -u 1000 -w /tree -v "$tree:/tree:ro,z" -v "$root/olds:/olds:ro,z" \
         -v "$root/units:/units:ro,z" -v "$out:/out:z" --read-only --tmpfs /tmp:size=8g,mode=1777,notmpcopyup --tmpfs /home/conform:size=1g,mode=0777,notmpcopyup \
         -e HOME=/home/conform -e TMPDIR=/tmp -e PYTHONPATH=.:tests -e PYTHONDONTWRITEBYTECODE=1 -e CORES="$cores" -e LUMA_OLD_SYNC=/olds/base -e LUMA_OLD_TREES=/olds \
-        -e LUMA_43=/units/luma_43 -e LUMA_97=/units/luma_97 -e LUMA_SYNC_GUIDE=/tree/guide.md -e STOPS_DONE="$(cat "$tree/stops-done" 2> /dev/null || :)" \
+        -e LUMA_43=/units/luma_43 -e LUMA_97=/units/luma_97 -e LUMA_SAFE=/olds/51 -e LUMA_STOPS=all -e LUMA_ANEW_SEEDS=200 -e LUMA_SYNC_GUIDE=/tree/guide.md -e STOPS_DONE="$(cat "$tree/stops-done" 2> /dev/null || :)" \
         "$image" nice -n 15 python3 -W ignore tests/app_state_gate.py /out "$@" || :         # faults are in the table
 }
 
