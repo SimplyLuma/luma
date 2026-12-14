@@ -56,6 +56,8 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
       - name: Quick Options' round menu toggles open their menus
         run: gjs -m tests/gnome-shell/presentation/options-menu-toggles.js
+      - name: A held window goes to another desktop only when pushed, not thrown
+        run: gjs -m tests/gnome-shell/window-carry.js src/luma-shell-presentation/windowCarryModel.js
   public-source-contracts:
     strategy:
       fail-fast: false
