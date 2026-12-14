@@ -152,10 +152,15 @@ class DeviceDataTests(AccountsBase):
             if label.startswith("appstate:") and rows.get("head"):
                 manifest = member.appdata.remote_manifest(member.target(APP), rows["head"])
                 rows["files"] = {name: self._content(member, zone, entry) for name, entry in manifest["files"].items() if entry["t"] == "f"}
+                for name in [name for name, row in rows.items() if name.startswith("version:") and row]:
+                    kept = member.appdata.remote_manifest(member.target(APP), {"owner": OWNER, **rows[name]})
+                    rows[f"files of {name}"] = {rel: self._content(member, zone, entry) for rel, entry in kept["files"].items() if entry["t"] == "f"}
             out[label] = rows
         return out
 
     def _content(self, member, zone: str, entry: dict) -> str:
+        if entry.get("large"):
+            return f"large, on {entry['large']}"
         target = self.root / "assembled"
         member.appdata._assemble(zone, entry, target, {})
         text = target.read_text()

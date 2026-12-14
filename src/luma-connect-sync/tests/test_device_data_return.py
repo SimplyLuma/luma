@@ -304,7 +304,8 @@ class ReturnTests(base.DeviceDataTests):
             self.cycles()
             files = self.files_of(self.account)
             self.assertEqual(files.get("data/film.mp4"), "film of A ")
-            self.assertNotIn("data/grows.mp4", files, "it can't be told whose it is")
+            # It can't be told whose it is now: the account still names its own, and what is here isn't sent.
+            self.assertTrue(files.get("data/grows.mp4", "large").startswith("large"), files)
             self.assertEqual(self.left_here(), ["data/grows.mp4"])
 
     def test_a_synced_file_that_grew_under_the_other_account(self) -> None:
