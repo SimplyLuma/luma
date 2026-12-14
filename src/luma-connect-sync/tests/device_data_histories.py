@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Random sign-in histories on one device, with everything both accounts and the device hold compared.
 
-    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent] [large]     two accounts; files over the limit, too
+    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent] [large] [apps]    two accounts; files over the limit, too; mostly an app's files
     PYTHONPATH=tests python tests/device_data_histories.py one FROM TO OUT          one account: writes the end state per seed
                                                                                (run it on both trees and compare OUT)
 Every value names the sign-in it was made under: A (first account), B, N (signed out, or in and never joined)."""
@@ -40,7 +40,7 @@ class Killed(BaseException):
 
 
 class History(HELD):
-    MODE, SEED, ABSENT, KILLS, LARGE = "two", 0, False, True, False
+    MODE, SEED, ABSENT, KILLS, LARGE, APPS = "two", 0, False, True, False, False
     result: dict
 
     def runTest(self) -> None:
@@ -157,6 +157,13 @@ class History(HELD):
     def change(self) -> str:
         if self.LARGE and self.rng.random() < .5:
             return self.big()
+        if self.APPS and self.rng.random() < .7:
+            what, name, value = self.rng.choice(("file", "file", "del-file")), self.rng.choice(FILES), self.value()
+            if what == "file":
+                self.put_file(name, value)
+            else:
+                (self.home / ".var/app" / base.APP / "data" / name).unlink(missing_ok=True)
+            return f"{what} {name}={value}"
         what, value = self.rng.choice(("password", "password", "file", "file", "wifi", "look", "sign", "app", "del-password", "del-file",
                                        "del-wifi")), self.value()
         if what == "password":
@@ -239,7 +246,7 @@ class History(HELD):
         out["passwords"] = {r["attributes"]["account"]: r["secret"] for n, r in held.get("keychain", {}).items()
                             if n.startswith("item:") and not r.get("gone")}
         out["sign"] = [r["items"] for n, r in held.get("keychain", {}).items() if n.startswith("portal:")]
-        out["files"] = held.get(f"appdata:{base.OWNER}:{base.APP}", {}).get("files", {})
+        out["files"] = held.get(f"appstate:{base.OWNER}:{base.APP}", {}).get("files", {})
         out["wifi"] = {bytes.fromhex(r["ssid"]).decode(): r["secret"] for r in held.get("wifi", {}).values() if not r.get("gone") and "ssid" in r}
         out["settings"] = {k: {n: r.get("v") for n, r in v.items()} for k, v in held.items() if k.startswith("settings-")}
         out["zones"] = sorted(held)
@@ -465,7 +472,7 @@ def main() -> int:
     History.schemas = None
     History.setUpClass()
     for seed in range(int(first), int(last)):
-        one = type("One", (History,), {"MODE": mode, "SEED": seed, "ABSENT": "absent" in rest, "KILLS": "nokill" not in rest, "LARGE": "large" in rest,
+        one = type("One", (History,), {"MODE": mode, "SEED": seed, "ABSENT": "absent" in rest, "KILLS": "nokill" not in rest, "LARGE": "large" in rest, "APPS": "apps" in rest,
                                        "JOIN": .6 if "unjoined" in rest else 1.0})
         case = one("runTest")
         if mode == "one" and "upgrade" in rest and not device_data:
