@@ -152,6 +152,7 @@ class World:
         self.superseded: set[str] = set()       # versions of which the same device has a newer one
         self.equal: dict[str, Content] = {}     # device -> its folder when it last was the account's state
         self.stopped: dict[str, tuple[Content | None, set[str]]] = {}     # device -> the state it was taking, its large files before
+        self.unchanged: set[int] = set()        # states that are what their device had synced last
         self.meanwhile = lambda: None           # what another device does in the middle of a person's choice
         self.elsewhere: set[str] = set()        # the file over the limit in their state was on another device when they synced last
         self.old: set[str] = set(history["old"])
@@ -262,6 +263,8 @@ class World:
             self.oracle.gone.add(before[rel])           # by the person's hand, where it was
         if kind == "clear":                         # by the person's hand
             self.oracle.cleared(d)
+            if self.equal.get(d) == {} and d in self.joined:        # what it had last synced was empty, too: nothing changed here
+                self.unchanged.add(self.oracle.at[d])
             self.strict = self.strict and d in self.joined      # never a common state: the account's wins over nothing, too
         else:
             self.oracle.edited(d, after, f"{d}, edit {n}")
@@ -617,7 +620,8 @@ class World:
         if any(other != d and before + off(before, other, b, o) >= at - off(at, d, boot, near) for before, other, b, _n, o in self.uses):
             return                          # the bounds touch
         mine = self.oracle.nodes[number].content        # the same content made on two devices is one state, two emptied folders too
-        same = [n.number for n in self.oracle.nodes[1:] if n.content == mine and not (n.number != number and self.oracle.from_(number, n.number))]
+        same = [n.number for n in self.oracle.nodes[1:] if n.content == mine and
+                (n.number == number or number in self.unchanged or not self.oracle.from_(number, n.number))]
         if not any(self.oracle.from_(final, n) for n in same) and not self.oracle.holds(final, number):
             raise Fault("not-last-used", f"{d} was used last, but the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
                                          f"      and not on {show(self.oracle.nodes[number].content)}")
