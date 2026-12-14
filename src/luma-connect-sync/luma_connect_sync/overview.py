@@ -213,8 +213,9 @@ class Overview:
                         row["last_success_at"] = (self.sync.local.get(f"{cid}_last") or {}).get("at")
                     if row["state"] == "held":
                         row["problem"] = self._held(cid if cid in device_data.TYPES else "settings")
-                    elif cid == "app_data" and row["state"] not in {"soon", "own", "paused"}:
-                        row["problem"] = row["problem"] or self._held("sign_ins")        # they have no category of their own
+                    elif cid == "app_data" and row["state"] not in {"soon", "own", "paused"} and not row["problem"] \
+                            and getattr(self.sync, "owners", None) is not None and "sign_ins" in self.sync.owners.rows():
+                        row["problem"] = self._held("sign_ins")         # they have no category of their own
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet
             for m in members:
