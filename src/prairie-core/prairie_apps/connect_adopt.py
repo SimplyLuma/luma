@@ -92,9 +92,10 @@ def answer(choice: str, *, account: str, device: str, services, environment=None
                               http=http or sync.HubClient(), state=state, scope=f"{address}|{identity.device_id}")
         enabled = enabled_services(sync.connect_data_directory(environment))
         shown = {name for name, on in enabled.items() if on}
+        other = "notes" in services and libraries.notes_replaced()
         libraries.gate(enabled)
         sync._save_state(state, environment)
-        if libraries.account != account:
+        if libraries.account != account or other:
             return False
         entries = libraries.data["libraries"]
         if choice == "adopt" and not any(libraries.data["held"].get(name) == OWNER_UNKNOWN for name in services) and all(

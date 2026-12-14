@@ -2,12 +2,13 @@
 """A library that says whose it is, put back at any moment: never another account's text in this one, and no
 question where none is needed. Made-up data."""
 import sqlite3
+import time
 import unittest
 from unittest import mock
 
 import connect_library_unit as base
 import connect_notes_accounts_versions_unit as mod
-from prairie_apps import connect_adopt, connect_library as library, connect_sync as sync, notes_versions
+from prairie_apps import connect_adopt, connect_library as library, connect_notes, connect_sync as sync, notes_versions
 
 OFFLINE = sync.ConnectError("The hub could not be reached.")
 
@@ -206,6 +207,187 @@ class Moments(mod.PutBack):
                     if lost: sync.state_file(self.env).unlink(missing_ok=True)
                     for _ in range(3): self.sync()
                     self.assertEqual(self.all(), ["of A"])
+
+    # the mark is put into whatever library is there by then
+    def test_leak_put_back_between_the_look_and_the_mark(self):
+        """The gate looks at notes first, then at every other service (Hub, photo folder), then marks the library."""
+        for what in ("used under B", "library of B"):
+            with self.subTest(what=what):
+                self.setUp(); saved = self.b_time() if what == "used under B" else self.of_b()
+                real, done = library.Libraries._reason, []
+                def reason(this, service, on):
+                    if service == "contacts" and not done:
+                        done.append(1); self.put_back(saved)
+                    return real(this, service, on)
+                with mock.patch.object(library.Libraries, "_reason", reason): self.sync(fails=True)
+                for _ in range(3): self.sync()
+                self.assertEqual(self.all(), ["of A"])
+
+    def test_leak_put_back_before_settled(self):
+        """A's first pass after B: the backup of B's time is put back after the pages went, before the folders did."""
+        self.join("A"); self.write("a", "of A"); self.sync()
+        self.switch("B"); self.sync(); self.write("b", "of B"); saved = self.save("saved"); self.switch("A")
+        real, done = library.Libraries.settled, []
+        def settled(this, service, left=()):
+            if service == "notes" and not done: done.append(1); self.put_back(saved)
+            return real(this, service, left)
+        with mock.patch.object(library.Libraries, "settled", settled): self.sync(fails=True)
+        self.assertTrue(done)
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+
+    def test_leak_older_text_put_back_before_settled(self):
+        """The same, with B having typed on after the backup."""
+        self.join("A"); self.write("a", "of A"); self.sync()
+        self.switch("B"); self.sync(); one = self.write("b", "of B"); saved = self.save("saved")
+        time.sleep(1.1); self.edit(one, "more of B"); self.switch("A")
+        real, done = library.Libraries.settled, []
+        def settled(this, service, left=()):
+            if service == "notes" and not done: done.append(1); self.put_back(saved)
+            return real(this, service, left)
+        with mock.patch.object(library.Libraries, "settled", settled): self.sync(fails=True)
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+
+    def look_fails(self):
+        """The library can't be read at the gate's look, and can be right after."""
+        real, done = library.Libraries._says, []
+        def says(this):
+            if done: return real(this)
+            done.append(1)
+            with mock.patch.object(notes_versions, "owner", side_effect=sqlite3.OperationalError("database is locked")): return real(this)
+        return mock.patch.object(library.Libraries, "_says", says)
+
+    def test_leak_look_fails_here(self):
+        for what in ("used under B", "library of B"):
+            with self.subTest(what=what):
+                self.setUp(); self.put_back(self.b_time() if what == "used under B" else self.of_b())
+                with self.look_fails(): self.sync(fails=True)
+                for _ in range(3): self.sync()
+                self.assertEqual(self.all(), ["of A"])
+
+    # unreadable for a moment, no owner written down yet
+    def test_leak_look_fails_on_a_new_computer(self):
+        """Nothing is written down here yet, so the failed look counts as "held, or asked about, as it is"."""
+        from pathlib import Path
+        saved = self.of_b(); third = self.device(Path(self.env["HOME"]).parent / "third")
+        path = sync.notes_store_path(third); path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(saved.read_bytes()); self.join("A", third)
+        with self.look_fails(): self.sync(third, fails=True)
+        for _ in range(3): self.sync(third)
+        self.assertEqual(self.all(), ["of A"])
+
+    # pages that can't be dealt with yet
+    def test_leak_saved_while_a_page_waits(self):
+        """A page of B's time waits (its version in the account can't be taken yet): the library says A only."""
+        self.join("A"); one = self.write("a", "of A"); self.sync()
+        self.switch("B"); self.sync(); self.edit(one, "of B"); self.switch("A")
+        with mock.patch.object(connect_notes.NotesDeltaSync, "_take", return_value=False): self.sync(fails=True)
+        self.assertEqual(library._load(self.env)["libraries"]["notes"].get("left"), [one])
+        self.assertIn("of B", [n.body for n in self.store().list_notes()])
+        saved = self.save("saved"); said = self.owner()
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+        for lost in (False, True):
+            with self.subTest(lost=lost, said=said):
+                self.put_back(saved)
+                if lost: sync.state_file(self.env).unlink()
+                for _ in range(3): self.sync()
+                self.assertNotIn("of B", self.all())
+
+    # a pass marks a library it didn't compare: the next account's return trusts a ``before`` taken with the text in it
+    def test_leak_typed_in_the_others_library_then_the_other_signs_in(self):
+        """A puts B's library back, is asked, and types in it; then B signs in."""
+        for passes in (0, 1):
+            with self.subTest(passes=passes):
+                self.setUp(); saved = self.of_b(); self.put_back(saved); self.sync()
+                self.write("x", "typed by A"); library.why_held("notes", self.env)
+                for _ in range(passes): self.sync()
+                self.switch("B")
+                for _ in range(3): self.sync()
+                self.assertNotIn("typed by A", self.all("B"))
+
+    def test_leak_library_used_under_b_seen_by_b_whose_own_library_was_here(self):
+        """The library here was B's. B puts A's back, used under B before: B's pass marks it. Then A signs in."""
+        theirs = self.of_b()
+        self.switch("B"); self.sync(); self.write("b", "typed by B"); saved = self.save("used")
+        self.put_back(theirs); self.sync(); self.sync()
+        self.put_back(saved); self.sync()
+        self.switch("A")
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+
+    # ---- answers
+    def test_false_own_library_after_a_yes_for_another(self):
+        saved = self.of_b(); mine = self.save("mine"); self.put_back(saved); self.sync()
+        asked = sync.status(environment=self.env, http=self.hub)["library_question"]
+        self.assertTrue(connect_adopt.answer("adopt", **asked, services=["notes"], environment=self.env, http=self.hub))
+        self.put_back(mine)
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.reason()), (["of A"], ""))
+
+    def test_leak_yes_for_one_then_another_before_it_is_pressed(self):
+        saved = self.of_b(); self.switch("B"); self.sync(); self.switch("A"); self.sync(); self.sync()
+        with self.store().connection as database: database.execute("DELETE FROM metadata WHERE key='sync-owner'")
+        self.write("x", "unknown"); self.sync()
+        asked = sync.status(environment=self.env, http=self.hub)["library_question"]
+        self.put_back(saved)
+        connect_adopt.answer("adopt", **asked, services=["notes"], environment=self.env, http=self.hub)
+        for _ in range(3): self.sync()
+        self.assertNotIn("of B", self.all())
+
+    # two writers
+    def test_signed_in_while_the_pass_of_the_one_before_writes(self):
+        """B signs in between the pass's read of the row and its write (a sign-in doesn't wait for the pass)."""
+        self.join("A"); self.write("a", "of A"); self.sync(); self.join("A")      # so that the row is written
+        real, done = notes_versions.put_owner, []
+        def put(store, *args):
+            if not done and len(args) == 3 and args[2]:
+                done.append(1); self.join("B")
+            return real(store, *args)
+        with mock.patch.object(notes_versions, "put_owner", put):
+            self.sync(fails=True)
+        self.assertTrue(done)
+        self.write("b", "of B"); library.why_held("notes", self.env); saved = self.save("saved")
+        self.sync(); self.switch("A"); self.sync(); self.sync(); self.put_back(saved)
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+
+    # folder names: the account is put right with a library replaced after the pages
+    def test_leak_folders_put_back_after_the_pages(self):
+        self.join("A"); self.write("a", "of A"); self.sync()
+        self.switch("B"); self.sync(); self.store().create_folder("Folder of B"); saved = self.save("saved")
+        self.switch("A"); self.sync(); self.sync()
+        real, done = sync._sync_notes_layout, []
+        def layout(*a, **kw):
+            if not done: done.append(1); self.put_back(saved)
+            return real(*a, **kw)
+        with mock.patch.object(sync, "_sync_notes_layout", layout): self.sync(fails=True)
+        self.assertTrue(done)
+        for _ in range(3): self.sync()
+        self.assertNotIn("Folder of B", str(vars(self.hub.accounts["A"])))
+
+    def test_leak_page_of_b_edited_under_a_then_the_library_of_before_put_back(self):
+        """B's text stays here on a page A then writes in, which goes up; the backup has B's text on that page."""
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                self.setUp(); self.join("A"); self.write("a", "of A"); self.sync()
+                self.switch("B"); self.sync(); two = self.write("b", "of B"); self.switch("A"); self.sync(); self.sync()
+                saved = self.save("saved"); self.edit(two, "A wrote here"); self.sync(); self.put_back(saved)
+                if lost: sync.state_file(self.env).unlink()
+                for _ in range(3): self.sync()
+                self.assertEqual(self.all(), ["A wrote here", "of A"])
+                self.assertEqual(sorted(self.bodies()), ["A wrote here", "of A", "of B"])
+
+    def test_asked_again_and_again_it_is_opened_once(self):
+        """Opening the library touches its directory, which starts a pass (luma-connect-sync.path)."""
+        self.join("A"); one = self.write("a", "of A"); self.sync(); self.close(); opened = []
+        real = library.note_use
+        with mock.patch.object(library, "note_use", lambda *a: opened.append(1) or real(*a)):
+            for _ in range(5): library.why_held("notes", self.env, item=one)
+            self.assertLessEqual(len(opened), 2)
+            self.edit(one, "more of A"); library.why_held("notes", self.env); self.assertLessEqual(len(opened), 3)
+            opened.clear(); library.held_row("notes", self.env); self.assertEqual(opened, [], "status only reads")
 
     # ---- a pass cut off
     def test_cut_off_around_the_mark(self):

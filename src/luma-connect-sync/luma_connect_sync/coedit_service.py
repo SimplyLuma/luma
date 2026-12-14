@@ -94,12 +94,23 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
     return parser.get("Application", "name", fallback="")
 
 
+_marks: dict[str, tuple] = {}       # {library: (its files, the mark in it)}
+
+
 def _last_checked(mark: dict) -> bool:
-    """Whether the Notes library is the one the last pass looked at: that left a mark in it."""
+    """Whether the Notes library is the one the last pass looked at: that left a mark in it. Opening it touches its
+    directory, which starts a pass, so it is only opened when it has changed."""
     try:
-        with closing(sqlite3.connect(f"file:{quote(mark['path'])}?mode=ro", uri=True, timeout=2)) as library:
-            row = library.execute("SELECT value FROM metadata WHERE key='sync-owner'").fetchone()
-        return bool(row) and json.loads(row[0]).get("mark") in (mark["mark"], mark.get("was", mark["mark"]))
+        files = []
+        for name in (mark["path"], mark["path"] + "-wal"):
+            found = Path(name)
+            files.append((found.stat().st_ino, found.stat().st_size, found.stat().st_mtime_ns) if found.exists() else None)
+        known = _marks.get(mark["path"])
+        if known is None or known[0] != files:
+            with closing(sqlite3.connect(f"file:{quote(mark['path'])}?mode=ro", uri=True, timeout=2)) as library:
+                row = library.execute("SELECT value FROM metadata WHERE key='sync-owner'").fetchone()
+            known = _marks[mark["path"]] = (files, json.loads(row[0]).get("mark") if row else None)
+        return known[1] in (mark["mark"], mark.get("was", mark["mark"]))
     except (OSError, sqlite3.Error, ValueError, KeyError, AttributeError, TypeError):
         return False
 

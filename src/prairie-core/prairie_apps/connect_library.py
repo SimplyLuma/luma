@@ -385,13 +385,36 @@ def signed_out(environment=None) -> None:
         pass        # the next sign-in notes it
 
 
-def _reason_held(service: str, environment, item: str = "") -> str:
+_asked: dict[str, tuple] = {}       # {library: (its files, sign-in, what it said)}
+
+
+def _in_use(environment, registration: str) -> dict | None:
+    """note_use for a window that asks again and again. Opening the library touches its directory, which starts a
+    pass, so it is only opened when it has changed."""
+    from .connect_sync import notes_store_path
+    path, files = notes_store_path(environment), []
+    for name in (path, path.with_name(path.name + "-wal")):
+        try:
+            found = name.stat()
+            files.append((found.st_ino, found.st_size, found.st_mtime_ns))
+        except OSError:
+            files.append(None)
+    known = _asked.get(str(path))
+    if known and known[:2] == (files, registration):
+        return known[2]
+    said = note_use(environment, registration)
+    if said != {}:
+        _asked[str(path)] = (files, registration, said)
+    return said
+
+
+def _reason_held(service: str, environment, item: str = "", *, using: bool = False) -> str:
     from .connect_sync import ConnectError, load_identity
     try:
         identity = load_identity(environment)
         if identity is None:
             return ""
-        said = note_use(environment, _registration(identity)) if service == "notes" else None
+        said = _in_use(environment, _registration(identity)) if using and service == "notes" else None
         data = _load(environment)
     except ConnectError:
         return ACCOUNT_UNKNOWN
@@ -404,6 +427,10 @@ def _reason_held(service: str, environment, item: str = "") -> str:
     if said is not None and service not in data["held"] and not _last_seen(data, said):
         return CHECKING     # put back since the last pass
     return _shown(data, service)
+
+
+def _says_now(said: dict, sign_in: str) -> tuple:
+    return said.get("account", ""), said.get("mark"), {*said.get("sign_ins", ()), sign_in}
 
 
 def _last_seen(data: dict, said: dict) -> bool:
@@ -433,13 +460,13 @@ def passing(service: str, notice: str) -> bool:
 
 
 def why_held(service: str, environment=None, item: str = "") -> str:
-    """Why this library, or this ``item`` of it, isn't syncing, or "": for ``status`` and the apps. Asking notes that
-    the Notes library is in use (note_use)."""
+    """Why this library, or this ``item`` of it, isn't syncing, or "", for the app that has it open: the
+    Notes library is in use under this sign-in from then on (note_use)."""
     env = os.environ if environment is None else environment
     if env.get("FLATPAK_ID"):
         from .collaboration_transport import library_notice
         return library_notice()     # the record is the host's, not in the sandbox
-    reason = _reason_held(service, environment, item)
+    reason = _reason_held(service, environment, item, using=True)
     return sentence(service, reason, environment) if reason else ""
 
 
@@ -590,6 +617,7 @@ class Libraries:
         self._reply: dict | None = None
         self.after: str | None = None
         self.unsure = False         # what the Notes library says couldn't be checked
+        self.looked: dict | None = None     # what it said then
         self.data = _load(environment)
         if self.data.get("signed_in", {}).get("registration") != _registration(identity):
             recorded, self.data = bool(self.data), record_sign_in(identity, environment, late=True)
@@ -788,7 +816,7 @@ class Libraries:
                 said = store and (notes_versions.owner(store) or {})
         except (OSError, sqlite3.Error) as error:
             raise ConnectError(f"The Notes library could not be read ({error}).") from None
-        self.unsure = False
+        self.unsure, self.looked = False, said or {}
         return said
 
     def _put_back(self) -> bool:
@@ -800,7 +828,7 @@ class Libraries:
             said = self._says()
         except ConnectError:
             if entry["account"] != self.account:
-                return False        # held, or asked about, as it is
+                return True         # held, or asked about, as it is
             raise
         if said is None:
             return False
@@ -818,7 +846,7 @@ class Libraries:
                 entry.pop("left", None)
             return True
         others = set(said.get("sign_ins", ())) - _own(self.data)
-        if others and (not entry.get("away") or not _last_seen(self.data, said)):
+        if others and (entry["account"] != self.account or not entry.get("away") or not _last_seen(self.data, said)):
             self.unsure = True      # until the Hub has said whose they are
             others -= {_hash(device) for device in self._own_devices()}
             self.unsure = False
@@ -830,6 +858,11 @@ class Libraries:
             if not others:
                 entry.pop("away", None)     # nobody else has used this one
         return False
+
+    def notes_replaced(self) -> bool:
+        """Whether the Notes library isn't the one the last pass looked at."""
+        said = self._says()
+        return said is not None and not _last_seen(self.data, said)
 
     def notes_mark(self) -> str | None:
         return self.data["libraries"].get("notes", {}).get("mark", {}).get("mark")
@@ -843,12 +876,16 @@ class Libraries:
             return
         away = entry.get("away") or {}
         mine = self.account == (entry.get("account") if "adopt" not in away else not away.get("ended") and away["adopt"])
-        compared = mine and (not away or "adopt" in away or "left" in entry)
+        compared = mine and (not away or "adopt" in away)
         try:
             with _notes(self.environment) as store:
                 if store is None:
                     return
                 said = notes_versions.used(store, now)
+                if self.looked is not None and _says_now(said, now) != _says_now(self.looked, now):
+                    entry["mark"] = {"mark": "another"}     # put back since: nothing is sent, the next pass looks at it
+                    self._save()
+                    return
                 whose, sign_ins = (self.account if mine else said["account"] or entry.get("account", "")), said["sign_ins"]
                 mark = {"mark": said.get("mark"), "sign_in": now, "compared": compared, "path": str(store.path)}
                 if not said.get("mark") or mark != entry.get("mark") or whose != said["account"] or compared and sign_ins != [now]:
@@ -856,6 +893,7 @@ class Libraries:
                     self._save()        # a pass cut off here knows both
                     notes_versions.put_owner(store, whose, [now] if compared else sign_ins, entry["mark"]["mark"])
                     del entry["mark"]["was"]
+                    self.looked = notes_versions.owner(store)
                     self._save()
         except (OSError, sqlite3.Error):
             pass        # it says what it did, and is compared next time
@@ -875,9 +913,11 @@ class Libraries:
         from . import connect_adopt
         away = entry.get("away") or {}
         if service == "notes" and away.get("adopt") == self.account and not away.get("ended"):
-            said = self._says()
-            if said is not None and not _last_seen(self.data, said):
+            if self.notes_replaced():
                 entry["away"] = {"adopt": self.account, "ended": True}      # the answer was for another library
+                if self.looked.get("account") == self.account:
+                    entry["account"] = ""       # this one says itself whose it is
+                    del entry["away"]
         if connect_adopt.pending(self, service):
             return ""
         if half := (entry.get("away") or {}).get("adopt"):
