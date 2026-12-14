@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from luma_connect_sync import appdata  # noqa: E402
+from luma_connect_sync import appdata, apptargets  # noqa: E402
 
 RELEASED = {"every app": ["*-shm", "*.lock", "*.pid", "*.sock", ".cache", ".config/pulse/cookie", ".flatpak-info", ".ld.so",
                ".local/state/darkroom/recovery", ".local/state/luma/windows", ".luma-sync-*", "Code Cache", "Cookies",
@@ -30,7 +30,7 @@ RELEASED = {"every app": ["*-shm", "*.lock", "*.pid", "*.sock", ".cache", ".conf
 
 class NeverSyncLists(unittest.TestCase):
     def test_as_released(self) -> None:
-        with mock.patch.object(appdata, "DATA_DIRS", [Path(appdata.__file__).resolve().parents[1] / "data" / "sync"]):
+        with mock.patch.object(apptargets, "DATA_DIRS", [Path(appdata.__file__).resolve().parents[1] / "data" / "sync"]):
             now = {"every app": sorted(set(appdata.excludes())), "top only": sorted(appdata.TOP_ONLY),
                    **{spec["id"]: sorted(spec["exclude"]) for spec in appdata.native_apps() if spec["exclude"]}}
         for name in sorted({*now, *RELEASED}):
