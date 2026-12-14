@@ -24,6 +24,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from .. import digests
 from ..account import SyncStateError
 from .limits import ApiError
 
@@ -159,26 +160,13 @@ class DeviceFiles:
 # ---------------------------------------------------------------- the copy in the app's cache
 
 def _remove(dir_fd: int, name: str) -> None:
-    """Remove a file or a tree by descriptor: a link is unlinked, never followed."""
+    """Remove a file or a tree by descriptor: a link is unlinked, never followed. The app may be filling it meanwhile."""
     try:
-        fd = os.open(name, DIR, dir_fd=dir_fd)
-    except NotADirectoryError:
-        os.unlink(name, dir_fd=dir_fd)
-        return
-    except FileNotFoundError:
-        return
-    except OSError as error:
-        if error.errno != errno.ELOOP:
-            raise
-        os.unlink(name, dir_fd=dir_fd)
-        return
-    try:
-        os.fchmod(fd, 0o700)
-        for child in os.listdir(fd):
-            _remove(fd, child)
-    finally:
-        os.close(fd)
-    os.rmdir(name, dir_fd=dir_fd)
+        gone = digests.remove_at(dir_fd, name, entries=digests.MAX_ENTRIES)
+    except digests.TooMuch:
+        gone = False
+    if not gone:
+        raise OSError(errno.ENOTEMPTY, "not all of it could be removed")
 
 
 def _enter(dir_fd: int, name: str) -> int:
