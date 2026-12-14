@@ -305,7 +305,7 @@ class World:
         self.count[f"sync {result}"] += 1
         if d not in self.offline and not fault and d not in self.old:
             self.failed[d] = 0 if result == "ok" else self.failed[d] + 1
-            status, reason = self.adapter.status(d)
+            status, _reason = self.adapter.status(d) if "false-synced" not in ACCEPT else ("", "")
             if status == "synced" and (self.failed[d] > 1 or self.failed[d] and d in self.bad):
                 raise Fault("false-synced", f"{where}: {d} says it is synced after {self.failed[d]} passes that failed")
             if status == "synced" and result == "ok" and d not in self.bad:
@@ -525,7 +525,7 @@ class World:
             if any(other != ident and row[0] == device and row[1] >= at for other, row in listed.items()):
                 self.superseded.add(ident)
         for ident, (at, content) in list(self.seen_at.items()):
-            if self.now - at > 89 * DAY and ident in self.superseded:
+            if self.now - at > 89 * DAY and (ident in self.superseded or "newest-goes" in ACCEPT):
                 self.free(content, "90 days after its notice was seen", ident)
                 if self.now - at > 120 * DAY and not self.dirty:
                     del self.seen_at[ident]

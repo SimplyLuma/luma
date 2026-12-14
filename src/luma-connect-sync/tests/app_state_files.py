@@ -152,8 +152,8 @@ class Files:
         for patch in reversed(getattr(self, "patches", [])):
             patch.stop()
         if hasattr(self, "server"):
-            self.server.shutdown()
-            self.server.server_close()
+            server = self.server                # its loop looks only twice a second whether to end
+            threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
         for path in self.root.rglob("saves") if hasattr(self, "root") else ():
             with contextlib.suppress(OSError):
                 path.chmod(0o700)
