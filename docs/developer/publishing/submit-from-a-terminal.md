@@ -66,12 +66,29 @@ the reviewer and isn't shown in Depot.
 The listing starts as a copy of what is live. Change it with:
 
 - `--screenshot FILE`, once for each, replaces all screenshots. A file with
-  `phone` in its name, or a 1170 × 2532 PNG, is a phone screenshot; `light` in
-  the name means light. Everything else is desktop and dark.
+  the word `phone` in its name, like `phone-1.png`, or a 1170 × 2532 PNG, is a
+  phone screenshot; the word `light` means light. Everything else is desktop and
+  dark. `iphone-1.png` doesn't count: the word has to stand by itself.
 - `--icon FILE` replaces the icon.
 - `--listing FILE.json` changes any of `name`, `summary`, `category`,
   `website`, `support`, `license`, `description`, `runs`, `permissions` and
-  `flags`.
+  `flags`:
+
+  ```json
+  {
+    "summary": "Notes that stay on your devices",
+    "category": "work",
+    "runs": ["desktop", "phone"],
+    "permissions": [{"word": "Camera", "reason": "To add a photo to a note"}],
+    "flags": {"account": true, "data": true, "data_note": "Your email address"}
+  }
+  ```
+
+  `category` is `create`, `work`, `media`, `play` or `tools`. `runs` takes
+  `desktop`, `tablet`, `phone`, `tv` and `home`. `permissions` takes `Camera`,
+  `Microphone`, `Location`, `Files`, `Internet`, `Notifications`, `Screen`,
+  `Other apps`, `Passwords`, `Devices` and `System`. `flags` takes `mature`,
+  `purchases`, `ads`, `account` and `data`, and replaces all of them.
 
 Or put everything in one file and run `luma-depot submit --release release.json`.
 File names are relative to it, and `@` files have to be in the same
@@ -93,8 +110,8 @@ word that changes, then asks. If you have an unsent version open in Luma
 Connect, it continues that one. An interrupted upload picks up where it stopped
 when you run the same command again.
 
-When nobody is there to ask, it prints a code instead. This submits exactly
-what was shown, and is refused if anything changed since:
+When nobody is there to ask, it submits nothing and prints a code instead. This
+submits exactly what was shown, and is refused if anything changed since:
 
 ```sh
 luma-depot submit SUBMISSION_ID --code CODE
@@ -126,8 +143,10 @@ luma-depot submit --release release.json --yes
 `--yes` submits without asking, so run it only where a release is meant to go
 out. It stops if the version holds something the command didn't give. Build
 for every CPU first, then send all the bundles in one run: two runs at once for
-the same app get in each other's way. Anyone who has the token can submit versions of your apps for review until
-you disconnect it.
+the same app get in each other's way.
+
+Anyone who has the token can submit versions of your apps for review until you
+disconnect it.
 
 ## For agents
 
@@ -189,6 +208,7 @@ up again, the tool is disconnected.
 | `GET /submissions/{id}/preview` | everything that would go out, what's missing, and a `code` |
 | `POST /submissions/{id}/submit` | `{code}` |
 
-A bundle can be 2 GB, a picture 20 MB. Pictures are removed
-a week after nothing shows them any more. Too many requests answer `429`: wait a
+A bundle can be 2 GB, a picture 20 MB. A picture gets an address as soon as it
+is uploaded, before review. Nothing lists it, but anyone who has that address can
+open it. Pictures are removed a week after nothing shows them any more. Too many requests answer `429`: wait a
 minute. New fields can appear in answers; nothing is removed within `v1`.
