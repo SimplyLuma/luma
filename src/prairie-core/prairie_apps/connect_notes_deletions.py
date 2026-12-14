@@ -110,7 +110,7 @@ def deletion_memory(sync, store: NotesStore, page, known: dict | None, rev: int)
     take it along."""
     memory = {"scope": sync.scope, "rev": rev, "at": page.deleted_at}
     if not isinstance(page, Note):
-        return {**memory, "etag": page.etag, "kept": "", **in_common(store, page.id, known or page.synced)}
+        return {**memory, "etag": page.etag, "kept": "", **in_common(store, page.id, known)}
     before = followed(sync, store, page.id, any_sign_in=True)
     if not known and before and (before["rev"], before.get("at")) == (rev, page.deleted_at):
         return {**before, **memory}     # The sync state was lost; the library knows more.
@@ -282,7 +282,9 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     seen = {}
     for note_id, page in {**trashed, **cleared}.items():
         if note_id in gone:
-            seen[note_id] = deletion_memory(sync, store, page, acked.pop(note_id, None), gone[note_id])
+            # (The sync state may be newer than the library; of a cleared page the library says what was in it.)
+            known = acked.pop(note_id, None)
+            seen[note_id] = deletion_memory(sync, store, page, known if note_id in trashed else page.synced, gone[note_id])
     if seen:
         store.remember_account_deletions(seen)
     moves = not_brought_back(sync, store, {i: rev for i, rev in gone.items() if i in live}, revision)

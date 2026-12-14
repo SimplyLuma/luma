@@ -988,10 +988,11 @@ class NotesDeltaSync:
                     if not self._take(store, item, gone):
                         self._waiting.add(gone.id)
             # Cleared here, but deleted only while the other account was signed in: the account's page comes back.
-            before, after = self.away.get("before") or {}, self.away.get("after") or {}
-            meanwhile = {page.id for page in cleared_pages(store).values() if left is None and page.id in acked
-                         and (page.id not in before or before[page.id] != after.get(page.id)
-                              and before[page.id][1].partition("|")[2] != page.deleted_at)}
+            # One that was not here any more when that one signed in was cleared under this account.
+            before, after = self.away.get("before"), self.away.get("after") or {}
+            meanwhile = {page.id for page in cleared_pages(store).values() if left is None and (
+                before is None or page.id in before and before[page.id] != after.get(page.id)
+                and before[page.id][1].partition("|")[2] != page.deleted_at)}
             store.forget_cleared(meanwhile)
             for note_id in meanwhile:
                 self._unsynced(store, note_id)

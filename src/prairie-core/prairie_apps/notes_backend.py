@@ -272,7 +272,11 @@ class NotesStore:
         self.forget_versions()
 
     def forget_versions(self) -> None:
-        """Which versions were synced (notes_versions), and what was cleared, says nothing of another account's pages."""
+        """Which versions were synced (notes_versions), and what was cleared, says nothing of another account's pages.
+        Nor did that one have what is in Recently Deleted (connect_notes_deletions.deletion_memory)."""
+        self.remember_account_deletions({note_id: {
+            **{key: value for key, value in self.account_deletion(note_id).items() if not key.startswith("synced")},
+            "changed": True} for note_id in self.account_deletions()})
         with self.connection:
             self.connection.execute("DELETE FROM metadata WHERE key IN ('sync-library','sync-apart','sync-clears') "
                                     "OR key LIKE 'sync-version:%' OR key LIKE 'cleared:%'")
