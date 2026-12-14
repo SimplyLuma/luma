@@ -37,6 +37,7 @@ Patch16:        0019-rebuild-selection-after-monitor-reentry.patch
 Patch17:        0020-window-preview-drag.patch
 Patch18:        0021-luma-shaped-windows-sit-in-their-tile.patch
 Patch19:        0022-drag-selects-whole-zones-of-the-current-layout.patch
+Patch20:        0023-a-carried-window-is-not-tiled-where-it-lands.patch
 BuildArch:      noarch
 BuildRequires:  glib2
 BuildRequires:  nodejs
@@ -74,6 +75,7 @@ find . -type f -exec chmod 0644 {} +
 %patch -P 17 -p1
 %patch -P 18 -p1
 %patch -P 19 -p1
+%patch -P 20 -p1
 cp %{SOURCE1} ../LICENSE
 install -m 0644 %{SOURCE2} schemas/
 
@@ -91,6 +93,8 @@ grep -qF '_lumaLayoutFor(ws) {' source/components/tilingsystem/tilingManager.js
 test -z "$(grep -F '_workspaceTilingLayout.get(currentWs)' source/components/tilingsystem/tilingManager.js)"
 grep -qF 'lumaWholeZones(rect) {' source/components/tilingsystem/tilingLayout.js
 test -z "$(grep -F '_subtractRectangles' source/components/tilingsystem/tilingLayout.js)"
+# A window carried to another desktop is put down where it is let go (0023).
+test "$(grep -cF 'Main.wm.windowCarry?.restsTiling' source/components/tilingsystem/tilingManager.js)" = 2
 glib-compile-schemas --strict --dry-run source/schemas
 node %{SOURCE3} source
 # The Luma defaults apply: no panel button, an outer gap on every edge; the

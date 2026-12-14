@@ -1,0 +1,33 @@
+From: Luma Developers
+Subject: [PATCH] A window carried to another desktop is not tiled where it lands
+
+diff --git a/components/tilingsystem/tilingManager.js b/components/tilingsystem/tilingManager.js
+index decd66c..22b926d 100644
+--- a/components/tilingsystem/tilingManager.js
++++ b/components/tilingsystem/tilingManager.js
+@@ -850,9 +850,15 @@ class TilingManager {
+     }
+     this._lumaSecondaryHeld = lumaSecondaryHeld;
+     this._lumaControlHeld = lumaControlHeld;
+-    if (this._lumaTilingSuspended) {
++    // Luma: a window carried to another desktop is put down where it is let go,
++    // until the pointer has moved on there. Its layout on the desktop it left
++    // closes with it.
++    const lumaCarried = Main.wm.windowCarry?.restsTiling ?? false;
++    if (lumaCarried) this._workspaceTilingLayout.forEach((layout) => layout.close());
++    if (this._lumaTilingSuspended || lumaCarried) {
+       this._lumaSelection = null;
+       this._lumaSpanAnchor = null;
++      this._lastCursorPos = null;
+       tilingLayout.close();
+       this._selectedTilesPreview.close(true);
+       this._snapAssist.close(true);
+@@ -955,7 +961,7 @@ class TilingManager {
+     this._selectedTilesPreview.close(true);
+     this._snapAssist.close(true);
+     this._lumaResetDragState();
+-    if (this._lumaTilingSuspended) {
++    if (this._lumaTilingSuspended || Main.wm.windowCarry?.restsTiling) {
+       this._lumaTilingSuspended = false;
+       this._snapAssistingInfo.update(void 0);
+       this._edgeTilingManager.abortEdgeTiling();
