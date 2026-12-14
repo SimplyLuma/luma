@@ -27,6 +27,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPErrorProcessor, HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
+from .appuse import boottime
+
 PREFIX = "/api/sync/v1/"
 MAX_RESPONSE = 32 * 1024 * 1024    # the largest answer read (a key rotation's zone list); more is refused (review L2)
 
@@ -191,8 +193,10 @@ class Hub:
         self._waiting: set = set()              # the sockets of open long-polls: retire() ends them
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
-        # The Hub's clock in its last answer: (its Date in ms, time.monotonic() then).
-        self._date: tuple[int, float] | None = None
+        # The Hub's clock in its last answer: (its Date in ms, this device's running time then, sleep included).
+        self._date: tuple[int, int] | None = None
+        # Told each answer's Date in ms and how long the exchange took (appuse.UseLog.server_time, set by Sync).
+        self.on_time: Callable[[int, int], None] | None = None
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
         self.signer: Callable[[bytes], bytes] | None = None
 
@@ -294,14 +298,16 @@ class Hub:
                     connection.timeout = max(timeout, CONNECT_TIMEOUT)
                     connection.connect()        # TCP and TLS: CONNECT_TIMEOUT, then the request's own timeout
                 connection.sock.settimeout(timeout)
+                sent = boottime()
                 with self._long_poll(connection.sock, target):
                     connection.request(method, target, body=data, headers=headers)
                     response = connection.getresponse()
+                    answered = boottime()
                     raw = response.read(MAX_RESPONSE + 1)
                 if method == "GET":
                     self._check_signed_in()     # an answer for an account that has left is taken nowhere
                 answer = {key.title(): value for key, value in response.getheaders()}
-                self._note_date(answer.get("Date"))
+                self._note_date(answer.get("Date"), sent, answered)
                 if response.will_close:
                     connection.close()
                 return response.status, raw, answer
@@ -344,16 +350,23 @@ class Hub:
             with self._recent_lock:
                 self._waiting.discard(sock)
 
-    def _note_date(self, value: str | None) -> None:
+    def _note_date(self, value: str | None, sent: int, answered: int) -> None:
+        """An answer's Date, made between ``sent`` and ``answered`` (boottime ms)."""
         try:
-            self._date = int(parsedate_to_datetime(value or "").timestamp() * 1000), time.monotonic()
+            date = int(parsedate_to_datetime(value or "").timestamp() * 1000)
         except (TypeError, ValueError, OverflowError):
-            pass
+            return
+        self._date = date, answered
+        if self.on_time is not None:
+            try:
+                self.on_time(date, max(0, boottime() - sent))
+            except Exception:  # noqa: BLE001 - the answer itself is good; the next one measures again
+                log.exception("The server's time couldn't be kept")
 
     def clock(self) -> int | None:
         """The Hub's time now in ms, to about a second, from its last answer; None before the first one."""
         seen = self._date
-        return None if seen is None else seen[0] + int((time.monotonic() - seen[1]) * 1000)
+        return None if seen is None else seen[0] + boottime() - seen[1]
 
     WARN_EVERY = 60.0
 
