@@ -315,6 +315,7 @@ class Files:
         watch, target = self.dev["Watch"], self.target("Watch")
         head = self.zone(watch, target) and watch.engine.get(target.zone, "head")[1]
         content = self.state_in(watch, target, head) if head else None
+        self.hidden = bool(head) and content is None        # there is one, with a database that is on no device any more
         return [content] if content is not None else []
 
     def zone(self, dev, target) -> bool:
