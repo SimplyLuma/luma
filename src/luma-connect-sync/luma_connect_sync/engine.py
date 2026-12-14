@@ -64,6 +64,7 @@ class LocalState:
                 deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
             CREATE TABLE IF NOT EXISTS floors(zone TEXT NOT NULL, record TEXT NOT NULL, seen INTEGER NOT NULL,
                 version INTEGER NOT NULL, PRIMARY KEY(zone, record));
+            CREATE TABLE IF NOT EXISTS seqs(zone TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS marks(zone TEXT NOT NULL, generation INTEGER NOT NULL, mark TEXT NOT NULL,
                 PRIMARY KEY(zone, generation));
         """)
@@ -89,6 +90,17 @@ class LocalState:
     def set_token(self, zone: str, seq: int) -> None:
         with self.lock:
             self.db.execute("INSERT INTO tokens VALUES(?,?) ON CONFLICT(zone) DO UPDATE SET seq=excluded.seq", (zone, seq))
+
+    def seqs(self) -> dict[str, int]:
+        """The newest sequence of each zone heard from the Hub."""
+        with self.lock:
+            return dict(self.db.execute("SELECT zone,seq FROM seqs").fetchall())
+
+    def set_seqs(self, seqs: dict[str, int], only: bool = False) -> None:
+        with self.lock:
+            if only:
+                self.db.execute("DELETE FROM seqs")
+            self.db.executemany("INSERT OR REPLACE INTO seqs VALUES(?,?)", list(seqs.items()))
 
     def mirror(self, zone: str, name: str) -> tuple[int, object | None]:
         with self.lock:
@@ -135,6 +147,11 @@ class LocalState:
         with self.lock:
             self.db.execute("DELETE FROM floors WHERE zone=?", (zone,))
             self.db.execute("DELETE FROM marks WHERE zone=?", (zone,))
+
+    def forget_record(self, zone: str, name: str, record: str) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM floors WHERE zone=? AND record=?", (zone, record))
+            self.db.execute("DELETE FROM mirror WHERE zone=? AND name=?", (zone, name))
 
     def forget_zone(self, zone: str) -> None:
         self.forget_floors(zone)
@@ -184,6 +201,7 @@ class Engine:
             epoch, now = listed.get(known[:2], (known[2], None))
             if epoch == known[2] and now != envelope:
                 self._keys.pop(known, None)
+        self._went_back({zone: info["seq"] for zone, info in zones.items() if isinstance(info.get("seq"), int)}, set(zones))
         # Every zone's generation is remembered, not only those this device wrote, so the floor set at the next
         # account key change covers them all (review S3).
         seen = self.local.get("zone_generations", {})
@@ -198,6 +216,20 @@ class Engine:
         if grown:
             self.local.put("zone_generations", {**seen, **grown})
         return zones
+
+    def _went_back(self, now: dict[str, int], listed: set[str]) -> None:
+        """A zone is listed with a lower sequence than before only by a Hub that was restored: it is read again from the
+        start, and what the Hub hasn't any more is sent again (behind). A zone that is gone was deleted, unless others went
+        back in the same listing; then it is as if it never was (lost)."""
+        was = self.local.seqs()
+        back = [zone for zone, seq in now.items() if seq < was.get(zone, 0)]
+        for zone in back:
+            log.warning("the Hub went back to an earlier state of a zone")
+            self.local.set_token(zone, 0)
+        if back and (lost := set(was) - listed):
+            self.local.put("zones_lost", sorted({*self.local.get("zones_lost", []), *lost}))
+        if now != was:
+            self.local.set_seqs(now, only=True)
 
     def _newest_opened(self, zone: str, info: dict, above: int) -> int:
         bundle = self.account.bundle()
@@ -233,6 +265,8 @@ class Engine:
         and the sequence move on with it, so the long-poll's answer for it wakes nothing and costs no listing. The read
         position moves only for a write the caller keeps in the mirror (``mirrored``: save, the batch write)."""
         seqs = sorted({seq for seq in seqs if isinstance(seq, int)})
+        if seqs:
+            self.local.set_seqs({zone: seqs[-1]})
         with self._seq_lock:
             if not seqs or not self.listing_current() or seqs != list(range(self.hub_seq + 1, self.hub_seq + 1 + len(seqs))):
                 return
@@ -455,13 +489,24 @@ class Engine:
         """Records changed since this device last looked: (name, value or None when deleted, writer)."""
         info = self.zone(label, create=False)
         if info is None:
+            if not self.refuses(label) and (zone := self.zone_id(label)) in (lost := self.local.get("zones_lost", [])):
+                self.local.forget_floors(zone)
+                names = self.local.mirror_all(zone)
+                for name in names:
+                    self.local.set_mirror_version(zone, name, 0)
+                self._behind(zone, dict.fromkeys(names, 0), ())
+                self.local.put("zones_lost", [one for one in lost if one != zone])
+                self._again(label)
             return []
         zone = info["zone"]
         changed = []
         after = self.local.token(zone)
         if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
+            self._again(label)
             return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
         read = None             # how far to remember, when a record's key comes with the next account key
+        refused: dict[str, int] = {}
+        whole, there = after == 0, set()
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             for row in page["records"]:
@@ -472,17 +517,61 @@ class Engine:
                     read = after if read is None else read      # this page is read again once the key is here
                     continue
                 except (CryptoError, ValueError, KeyError):
-                    continue        # unreadable or forged: ignored, never applied
+                    whole = False   # unreadable or forged: ignored, never applied
+                    continue
+                there.add(name)
                 if not newer:
                     self.local.set_mirror_version(zone, name, row["version"])
+                    refused[name] = row["version"]
                     continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
             after = page["seq"]
             if not page["more"]:
                 break
+        if whole and read is None:      # everything the Hub has was read: what else is here, it has lost
+            for name in set(self.local.mirror_all(zone)) - there:
+                self.local.set_mirror_version(zone, name, 0)
+                refused[name] = 0
+        self._behind(zone, refused, {name for name, _value, _writer in changed})
         self.local.set_token(zone, after if read is None else read)
+        self._again(label)
         return changed
+
+    def _again(self, label: str) -> None:
+        if self.behind(label) and not label.startswith(("appstate:", "appdata:")):      # an app's files have to be there, too (appdata.py)
+            try:
+                self.send_again(label)
+            except HubError as error:
+                log.info("records couldn't be sent again yet: %s", error.code)
+
+    def behind(self, label: str) -> dict[str, int]:
+        """The records this device has newer than the Hub, which went back: {name: the Hub's version, 0 without one}."""
+        return self.local.get(f"behind:{self.zone_id(label)}", {})
+
+    def _behind(self, zone: str, refused: dict[str, int], taken) -> None:
+        was = self.local.get(f"behind:{zone}", {})
+        now = {name: version for name, version in {**was, **refused}.items() if name not in taken}
+        if now != was:
+            self.local.put(f"behind:{zone}", now) if now else self.local.delete(f"behind:{zone}")
+
+    def send_again(self, label: str, names=None) -> None:
+        """Give a Hub that went back the newer records this device has."""
+        zone, behind = self.zone_id(label), self.behind(label)
+        values = {name: self.local.mirror(zone, name)[1] for name in behind if names is None or name in names}
+        if values:
+            self.save_many(label, values)
+            self._behind(zone, {}, values)
+            log.info("%d records sent again to a Hub that went back", len(values))
+
+    def take_back(self, label: str, names) -> None:
+        """Nobody can give the Hub these again: what it has counts from here on."""
+        zone = self.zone_id(label)
+        for name in names:
+            self.local.forget_record(zone, name, crypto.record_name(self.bundle().names, zone, name))
+        self._behind(zone, {}, set(names))
+        self.local.set_token(zone, 0)
+        self.fetch(label)
 
     def get(self, label: str, name: str) -> tuple[int, object | None]:
         if self.refuses(label, name):

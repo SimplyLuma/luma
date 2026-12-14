@@ -284,10 +284,12 @@ def _bytes_key(files: dict[str, dict], rel: str) -> str:
     return f"{files[rel]['h']}+{(files.get(rel + '-wal') or {}).get('h', '')}"
 
 
-def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: dict[str, str] | None = None, own: set[str] = frozenset()) -> State | None:
+def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: dict[str, str] | None = None, own: set[str] = frozenset(),
+             judged: bool = False) -> State | None:
     """The manifest as the rule compares it: as a device with CPU ``arch`` has it, or with every CPU's files (None).
     ``here``: this device; a large file of its own isn't left out for it, so it can be deleted, nor is one it holds for a
-    version (``own``: digests). ``known``: {bytes of a database: its content}, for manifests from before version 3."""
+    version (``own``: digests). ``known``: {bytes of a database: its content}, for manifests from before version 3.
+    ``judged``: its time of use was held against the Hub's time (AppData._judged), not to be held against this clock."""
     if manifest is None:
         return None
     files, left = {}, dict(manifest.get("left_out") or {})
@@ -309,7 +311,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
     emptied = bool(manifest.get("emptied")) and not files
     return State(manifest.get("state") or content_id(files, None, emptied), manifest.get("parent") or "", manifest.get("device") or "",
-                 _use(manifest.get("used")), files, left, emptied)
+                 parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied)
 
 
 def _use(value: object) -> Use | None:

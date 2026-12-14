@@ -49,7 +49,7 @@ class AccountsBase(AppsBase):
             dev.account.request_join()
             via.account.join_requests()
             code = dev.account.join_view().code
-            via.account.approve(via.account.join_requests()[0]["id"], code)
+            via.account.approve(next(row["id"] for row in via.account.join_requests() if row["device"] == dev.hub.device), code)     # an earlier sign-in's may be open
             self.assertEqual(dev.account.confirm_join(True).state, "approved")
             dev.account.join_view()
             via.account.refresh()
