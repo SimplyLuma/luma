@@ -132,7 +132,22 @@ class History(HELD):
         if psk is not None:
             self.nm.make(name, psk=psk)
 
+    def large_files(self) -> set[bytes]:
+        """Every file over the limit that is on this device, in the app's folder or kept beside it."""
+        return {path.read_bytes() for path in (self.home / ".var/app").rglob("*") if path.is_file() and not path.is_symlink() and path.stat().st_size > LIMIT
+                and ("luma-sync-large" in str(path) or path.name.startswith("big"))}
+
     def big(self) -> str:
+        before = self.large_files()
+        try:
+            return self.make_big()
+        finally:
+            self.replaced |= before - self.large_files()         # by the person's hand
+
+    replaced: set[bytes] = set()
+    large: set[bytes] = set()
+
+    def make_big(self) -> str:
         """A file around the limit: made, written on, cut off, renamed, replaced as apps save, or deleted."""
         path = self.home / ".var/app" / base.APP / "data" / self.rng.choice(BIG)
         what, text = self.rng.choice(("make", "make", "more", "cut", "cut", "rename", "replace", "delete")), self.value() * self.rng.choice((1, 60))
@@ -308,12 +323,15 @@ class History(HELD):
                 if rng.random() < .5:
                     self.cycle()
             self.snap = self.account_holds(self.account)
+            if not self.ABSENT:
+                self.assertTrue(self.snap["files"], "the harness finds no file of the app in A's account, so it compares nothing")
             self.away()
             self.back()
 
     def away(self) -> None:
         rng = self.rng
         self.now, joined = "N", False
+        self.large, self.replaced = self.large_files(), set()
         if rng.random() < .3:
             self.log.append(f"signed out {self.change()}")
         for _ in range(rng.randint(1, 3)):
@@ -385,6 +403,8 @@ class History(HELD):
         self.cycle()
         self.now = "A"
         self.check_apart("back on A")
+        if gone := self.large - self.large_files() - self.replaced:         # decision 29: tidied for one account, needed by the other
+            self.fail(f"{len(gone)} files over the limit that only this device had are gone after another account was here")
         # nothing made under B is gone from the device
         now = self.device_holds()
         for name, value in was["passwords"].items():

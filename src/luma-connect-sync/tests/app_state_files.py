@@ -225,6 +225,8 @@ class Files:
             view = new.account.join_view()
             first.account.approve(first.account.join_requests()[0]["id"], view.code)
             new.account.confirm_join(True)
+        if world.h.get("profile") == "hub" and not world.h.get("alone"):
+            self.others_write()
         for d in world.devices:
             own = self.folder(d) / "cache"
             own.mkdir(parents=True)
