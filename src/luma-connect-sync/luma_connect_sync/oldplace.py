@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from .appfiles import _inode, apart, manifest_state, unit_of, view
+from .appstate import Act, Decision
 from .apptargets import Target, native_apps, native_folder
 
 log = logging.getLogger("luma-connect-sync")
@@ -18,18 +19,40 @@ log = logging.getLogger("luma-connect-sync")
 OLD_PLACE_DAYS = 90              # the place versions before 3 use is emptied this long after the first state in the new one
 
 
-class Return:
+class OldPlace:
     """App data that was on this device before, or in the place older versions of Luma used."""
 
-    def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
-        """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
-        back), or most files are gone ("most"): the state before is kept."""
-        now, gone = view(look, self.arch), self._gone(base, look)
-        if 2 * len(gone[0]) > gone[2] and not look["emptied"]:
-            return "most"
-        return "older" if self.info(target.app).get("folder") not in (None, _inode(target.folder)) or any(
-            entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
-            for rel, entry in view(base, self.arch).items()) else ""
+    def _move(self, target: Target) -> None:
+        """The first time after the update: what this device last had in common with the old place is where it goes on."""
+        info = self.info(target.app)
+        if info.get("v") == 3:
+            return
+        base, old, values = info.get("base"), self._manifest_path(target, old=True), {"v": 3}
+        if base and info.get("owner") == target.owner and old.is_file():
+            self._manifest_path(target).write_bytes(old.read_bytes())
+            self._manifest_path(target).chmod(0o600)
+            values.update(base=f"old:{base}", old=base)
+        self.set_info(target.app, **values)
+
+    def _old_head(self, target: Target, head: dict | None) -> dict | None:
+        """The old place's state, if this device and the account's state don't know it yet."""
+        old = self.engine.get(target.old_zone, "head")[1]
+        return old if old and old["snapshot"] not in (self.info(target.app).get("old"), (head or {}).get("old")) else None
+
+    def _old_side(self, target: Target, old: dict, head: dict | None, look: dict) -> tuple[dict, Decision]:
+        """What a device from before version 3 wrote in the old place is a side of its own: (its state, what to do with it)."""
+        remote = self.remote_manifest(target, old, target.old_zone)
+        remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
+        before = self._old_base(target)
+        return remote, self._decide(target, before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
+
+    def _old_account(self, target: Target, old: dict, head: dict | None, remote: dict, taken: dict, act: Act) -> dict | None:
+        """What this device and the account have in common once ``taken`` from the old place is in the folder: the account's
+        state, so it goes on to the new place. Without one it is the old place's."""
+        if head:
+            return self.remote_manifest(target, head)
+        taken["_snapshot"] = f"old:{old['snapshot']}"
+        return {**remote, "_snapshot": f"old:{old['snapshot']}"} if act is Act.COMBINE else None
 
     def _old_base(self, target: Target) -> dict | None:
         for path in (self._manifest_path(target, old=True),):

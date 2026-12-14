@@ -63,7 +63,7 @@ from .appfiles import (
 )
 from .appjournal import Journal
 from .appversions import Versions
-from .appreturn import OLD_PLACE_DAYS, Return
+from .oldplace import OLD_PLACE_DAYS, OldPlace
 from .engine import Engine, LocalState
 from .hub import HubError
 
@@ -339,7 +339,7 @@ def folder_bytes(folder: Path, patterns: list[str]) -> int:
 # ---------------------------------------------------------------- the sync of one app
 
 
-class AppData(Journal, Versions, Return):
+class AppData(Journal, Versions, OldPlace):
     def __init__(self, engine: Engine, local: LocalState, device: str, device_name: str = "") -> None:
         self.engine = engine
         self.local = local
@@ -1169,6 +1169,16 @@ class AppData(Journal, Versions, Return):
         return ([rel for rel in files if rel not in there and not what(files[rel]) & have],
                 [rel for rel in there if not what(files[rel]) & what(now[rel]) and rel not in SETTINGS_KEYFILES], len(files))
 
+    def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
+        """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
+        back), or most files are gone ("most"): the state before is kept."""
+        now, gone = view(look, self.arch), self._gone(base, look)
+        if 2 * len(gone[0]) > gone[2] and not look["emptied"]:
+            return "most"
+        return "older" if self.info(target.app).get("folder") not in (None, _inode(target.folder)) or any(
+            entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
+            for rel, entry in view(base, self.arch).items()) else ""
+
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
         no common state. In another folder than was synced last, everything of that state has to be there, or a database
@@ -1349,9 +1359,7 @@ class AppData(Journal, Versions, Return):
             self._adopt(target)
         info = self.info(app)
         base_id = info.get("base") if info.get("owner") == target.owner else None
-        old = self.engine.get(target.old_zone, "head")[1]
-        new_old = bool(old) and old["snapshot"] not in (info.get("old"), (head or {}).get("old"))
-        newest = head if head and head["snapshot"] != base_id else old if new_old else None
+        newest = head if head and head["snapshot"] != base_id else self._old_head(target, head)
         if not quiet:
             used = self.use_log.count(app) != (info.get("use_synced") or 0)
             self._unsent(target, used)
@@ -1398,12 +1406,8 @@ class AppData(Journal, Versions, Return):
                     continue
                 if not head and look["state"] and base is not None and str(base_id).startswith("old:"):
                     choice = Decision(Act.SEND, reason="one-side")      # the first state in the new place
-            if (choice.act is Act.NOTHING or not head) and old and old["snapshot"] not in (self.info(app).get("old"), (head or {}).get("old")):
-                # A device from before version 3 wrote in the old place: a side of its own.
-                label, source, remote = target.old_zone, old, self.remote_manifest(target, old, target.old_zone)
-                remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
-                before = self._old_base(target)
-                choice = self._decide(target, before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
+            if (choice.act is Act.NOTHING or not head) and (old := self._old_head(target, head)):
+                label, source, (remote, choice) = target.old_zone, old, self._old_side(target, old, head, look)
                 if choice.act is Act.NOTHING:
                     self._note_old(target, old, remote)
                     continue
@@ -1435,7 +1439,7 @@ class AppData(Journal, Versions, Return):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
                                               "_device_name": head.get("device_name")}, winner=self.device_name, notice=older == "most")
                 if label == target.old_zone:
-                    self._note_old(target, old, remote)                                     # type: ignore[arg-type]
+                    self._note_old(target, source, remote)                                  # type: ignore[arg-type]
                 self.set_info(app, since_new=(head or {}).get("since") or self.now())
                 snapshot, manifest = self.snapshot(target, (head or {}).get("snapshot"), {**(base or {}), **({"state": head.get("state")} if head else {})}
                                                    if base or head else None, version_date, version, look,
@@ -1446,17 +1450,15 @@ class AppData(Journal, Versions, Return):
                     continue
             else:
                 taken = remote if choice.act is Act.TAKE else self._combined(look, remote, choice)      # type: ignore[arg-type]
-                account = self.remote_manifest(target, head) if head and label == target.old_zone else \
-                    {**remote, "_snapshot": source["snapshot"]} if choice.act is Act.COMBINE and label == target.zone else None      # type: ignore[index,dict-item]
-                if account is None and label == target.old_zone:
-                    taken["_snapshot"] = f"old:{source['snapshot']}"                        # type: ignore[index]
-                if label == target.old_zone and choice.act is Act.COMBINE and account is None:
-                    account = {**remote, "_snapshot": f"old:{source['snapshot']}"}          # type: ignore[dict-item,index]
+                if label == target.old_zone:
+                    account = self._old_account(target, source, head, remote, taken, choice.act)        # type: ignore[arg-type]
+                else:
+                    account = {**remote, "_snapshot": source["snapshot"]} if choice.act is Act.COMBINE else None        # type: ignore[index,dict-item]
                 self._take(target, source, taken, look, account, label)                     # type: ignore[arg-type]
                 if choice.act is Act.COMBINE and not any(entry["t"] != "d" for entry in view(taken, self.arch).values()):
                     self.set_info(app, emptied=_inode(target.folder))       # each deleted what the other still had
                 if label == target.old_zone:
-                    self._note_old(target, old, remote)                                     # type: ignore[arg-type]
+                    self._note_old(target, source, remote)                                  # type: ignore[arg-type]
                 if flatpak:
                     portal_secrets.restore(self.engine, self.local, target)
                 base_id, base = self.info(app)["base"], self.base_manifest(target)

@@ -515,15 +515,3 @@ class Versions:
 
     def _offered(self, app: str) -> str:
         return ((self.local.get(f"offered:{app}") or {}).get("row") or {}).get("id", "")
-
-    def _move(self, target: Target) -> None:
-        """The first time after the update: what this device last had in common with the old place is where it goes on."""
-        info = self.info(target.app)
-        if info.get("v") == 3:
-            return
-        base, old, values = info.get("base"), self._manifest_path(target, old=True), {"v": 3}
-        if base and info.get("owner") == target.owner and old.is_file():
-            self._manifest_path(target).write_bytes(old.read_bytes())
-            self._manifest_path(target).chmod(0o600)
-            values.update(base=f"old:{base}", old=base)
-        self.set_info(target.app, **values)
