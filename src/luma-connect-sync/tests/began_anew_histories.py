@@ -4,7 +4,8 @@
 Three devices, one change at a time, the library one of db_shapes. A reset (new file or the same inode; empty, with the app's own rows
 or with a few new ones; any of the other files unchanged; another device ahead or not) never reaches another device if half of the rows are gone (of an app that writes new files, most): the
 account's state comes back, what was there is a version, said once. Any other use arrives and says nothing, unless most of a
-library that is written as a new file is gone (where a device sees that for the first time, it may come back). Nothing is ever nowhere."""
+library that is written as a new file is gone (where a device sees that for the first time, it may come back). Nothing is ever nowhere: of a library
+too small to tell, what a reset takes away is a version, too."""
 from __future__ import annotations
 
 import collections
@@ -85,6 +86,8 @@ class World(rig.BeganAnew):
             if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and versions > kept) \
                     and (what != "taken back" or after != told + 1 and not again):
                 faults.append(f"{step} reset: {what}, told {after - told}")
+            if kind == "reset" and what == "goes out" and had > has and not same and how == "in place" and versions == kept:
+                faults.append(f"{step} reset of a library with {had} rows: what was lost is in no version")
             told = after
             if faults:
                 break

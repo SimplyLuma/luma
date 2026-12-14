@@ -178,6 +178,15 @@ class Found(unittest.TestCase):
                   '["edit", "Desk", "doc", 1, 12], ["sync", "Desk"], ["sync", "Lap"], ["pick", "Desk", 0], ["sync", "Desk"], ["sync", "Lap"]]',
                   "parts", "docs")
 
+    def test_reset_after_it_was_installed_again(self) -> None:
+        """21: both times the app began anew. The first new library, in the folder of the app that was installed again, was
+        taken for the app's way of saving, so the second one went to every device, and nothing was kept (again, 63)."""
+        for first in ("equal", "reset"):
+            with self.subTest(first):
+                self.good(f'[["edit", "Desk", "play", 3, 3], ["sync", "Desk"], ["reinstall", "Desk", "{first}", 2, 4], ["edit", "Desk", "first", 0, 5], '
+                          '["sync", "Desk"], ["reinstall", "Desk", "reset", 3, 7]]',
+                          "again", "library")
+
 
 if __name__ == "__main__":
     unittest.main()

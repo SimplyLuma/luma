@@ -26,7 +26,7 @@ from unittest import mock
 from app_state_histories import START, Killed
 from app_state_model import DB, SETTINGS, Content, Fault, as_db, is_db, is_large
 from fake_hub import FakeHub, serve
-from harness import OWNER, enrol_fake, temporary_root
+from harness import OWNER, enrol_fake, remove_root, temporary_root
 
 APP, LIMIT = "org.example.App", 150_000
 MODULES = ("account", "appdata", "apps", "engine", "hub", "keystore", "portal_secrets")
@@ -238,11 +238,8 @@ class Files:
         if hasattr(self, "server"):
             server = self.server                # its loop looks only twice a second whether to end
             threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
-        for path in self.root.rglob("saves") if hasattr(self, "root") else ():
-            with contextlib.suppress(OSError):
-                path.chmod(0o700)
         if hasattr(self, "root"):
-            shutil.rmtree(self.root, ignore_errors=True)
+            remove_root(self.root)
 
     # -- time: every device has a clock of its own; the server's is right
     def clock(self) -> float:
