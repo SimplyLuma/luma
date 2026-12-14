@@ -42,6 +42,10 @@ class Words(unittest.TestCase):
         self.assertEqual(said["Recipes"], ("Couldn’t sync, trying again", "wait"))
         self.assertEqual(said["Films"], ("1 large file is only on Zenbook", ""))
         self.assertEqual(said["Scans"][0], "A folder of this app can’t be read")
+        row = {"app": "org.example.Notes", "name": "Notes", "status": "problem", "detail": {}}
+        self.assertEqual(W.line({**row, "reason": "missing-folder"}, NOW), ("This app’s folder is missing here, nothing was changed", "bad"))
+        self.assertEqual(W.line({**row, "reason": "clock"}, NOW), ("This device’s clock is wrong", "bad"))
+        self.assertEqual(W.line({**row, "reason": "clock"}, NOW, "this TV"), ("This TV’s clock is wrong", "bad"))
 
     def test_own_page_says_when_it_last_synced_once(self):
         said = {r["name"]: W.under(r, NOW) for r in self.full["apps"]}

@@ -2293,7 +2293,7 @@ class AppData:
         if state == "held":
             return {"no-room": "problem", "no-room-here": "problem", "unreadable": "problem", "large-database": "held"}.get(reason, "waiting"), reason, detail
         if state == "waiting":
-            return "waiting", reason, detail
+            return "problem" if reason in ("missing-folder", "clock") else "waiting", reason, detail
         if large := self._elsewhere(target):
             names = self._devices()
             devices = sorted({(names.get(row["device"]) or {}).get("name", "") for row in large})

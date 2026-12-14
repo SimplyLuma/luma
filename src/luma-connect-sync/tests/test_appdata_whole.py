@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_appdata_room as room  # noqa: E402
 from luma_connect_sync import appdata  # noqa: E402
-from luma_connect_sync.hub import Offline  # noqa: E402
+from luma_connect_sync.hub import HubError, Offline  # noqa: E402
 from luma_connect_sync.sync import Sync  # noqa: E402
 
 APP = room.APP
@@ -230,7 +230,7 @@ class WholeTests(room.one.OneStateTests):
         (self.a.target(APP).folder / "data/list").unlink()                  # not in the app: no change of the person
         self.sync(self.a)
         row, = self.a.appdata.overview()
-        self.assertEqual((row["status"], row["reason"]), ("waiting", "missing-folder"))
+        self.assertEqual((row["status"], row["reason"]), ("problem", "missing-folder"))
         self.put(self.a, "data/list", b"1")
         self.sync(self.a)
         self.assertEqual(self.a.appdata.overview()[0]["status"], "synced")
@@ -296,6 +296,15 @@ class WholeTests(room.one.OneStateTests):
         self.assertEqual((self.files(self.a), self.files(self.b)), ({}, {}))
         target = self.b.target(APP)
         self.assertEqual([(self.b.appdata.open_version(target, row["id"]) / "data/own").read_bytes() for row in self.b.appdata.versions(target)], [b"b"])
+
+    def test_a_clock_the_hub_s_time_didn_t_help(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        self.put(self.a, "data/list", b"2")
+        with mock.patch.object(self.a.appdata, "publish", side_effect=HubError(401, "This device's clock is wrong.", "clock")), self.assertRaises(HubError):
+            self.sync(self.a)
+        row, = self.a.appdata.overview()
+        self.assertEqual((row["status"], row["reason"]), ("problem", "clock"))
 
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))

@@ -86,6 +86,10 @@ def why(row: dict, here: str = "this device") -> str:
         return f"Waits until {here} is online"
     if reason == "failed":
         return "Couldn’t sync, trying again"
+    if reason == "missing-folder":
+        return "This app’s folder is missing here, nothing was changed"
+    if reason == "clock":
+        return f"{here[:1].upper()}{here[1:]}’s clock is wrong"
     return ""
 
 
