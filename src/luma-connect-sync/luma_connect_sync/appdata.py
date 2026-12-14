@@ -982,9 +982,23 @@ class AppData:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
-        here, there = quick_state(target.folder, self.patterns_for(target)), manifest_state(base, self.arch)
+        left: dict[str, str] = {}
+        here, there, account = quick_state(target.folder, self.patterns_for(target), left), manifest_state(base, self.arch), view(base, self.arch)
+        # A file too large to travel belongs to the state, too (look()), but for those that stay here only.
+        large = {unit_of(rel) for rel, why in left.items() if why == "large" and rel not in apart(self.local, target.app)} \
+            - set(self.info(target.app).get("unseen") or ())
         for rel in self.left_out(target, there):
-            here.pop(rel, None), there.pop(rel, None)
+            if unit_of(rel) not in large:
+                here.pop(rel, None), there.pop(rel, None)
+        seen = self._seen(target)
+        for rel in (rel for rel, why in left.items() if why == "large" and unit_of(rel) in large):
+            info = os.lstat(target.folder / rel)
+            here[rel] = ["f", *_stat_key(info)]
+            if rel in account and (was := seen.get(rel)) and was[0] == [info.st_ino, *_stat_key(info)] and was[1]["h"] == account[rel].get("h"):
+                there[rel] = here[rel]              # the same bytes, whoever brought them
+        for rel, entry in account.items():
+            if entry.get("large") and entry["large"] != self.device and rel not in here:
+                there.pop(rel, None)                # it is on another device only
         if here != there:
             return True
         return any(dconf_state(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
@@ -1773,13 +1787,16 @@ class AppData:
         combined. Where the order can't be told, the use on this device came after what it had."""
         return common if own is None or later(parse_use(own), parse_use(common)) == -1 else own
 
+    def _seen(self, target: Target) -> dict:
+        """What look() read last: {path: [inode, size, time, mode], entry, content}."""
+        try:
+            return json.loads(self._manifest_path(target).with_suffix(".seen").read_text())
+        except (OSError, ValueError):
+            return {}
+
     def look(self, target: Target, base: dict | None) -> dict:
         """The app's folder as a manifest without pieces: what it holds, by digest, and what is left out and why."""
-        folder, cache_path = target.folder, self._manifest_path(target).with_suffix(".seen")
-        try:
-            seen = json.loads(cache_path.read_text())
-        except (OSError, ValueError):
-            seen = {}
+        folder, cache_path, seen = target.folder, self._manifest_path(target).with_suffix(".seen"), self._seen(target)
         account, left, beside = view(base, self.arch), {}, []
         here = dict(walk(folder, self.patterns_for(target), left, beside))
         left.update({rel: "device" for rel in device_files(folder, here, self.device_globs(target.app))})

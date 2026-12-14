@@ -283,6 +283,23 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.a)
         self.assertEqual(said(), ("synced", ""))
 
+    def test_large_files_count_for_synced_too(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.a, "data/disc", b"a" * 5000)
+        self.a.appdata.offline()
+        self.assertEqual(self.a.appdata.info(APP)["reason"], "offline")     # new here, and only here
+        self.sync(self.a, self.b, self.a)
+        for device in (self.a, self.b):                                     # its own, and one that is elsewhere
+            device.appdata.offline()
+            self.assertEqual(device.appdata.info(APP)["state"], "synced")
+            self.assertEqual(device.appdata.sync_app(device.target(APP), quiet=False), "synced")
+        self.put(self.a, "data/disc", b"a" * 6000)
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
+        self.sync(self.a)
+        (self.a.target(APP).folder / "data/disc").unlink()
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
+
     def test_a_new_device_joins_an_emptied_state_too(self) -> None:
         self.put(self.a, "data/list", b"1")
         self.sync(self.a)
