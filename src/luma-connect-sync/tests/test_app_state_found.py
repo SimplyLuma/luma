@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Histories the generated ones found, shrunk. Each names the decision of the app data contract it went against."""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import app_state_histories as histories  # noqa: E402
+
+
+class Found(unittest.TestCase):
+    def good(self, steps: str, profile: str, app: str, devices: int = 2) -> None:
+        names = ["Desk", "Lap", "Watch"][:devices]
+        history = {"seed": 0, "profile": profile, "app": app, "devices": names, "old": [], "steps": json.loads(steps)}
+        fault = histories.trial(history, "new")
+        self.assertIsNone(fault, fault and histories.report(history, fault))
+
+    def test_the_power_goes_while_a_state_is_sent(self) -> None:
+        """22: the note about the folder is on the disk before anything counts on it."""
+        self.good('[["edit", "Desk", "doc", 1, 2], ["sync", "Desk"], ["edit", "Desk", "doc", 3, 6], ["sync", "Desk", "power", 16], '
+                  '["edit", "Desk", "set", 2, 8]]',
+                  "power", "docs")
+
+    def test_installed_again_both_empty(self) -> None:
+        """21, 35: an empty library never replaces the account's."""
+        self.good('[["edit", "Desk", "start", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["reinstall", "Lap", "empty", 1, 2], '
+                  '["edit", "Lap", "first", 0, 3]]',
+                  "again", "library")
+
+    def test_a_clock_ten_years_behind(self) -> None:
+        """11, 24, 37: a wrong date ends no kept version."""
+        self.good('[["edit", "Desk", "add", 2, 2], ["clock", "Desk", -87600], ["sync", "Desk"], ["edit", "Desk", "add", 1, 3], '
+                  '["sync", "Desk"], ["pick", "Desk", 0], ["sync", "Desk"], ["edit", "Desk", "add", 1, 5]]',
+                  "dates", "library")
+
+    def test_the_hub_is_from_before_the_app(self) -> None:
+        """23, 36: the zone was made again by another device."""
+        self.good('[["hub", "save"], ["edit", "Lap", "play", 3, 9], ["sync", "Lap"], ["hub", "restore"]]',
+                  "hub", "library")
+
+    def test_the_hub_counts_on_from_an_earlier_number(self) -> None:
+        """23, 36: other changes have the numbers of those it lost."""
+        self.good('[["edit", "Desk", "play", 3, 1], ["edit", "Desk", "vacuum", 3, 2], ["sync", "Desk"], ["hub", "save"], '
+                  '["edit", "Lap", "play", 3, 9], ["sync", "Lap"], ["edit", "Desk", "play", 3, 10], ["hub", "restore"]]',
+                  "hub", "library")
+
+    def test_merged_on_another_device(self) -> None:
+        """31, 31a: it is offered nowhere any more."""
+        self.good('[["edit", "Desk", "doc", 1, 4], ["edit", "Lap", "doc", 3, 8], ["sync", "Desk"], ["sync", "Lap"], '
+                  '["edit", "Lap", "merge", 1, 12]]',
+                  "largemerges", "docs")
+
+    def test_used_last_goes_out_again(self) -> None:
+        """36: the state used last goes out again, whoever syncs first."""
+        self.good('[["edit", "Desk", "play", 3, 1], ["sync", "Desk"], ["sync", "Lap"], ["hub", "save"], ["edit", "Desk", "play", 3, 9], '
+                  '["edit", "Lap", "play", 3, 10], ["sync", "Lap"], ["hub", "restore"], ["sync", "Desk"]]',
+                  "hub", "library")
+
+    def test_used_last_goes_out_again_the_other_way(self) -> None:
+        """36: the state used last goes out again, whoever syncs first."""
+        self.good('[["edit", "Desk", "play", 3, 1], ["sync", "Desk"], ["sync", "Lap"], ["hub", "save"], ["edit", "Lap", "play", 3, 9], '
+                  '["edit", "Desk", "play", 3, 10], ["sync", "Desk"], ["hub", "restore"], ["sync", "Lap"]]',
+                  "hub", "library")
+
+
+if __name__ == "__main__":
+    unittest.main()

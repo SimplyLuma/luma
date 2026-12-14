@@ -549,7 +549,7 @@ class Engine:
             for name in had - there:
                 self.local.set_mirror_version(zone, name, 0)
                 refused[name] = 0
-        self._behind(zone, refused, {name for name, _value, _writer in changed})
+        self._behind(zone, refused, there - set(refused))       # the rest is the same on both
         self.local.set_token(zone, after if read is None else read)
         if whole_zone and read is None:
             info["read"] = True
