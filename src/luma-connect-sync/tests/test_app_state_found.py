@@ -17,7 +17,7 @@ from luma_connect_sync import appdata, appuse  # noqa: E402
 
 class Found(unittest.TestCase):
     def good(self, steps: str, profile: str, app: str, devices: int = 2, old: tuple[str, ...] = ()) -> None:
-        names = ["Desk", "Lap", "Watch"][:devices]
+        names = ["Desk", "Lap", "Tab"][:devices]
         history = {"seed": 0, "profile": profile, "app": app, "devices": names, "old": list(old), "steps": json.loads(steps)}
         fault = histories.trial(history, "new")
         self.assertIsNone(fault, fault and histories.report(history, fault))
@@ -189,6 +189,16 @@ class Found(unittest.TestCase):
                 self.good(f'[["edit", "Desk", "play", 3, 3], ["sync", "Desk"], ["reinstall", "Desk", "{first}", 2, 4], ["edit", "Desk", "first", 0, 5], '
                           '["sync", "Desk"], ["reinstall", "Desk", "reset", 3, 7]]',
                           "again", "library")
+
+    def test_a_chosen_version_is_deleted_elsewhere_meanwhile(self) -> None:
+        """7, 14: the choice is refused, and what was kept for it goes: the other device's sweep may have taken its pieces, so it
+        was a version nobody could open (picks, 300 and 397)."""
+        self.good('[["edit", "Lap", "set", 2, 8], ["edit", "Tab", "set", 2, 9], ["edit", "Desk", "doc", 1, 14], ["sync", "Desk"], ["sync", "Lap"], '
+                  '["pick", "Tab", 2, "race", 0, "Lap"]]',
+                  "picks", "docs", 3)
+        self.good('[["edit", "Lap", "play", 2, 3], ["sync", "Lap"], ["edit", "Desk", "play", 2, 7], ["edit", "Lap", "start", 3, 10], ["sync", "Desk"], '
+                  '["pick", "Lap", 3, "race", 0, "Desk"]]',
+                  "picks", "library")
 
     @unittest.skipUnless(os.environ.get("LUMA_OLD_SYNC"), "needs an older version's code")
     def test_updated_while_the_app_is_open(self) -> None:
