@@ -139,12 +139,34 @@ def generate(seed: int, profile: str) -> dict:
             steps.append(["drop", d, rng.randint(0, 5)])
         else:
             steps.append([what, d])
+    if profile == "dates":
+        for block in rng.sample(("by age", "kept again", "stale use"), rng.randint(1, 3)):
+            steps += dates(block, devices, rng, one, edits)
     if profile == "fresh":
         new = devices[-1]
         n += 1
         steps = [s for s in steps if new not in s[1:]] + [["sync", devices[0]], ["edit", new, "first", 0, n], ["sync", new]] + \
             [one(rng.choice(devices)) if rng.random() < .5 else ["sync", rng.choice(devices)] for _ in range(rng.randint(0, 6))]
     return {"seed": seed, "profile": profile, "app": app, "devices": devices, "old": old, "steps": steps}
+
+
+def dates(block: str, devices: list[str], rng, one, edits) -> list:
+    """Parts of a history that need several things in a row."""
+    a, b = rng.sample(devices, 2)
+    mine = "doc" if "doc" in edits else "add"
+    both = [["sync", a], ["sync", b], ["sync", a], ["sync", b]]
+
+    def apart() -> list:                # both change the app; the version kept is the one from a
+        first, second = one(a), one(b)
+        return [[*first[:2], mine, 1, first[4]], [*second[:2], mine, 1, second[4]], ["sync", a], ["sync", b], ["sync", a]]
+    calm = [["hub", "clock", 0], *([["sync", d] for d in devices] * 2)]
+    if block == "by age":               # seen, then the Hub's or a device's date leaps, for a pass or two or for days
+        leap = ["hub", "clock", rng.choice((24 * 200, 24 * 4000))] if rng.random() < .7 else ["clock", rng.choice((a, b)), 24 * 400]
+        return [*calm, *apart(), *apart(), ["seen", a], ["wait", 30], leap, *both[:2], ["wait", rng.choice((1, 30))], *both, *calm]
+    if block == "kept again":           # chosen, replaced again by choice, and so kept a second time
+        return [*calm, *apart(), ["seen", a], ["wait", 24 * 80], *both, ["pick", a, 0], *both, ["pick", a, 0], *both, *apart(), ["seen", a], ["wait", 24 * 15],
+                *both, ["wait", 30], *both]
+    return [["hub", "clock", 24 * 200], one(a), *both, *calm, *[one(b), ["wait", 1], one(a), ["wait", 1], *both][rng.randint(0, 1):], *calm]
 
 
 def told(step: list) -> str:
@@ -209,6 +231,9 @@ class World:
         self.trouble: list[str] = []
         self.count = Counter()
         self.kept_at: dict[str, int] = {}
+        self.calm: set[str] | None = None       # devices that synced since the Hub's date is right again
+        self.off = self.picked = False          # the Hub's date was wrong; a version was chosen
+        self.strict_then = True
         self.large_made: set[str] = set()       # every file over the limit there ever was
         self.merged: list[tuple[str, int]] = []         # a version an app took in -> the state that holds both
         self.turned: list[tuple[str, int]] = []         # a version a person turned down -> the state they chose
@@ -314,7 +339,11 @@ class World:
 
     def hub(self, what: str, hours: int = 0):
         if what == "clock":
-            self.strict = False                 # a time that can't be is no time (24): who was used last can't be told any more
+            # A time that can't be is no time (24), so who was used last can't be told, until the date is right again and
+            # every device has the account's state since (calm): "replaced at the next real one".
+            if hours and not self.off:
+                self.strict_then, self.off = self.strict, True
+            self.strict, self.calm = (False, set() if not hours else None) if self.off else (self.strict, None)
             self.adapter.hub("clock", hours * HOUR)
             return None
         if what == "save":
@@ -598,7 +627,7 @@ class World:
             if done != "refused" or self.adapter.read(d) != before:
                 raise Fault("open", f"{where_of(what, d)} while the app runs: {done}")
             return None
-        self.strict = False
+        self.strict, self.picked = False, True
         if fault == "race":
             if other in self.lost | self.offline | self.old | set(self.bad) | self.dirty or other == d:
                 self.adapter.fault = "", 0
@@ -684,6 +713,13 @@ class World:
         for d in self.synced & {d for d in self.devices if d not in self.old and d not in self.bad}:
             here = "data/disc.iso" in self.oracle.content(d) and "data/disc.iso" not in (self.adapter.read(d) or {})
             self.elsewhere = self.elsewhere | {d} if here else self.elsewhere - {d}
+        if self.calm is not None:
+            self.calm |= {d for d in self.synced if d not in self.open and d not in self.offline}
+            live = {d for d in self.devices if d not in self.lost}
+            if self.calm >= live and len({self.oracle.at.get(d, 0) for d in live} | {self.oracle.account}) == 1:
+                self.strict, self.calm, self.off = self.strict_then and not self.picked, None, False
+                self.uses.clear()
+                self.count["dates right again"] += 1
         self.expire()
         if self.dirty - self.lost:
             return
@@ -1137,6 +1173,7 @@ def main() -> int:
     name, first, *rest = sys.argv[1:]
     if first == "replay":
         history = json.loads(Path(rest[0]).read_text())
+        ACCEPT.update(a[7:] for a in rest[1:] if a.startswith("accept="))
         fault = trial(history, name)
         print(report(history, fault) if fault else "no fault")
         return bool(fault)

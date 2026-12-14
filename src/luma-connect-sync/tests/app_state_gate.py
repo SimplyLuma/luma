@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 PIECE, LONGEST = 20, 3600
 MOST = 12         # pieces at once, fewer from each temperature of the warmest NVMe on
+CORES = int(os.environ.get("CORES", MOST))        # fewer while others need the machine
 FEWER = ((74_000, 2), (70_000, 6))
 VARIANTS = (["apps"], ["apps", "large"], ["apps", "absent"], [], ["large"], ["absent", "large"])      # of device_data_histories.py
 
@@ -42,6 +43,12 @@ def histories(profile: str, first: int, last: int) -> list[dict]:
         if fault := h.trial(h.generate(seed, profile), "new"):
             out.append({"seed": seed, "kind": cause(profile, fault.kind, str(fault)), "text": str(fault)[:600]})
     return out
+
+
+def apart(first: int, last: int) -> list[dict]:
+    import app_state_apart
+    return [{"seed": seed, "kind": cause("apart", fault.kind, str(fault)), "text": str(fault)[:1500]}
+            for seed in range(first, last) if (fault := app_state_apart.trial(seed))]
 
 
 def accounts(first: int, last: int) -> list[dict]:
@@ -85,7 +92,7 @@ def piece(args: list[str]) -> None:
         number, faults = stops(rest[0], rest[1], rest[2] == "then")
     else:
         first, last = map(int, rest)
-        number, faults = last - first, accounts(first, last) if part == "account" else histories(part, first, last)
+        number, faults = last - first, accounts(first, last) if part == "account" else apart(first, last) if part == "apart" else histories(part, first, last)
     done = Path(path)
     done.with_suffix(".new").write_text(json.dumps({"part": part, "number": number, "faults": faults, "seconds": round(time.time() - started)}))
     done.with_suffix(".new").replace(done)
@@ -101,7 +108,7 @@ def at_once() -> int:
                 warmest = max(warmest, int((each / "temp1_input").read_text()))
         except (OSError, ValueError):
             continue
-    return next((number for above, number in FEWER if warmest >= above), MOST)
+    return min(CORES, next((number for above, number in FEWER if warmest >= above), MOST))
 
 
 class Gate:
@@ -187,7 +194,7 @@ class Gate:
                 if fault["kind"] in seen or (path := self.out / "shrunk" / f"{part}-{word}.json").with_suffix(".txt").exists():
                     continue
                 seen.add(fault["kind"])
-                if part in ("stops", "account"):
+                if part in ("stops", "account", "apart"):
                     path.with_suffix(".txt").write_text(f"{fault['seed']}\n{fault['text']}\n")
                 else:
                     short.append((path.stem, ["shrink", part, str(fault["seed"]), fault["kind"]], path))
@@ -202,7 +209,7 @@ def main() -> int:
     from app_state_histories import PROFILES
     out, number, *rest = sys.argv[1:]
     accept = next((r[7:] for r in rest if r.startswith("accept=")), "")
-    parts = [r for r in rest if "=" not in r] or [*PROFILES, "account", "stops"]
+    parts = [r for r in rest if "=" not in r] or [*PROFILES, "apart", "account", "stops"]
     return bool(Gate(Path(out), int(number), parts, accept).run())
 
 

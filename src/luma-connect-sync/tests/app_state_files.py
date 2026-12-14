@@ -595,6 +595,14 @@ class Files:
         shutil.rmtree(aside)
 
     # -- the Hub
+    def others_write(self) -> None:
+        """The account's other zones (settings, the devices' own records) change with nearly every pass, so a Hub that is put
+        back shows it there, too."""
+        with self.fake.lock:
+            for account in self.fake.accounts.values():
+                zone = account["zones"].setdefault("e" * 32, {"owner": None, "generation": 1, "seq": 0, "records": {}, "blobs": {}, "keys": {}})
+                zone["seq"] = self.fake.bump(account)
+
     def hub(self, what: str, value: int = 0) -> None:
         with self.fake.lock:
             accounts = self.fake.accounts
@@ -640,6 +648,8 @@ class Files:
         faults = Faults(self.pkg[d], fault, at, lambda: self.w.between(other))
         try:
             result = self.one(d, faults)
+            if self.w.h.get("profile") == "hub" and result == "ok" and d not in self.w.offline and not self.w.h.get("alone"):
+                self.others_write()
             if self.read(d) is not None:
                 self.fresh.discard(d) if self.folder(d).joinpath("cache/thumbs").exists() else None
             return result
@@ -647,10 +657,13 @@ class Files:
             self.active = was
 
     def one(self, d, faults) -> str:
-        """What the service does once a day comes with every sync: versions past their time go, then the pieces nobody names."""
+        """A pass as the service makes it: the zones are listed first. What it does once a day comes with every sync: versions
+        past their time go, then the pieces nobody names."""
         data, target = self.dev[d].appdata, self.target(d)
 
         def both() -> None:
+            if d not in self.w.offline and self.name != "today" and d not in self.w.old:
+                self.dev[d].engine.refresh_zones()
             data.sync_app(target, quiet=d not in self.w.open)
             if self.name != "today" and d not in self.w.old and d not in self.w.offline and d not in self.w.bad:
                 with self.only_app(d):
