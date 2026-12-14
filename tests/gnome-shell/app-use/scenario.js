@@ -33,6 +33,7 @@ const mouse = mode === 'desktop' ? seat.create_virtual_device(Clutter.InputDevic
 const finger = mode === 'mobile' ? seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE) : null;
 const now = () => GLib.get_monotonic_time();
 async function press(...chord) {
+    if (env('IDLE')) console.log(`[app-use] keys ${up()} ${chord} overview ${Main.overview.visible} modal ${Main.modalCount} key ${global.stage.key_focus}`);
     for (const key of chord) { keys.notify_keyval(now(), key, Clutter.KeyState.PRESSED); await sleep(40); }
     for (const key of chord.reverse()) { keys.notify_keyval(now(), key, Clutter.KeyState.RELEASED); await sleep(40); }
 }
@@ -75,8 +76,11 @@ async function open(app) {
 async function go(app) {
     if (focused() === app) return;
     if (mode === 'desktop') {
-        await press(Clutter.KEY_Alt_L, Clutter.KEY_Tab);
-        await until(() => focused() === app, 1500);
+        keys.notify_keyval(now(), Clutter.KEY_Alt_L, Clutter.KeyState.PRESSED); await sleep(60);
+        await press(Clutter.KEY_Tab); await sleep(400);
+        keys.notify_keyval(now(), Clutter.KEY_Alt_L, Clutter.KeyState.RELEASED);
+        await until(() => focused() === app && !Main.modalCount, 700);
+        if (Main.modalCount) { await press(Clutter.KEY_Escape); await sleep(200); }
     } else {
         await input();
         if (mode === 'mobile') await home();    // a phone shows one app: the way to the next is Home
@@ -111,7 +115,8 @@ async function step(name, act, expect) {
             else if (want === 'maybe') ok &&= Boolean(a?.maybe) && a.count > (b?.count ?? 0);
             else ok &&= a?.sure && a.sure.up >= want[1] - 60 && a.sure.up <= want[2] + 60;
         }
-        results.push({name: label, ok: Boolean(ok), detail: {seen, focus: focused(), asked: after.asked - (before.asked ?? 0)}});
+        ok &&= mode !== 'mobile' || Main.presentation.mode === 'mobile';
+        results.push({name: label, ok: Boolean(ok), detail: {seen, focus: focused(), mode: Main.presentation.mode, asked: after.asked - (before.asked ?? 0)}});
     } catch (e) {
         results.push({name: label, ok: false, detail: String(e.stack ?? e)});
     }
@@ -123,6 +128,12 @@ async function work() {
     await until(() => !Main.layoutManager._startingUp, 20000);
     await until(() => mode === 'tv' ? Main.presentation?._state?.posture?.effective === 'tv' : Main.presentation?.mode === mode, 10000);
     if (mode === 'desktop') { Main.overview.hide(); await sleep(800); }
+    if (mode === 'mobile') {    // chosen by hand: our virtual keyboard must not make it a desktop
+        const settings = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
+        settings.set_string('presentation-mode', 'automatic'); await sleep(300);
+        settings.set_string('presentation-mode', 'mobile'); await sleep(1500);
+        await until(() => Main.presentation.mode === 'mobile', 5000);
+    }
     results.push({name: `${mode}: the Shell is in this mode with a lock screen`, ok: Boolean(Main.screenShield) && Main.lumaSession?._appUse !== undefined,
         detail: `${Main.presentation?.mode} ${Main.presentation?._state?.posture?.effective} shield ${Boolean(Main.screenShield)}`});
 
@@ -154,10 +165,10 @@ async function work() {
     if (mode === 'desktop') {
         await step('input in the overview isn\'t the app\'s', async () => {
             const t = await use(2500);
-            await press(Clutter.KEY_Super_L); await until(() => Main.overview.visible); await sleep(600);
+            await press(Clutter.KEY_Super_L); if (!await until(() => Main.overview.visible, 400)) Main.overview.show();
+            await sleep(600);
             for (let i = 0; i < 12; i++) { await press(Clutter.KEY_Right); await sleep(250); }
-            const left = up(); await go(A);
-            Main.overview.hide(); await sleep(600);
+            const left = up(); Main.overview.hide(); await sleep(600); await go(A);
             return {[B]: ['used', t - 100, left - 2500]};
         });
         await step('nor is input in quick settings', async () => {
