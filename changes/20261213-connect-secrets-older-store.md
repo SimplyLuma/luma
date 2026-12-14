@@ -1,1 +1,1 @@
-- Connect Sync: a keyring, network list or app sign-in file that is empty, older or from another account deletes nothing on other devices, replaces no newer value and sends nothing of that account.
+- Connect Sync: a keyring, network list, app sign-in file or settings store that is empty, older or from another account deletes and resets nothing on other devices, replaces no newer value and sends nothing of that account.

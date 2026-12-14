@@ -304,11 +304,14 @@ class Owners:
             with self._writing() as data:
                 data["marked"] = sorted({*data.get("marked", []), name})
 
-    def put_back(self, kind: str) -> None:
-        """The store is one from under another account: compared as after a return to this one."""
+    def put_back(self, kind: str, again: bool = False) -> None:
+        """The store is one from under another account: compared as after a return to this one. ``again``: from the
+        start, when another store was being compared."""
         if not returning(self.local, kind):
             log.info("What is here was put back from when another account was signed in: %s", kind)
-            self._begin_return(kind, self.device)
+        elif not again:
+            return
+        self._begin_return(kind, self.device)
 
     # -- the one check
     def reason(self, kind: str) -> str:
@@ -464,7 +467,8 @@ class Owners:
         elif kind == "settings":
             kept = set(self.local.get("settings_device_only", []) or [])
             theirs = set(self._old(kind, device, "settings_device_only").get("settings_device_only") or [])
-            rows.update(self._old(kind, device, "return:settings", "base:setting:"))      # a category that is off isn't compared yet
+            rows.update(self._old(kind, device, "return:settings", "base:setting:", "mark:settings"))      # a category that is off isn't compared yet
+            rows.update({f"base:{key}": row for key, row in self._old(kind, device, "setting:").items()})
             rows["settings_device_only"] = sorted(kept | theirs & set(rows.get("foreign:settings") or {}))
         with self.local.lock:
             self.local.db.executemany("INSERT OR REPLACE INTO kv VALUES(?,?)", [(key, json.dumps(row)) for key, row in rows.items()])

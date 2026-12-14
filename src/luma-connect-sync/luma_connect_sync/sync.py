@@ -244,7 +244,10 @@ class Sync:
     def _say_used(self) -> None:
         """In the stores whose pass doesn't run now: that they are used under this sign-in (store_mark.py)."""
         running = {name for name, _part in self._parts()} if self.account.activated() and self.owners.settled() else set()
-        for name, use in (("passwords", lambda: self.passwords.use()), ("wifi", lambda: self.wifi.use()), ("sign_ins", self._sign_ins_used)):
+        if self._setting_categories() and self.account.activated() and not self.owners.reason("settings"):
+            running.add("settings")
+        for name, use in (("passwords", lambda: self.passwords.use()), ("wifi", lambda: self.wifi.use()), ("sign_ins", self._sign_ins_used),
+                          ("settings", lambda: self.system_settings.mark().use())):
             if name not in running:
                 try:
                     use()
@@ -1074,6 +1077,11 @@ class Sync:
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return None
+        except settings_sync.Unreadable as error:
+            log.warning("Settings don't sync this time: %s", error)
+            return None
+        if self.system_settings.replaced:
+            self.recheck = True                 # put back while the pass ran: the next cycle compares it
         if categories is None and choices.seed() == "device":
             choices.seeded()                    # the first full pass after "keep this device's" ran
         shown = choices.record_pass(changes)
