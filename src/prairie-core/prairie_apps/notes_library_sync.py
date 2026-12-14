@@ -28,7 +28,7 @@ class _Records:
                        'deletions_read':bool(store.connection.execute(
                            "SELECT 1 FROM metadata WHERE key='cloud-deletions-read'").fetchone()),
                        'pulled_at':time.time()}     # every look goes back to the beginning
-        self.known, self.unrecorded = set(self.record['notes']), set()
+        self.known, self.unrecorded, self.read = set(self.record['notes']), set(), self.record['deletions_read']
         # Acknowledgements are in the library itself: one that has any has finished a sync of this account.
         self.record['finished'] = bool(self.known) or self.record['deletions_read']
 
@@ -43,9 +43,11 @@ class _Records:
 
     def save(self, store):
         """Acknowledgements of pages whose deletion was followed are done with."""
+        done = self.known-set(self.record['notes'])
+        if not done and (self.held or self.read):
+            return     # Nothing new: nothing is written.
         with store.connection:
-            store.connection.executemany('DELETE FROM metadata WHERE key=?',
-                                         [('cloud-ack:'+note_id,) for note_id in self.known-set(self.record['notes'])])
+            store.connection.executemany('DELETE FROM metadata WHERE key=?',[('cloud-ack:'+note_id,) for note_id in done])
             if not self.held:
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-deletions-read','1')")
 
@@ -369,6 +371,8 @@ class NotesLibrarySync:
                 known = self._ack(store,note.id)
                 if known is None or note.id in held:
                     continue
+                with store.connection:     # If the answer is lost, the Hub's record is this one (not_brought_back).
+                    self._remember(store,note.id,dict(known,deleting=True),known.get('at') or note.modified_at)
                 result = self._request('POST','notes/changes',{'device_id':self.session.device_id,'observed_at':int(time.time()*1000),
                     'upserts':[],'deletes':[{'id':note.id,'base_etag':known['etag'],'base_meta_etag':known['meta_etag']}]})
                 if note.id in result.get('deleted',[]):

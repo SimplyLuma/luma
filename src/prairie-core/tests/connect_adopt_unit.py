@@ -160,6 +160,17 @@ class Adopt(cut.Dav):
         self.sync(); self.check()
         self.sync(); self.check()
 
+    def test_a_folder_deleted_here_before_is_not_deleted_there(self):
+        self.prepare()
+        there = next(key for key, item in self.layouts["A"].items() if item.get("name") == "There")
+        mine = self.store()
+        mine.put_synced_note("brought", title="", body="", runs=(), folder_id=there, folder_name="There", favorite=False,
+                             created_at="2026-12-13T09:00:00+00:00", modified_at="2026-12-13T09:00:00+00:00")
+        mine.trash_folder(there)
+        with mine.connection:
+            mine.connection.execute("DELETE FROM notes WHERE id='brought'")
+        self.say(); self.sync(); self.check()
+
     def test_the_ordinary_pass_loses(self):
         self.prepare(); self.assertTrue(self.say())
         with mock.patch.object(adopt, "adopting", lambda *_a: False), \

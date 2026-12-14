@@ -305,6 +305,16 @@ class Recognised(Case):
         self.assertEqual((self.waiting(), self.sent, self.everything("A")), (set(), [], a))
         self.assertEqual(self.bodies(), ["one of A", "two of A"])
 
+    def test_an_unsent_deletion_of_a_folder_is_discarded(self):
+        self.fill()
+        self.store().trash_folder(self.store().create_folder("Gone").id)     # numbers the pages anew
+        folder = self.store().create_folder("Empty").id
+        self.sync(); self.sync(); self.release_leaves()
+        self.store().trash_folder(folder)
+        self.join("A"); self.sent.clear(); self.sync(); self.sync()
+        self.assertEqual((self.waiting(), [item for item in self.sent if item[-1] == "delete"]), (set(), []))
+        self.assertIn(folder, {item.id for item in self.store().list_folders()})
+
     def test_old_sync_state_is_never_applied(self):
         """Bases and marks of a sign-in nobody knows, saying that pages and cities were deleted here."""
         self.fill(); self.hub.accounts["A"].notes["gone"] = {**self.hub.accounts["A"].notes[self.one], "id": "gone"}

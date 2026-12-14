@@ -265,10 +265,16 @@ class NotesStore:
         with self.connection:
             for table in ("note_crdt", "kept_versions"):
                 self.connection.execute(f"DELETE FROM {table}")
-            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','cloud-layout-held','cloud-layout-sent','sidebar-root-order') "
-                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%' "
-                                    "OR key LIKE 'folder-sync:%'")
+            self.connection.execute("DELETE FROM metadata WHERE key='sidebar-root-order' "
+                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%'")
+        self.forget_layout()
         self.forget_versions()
+
+    def forget_layout(self) -> None:
+        """The folders were exchanged with, and deleted for, another account: the next exchange is the first."""
+        with self.connection:
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','cloud-layout-held',"
+                                    "'cloud-layout-sent') OR key LIKE ?", (FOLDER_KEY + "%",))
 
     def forget_versions(self) -> None:
         """Which versions were synced (notes_versions) says nothing of another account's pages."""

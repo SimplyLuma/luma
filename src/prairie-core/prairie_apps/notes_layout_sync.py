@@ -258,17 +258,21 @@ class NotesLayoutSync:
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout-apart',?)",
                                          (json.dumps(sorted(key for key in self.snapshot(store) if key!='root' and key not in remote)),))
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(json.dumps(self.snapshot(store),allow_nan=False),))
+                # Nor does what was deleted meanwhile say anything of this account's folders.
+                store.connection.execute("DELETE FROM metadata WHERE key LIKE ?",(FOLDER_KEY+'%',))
             return
         current = self.snapshot(store)
         # A folder deleted on another device that is kept here (it still holds pages, or changed
         # here) stays on this device only: publishing it would bring it back on every device.
         # Folders inside it stay here too, so the account never names a missing parent.
         # One that was renamed, marked or moved here after that, or got another folder, is the person's
-        # again, and is published.
+        # again, and is published. So is one deleted here that a page of the account brought back: it is on every
+        # device then, and only the account keeps its name, place and icon the same there.
         held = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout-held'").fetchone()
         held = json.loads(held[0]) if held else {}
         again = restored|{key for key,item in held.items() if key in current and any(
             current[key][field]!=item[field] for field in ('name','mark','parent','favorite'))}
+        again |= deleted.intersection(note.folder_id for note in store.list_notes() if pages is None or note.id in pages[0])
         absent = {key for key,item in current.items() if item['kind']=='folder'
                   and (key not in remote and (key in known or key in came) or key in apart)}
         for key,item in current.items():
@@ -282,11 +286,13 @@ class NotesLayoutSync:
         shown = {key:item for key,item in current.items() if key!='root' and key not in withheld}
         there = remote.get('root',{}).get('order')
         mine,needed = self._shared_order(current['root']['order'],there,withheld,pages)
-        # A device that always puts its own order back (an earlier version) is not answered for ever.
+        # A device that always puts its own order back (an earlier version) is not answered for ever. An order
+        # the person changed here since the last exchange is no answer.
         sent = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout-sent'").fetchone()
         sent,this = json.loads(sent[0]) if sent else ['',0],digest(mine)
         if needed and there is not None:
-            sent = [this,sent[1]+1 if sent[0]==this else 1]
+            moved = not _in_order(local['root']['order'],known.get('root',{}).get('order',()))
+            sent = [this,sent[1]+1 if sent[0]==this and not moved else 1]
             needed = sent[1]<=3
         changes = [{'op':'delete','uid':key} for key in listed if key not in current and (key in known or key in deleted)]
         if needed or changes or any(listed.get(key)!=item for key,item in shown.items()):

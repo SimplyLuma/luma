@@ -224,9 +224,57 @@ class DeletedFoldersTests(FolderDeleteTests):
         self.a.trash_folder(folder); self.quiet()
         self.assertEqual(self.b.get_note('late').folder_id, folder)
         self.page(self.a, 'late', folder, 'Old'); self.quiet()
-        self.assertNotIn(folder, self.account.items)
+        self.assertIn(folder, self.account.items)
         self.b.rename_folder(folder, 'Again'); self.quiet()
         self.assertEqual((self.names(self.a), self.names(self.b)), ({'Again'}, {'Again'}))
+
+    def test_an_order_the_person_changes_again_and_again_is_always_sent(self):
+        one, two = self.a.create_folder('One').id, self.a.create_folder('Two').id
+        self.quiet()
+        order = lambda store: [item.id for item in store.root_items()]
+        for turn in range(12):
+            store, first, then = (self.a, one, two) if turn % 2 else (self.b, two, one)
+            store.place_root('folder', first, 'folder:' + then)
+            self.quiet()
+            self.assertEqual((order(self.a), order(self.b)), ([first, then],) * 2, turn)
+
+    def test_a_folder_that_came_back_with_a_page_is_the_same_on_every_device(self):
+        outer, folder, other = (self.a.create_folder(name).id for name in ('Outer', 'Old', 'Other'))
+        self.a.move_folder(folder, outer)
+        self.quiet()
+        self.b.set_folder_favorite(folder, True); self.sync.run(self.b)
+        self.page(self.b, 'late', folder, 'Old')
+        self.a.trash_folder(outer); self.sync.run(self.a); self.sync.run(self.b)
+        self.page(self.a, 'late', folder, 'Old'); self.quiet()
+        self.b.place_root('folder', folder, 'folder:' + other); self.quiet()
+        self.assertEqual(NotesLayoutSync.snapshot(self.a), NotesLayoutSync.snapshot(self.b))
+        self.assertEqual(self.names(self.a), {'Old', 'Other'})
+
+    def test_a_page_the_account_does_not_have_brings_no_folder_back(self):
+        folder = self.a.create_folder('Old').id
+        self.quiet()
+        self.page(self.b, 'mine', folder, 'Old')
+        self.a.trash_folder(folder); self.sync.run(self.a)
+        for _ in range(2):
+            self.sync.run(self.b, pages=(set(), set()))
+        self.assertNotIn(folder, self.account.items)
+        self.assertEqual(self.names(self.b), {'Old'})
+
+    def test_what_was_deleted_while_another_account_was_signed_in_is_not_deleted_from_this_one(self):
+        folder = self.a.create_folder('Old').id
+        self.quiet()
+        self.b.trash_folder(folder)
+        self.sync.run(self.b, account_wins=True)
+        self.quiet()
+        self.assertEqual((self.names(self.a), self.names(self.b)), ({'Old'}, {'Old'}))
+
+    def test_a_library_that_goes_to_another_account_deletes_nothing_there(self):
+        folder = self.a.create_folder('Old').id
+        self.quiet()
+        self.b.trash_folder(folder)
+        self.b.forget_layout()
+        self.quiet()
+        self.assertEqual((self.names(self.a), self.names(self.b)), ({'Old'}, {'Old'}))
 
     def test_an_order_that_is_always_put_back_is_not_answered_for_ever(self):
         self.page(self.a, 'one', None, ''); self.page(self.a, 'two', None, '')
