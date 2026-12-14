@@ -58,6 +58,16 @@ class OldPlace(unittest.TestCase):
         self.assertEqual([w.now("Desk"), w.now("Lap")], [self.has("a", "lap")] * 2)
 
     @each
+    def test_the_app_wrote_by_itself_on_both(self, old):
+        """Used on neither side: the account's state stays, whoever sent last (decision 2)."""
+        w = self.world(Desk=old, Lap=old)
+        w.use("Desk", self.lib("a")); w.round(); w.t += 100
+        w.start("Desk", "new"); w.sync("Desk"); w.put("Desk", self.lib("a", "itself on desk")); w.sync("Desk")
+        w.t += 100; w.put("Lap", self.lib("a", "itself on lap")); w.sync("Lap")
+        w.round("Desk"); w.start("Lap", "new"); w.round()
+        self.assertEqual([w.now("Desk"), w.now("Lap")], [self.has("a", "itself on desk")] * 2)
+
+    @each
     def test_separate_documents_sent_to_both_places(self, old):
         w = self.world(Desk=old, Lap=old)
         w.use("Desk", {**self.lib("a")}); w.round()

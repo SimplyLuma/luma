@@ -194,7 +194,10 @@ class OldPlace:
         self._tell_old(target, head)
         record, _ids = self._settled_olds(target, head)
         before = self._files_then(target, record) if self._follows(target, old["snapshot"], old.get("parent"), record) else None
-        return remote, self._decide(target, before, look, remote, old_place=True) if before else Decision(Act.SEND, "remote", reason="unknown-order")
+        choice = self._decide(target, before, look, remote, old_place=True) if before else Decision(Act.SEND, "remote", reason="unknown-order")
+        if choice.act is Act.TAKE and choice.reason == "nobody-used":
+            choice = Decision(Act.SEND, "remote", reason="nobody-used")         # what the account has stays, and that is here
+        return remote, choice
 
     def _old_account(self, target: Target, old: dict, head: dict | None, remote: dict, taken: dict, act: Act) -> dict | None:
         """What this device and the account have in common once ``taken`` from the old place is in the folder: the account's
