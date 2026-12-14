@@ -120,7 +120,7 @@ class Gate:
                     rows.append((f"{part}-{at:06}", [part, str(at), str(at + PIECE)]))
         if "stops" in self.parts:
             rows += [(f"stops-{i:02}-{fault}-{then}", ["stops", name, fault, then])
-                     for i, name in enumerate(steps.SCENARIOS) for fault in ("crash", "full") for then in ("alone", "then")]
+                     for i, name in enumerate(steps.SCENARIOS) for fault in ("crash", "full", "power", "dark") for then in ("alone", "then")]
         return rows
 
     def one(self, name: str, args: list[str], path: Path) -> None:

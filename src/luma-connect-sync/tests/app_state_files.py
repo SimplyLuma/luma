@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import stat
 import sqlite3
 import sys
 import threading
@@ -21,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from app_state_histories import START, Killed
-from app_state_model import DB, Content, Fault, as_db, is_db, is_large
+from app_state_model import DB, SETTINGS, Content, Fault, as_db, is_db, is_large
 from fake_hub import FakeHub, serve
 from harness import OWNER, enrol_fake, temporary_root
 
@@ -47,11 +50,50 @@ def pad(value: str) -> bytes:
 
 
 class Faults:
-    """Ends the process at its n-th write, or fills the disk from there on. Only writes of the thread that syncs count."""
+    """Ends the process at its n-th write, or fills the disk from there on. Only writes of the thread that syncs count.
+
+    ``power`` and ``dark``: the power goes. What was written since this pass began and not brought to the disk (fsync, syncfs) is
+    an empty file then; with ``dark`` the renames nobody waited for never happened, though what was deleted after them is gone."""
+    STOPS = ("crash", "power", "dark")
 
     def __init__(self, pkg, kind: str, at: int, between=None) -> None:
         self.pkg, self.kind, self.left, self.between, self.over = pkg, kind, at, between, False
         self.thread = threading.get_ident()
+        self.written: set[tuple[int, int]] = set()
+        self.renames: list[tuple[str, str, bytes | None]] = []
+
+    # -- what is on the disk
+    def wrote(self, opened) -> None:
+        info = os.fstat(opened if isinstance(opened, int) else opened.fileno())
+        if stat.S_ISREG(info.st_mode):
+            self.written.add((info.st_dev, info.st_ino))
+
+    def synced(self, descriptor) -> None:
+        info = os.fstat(descriptor if isinstance(descriptor, int) else descriptor.fileno())
+        self.written.discard((info.st_dev, info.st_ino))
+        if stat.S_ISDIR(info.st_mode):
+            self.renames = [row for row in self.renames if not os.path.isdir(os.path.dirname(row[1])) or
+                            os.stat(os.path.dirname(row[1])).st_ino != info.st_ino]
+
+    def all_synced(self) -> None:
+        self.written, self.renames = set(), []
+
+    def renamed(self, source, destination) -> tuple[str, str, bytes | None]:
+        source, destination = os.path.abspath(os.fspath(source)), os.path.abspath(os.fspath(destination))
+        return source, destination, Path(destination).read_bytes() if os.path.isfile(destination) else None
+
+    def cut(self, root: Path) -> None:
+        for source, destination, before in reversed(self.renames) if self.kind == "dark" else ():
+            if os.path.lexists(destination) and not os.path.lexists(source) and os.path.isdir(os.path.dirname(source)):
+                os.rename(destination, source)
+                if before is not None:
+                    Path(destination).write_bytes(before)
+        for above, _folders, files in os.walk(root):
+            for name in files:
+                info = os.lstat(path := os.path.join(above, name))
+                if stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) in self.written:
+                    os.chmod(path, 0o600)
+                    os.truncate(path, 0)
 
     def tick(self, what: str, needs_room: bool) -> None:
         if self.kind == "" or threading.get_ident() != self.thread or self.kind == "race":
@@ -59,7 +101,7 @@ class Faults:
         self.left -= 1
         if self.left < 0:
             self.over = True
-        if self.over and self.kind == "crash":
+        if self.over and self.kind in self.STOPS:
             raise Killed(what)
         if self.over and needs_room:
             raise OSError(28, "No space left on device") if what != "state" else sqlite3.OperationalError("database or disk is full")
@@ -89,6 +131,8 @@ class Faults:
         for name in ("put", "delete", "set_mirror", "set_token"):
             if hasattr(self.pkg.engine.LocalState, name):
                 wrap(self.pkg.engine.LocalState, name, name != "delete", label="state")
+        if self.kind in ("power", "dark"):
+            self.watch_the_disk(patches)
         post, count = self.pkg.hub.Hub.post, [self.left]
 
         def send(this, path, body, **kw):
@@ -110,14 +154,51 @@ class Faults:
                 patch.stop()
 
 
+    def watch_the_disk(self, patches) -> None:
+        mine = lambda: threading.get_ident() == self.thread                 # noqa: E731
+
+        def after(owner, name, note, when=lambda *_a, **_k: True):
+            real = getattr(owner, name)
+
+            def call(*args, **kw):
+                noted = self.renamed(*args[:2]) if name in ("rename", "replace") and mine() and not kw else None
+                out = real(*args, **kw)
+                if mine() and when(*args, **kw):
+                    note(noted if noted else out if name in ("open", "sync_tree") else args[0])
+                return out
+            patches.append(mock.patch.object(owner, name, call))
+        after(os, "open", self.wrote, lambda _p, flags=0, *_a, **_k: bool(flags & (os.O_WRONLY | os.O_RDWR)))
+        for owner in (io, builtins):
+            after(owner, "open", self.wrote, lambda _f, mode="r", *_a, **_k: any(c in mode for c in "wax+"))
+        for name in ("rename", "replace"):
+            after(os, name, lambda row: isinstance(row, tuple) and self.renames.append(row))
+        for name in ("fsync", "fdatasync"):
+            if hasattr(os, name):
+                after(os, name, self.synced)
+        if sys.platform == "linux":             # syncfs: everything there is
+            prefix = self.pkg.appdata.__name__.rsplit(".", 1)[0]
+            for module in [m for n, m in sys.modules.items() if n.startswith(prefix + ".") and hasattr(m, "sync_tree")]:
+                after(module, "sync_tree", lambda _out: self.all_synced())
+
+
 class Files:
     """name: today (per file, the newest wins) or new (whole states)."""
 
     def __init__(self, name: str) -> None:
         self.name, self.older = name, os.environ.get("LUMA_OLD_SYNC", "")
 
+    # names an app may well use: not UTF-8 (where the file system has such names), what their written form looks like, a line's end
+    ODD = {"data/doc1.txt": os.fsdecode(b"data/d\xffc.txt") if sys.platform == "linux" else "data/d\u200bc.txt",
+           "data/doc2.txt": "data/a%FF\n.txt", "data/doc3.txt": "data/cafe\u0301 %41.txt"}
+    DCONF = "/" + APP.replace(".", "/") + "/"
+
     def start(self, world) -> None:
         self.w, self.root, self.fake = world, temporary_root(), FakeHub()
+        profile = world.h.get("profile", "")
+        self.odd = self.ODD if profile == "names" else {}
+        self.plain = {odd: rel for rel, odd in self.odd.items()}
+        self.dconf: dict[str, str] | None = {} if profile == "settings" or world.h.get("dconf") else None     # device -> value; else settings are a file
+        self.saved, self.fresh, self.faults = {}, set(), None
         self.server = serve(self.fake)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.patches = [mock.patch("time.time", self.clock)]
@@ -125,7 +206,8 @@ class Files:
         self.pkg = {d: package(self.older if self.name == "today" or d in world.old else "") for d in world.devices}
         self.pkg["Watch"] = package(self.older if self.name == "today" else "")
         for pkg in {id(p.appdata): p for p in self.pkg.values()}.values():
-            self.patches += [mock.patch.object(pkg.appdata, n, v) for n, v in (("MAX_FILE", LIMIT), ("dconf_paths", lambda _app: [])) if hasattr(pkg.appdata, n)]
+            self.patches += [mock.patch.object(pkg.appdata, n, v) for n, v in (("MAX_FILE", LIMIT), ("dconf_paths", self.dconf_paths),
+                                                                                  ("dconf_dump", self.dconf_dump), ("dconf_load", self.dconf_load)) if hasattr(pkg.appdata, n)]
         self.real_time = time.time
         for patch in self.patches:
             patch.start()
@@ -164,6 +246,23 @@ class Files:
     def clock(self) -> float:
         d = self.active if threading.get_ident() == self.thread else ""
         return (self.w.now + self.w.skew[d]) / 1000 if hasattr(self.w, "skew") else START / 1000
+
+    def dconf_paths(self, _app) -> list[str]:
+        return [self.DCONF] if (self.dconf or {}).get(self.active) else []
+
+    def dconf_dump(self, _path) -> str:
+        value = (self.dconf or {}).get(self.active)
+        return f"[/]\nvalue='{value}'\n" if value else ""
+
+    def dconf_load(self, _path, dump: str) -> None:
+        """Two calls of dconf(1): the settings are away between them."""
+        tick = self.faults.tick if self.faults else lambda *_a: None
+        tick("dconf", False)
+        self.dconf.pop(self.active, None)
+        tick("dconf", False)
+        if found := re.search(r"#\d+", dump):
+            self.dconf[self.active] = found[0]
+        tick("dconf", False)
 
     def restart(self, d) -> None:
         """The sync process starts again from what is on the disk."""
@@ -215,8 +314,12 @@ class Files:
         folder = self.folder(d)
         stamp = (self.w.now + self.w.skew[d]) * 1_000_000
         for rel in before.keys() | after.keys():
-            path = folder / rel
+            path = folder / self.odd.get(rel, rel)
             if before.get(rel) == after.get(rel):
+                continue
+            if rel == SETTINGS and self.dconf is not None:
+                folder.mkdir(parents=True, exist_ok=True)
+                self.dconf.pop(d, None) if rel not in after else self.dconf.update({d: after[rel]})
                 continue
             if rel not in after:
                 path.unlink(missing_ok=True)
@@ -270,6 +373,7 @@ class Files:
             if not path.is_file() or path.name.endswith(("-wal", "-shm", "-journal")):
                 continue
             rel = str(path.relative_to(folder))
+            rel = self.plain.get(rel, rel)
             out[rel] = self.database(path) if is_db(rel) else path.read_bytes().split(b"\n")[0].decode()
         return out
 
@@ -296,7 +400,9 @@ class Files:
 
     def read(self, d):
         content = self.content(self.folder(d))
-        return content or (None if content is None else {})
+        if content is not None and (self.dconf or {}).get(d):
+            content[SETTINGS] = self.dconf[d]
+        return content
 
     def large(self, d) -> set[str]:
         """The files over the limit that are on this device, in the folder or beside it."""
@@ -306,7 +412,7 @@ class Files:
 
     def own(self, d) -> str:
         path = self.folder(d) / "cache/thumbs"
-        return path.read_text() if path.exists() else "gone"
+        return "" if d in self.fresh else path.read_text() if path.exists() else "gone"
 
     def account(self) -> list[Content]:
         """The account's state, read as a device that was just added would."""
@@ -351,6 +457,8 @@ class Files:
             if any(v is None for v in large.values()):
                 return None
             content = {**(self.content(place) or {}), **large}
+            if self.dconf is not None and (found := re.search(r"#\d+", "".join((manifest.get("dconf") or {}).values()))):
+                content[SETTINGS] = found[0]
             self.cache[record["snapshot"]] = content
         return self.cache[record["snapshot"]]
 
@@ -407,6 +515,11 @@ class Files:
         """What the account and the devices hold: bytes there, files here."""
         with self.fake.lock:
             return len(self.fake.everything()), sum(1 for d in self.w.devices for _p in (self.root / d).rglob("*"))
+
+    def notice(self, d):
+        self.zone(self.dev[d], self.target(d))
+        with self.only_app(d):
+            return self.dev[d].appdata.overview()[0]["notice"]
 
     # -- what the person chooses
     def asked(self, d, call) -> str:
@@ -466,6 +579,49 @@ class Files:
         shutil.rmtree(folder, ignore_errors=True)
         aside.rename(folder)
 
+    def reinstall(self, d, how: str, keep: Content) -> None:
+        """The app is removed with its files and installed again: no folder yet, or a new one with ``keep``; ``reset``: the same folder, emptied."""
+        folder = self.folder(d)
+        if how == "reset":
+            for part in ("data", "config"):
+                shutil.rmtree(folder / part, ignore_errors=True)
+            return
+        self.fresh.add(d)
+        aside = folder.with_name("removed")             # so that the new folder can't get the old one's inode
+        folder.rename(aside)
+        if how != "none":
+            folder.mkdir()
+            self.write(d, {}, keep)
+        shutil.rmtree(aside)
+
+    # -- the Hub
+    def hub(self, what: str, value: int = 0) -> None:
+        with self.fake.lock:
+            accounts = self.fake.accounts
+            if what == "save":
+                self.saved = copy.deepcopy(accounts)
+            elif what == "clock":
+                self.fake.ahead = value
+            elif what == "restore":             # everything it had, and nothing since
+                accounts.clear()
+                accounts.update(copy.deepcopy(self.saved))
+            elif what == "older":               # one that serves old records as if they were new
+                for name, account in self.saved.items():
+                    for ident, zone in account["zones"].items():
+                        now = accounts[name]["zones"].get(ident)
+                        for record, row in zone["records"].items() if now else ():
+                            if (is_now := now["records"].get(record)) and is_now["version"] > row["version"]:
+                                now["records"][record] = {**row, "seq": self.fake.bump(accounts[name])}
+                                now["seq"] = accounts[name]["seq"]
+                            for blob, body in zone["blobs"].items():
+                                now["blobs"].setdefault(blob, body)
+        if what in ("restore", "older"):        # the judge looks with the eyes of a device that was never there before
+            db = self.dev["Watch"].local.db
+            for table in [t for t, in db.execute("SELECT name FROM sqlite_master WHERE type='table'") if t in ("mirror", "floors", "seqs", "marks", "tokens")]:
+                db.execute(f"DELETE FROM {table}")
+            db.commit()
+            self.restart("Watch")
+
     def backup(self, d) -> None:
         there = self.root / f"backup-{d}"
         shutil.rmtree(there, ignore_errors=True)
@@ -483,7 +639,10 @@ class Files:
         was, self.active = self.active, d
         faults = Faults(self.pkg[d], fault, at, lambda: self.w.between(other))
         try:
-            return self.one(d, faults)
+            result = self.one(d, faults)
+            if self.read(d) is not None:
+                self.fresh.discard(d) if self.folder(d).joinpath("cache/thumbs").exists() else None
+            return result
         finally:
             self.active = was
 
@@ -500,7 +659,7 @@ class Files:
 
     def guarded(self, d, faults, call) -> str:
         pkg, dev = self.pkg[d], self.dev[d]
-        self.fired = False
+        self.fired, self.faults = False, faults
         offline = d in self.w.offline
 
         def off(*_a, **_k):
@@ -512,12 +671,14 @@ class Files:
                     call()
                 finally:
                     self.fired = faults.over
-                if faults.over and faults.kind == "crash":
+                if faults.over and faults.kind in faults.STOPS:
                     raise Killed                # it was caught on the way: the process is gone all the same
             return "ok"
         except Killed:
             self.w.dirty.add(d)
             dev.local.db.close()
+            if faults.kind in ("power", "dark"):
+                faults.cut(self.root / d)
             self.restart(d)
             return "killed"
         except (pkg.hub.Offline, pkg.appdata.SnapshotAborted):

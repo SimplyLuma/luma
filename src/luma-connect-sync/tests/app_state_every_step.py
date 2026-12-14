@@ -89,7 +89,7 @@ def history(name: str, fault: str, at: int, then: bool) -> dict:
     return {"seed": name, "profile": f"{fault}@{at}", "app": "", "devices": ["Desk", "Lap"], "old": list(old), "steps": out}
 
 
-def every(name: str, only: str = "", faults: tuple = ("crash", "full"), thens: tuple = (False, True)) -> dict[str, tuple[int, str]]:
+def every(name: str, only: str = "", faults: tuple = ("crash", "full", "power", "dark"), thens: tuple = (False, True)) -> dict[str, tuple[int, str]]:
     """Causes: (how often, the shortest history)."""
     found: dict[str, tuple[int, str]] = {}
     runs = 0

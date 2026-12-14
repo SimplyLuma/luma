@@ -23,14 +23,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app_state_model import DB, Content, Fault, Oracle, allowed, combined, edit, is_db, is_large, key, rows_of, separate, show, together, torn  # noqa: E402
+from app_state_model import DB, SETTINGS, Content, Fault, Oracle, allowed, combined, edit, is_db, is_large, key, rows_of, separate, show, together, torn  # noqa: E402
 
 NAMES = ("Desk", "Lap", "Tab")
 ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=REASON,REASON
+OFFERS = ("merges", "picks", "largemerges")      # where it is looked at what an app is offered
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
 PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first", "clear")
-FILES = ("older", "merges", "emptied", "picks")        # only with real folders
+FILES = ("older", "merges", "emptied", "picks", "again", "power", "hub", "dates", "settings", "names", "largemerges")        # only with real folders
 
 
 # ================================================================ histories
@@ -52,18 +53,35 @@ PROFILES = {
     "older": dict(edit=10, sync=9, open=1, wait=2, net=1, update=2, lose=1, back=1, crash=1),
     # the last device is new: the person opens the app there once, the last use of all, before it ever syncs
     "fresh": dict(edit=10, sync=8, open=1, wait=1, net=2, crash=1),
+    # the app is removed and installed again, or reset; it may be opened before Sync runs
+    "again": dict(edit=10, sync=9, open=1, wait=1, net=1, reinstall=4, crash=1),
+    "power": dict(edit=10, sync=6, open=1, wait=1, net=1, power=5, dark=5, pick=1),
+    # the Hub is put back to an earlier day, or serves old records as new ones
+    "hub": dict(edit=10, sync=10, open=1, wait=1, net=2, hubsave=3, hubback=3, seen=1),
+    # the Hub's date, the devices' dates
+    "dates": dict(edit=10, sync=8, wait=3, net=2, reboot=1, clock=2, hubclock=4, seen=4, pick=1),
+    # settings in dconf, beside the folder
+    "settings": dict(edit=10, sync=9, open=1, wait=1, net=1, crash=3, power=1, pick=1, bad=1),
+    "names": dict(edit=10, sync=9, open=1, wait=1, net=1, crash=2, pick=1),
+    # an app that merges, large files that only one device has, and time
+    "largemerges": dict(edit=10, sync=10, wait=4, net=1, merge=5, seen=2, pick=1),
     "all": dict(edit=14, sync=10, open=2, wait=3, net=3, reboot=1, clock=1, crash=3, full=1, race=1, bad=2, backup=1, restore=1, lose=1,
                 back=1, pick=1, seen=1, drop=1),
 }
 APPS = {"docs": ("doc",) * 5 + ("del-doc", "set", "set"), "library": ("add",) * 4 + ("play",) * 3 + ("drop", "set", "start", "start", "vacuum"),
-        "both": ("doc", "doc", "doc", "add", "add", "play", "set", "start", "del-doc")}
+        "both": ("doc", "doc", "doc", "add", "add", "play", "set", "start", "del-doc"),
+        "settings": ("set",) * 4 + ("doc",) * 3 + ("start",)}
+DATES = (24 * 200, -24 * 200, 24 * 4000, 26, -26, 0, 0, 0)      # what the Hub's clock is off; never what a device's can be off
 
 
 def generate(seed: int, profile: str) -> dict:
     rng = random.Random(f"{profile}:{seed}")
     devices = list(NAMES[:rng.choice((2, 2, 3))])
     app = rng.choice(("docs", "library", "library", "both"))
-    edits = APPS[app] + (("big", "big", "del-big") if profile in ("large", "all") else ()) + (("fat",) if profile == "large" and app != "docs" else ())
+    edits = APPS[app] + (("big", "big", "del-big") if profile in ("large", "all", "largemerges") else ()) + (("fat",) if profile == "large" and app != "docs" else ())
+    if profile in ("settings", "names"):
+        app = "settings" if profile == "settings" else "docs"
+        edits = APPS[app]
     weights, steps, n = PROFILES[profile], [], 0
     old = rng.sample(devices, rng.randint(1, len(devices))) if profile == "older" else []
 
@@ -81,6 +99,22 @@ def generate(seed: int, profile: str) -> dict:
         elif what in ("crash", "full", "race"):
             at = rng.choice((rng.randint(0, 12), rng.randint(0, 80)))
             steps.append(["sync", d, what, at] if what != "race" else ["sync", d, what, rng.randint(0, 4), rng.choice([o for o in devices if o != d])])
+        elif what in ("power", "dark"):
+            steps.append(["sync", d, what, rng.choice((rng.randint(0, 20), rng.randint(0, 80)))])
+        elif what == "reinstall":
+            n += 1
+            steps.append(["reinstall", d, rng.choice(("none", "empty", "equal", "equal", "reset")), rng.randint(1, 3), n])
+            if rng.random() < .5:
+                n += 1
+                steps.append(["edit", d, "first", 0, n] if app != "docs" else ["edit", d, "doc", rng.randint(1, 3), n])
+            if rng.random() < .7:
+                steps.append(["sync", d])
+        elif what == "hubsave":
+            steps.append(["hub", "save"])
+        elif what == "hubback":
+            steps.append(["hub", rng.choice(("restore", "restore", "older"))])
+        elif what == "hubclock":
+            steps.append(["hub", "clock", rng.choice(DATES)])
         elif what == "wait":
             steps.append(["wait", rng.choice((1, 5, 24, 24 * 20, 24 * 100))])
         elif what == "clock":
@@ -124,8 +158,14 @@ def told(step: list) -> str:
                            "start": f"the app starts and writes to its database (#{n}), nobody uses it", "vacuum": "the app rewrites its database, same rows",
                            "fat": "the library itself grows over the limit"}[kind]
     if what == "sync":
-        return f"{rest[0]}: syncs" + {"crash": f", killed at write {rest[2] if len(rest) > 2 else ''}", "full": ", the disk runs full on the way",
+        return f"{rest[0]}: syncs" + {"crash": f", killed at write {rest[2] if len(rest) > 2 else ''}",
+                                                     "power": f", the power goes at write {rest[2] if len(rest) > 2 else ''}", "dark": f", the power goes at write {rest[2] if len(rest) > 2 else ''}, renames too", "full": ", the disk runs full on the way",
                                       "race": f", {rest[3] if len(rest) > 3 else ''} syncs in between"}.get(rest[1] if len(rest) > 1 else "", "")
+    if what == "reinstall":
+        return f"{rest[0]}: the app is " + {"none": "installed again, not opened yet", "empty": "installed again, its folder is empty", "equal": "installed again with files like those before",
+                                           "reset": f"reset in its folder, and makes a new empty library (#{rest[3]})"}[rest[1]]
+    if what == "hub":
+        return "the Hub " + {"save": "is backed up", "restore": "is put back to its backup", "older": "serves the records of its backup as new ones", "clock": f"is {rest[-1]} h off"}[rest[0]]
     return {"open": "opens the app, or closes it", "net": "goes offline, or online again", "reboot": "restarts", "clock": "its clock jumps by {} h",
             "bad": "its folder is {}", "good": "its folder is there again", "backup": "a backup is made", "restore": "the backup is put back ({})",
             "lose": "is lost", "back": "is found again", "pick": "Use This Version", "merge": "the app merges the other state itself", "account": "goes to another account, or back", "seen": "sees the notice", "drop": "deletes a version",
@@ -168,6 +208,13 @@ class World:
         self.strict = True          # the order of all uses can be known and nobody chose a version or put a backup back
         self.trouble: list[str] = []
         self.count = Counter()
+        self.kept_at: dict[str, int] = {}
+        self.large_made: set[str] = set()       # every file over the limit there ever was
+        self.merged: list[tuple[str, int]] = []         # a version an app took in -> the state that holds both
+        self.turned: list[tuple[str, int]] = []         # a version a person turned down -> the state they chose
+        self.hub_saved: tuple | None = None
+        self.hub_lost: tuple[int, int] | None = None    # the account's state when the Hub went back, and how many uses there were
+        self.by_person: set[int] = set()        # states the person made something in
         adapter.start(self)
 
     def run(self) -> None:
@@ -182,6 +229,8 @@ class World:
     # -- what happens
     def step(self, step: list, where: str):
         what, d, *rest = step
+        if what == "hub":
+            return self.hub(d, *rest)
         if what == "wait":
             self.now += d * HOUR
             return False
@@ -219,6 +268,8 @@ class World:
             self.adapter.backup(d)
         elif what == "restore":
             return self.restore(d, *rest)
+        elif what == "reinstall":
+            return self.reinstall(d, *rest)
         elif what == "lose":
             if len(self.devices) - len(self.lost) < 2:
                 return False
@@ -233,6 +284,84 @@ class World:
                 self.adapter.update(d)
         elif what in ("pick", "drop", "seen"):
             return self.versions(d, what, *rest)
+
+    def reinstall(self, d: str, how: str, some: int, n: int):
+        """Decision 21. Only for a device whose folder was the account's state: what never was sent goes with the app."""
+        here = self.adapter.read(d)
+        if d in self.bad or d in self.open or d in self.dirty or d in self.old or not here or self.equal.get(d) != here:
+            return False
+        if how == "reset" and DB not in here:
+            how = "none"            # without a library, a reset is what a person deleting everything in the app looks like (8)
+        keep = dict([(r, v) for r, v in sorted(here.items()) if not is_db(r) and "/saves/" not in r and not is_large(v)][:some]) if how == "equal" else {}
+        if keep == here:
+            keep = {}
+        large = self.adapter.large(d)
+        self.adapter.reinstall(d, how, keep)
+        self.oracle.gone |= large - self.adapter.large(d)
+        self.joined.discard(d)                  # a first start: nothing in common with the account (newcomer, in sync())
+        self.elsewhere.discard(d)
+        if how == "reset":
+            keep = edit({}, "first", 0, n)
+            self.adapter.write(d, {}, keep)
+        new = self.oracle.by.get(key(keep)) is None
+        self.oracle.at[d] = self.oracle.add(keep, set(), d, f"{d}, installed again") if keep else 0
+        if new and keep:
+            self.oracle.nodes[self.oracle.at[d]].free = "made by the app itself"
+        if how == "reset":
+            self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
+            self.adapter.used(d)
+        self.count[f"installed again, {how}"] += 1
+
+    def hub(self, what: str, hours: int = 0):
+        if what == "clock":
+            self.strict = False                 # a time that can't be is no time (24): who was used last can't be told any more
+            self.adapter.hub("clock", hours * HOUR)
+            return None
+        if what == "save":
+            self.adapter.hub("save")
+            self.hub_saved = dict(self.seen_at), dict(self.newest), set(self.superseded)
+            return False
+        if self.hub_saved is None or self.dirty:
+            return False
+        before = self.oracle.account
+        holders = [d for d in self.devices if d not in self.lost and d not in self.bad and self.oracle.at.get(d) == before]
+        others = all(self.oracle.from_(before, self.oracle.at.get(d, 0)) for d in self.devices if d not in self.lost)
+        self.adapter.hub(what)
+        self.seen_at, self.newest, self.superseded = dict(self.hub_saved[0]), dict(self.hub_saved[1]), set(self.hub_saved[2])
+        self.strict, self.oracle.any_base = False, True
+        there = self.oracle.covered([c for _w, c in self.present()])
+        for node in self.oracle.nodes[1:]:
+            if node.number not in there:
+                node.free = "only the Hub had it, and it was put back"
+        content = next(iter(self.adapter.account()), {})
+        number = self.oracle.known(content)
+        if number is None:
+            raise Fault("mix", f"the Hub's older state is none a device ever made\n      {show(content)}")
+        self.oracle.account = number
+        if before and before != number and holders and others:
+            self.hub_lost = before, len(self.uses)
+        self.count[f"hub {what}"] += 1
+        return None
+
+    def offers(self, d: str) -> str:
+        """The version the app on this device would be given to merge."""
+        if d in self.old | self.open | self.offline | self.dirty | self.lost or d in self.bad:
+            return ""
+        return (self.adapter.other(d) or ("",))[0]
+
+    def check_offers(self, d: str, where: str) -> None:
+        """31, 31a, 31b: merged on one device is merged on those that took a state which holds the result; turned down is turned down."""
+        if not (offered := self.offers(d)):
+            return
+        at = self.oracle.at.get(d, 0)
+        for ident, number in self.turned:
+            if ident == offered and self.oracle.from_(at, number):
+                raise Fault("turned-down", f"{where}: {d}'s app is offered version {ident[:8]}, which the person turned down")
+        for ident, number in self.merged:
+            if ident == offered and self.oracle.from_(at, number) and at:
+                content = next((c for i, c, _s in self.adapter.versions(d) if i == ident), {})
+                if not {v for v in content.values() if is_large(v)} & (self.adapter.large(d) - set((self.adapter.read(d) or {}).values())):
+                    raise Fault("merged-again", f"{where}: {d}'s app is offered version {ident[:8]}, and its folder holds it already")
 
     def edit(self, d: str, kind: str, name: int, n: int):
         if self.oracle.at.get(d) and self.adapter.read(d) is None:
@@ -268,6 +397,9 @@ class World:
             self.strict = self.strict and d in self.joined      # never a common state: the account's wins over nothing, too
         else:
             self.oracle.edited(d, after, f"{d}, edit {n}")
+        self.large_made |= {v for v in after.values() if is_large(v)}
+        if kind in ("doc", "add", "big"):
+            self.by_person.add(self.oracle.at[d])
         if kind in PERSON:
             self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
             self.adapter.used(d)
@@ -281,12 +413,17 @@ class World:
         mine, number = self.oracle.at.get(d, 0), self.oracle.known(other)
         before = self.oracle.content(d)
         after = together(before, other, n)
+        twin = next((e for e in self.devices if e != d and self.oracle.at.get(e) == mine and self.offers(e) == ident), "")
         if after != before:
             self.adapter.write(d, before, after)
             self.oracle.at[d] = self.oracle.add(after, {mine, number}, d, f"{d}, merged {n}")
             self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
             self.adapter.used(d)
         self.adapter.merged(d, ident)
+        if twin and self.offers(twin) != ident and mine != self.oracle.at[d]:
+            raise Fault("merged-early", f"{d}'s app merged version {ident[:8]} and sent nothing yet, but {twin} isn't offered it any more")
+        if mine != self.oracle.at[d]:
+            self.merged.append((ident, self.oracle.at[d]))
         self.count["merged by the app"] += 1
 
     def near(self, d: str) -> int:
@@ -314,6 +451,8 @@ class World:
         if result in ("killed", "failed") and before is not None:
             self.stopped[d] = next(iter(self.adapter.account()), None), {v for v in before.values() if is_large(v)}
         self.count[f"sync {result}"] += 1
+        if first and result == "ok" and fault != "race" and theirs and mine and d not in self.offline and not was_open and d not in self.bad:
+            self.told_at_first(d, mine, before, where)
         if d not in self.offline and not fault and d not in self.old:
             self.failed[d] = 0 if result == "ok" else self.failed[d] + 1
             status, _reason = self.adapter.status(d) if "false-synced" not in ACCEPT else ("", "")
@@ -367,6 +506,18 @@ class World:
             self.count["own files away after a stop"] += self.adapter.own(d) != own     # until the next sync
         elif self.adapter.own(d) != own != "gone":
             raise Fault("own-files", f"{where}: files that never sync were touched: {own} -> {self.adapter.own(d)}")
+
+    def told_at_first(self, d: str, mine: int, before: Content, where: str) -> None:
+        """Decisions 1 and 30: a library the person made is never replaced without a word; what the app made by itself is, without one."""
+        now = self.adapter.read(d) or {}
+        replaced = any(now.get(rel) != value for rel, value in before.items() if rel != SETTINGS)
+        made = bool({mine, *self.oracle.ancestors(mine)} & self.by_person)
+        if not hasattr(self.adapter, "notice") or not replaced or any(c.get(rel) == value for c in [now] for rel, value in before.items() if rel == DB):
+            return
+        self.count["first sync over something"] += 1
+        notice = self.adapter.notice(d)
+        if made and not notice:
+            raise Fault("no-notice", f"{where}: what the person made on {d} was replaced, and nothing says so\n      {show(before)}\n      {show(now)}")
 
     def compare(self, d: str) -> None:
         """Remembers the folder if it is the account's state at this moment."""
@@ -455,6 +606,7 @@ class World:
                 self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"))
         before = self.adapter.read(d)
         done = self.adapter.pick(d, ident)
+        chosen = [i for i, c, _s in self.adapter.versions(d) if before and c == before] if done == "ok" and not fault else []
         self.count[f"pick {done}"] += 1
         if done == "refused":                   # the version was deleted meanwhile, or its database is elsewhere
             if self.adapter.read(d) != before:
@@ -475,6 +627,7 @@ class World:
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
             self.oracle.found(d, seen, "Use This Version")
+            self.turned = [row for row in self.turned if row[0] != ident] + [(i, self.oracle.at[d]) for i in chosen if i != ident]
             for other_one in {before, self.oracle.account} - {self.oracle.at[d]}:       # what it takes the place of, here and there
                 self.oracle.after.setdefault(self.oracle.at[d], set()).add(other_one)
 
@@ -545,6 +698,21 @@ class World:
                 if not self.bad and not self.ever_lost and not self.h["old"]:
                     raise Fault("large-gone", f"{where}: {holder} names {sorted(missing)}, and no device has it\n      {show(content)}")
         self.oracle.safe(present, self.lost, set(self.h["old"]), where)
+        self.only_copies(present, there, where)
+        if self.h["profile"] in OFFERS:
+            for d in sorted(self.synced):
+                self.check_offers(d, where)
+
+    def only_copies(self, present, there: set[str], where: str) -> None:
+        """31c: the only copy of a large file goes by the person's Delete alone, and it can be reached as long as it is there."""
+        if self.bad or self.ever_lost or self.h["old"] or "restore" in {s[0] for s in self.h["steps"]}:
+            return
+        named = {v for _w, content in present for v in content.values()}
+        for value in sorted(self.large_made - self.oracle.gone):
+            if value not in there:
+                raise Fault("only-copy", f"{where}: {value} is on no device any more, and nobody deleted it")
+            if value not in named:
+                raise Fault("only-copy", f"{where}: {value} is still on a device, in no folder and in no version")
 
     def known(self, content: Content, where: str) -> None:
         if self.oracle.known(content) is None and (self.h["old"] or not self.oracle.witness(content)):
@@ -555,6 +723,10 @@ class World:
         """Decision 11: the newest version of each device never goes by time."""
         listed = {i: row for d in self.devices if d not in self.lost and d not in self.old for i, row in self.adapter.kept(d).items()}
         self.newest |= listed
+        for ident, row in listed.items():               # kept again: its dates start again (29)
+            if ident in self.kept_at and self.kept_at[ident] != row[1]:
+                self.seen_at.pop(ident, None)
+            self.kept_at[ident] = row[1]
         for ident, (device, at) in self.newest.items():
             if any(other != ident and row[0] == device and row[1] >= at for other, row in listed.items()):
                 self.superseded.add(ident)
@@ -605,6 +777,16 @@ class World:
         if len(versions) > len(self.oracle.nodes):
             raise Fault("grows", f"{len(versions)} versions of {len(self.oracle.nodes)} states")
         self.last_used(new)
+        self.sent_again(new)
+
+    def sent_again(self, new: list[str]) -> None:
+        """Decision 23: the state a Hub lost when it was put back comes from the device that has it, unless someone worked on since."""
+        if not self.hub_lost or not new or len(self.uses) > self.hub_lost[1] or self.ever_lost or any(s[0] in ("pick", "reinstall") for s in self.h["steps"]):
+            return
+        final, before = self.oracle.at.get(new[0], 0), self.hub_lost[0]
+        if not self.oracle.from_(final, before) and not self.oracle.holds(final, before):
+            raise Fault("taken-back", f"the Hub went back, nobody changed anything, and the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
+                                      f"      and not on {show(self.oracle.nodes[before].content)}")
 
     def last_used(self, new: list[str]) -> None:
         if not self.strict or not self.uses or not new or self.h["old"] or self.ever_lost or \
