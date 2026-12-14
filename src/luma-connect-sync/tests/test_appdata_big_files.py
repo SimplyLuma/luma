@@ -216,18 +216,6 @@ class BigFileTests(test_sync.Base):
         self.sync(self.b)
         self.assertEqual((folder / "data/sub").read_bytes(), b"a file")
 
-    def test_over_the_budget_in_between(self) -> None:
-        folder = self.ready()
-        self.sync(self.a)
-        for number in range(6):
-            self.put(self.b, f"data/part{number}", b"p" * 900)
-        with mock.patch.object(appdata, "BUDGET", 4000):
-            self.sync(self.b)
-            self.assertEqual(len(list((folder / "data").glob("part*"))), 6)
-        self.sync(self.b)
-        self.assertEqual(len(list((folder / "data").glob("part*"))), 6)
-        self.assertEqual((folder / "data/list").read_bytes(), b"22")
-
     def test_a_link_that_is_refused(self) -> None:
         folder = self.ready()
         self.put(self.b, "data/images/disk", b"x" * 5000)

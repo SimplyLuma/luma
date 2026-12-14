@@ -1747,6 +1747,19 @@ class AppData:
                                    "winner": mine[0]["winner"]} if mine else None})
         return out
 
+    # -- for apps that merge by themselves
+    def other_state(self, app) -> dict | None:
+        """The newest other version the app hasn't merged yet: {id, device, time}. The same one until merged()."""
+        target = self._target(app)
+        done = self.local.get(f"merged:{target.app}", [])
+        return next(({key: row[key] for key in ("id", "device", "time")} for row in self.versions(target) if row["id"] not in done), None)
+
+    def merged(self, app, state: str) -> None:
+        """The app's own folder holds both now. The version stays."""
+        target = self._target(app)
+        done = [known for known in self.local.get(f"merged:{target.app}", []) if known != state]
+        self.local.put(f"merged:{target.app}", [*done, state][-200:])
+
     # -- one app, start to finish
     def _move(self, target: Target) -> None:
         """The first time after the update: what this device last had in common with the old place is where it goes on."""
@@ -1785,7 +1798,13 @@ class AppData:
         self._move(target)
         for label in (target.zone, target.old_zone):
             if self.engine.zone(label, create=False) is not None:
-                self.engine.fetch(label)
+                try:
+                    self.engine.fetch(label)
+                except HubError as error:
+                    if error.code != "zone_unknown" or label == target.zone:
+                        raise
+                    self.engine.local.forget_zone(self.engine.zone_id(label))       # another device emptied it meanwhile
+                    self.engine.refresh_zones()
         head = self.engine.get(target.zone, "head")[1]
         self._turned_up(target)
         back = app in self.local.get("foreign:app_data", [])
@@ -1835,19 +1854,19 @@ class AppData:
             choice, source = self._decide(base, look, remote), head
             if unseen and choice.reason == "not-used":
                 choice = Decision(Act.TAKE, "local", reason="one-side")         # the account's copy of them is what is in use
-            if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason == "same-result"):
+            if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
                 if head and fresh_head:         # the same here already (also: it was sent, only the answer was lost)
                     self._adopt_state(target, head, remote, look)
                     base_id, base = head["snapshot"], self.base_manifest(target)
                     continue
                 if not head and look["state"] and base is not None and str(base_id).startswith("old:"):
                     choice = Decision(Act.SEND, reason="one-side")      # the first state in the new place
-            if choice.act is Act.NOTHING and old and old["snapshot"] not in (self.info(app).get("old"), (head or {}).get("old")):
+            if (choice.act is Act.NOTHING or not head) and old and old["snapshot"] not in (self.info(app).get("old"), (head or {}).get("old")):
                 # A device from before version 3 wrote in the old place: a side of its own.
                 label, source, remote = target.old_zone, old, self.remote_manifest(target, old, target.old_zone)
                 remote = {**remote, "used": [old.get("device", ""), None, False] if old.get("opened", True) else None, "device": old.get("device", "")}
                 before = self._old_base(target)
-                choice = self._decide(before, look, remote) if before else Decision(Act.SEND, "remote", reason="unknown-order")
+                choice = self._decide(before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
                 if choice.act is Act.NOTHING:
                     self._note_old(target, old, remote)
                     continue

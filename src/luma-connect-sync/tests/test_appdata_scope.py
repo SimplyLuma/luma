@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""App data follows computers only, the device's declared class wins, and a card needs the app opened on both."""
+"""App data has the same rule on every kind of device, the device's declared class wins, and a card needs the app opened on both."""
 from __future__ import annotations
 
 import os
@@ -50,12 +50,12 @@ class AppDataScopeTests(unittest.TestCase):
         device.settings = lambda: Sync.settings(device)
         return device
 
-    def test_app_data_is_off_on_a_tv_and_a_handheld_whatever_was_stored(self) -> None:
-        for klass in ("tv", "handheld"):
-            device = self.fake(klass, {"categories": {"app_data": True}})
+    def test_app_data_is_on_unless_the_person_turned_it_off(self) -> None:
+        for klass in ("tv", "handheld", "computer"):
+            self.assertTrue(Sync.settings(self.fake(klass))["categories"]["app_data"], klass)
+            device = self.fake(klass, {"categories": {"app_data": False}})
             self.assertFalse(Sync.settings(device)["categories"]["app_data"], klass)
             self.assertEqual(Sync.recent_conflicts(device), [], "a card recorded before is not shown")
-        self.assertTrue(Sync.settings(self.fake("computer"))["categories"]["app_data"])
         self.assertEqual(len(Sync.recent_conflicts(self.fake("computer"))), 1)
 
 

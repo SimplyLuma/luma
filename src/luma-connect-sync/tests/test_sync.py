@@ -438,8 +438,8 @@ class DataTests(Base):
         self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
         self.assertFalse(self.b.local.get("conflicts"), "no card for a change the person never made")
         self.assertFalse(self.b.appdata.info("org.example.Kiln").get("conflict"))
-        self.assertEqual([p.read_text() for p in self.b.appdata.versions_root.rglob("recipe.txt")], ["written by the app on A\n"],
-                         "the other copy is still kept")
+        row, = self.b.appdata.versions(tb)
+        self.assertEqual((self.b.appdata.open_version(tb, row["id"]) / "data/documents/recipe.txt").read_text(), "written by the app on A\n")
 
     def test_both_changed_keeps_both(self) -> None:
         ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
@@ -456,26 +456,14 @@ class DataTests(Base):
         (tb.folder / "data/only-b.txt").write_text("b\n")
         self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
         self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
-        self.assertTrue((tb.folder / "data/only-a.txt").exists() and (tb.folder / "data/only-b.txt").exists())
-        kept = list(self.b.appdata.versions_root.rglob("recipe.txt"))
-        self.assertEqual([p.read_text() for p in kept], ["from A\n"], "the other side's copy is kept")
+        self.assertEqual([(tb.folder / f"data/only-{x}.txt").exists() for x in "ab"], [False, True], "B's state whole, never a mix")
         self.a.appdata.sync_app(ta, quiet=True)
-        self.assertEqual(tree(ta.folder).get("data/only-b.txt"), b"b\n")
-        self.assertEqual((ta.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
-        self.assertTrue(self.b.local.get("conflicts"))
-        siblings = self.a.appdata.siblings(ta)
-        self.assertEqual([(v["path"], v["label"].startswith("Version from Desktop")) for v in siblings], [("data/documents/recipe.txt", True)],
-                         "the losing copy is a labelled sibling on every device, never silently overwritten")
-        # Settings' versions page: the kept copy is listed, and Use this one… swaps it in, keeping what it replaces.
-        rows = self.b.appdata.kept_versions("org.example.Kiln")
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["files"], ["data/documents/recipe.txt"])
-        self.assertEqual(rows[0]["kept_until"] - rows[0]["at"], 30 * 86400)
-        self.b.appdata.use_version(tb, rows[0]["label"])
-        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from A\n")
-        after = self.b.appdata.kept_versions("org.example.Kiln")
-        self.assertEqual([r["files"] for r in after], [["data/documents/recipe.txt"]], "the replaced copy is kept in turn")
-        self.assertEqual([p.read_text() for p in self.b.appdata.versions_root.rglob("recipe.txt")], ["from B, newer\n"])
+        one, two = ({k: v for k, v in tree(t.folder).items() if not k.startswith("cache/") and not k.endswith(".lock")} for t in (ta, tb))
+        self.assertTrue(one == two)
+        for device, target in ((self.a, ta), (self.b, tb)):
+            row, = device.appdata.versions(target)
+            kept = device.appdata.open_version(target, row["id"])
+            self.assertEqual((row["device"], (kept / "data/documents/recipe.txt").read_text(), (kept / "data/only-a.txt").exists()), ("Desktop", "from A\n", True))
         with self.assertRaises(Exception):
             self.b.appdata.use_version(tb, "../../escape")
 

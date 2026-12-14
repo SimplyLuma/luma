@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An app's folder is one state: whole or not at all, the other kept whole, and nothing from the old place is lost."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_appdata_big_files as big  # noqa: E402
+from luma_connect_sync import appdata, device_data  # noqa: E402
+
+APP = big.APP
+
+
+class OneStateTests(big.test_sync.Base):
+    put, sync = big.BigFileTests.put, big.BigFileTests.sync
+
+    def setUp(self) -> None:
+        super().setUp()
+        for patch in (mock.patch.object(appdata, "MAX_FILE", 1000), mock.patch.object(appdata, "dconf_paths", lambda _app: [])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.a, self.b = self.device("Desktop"), self.device("Laptop")
+        self.a.account.setup(self.a.account.begin_setup().entropy)
+        self.joined(self.a, self.b)
+
+    def files(self, device) -> dict[str, bytes]:
+        folder = device.target(APP).folder
+        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+    def library(self, device, *rows: str) -> None:
+        path = device.target(APP).folder / "data/library"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS games(name)")
+            db.executemany("INSERT INTO games VALUES(?)", [(row,) for row in rows])
+        db.close()
+
+    def used(self, device) -> None:
+        time.sleep(0.01)
+        device.appdata.mark_opened(APP)
+
+    def two_libraries(self) -> tuple[dict, dict]:
+        """Both changed their library and a save named by it; B's state is sent last."""
+        patch = mock.patch.object(appdata, "MAX_FILE", 1 << 20)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.library(self.a, "one")
+        self.sync(self.a, self.b)
+        for device, name in ((self.a, "from a"), (self.b, "from b")):
+            self.library(device, name)
+            self.put(device, "data/saves/2", name.encode())
+            self.put(device, f"data/only {name}", b"1")
+            self.used(device)
+        mine, theirs = self.files(self.a), self.files(self.b)
+        self.sync(self.a, self.b, self.a)
+        return mine, theirs
+
+    def test_never_a_mix_and_the_other_is_kept_whole(self) -> None:
+        mine, theirs = self.two_libraries()
+        self.assertEqual(self.files(self.b), theirs)
+        self.assertEqual(self.files(self.a), theirs)
+        for device in (self.a, self.b):
+            row, = device.appdata.versions(device.target(APP))
+            self.assertEqual((row["device"], row["seen"]), ("Desktop", False))
+            kept = device.appdata.open_version(device.target(APP), row["id"])
+            self.assertEqual({p.relative_to(kept).as_posix(): p.read_bytes() for p in kept.rglob("*") if p.is_file()}, mine)
+
+    def test_use_this_version_and_back(self) -> None:
+        mine, theirs = self.two_libraries()
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            for want in (mine, theirs):
+                target = self.a.target(APP)
+                self.a.appdata.use_version(target, self.a.appdata.versions(target)[0]["id"])
+                self.sync(self.a, self.b, self.a)
+                self.assertEqual((self.files(self.a), self.files(self.b)), (want, want))
+                self.assertEqual(len(self.a.appdata.versions(target)), 1, "the one that was in use is kept, once")
+
+    def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
+        self.two_libraries()
+        target = self.a.target(APP)
+        with mock.patch.object(appdata, "targets", lambda _device="": {APP: target}):
+            notice = self.a.appdata.overview()[0]["notice"]
+            self.assertEqual((notice["device"], notice["winner"]), ("Desktop", "Laptop"))
+            later = time.time() + 4000 * 86400
+            with mock.patch.object(self.a.appdata, "now", lambda: int(later)):
+                self.a.appdata.prune_versions()
+            self.assertEqual(len(self.a.appdata.versions(target)), 1, "nobody saw it")
+            self.a.appdata.seen(APP, notice["id"])
+            self.assertIsNone(self.a.appdata.overview()[0]["notice"])
+            for days, left in ((89, 1), (91, 0)):
+                with mock.patch.object(self.a.appdata, "now", lambda days=days: int(time.time()) + days * 86400):
+                    self.a.appdata.prune_versions()
+                self.assertEqual(len(self.a.appdata.versions(target)), left)
+
+    def test_the_same_rows_in_another_file_are_no_change(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            self.library(self.a, "one", "two")
+            self.sync(self.a, self.b)
+            db = sqlite3.connect(self.b.target(APP).folder / "data/library", isolation_level=None)
+            db.execute("CREATE TABLE gone(x)"), db.execute("DROP TABLE gone"), db.execute("VACUUM")
+            db.close()
+            head = self.a.engine.get(self.a.target(APP).zone, "head")[1]["snapshot"]
+            self.sync(self.b, self.a)
+            self.assertEqual(self.a.engine.get(self.a.target(APP).zone, "head")[1]["snapshot"], head)
+
+    def test_a_large_database_stays_and_so_do_the_others(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        before = self.files(self.b)
+        self.put(self.a, "data/lib.db", b"x" * 5000)
+        self.put(self.a, "data/list", b"2")
+        self.sync(self.a, self.b)
+        self.assertEqual(self.files(self.b), before)
+        self.assertEqual([self.b.appdata.info(APP)[key] for key in ("state", "reason")], ["held", "large-database"])
+
+    def test_a_large_file_is_named_and_never_deleted(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        film = self.put(self.a, "data/film", b"x" * 5000)
+        self.sync(self.a, self.b)
+        self.assertEqual(self.files(self.b), {"data/list": b"1"})
+        self.put(self.b, "data/list", b"2")
+        self.sync(self.b, self.a)
+        self.assertEqual(self.files(self.a), {"data/list": b"2", "data/film": b"x" * 5000})
+        with mock.patch.object(appdata, "targets", lambda _device="": {APP: self.b.target(APP)}):
+            row, = self.b.appdata.overview()[0]["detail"]["large"]
+        self.assertEqual((row["path"], row["size"], row["here"]), ("data/film", 5000, False))
+        film.unlink()                                   # by the person, where it was
+        self.sync(self.a, self.b)
+        self.assertNotIn("data/film", self.b.appdata.base_manifest(self.b.target(APP))["files"])
+
+    def test_stopped_anywhere_nothing_is_lost(self) -> None:
+        """Killed at each request and each rename of A's update, then started again."""
+        for what in ("save", "upload", "rename"):
+            for at in range(1, 9):
+                with self.subTest(what=what, at=at):
+                    for name in ("x", "y"):
+                        self.put(self.a, "data/doc", f"{name} {what} {at}".encode())
+                    self.sync(self.a, self.b, self.a)
+                    self.put(self.a, "data/doc", f"a {what} {at}".encode()), self.put(self.b, "data/doc", f"b {what} {at}".encode())
+                    self.used(self.a), self.used(self.b)
+                    self.sync(self.b)
+                    place, calls = (os, "rename") if what == "rename" else (self.a.engine, what), []
+                    real = getattr(*place)
+
+                    def killed(*args, real=real, **more):
+                        calls.append(1)
+                        if len(calls) >= at:
+                            raise SystemExit
+                        return real(*args, **more)
+                    with mock.patch.object(*place, killed):
+                        try:
+                            self.sync(self.a)
+                        except SystemExit:
+                            pass
+                    self.sync(self.a, self.b, self.a)
+                    self.assertEqual(self.files(self.a), self.files(self.b))
+                    target = self.a.target(APP)
+                    every = {self.files(self.a)["data/doc"], *((self.a.appdata.open_version(target, row["id"]) / "data/doc").read_bytes()
+                                                              for row in self.a.appdata.versions(target))}
+                    self.assertLessEqual({f"{side} {what} {at}".encode() for side in "ab"}, every)
+
+    # -- the place older versions use
+    def older(self, device, name: str, data: bytes, opened: bool = True) -> None:
+        """What a version before 3 does with a change: the folder in the old place, per file, in the old form."""
+        target, engine = device.target(APP), device.engine
+        zone = engine.zone(target.old_zone)["zone"]
+        blob = list(engine.put_blob(zone, data))
+        files = {"data": {"t": "d", "m": 0o755}, name: {"t": "f", "s": len(data), "mt": 1, "m": 0o644, "h": appdata.hashlib.sha256(data).hexdigest(),
+                                                       "p": [blob + [0, len(data)]]}}
+        manifest = device.appdata.store_manifest(zone, {"v": 2, "app": APP, "owner": target.owner, "files": files, "arch_files": {}, "dconf": {},
+                                                        "device": "old-one", "created": 1}, None)
+        engine.fetch(target.old_zone)
+        self.assertTrue(engine.save(target.old_zone, "head", {"snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": "old-one",
+                                                              "owner": target.owner, "device_name": "Dell", "created": 1, "opened": opened})[0])
+
+    def test_the_old_place_is_a_side_of_its_own(self) -> None:
+        self.older(self.b, "data/list", b"from the old place")
+        self.sync(self.a, self.b)                       # new here: it comes in, and goes to the new place
+        self.assertEqual(self.files(self.b), {"data/list": b"from the old place"})
+        self.assertTrue(self.a.engine.get(self.a.target(APP).zone, "head")[1])
+        self.put(self.a, "data/list", b"newer")
+        self.used(self.a)
+        self.sync(self.a, self.b)
+        self.older(self.b, "data/list", b"late")        # a device that wasn't updated, after months
+        old = self.b.engine.get(self.b.target(APP).old_zone, "head")[1]["snapshot"]
+        self.sync(self.a, self.b, self.a)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"newer"},) * 2)
+        target = self.a.target(APP)
+        self.assertEqual([(self.a.appdata.open_version(target, row["id"]) / "data/list").read_bytes() for row in self.a.appdata.versions(target)], [b"late"])
+        self.assertEqual(self.b.engine.get(target.old_zone, "head")[1]["snapshot"], old, "never written again")
+        with mock.patch.object(self.a.appdata, "now", lambda: int(time.time()) + 91 * 86400):
+            self.sync(self.a)
+        self.a.engine.refresh_zones()
+        self.assertIsNone(self.a.engine.zone(target.old_zone, create=False))
+        self.sync(self.a, self.b)
+        self.assertEqual(self.files(self.b), {"data/list": b"newer"})
+
+    def test_both_places_have_an_owner(self) -> None:
+        target = self.a.target(APP)
+        self.assertEqual({device_data.type_of(target.zone), device_data.type_of(target.old_zone)}, {"app_data"})
+
+
+if __name__ == "__main__":
+    unittest.main()

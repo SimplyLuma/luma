@@ -104,24 +104,25 @@ class GoneTests(test_sync.Base):
         self.sync(self.a, state="waiting")
         self.assertTrue(self.looks_again())
         self.sync(self.a, self.b)
-        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2"},) * 2)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2", OTHER: "other 1"},) * 2)       # a new folder takes the account's state
         self.put(self.b, "data/more", "more")
         self.sync(self.b, self.a)
         self.back()                                     # what this one never had is kept, whatever is in use then
         self.both({NOTE: "note 1", OTHER: "other 1"})
-        self.assertEqual(self.kept(self.a), ["more", "note 2", "other 1"])
+        target = self.a.target(APP)
+        more = [self.a.appdata.open_version(target, row["id"]) / "data/more" for row in self.a.appdata.versions(target)]
+        self.assertIn("more", [path.read_text() for path in more if path.exists()], "the state before is kept whole")
 
     # -- the same folder: as ever
     def test_deleted_in_the_app(self) -> None:
         (self.folder / NOTE).unlink()
         self.both({OTHER: "other 1"})
-        (self.folder / OTHER).unlink()                  # the last one
+        (self.folder / OTHER).unlink()                  # the last one: an empty folder is no change
         self.sync(self.a, self.b)
-        self.assertEqual(self.files(self.b), {})
+        self.assertEqual(self.files(self.b), {OTHER: "other 1"})
         self.put(self.a, "list", "1")
         self.both({"list": "1"})
         (self.folder / "list").unlink()
-        self.both({})
         self.put(self.a, "settings", "set")
         self.put(self.a, "albums/one", "1")
         self.both({"settings": "set", "albums/one": "1"})
@@ -133,9 +134,9 @@ class GoneTests(test_sync.Base):
         shutil.copytree(self.folder, self.root / "own")
         shutil.rmtree(self.folder)
         (self.folder / "data").mkdir(parents=True)
-        self.both({})
-        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         want = {NOTE: "note 1", OTHER: "other 1"}
+        self.both(want)                                 # nobody deleted what a new folder lacks
+        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         self.both(want)
         (self.folder / "trash").mkdir()                 # the app's trash, and back
         os.replace(self.folder / NOTE, self.folder / "trash/note")
