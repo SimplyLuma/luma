@@ -302,6 +302,23 @@ class Trial(unittest.TestCase):
         self.assertEqual((self.notices / "1000.json").stat().st_mode & 0o777, 0o644)
         self.assertEqual(self.notices.stat().st_mode & 0o005, 0o005)
 
+    def test_the_note_is_asked_for_in_words_gdbus_takes_and_kept_until_shown(self):
+        self.notices.mkdir(exist_ok=True)
+        (self.notices / f"{os.getuid()}.json").write_text('{"id": "a1", "mod": "phosh", "text": "-Phosh did not start."}')
+        seen = Path(self.directory.name) / "state"
+        answers = [mock.Mock(returncode=1, stderr="no name")] * 3 + [mock.Mock(returncode=0, stderr="")]
+        with mock.patch.object(session_scope, "NOTICES", self.notices), \
+                mock.patch.object(session_scope, "NOTICE_RETRY", 0), \
+                mock.patch.object(session_scope, "state_root", return_value=seen), \
+                mock.patch.object(session_scope.subprocess, "run", side_effect=answers) as run:
+            self.assertFalse(session_scope.notice())
+            self.assertFalse((seen / "notice-seen").exists())
+            self.assertTrue(session_scope.notice())
+            self.assertFalse(session_scope.notice())  # once
+        words = run.call_args.args[0]
+        words = words[words.index("org.freedesktop.Notifications.Notify") + 1:]
+        self.assertEqual([word for word in words if word.startswith("-")], [])
+
     def test_a_first_start_still_loading_from_a_slow_disk_gets_more_time(self):
         self.answers, busy = False, [True]
         self.trials.loading = lambda: busy[0]

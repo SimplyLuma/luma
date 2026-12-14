@@ -26,10 +26,12 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 MODS = Path(os.environ.get("LUMA_MODS_SHARE", "/usr/share/luma/mods"))
 SESSIONS = Path("/run/systemd/sessions")
+NOTICE_RETRY = 3.0  # seconds
 NOTICES = Path(os.environ.get("LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"))
 JOURNAL = "session-scope.json"
 UNSCOPABLE = ("/org/gnome/shell/", "/org/project-luma/")
@@ -196,11 +198,20 @@ def notice() -> bool:
     seen = state_root() / "notice-seen"
     if _read(seen).strip() == note["id"]:
         return False
-    subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
-                    "--object-path", "/org/freedesktop/Notifications",
-                    "--method", "org.freedesktop.Notifications.Notify", "Mods", "0", "org.projectluma.Mods",
-                    "Back in Prairie", str(note["text"]), "[]", "{}", "-1"],
-                   capture_output=True, check=False, timeout=30)
+    # "@i -1": a bare -1 is an option to gdbus, which then calls nothing.
+    command = ["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
+               "--object-path", "/org/freedesktop/Notifications",
+               "--method", "org.freedesktop.Notifications.Notify", "Mods", "0", "org.projectluma.Mods",
+               "Back in Prairie", str(note["text"]).lstrip("-"), "[]", "{}", "@i -1"]
+    for attempt in range(3):  # the shell may still be starting
+        if attempt:
+            time.sleep(NOTICE_RETRY)
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        if done.returncode == 0:
+            break
+    else:
+        print(f"the note was not shown: {done.stderr.strip()[:200]}", file=sys.stderr)
+        return False
     _write(seen, note["id"] + "\n")
     return True
 
