@@ -43,6 +43,10 @@ if {checkpoint_first}: db.execute('pragma wal_checkpoint(truncate)')
 for i in range({rows}): db.execute('insert into t values (randomblob({size}))')
 os._exit(0)"""], check=True)
 
+    def large(self, device) -> list:
+        """The large files this device keeps for versions."""
+        return sorted(device.target(APP).folder.parent.glob(".*.luma-sync-large/*"))
+
     def test_the_accounts_log_beside_a_large_database(self) -> None:
         """A -wal of the account's small copy must not land beside this device's large database: SQLite replays it."""
         with mock.patch.object(appdata, "MAX_FILE", 100_000):
@@ -57,7 +61,8 @@ os._exit(0)"""], check=True)
             time.sleep(0.01)
             self.killed_writer(theirs, 3, 500)                        # A writes too, its -wal changes
             self.sync(self.a, self.b)
-            db = sqlite3.connect(mine)
+            kept, = self.large(self.b)                                # B's whole library went with B's version
+            db = sqlite3.connect(kept)
             try:
                 count = db.execute("select count(*) from t where x = ?", (b"precious" * 60,)).fetchone()[0]
                 check = db.execute("pragma integrity_check").fetchone()[0]
@@ -86,10 +91,13 @@ os._exit(0)"""], check=True)
         mine = self.put(self.b, "data/disk", b"x" * 5000)
         theirs = self.put(self.a, "data/disk", b"another file, made on A")
         self.sync(self.a, self.b)
+        self.assertEqual(mine.read_bytes(), b"another file, made on A")     # one state, whole
+        kept, = self.large(self.b)
+        self.assertEqual(kept.stat().st_size, 5000)
         mine.unlink()
         self.sync(self.b, self.a)
-        kept = [p for d in (self.a, self.b) for p in d.appdata.versions_root.rglob("disk")]
-        self.assertTrue(theirs.exists() or kept, "A's own file is gone everywhere")
+        self.assertFalse(theirs.exists())                                   # deleted by hand, after it had arrived
+        self.assertTrue(kept.exists())
 
     def test_shrinking_over_a_change_never_seen(self) -> None:
         self.put(self.a, "data/disk", b"v1")
@@ -98,11 +106,8 @@ os._exit(0)"""], check=True)
         time.sleep(0.01)
         self.put(self.a, "data/disk", b"A's work")
         self.sync(self.a, self.b)
-        time.sleep(0.01)
-        mine.write_bytes(b"B's")
-        self.sync(self.b, self.a)
-        everywhere = [p.read_bytes() for p in self.root.rglob("disk")]
-        self.assertIn(b"A's work", everywhere)
+        self.assertEqual(mine.read_bytes(), b"A's work")
+        self.assertEqual([p.read_bytes() for p in self.large(self.b)], [b"x" * 5000])
 
     def test_a_log_made_during_the_update(self) -> None:
         self.put(self.a, "data/lib.db", b"1")

@@ -258,12 +258,11 @@ class BigFileTests(test_sync.Base):
         self.sync(self.a, self.b)
         disk = self.put(self.b, "data/images/disk", b"x" * 5000)
         self.put(self.a, "data/images", b"a file")
-        self.sync(self.a)
-        try:
-            self.sync(self.b)
-        except appdata.SnapshotAborted:
-            pass
-        self.assertEqual(disk.read_bytes(), b"x" * 5000)
+        self.sync(self.a, self.b)
+        self.assertEqual(self.b.target(APP).folder.joinpath("data/images").read_bytes(), b"a file")
+        kept, = self.b.appdata._large_place(self.b.target(APP)).iterdir()
+        self.assertEqual(kept.read_bytes(), b"x" * 5000)            # with B's version
+        self.assertFalse(disk.exists())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One test per cause that the generated histories (app_state_histories.py) found in AppData."""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_appdata_room as room  # noqa: E402
+from luma_connect_sync import appdata  # noqa: E402
+
+APP = room.APP
+
+
+class WholeTests(room.one.OneStateTests):
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(appdata, "targets", lambda device="": {APP: (self.a if device == self.a.appdata.device else self.b).target(APP)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def large(self, device) -> list[bytes]:
+        """What the device keeps beside the folder for versions."""
+        return [path.read_bytes()[:1] for path in sorted(device.appdata._large_place(device.target(APP)).glob("*"))]
+
+    def test_two_large_files_of_one_name(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.a, "data/disc", b"a" * 5000), self.put(self.a, "data/list", b"a")
+        inode = self.put(self.b, "data/disc", b"b" * 5000).stat().st_ino
+        self.put(self.b, "data/list", b"b")
+        self.used(self.a)
+        self.sync(self.a, self.b)
+        self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"a"}, [b"b"]))
+        self.assertEqual([row["path"] for row in self.b.appdata._elsewhere(self.b.target(APP))], ["data/disc"])
+        version, = self.b.appdata.versions(self.b.target(APP))
+        self.b.appdata.use_version(self.b.target(APP), version["id"])
+        self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"b", "data/disc": b"b" * 5000}, []))
+        self.assertEqual((self.b.target(APP).folder / "data/disc").stat().st_ino, inode)        # never copied
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.large(self.a)), ({"data/list": b"b"}, [b"a"]))
+
+    def test_a_large_file_goes_with_its_last_version(self) -> None:
+        self.test_two_large_files_of_one_name()
+        target = self.a.target(APP)
+        self.a.appdata._prune_large(target)
+        self.assertEqual(self.large(self.a), [b"a"])
+        for version in self.a.appdata.versions(target):
+            self.a.appdata._forget_version(target, version["id"])
+        self.a.appdata._prune_large(target)
+        self.assertEqual(self.large(self.a), [])
+
+    def test_the_same_large_file_stays_where_it_is(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.a, "data/disc", b"a" * 5000), self.put(self.a, "data/list", b"a")
+        inode = self.put(self.b, "data/disc", b"a" * 5000).stat().st_ino
+        self.put(self.b, "data/list", b"b")
+        self.used(self.a)
+        self.sync(self.a, self.b)
+        self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"a", "data/disc": b"a" * 5000}, []))
+        self.assertEqual((self.b.target(APP).folder / "data/disc").stat().st_ino, inode)
+
+    def test_the_other_state_is_the_same_until_it_is_merged(self) -> None:
+        self.two_libraries()
+        target, first = self.a.target(APP), self.a.appdata.other_state(APP)
+        place = self.a.appdata.open_version(APP, first["id"])
+        self.library(self.a, "later a"), self.library(self.b, "later b"), self.used(self.a), self.used(self.b)
+        self.sync(self.a, self.b, self.a, self.b)
+        self.assertGreater(len(self.a.appdata.versions(target)), 1)                 # a newer one waits
+        self.b.engine.fetch(target.zone)
+        self.b.appdata.delete_version(APP, first["id"])                             # tidied away on another device
+        self.a.engine.fetch(target.zone)
+        later, month = time.time, 30 * 86400
+        with mock.patch.object(appdata.time, "time", lambda: later() + month):      # past the week an opened one stays
+            self.a.appdata.prune_versions()
+        again = appdata.AppData(self.a.engine, self.a.local, self.a.appdata.device, self.a.appdata.device_name)     # the service restarts
+        again.versions_root = self.a.appdata.versions_root
+        self.assertEqual(again.other_state(APP), first)
+        self.assertTrue((again.open_version(APP, first["id"]) / "data/library").is_file())
+        again.merged(APP, first["id"])
+        second = again.other_state(APP)
+        self.assertNotIn(second, (first, None))
+        again.delete_version(APP, second["id"])                                     # by the person, here
+        self.assertNotEqual(again.other_state(APP), second)
+
+    def test_the_other_state_has_this_devices_large_files(self) -> None:
+        self.test_two_large_files_of_one_name()
+        self.sync(self.b)
+        target, other = self.a.target(APP), self.a.appdata.other_state(APP)
+        place = self.a.appdata.open_version(APP, other["id"])
+        self.assertEqual((place / "data/disc").read_bytes(), b"a" * 5000)
+        self.a.appdata.use_version(target, other["id"])
+        self.assertEqual((target.folder / "data/disc").stat().st_nlink, 1)          # the app writes in no other file
+        self.assertEqual(self.a.appdata.only_elsewhere(APP), [])
+
+    def test_a_folder_that_cant_be_read_for_a_while(self) -> None:
+        """What changed beside it doesn't go out with the old version of what's in it; a file deleted in it later is deleted."""
+        self.put(self.a, "data/list", b"1"), self.put(self.a, "config/x", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/list", b"2"), self.put(self.b, "config/x", b"2")
+        closed = self.b.target(APP).folder / "data"
+        closed.chmod(0)
+        self.addCleanup(lambda: closed.exists() and closed.chmod(0o700))
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.b.appdata.info(APP)["reason"]), ({"data/list": b"1", "config/x": b"1"}, "unreadable"))
+        closed.chmod(0o700)
+        (closed / "list").unlink()
+        self.sync(self.b, self.a)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({"config/x": b"2"}, {"config/x": b"2"}))
+
+    def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
+        self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

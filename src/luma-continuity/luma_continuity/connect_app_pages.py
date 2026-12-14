@@ -39,10 +39,35 @@ def on_press(widget: Gtk.Widget, callback) -> None:
     widget.add_controller(keys)
 
 
-class LiveRow(Gtk.Box):
-    """connect_pages._ov_row with words that can change: the hairline above it, the lead, title over line, controls."""
+SAYS = {"wait": "clock", "bad": "circle-alert"}     # a glyph before the words; only what needs the person has a colour
 
-    def __init__(self, lead: Gtk.Widget | None, trail: list[Gtk.Widget], *css: str, below: bool = False) -> None:
+
+def said_box(line: Gtk.Label) -> Gtk.Box:
+    box = Gtk.Box()
+    box.add_css_class("cn-said")
+    box.mark = Gtk.Image(pixel_size=13, valign=Gtk.Align.START, visible=False)
+    box.append(box.mark)
+    line.set_hexpand(True)
+    box.append(line)
+    return box
+
+
+def say_line(box: Gtk.Box, line: Gtk.Label, words: str, tone: str = "") -> None:
+    """The words, with the tone's glyph. Waiting looks like any other line but for its clock."""
+    line.set_label(words)
+    box.set_visible(bool(words))
+    box.mark.set_visible(tone in SAYS)
+    if tone in SAYS:
+        box.mark.set_from_icon_name(f"lumaui-{SAYS[tone]}-symbolic")
+    for widget in (box, line):
+        (widget.add_css_class if tone == "bad" else widget.remove_css_class)("bad")
+
+
+class LiveRow(Gtk.Box):
+    """connect_pages._ov_row with words that can change: the hairline above it, the lead, title over line, controls.
+    ``lines``: the most its line takes."""
+
+    def __init__(self, lead: Gtk.Widget | None, trail: list[Gtk.Widget], *css: str, below: bool = False, lines: int = 0) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         from .connect_pages import label
         self.rule = Gtk.Box()
@@ -57,9 +82,11 @@ class LiveRow(Gtk.Box):
             lead.set_valign(Gtk.Align.CENTER)
             self.row.append(lead)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
-        self.title, self.line, self.tone = label("", "cn-row-title", wrap=True), label("", "cn-row-sub", wrap=True), ""
+        self.title, self.tone = label("", "cn-row-title", wrap=True), ""
+        self.line = label("", "cn-row-sub", wrap=True, ellipsize=bool(lines), lines=lines)
+        self.said = said_box(self.line)
         words.append(self.title)
-        words.append(self.line)
+        words.append(self.said)
         self.row.append(words)
         if trail:
             end = Gtk.Box(valign=Gtk.Align.CENTER)
@@ -79,12 +106,7 @@ class LiveRow(Gtk.Box):
         if (title, line, tone) == (self.title.get_label(), self.line.get_label(), self.tone):
             return
         self.title.set_label(title)
-        self.line.set_label(line)
-        self.line.set_visible(bool(line))
-        if self.tone:
-            self.line.remove_css_class(self.tone)
-        if tone:
-            self.line.add_css_class(tone)
+        say_line(self.said, self.line, line, tone)
         self.tone = tone
         self.row.update_property([Gtk.AccessibleProperty.LABEL], [f"{title}, {line}" if line else title])
 
@@ -251,6 +273,22 @@ class AppDataMixin:
         holder.append(EmptyState(title, line, f"lumaui-{icon}-symbolic", compact=True,
                                  primary=("Try Again", self._ap_again) if again else None))
 
+    UNREAD = ("App data couldn’t be read", "Sync didn’t answer. Nothing on this device changed.", "cloud-alert", True)
+
+    def _ap_list_quiet(self, apps: list) -> tuple | None:
+        return (("reading",) if self.apps is None else self.UNREAD if self.apps.get("error") else
+                ("No app data yet", "Apps you use on this device show up here.", "app-window", False) if not apps else None)
+
+    def _ap_app_quiet(self, known: bool, versions: list | bool | None) -> tuple | None:
+        return (self.UNREAD if (self.apps or {}).get("error") else ("reading",) if self.apps is None else
+                ("This app isn’t on this device any more", "", "app-window", False) if not known else
+                ("Other versions couldn’t be read", "", "cloud-alert", True) if versions is False else
+                ("reading",) if versions is None else None)
+
+    def _ap_category_on(self) -> bool:
+        category = next((c for c in self.ov["categories"] if c["id"] == "app_data"), None)
+        return category is None or bool(category.get("enabled"))
+
     def _ap_again(self) -> None:
         self.apps = None
         self.app_versions = {}
@@ -258,7 +296,8 @@ class AppDataMixin:
         self._ap_refresh()
 
     def _ap_page(self, refresh) -> tuple[Gtk.Widget, Gtk.Box]:
-        scroller, box = self._ov_page_box()
+        scroller, box = self._tv_page_box() if self.ov_tv() else self._ov_page_box()
+        box.add_css_class("cn-live")
         scroller.cn_mode = self._ov_mode()
         scroller.cn_refresh = refresh
         return scroller, box
@@ -269,13 +308,13 @@ class AppDataMixin:
         scroller, box = self._ap_page(None)
         lines = self._ov_header(box, face("cn-big", "app-window", 32), "App data", [" "])
         cards = self._ap_group(box, None)
-        only = self._ap_group(box, "Only on one device")
+        only = self._ap_group(box, None)
         quiet = self._ap_quiet(box)
 
         def make(row: dict) -> LiveRow:
             count = label("", "cn-12", "cn-dim")
             chevron = self._ap_chevron()
-            made = LiveRow(self._ap_icon(row["app"], 30), [count, chevron], "cat")
+            made = LiveRow(self._ap_icon(row["app"], 30), [count, chevron], "cat", lines=2 if scroller.cn_mode == "phone" else 1)
             made.count = count
             on_press(made.row, lambda app=row["app"]: self.ov_go(f"app:{app}"))
             return made
@@ -297,10 +336,7 @@ class AppDataMixin:
             lines[0].set_visible(bool(count))
             cards.show([(r["app"], r) for r in apps], make, say)
             only.show([(d["device"], d) for d in devices], make_device, lambda made, d: made.say(W.only_on(d), W.names(d)))
-            self._ap_say_quiet(quiet, ("reading",) if self.apps is None else
-                               ("App data couldn’t be read", "Sync didn’t answer. Nothing on this device changed.", "cloud-alert", True)
-                               if self.apps.get("error") else
-                               ("No app data yet", "Apps you use on this device show up here.", "app-window", False) if not apps else None)
+            self._ap_say_quiet(quiet, self._ap_list_quiet(apps))
         scroller.cn_refresh = refresh
         refresh()
         return scroller
@@ -321,7 +357,7 @@ class AppDataMixin:
 
     # ── one app ────────────────────────────────────────────────────────────
     def ov_app_page(self, app: str) -> Gtk.Widget:
-        from .connect_pages import face, label
+        from .connect_pages import face
         scroller, box = self._ap_page(None)
         phone = self._ov_mode() == "phone"
         first = self._ap_row(app) or {"app": app, "name": ""}
@@ -331,13 +367,17 @@ class AppDataMixin:
             back.set_halign(Gtk.Align.START)
             back.add_css_class("cn-up")
             box.append(back)
-        lines = self._ov_header(box, self._ap_icon(app, 52 if phone else 64), first["name"], [" ", " "])
+        reason, when = self._ov_header(box, self._ap_icon(app, 52 if phone else 64), first["name"], [" ", " "])
+        words = reason.get_parent()
+        words.remove(reason)
+        said_by = said_box(reason)
+        said_by.mark.set_pixel_size(14)
+        said_by.mark.set_margin_top(5)
+        words.insert_child_after(said_by, words.get_first_child())
         told = self._ap_group(box, None)
         here = self._ap_group(box, None)
         kept = self._ap_group(box, "Other Versions")
-        none = label("No other versions.", "cn-note")
-        kept.section.append(none)
-        only = self._ap_group(box, "Only on one device")
+        only = self._ap_group(box, None)
         quiet = self._ap_quiet(box)
 
         def make_notice(said: dict) -> LiveRow:
@@ -370,8 +410,7 @@ class AppDataMixin:
             if key == "room":
                 made.say("Storage", "See what uses your account")
                 return
-            category = next((c for c in self.ov["categories"] if c["id"] == "app_data"), None)
-            on = category is None or bool(category.get("enabled"))
+            on = self._ap_category_on()
             made.say("Sync on this device", "" if on else "App data is off on this device")
             made.switch.set_sensitive(on)
             if made.switch.get_active() != self._ap_on(app) and not self.app_setting:
@@ -380,6 +419,10 @@ class AppDataMixin:
 
         def make_version(row: dict) -> LiveRow:
             key = row["id"]
+            if not key:
+                made = LiveRow(None, [])
+                made.buttons = []
+                return made
             lead = face("cn-ri", "history", 16)
             if phone:
                 from .connect_pages import glyph
@@ -389,15 +432,19 @@ class AppDataMixin:
                 made.buttons = []
                 on_press(made.row, lambda: self._ap_select(key))
                 return made
-            trail = [self._ov_button("Delete…", lambda: self._ap_delete(app, key)),
-                     self._ov_button("Use This Version", lambda: self._ap_use(app, key))]
-            if self._ap_files():
-                trail.insert(1, self._ov_button("Show Files", lambda: self._ap_files_of(app, key)))
+            from luma_appkit import AppContext, IconButton
+            more = IconButton("lumaui-ellipsis-symbolic", "More", context=AppContext.from_environment(), quiet=True)
+            more.set_valign(Gtk.Align.CENTER)
+            more.connect("clicked", lambda *_a: self._ap_more(more, app, key))
+            trail = [self._ov_button("Use This Version", lambda: self._ap_use(app, key)), more]
             made = LiveRow(lead, trail)
             made.buttons = trail
             return made
 
         def say_version(made: LiveRow, row: dict) -> None:
+            if not row["id"]:
+                made.say("No other versions")
+                return
             said = W.version(row, self._ap_my_name(), hours24=_hours24())
             busy = self.app_busy == (app, row["id"])
             made.say(said["title"] + (" (this device)" if said["me"] else ""), "One moment…" if busy else said["line"])
@@ -409,11 +456,9 @@ class AppDataMixin:
             row, versions = self._ap_row(app), self.app_versions.get(app)
             known = row is not None
             scroller.title.set_label((row or first)["name"])
-            words = W.line(row)[0] if known else ""
-            path = (row.get("detail") or {}).get("path", "") if known and row.get("reason") == "unreadable" else ""
-            for label_, text in zip(lines, (words, path)):
-                label_.set_label(text)
-                label_.set_visible(bool(text))
+            say_line(said_by, reason, *(W.line(row) if known else ("", "")))
+            when.set_label(W.under(row) if known else "")
+            when.set_visible(bool(when.get_label()))
             said = W.notice(row) if known else None
             told.show([(said["id"], said)] if said else [], make_notice, say_notice)
             here.show(([("sync", "sync")] if known else []) + ([("room", "room")] if known and row.get("reason") == "no-room" else []),
@@ -421,18 +466,11 @@ class AppDataMixin:
             rows = versions or []
             if self.ov_version and not any(v["id"] == self.ov_version for v in rows):
                 self.ov_version = None
-            kept.show([(v["id"], v) for v in rows], make_version, say_version)
-            none.set_visible(known and versions == [])
-            kept.card.set_visible(bool(rows))
-            kept.section.set_visible(bool(rows) or (known and versions == []))
+            kept.show([(v["id"], v) for v in rows or ([{"id": ""}] if known and versions == [] else [])], make_version, say_version)
             devices = [d for d in (self.apps or {}).get("devices") or [] if any(a["app"] == app for a in d.get("apps") or [])]
             only.show([(d["device"], d) for d in devices], lambda d: LiveRow(face("cn-ri", self._ap_device_icon(d), 16), []),
                       lambda made, d: made.say(W.only_on(d)))
-            self._ap_say_quiet(quiet, ("App data couldn’t be read", "Sync didn’t answer. Nothing on this device changed.", "cloud-alert", True)
-                               if (self.apps or {}).get("error") else ("reading",) if self.apps is None else
-                               ("This app isn’t on this device any more", "", "app-window", False) if not known else
-                               ("Other versions couldn’t be read", "", "cloud-alert", True) if versions is False else
-                               ("reading",) if versions is None else None)
+            self._ap_say_quiet(quiet, self._ap_app_quiet(known, versions))
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", lambda _c, key, *_a: key in BACK_KEYS and (self.ov_go("apps") or True))
         scroller.add_controller(keys)
@@ -508,20 +546,21 @@ class AppDataMixin:
         row = self._ap_version(app, version)
         if not row:
             return
-        dialog = Adw.AlertDialog(heading="Delete this version?", body=W.delete_body(row))
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("delete", "Delete")
-        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
 
-        def answered(_dialog, response):
-            if response == "delete" and not self.app_busy:
+        def delete(_also: bool) -> None:
+            if not self.app_busy:
                 self.app_busy, self.ov_version = (app, version), None
                 self._render_page()
                 self._ap_do("DeleteVersion", (app, version), self._ap_name(app))
-        dialog.connect("response", answered)
-        dialog.present(self)
+        from luma_appkit import DestructiveDialog
+        DestructiveDialog.ask(self.content_bin, title="Delete this version?", body=W.delete_body(row), action="Delete", on_confirm=delete)
+
+    def _ap_more(self, anchor: Gtk.Widget, app: str, version: str) -> None:
+        from luma_appkit.action_bubble import FloatingMenu, MenuItem
+        items = [MenuItem("Delete…", icon="trash-2", danger=True, on_activate=lambda: self._ap_delete(app, version))]
+        if self._ap_files():
+            items = [MenuItem("Show Files", icon="folder-open", on_activate=lambda: self._ap_files_of(app, version)), None, *items]
+        FloatingMenu(items, label="More").popup(anchor)
 
     def ap_bar(self) -> list | None:
         """The phone's bar for the version chosen on an app's page."""

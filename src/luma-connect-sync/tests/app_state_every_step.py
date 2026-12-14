@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from unittest import mock
 
 import app_state_files
 from app_state_histories import Fault, World, report
@@ -21,28 +20,6 @@ KEPT = BOTH + [["sync", "Lap"], ["sync", "Desk"], ["sync", "Lap"]]
 OLDER = [["edit", "Desk", "add", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Desk", "add", 1, 2], ["edit", "Lap", "add", 1, 3]]
 
 
-class Daily(app_state_files.Files):
-    """What the service does once a day comes with every sync: versions past their time go, then the pieces nobody names."""
-
-    def one(self, d, faults) -> str:
-        data, target = self.dev[d].appdata, self.target(d)
-
-        def both() -> None:
-            data.sync_app(target, quiet=d not in self.w.open)
-            if d not in self.w.old and d not in self.w.offline:
-                with mock.patch.object(self.pkg[d].appdata, "targets", lambda _device="": {target.app: target}):
-                    data.prune_versions()
-        return self.guarded(d, faults, both)
-
-    def guarded(self, d, faults, call) -> str:
-        try:
-            return super().guarded(d, faults, call)
-        except Exception as error:
-            if faults.kind == "full" and getattr(error, "code", "") == "no_room":
-                return "failed"                 # said, and nothing done
-            raise
-
-
 class Swept(World):
     """After the end: another 100 days with a change and a sync every few of them, then no piece is left that no state names."""
 
@@ -50,21 +27,6 @@ class Swept(World):
         out = super().sync(d, where, fault, *rest)
         if fault and self.adapter.account():
             self.joined.add(d)                  # stopped or not, it may have been sent
-        return out
-
-    def edit(self, d, kind, name, n):
-        if self.oracle.at.get(d) and self.adapter.read(d) is None:
-            self.count["opened without its folder"] += 1        # the app starts afresh; what was there is still owed
-            self.oracle.at[d] = 0
-            self.adapter.folder(d).mkdir(parents=True)
-        return super().edit(d, kind, name, n)
-
-    def versions(self, d, what, *rest):
-        out = super().versions(d, what, *rest)
-        if what == "pick":                      # what the person replaced by their own choice has no notice to wait for
-            for ident, content, seen in self.adapter.versions(d):
-                if seen:
-                    self.seen_at.setdefault(ident, (self.now, content))
         return out
 
     def finish(self) -> None:
@@ -138,7 +100,7 @@ def every(name: str, only: str = "") -> dict[str, tuple[int, str]]:
                     if at > int(only.split("@")[1]) or not only.startswith(fault):
                         break
                     continue
-                made, told = Daily("new"), history(name, fault, at, then)
+                made, told = app_state_files.Files("new"), history(name, fault, at, then)
                 fired = []
                 guarded = made.guarded
 

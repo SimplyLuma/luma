@@ -18,5 +18,7 @@
 - New: `request_asset`, `pin_asset`, `evict_asset`.
 - New, with version 2 of the portal: `Client::other_state`, `Client::merged` and `Client::set_device_files`, for an app that
   merges another device's state of its folder itself. The fake's side: `FakeDevice::set_other_state` and `device_files`.
+- New, with version 2 of the portal: `Client::left_out`, the large files that are only on another device. The fake's side:
+  `FakeDevice::set_left_out`.
 - A process that found no session bus tries again on the next call.
 - The crate ships the Apache-2.0 text.

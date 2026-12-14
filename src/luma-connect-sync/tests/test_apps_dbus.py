@@ -150,7 +150,8 @@ class ImplOnTheBus(OnTheBus):
         state.folder_of = lambda app: asked.append(app) or home
         state.source = lambda _binding: types.SimpleNamespace(
             other_state=lambda app: None if merged else {"id": "v1", "device": "Zenbook", "time": 5}, open_version=lambda app, _id: kept,
-            merged=lambda app, version: merged.append((app, version)))
+            merged=lambda app, version: merged.append((app, version)), only_elsewhere=lambda app: [("data/game.iso", f"{app} on Zenbook")])
+        self.assertEqual(self.call(self.frontend, "LeftOut", "", (), "(a(ss))")[0], ([("data/game.iso", f"{APP} on Zenbook")],))
         (version, path, device, at), _ = self.call(self.frontend, "OtherState", "", (), "(sssx)")
         self.assertEqual((version, device, at, (Path(path) / "library").read_text()), ("v1", "Zenbook", 5000, "theirs"))
         with self.assertRaises(GLib.Error) as caught:

@@ -114,6 +114,12 @@ def _missing(base: State | None, side: State) -> bool:
     return bool(base and base.files) and not side.files and not side.emptied
 
 
+def _unreadable(side: State) -> bool:
+    """A folder that can't be read whole is no state: the rest of it would go out alone, or beside an old version of that
+    part, and what comes in would take its place unseen."""
+    return UNREADABLE in side.left_out.values()
+
+
 def _same_result(local: State, remote: State, ours: dict, theirs: dict) -> bool:
     return all(_same(local.files.get(rel), remote.files.get(rel)) for rel in {*ours, *theirs})
 
@@ -187,7 +193,7 @@ def _settled(local: State, remote: State, decision: Decision, app_open: bool) ->
     """The last word on anything that would change this device's folder."""
     if decision.act not in (Act.TAKE, Act.COMBINE):
         return decision
-    if any(why == UNREADABLE for why in local.left_out.values()):
+    if _unreadable(local):
         return Decision(Act.HOLD, reason="unreadable")
     if _without_large_database(local, remote):
         return Decision(Act.HOLD, reason="large-database")
@@ -203,6 +209,8 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
         # The account has nothing, or suddenly nothing: that deletes nothing here.
         if not local.files and not local.emptied or base and not changes(base, local):
             return Decision(Act.NOTHING, reason="missing-folder" if _missing(base, local) else "unchanged")
+        if _unreadable(local):
+            return Decision(Act.HOLD, reason="unreadable")
         return Decision(Act.SEND, reason="one-side" if base else "first-sync")
     if base is None and not local.files:
         return _settled(local, remote, Decision(Act.TAKE, reason="first-sync"), app_open)
@@ -214,7 +222,7 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
     if not ours and not theirs:
         return Decision(Act.NOTHING, reason="unchanged")
     if not theirs:
-        return Decision(Act.SEND, reason="one-side")
+        return Decision(Act.HOLD, reason="unreadable") if _unreadable(local) else Decision(Act.SEND, reason="one-side")
     if not ours:
         return _settled(local, remote, Decision(Act.TAKE, reason="one-side"), app_open)
     if _same_result(local, remote, ours, theirs):
@@ -227,8 +235,8 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
         return _settled(local, remote, combined, app_open)
     side, reason = _winner(base, local, remote)
     if side == "local":
-        if any(why == UNREADABLE for why in local.left_out.values()):
-            return Decision(Act.HOLD, reason="unreadable")      # what nobody can read here may have changed there
+        if _unreadable(local):
+            return Decision(Act.HOLD, reason="unreadable")
         if app_open:
             return Decision(Act.HOLD, reason="app-open")        # its folder isn't a state yet, and it decides about another
         return Decision(Act.SEND, "remote", reason=reason)

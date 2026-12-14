@@ -1,9 +1,9 @@
 From: Project Luma <build@projectluma.org>
 Subject: [PATCH] luma-sync: an app's own folder (version 2)
 
-OtherState, Merged and SetDeviceFiles on org.projectluma.portal.Sync: the
-other device's whole state, the report that an app merged it, and the files
-that belong to this device only. The forwarder passes them on like every
+OtherState, Merged, LeftOut and SetDeviceFiles on org.projectluma.portal.Sync:
+the other device's whole state, the report that an app merged it, the large
+files that are only on another device, and the files that belong to this one. The forwarder passes them on like every
 other call, with the caller it names. OtherState may copy a large folder
 before it answers, so it has the longer deadline of PutAsset.
 ---
@@ -16,14 +16,14 @@ index 4ac656e..409f71e 100644
      NotSupported}.
  
 -    This documentation describes version 1 of this interface.
-+    OtherState, Merged and SetDeviceFiles are about the app's own folder and were
-+    added in version 2.
++    OtherState, Merged, LeftOut and SetDeviceFiles are about the app's own folder
++    and were added in version 2.
 +
 +    This documentation describes version 2 of this interface.
  -->
  <node>
    <interface name="org.projectluma.portal.Sync">
-@@ -141,6 +144,18 @@
+@@ -141,6 +144,21 @@
      <method name="DeleteZone">
        <arg type="s" name="zone" direction="in"/>
      </method>
@@ -35,6 +35,9 @@ index 4ac656e..409f71e 100644
 +    </method>
 +    <method name="Merged">
 +      <arg type="s" name="id" direction="in"/>
++    </method>
++    <method name="LeftOut">
++      <arg type="a(ss)" name="files" direction="out"/>
 +    </method>
 +    <method name="SetDeviceFiles">
 +      <arg type="as" name="globs" direction="in"/>
@@ -69,7 +72,7 @@ diff --git a/tests/templates/lumasync.py b/tests/templates/lumasync.py
 index c026d21..8c14574 100644
 --- a/tests/templates/lumasync.py
 +++ b/tests/templates/lumasync.py
-@@ -126,3 +126,18 @@ def OpenAsset(self, caller, zone, record, name, version):
+@@ -126,3 +126,23 @@ def OpenAsset(self, caller, zone, record, name, version):
          dbus.String("here"),
          dbus.Dictionary({"fd": dbus.types.UnixFd(fd), "size": dbus.Int64(12 + len(name))}, signature="sv"),
      )
@@ -83,6 +86,11 @@ index c026d21..8c14574 100644
 +@dbus.service.method(MAIN_IFACE, in_signature="a{sv}s", out_signature="")
 +def Merged(self, caller, version):
 +    pass
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}", out_signature="a(ss)")
++def LeftOut(self, caller):
++    return [("data/game.iso", "Zenbook")]
 +
 +
 +@dbus.service.method(MAIN_IFACE, in_signature="a{sv}as", out_signature="")
@@ -101,7 +109,7 @@ index 06e5c16..c49113f 100644
  
      def test_caller_is_named_by_the_portal(self, portals, dbus_con, xdp_app_info):
          intf = sync_iface(dbus_con)
-@@ -163,6 +163,15 @@ class TestLumaSync:
+@@ -163,6 +163,16 @@ class TestLumaSync:
          assert all(e.get_dbus_name() == f"{ERROR}.RateLimited" for e in errors)
  
      @pytest.mark.parametrize("required_templates", [{}])
@@ -112,12 +120,13 @@ index 06e5c16..c49113f 100644
 +        intf = sync_iface(dbus_con)
 +        assert tuple(intf.OtherState()) == (xdp_app_info.app_id, "/path", "Zenbook", 5000)
 +        intf.Merged("v1")
++        assert [tuple(row) for row in intf.LeftOut()] == [("data/game.iso", "Zenbook")]
 +        intf.SetDeviceFiles(["data/sync.json"])
 +
      def test_no_implementation_fails_fast_and_backs_off(self, portals, dbus_con, xdp_app_info):
          """With nothing owning the name and activation failing, a call fails; the next ones fail at once (back-off)
          and the portal keeps answering everything else meanwhile."""
-@@ -180,7 +189,7 @@ class TestLumaSync:
+@@ -180,7 +190,7 @@ class TestLumaSync:
              dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"),
              "org.freedesktop.DBus.Properties",
          )

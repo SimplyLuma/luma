@@ -61,7 +61,7 @@ mod portal;
 mod signals;
 mod types;
 
-pub use client::{Client, Delete, OtherState, Put, Store};
+pub use client::{Client, Delete, LeftOut, OtherState, Put, Store};
 pub use error::{Error, ErrorKind, Result, ERROR_PREFIX};
 pub use portal::{DEFAULT_TIMEOUT, PORTAL_BUS_NAME, PORTAL_INTERFACE, PORTAL_PATH};
 pub use signals::{Signals, Stopper};

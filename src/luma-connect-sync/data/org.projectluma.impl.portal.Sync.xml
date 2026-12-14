@@ -145,7 +145,8 @@
     </method>
     <!-- Version 2: the app's own folder (one_state.py). OtherState: the whole state of another device that was kept when
          this one was chosen, as a read-only copy in the app's cache; id "" when there is none. Merged: the app's folder
-         now holds both. SetDeviceFiles: files that belong to this device only; replaces the list before. -->
+         now holds both. LeftOut: the large files of the state in use here that are only on another device, with its name.
+         SetDeviceFiles: files that belong to this device only; replaces the list before. -->
     <method name="OtherState">
       <arg type="a{sv}" name="caller" direction="in"/>
       <arg type="s" name="id" direction="out"/>
@@ -156,6 +157,10 @@
     <method name="Merged">
       <arg type="a{sv}" name="caller" direction="in"/>
       <arg type="s" name="id" direction="in"/>
+    </method>
+    <method name="LeftOut">
+      <arg type="a{sv}" name="caller" direction="in"/>
+      <arg type="a(ss)" name="files" direction="out"/>
     </method>
     <method name="SetDeviceFiles">
       <arg type="a{sv}" name="caller" direction="in"/>

@@ -48,7 +48,7 @@ use std::os::fd::BorrowedFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::client::{Backend, Client, Delete, OtherState, Put};
+use crate::client::{Backend, Client, Delete, LeftOut, OtherState, Put};
 use crate::error::{Error, ErrorKind, Result};
 use crate::signals::{Mailbox, Signals};
 use crate::types::*;
@@ -163,6 +163,11 @@ impl FakeDevice {
     /// `path` is a folder the test made.
     pub fn set_other_state(&self, other: Option<OtherState>) {
         lock(&self.world).folders.entry(self.index).or_default().0 = other;
+    }
+
+    /// The files of the app's folder that only another device has ([`Client::left_out`]).
+    pub fn set_left_out(&self, files: Vec<LeftOut>) {
+        lock(&self.world).folders.entry(self.index).or_default().2 = files;
     }
 
     /// What the app last named with [`Client::set_device_files`] on this device.
@@ -346,8 +351,14 @@ impl Backend for App {
         })
     }
 
+    fn left_out(&self) -> Result<Vec<LeftOut>> {
+        self.call(|w| Ok(w.folders.entry(self.device).or_default().2.clone()))
+    }
+
     fn set_device_files(&self, globs: &[&str]) -> Result<()> {
-        let bad = |g: &&str| g.is_empty() || g.len() > 200 || g.trim_end_matches('/').split('/').any(|p| matches!(p, "" | "." | ".."));
+        let bad = |g: &&str| {
+            g.is_empty() || g.len() > 200 || g.trim_end_matches('/').split('/').any(|p| matches!(p, "" | "." | ".."))
+        };
         if globs.len() > 64 || globs.iter().any(bad) {
             return Err(Error::new(ErrorKind::Invalid, "A device file is a path from the top of the app's folder."));
         }

@@ -24,6 +24,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from ..account import SyncStateError
 from .limits import ApiError
 
 GIVEN = "luma-other-state"                     # beneath the app's cache
@@ -250,11 +251,17 @@ class OneState:
         """(id, path, device, time in ms); id "" when there is none."""
         app = ctx.caller.app
         source, folder = self.source(ctx.binding), self.folder_of(app)
-        other = source.other_state(app) if source is not None and folder is not None else None
+        if source is None or folder is None:
+            return "", "", "", 0            # not known now: what the app was given stays where it is
+        try:
+            other = source.other_state(app)
+        except SyncStateError as error:
+            if error.code == "no_room":
+                raise ApiError("quota", "There is no room on this device for the other state.", "disk") from None
+            raise ApiError("failed", str(error)) from None
         with self._lock(app):
             if not other:
-                if folder is not None:
-                    self._clear(folder)
+                self._clear(folder)
                 return "", "", "", 0
             version = str(other["id"])
             if not VERSION.fullmatch(version):
@@ -272,6 +279,12 @@ class OneState:
         with self._lock(app):
             self._clear(folder)
         self.changed(app)
+
+    def left_out(self, ctx) -> list[tuple[str, str]]:
+        """The large files of the state in use here that are on another device only: (path from the top of the app's folder,
+        the name the person gave that device)."""
+        source = self.source(ctx.binding)
+        return [(str(path), str(device)) for path, device in source.only_elsewhere(ctx.caller.app)] if source is not None else []
 
     def set_device_files(self, ctx, globs: object) -> None:
         app = ctx.caller.app
