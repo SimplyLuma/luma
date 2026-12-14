@@ -422,7 +422,7 @@ class AppsPortal:
                     os.close(extra_fd)
                 invocation.return_dbus_error(f"{ERROR}.RateLimited", f"{error.limit}: {error}")
                 return
-        deadline = COPY_DEADLINE + CALL_DEADLINE if method == "PutAsset" else CALL_DEADLINE
+        deadline = COPY_DEADLINE + CALL_DEADLINE if method in ("PutAsset", "OtherState") else CALL_DEADLINE
         source = GLib.timeout_source_new(int(deadline * 1000))
         source.set_callback(lambda *_: timeout())
         source.attach(self.main_context)
@@ -556,6 +556,14 @@ class AppsPortal:
         if method == "ResolveSiblings":
             zone, record, keep = args
             return GLib.Variant("(a{sv})", (v_result(api.resolve_siblings(ctx, zone, record, keep)),)), []
+        if method == "OtherState":
+            return GLib.Variant("(sssx)", api.one_state.other_state(ctx)), []
+        if method == "Merged":
+            api.one_state.merged(ctx, str(args[0]))
+            return None, []
+        if method == "SetDeviceFiles":
+            api.one_state.set_device_files(ctx, args[0])
+            return None, []
         if method == "DeleteZone":
             api.delete_zone(ctx, args[0])
             return None, []

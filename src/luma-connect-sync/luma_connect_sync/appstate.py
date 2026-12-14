@@ -14,6 +14,7 @@ How the states are built (appdata.py):
 * ``used`` is the latest use that is *in* the state: the device's own use since the state it came from, else what that
   state said. So a state that is only written by the app in the background hands on the use before it, and a use that
   was already in the common state never counts again.
+* ``emptied``: the person deleted its last files inside the app (AppData._emptied). Only then is a state without files one.
 """
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ class State:
     used: Use | None = None
     files: Mapping[str, Entry] = field(default_factory=dict)
     left_out: Mapping[str, str] = field(default_factory=dict)      # path -> large | excluded | device | unreadable
+    emptied: bool = False
 
 
 class Act(Enum):
@@ -67,9 +69,9 @@ class Decision:
     reason: str = ""
 
 
-def content_id(files: Mapping[str, Entry], left_out: Mapping[str, str] | None = None) -> str:
+def content_id(files: Mapping[str, Entry], left_out: Mapping[str, str] | None = None, emptied: bool = False) -> str:
     """The name of a state: what is in it, not when or where it was made. "" for nothing."""
-    if not files:
+    if not files and not emptied:
         return ""
     body = [sorted((rel, e.digest, e.size if e.kind != "db" else 0, e.mode, e.kind) for rel, e in files.items()),
             sorted(rel for rel, why in (left_out or {}).items() if why == LARGE)]
@@ -97,19 +99,19 @@ def _same(a: Entry | None, b: Entry | None) -> bool:
 
 
 def changes(base: State | None, side: State) -> dict[str, Entry | None]:
-    """What the side changed since the common state: path -> its entry there, None where it was deleted. What a state
-    leaves out was never deleted."""
+    """What the side changed since the common state: path -> its entry there, None where it was deleted. What the side
+    leaves out was never deleted there; what it knew but never had is in its files, as the account has it (AppData.look)."""
     before: Mapping[str, Entry] = base.files if base else {}
     out: dict[str, Entry | None] = {rel: entry for rel, entry in side.files.items() if not _same(before.get(rel), entry)}
     for rel in before:
-        if rel not in side.files and not covered(rel, side.left_out) and not covered(rel, base.left_out if base else {}):
+        if rel not in side.files and not covered(rel, side.left_out):
             out[rel] = None
     return out
 
 
 def _missing(base: State | None, side: State) -> bool:
     """A folder that is missing or suddenly empty is no change, whatever was in it."""
-    return bool(base and base.files) and not side.files
+    return bool(base and base.files) and not side.files and not side.emptied
 
 
 def _same_result(local: State, remote: State, ours: dict, theirs: dict) -> bool:
@@ -197,9 +199,9 @@ def _settled(local: State, remote: State, decision: Decision, app_open: bool) ->
 def decide(base: State | None, local: State, remote: State, *, app_open: bool) -> Decision:
     """``base``: the last state this device had in common with the account; None: never one. ``local``: the folder now.
     ``remote``: the account's state. A SEND is the caller's to read from a closed app's folder."""
-    if not remote.files:
+    if not remote.files and not remote.emptied:
         # The account has nothing, or suddenly nothing: that deletes nothing here.
-        if not local.files or base and not changes(base, local):
+        if not local.files and not local.emptied or base and not changes(base, local):
             return Decision(Act.NOTHING, reason="missing-folder" if _missing(base, local) else "unchanged")
         return Decision(Act.SEND, reason="one-side" if base else "first-sync")
     if base is None and not local.files:

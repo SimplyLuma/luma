@@ -62,6 +62,8 @@ class RoundTripTests(Base):
         self.joined(a, b)
         ta = Target("org.projectluma.Streamy", "native", a.root / "home/.local/share/streamy", "Streamy", NATIVE_OWNER, exclude=["fake"])
         tb = Target("org.projectluma.Streamy", "native", b.root / "home/.local/share/streamy", "Streamy", NATIVE_OWNER, exclude=["fake"])
+        for device in (a, b):
+            device.appdata.mark_opened("org.projectluma.Streamy")       # Luma brought it: it syncs once it was opened here
         ta.folder.mkdir(parents=True)
         (ta.folder / "project.json").write_text('{"scenes": ["Main"]}')
         (ta.folder / "fake").mkdir()

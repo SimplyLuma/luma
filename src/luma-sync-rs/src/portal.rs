@@ -15,7 +15,7 @@ use zbus::message::{Sequence, Type as MessageType};
 use zbus::zvariant::{DynamicDeserialize, DynamicType, Fd, OwnedValue, Value};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
-use crate::client::{Backend, Delete, Put};
+use crate::client::{Backend, Delete, OtherState, Put};
 use crate::error::{Error, ErrorKind, Result};
 use crate::signals::{Mailbox, Signals};
 use crate::types::*;
@@ -174,6 +174,20 @@ impl Backend for Portal {
         let opts = options(if limit > 0 { vec![("limit", i64::from(limit).into())] } else { vec![] });
         let (records, next_token, more): (Vec<Dict>, String, bool) = self.call("FetchChanges", &(zone, token, opts))?;
         Ok(Changes { records: records.iter().map(Record::from_map).collect(), next_token, more })
+    }
+
+    fn other_state(&self) -> Result<Option<OtherState>> {
+        let reply = self.send(self.timeout.saturating_add(COPY_TIME), "OtherState", &())?;
+        let (id, path, device, time_ms): (String, String, String, i64) = parse(&reply)?;
+        Ok((!id.is_empty()).then(|| OtherState { id, path: path.into(), device, time_ms }))
+    }
+
+    fn merged(&self, id: &str) -> Result<()> {
+        self.send(self.timeout, "Merged", &(id,)).map(drop)
+    }
+
+    fn set_device_files(&self, globs: &[&str]) -> Result<()> {
+        self.send(self.timeout, "SetDeviceFiles", &(globs,)).map(drop)
     }
 
     fn put_asset(

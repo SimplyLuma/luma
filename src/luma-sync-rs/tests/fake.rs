@@ -793,3 +793,20 @@ fn the_first_account_is_back_before_the_app_has_asked() {
     assert_eq!(store.status().unwrap().account, first);
     put().unwrap();
 }
+
+#[test]
+fn the_apps_own_folder() {
+    let fake = Fake::new();
+    let laptop = fake.device("Zenbook", DeviceClass::Computer);
+    let app = laptop.client();
+    assert_eq!(app.other_state().unwrap(), None);
+    let other = OtherState { id: "v1".into(), path: "/tmp/other".into(), device: "Surface".into(), time_ms: 5 };
+    laptop.set_other_state(Some(other.clone()));
+    assert_eq!(app.other_state().unwrap(), Some(other));
+    assert_eq!(app.merged("v0").unwrap_err().kind(), ErrorKind::NotFound);
+    app.merged("v1").unwrap();
+    assert_eq!(app.other_state().unwrap(), None);
+    app.set_device_files(&["data/sync.json"]).unwrap();
+    assert_eq!(app.set_device_files(&["../x"]).unwrap_err().kind(), ErrorKind::Invalid);
+    assert_eq!(laptop.device_files(), ["data/sync.json"]);
+}

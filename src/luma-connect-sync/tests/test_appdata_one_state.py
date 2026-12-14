@@ -85,7 +85,7 @@ class OneStateTests(big.test_sync.Base):
         target = self.a.target(APP)
         with mock.patch.object(appdata, "targets", lambda _device="": {APP: target}):
             notice = self.a.appdata.overview()[0]["notice"]
-            self.assertEqual((notice["device"], notice["winner"]), ("Desktop", "Laptop"))
+            self.assertEqual((notice["kind"], notice["device"]), ("replaced", "Laptop"))
             later = time.time() + 4000 * 86400
             with mock.patch.object(self.a.appdata, "now", lambda: int(later)):
                 self.a.appdata.prune_versions()
@@ -127,8 +127,9 @@ class OneStateTests(big.test_sync.Base):
         self.sync(self.b, self.a)
         self.assertEqual(self.files(self.a), {"data/list": b"2", "data/film": b"x" * 5000})
         with mock.patch.object(appdata, "targets", lambda _device="": {APP: self.b.target(APP)}):
-            row, = self.b.appdata.overview()[0]["detail"]["large"]
-        self.assertEqual((row["path"], row["size"], row["here"]), ("data/film", 5000, False))
+            row, = self.b.appdata.overview()
+            self.assertEqual([tuple(one)[0] for one in self.b.appdata.only_elsewhere(APP)], ["data/film"])
+        self.assertEqual((row["status"], row["reason"], row["detail"]["count"], row["detail"]["size"]), ("held", "large-files", 1, 5000))
         film.unlink()                                   # by the person, where it was
         self.sync(self.a, self.b)
         self.assertNotIn("data/film", self.b.appdata.base_manifest(self.b.target(APP))["files"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import sys
 import tempfile
 import urllib.request
@@ -94,8 +95,8 @@ class Uses:
     def waiting(self, _app) -> bool:
         return False
 
-    def now(self) -> None:
-        return None
+    def now(self) -> int:
+        return int(time.time() * 1000)
 
 
 def used(device, app: str) -> None:

@@ -96,3 +96,7 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   back (`luma_installer.app_blocked`). Nothing waits for it, the application's
   answer is the same, and a "no" given in the dialog just now is not reported.
   Tests: `tests/test_luma_app_info.py`. Luma-specific.
+- `0008-luma-sync-an-apps-own-folder.patch`: version 2 of
+  `org.projectluma.portal.Sync`: `OtherState`, `Merged` and `SetDeviceFiles`,
+  forwarded like every other call; `OtherState` has PutAsset's longer deadline.
+  Tests: `tests/test_luma_sync.py`. Luma-specific.

@@ -201,6 +201,9 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
+        self.appdata.changed = lambda app: self.emit("AppDataChanged", app)
+        self.appdata.account_state = lambda: self.account.known_state() or {}
+        self.uses = self.appdata.use_log        # when a person used which app here (appuse_source.py tells it)
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
         self.clipboard = clipboard.Clipboard(self.engine, self.account, self.local, registration.device, self.devices,
@@ -223,6 +226,9 @@ class Sync:
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
             self.apps_binding = self.apps_api.attach(self)
+            one_state = getattr(self.apps_api, "one_state", None)
+            if one_state is not None:
+                self.appdata.device_globs = one_state.device_files.of
 
     def claim_device_data(self, kind: str = "") -> list[str]:
         try:
@@ -751,6 +757,8 @@ class Sync:
                 apps.check(value)
                 self._install_state(name, "installing", value)
                 apps.install(value)
+                if not asked and want is not True and value.get("id"):
+                    self.local.put(f"brought:{value['id']}", True)      # nobody chose it here: its data waits for that (AppData._belongs)
             except apps.NotYet as error:
                 # No build for this CPU: the same app's Android version, if the account has one, is offered instead.
                 offer = self._android_instead(value, everything)
