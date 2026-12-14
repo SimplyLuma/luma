@@ -249,7 +249,7 @@ deaf.update(name for name, owner in owners if owner() is None)
 failures += [f"a handler of {name} is gone while the widget shows" for name in sorted(deaf)]
 
 # An app's own menu on a bar button, as Disks does, and the bar replaced under it: the menu comes
-# off the button that goes, and closing it afterwards is safe. The same for a plain box.
+# off the button that goes, and letting go of it afterwards is safe. The same for a plain box.
 for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label())):
     center = kit.ActionCenter()
     holder.append(center)
@@ -259,6 +259,9 @@ for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label()))
         popover.set_parent(center.bar_row.get_last_child())
         popover.popup()
         settle(0.05)
+        popover.popdown()
+        settle(0.3)
+        window.set_focus(None)      # GTK itself keeps a removed button that still has the focus
         center.show_bar([kit.BarAction("folder", "Open", nothing)])
         started = time.monotonic()      # the bar takes its old keys out once they have faded
         while popover.get_parent() is not None and time.monotonic() - started < 10:
