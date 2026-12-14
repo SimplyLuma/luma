@@ -6,7 +6,7 @@ from unittest import mock
 import connect_adopt_unit as adopting
 import connect_library_unit as base
 import connect_notes_apart_unit as apart
-from prairie_apps import connect_library as library, connect_sync as sync
+from prairie_apps import connect_adopt, connect_library as library, connect_sync as sync, notes_versions
 
 
 def bodies(store, deleted=False):
@@ -205,6 +205,121 @@ class Gate(base.LibraryCase):
                     self.assertEqual(self.bodies(self.other), self.all())
                     self.assertLessEqual(set(self.all()), set(self.bodies()))
                     self.assertLessEqual(set(self.bodies()) - set(self.all()), {"of B"})
+
+
+class PutBack(Gate):
+    """A copy of the library that says it is another account's, or was used under another sign-in."""
+    locals().update({name: None for name in dir(Gate) if name.startswith("test_")})
+
+    def reason(self):
+        return library.held_row("notes", self.env).get("held_reason", "")
+
+    def titles_kept(self):
+        return set(self.bodies())
+
+    def of_b(self):
+        """Saved under B from a library that is B's."""
+        self.join("A"); self.write("a", "of A"); self.sync()
+        self.join("B", self.other); self.write("b", "of B", self.other); self.sync(self.other)
+        path = sync.notes_store_path(self.other).parent / "saved"
+        self.store(self.other).connection.execute("VACUUM INTO ?", (str(path),))
+        return path
+
+    def test_made_under_b_then_under_a(self):
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                self.setUp(); self.join("A"); one = self.write("a", "of A"); self.sync()
+                self.switch("B"); self.sync(); self.edit(one, "of B, in a page of A"); self.write("b", "of B"); saved = self.save("saved")
+                self.store().soft_delete_note(next(n.id for n in self.store().list_notes() if n.body == "of B"))
+                self.switch("A"); self.sync(); self.sync()
+                self.put_back(saved)
+                if lost: sync.state_file(self.env).unlink()
+                for _ in range(3): self.sync()
+                self.assertEqual((self.all(), self.reason()), (["of A"], ""))
+                self.assertLessEqual({"of A", "of B", "of B, in a page of A"}, self.titles_kept())
+                self.edit(one, "more of A"); self.sync()
+                self.assertEqual(self.all(), ["more of A"])
+
+    def test_put_back_while_signed_out(self):
+        self.join("A"); self.write("a", "of A"); self.sync()
+        self.switch("B"); self.sync(); self.write("b", "of B"); saved = self.save("saved")
+        self.switch("A"); self.sync(); self.sync()
+        self.put_back(saved); self.join("A")
+        for _ in range(3): self.sync()
+        self.assertEqual(self.all(), ["of A"])
+
+    def test_library_of_another_account_is_held_and_asked_about(self):
+        saved = self.of_b(); self.put_back(saved)
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.all("B"), self.bodies()), (["of A"], ["of B"], ["of B"]))
+        self.assertEqual((self.reason(), library.held_row("notes", self.env).get("answers")), (library.OWNER_UNKNOWN, True))
+
+    def test_the_answer_takes_it_and_it_is_then_the_accounts(self):
+        saved = self.of_b(); self.put_back(saved); self.sync()
+        asked = sync.status(environment=self.env, http=self.hub)["library_question"]
+        self.assertTrue(connect_adopt.answer("adopt", **asked, services=["notes"], environment=self.env, http=self.hub))
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.all("B"), self.reason()), (["of A", "of B"], ["of B"], ""))
+        self.assertEqual(self.owner()["account"], library._load(self.env)["signed_in"]["account"])
+
+    def test_back_to_its_own_library(self):
+        saved = self.of_b(); mine = self.save("mine"); self.put_back(saved); self.sync(); self.put_back(mine)
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.bodies(), self.reason()), (["of A"], ["of A"], ""))
+
+    def test_a_copy_that_says_nothing(self):
+        """Made before libraries said whose they are. With one account ever here it goes on; with two it is asked about."""
+        for two in (False, True):
+            with self.subTest(two=two):
+                self.setUp(); self.join("A"); one = self.write("a", "of A"); self.sync()
+                if two:
+                    self.switch("B"); self.sync(); self.edit(one, "of B")
+                with self.store().connection as database:
+                    database.execute("DELETE FROM metadata WHERE key='sync-owner'")
+                saved = self.save("saved")
+                if two:
+                    self.switch("A")
+                for _ in range(3): self.sync()
+                self.put_back(saved)
+                for _ in range(3): self.sync()
+                self.assertEqual((self.all(), self.reason()), (["of A"], library.OWNER_UNKNOWN if two else ""))
+
+    def test_an_older_copy_of_this_account_goes_on(self):
+        self.join("A"); one = self.write("a", "first"); self.sync(); saved = self.save("saved")
+        self.edit(one, "second"); self.sync(); self.join("A"); self.sync()
+        self.put_back(saved)
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.bodies(), self.reason()), (["second"], ["second"], ""))
+
+    def test_cut_off_between_the_record_and_the_library(self):
+        """The record is saved, the library still says what it did."""
+        saved = self.of_b(); self.put_back(saved)
+        with mock.patch.object(library.Libraries, "_say_whose", side_effect=RuntimeError("cut off")):
+            for _ in range(2):
+                with self.assertRaises(RuntimeError): self.sync()
+        for _ in range(2): self.sync()
+        self.assertEqual((self.all(), self.reason()), (["of A"], library.OWNER_UNKNOWN))
+
+    def test_a_switch_and_back_is_as_before(self):
+        self.open(3); self.switch("B"); self.sync(); self.sync()
+        self.edit(self.ids[0], "of B"); self.switch("A"); self.sync()
+        self.assertEqual((self.owner(), self.reason()), ({"account": library._load(self.env)["signed_in"]["account"],
+                                                          "sign_ins": [library._load(self.env)["signed_in"]["registration"]]}, ""))
+        self.assertEqual(self.all(), ["text 0", "text 1", "text 2"])
+
+    def test_put_back_and_saved_again_while_the_account_is_not_known(self):
+        self.join("A"); one = self.write("a", "of A"); self.sync(); saved = self.save("saved")
+        self.leave(); self.join("B")
+        with mock.patch.object(sync, "_account", side_effect=sync.ConnectError("The hub could not be reached.")):
+            self.put_back(saved); self.sync(fails=True)
+            self.edit(one, "of B"); again = self.save("again")
+        self.sync(); self.switch("A"); self.sync(); self.sync()
+        self.put_back(again)
+        for _ in range(3): self.sync()
+        self.assertEqual((self.all(), self.reason()), (["of A"], ""))
+
+    def owner(self):
+        return notes_versions.owner(self.store())
 
 
 if __name__ == "__main__":

@@ -13,6 +13,10 @@ in here finds the first one's library. So each library remembers the account it 
   this device in between (``away``) is never taken as that account's. The service keeps it on this device
   and takes the account's version; without a way to compare, the library stays held.
 
+The Notes library says itself whose it is, and under which sign-ins here it was used (``sync-owner``,
+notes_versions): people put backups back. One that names another account has no known owner, whatever this record
+says: it is held, and asked about. One used under another account's sign-in is compared as after a return.
+
 What was changed in between is told from what the library held when the other account signed in
 (``before``), never from the clock. Until that is sorted out and saved (``settled``) the library is
 ``checking``: its service works on it, and the apps and luma-coeditd still take it as held.
@@ -22,7 +26,7 @@ service. A service missing from ``RETURN`` is never let through.
 
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
-``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
+``libraries`` {service: {account, away: {before, after}, marked: whether the library says whose it is, left: [items still held], different: registration compared
 in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
 the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page
@@ -33,7 +37,7 @@ the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after
 from __future__ import annotations
 
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 import hashlib
 import json
@@ -43,6 +47,8 @@ import re
 import sqlite3
 import tempfile
 from urllib.parse import unquote, urlsplit
+
+from . import notes_versions
 
 # How a service comes back to its own account after another was signed in here:
 # "compare": it takes the account's version and keeps this device's changes here (returning());
@@ -185,22 +191,32 @@ def mark(store, note, names: dict) -> list:
             f"{_sent_hash(_item(note, names, _details(store, note)))}|{note.deleted_at}"]
 
 
-def _remember(environment, name: str) -> str:
-    """A mark for every page here now, in a file; its name. None when they can't be read."""
+@contextmanager
+def _notes(environment):
+    """The Notes library; None when there is none."""
     from .connect_sync import notes_store_path
     from .notes_backend import NotesStore
+    path = notes_store_path(environment)
+    if not path.exists():
+        yield None
+        return
+    if not path.stat().st_size:
+        raise OSError("cut short")      # opening it would make an empty library of it
+    store = NotesStore(path)
+    try:
+        yield store
+    finally:
+        store.close()
+
+
+def _remember(environment, name: str) -> str:
+    """A mark for every page here now, in a file; its name. None when they can't be read."""
     notes: dict | None = {}
     try:
-        path = notes_store_path(environment)
-        if path.exists():
-            if not path.stat().st_size:
-                raise OSError("cut short")      # opening it would make an empty library of it
-            store = NotesStore(path)
-            try:
+        with _notes(environment) as store:
+            if store:
                 names = {folder.id: folder.name for folder in store.list_folders()}
                 notes = {note.id: mark(store, note, names) for deleted in (False, True) for note in store.list_notes(deleted=deleted)}
-            finally:
-                store.close()
     except Exception:  # noqa: BLE001 - any reason at all: nothing here counts as known
         notes = None
     name = f"library-{name}.json"
@@ -337,6 +353,14 @@ def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
     look(data, environment)
     data.update(held={}, lasting=[])
     _save(data, environment)
+    try:
+        with _notes(environment) as store:
+            said = store and notes_versions.owner(store)
+            if said:
+                as_known = said["sign_ins"] == [before.get("registration")]
+                notes_versions.put_owner(store, said["account"], [registration] if as_known else [*said["sign_ins"], registration])
+    except Exception:  # noqa: BLE001 - it goes on naming the sign-in before this one, and is compared
+        pass
     return data
 
 
@@ -719,6 +743,7 @@ class Libraries:
         if merging:
             self.state[f"{self.scope}|adopting"] = merging
         self._save()
+        self._say_whose()
         self._forget()
         return stopped
 
@@ -733,6 +758,53 @@ class Libraries:
         for path in _file(self.environment).parent.glob("library-*.json"):
             if path.name not in used:
                 path.unlink(missing_ok=True)
+
+    def _put_back(self) -> bool:
+        """Whether the Notes library says it is another account's. One used under another account's sign-in
+        comes back like after a return, with nothing known of what was written then."""
+        from .connect_sync import ConnectError
+        entry = self.data["libraries"]["notes"]
+        try:
+            with _notes(self.environment) as store:
+                if store is None:
+                    return False
+                said = notes_versions.owner(store)
+        except (OSError, sqlite3.Error) as error:
+            if entry["account"] != self.account:
+                return False        # held, or asked about, as it is
+            raise ConnectError(f"The Notes library could not be read ({error}).") from None
+        if said is None:
+            # A copy from before libraries said it, or of unknown origin.
+            another = bool(entry.get("marked") and self.data.get("accounts", {}).keys() - {self.account})
+        else:
+            another = said["account"] not in ("", self.account)
+        if another:
+            if entry["account"] == self.account:
+                entry["account"] = ""
+            return True
+        away = entry.get("away")
+        others = set(said["sign_ins"] if said else ()) - _own(self.data)
+        if others and (not away or "after" in away) and others - {_hash(device) for device in self._own_devices()}:
+            entry["away"] = {"before": None}
+            entry.pop("left", None)
+        return False
+
+    def _say_whose(self) -> None:
+        """Once this record is saved, in the library too."""
+        entry, now = self.data["libraries"].get("notes", {}), self.data["signed_in"]["registration"]
+        mine = self.account in (entry.get("account"), (entry.get("away") or {}).get("adopt"))
+        try:
+            with _notes(self.environment) as store:
+                said = store and notes_versions.owner(store)
+                if said and not self.account:       # checked once the account is known
+                    notes_versions.put_owner(store, said["account"], list(dict.fromkeys([*said["sign_ins"], now])))
+                elif store and self.account:
+                    notes_versions.put_owner(store, self.account if mine else (said or entry).get("account", ""), [now])
+                    if not entry.get("marked"):
+                        entry["marked"] = True
+                        self._save()
+        except (OSError, sqlite3.Error):
+            pass        # it says what it did, and is compared next time
 
     def _marks(self, name: str | None):
         try:
@@ -751,10 +823,11 @@ class Libraries:
             return ""
         if half := (entry.get("away") or {}).get("adopt"):
             return OWNER_UNKNOWN if half == self.account else OTHER     # its items are in that account now
+        another = service == "notes" and self._put_back()
         if entry["account"] not in ("", self.account):
             return OTHER
         if not entry["account"]:
-            if not self._first_owner(service):
+            if another or not self._first_owner(service):
                 from .connect_empty import empty
                 from .connect_photos import library_directory
                 from .connect_recognise import recognised
