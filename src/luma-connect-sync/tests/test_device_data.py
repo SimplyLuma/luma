@@ -125,12 +125,15 @@ class DeviceDataTests(AccountsBase):
         self.sync.system_settings.choices.ask_if_new(fresh=False)
 
     def start(self):
-        sync = sync_module.Sync(apps=(None, None), service=True)
+        with mock.patch.object(sync_module.Sync, "_say_used") as said:         # the stores come below
+            sync = sync_module.Sync(apps=(None, None), service=True)
         sync.passwords = passwords.Passwords(sync.engine, sync.local, sync.hub.device, "computer", keyring=self.keyring, entries=[],
                                              installed=lambda: set(self.installed))
         sync.wifi = wifi.Wifi(sync.engine, sync.local, sync.hub.device, backend=self.nm)
         sync.system_settings = settings_sync.SystemSettings(sync.engine, sync.local, sync.hub.device, "computer", backend=self.backend,
                                                             home=self.home, tables=TABLES)
+        if said.called:
+            sync._say_used()
         return sync
 
     def cycles(self, count: int = 2) -> None:
