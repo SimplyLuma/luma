@@ -492,7 +492,9 @@ class DeviceDataTests(AccountsBase):
         self.assertIn("belong", problems()["passwords"])
         reason = type(self.sync.owners).reason
         with mock.patch.object(type(self.sync.owners), "reason", lambda owners, kind: reason(owners, kind) if kind == "sign_ins" else ""):
-            self.assertIn("sign-ins", problems()["app_data"])
+            for count in (0, 2):
+                self.sync.local.put("held_counts", {"sign_ins": count})
+                self.assertEqual("sign-ins" in problems()["app_data"], count > 0)
 
     # -- 6. two devices, one of them on the version before
     def test_the_other_device_on_the_version_before(self) -> None:
