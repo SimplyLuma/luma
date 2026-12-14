@@ -471,7 +471,8 @@ class ReturnTests(base.DeviceDataTests):
         self.first_account()
         member = self.members[self.account]
         with mock.patch("luma_connect_sync.device_data.Owners.held", lambda *_: ""), \
-                mock.patch("luma_connect_sync.device_data.Owners.settle", lambda *_: None):
+                mock.patch("luma_connect_sync.device_data.Owners.settle", lambda *_: None), \
+                mock.patch("luma_connect_sync.store_mark.Mark.compare", lambda _m: "same"):
             self.sign_in(self.other)
             self.cycles()
         self.forget_owners()

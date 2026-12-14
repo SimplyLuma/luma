@@ -473,6 +473,9 @@ def main() -> int:
         elif mode == "one" and "upgrade" in rest:
             patches = [mock.patch.object(device_data.Owners, n, f) for n, f in
                        (("signed_in", lambda _s: None), ("settle", lambda _s: None), ("held", lambda *_: ""), ("status", lambda _s: {}))]
+            if hasattr(device_data, "store_mark"):      # nor did the version before mark the stores
+                patches += [mock.patch.object(device_data.store_mark.Mark, n, f) for n, f in
+                            (("compare", lambda _s: "same"), ("renew", lambda *_: None), ("use", lambda _s: None))]
             for patch in patches:
                 patch.start()
             one.UPGRADE = [lambda p=patches: [x.stop() for x in p]]

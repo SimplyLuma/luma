@@ -68,7 +68,7 @@ class Mark:
             log.info("The mark of %s wasn't written: %s", self.name.split(":")[0], type(error).__name__)
             return
         self.local.put(f"mark:{self.name}", {"now": said["id"]})
-        if self.owners is not None:
+        if self.owners is not None and not self.name.startswith("sign_ins:"):      # an app installed again has none
             self.owners.mark(self.name)
 
     def _says(self, what: str) -> bool:
