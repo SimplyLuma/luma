@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 
 from . import crypto
 from .crypto import Bundle, CryptoError, DeviceKeys, b64, unb64
-from .hub import Hub, HubError, Offline
+from .hub import Hub, HubError, Offline, whole_writes
 from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
@@ -427,10 +427,11 @@ class Account:
                 if error.status == 404:
                     return found
                 raise
-            found.update({row["name"]: unb64(row["ciphertext"]) for row in page["records"] if not row.get("deleted")})
+            rows, upto = whole_writes(page)
+            found.update({row["name"]: unb64(row["ciphertext"]) for row in rows if not row.get("deleted")})
             if not page.get("more"):
                 return found
-            after = page["seq"]
+            after = upto
 
     def _missed_steps(self, previous: Bundle, newest: Bundle, statements: list[dict]) -> list[Bundle]:
         """The keys after ``previous`` up to ``newest``, oldest first, each checked as a single change (_check_step).

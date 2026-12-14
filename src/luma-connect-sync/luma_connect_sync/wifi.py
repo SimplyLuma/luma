@@ -53,7 +53,7 @@ import pwd
 import time
 import uuid as uuidlib
 
-from . import clock
+from . import clock, device_data
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -317,6 +317,13 @@ class Wifi:
                              "synced": bool(state.get("synced"))})
         return rows
 
+    def count(self) -> int | None:
+        """How many networks here could sync; None while NetworkManager can't say."""
+        profiles = self._profiles() if self.backend.available() else None
+        if profiles is None or not getattr(self.backend, "whole", True):
+            return None
+        return sum(stays_here(rows[0]["settings"], rows[0].get("flags", 0), self.user) is None for rows in profiles.values())
+
     # -- one pass
     def run(self) -> dict[str, int]:
         counts = {"sent": 0, "applied": 0, "added": 0, "removed": 0, "kept": 0, "skipped": 0}
@@ -326,6 +333,9 @@ class Wifi:
         states = {name: self.local.get(f"wifi:{name}") for name in self._state_names()}
         states = {name: value for name, value in states.items() if isinstance(value, dict)}
         synced_here = [name for name, st in states.items() if st.get("synced") and not st.get("gone")]
+        whole = getattr(self.backend, "whole", True)        # False: a network is there and couldn't be read now
+        if device_data.unanswered(self.local, "wifi", not profiles, whole):
+            return counts
         if len(synced_here) > 1 and not profiles:
             # Every synced network gone at once is NetworkManager not answering properly (still starting), or a device
             # that started over: never deletes. Seen again 5 minutes later, this device takes the account's again.
@@ -349,9 +359,19 @@ class Wifi:
             self.engine.fetch(ZONE)
         remote = {name: value for name, (_v, value, _w) in self.engine.all(ZONE).items() if valid(value)}
         active = self.backend.active_uuids()
+        back, unread = device_data.returning(self.local, "wifi"), False
         outgoing: dict[str, dict] = {}
         for name in sorted(set(profiles) | set(remote) | set(states)):
-            result = self._one(name, profiles.get(name, []), remote.get(name), states.get(name), before, active, outgoing)
+            state = states.get(name)
+            if not whole and not profiles.get(name) and (profiles or (state or {}).get("foreign")):
+                continue                        # it may be the one that couldn't be read: neither deleted nor added
+            if (state or {}).get("foreign") or (back and state is None) or self.local.get(f"apart:wifi:{name}"):
+                state = self._kept_apart(name, profiles.get(name, []), remote.get(name), state, back)
+                unread = unread or state == {}
+                if state is not None and (not state or state.get("foreign")):
+                    counts["kept"] += 1
+                    continue
+            result = self._one(name, profiles.get(name, []), remote.get(name), state, before, active, outgoing)
             if result:
                 counts[result] += 1
         if outgoing:
@@ -363,7 +383,26 @@ class Wifi:
                     counts["sent"] += 1
                 else:
                     counts["skipped"] += 1              # another device wrote it meanwhile: settled next cycle
+        if back and not unread and whole and (profiles or not self.local.get("empty:wifi")):
+            device_data.returned(self.local, "wifi")
         return counts
+
+    def _kept_apart(self, name, profiles, record, state, back: bool) -> dict | None:
+        """As for passwords: a network added or changed here while another account was signed in stays as it is and isn't
+        sent. {} when its secrets can't be read now, so nobody can tell yet."""
+        if not profiles:
+            if state and state.get("foreign"):
+                self._put_state(name, None)
+                return None
+            return state
+        if stays_here(profiles[0]["settings"], profiles[0].get("flags", 0), self.user) is not None:
+            return state if not (state or {}).get("foreign") else None
+        read = self._secrets(profiles[0])
+        if read is None:
+            return state if state and state.get("foreign") else {}
+        body = describe(profiles[0]["settings"], *read)
+        theirs = bool(record and not record.get("gone") and not record.get("device_only") and content(record) == body)
+        return device_data.apart(self.local, f"wifi:{name}", fingerprint(body), state, record, theirs, back)
 
     def _state_names(self) -> list[str]:
         with self.local.lock:
@@ -658,6 +697,7 @@ class NetworkManager:
     def connections(self) -> list[dict]:
         out = []
         paths = self._call(self.SETTINGS, "org.freedesktop.NetworkManager.Settings", "ListConnections", None, "(ao)").unpack()[0]
+        self.whole = bool(paths)                # it always has at least its loopback: none is NetworkManager starting
         for path in paths:
             try:
                 settings = self._python(self._settings_raw(path))
@@ -665,7 +705,8 @@ class NetworkManager:
                     continue
                 flags = int(self._property(path, "org.freedesktop.NetworkManager.Settings.Connection", "Flags"))
                 filename = str(self._property(path, "org.freedesktop.NetworkManager.Settings.Connection", "Filename"))
-            except BackendError:
+            except BackendError as error:
+                self.whole = self.whole and error.code == "permission"
                 continue                        # removed meanwhile, or not ours to read
             out.append({"path": path, "uuid": settings.get("connection", {}).get("uuid", ""), "settings": settings,
                         "flags": flags, "filename": filename})

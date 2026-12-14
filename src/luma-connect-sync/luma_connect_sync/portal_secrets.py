@@ -154,11 +154,71 @@ def _stamp(app: str) -> list[int]:
 
 def changed(engine, local, target) -> bool:
     """Cheap: the app's keyring file moved since we last read it."""
+    if engine.refuses(ZONE, target.keychain_name):
+        return False
+    _look_back(local, target)
+    if local.get(f"foreign:sign_ins:{target.zone}"):
+        return False
     seen = local.get(f"portal:{target.zone}", {})
     return bool(_stamp(target.app)) and seen.get("stamp") != _stamp(target.app)
 
 
+def _look_back(local, target) -> None:
+    """Once after another account was signed in here, the first time the app is listed (AppData.look_back): are its sign-ins
+    as this account last had them?"""
+    pending = local.get("pending:sign_ins", [])
+    if target.app not in pending:
+        return
+    stamp, base = _stamp(target.app), local.get(f"base:portal:{target.zone}") or {}
+    if stamp and stamp == base.get("stamp"):
+        local.put(f"portal:{target.zone}", base)
+    elif stamp:
+        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
+    local.put("pending:sign_ins", [app for app in pending if app != target.app])
+
+
+def _who(entries: list[dict[str, object]]) -> set[str]:
+    return {hashlib.sha256(json.dumps(entry["attributes"], sort_keys=True).encode()).hexdigest() for entry in entries}
+
+
+def kept_apart(engine, local, target) -> bool:
+    """After another account was signed in here: this app's sign-ins aren't as this account last had them here, so they
+    were made meanwhile. They stay in the app; nothing is sent, and nothing stored over them, until they are the
+    account's again, or the ones made meanwhile are all gone from the app. A new secret under the same attributes isn't
+    enough: an app renews its tokens by itself."""
+    if engine.refuses(ZONE, target.keychain_name):
+        return True
+    _look_back(local, target)
+    mark = f"foreign:sign_ins:{target.zone}"
+    stamp = _stamp(target.app)
+    held = local.get(mark)
+    if not held:
+        return False
+    if not stamp:
+        local.delete(mark)                     # the app's sign-ins were deleted here: the account's come back
+        return False
+    if held["stamp"] != stamp:
+        entries = read(target.app)
+        here = {fingerprint([entry]) for entry in entries}
+        _version, record = engine.get(ZONE, target.keychain_name)
+        theirs = {fingerprint([entry]) for entry in (record or {}).get("items") or []}
+        apart = _who([entry for entry in entries if fingerprint([entry]) not in theirs])
+        if held.get("who") is not None:
+            apart &= set(held["who"])
+        if here and not apart:
+            local.delete(mark)
+            local.delete(f"portal:{target.zone}")
+            return False
+        if here:                                # nothing read is an app that can't be asked now: looked at again
+            local.put(mark, {"stamp": stamp, "who": sorted(apart)})
+            # What a version before this one goes by: nothing to send, nothing to store.
+            local.put(f"portal:{target.zone}", {"stamp": stamp, "applied": fingerprint((record or {}).get("items") or [])})
+    return True
+
+
 def publish(engine, local, target) -> None:
+    if kept_apart(engine, local, target):
+        return
     if not changed(engine, local, target) or not uses_portal(target.app):
         return
     entries = read(target.app)
@@ -184,6 +244,8 @@ def restore(engine, local, target) -> None:
     """Store the synced sign-ins in this device's copy of the app's keyring, as the app."""
     if engine.zone(ZONE, create=False) is not None:
         engine.fetch(ZONE)
+    if kept_apart(engine, local, target):
+        return
     _version, record = engine.get(ZONE, target.keychain_name)
     items = (record or {}).get("items") or []
     state = local.get(f"portal:{target.zone}", {})

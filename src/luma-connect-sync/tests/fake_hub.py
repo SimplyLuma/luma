@@ -159,6 +159,11 @@ class FakeHub:
                 left = self.paused.get(device, 0) - time.time()
                 if left > 0:
                     raise Refused(429, "rate_limited", "Sync is busy on this device. It will try again shortly.", retry_after=int(left) + 1)
+            if path == "/api/hub/sync/account" and method == "GET":      # Connect's own view: the account's name and its registrations
+                if getattr(self, "nameless", False):
+                    raise Refused(503, "unavailable")
+                return 200, {"dav_username": f"u-{who['account']}",
+                             "overview": {"devices": [{"id": t["device"]} for t in self.tokens.values() if t["account"] == who["account"]]}}
             revoke = path.startswith("/api/hub/sync/devices/") and path.endswith("/revoke")
             if revoke:
                 target = path.split("/")[5]
@@ -408,7 +413,7 @@ class FakeHub:
             if sub == "records":
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
-                saved, conflicts = [], []
+                saved, conflicts, seq = [], [], None
                 tag = zone.get("owner") if isinstance(zone.get("owner"), str) and APP_TAG.fullmatch(zone.get("owner") or "") else None
                 for record in data["records"]:
                     current = zone["records"].get(record["name"])
@@ -424,7 +429,8 @@ class FakeHub:
                     if (current["version"] if current else 0) != record["base"] or (not current and record.get("deleted")):
                         conflicts.append(current or {"name": record["name"], "version": 0, "deleted": True})
                         continue
-                    row = {"name": record["name"], "version": record["base"] + 1, "seq": self.bump(a), "generation": record["generation"],
+                    seq = seq or self.bump(a)               # as the Hub does: one number for a whole write
+                    row = {"name": record["name"], "version": record["base"] + 1, "seq": seq, "generation": record["generation"],
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
                            "writer": device, "updated_at": int(time.time() * 1000) + self.ahead}
                     zone["records"][record["name"]] = row
