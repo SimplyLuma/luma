@@ -41,6 +41,10 @@ MUTANTS = {
                                          "            self.engine.save(target.zone, f\"version:{state}\", {**row, \"picked\": True})\n"),
     "turned down is offered": ("offers", "turned-down", "appversions.py", " and not rows[row[\"id\"]].get(\"picked\")", ""),
     "large files go with the folder": ("offers", "only-copy large-gone", "appjournal.py", "if path.name in kept & was - named - others:", "if path.name in kept:"),
+    # what a chosen version decides about
+    "settings alone empty the folder": ("settings", "pick mix lost", "appfiles.py", "    if not names_files(version):\n        out.update(", "    if False:\n        out.update("),
+    "a large file it lacks stays": ("parts", "pick mix", "appfiles.py", "    files = out[\"files\"]\n",
+                                    "    files = out[\"files\"]\n    files.update({rel: entry for rel, entry in here[\"files\"].items() if entry.get(\"large\") and rel not in files})\n"),
     "an only copy goes by its age": ("offers", "only-copy large-gone", "appversions.py", "        if not row.get(\"large\"):\n            return 0\n", "        return 0\n"),
 }
 

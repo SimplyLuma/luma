@@ -415,6 +415,13 @@ class Files:
         return {path.read_bytes().split(b"\n")[0].decode() for path in (*(folder / "data").rglob("*.iso"), *folder.parent.glob(f".{APP}.luma-sync-large/*"))
                 if path.is_file() and path.stat().st_size > LIMIT and path.read_bytes()[:1] == b"L"}
 
+    def named(self, d) -> Content:
+        """The large files the state in use on this device names without their being in its folder."""
+        module, target = self.pkg[d].appdata, self.target(d)
+        rows = module.view(module.passed_on(self.dev[d].appdata.base_manifest(target)), self.dev[d].appdata.arch)
+        return {self.plain.get(rel, rel): self.tokens.get(entry["h"], "?") for rel, entry in rows.items()
+                if entry.get("large") and not (target.folder / rel).is_file()}
+
     def own(self, d) -> str:
         path = self.folder(d) / "cache/thumbs"
         return "" if d in self.fresh else path.read_text() if path.exists() else "gone"

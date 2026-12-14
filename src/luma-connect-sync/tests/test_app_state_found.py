@@ -119,6 +119,26 @@ class Found(unittest.TestCase):
         """17: the row says so, with its path."""
         self.assertIsNone(apart.trial(0, "unreadable"))
 
+    def test_a_large_file_the_version_never_had(self) -> None:
+        """40a: Lap's state names Desk's file and Lap never had it. Desk saved another since: that one stays when Lap's state is used."""
+        for who in ("Desk", "Lap"):
+            with self.subTest(who):
+                self.good('[["edit", "Desk", "big", 1, 9], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "doc", 1, 10], ["edit", "Desk", "big", 1, 11], '
+                          f'["edit", "Desk", "doc", 1, 12], ["sync", "Desk"], ["sync", "Lap"], ["pick", "{who}", 0], ["sync", "{who}"]]',
+                          "parts", "docs")
+
+    def test_a_large_file_the_version_left_out(self) -> None:
+        """40a: not readable, or only on that device by choice, when the version was made; the file here isn't in the account yet."""
+        for seed in (7, 8):
+            with self.subTest(seed):
+                self.assertIsNone(apart.trial(seed, "chosen"))
+
+    def test_a_large_file_the_versions_folder_lacked(self) -> None:
+        """40a: it isn't in the state used, and is kept with the one replaced."""
+        self.good('[["edit", "Desk", "doc", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "doc", 1, 10], ["edit", "Desk", "big", 1, 11], '
+                  '["edit", "Desk", "doc", 1, 12], ["sync", "Desk"], ["sync", "Lap"], ["pick", "Desk", 0], ["sync", "Desk"], ["sync", "Lap"]]',
+                  "parts", "docs")
+
 
 if __name__ == "__main__":
     unittest.main()

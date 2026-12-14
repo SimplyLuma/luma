@@ -24,7 +24,7 @@ from app_state_model import Fault
 from luma_connect_sync import appdata_records as records
 
 A, B = "org.example.A", "org.example.B"
-KINDS = ("record", "record", "manifest", "unreadable", "deep", "opened", "unchanged")
+KINDS = ("record", "record", "manifest", "unreadable", "deep", "opened", "unchanged", "chosen")
 JUNK = (None, "", 0, -1, 1 << 70, 1.5, True, [], {}, [[]], {"a": []}, "x" * 5000, "../../etc", "/", "\u0000", "\ud800", [None], {"": None}, "00" * 32)
 
 
@@ -247,6 +247,57 @@ class Apart:
             self.world.now += DAY
         if again.exists():
             raise Fault("opened", "an opened version nobody used for 10 days is still there")
+
+    def chosen(self) -> None:
+        """40a: a version another Luma made says it left a large file out, or knows nothing of it; the person uses it."""
+        rng, big = self.rng, "data/disc.iso"
+        holder, user = rng.choice(("Desk", "Lap")), rng.choice(("Desk", "Lap"))
+        why, sent = rng.choice(("unreadable", "excluded", "device", "", "")), rng.random() < .6
+        for d in ("Desk", "Lap"):
+            (self.targets(d)[A].folder / "data/three.txt").unlink()         # so that no state is like the first one
+        for d in ("Desk", "Lap", "Desk"):
+            self.pass_(d)
+        self.files.active = "Lap"
+        lap, target = self.files.dev["Lap"], self.targets("Lap")[A]
+        with mock.patch.object(self.files.pkg["Lap"].appdata, "targets", lambda _d="": self.targets("Lap")):
+            head = lap.engine.all(target.zone)["head"][1]
+            made = {k: v for k, v in lap.appdata.remote_manifest(target, {**head, "owner": target.owner}).items() if not k.startswith("_")}
+            made.update(left_out={big: why} if why else {}, device="another", used={"device": "another", "at": self.world.now})
+            made["files"] = {rel: entry for rel, entry in made["files"].items() if rel != "data/two.txt"}
+            made["state"] = self.files.pkg["Lap"].appdata.state_of({**made, "state": ""}, None).id
+            lap.appdata._keep_state(target, lap.appdata.store_manifest(lap.engine.zone_id(target.zone), made, None), winner="x", notice=False)
+        self.write(holder, A, big)
+        path, data = self.targets(holder)[A].folder / big, app_state_files.pad("L1")
+        path.write_bytes(data)
+        self.told += [f"a version of another device without two.txt, {'which left the large file out: ' + why if why else 'whose folder has no large file'}",
+                      f"{holder} saves a large file" + (", and both sync" if sent else "")]
+        if sent:
+            for d in (holder, "Desk", "Lap"):
+                self.pass_(d)
+        elif holder != user:
+            self.pass_(user)
+        self.world.now += 60_000
+        self.files.active, dev, target = user, self.files.dev[user], self.targets(user)[A]
+        self.told.append(f"{user}: Use This Version")
+        with mock.patch.object(self.files.pkg[user].appdata, "targets", lambda _d="": self.targets(user)):
+            dev.engine.fetch(target.zone)
+            dev.appdata.use_version(target, made["state"])
+        at_once = path.is_file()
+        for d in (user, holder, "Desk", "Lap"):
+            said = self.pass_(d)
+        if said["A"][0] not in ("synced", "held"):
+            raise Fault("stuck", f"afterwards the app says {said['A']}")
+        left = [p for p in path.parents[1].parent.glob(f".{A}.luma-sync-large/*") if p.read_bytes() == data]
+        if not path.is_file() and not left:
+            raise Fault("only-copy", f"the large file is nowhere on {holder} any more")
+        if not sent and holder != user:             # both changed, as with any two states: one is used, the other is kept whole
+            return
+        if any("data/two.txt" in self.folder(d, A) for d in ("Desk", "Lap")):
+            raise Fault("pick", f"two.txt isn't in the version and is on {[d for d in ('Desk', 'Lap') if 'data/two.txt' in self.folder(d, A)]}")
+        if why and not path.is_file():
+            raise Fault("not-held", f"the version says it left the large file out ({why}), and it isn't in {holder}'s folder any more" + (" from the next pass on" if at_once else ""))
+        if not why and path.is_file():
+            raise Fault("mix", f"the version's folder has no large file, and {holder}'s folder has it beside the version's files")
 
     def unchanged(self) -> None:
         self.told.append("nothing changes, then one file does")
