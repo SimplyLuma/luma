@@ -56,6 +56,17 @@ def both(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ""
 
 
+def wanted(row: dict) -> list[dict]:
+    """The files the app waits for until a device that has them syncs: [{path, device, line}]."""
+    found = (row.get("detail") or {}).get("wanted") or [] if row.get("reason") == "large-files" else []
+    return [{"path": one["path"], "device": one.get("device") or "",
+             "line": f"Waiting for {one['path'].rsplit('/', 1)[-1]}" + (f" from {one['device']}" if one.get("device") else "")} for one in found]
+
+
+def give_up_body(one: dict) -> str:
+    return f"{one['path'].rsplit('/', 1)[-1]} is taken out of this app’s data on every device. If {one['device'] or 'a device'} still has it, it isn’t put back."
+
+
 def why(row: dict, here: str = "this device") -> str:
     """The reason alone, "" for one this Connect doesn't know. here: "this TV" on a TV."""
     reason, detail, name = row.get("reason") or "", row.get("detail") or {}, row.get("name") or "this app"
@@ -77,6 +88,8 @@ def why(row: dict, here: str = "this device") -> str:
     if reason == "unreadable":
         return "A folder of this app can’t be read"
     if reason == "large-files":
+        if found := wanted(row):
+            return found[0]["line"] if len(found) == 1 else f"Waiting for {len(found)} files" + (f" from {both(devices)}" if (devices := sorted({one['device'] for one in found if one['device']})) else "")
         count = detail.get("count")
         files = "1 large file is" if count == 1 else f"{count} large files are" if count else "Large files are"
         return f"{files} only on {device}" if device else f"{files} not synced"

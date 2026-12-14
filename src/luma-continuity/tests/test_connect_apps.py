@@ -59,6 +59,14 @@ class Words(unittest.TestCase):
             self.assertLessEqual(len(words), 80, words)         # one line on a desktop, two on a phone
             self.assertNotIn("last synced", words)
 
+    def test_a_file_that_is_waited_for(self):
+        row = {"status": "held", "reason": "large-files", "detail": {"device": "Dell", "count": 2, "wanted": [{"path": "data/disc.iso", "device": "Dell"}]}}
+        self.assertEqual(W.line(row, NOW)[0], "Waiting for disc.iso from Dell")
+        row["detail"]["wanted"].append({"path": "data/film", "device": ""})
+        self.assertEqual((W.line(row, NOW)[0], W.wanted(row)[1]["line"]), ("Waiting for 2 files from Dell", "Waiting for film"))
+        self.assertEqual(W.wanted({"status": "synced", "reason": "", "detail": {}}), [])
+        self.assertIn("film is taken out of", W.give_up_body(W.wanted(row)[1]))
+
     def test_a_missing_detail_makes_it_shorter(self):
         for name, row in self.rows.items():
             words, _tone = W.line({**row, "detail": {}}, NOW)

@@ -108,13 +108,14 @@ class Calls(unittest.TestCase):
         self.assertTrue(Path(self.call("OpenVersion", GAME, "v-games-2").value[0]).is_dir())
         self.assertEqual(self.call("SeenNotice", GAME, "v-games-1").value, ())
         self.assertIn(("AppDataChanged", (GAME,)), self.told)
+        self.assertEqual(self.call("GiveUpFile", GAME, "data/disc").value, ())
         self.assertEqual(json.loads(self.call("Devices").value[0])[0]["name"], "Dell")
         self.assertEqual(self.call("RemoveDevice", "d-dell").value, ())
         self.assertEqual(json.loads(self.call("Devices").value[0]), [])
 
     def test_a_sandboxed_caller_is_refused_every_method(self):
         for method, args in (("ListApps", ()), ("Versions", (GAME,)), ("UseVersion", (GAME, "v-games-1")), ("DeleteVersion", (GAME, "v-games-1")),
-                             ("OpenVersion", (GAME, "v-games-1")), ("SeenNotice", (GAME, "v-games-1")), ("Devices", ()), ("RemoveDevice", ("d-dell",))):
+                             ("OpenVersion", (GAME, "v-games-1")), ("SeenNotice", (GAME, "v-games-1")), ("GiveUpFile", (GAME, "data/disc")), ("Devices", ()), ("RemoveDevice", ("d-dell",))):
             self.assertEqual(self.call(method, *args, kind="sandbox").error, "NotAuthorized", method)
         self.assertEqual(self.sync.appdata.calls, [])
 

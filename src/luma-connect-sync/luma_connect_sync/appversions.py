@@ -19,7 +19,7 @@ from pathlib import Path
 from . import appdata_records as records, crypto, digests
 from .account import SyncStateError
 from .appdisk import write_note
-from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, decided, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
+from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, _stat_key, decided, manifest_state, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
 from .apptargets import Target, denied, safe_relative
 from .appuse import boottime
@@ -235,15 +235,26 @@ class Versions:
         return at, value if isinstance(value, dict) and isinstance(value.get("snapshot"), str) and isinstance(value.get("manifest"), list) else None
 
     def _only_copies(self, target: Target, row: dict) -> int:
-        """How many large files the version names that no other place is known to have: not this device's folder, nor, by the
-        common state, another device than the version's."""
+        """How many large files the version names that no other place is shown to have: not this device's folder, nor, by the
+        account's state as it is now, another device than the version's. What can't be told counts."""
         if not row.get("large"):
             return 0
         held: dict[str, set[str]] = {}
-        for rel, entry in view(self.base_manifest(target), self.arch).items():
-            if entry.get("large") and (entry["large"] != self.device or (target.folder / rel).is_file()):
-                held.setdefault(entry["h"], set()).add(entry["large"])
+        base, head = self.base_manifest(target), self._head(target.zone)[1]
+        current = bool(head) and head.get("snapshot") == self.info(target.app).get("base")       # type: ignore[union-attr]
+        for rel, entry in view(base, self.arch).items():
+            if entry.get("large") and not entry.get("wanted"):
+                if self._is_here(target, rel, entry) if entry["large"] == self.device else current:
+                    held.setdefault(entry["h"], set()).add(entry["large"])
         return sum(1 for digest, device, _size in row["large"] if not held.get(digest, set()) - ({device} - {self.device}))
+
+    def _is_here(self, target: Target, rel: str, entry: dict) -> bool:
+        """Whether the file in the folder still is the one of the state synced last."""
+        try:
+            info = os.lstat(target.folder / rel)
+            return _stat_key(info) == manifest_state({"files": {rel: entry}})[rel][1:] or (self._known(target.folder, info) or {}).get("h") == entry["h"]
+        except OSError:
+            return False
 
     def versions(self, app) -> list[dict]:
         """[{id, device, time, size, seen, until, only, part}], newest first. ``part``: what it holds where that isn't the whole
@@ -293,7 +304,9 @@ class Versions:
             return None
         account = self.remote_manifest(target, head)                # type: ignore[arg-type]
         look = self.look(target, self.base_manifest(target))
-        manifest = decided(manifest, look, account, self.arch, self._held_large(target, look))
+        row = self._versions(target).get(state) or {}
+        manifest = decided(manifest, look, account, self.arch, self._held_large(target, look),
+                           undo=bool(row.get("picked")) and row.get("snapshot") in (head.get("line") or []))       # type: ignore[union-attr]
         choice = self._decide(target, None, look, manifest)
         if choice.act is Act.HOLD and choice.reason == "unreadable":
             raise SyncStateError("failed", f"{records.shown(self.info(target.app).get('unreadable') or target.name or target.app)} can't be read.")
@@ -309,8 +322,7 @@ class Versions:
         self.apply(target, manifest, sent=look, account={**account, "chosen": {key: value for key, value in manifest.items() if not key.startswith("_")}} if manifest["state"] != account.get("state") else account)
         self.local.delete(f"merged:{target.app}")                   # the account's list stays: what was turned down isn't offered
         self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
-        if manifest.get("emptied"):
-            self.set_info(target.app, emptied=_inode(target.folder))
+        self.set_info(target.app, given_up=None, **({"emptied": _inode(target.folder)} if manifest.get("emptied") else {}))
         self.changed(target.app)
         return sorted(manifest["files"])
 
@@ -543,11 +555,20 @@ class Versions:
                                 "last_seen": (row.get("last_seen_at") or 0) // 1000 or None} for row in rows}
 
     def _elsewhere(self, target: Target) -> list[dict]:
-        """The large files of the state in use here that are on another device only: [{path, size, device}]."""
+        """The large files of the state in use here that aren't on this device: [{path, size, device, wanted}]. ``wanted``: nobody
+        has shown that the device, the last known to have it, still does."""
         if self.info(target.app).get("owner") != target.owner or not self.info(target.app).get("base"):
             return []
-        return [{"path": rel, "size": entry["s"], "device": entry["large"]} for rel, entry in sorted(view(passed_on(self.base_manifest(target)), self.arch).items())
-                if entry.get("large") and entry["large"] != self.device and unit_of(rel) == rel and not (target.folder / rel).is_file()]
+        return [{"path": rel, "size": entry["s"], "device": entry["large"], "wanted": bool(entry.get("wanted"))} for rel, entry in sorted(view(passed_on(self.base_manifest(target)), self.arch).items())
+                if entry.get("large") and (entry["large"] != self.device or entry.get("wanted")) and unit_of(rel) == rel and not (target.folder / rel).is_file()]
+
+    def give_up(self, app, path: str) -> None:
+        """The person waits no longer for a large file nobody has shown to have: it goes from the state with the next sync."""
+        target = self._target(app)
+        rows = view(passed_on(self.base_manifest(target)), self.arch)
+        found = [entry["h"] for rel, entry in rows.items() if entry.get("wanted") and records.shown(unit_of(rel)) == path]
+        self.set_info(target.app, given_up=sorted({*(self.info(target.app).get("given_up") or ()), *found}))
+        self.changed(target.app)
 
     def only_elsewhere(self, app) -> list[tuple[str, str]]:
         """For the app (LeftOut): its files that are on another device only, with that device's name."""
@@ -617,7 +638,9 @@ class Versions:
         if large := self._elsewhere(target):
             names = self._devices()
             devices = sorted({(names.get(row["device"]) or {}).get("name", "") for row in large})
-            return "held", "large-files", {"device": devices[0], "devices": devices, "count": len(large), "size": sum(row["size"] for row in large)}
+            wanted = [{"path": records.shown(row["path"]), "device": (names.get(row["device"]) or {}).get("name", "")} for row in large if row["wanted"]]
+            return "held", "large-files", {"device": devices[0], "devices": devices, "count": len(large), "size": sum(row["size"] for row in large),
+                                           **({"wanted": wanted} if wanted else {})}
         return "synced", "", {}
 
     def overview(self) -> list[dict]:

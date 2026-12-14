@@ -4,6 +4,7 @@ ConnectSync1 for Luma's own UI. The answers come from a backend with the calls o
 
     overview() -> [app rows]       versions(app) -> [rows]        use_version(app, id)      delete_version(app, id)
     open_version(app, id) -> path  seen(app, id)                  devices() -> [rows]       remove_device(id)
+    give_up(app, path)
 
 LUMA_APPDATA_FAKE=<scene> serves made-up answers instead (appdata_fake.py); only a source tree reads it."""
 from __future__ import annotations
@@ -13,7 +14,7 @@ from pathlib import Path
 
 INTERFACE = "org.projectluma.ConnectSync1.AppData"
 XML = "org.projectluma.ConnectSync1.AppData.xml"
-METHODS = ("ListApps", "Versions", "UseVersion", "DeleteVersion", "OpenVersion", "SeenNotice", "Devices", "RemoveDevice")
+METHODS = ("ListApps", "Versions", "UseVersion", "DeleteVersion", "OpenVersion", "SeenNotice", "GiveUpFile", "Devices", "RemoveDevice")
 SOURCE_DATA = Path(__file__).resolve().parent.parent / "data"
 
 
@@ -78,6 +79,11 @@ class AppDataMethods:
 
     def appdata_SeenNotice(self, _sender, app, notice):
         self.appdata_backend.seen(app, notice)
+        self._appdata_changed(app)
+
+    def appdata_GiveUpFile(self, _sender, app, path):
+        with self.sync.exclusive():
+            self.appdata_backend.give_up(app, path)
         self._appdata_changed(app)
 
     def appdata_Devices(self, _sender):

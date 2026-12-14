@@ -71,6 +71,39 @@ class Found(unittest.TestCase):
         self.good('[["edit", "Desk", "start", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 4]]',
                   "again", "library")
 
+    def undone(self, user: str) -> None:
+        """Both use a state with a large file that is on Desk. ``user`` goes to an older version, then back again."""
+        steps = [["edit", "Desk", "doc", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "doc", 1, 3], ["edit", "Desk", "doc", 1, 5],
+                 ["sync", "Lap"], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Desk", "big", 1, 7], ["sync", "Desk"], ["sync", "Lap"],
+                 ["edit", "Lap", "doc", 2, 9], ["sync", "Lap"], ["sync", "Desk"]]
+        made = histories.adapter("new")
+        self.addCleanup(made.close)
+        world = histories.World({"seed": 0, "profile": "parts", "app": "docs", "devices": ["Desk", "Lap"], "old": [], "steps": steps}, made)
+
+        def go(*some) -> None:
+            for step in some:
+                world.now += 60_000
+                if world.step(step, histories.told(step)) is not False:
+                    world.check(histories.told(step))
+        both = ["sync", user], ["sync", "Desk"], ["sync", "Lap"], ["sync", "Desk"]
+        go(*steps)
+        before, known = {d: made.read(d) for d in ("Desk", "Lap")}, {row[0] for row in made.versions(user)}
+        self.assertTrue([value for value in before["Desk"].values() if histories.is_large(value)])
+        go(["pick", user, 0], *both)
+        self.assertFalse([value for value in made.read("Desk").values() if histories.is_large(value)])
+        at, = (at for at, row in enumerate(made.versions(user)) if row[0] not in known)
+        go(["pick", user, at], *both)
+        self.assertEqual({d: made.read(d) for d in ("Desk", "Lap")}, before)
+        world.finish()
+
+    def test_going_back_undoes_on_the_device_that_has_the_large_file(self) -> None:
+        """40b: as before on every device."""
+        self.undone("Desk")
+
+    def test_going_back_undoes_on_the_other_device(self) -> None:
+        """40b: the device that keeps the file with a version puts it back by itself."""
+        self.undone("Lap")
+
     def test_installed_again_and_not_opened_yet(self) -> None:
         """38: the data is there ahead of the first start."""
         self.good('[["edit", "Desk", "add", 1, 1], ["sync", "Desk"], ["reinstall", "Desk", "none", 1, 3]]',

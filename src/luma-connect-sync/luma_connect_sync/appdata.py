@@ -465,9 +465,13 @@ class AppData(Journal, Versions, OldPlace):
             info = os.lstat(target.folder / rel)
             here[rel] = ["f", *_stat_key(info)]
             if rel in account and (self._known(target.folder, info) or {}).get("h") == account[rel].get("h"):
+                if account[rel].get("wanted"):
+                    return True                     # the others wait for it
                 there[rel] = here[rel]              # the same bytes, whoever brought them
+        if self.info(target.app).get("given_up"):
+            return True
         for rel, entry in account.items():
-            if entry.get("large") and entry["large"] != self.device and rel not in here:
+            if entry.get("large") and (entry["large"] != self.device or entry.get("wanted")) and rel not in here:
                 there.pop(rel, None)                # it is on another device only
         if here != there:
             return True
@@ -710,6 +714,17 @@ class AppData(Journal, Versions, OldPlace):
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
+    def _second(self, root: int, twin: str, staging: Path, rel: str, entry: dict) -> None:
+        """A file that is in the folder under another name, too: each gets its own, the app may write in either."""
+        path = staging / rel
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.parent.resolve() != staging.resolve() / Path(rel).parent:
+            raise SnapshotAborted("the manifest would write through a symlink")
+        with _told(), os.fdopen(open_beneath(root, twin), "rb") as reader, open(path, "xb") as writer:
+            digests.copy_open(reader.fileno(), writer.fileno(), entry["h"])
+        os.chmod(path, int(entry["m"]) & 0o777)
+        os.utime(path, ns=(entry["mt"], entry["mt"]))
+
     def _keep_rest(self, folder: Path, staging: Path, current: dict[str, os.stat_result], synced: dict[str, dict],
                    own: set[str], patterns: list[str]) -> list[str]:
         """What is in the folder and not in the new state stays, whatever the reason it isn't there. Only what may sync and
@@ -798,7 +813,7 @@ class AppData(Journal, Versions, OldPlace):
         here_now = view(sent, self.arch)
         # This device's own large files that the new state doesn't name go with the version that does, never beside another
         # state's files. A manifest from before version 3 couldn't name them.
-        aside = {rel: entry for rel, entry in here_now.items() if entry.get("large") == self.device and mine.get(rel, {}).get("h") != entry["h"]} \
+        aside = {rel: entry for rel, entry in here_now.items() if entry.get("large") == self.device and not entry.get("wanted") and mine.get(rel, {}).get("h") != entry["h"]} \
             if manifest.get("v") == 3 else {}
         units = {unit_of(rel) for rel in aside}
         stay = {rel for rel in stay if unit_of(rel) not in units}
@@ -912,6 +927,10 @@ class AppData(Journal, Versions, OldPlace):
                     if (staging / rel).parent.resolve() != staging.resolve() / Path(rel).parent:
                         raise SnapshotAborted("the manifest would write through a symlink")
                     os.link(kept, staging / rel)
+                elif entry.get("large") and rel not in stay and (entry.get("wanted") or entry["large"] == self.device) and here_now.get(rel, {}).get("h") != entry["h"] and \
+                        (twin := next((name for name, one in here_now.items() if one.get("large") == self.device and one["h"] == entry["h"] and (folder / name).is_file()), None)) and \
+                        shutil.disk_usage(folder.parent).free > total + entry["s"]:
+                    self._second(root, twin, staging, rel, entry)       # type: ignore[arg-type]
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
@@ -1070,9 +1089,11 @@ class AppData(Journal, Versions, OldPlace):
                 reasons[rel] = {"unreadable": UNREADABLE, "device": DEVICE}.get(left.get(rel, ""), EXCLUDED)
         reasons.update({rel: DEVICE for rel in _device_names(account, self.device_globs(target.app)) if rel in stay})
         reasons.update({rel: UNREADABLE for rel, why in left.items() if why == "unreadable"})
+        given_up = set(self.info(target.app).get("given_up") or ())
         for rel, entry in account.items():
-            if entry.get("large") and rel not in here and rel not in stay and (entry["large"] != self.device or moved):
-                files[rel] = dict(entry)                    # it is on another device only: nobody deleted it
+            if entry.get("large") and rel not in here and rel not in stay and (entry["large"] != self.device or moved or entry.get("wanted")) and \
+                    not (entry.get("wanted") and entry["h"] in given_up):
+                files[rel] = {**entry, **({"wanted": True} if entry["large"] == self.device else {})}       # it is on another device only: nobody deleted it
         never = {rel for rel in self.info(target.app).get("never") or () if rel in account and rel not in here}
         for rel in never - set(files):
             files[rel], reasons[rel] = dict(account[rel]), EXCLUDED     # it didn't sync here before, so nobody deleted it here
@@ -1133,7 +1154,9 @@ class AppData(Journal, Versions, OldPlace):
         out["tied"] = [above for above in sorted({rel.rpartition("/")[0] for rel, entry in files.items() if entry["t"] != "d"})
                        if any(LOCKS.fullmatch(name) for name in _names(folder / above))][:1000]
         out["_rows"] = contents
-        out["emptied"] = "unreadable" not in left.values() and self._emptied(target, common, here, [*beside, *left])
+        out["emptied"] = "unreadable" not in left.values() and (
+            self._emptied(target, common, here, [*beside, *left]) or bool(given_up) and not any(entry["t"] != "d" for entry in files.values()) and
+            all(entry["t"] == "d" or bool(entry.get("wanted")) and entry["h"] in given_up for entry in account.values()))
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
             self.set_info(target.app, unreadable=closed)
@@ -1497,13 +1520,17 @@ class AppData(Journal, Versions, OldPlace):
                 was, base = base, self._common(target, base_id, base, head, look)
                 fresh_head = fresh_head or bool(head) and base is not was       # what both had isn't what the account has now
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
+            if any(entry.get("large") and not entry.get("wanted") and entry["h"] in (info.get("given_up") or ()) for entry in view(remote, self.arch).values()):
+                self.set_info(app, given_up=None)       # it came back meanwhile
+                continue
+            found = self._found(look, remote)
             choice, source = self._decide(target, base, look, remote), head
             if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
                 if head and fresh_head:         # the same here already (also: it was sent, only the answer was lost)
                     self._adopt_state(target, head, remote, look)
                     base_id, base = head["snapshot"], self.base_manifest(target)
                     continue
-                if again and head and head["snapshot"] == base_id:
+                if (again or found) and head and head["snapshot"] == base_id:
                     choice = Decision(Act.SEND, reason="one-side")      # what is here is newer than what the Hub has: it gets it again
                 if not head and look["state"] and base is not None and str(base_id).startswith("old:"):
                     choice = Decision(Act.SEND, reason="one-side")      # the first state in the new place
@@ -1528,6 +1555,8 @@ class AppData(Journal, Versions, OldPlace):
                     self.set_info(app, folder=_inode(target.folder))
                 if info.get("above") != (above := self._above(target)):
                     self.set_info(app, above=above)
+                if info.get("given_up"):
+                    self.set_info(app, given_up=None)
                 if base and base.get("chosen"):     # the version the person chose is what the account has
                     self._keep_base(target, {key: value for key, value in base.items() if key != "chosen"}, base_id)   # type: ignore[arg-type]
                 if choice.reason == "missing-folder":
@@ -1639,6 +1668,19 @@ class AppData(Journal, Versions, OldPlace):
         base["files"] = {rel: as_here(rel, entry) for rel, entry in manifest["files"].items()}
         self._keep_base(target, base, head["snapshot"])
         self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), line=head.get("line") or [])
+
+    def _found(self, look: dict, remote: dict | None) -> bool:
+        """Whether the folder has a large file the account's state only waits for. What this device passes on is, for the same
+        file, as that state says: another device may have shown by now that it has it."""
+        theirs, found = view(remote, self.arch), False
+        for rel, entry in look["files"].items():
+            there = theirs.get(rel) or {}
+            if entry.get("large") and there.get("h") == entry["h"]:
+                if entry["large"] == self.device and not entry.get("wanted"):
+                    found = found or bool(there.get("wanted"))
+                elif there["large"] != self.device:
+                    look["files"][rel] = dict(there)
+        return found
 
     def _combined(self, look: dict, remote: dict, choice: Decision) -> dict:
         """The manifest of both sides' files. No database changed, so a database's parts come with it from where it is."""

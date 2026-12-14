@@ -86,12 +86,12 @@ class Decided(unittest.TestCase):
         return out
 
     def test_a_large_file_it_never_had_stays_as_it_is(self) -> None:
-        """40a: nothing but the version names the one it knows of."""
+        """40a, 40b: what has its place stays; where nothing has, the one it knows of is waited for, never said to be held."""
         version, none = {**self.large("b", "other"), "device": "maker"}, state({"doc": "c"})
 
         def big(here, account, held=()):
             row = decided(version, here, account, "x86_64", {digest * 64 for digest in held})["files"].get("big")
-            return row and (row["h"][0], row.get("large"))
+            return row and (row["h"][0], row.get("large"), *(["wanted"] if row.get("wanted") else []))
         mine, theirs, passed = self.large("e", "d"), self.large("f", "other"), self.large("b", "other")
         for name, here, account, held, want in (
                 ("saved here, not sent yet", mine, none, "e", ("e", "d")),
@@ -99,21 +99,24 @@ class Decided(unittest.TestCase):
                 ("on another device", theirs, theirs, "", ("f", "other")),
                 ("another one since, not taken yet", passed, theirs, "", ("f", "other")),
                 ("the very one", passed, passed, "", ("b", "other")),
-                ("deleted since, not taken yet", passed, none, "", None),
-                ("deleted since", none, none, "", None),
-                ("deleted here, not sent yet", none, mine, "", None),
+                ("deleted since, not taken yet", passed, none, "", ("b", "other", "wanted")),
+                ("deleted since", none, none, "", ("b", "other", "wanted")),
+                ("deleted here, not sent yet", none, mine, "", ("b", "other", "wanted")),
                 ("small by now", state({"big": "e"}), state({"big": "e"}), "", ("e", None)),
-                ("kept here for a version", mine, mine, "eb", ("b", "d")),
+                ("kept here for a version", mine, mine, "eb", ("b", "d", "wanted")),
                 ("the folder is missing", state(), theirs, "", ("f", "other"))):
             with self.subTest(name):
                 self.assertEqual(big(here, account, held), want)
         renamed = self.large("b", "other", "disc")
         out = decided(version, renamed, renamed, "x86_64")["files"]
-        self.assertEqual((out.get("big", {}).get("large"), "disc" in out), ("other", False))
+        self.assertEqual((out["big"]["large"], out["big"]["wanted"], "disc" in out), ("other", True, False))
+        back = decided(version, theirs, theirs, "x86_64", undo=True)["files"]["big"]
+        self.assertEqual((back["h"][0], back["wanted"]), ("b", True), "it was in use until the person chose another")
 
     def test_a_large_file_it_had_or_left_out(self) -> None:
         now, theirs = self.large("e", "d"), {**self.large("b", "other"), "device": "other"}
-        self.assertEqual(decided(theirs, now, now, "x86_64", {"e" * 64})["files"]["big"], theirs["files"]["big"])
+        self.assertEqual(decided(theirs, now, now, "x86_64", {"e" * 64})["files"]["big"], {**theirs["files"]["big"], "wanted": True})
+        self.assertEqual(decided(theirs, theirs, theirs, "x86_64")["files"]["big"], theirs["files"]["big"], "the account's state says so")
         for why in ("unreadable", "device", "excluded"):
             for version in ({**theirs, "left_out": {"big": why}}, state({"doc": "c"}, left_out={"big": why})):
                 with self.subTest(why, named="big" in version["files"]):
@@ -122,6 +125,7 @@ class Decided(unittest.TestCase):
     def test_settings_alone_name_no_large_file_that_is_gone(self) -> None:
         version, here = state((), {"/p/": "k=2"}), self.large("b", "other")
         before = json.dumps(here)
+        self.assertEqual(decided(version, here, self.large("f", "other"), "x86_64", {"b" * 64})["files"]["big"]["h"][0], "f", "files stay as they are")
         self.assertEqual(set(decided(version, here, state({"doc": "a"}), "x86_64")["files"]), {"doc"})
         self.assertEqual(json.dumps(here), before)
 
@@ -222,6 +226,143 @@ class Versions(one.OneStateTests):
         self.assertEqual((self.b.appdata.info(APP)["reason"], self.b.appdata.info(APP)["detail"]), ("unreadable", {"path": "data/closed"}))
         (target.folder / "data/closed").chmod(0o600)
         self.assertEqual(self.b.appdata.sync_app(target, quiet=True), "synced")
+
+
+class Wanted(one.OneStateTests):
+    """40b: a large file the state names and nobody has shown to have."""
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(appdata, "targets", lambda device="": {APP: (self.a if device == self.a.appdata.device else self.b).target(APP)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def head(self, device) -> dict:
+        target = device.target(APP)
+        return device.appdata.remote_manifest(target, device.appdata._head(target.zone)[1])["files"]
+
+    def undone(self, who: str) -> None:
+        """Both use a state with A's game; ``who`` uses an older one, then that again."""
+        self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)
+        self.put(self.b, "data/doc", b"of b"), self.used(self.b)
+        self.put(self.a, "data/doc", b"of a"), self.used(self.a)
+        self.sync(self.b, self.a, self.b)
+        older = self.a.appdata.versions(APP)[0]["id"]
+        self.put(self.a, "data/game", b"g" * 5000), self.sync(self.a, self.b)
+        self.put(self.b, "data/more", b"m"), self.used(self.b), self.sync(self.b, self.a, self.b)
+        self.before = [self.files(device) for device in (self.a, self.b)]
+        self.user, known = {"a": self.a, "b": self.b}[who], {row["id"] for row in self.a.appdata.versions(APP)}
+        self.user.appdata.use_version(self.user.target(APP), older), self.sync(self.user, self.a, self.b, self.a)
+        self.assertNotIn("data/game", self.files(self.a))
+        self.replaced, = {row["id"] for row in self.user.appdata.versions(APP)} - known - {older}
+        self.user.appdata.use_version(self.user.target(APP), self.replaced)
+
+    def test_going_back_undoes(self) -> None:
+        for who in ("a", "b"):
+            with self.subTest(who):
+                if who == "b":
+                    self.doCleanups(), self.setUp()
+                self.undone(who)
+                self.sync(self.user, self.a, self.b, self.a)
+                self.assertEqual([self.files(device) for device in (self.a, self.b)], self.before)
+                game = self.head(self.b)["data/game"]
+                self.assertEqual((game["large"], game.get("wanted")), (self.a.appdata.device, None))
+                self.assertEqual([device.appdata.overview()[0]["detail"].get("wanted") for device in (self.a, self.b)], [None, None])
+
+    def test_it_is_waited_for_until_its_device_syncs(self) -> None:
+        self.undone("b")
+        self.put(self.b, "data/more", b"m 2"), self.sync(self.b)            # the rest goes on
+        self.assertTrue(self.head(self.b)["data/game"]["wanted"])
+        row, = self.b.appdata.overview()
+        self.assertEqual((row["status"], row["reason"], [one["path"] for one in row["detail"]["wanted"]]), ("held", "large-files", ["data/game"]))
+        self.sync(self.a)
+        self.assertEqual(self.files(self.a), {**self.before[0], "data/more": b"m 2"})
+        self.assertNotIn("wanted", self.head(self.a)["data/game"])
+        self.put(self.b, "data/more", b"m 3"), self.sync(self.b)            # made while it was still waited for: doesn't say so again
+        self.assertNotIn("wanted", self.head(self.b)["data/game"])
+
+    def test_nobody_has_it_and_the_person_gives_up(self) -> None:
+        self.undone("b")
+        self.sync(self.b)
+        for path in self.a.appdata._large_place(self.a.target(APP)).iterdir():
+            path.unlink()
+        self.sync(self.a, self.b, self.a, self.b)
+        for device in (self.a, self.b):
+            self.assertEqual([one["path"] for one in device.appdata.overview()[0]["detail"]["wanted"]], ["data/game"], "its own device waits, too, and says no deletion")
+            self.assertEqual(device.appdata.overview()[0]["detail"]["count"], 1)
+        self.b.appdata.give_up(APP, "data/game")
+        self.sync(self.b, self.a, self.b)
+        self.assertNotIn("data/game", self.head(self.a))
+        self.assertEqual([device.appdata.overview()[0]["status"] for device in (self.a, self.b)], ["synced", "synced"])
+        self.assertEqual(self.files(self.a), self.files(self.b))
+
+    def test_given_up_while_it_came_back(self) -> None:
+        self.undone("b")
+        self.sync(self.b)
+        self.b.appdata.give_up(APP, "data/game")
+        self.sync(self.a, self.b, self.a, self.b)           # A was faster
+        self.assertEqual([self.files(device) for device in (self.a, self.b)], self.before)
+        self.assertNotIn("wanted", self.head(self.b)["data/game"])
+
+    def test_given_up_while_the_folder_is_gone(self) -> None:
+        """8: what else isn't there was deleted by nobody."""
+        self.undone("b")
+        self.sync(self.b)
+        self.b.appdata.give_up(APP, "data/game")
+        for path in (self.b.target(APP).folder / "data").iterdir():
+            path.unlink()
+        self.sync(self.b)
+        self.assertLessEqual({"data/doc", "data/more"}, set(self.head(self.b)))
+
+    def test_giving_up_the_only_file(self) -> None:
+        self.put(self.a, "data/game", b"g" * 5000), self.sync(self.a, self.b)
+        target = self.b.target(APP)
+        base = self.b.appdata.base_manifest(target)
+        base["files"]["data/game"]["wanted"] = True
+        self.b.appdata._keep_base(target, base, self.b.appdata.info(APP)["base"])
+        target.folder.mkdir(parents=True, exist_ok=True)
+        self.b.appdata.give_up(APP, "data/game")
+        self.sync(self.b)
+        self.assertNotIn("data/game", self.head(self.b))
+
+    def test_it_is_in_the_folder_under_another_name(self) -> None:
+        self.undone("b")
+        self.sync(self.b)
+        kept, = self.a.appdata._large_place(self.a.target(APP)).iterdir()
+        kept.rename(self.a.target(APP).folder / "data/copy")
+        self.sync(self.a, self.b, self.a)
+        self.assertEqual({name for name, data in self.files(self.a).items() if data == b"g" * 5000}, {"data/game", "data/copy"})
+        self.assertEqual((self.a.target(APP).folder / "data/game").stat().st_nlink, 1)
+        self.assertNotIn("wanted", self.head(self.a)["data/game"])
+
+    def test_a_device_that_doesnt_know_the_mark(self) -> None:
+        """It keeps a field it has no rule for as it is, and passes it on."""
+        rules = {key: rule for key, rule in records._FILE_RULES.items() if key != "wanted"}
+        self.undone("b")
+        self.sync(self.b)
+        manifest = {**state({"doc": "a"}), "files": {"data/game": {**self.head(self.b)["data/game"], "wanted": True}}}
+        manifest["state"] = state_of({**manifest, "state": ""}, None).id
+        with mock.patch.object(records, "_FILE_RULES", rules):
+            self.assertIs(records.read_state(records.write_state(manifest), app=APP, owner="o")["files"]["data/game"]["wanted"], True)
+
+    def test_deleting_counts_what_cant_be_shown(self) -> None:
+        self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)
+        self.put(self.b, "data/doc", b"of b"), self.used(self.b)
+        self.put(self.a, "data/game", b"g" * 5000), self.put(self.a, "data/doc", b"of a"), self.used(self.a)
+        self.sync(self.a, self.b, self.a)
+        target, data = self.a.target(APP), self.a.appdata
+        row = {"large": [["0" * 64, "x", 5000]]}
+        entry = next(entry for entry in data.look(target, data.base_manifest(target))["files"].values() if entry.get("large"))
+        row["large"][0][0] = entry["h"]
+        self.assertEqual(data._only_copies(target, row), 0, "it is in the folder")
+        self.put(self.a, "data/game", b"h" * 5000)
+        self.assertEqual(data._only_copies(target, row), 1, "another file has its name by now")
+        there = self.b.appdata
+        self.assertEqual(there._only_copies(self.b.target(APP), row), 0, "the account's state says it is on A")
+        base = there.base_manifest(self.b.target(APP))
+        with mock.patch.object(there, "base_manifest", lambda _target: {**base, "files": {rel: {**one, "wanted": True} for rel, one in base["files"].items()}}):
+            self.assertEqual(there._only_copies(self.b.target(APP), row), 1, "it is only waited for")
+        there.set_info(APP, base="0" * 32)
+        self.assertEqual(there._only_copies(self.b.target(APP), row), 1, "the account's state is another one by now")
 
 
 class Fields(one.OneStateTests):
