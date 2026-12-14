@@ -11,15 +11,15 @@
 %global viola_build 8210
 %global native_release 58
 # The native host is shared. Both CPUs use source-built engines from the same
-# tree (engine patches 0001-0013); each has its own release number.
+# tree (engine patches 0001-0014); each has its own release number.
 %ifarch aarch64
-%global engine_release 59
-%global approved_release 20261128-native59-arm-desktop
-%global engine_sha256 a82cefd43d800781babbe848168dd2994679114451508af92f4b7d0b94662fd6
+%global engine_release 61
+%global approved_release 20261214-native61-arm-desktop
+%global engine_sha256 147e44b2f2cd38bf27ddd805e48b7c3e37f65f1f99c14af88e1f2987f760e232
 %else
-%global engine_release 58
-%global approved_release 20261128-native58-x86-desktop
-%global engine_sha256 95d3061556c2e53d02b5a126e9d9c1620f4b315288cebbd45bfc8fd05801f122
+%global engine_release 60
+%global approved_release 20261214-native60-x86-desktop
+%global engine_sha256 a917354b3a5655fe512ac15b61c4c93d1bc4d494a41ada358e05790506c97b53
 %endif
 
 # Prebuilt Chromium engine: no debuginfo split and no automatic stripping (the
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261213.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261214.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -286,6 +286,11 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native58.creator20261214.1
+- A frame from another site gets mouse, touch, pen and wheel input at every display scale
+  (engine patch 0014). Engines native60 (x86) and native61 (ARM): native58 and native59 with
+  0014; only chrome differs. Host release native58, unchanged.
+
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native58.creator20261213.1
 - A page's own fullscreen (a video) fills the window, and the on-screen keyboard
   opens only while the page edits text. Host release native58; engines native58
