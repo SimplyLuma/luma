@@ -88,7 +88,7 @@ class PresenceTests(unittest.TestCase):
         zone = Zone()
         dell = Device("dell", zone, {"dell"}, {"flatpak:org.videolan.VLC"})
         dell.cycle()
-        self.assertEqual(zone.rows[PRESENCE + "dell"][1], {"apps": ["flatpak:org.videolan.VLC"]})
+        self.assertEqual(zone.rows[PRESENCE + "dell"][1], {"apps": ["flatpak:org.videolan.VLC"], "app_data": 3})
         dell.saves.clear()
         dell.cycle()
         self.assertEqual(dell.saves, [], "an unchanged list isn't written again")
@@ -125,6 +125,16 @@ class PresenceTests(unittest.TestCase):
         dell.installed.add("flatpak:org.gimp.GIMP")
         dell.cycle()
         self.assertEqual(new.cycle(), ["org.gimp.GIMP"])
+
+    def test_whether_a_device_has_an_older_luma(self) -> None:
+        zone = Zone()
+        dell, tab = Device("dell", zone, {"dell", "tab"}, set()), Device("tab", zone, {"dell", "tab"}, set())
+        dell.cycle()
+        self.assertTrue(Sync._older_luma(dell), "nothing is known of the other one")
+        zone.put(PRESENCE + "tab", {"apps": []}, "tab")
+        self.assertTrue(Sync._older_luma(dell))
+        tab.cycle()
+        self.assertFalse(Sync._older_luma(dell))
 
     def test_an_older_device_without_presence_still_counts_by_its_records(self) -> None:
         zone = Zone()

@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -203,6 +204,7 @@ class Sync:
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
         self.appdata.changed = lambda app: self.emit("AppDataChanged", app)
         self.appdata.account_state = lambda: self.account.known_state() or {}
+        self.appdata.older_luma = self._older_luma
         self.uses = self.appdata.use_log        # when a person used which app here (appuse_source.py tells it)
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
@@ -787,8 +789,13 @@ class Sync:
         said = set((before[1] or {}).get("apps") or []) if before else set()
         kept = {app for app in said if app.split(":", 1)[0] not in listable}
         now = sorted(mine | kept)
-        if before is None or sorted(said) != now:
-            self.engine.save(apps.ZONE, name, {"apps": now})
+        if before is None or sorted(said) != now or (before[1] or {}).get("app_data") != appdata.PLACE:
+            self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
+
+    def _older_luma(self) -> bool:
+        """Whether a device of the account may still keep app data where versions before 3 do: its list says otherwise."""
+        members, said = self._member_devices(), self.engine.all(apps.ZONE)
+        return not members or any((said.get(PRESENCE + device, (0, None))[1] or {}).get("app_data") != appdata.PLACE for device in members)
 
     def _member_devices(self) -> set[str] | None:
         """The account's current devices, or None when that isn't known (nothing is retired then)."""
@@ -993,6 +1000,9 @@ class Sync:
                 if error.code != "stale_generation":
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
+                continue
+            except (OSError, sqlite3.Error) as error:
+                log.warning("%s: its data couldn't be synced: %s", app, error)     # the row says so; the other apps go on
                 continue
             if state == "waiting" and not quiet:
                 waiting.add(app)

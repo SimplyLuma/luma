@@ -113,6 +113,37 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.b, self.a)
         self.assertEqual((self.files(self.a), self.files(self.b)), ({"config/x": b"2"}, {"config/x": b"2"}))
 
+    def test_the_disk_is_full_right_after_the_first_state_was_sent(self) -> None:
+        self.put(self.b, "data/list", b"b")
+        self.put(self.a, "data/list", b"1")
+        with mock.patch.object(self.a.appdata, "_keep_base", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.sync(self.a)
+        self.assertEqual(self.a.appdata.info(APP)["reason"], "failed")      # not "synced"
+        self.put(self.a, "data/list", b"2")
+        self.sync(self.a, self.b)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"2"},) * 2)
+
+    def test_sent_and_others_sent_since(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        with mock.patch.object(self.a.appdata, "_keep_base", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.sync(self.a)
+        self.sync(self.b)
+        self.put(self.b, "data/more", b"b")
+        self.sync(self.b)
+        self.put(self.a, "data/own", b"a")
+        self.sync(self.a, self.b)                                           # separate files: both are there
+        self.assertEqual(self.files(self.a), {"data/list": b"1", "data/more": b"b", "data/own": b"a"})
+
+    def test_a_combined_state_has_the_last_use_of_both(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/b", b"b"), self.used(self.b)
+        self.put(self.a, "data/a", b"a"), self.used(self.a)                 # later
+        last = self.a.appdata.last_use(APP)
+        self.sync(self.a, self.b)
+        self.assertEqual(self.b.engine.get(self.b.target(APP).zone, "head")[1]["device"], self.b.appdata.device)
+        self.assertEqual(self.b.appdata.base_manifest(self.b.target(APP))["used"], last)
+
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
 

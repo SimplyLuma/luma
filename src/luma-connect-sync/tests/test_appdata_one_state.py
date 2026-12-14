@@ -92,10 +92,18 @@ class OneStateTests(big.test_sync.Base):
             self.assertEqual(len(self.a.appdata.versions(target)), 1, "nobody saw it")
             self.a.appdata.seen(APP, notice["id"])
             self.assertIsNone(self.a.appdata.overview()[0]["notice"])
-            for days, left in ((89, 1), (91, 0)):
+            first, = self.a.appdata.versions(target)
+            self.assertIsNone(first["until"])           # the newest one kept of a device never goes by itself
+            time.sleep(1.1)
+            self.library(self.a, "again a"), self.library(self.b, "again b"), self.used(self.a), self.used(self.b)
+            self.sync(self.a, self.b, self.a)
+            until = {row["id"]: row["until"] for row in self.a.appdata.versions(target)}
+            self.assertAlmostEqual(until.pop(first["id"]), time.time() + 90 * 86400, delta=60)
+            self.assertEqual(self.a.appdata.overview()[0]["until"], self.a.appdata._versions(target)[first["id"]]["seen"] + 90 * 86400)
+            for days, left in ((89, {first["id"], *until}), (4000, set(until))):
                 with mock.patch.object(self.a.appdata, "now", lambda days=days: int(time.time()) + days * 86400):
                     self.a.appdata.prune_versions()
-                self.assertEqual(len(self.a.appdata.versions(target)), left)
+                self.assertEqual({row["id"] for row in self.a.appdata.versions(target)}, left)
 
     def test_the_same_rows_in_another_file_are_no_change(self) -> None:
         with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
@@ -195,6 +203,9 @@ class OneStateTests(big.test_sync.Base):
         self.assertEqual([(self.a.appdata.open_version(target, row["id"]) / "data/list").read_bytes() for row in self.a.appdata.versions(target)], [b"late"])
         self.assertEqual(self.b.engine.get(target.old_zone, "head")[1]["snapshot"], old, "never written again")
         with mock.patch.object(self.a.appdata, "now", lambda: int(time.time()) + 91 * 86400):
+            self.sync(self.a)
+            self.assertIsNotNone(self.a.engine.zone(target.old_zone, create=False), "a device with an older Luma needs it")
+            self.a.appdata.older_luma = lambda: False
             self.sync(self.a)
         self.a.engine.refresh_zones()
         self.assertIsNone(self.a.engine.zone(target.old_zone, create=False))
