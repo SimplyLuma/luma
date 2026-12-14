@@ -182,10 +182,12 @@ class Journal:
             self._note_large(target, lambda known: known | {entry["h"] for entry in aside.values()})
         for rel, entry in aside.items():
             place.mkdir(mode=0o700, exist_ok=True)
-            os.close(open_verified(root, rel, os.lstat(target.folder / rel)))       # type: ignore[arg-type]
+            before = os.lstat(target.folder / rel)
+            os.close(open_verified(root, rel, before))      # type: ignore[arg-type]
             if not (place / entry["h"]).exists():
                 os.link(target.folder / rel, place / entry["h"], follow_symlinks=False)
             info = os.lstat(place / entry["h"])
+            self.digests.moved(before, info)
             if info.st_size != entry["s"] or info.st_nlink > 1 and info.st_mtime_ns != entry["mt"]:
                 if info.st_nlink > 1:
                     (place / entry["h"]).unlink()

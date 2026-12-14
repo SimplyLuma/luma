@@ -345,6 +345,7 @@ class Review(big.test_sync.Base):
         for n in range(8):
             self.put(self.a, f"data/big{n}", os.urandom(1 << 20))
         self.put(self.a, "data/zz", b"closed").chmod(0)
+        time.sleep(0.2)                     # what was written this moment is read again: another write could leave the same times
         read = [0]
         real = appdata.open_verified
 
@@ -353,7 +354,13 @@ class Review(big.test_sync.Base):
             read[0] += info.st_size
             return fd
         rows = []
-        with mock.patch.object(appdata, "open_verified", counted):
+        seen = appdata.digests.open_as_seen
+
+        def counted_there(root, rel, info):
+            fd = seen(root, rel, info)
+            read[0] += info.st_size
+            return fd
+        with mock.patch.object(appdata, "open_verified", counted), mock.patch.object(appdata.digests, "open_as_seen", counted_there):
             for _ in range(3):
                 read[0] = 0
                 try:

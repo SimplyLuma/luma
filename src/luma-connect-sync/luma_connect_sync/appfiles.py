@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import hashlib
 import os
 import random
@@ -114,8 +113,14 @@ def device_files(folder: Path, here: dict[str, os.stat_result], globs: list[str]
     found = {rel: info for rel, info in here.items() if not stat.S_ISDIR(info.st_mode) and covered(globs, unit_of(rel))}
     if not found:
         return set()
-    regular = {rel: info for rel, info in here.items() if stat.S_ISREG(info.st_mode)}
-    databases = {unit_of(rel) for rel in database_files(folder, {rel: info for rel, info in regular.items() if rel in found or rel.endswith("/CURRENT")})}
+    heads = {}
+    for rel, info in here.items():
+        if stat.S_ISREG(info.st_mode):
+            heads[rel] = b""
+            if rel in found and info.st_size >= 100:
+                with contextlib.suppress(OSError), open(folder / rel, "rb") as stream:
+                    heads[rel] = stream.read(20)
+    databases = {unit_of(rel) for rel in digests.database_files(heads)}
     return {rel for rel in found if unit_of(rel) not in databases}
 
 
@@ -130,18 +135,13 @@ def _device_names(known, globs: list[str]) -> set[str]:
         for row in (rows.get(rel), rows.get(unit_of(rel)))) and unit_of(rel) == rel}
 
 
-def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
+def everything(folder: Path, closed=lambda _rel: False):
     """(path, lstat) of all there is in the folder, parents first. Raises SnapshotAborted where it can't look.
     ``closed``: folders it doesn't go into."""
     try:
-        for entry in sorted(os.scandir(folder / rel if rel else folder), key=lambda entry: entry.name):
-            path = f"{rel}/{entry.name}" if rel else entry.name
-            info = entry.stat(follow_symlinks=False)
-            yield path, info
-            if stat.S_ISDIR(info.st_mode) and not closed(path):
-                yield from everything(folder, path, closed)
-    except OSError as error:
-        raise SnapshotAborted(f"{rel or 'the folder'} can't be read: {error.strerror}") from None
+        yield from digests.everything(folder, closed)
+    except (digests.Unreadable, digests.TooMuch) as error:
+        raise SnapshotAborted(f"the folder can't be read: {error}") from None
 
 
 def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, list]:
@@ -172,15 +172,8 @@ def _join(source: Path, destination: Path) -> None:
 
 def remove_tree(folder: Path) -> None:
     """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
-    if folder.is_dir() and not folder.is_symlink():
-        with contextlib.suppress(OSError):
-            os.chmod(folder, 0o700)
-    for root, dirs, _files in os.walk(folder):
-        for name in dirs:
-            if not os.path.islink(os.path.join(root, name)):
-                with contextlib.suppress(OSError):
-                    os.chmod(os.path.join(root, name), 0o700)
-    shutil.rmtree(folder, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        digests.remove(folder)
 
 
 def without(manifest: dict, units: set[str]) -> dict:
@@ -193,22 +186,6 @@ def without(manifest: dict, units: set[str]) -> dict:
 
 DATABASE_NAMES = (".db", ".db3", ".sqlite", ".sqlite3", ".realm", ".mdb", ".ldb", ".kdbx")
 DATABASE_PARTS = ("CURRENT", "MANIFEST-*", "*.ldb", "LOCK")       # LevelDB: a folder of files that are one database
-
-
-def database_files(folder: Path, files: dict[str, os.stat_result]) -> set[str]:
-    """Which of these are databases, or parts of one: other files can depend on what is in them."""
-    out, stores = set(), {rel.rpartition("/")[0] for rel in files if rel.rpartition("/")[2] == "CURRENT"}
-    for rel, info in files.items():
-        above, _, name = rel.rpartition("/")
-        if name.lower().endswith(DATABASE_NAMES) or unit_of(rel) != rel or \
-                above in stores and any(fnmatch.fnmatchcase(other, "MANIFEST-*") for other in _names(folder / above)):
-            out.add(rel)
-        elif info.st_size >= 100:
-            with contextlib.suppress(OSError), open(folder / rel, "rb") as stream:
-                head = stream.read(20)
-                if head.startswith(b"SQLite format 3\0") or head[16:20] == b"\xde\xc0\xef\xbe":      # LMDB
-                    out.add(rel)
-    return out
 
 
 def _names(folder: Path) -> list[str]:

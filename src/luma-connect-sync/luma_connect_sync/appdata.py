@@ -58,7 +58,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, database_files, shares,
+    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, shares,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -195,6 +195,21 @@ def check_manifest(target: Target, manifest: dict | bytes, here=(), snapshot: st
 # ---------------------------------------------------------------- reading a folder
 
 
+@contextlib.contextmanager
+def _told():
+    """What digests.py says, as the rest of this module says it."""
+    try:
+        yield
+    except digests.Changed as error:
+        raise SnapshotAborted(str(error)) from None
+    except digests.Unreadable as error:
+        raise PermissionError(error.errno or errno.EACCES, f"{records.shown(error.rel)} can't be read") from None
+
+
+class TooMuchHere(SnapshotAborted):
+    """A folder with more in it, or deeper, than any app's data: "levels" | "entries"."""
+
+
 def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None, beside: list[str] | None = None):
     """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
 
@@ -204,41 +219,10 @@ def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None, 
     never sync."""
     if folder.is_symlink() or not folder.is_dir():
         return
-    matcher = _matcher(patterns)
-    stack: list[tuple[str, list[str]]] = [("", [])]
-    while stack:
-        relative, above = stack.pop()
-        base = folder / relative if relative else folder
-        try:
-            entries = sorted(os.scandir(base), key=lambda entry: entry.name)
-        except OSError:
-            if left is not None and relative:
-                left[relative] = "unreadable"
-            continue
-        for entry in entries:
-            parts = above + [entry.name]
-            rel = f"{relative}/{entry.name}" if relative else entry.name
-            if matcher.one(parts):
-                if beside is not None and entry.is_dir(follow_symlinks=False):
-                    beside.append(rel)
-                continue
-            try:
-                info = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                yield rel, info
-                stack.append((rel, parts))
-            elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
-                    if left is not None:
-                        left[rel] = "large"
-                    continue
-                if stat.S_ISLNK(info.st_mode) and not safe_link(rel, os.readlink(folder / rel)):
-                    if left is not None:
-                        left[rel] = "link"
-                    continue
-                yield rel, info
+    try:
+        yield from digests.walk(folder, _matcher(patterns).one, safe_link, left, beside, largest=MAX_FILE)
+    except digests.TooMuch as error:
+        raise TooMuchHere(error.reason) from None
 
 
 def left_out(folder: Path, patterns: list[str], known=(), apart=(), globs: list[str] | None = None) -> set[str]:
@@ -408,11 +392,10 @@ class AppData(Journal, Versions, OldPlace):
         for rel in self.left_out(target, there):
             if unit_of(rel) not in large:
                 here.pop(rel, None), there.pop(rel, None)
-        seen = self._seen(target)
         for rel in (rel for rel, why in left.items() if why == "large" and unit_of(rel) in large):
             info = os.lstat(target.folder / rel)
             here[rel] = ["f", *_stat_key(info)]
-            if rel in account and (was := seen.get(rel)) and was[0] == [info.st_ino, *_stat_key(info)] and was[1]["h"] == account[rel].get("h"):
+            if rel in account and (self._known(target.folder, info) or {}).get("h") == account[rel].get("h"):
                 there[rel] = here[rel]              # the same bytes, whoever brought them
         for rel, entry in account.items():
             if entry.get("large") and entry["large"] != self.device and rel not in here:
@@ -746,6 +729,13 @@ class AppData(Journal, Versions, OldPlace):
         units = {unit_of(rel) for rel in aside}
         stay = {rel for rel in stay if unit_of(rel) not in units}
         cache: dict[str, bytes] = {}
+
+        def unchanged(rel: str, entry: dict) -> bool:
+            here = current.get(rel)
+            return here is not None and stat.S_ISREG(here.st_mode) and bool(
+                (here_now.get(rel, {}).get("h") == entry["h"] and manifest_state({"files": {rel: here_now[rel]}})[rel][1:] == _stat_key(here))
+                or (local_keep and rel in local_keep)
+                or (known.get(rel, {}).get("h") == entry["h"] and [known[rel].get("ds", known[rel]["s"]), known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
         total = travels(manifest) or 1
         done = 0
         free = shutil.disk_usage(folder.parent).free
@@ -759,6 +749,12 @@ class AppData(Journal, Versions, OldPlace):
             for rel, entry in entries:
                 if entry["t"] == "d":
                     (staging / rel).mkdir(mode=0o700, parents=True, exist_ok=True)
+            if (refused := digests.refused_name(folder.parent, mine)) is not None:
+                raise digests.NameRefused(refused)
+            same = {rel for rel, entry in entries if entry["t"] == "f" and unchanged(rel, entry)}
+            with _told():
+                digests.copy_tree(folder, staging, {rel: digests.Same(current[rel], int(mine[rel]["m"]) & 0o777, mine[rel]["mt"]) for rel in same}, self.digests) \
+                    if same else None
             for rel, entry in entries:
                 path = staging / rel
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -770,16 +766,12 @@ class AppData(Journal, Versions, OldPlace):
                 if entry["t"] != "f":
                     continue
                 here = current.get(rel)
-                same = here is not None and stat.S_ISREG(here.st_mode) and (
-                    (here_now.get(rel, {}).get("h") == entry["h"] and manifest_state({"files": {rel: here_now[rel]}})[rel][1:] == _stat_key(here))
-                    or (local_keep and rel in local_keep)
-                    or (known.get(rel, {}).get("h") == entry["h"] and [known[rel].get("ds", known[rel]["s"]), known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
-                if same and root is not None:
-                    # Copied from the verified descriptor, never linked by path through the live folder.
-                    source = open_verified(root, rel, here)  # type: ignore[arg-type]
-                    with os.fdopen(source, "rb") as reader, open(path, "xb") as writer:
-                        shutil.copyfileobj(reader, writer, 1024 * 1024)
-                elif "p" not in entry:
+                if rel in same:
+                    if rel in SETTINGS_KEYFILES:
+                        disk[rel] = path.stat().st_size
+                    done += entry["s"]
+                    continue
+                if "p" not in entry:
                     raise SnapshotAborted(f"{rel} changed during the update")
                 else:
                     self._assemble(zone, entry, path, cache)
@@ -797,7 +789,7 @@ class AppData(Journal, Versions, OldPlace):
                                 os.chmod(path, stat.S_IMODE(here.st_mode))
                                 os.utime(path, ns=(here.st_mtime_ns, here.st_mtime_ns))
                             continue
-                if rel in SETTINGS_KEYFILES and not same and here is not None and stat.S_ISREG(here.st_mode) and root is not None:
+                if rel in SETTINGS_KEYFILES and here is not None and stat.S_ISREG(here.st_mode) and root is not None:
                     # The other device's settings, with this device's own window sizes and states kept.
                     source = open_verified(root, rel, here)  # type: ignore[arg-type]
                     with os.fdopen(source, "rb") as reader:
@@ -812,6 +804,9 @@ class AppData(Journal, Versions, OldPlace):
                     disk[rel] = path.stat().st_size
                 os.chmod(path, int(entry["m"]) & 0o777)
                 os.utime(path, ns=(entry["mt"], entry["mt"]))
+                if rel not in SETTINGS_KEYFILES:
+                    with open(path, "rb") as reader:
+                        self.digests.made(reader.fileno(), entry["h"])      # the next look doesn't read it
                 done += entry["s"]
                 if progress:
                     progress(done / total)
@@ -879,6 +874,7 @@ class AppData(Journal, Versions, OldPlace):
         finally:
             if root is not None:
                 os.close(root)
+            self.digests.flush()
         applied = {key: value for key, value in manifest.items() if not key.startswith("_")}
         for rel, size in disk.items():
             entry = dict(applied["files"][rel])
@@ -968,16 +964,9 @@ class AppData(Journal, Versions, OldPlace):
             return manifest
         return {**manifest, "used": {**used, "at": None}}        # type: ignore[dict-item]
 
-    def _seen(self, target: Target) -> dict:
-        """What look() read last: {path: [inode, size, time, mode], entry, content}."""
-        try:
-            return json.loads(self._manifest_path(target).with_suffix(".seen").read_text())
-        except (OSError, ValueError):
-            return {}
-
     def look(self, target: Target, base: dict | None) -> dict:
         """The app's folder as a manifest without pieces: what it holds, by digest, and what is left out and why."""
-        folder, cache_path, seen = target.folder, self._manifest_path(target).with_suffix(".seen"), self._seen(target)
+        folder = target.folder
         account, left, beside = view(base, self.arch), {}, []
         here = dict(walk(folder, self.patterns_for(target), left, beside))
         left.update({rel: "device" for rel in device_files(folder, here, self.device_globs(target.app))})
@@ -1016,61 +1005,40 @@ class AppData(Journal, Versions, OldPlace):
                 files[rel] = {"t": "d", "m": stat.S_IMODE(info.st_mode)}
             elif stat.S_ISLNK(info.st_mode):
                 files[rel] = {"t": "l", "to": os.readlink(folder / rel)}
-        databases = database_files(folder, regular)
-        keys = {rel: [info.st_ino, *_stat_key(info)] for rel, info in regular.items()}
-        now_seen: dict[str, list] = {}
+        heads: dict[str, bytes] = {}
+        contents: dict[str, list] = {}          # databases: [what is in it, inode, some of its rows]
         root = open_folder(folder) if regular else None
         try:
             for rel, info in sorted(regular.items()):
-                was = seen.get(rel)
-                if was and was[0] == keys[rel]:
-                    entry = dict(was[1])
-                else:
-                    entry = {"t": "f", "s": info.st_size, "mt": info.st_mtime_ns, "m": stat.S_IMODE(info.st_mode)}
-                    digest = hashlib.sha256()
-                    with os.fdopen(open_verified(root, rel, info), "rb") as stream:     # type: ignore[arg-type]
-                        if maybe_binary(rel, info.st_mode) and elf_arch(os.pread(stream.fileno(), 20, 0)):
-                            entry["arch"] = self.arch
-                        while block := stream.read(BLOCK):
-                            if rel in SETTINGS_KEYFILES:
-                                block = strip_window_state((block + stream.read()).decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
-                                if len(block) != info.st_size:
-                                    entry["s"], entry["ds"] = len(block), info.st_size
-                            digest.update(block)
-                    entry["h"] = digest.hexdigest()
+                found = self._read_file(root, rel, info)        # type: ignore[arg-type]
+                entry = {"t": "f", "s": found.size, "mt": info.st_mtime_ns, "m": stat.S_IMODE(info.st_mode), "h": found.h}
+                if found.size != info.st_size:
+                    entry["ds"] = info.st_size
+                if maybe_binary(rel, info.st_mode) and elf_arch(found.head):
+                    entry["arch"] = self.arch
                 if unit_of(rel) in large:
                     entry["large"] = self.device
-                files[rel] = entry
-                now_seen[rel] = [keys[rel], entry, None]
+                files[rel], heads[rel] = entry, found.head
         finally:
+            self.digests.flush()                # what was read isn't read again, also if this pass ends here
             if root is not None:
                 os.close(root)
-        for rel in databases & set(regular):
+        for rel in digests.database_files(heads):
             files[rel]["k"] = "db"
             if unit_of(rel) != rel and unit_of(rel) in regular:
                 continue
             members = [rel, *(rel + suffix for suffix in SQLITE_SUFFIXES if rel + suffix in regular)]
-            key, was = [keys[member] for member in members], seen.get(rel)
-            sample = None
-            if was and was[2] and was[2][0] == key and len(was[2]) == 3:
-                _key, content, sample = was[2]
-            elif any(files[member].get("large") for member in members):
-                content = None                              # too large to copy: by its bytes
-            else:
+            content = sample = None
+            if not any(files[member].get("large") for member in members):       # too large to read: by its bytes
                 content, sample = self._read_database(folder, rel, {member: regular[member] for member in members})
             old = account.get(rel) or {}
             if not content and old.get("c") and [(account.get(m) or {}).get("h") for m in members if not m.endswith("-shm")] == [files[m]["h"] for m in members if not m.endswith("-shm")]:
                 content = old["c"]          # the same bytes, only too costly to read here: no change
             content = content or hashlib.sha256("+".join(files[m]["h"] for m in members if not m.endswith("-shm")).encode()).hexdigest()
             files[rel]["c"] = content
-            now_seen[rel][2] = [key, content, sample]
-        if now_seen != seen:
-            temporary = cache_path.with_suffix(".seen-tmp")
-            temporary.write_text(json.dumps(now_seen))
-            temporary.chmod(0o600)
-            temporary.replace(cache_path)
+            contents[rel] = [content, regular[rel].st_ino, sample]
         if base is not None:
-            self._remember_rows(target, account, now_seen)
+            self._remember_rows(target, account, contents)
         arch_files = {arch: dict(rows) for arch, rows in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
@@ -1082,6 +1050,7 @@ class AppData(Journal, Versions, OldPlace):
         # Files beside a lock, a journal or a write-ahead file may be parts of one database, whatever its format.
         out["tied"] = [above for above in sorted({rel.rpartition("/")[0] for rel, entry in files.items() if entry["t"] != "d"})
                        if any(LOCKS.fullmatch(name) for name in _names(folder / above))][:1000]
+        out["_rows"] = contents
         out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
@@ -1121,14 +1090,29 @@ class AppData(Journal, Versions, OldPlace):
         theirs = state_of(remote, self.arch, known=known, own=own, judged=True)      # also its own large file may be gone here: it can't come back from the account
         return decide(before, ours, theirs or State(""), app_open=False, old_place=old_place)
 
+    def _read_file(self, root: int, rel: str, info: os.stat_result) -> digests.Digest:
+        """A file's digest, read only if it isn't known yet; of settings, without where windows were."""
+        def strip(data: bytes) -> bytes:
+            return strip_window_state(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+        with _told():
+            return self.digests.file(root, rel, info, change=strip if rel in SETTINGS_KEYFILES else None)
+
+    def _known(self, folder: Path, info: os.stat_result) -> dict | None:
+        """What was read in a file that is as it was then."""
+        fd = open_folder(folder)
+        try:
+            self.digests.system(fd)
+            return self.digests.get(info, "file")
+        finally:
+            os.close(fd)
+
     def _read_database(self, folder: Path, rel: str, members: dict[str, os.stat_result]) -> tuple[str | None, list[str] | None]:
         """(what is in it, some of its rows), or None for both where that can't be told: then its bytes count."""
         root = open_folder(folder)
         try:
-            found = self.digests.database(root, rel, members)
-        except digests.Changed as error:
-            raise SnapshotAborted(str(error)) from None
-        except digests.Unreadable:
+            with _told():
+                found = self.digests.database(root, rel, members)
+        except PermissionError:
             return None, None
         finally:
             os.close(root)
@@ -1143,11 +1127,11 @@ class AppData(Journal, Versions, OldPlace):
         except (OSError, ValueError):
             return {}
 
-    def _remember_rows(self, target: Target, account: dict[str, dict], seen: dict[str, list]) -> None:
+    def _remember_rows(self, target: Target, account: dict[str, dict], contents: dict[str, list]) -> None:
         was, now = self._rows(target), {}
         for rel, entry in account.items():
-            if entry.get("c") and rel in seen and seen[rel][2] and seen[rel][2][1] == entry["c"]:
-                now[rel] = [entry["c"], seen[rel][0][0], seen[rel][2][2]]
+            if entry.get("c") and rel in contents and contents[rel][0] == entry["c"]:
+                now[rel] = contents[rel]
             elif rel in was and was[rel][0] == entry.get("c"):
                 now[rel] = was[rel]
         if now != was:
@@ -1194,11 +1178,11 @@ class AppData(Journal, Versions, OldPlace):
         moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
-        seen, rows = self._seen(target), self._rows(target)
+        now, rows = look.get("_rows") or {}, self._rows(target)
         for rel in changed:
-            entry, known = (seen.get(rel) or [None, None, None]), rows.get(rel)
-            same = shares(known[2], entry[2][2]) if known and entry[2] else None
-            if moved and not same or same is False and entry[0][0] != known[1]:     # type: ignore[index]
+            here, known = now.get(rel), rows.get(rel)
+            same = shares(known[2], here[2]) if known and here else None
+            if moved and not same or same is False and here[1] != known[1]:     # type: ignore[index]
                 return True
         return bool(gone) if moved else 2 * len(gone) > count and not self._ran(target.app)
 
@@ -1291,6 +1275,10 @@ class AppData(Journal, Versions, OldPlace):
                     else:
                         self._failed(target, reason="clock" if error.code == "clock" else "failed")
                     raise
+            except digests.NameRefused as error:
+                return self._hold(target, "name-refused", what=records.shown(error.rel))
+            except TooMuchHere as error:
+                return self._hold(target, "too-much", what=str(error))
             except SnapshotAborted:
                 self._failed(target)
                 raise
@@ -1379,6 +1367,10 @@ class AppData(Journal, Versions, OldPlace):
             return self._state(app, "waiting_update", reason="update")
         aside = self._set_aside(target, head) if back and base_id is None else None
         if back and base_id is None and aside is None:
+            if flatpak:                         # its sign-ins are compared by themselves (portal_secrets.kept_apart)
+                portal_secrets.restore(self.engine, self.local, target)
+                if portal_secrets.changed(self.engine, self.local, target):
+                    portal_secrets.publish(self.engine, self.local, target)
             return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
         if base and self._away(target, base):

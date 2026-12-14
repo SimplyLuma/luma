@@ -101,6 +101,32 @@ class KeptTests(one.OneStateTests):
             sync("a")
             self.assertIn("k=1", store["a"])
 
+    def test_a_folder_with_too_much_in_it_holds_its_app(self) -> None:
+        self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)
+        self.put(self.a, "/".join("d" * 70), b"deep")
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=True), "held")
+        self.assertEqual(self.a.appdata.info(APP)["reason"], "too-much")
+        self.assertEqual(self.files(self.b), {"data/doc": b"1"})
+
+    def test_a_name_this_file_system_refuses_holds_the_app(self) -> None:
+        self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)
+        self.put(self.a, "data/doc", b"2"), self.sync(self.a)
+        with mock.patch.object(appdata.digests, "refused_name", lambda _folder, _rels: "data/a\udcff"):
+            self.b.engine.refresh_zones(), self.b.engine.fetch(self.b.target(APP).zone)
+            self.assertEqual(self.b.appdata.sync_app(self.b.target(APP), quiet=True), "held")
+        self.assertEqual(self.b.appdata.info(APP)["detail"], {"what": "data/a\ufffd"})
+        self.assertEqual(self.files(self.b), {"data/doc": b"1"})
+        self.sync(self.b)
+        self.assertEqual(self.files(self.b), {"data/doc": b"2"})
+
+    def test_what_is_known_is_not_read_again(self) -> None:
+        self.put(self.a, "data/big", b"x" * 100_000), self.put(self.a, "data/doc", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.a, "data/doc", b"2"), self.sync(self.a, self.b)
+        read = self.b.appdata.digests.read_bytes
+        self.put(self.a, "data/doc", b"3"), self.sync(self.a, self.b, self.b)
+        self.assertLess(self.b.appdata.digests.read_bytes - read, 150_000 if sys.platform != "linux" else 110_000)     # at most the copy itself
+
     def test_files_beside_a_lock_are_not_combined(self) -> None:
         base = State("0", files={"db/data": Entry("1", 1, 0o600), "db/index": Entry("1", 1, 0o600)})
         ours = State("1", files={**base.files, "db/data": Entry("2", 1, 0o600)})
