@@ -1311,9 +1311,7 @@ class NoteInk:
         host.add_controller(self._pen_hover_ctl)
 
     def _pen_hover(self, controller, _x, _y) -> None:
-        Gdk = _gtk()[0]
-        device = controller.get_current_event_device()
-        if device is not None and device.get_source() == Gdk.InputSource.PEN:
+        if by_pen(controller.get_current_event()):
             self._pen(True)
 
     def _pen(self, near: bool) -> None:
@@ -2453,7 +2451,7 @@ class NoteInk:
         self._edge, self._carry = None, None
         vx, vy = self._view_point(x, y)
         device = gesture.get_device() if hasattr(gesture, "get_device") else None
-        pen = device is not None and device.get_source() == _gtk()[0].InputSource.PEN   # GTK 4: the eraser end is a tool of the pen device
+        pen = by_pen(gesture.get_current_event()) if hasattr(gesture, "get_current_event") else False
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
         if not touch and self.fold_details():
             # The tools' details were open: this press (pen or mouse) only folds them; it never draws.
@@ -3149,6 +3147,12 @@ class NoteInk:
         low, high = self.zoom_range()
         zoom = min(high, max(low, zoom))
         return 1.0 if abs(zoom - 1.0) < ZOOM_SNAP else zoom
+
+
+def by_pen(event) -> bool:
+    """Whether a pen made this event. Asked of its tool: on Wayland GTK gives a pen's events a pointer device
+    whose source says "mouse"."""
+    return event is not None and event.get_device_tool() is not None
 
 
 class _NoGesture:

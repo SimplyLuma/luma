@@ -243,5 +243,5 @@ def is_context_button(gesture: Gtk.GestureSingle) -> bool:
     if button == Gdk.BUTTON_SECONDARY:
         return True
     event = gesture.get_current_event()
-    device = event.get_device() if event is not None else None
-    return button == Gdk.BUTTON_MIDDLE and device is not None and device.get_source() == Gdk.InputSource.PEN
+    # A pen is known by its tool: on Wayland GTK's device for it says "mouse".
+    return button == Gdk.BUTTON_MIDDLE and event is not None and event.get_device_tool() is not None

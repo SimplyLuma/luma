@@ -280,8 +280,8 @@ class TouchRouter:
 
     @staticmethod
     def _is_pen(event) -> bool:
-        # Not the device's source: on Wayland GTK gives a pen's events a pointer device that says "mouse".
-        return event.get_device_tool() is not None
+        from .notes_ink import by_pen
+        return by_pen(event)
 
     def _pen_near(self, ms: int | None = None) -> None:
         """The pen came to the glass. The touch screen drops fingers resting there (the writing hand)

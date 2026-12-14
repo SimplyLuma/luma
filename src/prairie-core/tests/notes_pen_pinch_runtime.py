@@ -19,18 +19,13 @@ from notes_ink_runtime import InkWindow, pump
 from gi.repository import Gdk
 
 
-class _PenDevice:
-    def get_source(self):
-        return Gdk.InputSource.PEN
-
-
 class _PenEvent:
     """What the stylus sends first as it nears the glass (a proximity motion), as the router sees it."""
     def get_event_type(self):
         return Gdk.EventType.MOTION_NOTIFY
 
-    def get_device(self):
-        return _PenDevice()
+    def get_device_tool(self):
+        return object()                    # what tells a pen from a mouse (its device does not, on Wayland)
 
 
 class PenAfterLostPinch(InkWindow):

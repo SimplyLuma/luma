@@ -94,6 +94,17 @@ PEN_TRACE = [
 ]
 
 
+class FakeMotion:
+    """A motion controller with a pointer event, as GTK gives it on Wayland: the device says "mouse" for a pen
+    too; only the event's tool tells them apart."""
+    def __init__(self, pen, source=None): self.pen, self.source = pen, source or Gdk.InputSource.MOUSE
+    def get_current_event_device(self): return self
+    def get_current_event(self): return self
+    def get_device_tool(self): return object() if self.pen else None
+    def get_device(self): return self
+    def get_source(self): return self.source
+
+
 class FakePen:
     """What InkCanvas reads from its GestureStylus for one event."""
     T0 = 19828104
@@ -384,14 +395,10 @@ class InkTest(InkWindow):
         ctl = self.ink._pen_hover_ctl
         self.assertIs(ctl.get_widget(), self.w.body_scroll)
 
-        class Source:
-            def __init__(self, source): self.source = source
-            def get_current_event_device(self): return self
-            def get_source(self): return self.source
-        self.ink._pen_hover(Source(Gdk.InputSource.MOUSE), 5, 900)
+        self.ink._pen_hover(FakeMotion(pen=False), 5, 900)
         pump()
         self.assertFalse(self.w.markup.get_visible())
-        self.ink._pen_hover(Source(Gdk.InputSource.PEN), 5, 900)
+        self.ink._pen_hover(FakeMotion(pen=True), 5, 900)
         pump()
         self.assertTrue(self.w.markup.get_visible())
 
@@ -429,14 +436,31 @@ class InkTest(InkWindow):
         self.assertEqual(canvas.get_cursor().get_name(), 'none')
         self.assertFalse(hasattr(canvas, '_hover'))
 
-        class Mouse:
-            def __init__(self, source): self.source = source
-            def get_current_event_device(self): return self
-            def get_source(self): return self.source
-        canvas._on_pointer_motion(Mouse(Gdk.InputSource.PEN), 12, 12)
+        canvas._on_pointer_motion(FakeMotion(pen=True), 12, 12)
         self.assertEqual(canvas.get_cursor().get_name(), 'none')
-        canvas._on_pointer_motion(Mouse(Gdk.InputSource.MOUSE), 12, 12)
+        canvas._on_pointer_motion(FakeMotion(pen=False), 12, 12)
         self.assertIsNone(canvas.get_cursor())
+
+    def test_a_pen_press_on_the_text_while_the_tools_show_is_ink(self):
+        # The note's press gesture folds the tools for a mouse on the text. It took the pen for a mouse (its
+        # device says so on Wayland), claimed the press, and the ink canvas never got a stroke over text.
+        self.ink._pen_hover(FakeMotion(pen=True), 0, 0)
+        pump()
+        self.assertTrue(self.ink.tools_shown())
+        (x, y, _w, h), _at = self.word_box('table')
+        found = self.page.view.translate_coordinates(self.ink.frame, x + 4, y + h / 2)
+        at = (found[1], found[2]) if len(found) == 3 else found
+
+        class Press(FakeMotion):
+            state = None
+            def set_state(self, state): self.state = state
+            def get_current_button(self): return 1
+        pen, mouse = Press(pen=True), Press(pen=False)
+        self.ink._edge_begin(pen, *at)
+        self.assertEqual(pen.state, Gtk.EventSequenceState.DENIED, 'the pen press was kept from the ink')
+        self.ink._edge_begin(mouse, *at)
+        self.assertEqual(mouse.state, Gtk.EventSequenceState.CLAIMED)
+        self.ink._edge = None
 
     def test_stylus_watch_steps_aside_for_the_ink_canvas(self):
         # GestureStylus stops every pen event it handles: while the tools show it must not see the pen,
@@ -479,8 +503,7 @@ class InkTest(InkWindow):
         pump()
         caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert()).get_offset()
         strokes = len(ink.layer.strokes())
-        ink._pen_hover(type('Motion', (), {'get_current_event_device': lambda _s: type(
-            'Pen', (), {'get_source': lambda _s: Gdk.InputSource.PEN})()})(), 0, 0)   # the first motion
+        ink._pen_hover(FakeMotion(pen=True), 0, 0)   # the first motion
         self.assertTrue(ink.tools_shown() and ink.over.get_can_target())
         (x, y, w, h), _at = self.word_box('table')
         gesture = FakeStylus(view)
