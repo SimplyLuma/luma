@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.72.experiment%{?dist}
+Release:        0.73.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -144,6 +144,10 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
+* Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.73.experiment
+- Luma Connect lists what isn't syncing because of its account; a click on its
+  notification opens the app.
+
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.72.experiment
 - Connect: pages laid out for a TV, a proper name suggested for this computer,
   and nothing read or redrawn while the window is not shown.
