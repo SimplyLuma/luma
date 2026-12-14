@@ -60,9 +60,7 @@ class FileKeystore:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(secret)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(path)
+        put_in_place(temporary, path)
 
     def delete(self, device: str, kind: str) -> None:
         self._path(device, kind).unlink(missing_ok=True)
@@ -155,7 +153,7 @@ class CredsKeystore:
         try:
             self._creds("encrypt", f"--name=luma-sync-{kind}", "-", str(temporary), data=secret)
             os.chmod(temporary, 0o600)
-            temporary.replace(path)
+            put_in_place(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -176,6 +174,18 @@ class CredsKeystore:
         except KeystoreError:
             pass
         return value
+
+
+def put_in_place(temporary: Path, path: Path) -> None:
+    """The new file is whole on the disk before the old one is gone, and stays after a power cut."""
+    for what, then in ((temporary, lambda: temporary.replace(path)), (path.parent, None)):
+        handle = os.open(what, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+        if then is not None:
+            then()
 
 
 def value_key(keystore) -> bytes:

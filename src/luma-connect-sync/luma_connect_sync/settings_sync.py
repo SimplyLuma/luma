@@ -31,7 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import device_data, store_mark
+from . import clock, device_data, store_mark
+from .hub import HubError
+from .keystore import put_in_place
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -393,12 +395,7 @@ class SystemSettings:
     # -- the clock
     def _tick(self, seen: list | None = None) -> list:
         """A hybrid logical clock [wall ms, counter, device]: ahead of this device's last tick and of ``seen``."""
-        last = self.local.get("settings_clock", [0, 0])
-        known = [last[:2]] + ([seen[:2]] if seen else [])
-        wall = max([int(time.time() * 1000)] + [k[0] for k in known])
-        counter = max([k[1] + 1 for k in known if k[0] == wall], default=0)
-        self.local.put("settings_clock", [wall, counter])
-        return [wall, counter, self.device]
+        return clock.tick(self.local, "settings_clock", self.device, seen)
 
     @staticmethod
     def _valid(record) -> bool:
@@ -444,14 +441,14 @@ class SystemSettings:
             return None
         folder = self.home / ".local/share/backgrounds/luma-sync"
         target = folder / f"{digest[:24]}{ext}"
-        if not target.is_file():
+        if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
             data = self.engine.get_blob(self.engine.zone(zone, create=False)["zone"], str(file["blob"]))
             if len(data) > MAX_WALLPAPER or hashlib.sha256(data).hexdigest() != digest:
                 return None
             folder.mkdir(parents=True, exist_ok=True)
             temporary = folder / f".{digest[:24]}.part"
             temporary.write_bytes(data)
-            os.replace(temporary, target)
+            put_in_place(temporary, target)
         return "'" + target.as_uri() + "'"
 
     def count(self, categories: set[str]) -> int:
@@ -648,8 +645,13 @@ class SystemSettings:
                     result = self._seed(entry, zone, remote.get(f"{zone}\0{entry.name}"))
                 else:
                     result = self._one(entry, zone, remote.get(f"{zone}\0{entry.name}"))
-            except (OSError, ValueError) as error:
-                log.info("%s: %s", entry.name, error)
+            except HubError as error:
+                if error.status != 404:
+                    raise
+                log.info("%s: what it names isn't in the account", entry.name)
+                result = "skipped"
+            except Exception as error:  # noqa: BLE001 - a record that makes no sense: the others go on
+                log.info("%s: not used: %s", entry.name, type(error).__name__)
                 result = "skipped"
             if isinstance(result, tuple):
                 outgoing.setdefault(zone, {})[entry.name] = result
@@ -665,7 +667,7 @@ class SystemSettings:
             answers = self.engine.save_many(zone, {name: item[1] for name, item in items.items()})
             for name, (entry, value, text, state_key) in items.items():
                 saved, now = answers.get(name, (False, None))
-                if not saved and self._valid(now) and now["c"] > value["c"]:
+                if not saved and self._valid(now) and clock.newer(now["c"], value["c"]):
                     result = self._apply(entry, zone, now, value["t"], text, state_key)   # a newer one meanwhile
                     if result:
                         counts[result] += 1
@@ -744,7 +746,7 @@ class SystemSettings:
                 return None
             self._compared.add(entry.name)
         local_changed = state is None or state.get("v") != text
-        remote_newer = record is not None and (state is None or record["c"] > state.get("c", [0, 0, ""]))
+        remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c", [0, 0, ""])))
 
         if record is not None and remote_newer and state is None and self.choices.seed() == "device":
             # The person chose to keep this device's look when it joined: the account's clock is noted, nothing is

@@ -448,7 +448,11 @@ class Wifi:
                 if state is not None and (not state or state.get("foreign")):
                     counts["kept"] += 1
                     continue
-            result = self._one(name, profiles.get(name, []), remote.get(name), state, before, active, outgoing)
+            try:
+                result = self._one(name, profiles.get(name, []), remote.get(name), state, before, active, outgoing)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                log.info("Wi-Fi: a network isn't used: %s", type(error).__name__)       # its record makes no sense
+                result = "skipped"
             if result:
                 counts[result] += 1
         if outgoing:

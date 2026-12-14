@@ -10,10 +10,16 @@ from __future__ import annotations
 
 import time
 
+AHEAD = 600_000         # ms: a clock further ahead than this says nothing, whoever wrote it and however long it is stored
+
+
+def ahead(clock) -> bool:
+    return clock[0] > time.time() * 1000 + AHEAD
+
 
 def tick(local, key: str, device: str, seen: list | None = None) -> list:
     last = local.get(key, [0, 0])
-    known = [last[:2]] + ([seen[:2]] if seen else [])
+    known = [k[:2] for k in (last, seen) if k and not ahead(k)]
     wall = max([int(time.time() * 1000)] + [k[0] for k in known])
     counter = max([k[1] + 1 for k in known if k[0] == wall], default=0)
     local.put(key, [wall, counter])
@@ -26,5 +32,6 @@ def valid(clock) -> bool:
 
 
 def newer(a, b) -> bool:
-    """a is a later clock than b (b may be None: anything is newer than nothing)."""
-    return valid(a) and (not valid(b) or a > b)
+    """a is a later clock than b (b may be None: anything is newer than nothing). Where one of them runs ahead the time says
+    nothing: the account's other one, a, was written on top of b."""
+    return valid(a) and (not valid(b) or (a != b if ahead(a) or ahead(b) else a > b))

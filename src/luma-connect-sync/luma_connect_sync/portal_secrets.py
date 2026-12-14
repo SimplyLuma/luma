@@ -29,6 +29,7 @@ import threading
 from pathlib import Path
 
 from . import store_mark
+from .keystore import put_in_place
 from .quiet import HELPERS
 
 log = logging.getLogger("luma-connect-sync")
@@ -177,7 +178,7 @@ def mark(engine, local, target) -> store_mark.Mark:
         handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(handle, "w") as file:
             json.dump(said, file)
-        temporary.replace(path)
+        put_in_place(temporary, path)
 
     return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{target.zone}", read, write,
                            store_mark.Had(engine, local, "sign_ins"))
@@ -250,6 +251,22 @@ def _look_back(engine, local, target) -> None:
     local.put("pending:sign_ins", [app for app in pending if app != target.app])
 
 
+def _sound(record) -> bool:
+    items = record.get("items") if isinstance(record, dict) else None
+    return isinstance(items, list) and all(
+        isinstance(entry, dict) and isinstance(entry.get("attributes"), dict) and all(isinstance(value, str) for value in entry["attributes"].values())
+        and all(isinstance(entry.get(key), str) for key in ("label", "secret")) for entry in items)
+
+
+def _record(engine, target) -> dict | None:
+    """The account's sign-ins of this app; None when there are none, or a record that makes no sense."""
+    record = engine.get(ZONE, target.keychain_name)[1]
+    if record is not None and not _sound(record):
+        log.warning("%s: the account's sign-ins can't be read", target.app)
+        return None
+    return record
+
+
 def _who(entries: list[dict[str, object]]) -> set[str]:
     return {hashlib.sha256(json.dumps(entry["attributes"], sort_keys=True).encode()).hexdigest() for entry in entries}
 
@@ -277,7 +294,7 @@ def kept_apart(engine, local, target) -> bool:
         except UNREAD:
             return True
         here = {fingerprint([entry]) for entry in entries}
-        _version, record = engine.get(ZONE, target.keychain_name)
+        record = _record(engine, target)
         theirs = {fingerprint([entry]) for entry in (record or {}).get("items") or []}
         apart = _who([entry for entry in entries if fingerprint([entry]) not in theirs])
         if held.get("who") is not None:
@@ -310,7 +327,7 @@ def publish(engine, local, target) -> None:
         log.info("%s: its sign-ins can't be read now: %s", target.app, type(error).__name__)
         return
     state = local.get(f"portal:{target.zone}", {})
-    _version, record = engine.get(ZONE, target.keychain_name)
+    record = _record(engine, target)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
     # One for each sign-in: the account's, unless the app renewed its own since they were last the same here. An older
     # version adds a renewed one behind the one before it, so the last one counts.
@@ -358,7 +375,7 @@ def restore(engine, local, target) -> None:
     if ((local.get(f"portal:{target.zone}") or {}).get("stamp") or local.get(f"mark:sign_ins:{target.zone}")) and uses_portal(target.app) and changed(engine, local, target):
         publish(engine, local, target)          # what was changed in the app isn't stored over
         return
-    _version, record = engine.get(ZONE, target.keychain_name)
+    record = _record(engine, target)
     items = (record or {}).get("items") or []
     state = local.get(f"portal:{target.zone}", {})
     if not items or state.get("applied") == fingerprint(items):

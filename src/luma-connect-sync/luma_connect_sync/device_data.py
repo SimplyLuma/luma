@@ -385,7 +385,7 @@ class Owners:
             return f"Your sign-in in {apps[0]} isn’t the same here and in your account. Both were kept. Sign out of {apps[0]} here to use " \
                    "your account’s."
         said = self.local.get("unsure:settings") or {}
-        if self.bundle() is not None and not self.reason("settings") and 0 <= time.time() - said.get("at", 0) < self.SAID:
+        if self.bundle() is not None and not self.reason("settings") and abs(time.time() - said.get("at", 0)) < self.SAID:
             apart = set(self.local.get("foreign:settings", {})) & set(self.local.get("settings_device_only", []) or [])
             if any(category in settings for name, category in said["names"].items() if name in apart):
                 return "Some settings aren’t the same here and in your account. Both were kept. Change one here to sync it again."
@@ -603,5 +603,7 @@ def unanswered(local, kind: str, nothing: bool, sure: bool = True) -> bool:
     if sure and not had:
         return False
     since = local.get(f"empty:{kind}") or time.time()
+    if since > time.time() + 600:
+        since = time.time()                     # noted while the clock ran ahead
     local.put(f"empty:{kind}", since)
     return time.time() - since < 300
