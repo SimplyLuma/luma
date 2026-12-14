@@ -11,7 +11,7 @@ limits (``python3 -I digests.py``: this file, so it imports nothing but the stan
 * ``copy_tree()``          files that stay as they are, cloned where the file system can, else copied once
 
 Errors: ``Changed`` (it isn't what was looked at any more: try again later), ``Unreadable``, ``TooMuch`` (.reason is
-"levels" or "entries"), and OSError for a full or broken disk.
+"levels" or "entries"), ``NameRefused``, and OSError for a full or broken disk.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +71,50 @@ class TooMuch(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__({"levels": f"more than {MAX_LEVELS} folders inside each other", "entries": "more files than can be synced"}[reason])
         self.reason = reason
+
+
+class NameRefused(Exception):
+    """The file system here can't have a file of that name (not UTF-8, or too long for it): hold the app, never go on
+    without the file."""
+
+    def __init__(self, rel: str) -> None:
+        super().__init__("the file system here refuses a file's name")
+        self.rel = rel
+
+
+_REFUSED = (errno.EILSEQ, errno.EINVAL, errno.ENAMETOOLONG)
+
+
+def refused_name(folder: Path, rels: Iterable[str]) -> str | None:
+    """The first of these paths that ``folder``'s file system has no name for, tried out in a folder of its own there. Ask
+    before anything is downloaded. Only names that some file system refuses cost anything."""
+    odd = {}
+    for rel in rels:
+        for part in rel.split("/"):
+            if not part.isascii() or len(part) > 140:
+                data = part.encode("utf-8", "surrogateescape")
+                if len(data) > 140 or data.decode("utf-8", "replace") != part:
+                    odd.setdefault(data, rel)
+    if not odd:
+        return None
+    place = Path(folder) / f".luma-sync-names-{secrets.token_hex(4)}"
+    os.mkdir(place, 0o700)
+    try:
+        fd = open_folder(place)
+        try:
+            for data, rel in odd.items():
+                try:
+                    os.close(os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd))
+                    os.unlink(data, dir_fd=fd)
+                except OSError as error:
+                    if error.errno in _REFUSED:
+                        return rel
+                    raise
+        finally:
+            os.close(fd)
+        return None
+    finally:
+        remove(place)
 
 
 # ---------------------------------------------------------------- opening below a folder
@@ -144,23 +188,13 @@ def _scan(root: int, rel: str, budget: _Budget) -> list[tuple[str, os.stat_resul
         os.close(fd)
 
 
-def _utf8(name: str) -> bool:
-    if name.isascii():
-        return True
-    try:
-        name.encode()
-        return True
-    except UnicodeEncodeError:
-        return False
-
-
 def walk(folder: Path, skip: Callable[[list[str]], bool], link_ok: Callable[[str, str], bool], left: dict[str, str] | None = None,
          beside: list[str] | None = None, *, largest: int = MAX_FILE, entries: int = MAX_ENTRIES) -> Iterator[tuple[str, os.stat_result]]:
     """(relative path, lstat) of everything that may sync, in a stable order; as appdata.walk, for which
     ``skip`` = _matcher(patterns).one and ``link_ok`` = safe_link.
 
-    ``left``: what can't be taken along: {path: "large" | "unreadable" | "link" | "name"}, "name" being one that isn't
-    UTF-8 (a folder stands for all in it). ``beside``: the folders that never sync. Raises TooMuch; an entry counts
+    A name that isn't UTF-8 comes as os.fsdecode has it. ``left``: what can't be taken along: {path: "large" |
+    "unreadable" | "link"} (a folder stands for all in it). ``beside``: the folders that never sync. Raises TooMuch; an entry counts
     whether it syncs or not, what is in a folder that never syncs doesn't."""
     left = {} if left is None else left
     try:
@@ -188,9 +222,6 @@ def walk(folder: Path, skip: Callable[[list[str]], bool], link_ok: Callable[[str
                     continue
                 if not (folder_here or stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
                     continue
-                if not _utf8(name):
-                    left[rel] = "name"
-                    continue
                 if len(parts) > MAX_LEVELS:
                     raise TooMuch("levels")
                 if folder_here:
@@ -206,7 +237,7 @@ def walk(folder: Path, skip: Callable[[list[str]], bool], link_ok: Callable[[str
                         target = read_link(root, rel)
                     except OSError:
                         continue
-                    if not link_ok(rel, target) or not _utf8(target):
+                    if not link_ok(rel, target):
                         left[rel] = "link"
                     else:
                         yield rel, info
@@ -690,7 +721,12 @@ def copy_tree(old: Path, new: Path, unchanged: Mapping[str, Same], digests: Dige
                     here = _open_below(source, folder.split("/") if folder else ["."], DIRECTORY)
                 except OSError:
                     raise Changed("a folder isn't there any more") from None
-                there = _make_below(target, folder)
+                try:
+                    there = _make_below(target, folder)
+                except OSError as error:
+                    if error.errno in _REFUSED:
+                        raise NameRefused(rel) from None
+                    raise
                 above = folder
             known = digests.get(same.info, "file") if digests else None
             _one(here, there, name, same, known, digests, out, rel)
@@ -722,7 +758,12 @@ def _one(here: int, there: int, name: str, same: Same, known: dict | None, diges
     info = same.info
     reader = open_as_seen(here, name, info)
     try:
-        writer = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=there)
+        try:
+            writer = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=there)
+        except OSError as error:
+            if error.errno in _REFUSED:
+                raise NameRefused(rel) from None
+            raise
         try:
             digest = known["h"] if known else ""
             if info.st_size and not _clone(reader, writer):

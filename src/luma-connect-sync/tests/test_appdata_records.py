@@ -105,6 +105,79 @@ class WhatIsFine(unittest.TestCase):
         self.assertIsNone(records.read_zone({"head": (1, a_head(owner="else"), "")}, owner=OWNER).head)
 
 
+class NamesThatAreNoText(unittest.TestCase):
+    def state(self, **more) -> dict:
+        files = {"data/a\udcff": a_file("1", u="data/a\udcff"), "data/a\udcfe": a_file("2"), "data/a%FF": a_file("3"), "d\udcc3/100%": a_file("4"), "data/ü\udc80": a_file("5"),
+                 "data/to": {"t": "l", "to": "a\udcff"}, "d\udcc3": {"t": "d", "m": 0o700}}
+        return a_state(files=files, arch_files={"x86_64": {"p\udcff.so": a_file("6", arch="x86_64")}}, left_out={"data/a\udcfe": "large", "x\udcff": "excluded"}, **more)
+
+    def test_there_and_back(self) -> None:
+        state = self.state()
+        body = records.write_state({**state, "_own": 1})
+        raw = json.loads(body)
+        self.assertEqual(read(body, snapshot=hashlib.sha256(body).hexdigest()[:32]), state)
+        self.assertEqual(sorted(raw["files"]), ["//d%C3", "//d%C3/100%25", "//data/a%FE", "//data/a%FF", "//data/ü%80", "data/a%FF", "data/to"])
+        self.assertNotIn(b"\\ud", body)
+        self.assertEqual([rel for rel, entry in raw["files"].items() if not entry.get("raw")], ["data/a%FF"])
+        self.assertEqual((raw["files"]["data/to"]["to"], sorted(raw["left_out"])), ("//a%FF", ["//data/a%FE", "//x%FF"]))
+        self.assertEqual((read(state), read(raw)), (state, state))
+
+    def test_ordinary_states_are_written_as_ever(self) -> None:
+        self.assertEqual(records.write_state(a_state()), json.dumps(a_state(), sort_keys=True).encode())
+
+    def test_the_old_place_has_the_characters_themselves(self) -> None:
+        old = {"v": 2, "app": APP, "owner": OWNER, "files": {"data/a\udcff": a_file("a"), "data/a\udcfe": a_file("b"), "l": {"t": "l", "to": "a\udcff"}}}
+        self.assertEqual(read(json.dumps(old).encode())["files"], old["files"])
+        self.assertEqual(read(records.write_state(old))["files"], old["files"])
+        for name in ("\ud800", "data/\udcc3\udca9", "../\udcff", "a\0\udcff", "//a%FF"):
+            self.assertRaises(BadRecord, read, {**old, "files": {name: a_file("a")}})
+
+    def test_one_form_only(self) -> None:
+        for name in ("//a", "//a%25", "//a%ff", "//a%C3%A9", "//a%F", "//a%", "//%2E%2E/%FF", "//a%2Fb%FF", "//a%00%FF", "//../%FF", "///%FF", "//%FF/", "//a/./%FF", "//%41%FF",
+                     "//a\udcff", "a\udcff", "//%FF%zz", "//" + "%FF" * 256, "//" + "/".join(["%FF"] * 65), "//" + "/".join(["%FF" * 250] * 20)):
+            for flag in ({"raw": True}, {}):
+                state = a_state(files={})
+                state["files"] = {name: {"t": "d", "m": 448, **flag}}
+                try:
+                    state["state"] = appdata.state_of({**state, "files": {records.unescaped(name): {"t": "d", "m": 448}}, "state": ""}, None).id
+                except BadRecord:
+                    pass
+                with self.subTest(name), self.assertRaises(BadRecord):
+                    read(json.dumps(state).encode())
+        for change in ({"raw": 1}, {"raw": False}, {"raw": None}):
+            raw = json.loads(records.write_state(self.state()))
+            raw["files"]["//data/a%FF"].update(change)
+            self.assertRaises(BadRecord, read, json.dumps(raw).encode())
+        raw = json.loads(records.write_state(self.state()))
+        raw["files"]["data/a%FF"]["raw"] = True
+        self.assertRaises(BadRecord, read, json.dumps(raw).encode())
+
+    def test_a_name_twice(self) -> None:
+        body = records.write_state(a_state(files={"a\udcff": {"t": "d", "m": 448}}))
+        row = b'"//a%FF": {"m": 448, "raw": true, "t": "d"}'
+        self.assertIn(row, body)
+        self.assertRaises(BadRecord, read, body.replace(row, row + b", " + row))
+        both = json.loads(body)
+        both["files"]["a\udcff"] = {"t": "d", "m": 448}
+        self.assertRaises(BadRecord, read, both)
+
+    def test_any_bytes(self) -> None:
+        rng = random.Random(11)
+        for _ in range(5000):
+            data = bytes(rng.choice(b"a%F/.\xc3\xa9\xff\x80\xed\xf0\x00" if rng.random() < 0.8 else bytes(range(256))) for _ in range(rng.randrange(1, 12)))
+            name = data.decode("utf-8", "surrogateescape")
+            self.assertEqual(records.path_ok(name), not (data.startswith(b"/") or 0 in data or any(part in (b"", b".", b"..") for part in data.split(b"/"))))
+            form = records.escaped(name)
+            json.dumps(form).encode(), form.encode(), records.shown(name).encode()
+            if form != name:
+                self.assertEqual(records.unescaped(form).encode("utf-8", "surrogateescape"), data)
+            text = "//" + "".join(rng.choice(("a", "%", "%FF", "%ff", "%25", "%C3", "%A9", "é", "/", "F", "\ud800", "\udcff", "%2F", "%00")) for _ in range(rng.randrange(6)))
+            try:
+                self.assertEqual(records.escaped(records.unescaped(text)), text)
+            except BadRecord:
+                pass
+
+
 class WhatIsnt(unittest.TestCase):
     def test_states(self) -> None:
         def entry(name="data/notes.txt", **values):
@@ -197,7 +270,7 @@ class Fuzz(unittest.TestCase):
             if what < 0.2:
                 del holder[key]
             elif what < 0.4 and isinstance(holder, dict):
-                with_name = rng.choice(["", "..", "/x", "\ud800", "a\0", "data/now/x", "data/new", "x" * 5000, "a/" * 100 + "b", 5, None, "t", "p", "large", "v", "state"])
+                with_name = rng.choice(["", "..", "/x", "//a%FF", "//a%41", "a\udcff", "\ud800", "a\0", "data/now/x", "data/new", "x" * 5000, "a/" * 100 + "b", 5, None, "t", "p", "large", "v", "state"])
                 holder[with_name] = holder[key] if rng.random() < 0.5 else self.junk(rng)
             elif what < 0.5 and isinstance(holder, list):
                 holder.insert(rng.randrange(len(holder) + 1), self.junk(rng))
@@ -207,13 +280,13 @@ class Fuzz(unittest.TestCase):
 
     def test_mutated_records(self) -> None:
         rng, slowest, fine, makers = random.Random(20261213), 0.0, 0, [
-            (a_state, read), (a_state, read), (a_head, lambda v: records.read_head(v, owner=OWNER)), (a_version, records.read_version), (lambda: {"at": 5}, records.read_mark),
+            (a_state, read), (lambda: json.loads(records.write_state(NamesThatAreNoText().state())), read), (a_head, lambda v: records.read_head(v, owner=OWNER)), (a_version, records.read_version), (lambda: {"at": 5}, records.read_mark),
             (lambda: a_state()["used"], records.read_use), (lambda: {"device": "d", "at": 4}, records.read_sweep), (lambda: {"apps": ["a", "b"], "app_data": 3}, records.read_presence),
             (lambda: [{"device": "d", "name": "n", "class": "c", "last_seen_at": 4}] * 2, records.read_devices), (lambda: [{"id": digest("a")}], records.read_blobs)]
         for number in range(self.ROUNDS):
             make, check = makers[number % len(makers)]
             value = self.mutate(rng, copy.deepcopy(make()))
-            if make is a_state and rng.random() < 0.7 and isinstance(value, dict):
+            if check is read and rng.random() < 0.7 and isinstance(value, dict):
                 try:
                     value["state"] = appdata.state_of({**value, "state": ""}, None).id
                 except Exception:
@@ -225,7 +298,7 @@ class Fuzz(unittest.TestCase):
                 self.assertNotIn("\ud800", str(error))
             else:
                 fine += 1
-                if make is a_state:
+                if check is read:
                     json.dumps(out, default=str).encode()
                     for arch in ("x86_64", None):
                         appdata.state_of(out, arch)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
 import random
@@ -18,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from luma_connect_sync import appdata, digests  # noqa: E402
+from luma_connect_sync import appdata, appdata_records, digests  # noqa: E402
 from luma_connect_sync.digests import NO_DATABASE, NO_ROOM, TOO_COSTLY, Changed, Digests, Same, TooMuch, Unreadable  # noqa: E402
 
 LINUX = sys.platform == "linux"
@@ -349,12 +350,54 @@ class Folders(Base):
         self.assertEqual(len(list(digests.everything(self.folder))), 64)
 
     @unittest.skipUnless(LINUX, "names are UTF-8 there")
-    def test_a_name_that_is_no_text(self) -> None:
-        self.write("fine")
-        Path(os.fsdecode(os.fsencode(self.folder) + b"/a\xff")).write_text("x")
+    def test_names_that_are_no_text(self) -> None:
+        """Two that differ only in bytes that aren't UTF-8, a folder and a link: from a folder into a record and back."""
+        top, names = os.fsencode(self.folder), [b"data/a\xff", b"data/a\xfe", b"d\xc3/%FF", b"data/a%FF", "data/ü".encode()]
+        for name in names:
+            path = top + b"/" + name
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as stream:
+                stream.write(name)
+        os.symlink(b"a\xff", top + b"/data/link\xfe")
         left: dict = {}
-        self.assertEqual([rel for rel, _info in digests.walk(self.folder, lambda _parts: False, lambda *_a: True, left)], ["fine"])
-        self.assertEqual(left, {"a\udcff": "name"})
+        found = dict(digests.walk(self.folder, lambda _parts: False, appdata.safe_link, left))
+        self.assertEqual((sorted(os.fsencode(rel) for rel, info in found.items() if stat.S_ISREG(info.st_mode)), left), (sorted(names), {}))
+        root, files = digests.open_folder(self.folder), {}
+        for rel, info in found.items():
+            if stat.S_ISREG(info.st_mode):
+                files[rel] = {"t": "f", "s": info.st_size, "h": self.store.file(root, rel, info).h, "m": 0o600, "mt": 5, "p": [["a" * 64, 1, 0, info.st_size]]}
+            else:
+                files[rel] = {"t": "l", "to": digests.read_link(root, rel)} if stat.S_ISLNK(info.st_mode) else {"t": "d", "m": 0o700}
+        os.close(root)
+        state = {"v": 3, "app": "org.example.Editor", "owner": "o", "files": files}
+        state["state"] = appdata.state_of(state, None).id
+        back = appdata_records.read_state(appdata_records.write_state(state), app="org.example.Editor", owner="o")["files"]
+        self.assertEqual(back, files)
+        self.assertIsNone(digests.refused_name(self.root, back))
+        (self.root / "new").mkdir()
+        digests.copy_tree(self.folder, self.root / "new", {rel: Same(found[rel]) for rel, entry in back.items() if entry["t"] == "f"}, self.store)
+        for name in names:
+            with open(os.fsencode(self.root) + b"/new/" + name, "rb") as stream:
+                self.assertEqual(stream.read(), name)
+        self.assertTrue(digests.remove(self.root / "new"))
+
+    def test_a_name_this_file_system_refuses(self) -> None:
+        self.write("a")
+        info, real = os.lstat(self.folder / "a"), os.open
+
+        def refuse(name, flags, *args, **more):
+            if flags & os.O_CREAT and b"\xff" in os.fsencode(name):
+                raise OSError(errno.EILSEQ, "no such name here")
+            return real(name, flags, *args, **more)
+        with mock.patch.object(digests.os, "open", refuse):
+            self.assertEqual(digests.refused_name(self.root, ["a", "b/c\udcff", "ü"]), "b/c\udcff")
+            self.assertIsNone(digests.refused_name(self.root, ["a", "ü", "%FF"]))
+            (self.root / "new").mkdir()
+            with mock.patch.object(digests, "open_as_seen", lambda *_args: real(self.folder / "a", os.O_RDONLY)), self.assertRaises(digests.NameRefused):
+                digests.copy_tree(self.folder, self.root / "new", {"c\udcff": Same(info)}, self.store)
+        self.assertEqual(digests.refused_name(self.root, ["x" * 256]), "x" * 256)
+        self.assertEqual(digests.refused_name(self.root, ["c\udcff"]), None if LINUX else "c\udcff")        # APFS really refuses it
+        self.assertEqual([name for name in os.listdir(self.root) if name.startswith(".luma")], [])
 
     def test_removing_thousands_of_levels_with_few_descriptors(self) -> None:
         import resource

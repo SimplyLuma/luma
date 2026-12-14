@@ -10,10 +10,19 @@ A ``BadRecord`` names the kind of record and the rule it breaks, never what is i
 * ``read_state(body, ...)``   a state's manifest, from its bytes in the account (or as a dict, from a note on this disk)
 * ``read_zone(records, ...)`` all records of an app's zone at once: what is fine, and what is bad, by name
 * ``read_head``, ``read_version``, ``read_mark``, ``read_use``, ``read_sweep``  one record
+* ``write_state(manifest)``   a state's bytes for the account, and for a note on this disk
+* ``shown(path)``             a path for people, D-Bus and logs
 * ``read_presence``, ``read_devices``, ``read_blobs``                          the lists: apps per device, devices, pieces
 
 Results are plain dicts (the TypedDicts below say what is in them), so a head can be written back with what a newer Luma
 put into it: fields this version doesn't know stay, checked for shape only. Nothing handed in is changed.
+
+A file's name is bytes. In memory a path is the str Python has for them (os.fsdecode: a byte that isn't UTF-8 is one of
+U+DC80..U+DCFF), everywhere the same, and the checks are made on its bytes. In a record there is no such character: a path
+or link target with such bytes is "//" and then the path, each of those bytes as %XX and "%" as %25, nothing else; its
+entry says ``"raw": true``. No ordinary path starts with "/", so the two forms can't meet, and a reader that doesn't know
+the form refuses the state instead of writing another name. ``write_state`` makes it, ``read_state`` undoes it. States
+before version 3 (the old place) have the characters themselves, as the released versions write them.
 
 Times are checked to be times, not to be plausible: whether one lies ahead of now is the caller's to judge (it has the
 Hub's time). A state's id is computed from its content and compared with the one it claims.
@@ -45,6 +54,9 @@ _ID = re.compile(r"[0-9a-f]{64}\Z")
 _STATE = re.compile(r"[0-9a-f]{32}\Z")
 _PARENT = re.compile(r"(old:)?[0-9a-f]{32}\Z")
 _WORD = re.compile(r"[A-Za-z0-9_.-]{1,32}\Z")
+_ODD = re.compile("[%\udc80-\udcff]")                 # what the raw form writes as %XX
+_ESCAPED = re.compile(rb"%([0-9A-F]{2})")
+RAW = "//"
 
 
 class BadRecord(Exception):
@@ -157,23 +169,67 @@ def _number(value: object, least: int = 0, most: int = MAX_NUMBER) -> bool:
     return type(value) is int and least <= value <= most
 
 
+def _bytes(name: str) -> bytes | None:
+    """The bytes a name is on the disk, or None where it is the name of none."""
+    try:
+        data = name.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return None
+    return data if data.decode("utf-8", "surrogateescape") == name else None
+
+
+def _is_raw(name: str) -> bool:
+    """Whether it has bytes that aren't UTF-8 (or is no name at all)."""
+    if name.isascii():
+        return False
+    try:
+        name.encode()
+        return False
+    except UnicodeEncodeError:
+        return True
+
+
+def escaped(name: str) -> str:
+    """A path or link target as a record has it: itself, or the raw form."""
+    if not _is_raw(name):
+        return name
+    if _bytes(name) is None:
+        raise BadRecord("state", "a name that is no name")
+    return RAW + _ODD.sub(lambda found: f"%{ord(found[0]) & 0xff:02X}", name)
+
+
+def unescaped(text: str) -> str:
+    """The name behind the raw form. There is one way to write each name; any other is refused."""
+    if text[:2] != RAW or len(text) > 3 * MAX_PATH + 2 or _is_raw(text):
+        raise BadRecord("state", "a name in no known form")
+    name = _ESCAPED.sub(lambda found: bytes([int(found[1], 16)]), text[2:].encode()).decode("utf-8", "surrogateescape")
+    if not _is_raw(name) or escaped(name) != text:
+        raise BadRecord("state", "a name in no known form")
+    return name
+
+
+def shown(name: str) -> str:
+    """For people, D-Bus and logs: bytes that are no text as U+FFFD. Not a name any more."""
+    return name.encode("utf-8", "surrogatepass").decode("utf-8", "replace") if _bytes(name) is None else \
+        name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
 def path_ok(rel: object) -> bool:
-    """A path in the app's folder: relative, in its shortest form, UTF-8, at most MAX_LEVELS deep."""
-    if type(rel) is not str or not rel or rel[0] == "/" or "\0" in rel or len(rel) > MAX_PATH:
+    """A path in the app's folder, as it is in memory: relative, in its shortest form, at most MAX_LEVELS deep."""
+    if type(rel) is not str or len(rel) > MAX_PATH:
         return False
-    if not rel.isascii():
-        try:
-            if len(rel.encode()) > MAX_PATH:
-                return False
-        except UnicodeEncodeError:
-            return False
-    parts = rel.split("/")
-    if len(parts) > MAX_LEVELS:
+    data = _bytes(rel)
+    if not data or len(data) > MAX_PATH or data[0] == 0x2f or 0 in data:
         return False
-    for part in parts:
-        if part in ("", ".", "..") or len(part) > MAX_NAME or not part.isascii() and len(part.encode()) > MAX_NAME:
-            return False
-    return True
+    parts = data.split(b"/")
+    return len(parts) <= MAX_LEVELS and not any(part in (b"", b".", b"..") or len(part) > MAX_NAME for part in parts)
+
+
+def _target_ok(to: object) -> bool:
+    if type(to) is not str or len(to) > MAX_PATH:
+        return False
+    data = _bytes(to)
+    return bool(data) and len(data) <= MAX_PATH and 0 not in data           # type: ignore[arg-type,operator]
 
 
 def _plain(value: object, what: str, depth: int = 8, most: int = 10_000) -> None:
@@ -381,6 +437,13 @@ def _number_of_json(_text_: str) -> None:
     raise ValueError("no JSON number")
 
 
+def _once(pairs: list[tuple[str, object]]) -> dict:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a name twice")
+    return out
+
+
 def _parsed(body: bytes) -> object:
     if len(body) > MAX_BODY:
         raise BadRecord("state", "its manifest is too large")
@@ -388,7 +451,7 @@ def _parsed(body: bytes) -> object:
     if sum(body.count(mark) for mark in (b",", b"[", b"{")) > len(body) // 4 + 1000:
         raise BadRecord("state", "its manifest is made of too many values")
     try:
-        return json.loads(body, parse_constant=_number_of_json)
+        return json.loads(body, parse_constant=_number_of_json, object_pairs_hook=_once)
     except (ValueError, RecursionError, MemoryError):                       # UnicodeDecodeError is a ValueError
         raise BadRecord("state", "its manifest isn't JSON") from None
 
@@ -440,7 +503,7 @@ def _entry(entry: object, missing_ok: bool) -> tuple[FileEntry, int]:
             raise BadRecord("state", "a folder's mode isn't one")
         known = 2
     elif kind == "l":
-        if not entry.get("to") or not _text(entry["to"], MAX_PATH):
+        if not _target_ok(entry.get("to")):
             raise BadRecord("state", "a link's target isn't one")
         known = 2
     else:
@@ -448,6 +511,53 @@ def _entry(entry: object, missing_ok: bool) -> tuple[FileEntry, int]:
     if len(entry) != known:
         _plain(entry, "state", 4, 200)
     return entry, 0                                                         # type: ignore[return-value]
+
+
+def _rows_read(rows: dict, strict: bool) -> dict:
+    """The files of a state as memory has them. ``strict``: from a record, where no other form of a raw name may be."""
+    out, other = {}, False
+    for rel, entry in rows.items():
+        if type(rel) is not str or type(entry) is not dict:
+            raise BadRecord("state", "an entry that is no entry")
+        names = {key: entry[key] for key in ("to", "u") if type(entry.get(key)) is str}
+        if strict and (_is_raw(rel) or any(map(_is_raw, names.values()))):
+            raise BadRecord("state", "a name that is no text, and isn't in the form for those")
+        raw = rel[:2] == RAW or names.get("to", "")[:2] == RAW
+        if raw != ("raw" in entry) or raw and entry["raw"] is not True:
+            raise BadRecord("state", "a name in another form than its entry says")
+        if raw:
+            other = True
+            entry = {key: value for key, value in entry.items() if key != "raw"}
+            entry.update({key: unescaped(value) for key, value in names.items() if value[:2] == RAW})
+            rel = unescaped(rel) if rel[:2] == RAW else rel
+        if rel in out:
+            raise BadRecord("state", "a name twice")
+        out[rel] = entry
+    return out if other else rows
+
+
+def _rows_written(rows: dict) -> dict:
+    out = {}
+    for rel, entry in rows.items():
+        new = {key: escaped(value) if key in ("to", "u") else value for key, value in entry.items() if key != "raw"}
+        name = escaped(rel)
+        if name != rel or new.get("to") != entry.get("to"):
+            new["raw"] = True
+        out[name] = new
+    return out
+
+
+def write_state(manifest: Mapping) -> bytes:
+    """A state's bytes, keys that start with "_" left out; what its snapshot id is made from. ``read_state`` of them gives
+    the manifest back. BadRecord for a name no file can have."""
+    state = {key: value for key, value in manifest.items() if not key.startswith("_")}
+    if state.get("v", 0) >= NEWEST:
+        state["files"] = _rows_written(state.get("files") or {})
+        if state.get("arch_files"):
+            state["arch_files"] = {arch: _rows_written(rows) for arch, rows in state["arch_files"].items()}
+        if state.get("left_out"):
+            state["left_out"] = {escaped(rel): why for rel, why in state["left_out"].items()}
+    return json.dumps(state, sort_keys=True).encode()
 
 
 def _leaves(target: str) -> bool:
@@ -493,9 +603,19 @@ def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str]
         raise BadRecord("state", "belongs to another app or publisher")
     if state.get("v", 0) > NEWEST:
         raise BadRecord("state", "was made by a newer version of Luma")
-    files, arch_files = state["files"], state.get("arch_files") or {}
+    files, arch_files, left_out = state["files"], state.get("arch_files") or {}, state.get("left_out") or {}
     if len(files) + sum(len(rows) if type(rows) is dict else 0 for rows in arch_files.values()) > MAX_ENTRIES:
         raise BadRecord("state", "too many files")
+    if state.get("v", 0) == NEWEST:
+        strict = type(body) is bytes
+        state["files"] = files = _rows_read(files, strict)
+        state["arch_files"] = arch_files = {arch: _rows_read(rows, strict) if type(rows) is dict else rows for arch, rows in arch_files.items()}
+        if strict and any(type(rel) is not str or _is_raw(rel) for rel in left_out):
+            raise BadRecord("state", "what it leaves out is malformed")
+        plain = {unescaped(rel) if type(rel) is str and rel[:2] == RAW else rel: why for rel, why in left_out.items()}
+        if len(plain) != len(left_out):
+            raise BadRecord("state", "a name twice")
+        state["left_out"] = left_out = plain
     links, dropped, count = set(), set(), 0
     for rel, entry in files.items():
         if not path_ok(rel):
@@ -518,14 +638,14 @@ def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str]
                 raise BadRecord("state", "a CPU's file where no file can be")
     if count > MAX_PIECES:
         raise BadRecord("state", "too many pieces")
-    for rel, why in (state.get("left_out") or {}).items():
+    for rel, why in left_out.items():
         if not path_ok(rel) or type(why) is not str or not _WORD.match(why):
             raise BadRecord("state", "what it leaves out is malformed")
     settings = state.get("dconf") or {}
     for path, dump in settings.items():
         if not _text(path) or not _text(dump, MAX_SETTINGS):
             raise BadRecord("state", "its settings are malformed")
-    state.update(arch_files=dict(arch_files), left_out=dict(state.get("left_out") or {}), dconf=dict(settings), parent=state.get("parent") or "")
+    state.update(arch_files=dict(arch_files), left_out=dict(left_out), dconf=dict(settings), parent=state.get("parent") or "")
     if state.get("v", 0) == NEWEST:
         from .appdata import state_of                                       # appdata imports this module; its id is the one everybody computes
         named = state_of({**state, "state": ""}, None)
