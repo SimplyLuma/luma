@@ -174,8 +174,8 @@ class Overview:
                 if cid == "continue":
                     row["enabled"] = bool(settings["enabled"])
                     row["problem"] = self._held("continue") if settings["enabled"] else None
-                    kept = getattr(self.sync, "owners", None) is not None and self.sync.owners.kept("continue")
-                    row["state"] = "own" if not settings["enabled"] else "held" if row["problem"] or kept else "ok"
+                    owners = getattr(self.sync, "owners", None)
+                    row["state"] = "own" if not settings["enabled"] else "held" if owners is not None and owners.reason("continue") else "ok"
                     for m in members:
                         row["devices"][m["device"]] = row["state"] if m["this_device"] else None
                 else:
