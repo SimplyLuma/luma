@@ -2781,10 +2781,6 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         field.grab_focus()
         self.folder_form = menu
 
-    def _reload_open_note(self, stored):
-        super()._reload_open_note(stored)
-        self._render_subject()
-
     def _light_page(self, note):
         """The note's light and grain, in its folder's colour."""
         plain = getattr(getattr(self.page, 'ink', None), 'paper_tone', None) is None   # a coloured paper: no light

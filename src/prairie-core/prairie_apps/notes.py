@@ -1124,11 +1124,13 @@ class NotesWindow(AppWindow):
                     title, body, runs = state
             self.current = self.store.update_note(self.current.id, title=title, body=body, runs=runs,
                                                   page_state=page_state)
-        except (OSError, sqlite3.Error) as error:
+        except KeyError:
+            return GLib.SOURCE_REMOVE
+        except Exception as error:
+            # Whatever it was, what is written is only in the editor: it is tried again.
+            print(f"prairie-notes: page {self.current.id} not saved: {error!r}", file=sys.stderr)
             self.save_status.failed(str(error))
             self.save_source = GLib.timeout_add(1500, self._save)
-            return GLib.SOURCE_REMOVE
-        except KeyError:
             return GLib.SOURCE_REMOVE
         self._saved_state = state
         self._title_cleared_here = False
@@ -1232,14 +1234,14 @@ class NotesWindow(AppWindow):
         device's version while the person was typing), their text is still
         what gets saved, and the other version is kept beside it as one
         "(other copy)", unless both merge into one page for certain
-        (notes_merge), which is then shown and saved. The copy goes through the guard sync uses, so a save
+        (notes_merge), which is then shown and saved. Where merging fails,
+        both stay too. The copy goes through the guard sync uses, so a save
         retried after a failure never makes a second one.
 
         Handwriting never makes a copy: the other version's ink layer merges
         into this page's (notes_ink), and only different text keeps a copy.
         True when something was merged (the page state changed).
         """
-        from .notes_ink import ink_run, without_ink
         base = self.current
         try:
             stored = self.store.get_note(base.id)
@@ -1247,6 +1249,32 @@ class NotesWindow(AppWindow):
             return
         if _content(stored) == _content(base):
             return False
+        try:
+            one_page, merged = self._merge_from_elsewhere(base, stored, state)
+        except Exception as error:
+            print(f"prairie-notes: page {base.id} not merged: {error!r}", file=sys.stderr)
+            one_page, merged = False, False
+            self.current = base
+            if self._page_note_id != base.id or self._page_state() != state:
+                self.live_show(*state)      # The editor held half of it: what was written here again.
+                self._page_note_id = base.id
+        if one_page:
+            return merged
+        copy = keep_other_copy(self.store, stored)
+        if copy is None:
+            print(f"prairie-notes: the other version of page {base.id} is already kept", file=sys.stderr)
+            return merged
+        print(f"prairie-notes: page {base.id} changed elsewhere while being edited here; "
+              f"kept that version as page {copy.id}", file=sys.stderr)
+        self.toast_overlay.add_toast(Adw.Toast(
+            title=f"This page also changed on another device. That version is kept as “{copy.title}”.",
+            timeout=6))
+        self._reload_sidebar_soon(select_id=base.id)
+        return merged
+
+    def _merge_from_elsewhere(self, base: Note, stored: Note, state: tuple) -> tuple[bool, bool]:
+        """Whether the open page then has all of ``stored``, and whether the editor changed for it."""
+        from .notes_ink import ink_run, without_ink
         title, body, runs = state
         theirs = ink_run(stored.runs)
         merged = False
@@ -1259,10 +1287,10 @@ class NotesWindow(AppWindow):
             print(f"prairie-notes: page {base.id} was deleted elsewhere while being edited here; "
                   "keeping it", file=sys.stderr)
             self._reload_sidebar_soon(select_id=base.id)
-            return merged
+            return True, merged
         if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
                                                                      without_ink(runs)):
-            return merged  # The same text in both places (their ink, if any, is merged in).
+            return True, merged  # The same text in both places (their ink, if any, is merged in).
         if self.store.page_state(base.id) is None:
             # Line by line, as sync does: a box ticked there and a line being written here are one page.
             place = {"folder_id": None, "favorite": False, "mark": None, "order": 0, "parent": None}
@@ -1273,18 +1301,8 @@ class NotesWindow(AppWindow):
                 self._reload_open_note(replace(stored, title=page["title"], body=page["body"], runs=tuple(page["runs"])), body)
                 # Not saved yet: this is what the library has.
                 self.current, self._saved_state = stored, (stored.title, stored.body, stored.runs)
-                return True
-        copy = keep_other_copy(self.store, stored)
-        if copy is None:
-            print(f"prairie-notes: the other version of page {base.id} is already kept", file=sys.stderr)
-            return merged
-        print(f"prairie-notes: page {base.id} changed elsewhere while being edited here; "
-              f"kept that version as page {copy.id}", file=sys.stderr)
-        self.toast_overlay.add_toast(Adw.Toast(
-            title=f"This page also changed on another device. That version is kept as “{copy.title}”.",
-            timeout=6))
-        self._reload_sidebar_soon(select_id=base.id)
-        return merged
+                return True, True
+        return False, merged
 
     # ------------------------------------------------ live co-editing
 
@@ -1483,6 +1501,10 @@ class NotesWindow(AppWindow):
         adjustment.set_value(scrolled)
         GLib.idle_add(lambda: (adjustment.set_value(scrolled), GLib.SOURCE_REMOVE)[1],
                       priority=GLib.PRIORITY_LOW)
+        self._render_subject()
+
+    def _render_subject(self) -> None:
+        """What is shown around the open page (the LumaUI window)."""
 
     def _sidebar_signature(self) -> tuple:
         return (self.search.get_text(), self.store.list_notes(), self.store.list_folders(),
