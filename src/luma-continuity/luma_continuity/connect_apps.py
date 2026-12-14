@@ -87,6 +87,11 @@ def why(row: dict, here: str = "this device") -> str:
         return ("No room in your account" if reason == "no-room" else f"No room on {here}") + (f": {size(needed)} needed, {size(free)} free" if needed and free is not None else "")
     if reason == "unreadable":
         return "A folder of this app can’t be read"
+    if reason == "older-device":
+        names = detail.get("devices") or []
+        if len(names) > 1:
+            return f"{both(names)} have older versions of Luma. Their changes arrive here, but they get new ones only after their update."
+        return f"{device or 'Another device'} has an older version of Luma. Its changes arrive here, but it gets new ones only after its update."
     if reason == "large-files":
         if found := wanted(row):
             return found[0]["line"] if len(found) == 1 else f"Waiting for {len(found)} files" + (f" from {both(devices)}" if (devices := sorted({one['device'] for one in found if one['device']})) else "")

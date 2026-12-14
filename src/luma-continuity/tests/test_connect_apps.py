@@ -59,6 +59,10 @@ class Words(unittest.TestCase):
             self.assertLessEqual(len(words), 80, words)         # one line on a desktop, two on a phone
             self.assertNotIn("last synced", words)
 
+    def test_a_device_with_an_older_version(self):
+        row = {"status": "held", "reason": "older-device", "detail": {"device": "Dell", "devices": ["Dell"]}}
+        self.assertEqual(W.line(row, NOW)[0], "Dell has an older version of Luma. Its changes arrive here, but it gets new ones only after its update.")
+
     def test_a_file_that_is_waited_for(self):
         row = {"status": "held", "reason": "large-files", "detail": {"device": "Dell", "count": 2, "wanted": [{"path": "data/disc.iso", "device": "Dell"}]}}
         self.assertEqual(W.line(row, NOW)[0], "Waiting for disc.iso from Dell")
