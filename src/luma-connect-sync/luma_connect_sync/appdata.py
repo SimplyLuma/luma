@@ -44,20 +44,21 @@ import tempfile
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from . import apps, crypto
 from .appdisk import sync_folder, sync_tree
 from .account import SyncStateError
 from .appstate import Act, covered, decide, Decision, DEVICE, EXCLUDED, State, UNREADABLE
-from .appuse import later, UseLog
+from .appuse import later, parse as parse_use, UseLog
 from .apptargets import (
     _matcher, allowed_dconf, carry_window_state, denied, excludes, flatpak_name, is_excluded, native_apps,
     native_folder, native_installed, NATIVE_OWNER, safe_link, safe_relative, SETTINGS_KEYFILES, SQLITE_SUFFIXES,
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _part_ok, _stat_key, _use, apart, BLOCK, database_digest, database_files, read_database, shares,
+    _bytes_key, _device_names, _inode, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, database_files, read_database, shares,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -660,7 +661,7 @@ class AppData(Journal, Versions, OldPlace):
             raise SnapshotAborted("the snapshot's manifest does not match its id")
         manifest = check_manifest(target, json.loads(body))
         manifest["_snapshot"] = head["snapshot"]
-        return manifest
+        return self._judged(manifest)       # type: ignore[return-value]
 
     # -- apply (download)
     def _assemble(self, zone: str, entry: dict, destination: Path, cache: dict[str, bytes]) -> None:
@@ -984,7 +985,15 @@ class AppData(Journal, Versions, OldPlace):
     def _latest(own: dict | None, common: dict | None) -> dict | None:
         """The last use in a state made here from the common one, which may hold a later one: two devices' changes were
         combined. Where the order can't be told, the use on this device came after what it had."""
-        return common if own is None or later(_use(own), _use(common)) == -1 else own
+        return common if own is None or later(parse_use(own), parse_use(common)) == -1 else own
+
+    def _judged(self, manifest: dict | None) -> dict | None:
+        """A state with its time of use only where it can be one: not ahead of the Hub's time now. Never by this device's
+        clock, so that every device judges alike; without any time of the Hub, none is known."""
+        used, now = (manifest or {}).get("used"), self.use_log.now()
+        if not isinstance(used, dict) or type(used.get("at")) is not int or now is not None and used["at"] <= now + AHEAD * 1000:
+            return manifest
+        return {**manifest, "used": {**used, "at": None}}        # type: ignore[dict-item]
 
     def _seen(self, target: Target) -> dict:
         """What look() read last: {path: [inode, size, time, mode], entry, content}."""
@@ -1090,7 +1099,7 @@ class AppData(Journal, Versions, OldPlace):
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
-               "left_out": reasons, "used": self._latest(self.last_use(target.app), (base or {}).get("used")),
+               "left_out": reasons, "used": self._latest(*((self._judged({"used": used}) or {}).get("used") for used in (self.last_use(target.app), (base or {}).get("used")))),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
         out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
@@ -1121,13 +1130,14 @@ class AppData(Journal, Versions, OldPlace):
         return False
 
     def _decide(self, target: Target, base: dict | None, look: dict, remote: dict | None, old_place: bool = False) -> Decision:
+        base, look, remote = self._judged(base), self._judged(look), self._judged(remote)       # type: ignore[assignment]
         known: dict[str, str] = {}
         own = {path.name for path in self._large_place(target).glob("*")}
         for manifest in (base, look, remote):
             rows = view(manifest, self.arch)
             known.update({_bytes_key(rows, rel): entry["c"] for rel, entry in rows.items() if entry.get("c")})
-        before, ours = (state_of(manifest, self.arch, here=self.device, known=known, own=own) for manifest in (base, look))
-        theirs = state_of(remote, self.arch, known=known, own=own)      # also its own large file may be gone here: it can't come back from the account
+        before, ours = (state_of(manifest, self.arch, here=self.device, known=known, own=own, judged=True) for manifest in (base, look))
+        theirs = state_of(remote, self.arch, known=known, own=own, judged=True)      # also its own large file may be gone here: it can't come back from the account
         return decide(before, ours, theirs or State(""), app_open=False, old_place=old_place)
 
     def _rows(self, target: Target) -> dict[str, list]:
@@ -1255,7 +1265,7 @@ class AppData(Journal, Versions, OldPlace):
             return
         with contextlib.suppress(OSError, sqlite3.Error):
             base = self.base_manifest(target) if info.get("base") and info.get("owner") == target.owner else None
-            if self.local_changed(target, base):
+            if self.engine.behind(target.zone) or self.local_changed(target, base):
                 self._state(target.app, "waiting", reason="offline", detail={})
 
     def offline(self) -> None:
@@ -1334,14 +1344,14 @@ class AppData(Journal, Versions, OldPlace):
         self._recover(target)
         self._move(target)
         for label in (target.zone, target.old_zone):
-            if self.engine.zone(label, create=False) is not None:
-                try:
-                    self.engine.fetch(label)
-                except HubError as error:
-                    if error.code != "zone_unknown" or label == target.zone:
-                        raise
-                    self.engine.local.forget_zone(self.engine.zone_id(label))       # another device emptied it meanwhile
-                    self.engine.refresh_zones()
+            try:
+                self.engine.fetch(label)
+            except HubError as error:
+                if error.code != "zone_unknown" or label == target.zone:
+                    raise
+                self.engine.local.forget_zone(self.engine.zone_id(label))       # another device emptied it meanwhile
+                self.engine.refresh_zones()
+        again = self._again(target)
         rows = self.engine.all(target.zone)
         shown = hashlib.sha256(json.dumps(sorted((name, version) for name, (version, _value, _writer) in rows.items() if name != "head")).encode()).hexdigest()[:16]
         if shown != self.info(app).get("shown"):
@@ -1363,7 +1373,7 @@ class AppData(Journal, Versions, OldPlace):
         if not quiet:
             used = self.use_log.count(app) != (info.get("use_synced") or 0)
             self._unsent(target, used)
-            return self._state(app, "waiting", reason="app-open") if newest or used or not base_id or self.local_changed(target, self.base_manifest(target)) \
+            return self._state(app, "waiting", reason="app-open") if newest or used or again or not base_id or self.local_changed(target, self.base_manifest(target)) \
                 else info.get("state", "synced")
         if newest and apps.newer_build(newest, version, version_date):
             return self._state(app, "waiting_update", reason="update")
@@ -1404,6 +1414,8 @@ class AppData(Journal, Versions, OldPlace):
                     self._adopt_state(target, head, remote, look)
                     base_id, base = head["snapshot"], self.base_manifest(target)
                     continue
+                if again and head and head["snapshot"] == base_id:
+                    choice = Decision(Act.SEND, reason="one-side")      # what is here is newer than what the Hub has: it gets it again
                 if not head and look["state"] and base is not None and str(base_id).startswith("old:"):
                     choice = Decision(Act.SEND, reason="one-side")      # the first state in the new place
             if (choice.act is Act.NOTHING or not head) and (old := self._old_head(target, head)):
@@ -1411,6 +1423,13 @@ class AppData(Journal, Versions, OldPlace):
                 if choice.act is Act.NOTHING:
                     self._note_old(target, old, remote)
                     continue
+            line = [head["snapshot"], *(head.get("line") or [])] if head else []
+            told = True
+            if choice.act is Act.TAKE and not choice.keep and base and label == target.zone and base_id not in line and f"old:{head.get('old')}" != base_id:     # type: ignore[union-attr]
+                if head["snapshot"] in (info.get("line") or []):        # type: ignore[index]
+                    choice = Decision(Act.SEND, reason="one-side")      # the Hub went back to a state this one came from
+                else:                       # it doesn't come from what is here: that stays in the account
+                    choice, told = replace(choice, keep="local"), len(line) <= LINE
             if choice.act is Act.NOTHING:
                 self._empty_old_place(target, head)
                 self._unsent(target, False)
@@ -1431,7 +1450,7 @@ class AppData(Journal, Versions, OldPlace):
             elif choice.keep == "local":
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look, remote if label == target.zone else None)
                 self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
-                                 notice=choice.reason != "nobody-used" and (choice.reason != "first-sync" or bool(look["used"])))
+                                 notice=told and choice.reason != "nobody-used" and (choice.reason != "first-sync" or bool(look["used"])))
             if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
             if choice.act is Act.SEND:
@@ -1445,7 +1464,8 @@ class AppData(Journal, Versions, OldPlace):
                                                    if base or head else None, version_date, version, look,
                                                    remote if fresh_head and label == target.zone else None)
                 if self.publish(target, snapshot, manifest):
-                    self._adopt_state(target, {"snapshot": snapshot}, manifest, manifest)
+                    again = False
+                    self._adopt_state(target, self.engine.get(target.zone, "head")[1], manifest, manifest)      # type: ignore[arg-type]
                     base_id, base = snapshot, self.base_manifest(target)
                     continue
             else:
@@ -1463,9 +1483,36 @@ class AppData(Journal, Versions, OldPlace):
                     portal_secrets.restore(self.engine, self.local, target)
                 base_id, base = self.info(app)["base"], self.base_manifest(target)
                 if choice.act is Act.TAKE and label == target.zone:
-                    self.set_info(app, use_synced=self._uses, old=head.get("old") or info.get("old"))     # type: ignore[union-attr]
+                    self.set_info(app, use_synced=self._uses, old=head.get("old") or info.get("old"), line=head.get("line") or [])     # type: ignore[union-attr]
                     self._state(app, "synced", reason="", from_device=source.get("device_name") or source.get("device"))        # type: ignore[union-attr]
         return self._state(app, "waiting")
+
+    def _again(self, target: Target) -> bool:
+        """The Hub went back to an earlier state (engine.behind): it gets what is newer here again, as far as its pieces are
+        there. Whether the app's state itself has to be sent again, from the folder."""
+        behind = self.engine.behind(target.zone)
+        if not behind:
+            return False
+        rows, sound, gone = self.engine.all(target.zone), [], []
+        base, head = self.info(target.app).get("base"), rows.get("head")
+        for name in set(behind) - {"head"}:
+            (sound if name not in rows or not name.startswith("version:") or self._whole(target, rows[name][1]) else gone).append(name)
+        if "head" in behind and head and head[1]["snapshot"] != base and self.engine.zone(target.zone, create=False) is not None:
+            (sound if self._whole(target, head[1]) else gone).append("head")
+        if gone:
+            self.engine.take_back(target.zone, gone)        # pieces nobody can give it from here
+        if sound:
+            self.engine.send_again(target.zone, sound)
+        return "head" in self.engine.behind(target.zone)
+
+    def _whole(self, target: Target, record: dict) -> bool:
+        try:
+            manifest = self.remote_manifest(target, {"owner": target.owner, **record})
+            return not self.engine.missing(self.engine.zone_id(target.zone), sorted(pieces(manifest)))
+        except (SnapshotAborted, HubError) as error:
+            if isinstance(error, HubError) and error.status != 404:
+                raise
+            return False
 
     def _take(self, target: Target, head: dict, manifest: dict, look: dict | None, account: dict | None, label: str | None = None) -> None:
         self._set_progress(target.app, "restoring", 0.0, total=travels(manifest))
@@ -1483,7 +1530,8 @@ class AppData(Journal, Versions, OldPlace):
         base = {key: value for key, value in manifest.items() if not key.startswith("_")}
         base["files"] = {rel: as_here(rel, entry) for rel, entry in manifest["files"].items()}
         self._keep_base(target, base, head["snapshot"])
-        self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), old=head.get("old") or self.info(target.app).get("old"))
+        self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), old=head.get("old") or self.info(target.app).get("old"),
+                      line=head.get("line") or [])
 
     def _combined(self, look: dict, remote: dict, choice: Decision) -> dict:
         """The manifest of both sides' files. No database changed, so a database's parts come with it from where it is."""

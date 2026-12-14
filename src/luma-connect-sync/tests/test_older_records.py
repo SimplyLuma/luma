@@ -50,7 +50,7 @@ class OlderRecordTests(test_sync.Base):
     def test_the_newer_value_stays(self) -> None:
         self.restore()
         self.assertEqual(self.read(self.a, self.b), [4, 4])
-        self.assertEqual(self.read(self.c), [2])        # it never saw anything newer
+        self.assertEqual(self.read(self.c), [4])        # the Hub was given it again
 
     def test_the_next_write_reaches_everyone_with_one_sight_of_it(self) -> None:
         self.restore()
@@ -88,6 +88,31 @@ class OlderRecordTests(test_sync.Base):
         self.read(self.b)
         self.restore()
         self.assertEqual(self.read(self.a, self.b), [None, None])
+
+    def test_the_hub_gets_the_newer_values_again(self) -> None:
+        self.restore()
+        self.hub_zone()["records"] = {name: {**row, "seq": 1} for name, row in self.before.items()}       # its own numbers went back, too
+        self.hub_zone()["seq"] = 1
+        self.assertEqual(self.read(self.a), [4])
+        self.assertEqual(self.a.engine.behind("apps"), {})
+        self.assertEqual(self.read(self.c, self.b), [4, 4])
+        self.assertEqual([d.engine.get("apps", "two")[1] for d in (self.a, self.b, self.c)], ["new"] * 3)
+
+    def test_a_zone_the_hub_lost(self) -> None:
+        other = self.a.engine.zone_id("devices")
+        self.a.engine.save("devices", "x", 1)
+        self.read(self.a, self.b)
+        self.a.engine.refresh_zones()
+        zones = self.fake.accounts[self.account]["zones"]
+        del zones[self.zone]
+        zones[other]["seq"] = 1
+        self.assertEqual(self.read(self.a, self.b, self.c), [4, 4, 4])
+
+    def test_a_deletion_goes_out_again(self) -> None:
+        self.a.engine.save("apps", "one", None)
+        self.read(self.a)
+        self.restore()
+        self.assertEqual(self.read(self.a, self.b, self.c), [None] * 3)
 
     def test_a_zone_made_again_counts_from_one(self) -> None:
         self.a.engine.delete_zone("apps")
