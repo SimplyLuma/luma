@@ -471,6 +471,7 @@ class Moments(mod.PutBack):
             for _ in range(3): self.sync()
         self.assertEqual(n, [])
 
+    @unittest.skipIf(os.geteuid() == 0, "as root SQLite sets the journal's owner at every open")
     def test_a_quiet_pass_leaves_the_files_alone(self):
         """Notes open: else the next presence (every 15 s with someone else in the page) opens the library again,
         its directory says so, and the path unit starts the next pass, for as long as the page is open."""
