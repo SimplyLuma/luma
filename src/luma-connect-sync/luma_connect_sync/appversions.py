@@ -61,16 +61,24 @@ class Versions:
         shutil.copy2(source, destination, follow_symlinks=False)
         return destination
 
+    def _copies(self, app: str) -> list[Path]:
+        root = self.versions_root / app
+        return [one for one in root.iterdir() if one.is_dir() and not one.is_symlink() and not one.name.startswith(".")] if root.is_dir() else []
+
+    def listed(self, app) -> list[dict]:
+        """versions(), and the copies that earlier versions of Luma kept on this device ({id: the folder's name, here: True}): some of
+        the app's files, or its settings, put back over what is there."""
+        target = self._target(app)
+        return sorted([*self.versions(target), *(
+            {"id": row["label"], "device": row["device"], "time": row["at"], "seen": True, "only": 0, "until": row["kept_until"],
+             "size": sum(p.lstat().st_size for p in (self.versions_root / target.app / row["label"]).rglob("*") if not p.is_dir()),
+             "part": "settings" if row["files"] == ["settings"] else "", "here": True} for row in self.kept_versions(target.app))], key=lambda row: -row["time"])
+
     def kept_versions(self, app: str) -> list[dict]:
         """The copies of an app's files kept on this device after a conflict, newest first:
         [{label, device, at, kept_until, files}] (label is the version's folder name, "<stamp> <device>")."""
-        root = self.versions_root / app
-        if not root.is_dir():
-            return []
         out = []
-        for version in root.iterdir():
-            if not version.is_dir() or version.is_symlink() or version.name.startswith("."):
-                continue
+        for version in self._copies(app):
             stamp, _, device = version.name.partition(" ")
             try:
                 at = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M")))
@@ -95,15 +103,15 @@ class Versions:
         replaced, who = [], self.device_name or "this device"
         sources = {p.relative_to(version).as_posix(): p for p in sorted(version.rglob("*")) if p.is_file() and not p.is_symlink()}
         if settings := sources.pop(SETTINGS_COPY, None):
-            from .appdata import dconf_dump, dconf_load, dconf_paths
-            dumps, paths = json.loads(settings.read_text()), dconf_paths(target.app) if target.kind == "flatpak" else []
+            from .appdata import allowed_dconf, carry_window_state, dconf_dump, dconf_load
+            dumps, paths = json.loads(settings.read_text()), sorted(allowed_dconf(target.app)) if target.kind == "flatpak" else []
             if now := {path: dump for path in paths if (dump := dconf_dump(path))}:
                 with tempfile.TemporaryDirectory(dir=self.root) as scratch:
                     (copy := Path(scratch) / SETTINGS_COPY).write_text(json.dumps(now))
                     self.keep_version(target, SETTINGS_COPY, copy, who)
             for path in paths:
                 if isinstance(dumps.get(path), str):
-                    dconf_load(path, dumps[path])
+                    dconf_load(path, carry_window_state(dumps[path], now.get(path, "")))
         for rel in sources:
             for suffix in SQLITE_SUFFIXES:      # the log of the database that goes would be read into this one
                 log_here = target.folder / f"{rel}{suffix}"
@@ -122,6 +130,8 @@ class Versions:
             shutil.copy2(source, current, follow_symlinks=False)
             replaced.append(rel)
         shutil.rmtree(version, ignore_errors=True)
+        self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
+        self.changed(target.app)
         return replaced
 
     def prune_versions(self) -> None:
@@ -130,6 +140,9 @@ class Versions:
         aged = self._aged()
         cutoff = self.now() - VERSION_DAYS * 86400
         for app, target in targets(self.device).items():
+            for half in (self.versions_root / app).glob(".new-*"):          # an earlier version was stopped while it kept one
+                if half.stat().st_ctime < time.time() - 86400:
+                    remove_tree(half)
             for label, told in self.local.get(f"copies:{app}", {}).items():
                 if aged and told < cutoff and label and "/" not in label and not label.startswith("."):
                     remove_tree(self.versions_root / app / label)
@@ -475,6 +488,8 @@ class Versions:
         time it is given: an app that could write there has no say in what another one merges."""
         target = self._target(app)
         if not re.fullmatch(r"[0-9a-f]{32}", state):
+            if copy := next((one for one in self._copies(target.app) if one.name == state), None):
+                return copy
             raise SyncStateError("no_version", "That version isn't kept any more.")
         place = self._opened(target) / state
         with self._asked(target):
@@ -675,7 +690,7 @@ class Versions:
             versions = self._versions(target) if target.syncs else {}
             status, reason, detail = self._words(target, info)
             out.append({"app": app, "name": target.name or app, "status": status, "reason": reason, "since": info.get("last_synced") or None,
-                        "detail": detail, "versions": len(versions), "notice": self._notice(target, versions),
+                        "detail": detail, "versions": len(versions) + len(self._copies(app)), "notice": self._notice(target, versions),
                         "until": min((row["until"] for row in self.versions(target) if row["until"]), default=None) if versions else None})
         return out
 

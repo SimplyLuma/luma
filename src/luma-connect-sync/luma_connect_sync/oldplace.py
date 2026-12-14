@@ -37,7 +37,8 @@ class OldPlace:
     * ``ids``: the old states that are settled: in the line of the account's state, or kept as another version
     * ``old``: the newest of them; ``snapshot`` and ``manifest``: its list of files, which is what a device that still comes
       from a later old state has in common with the account
-    * ``apart``: that one began anew and wasn't taken (startedover.py): what follows it doesn't come from the account's state
+    * ``apart``: those that began anew or follow such a one, and weren't taken (startedover.py). While the newest is one of
+      them, ``manifest`` stays the list of the last one before them
     * ``era``: which old place: one that was emptied can be made again by a device that was away, and starts anew
 
     On the device, ``old`` in the app's info is the newest old state its folder comes from or it has settled, and its list of
@@ -107,6 +108,25 @@ class OldPlace:
         was = record.get("era")
         return newest.get("snapshot") == old and isinstance(was, dict) and any(was.get(key) == value for key, value in self._era(target).items())
 
+    @staticmethod
+    def _apart(record: dict) -> bool:
+        """Whether the newest settled old state doesn't come from the account's."""
+        return record.get("old") in (record.get("apart") or ())
+
+    def _sent_again(self, target: Target, old: str) -> list:
+        """[the state whose data it is, the one that began anew] of an old state with which a device gave the account its data
+        again (Luma Connect 1.luma.51), as far as the old place still says so."""
+        newest = self._head(target.old_zone)[1] or {}
+        again = newest.get("again") if newest.get("snapshot") == old else None
+        return again if isinstance(again, list) and len(again) == 2 else []
+
+    def _began_anew(self, target: Target, record: dict) -> bool:
+        """Whether this folder, last synced by an older Luma, comes from a state that began anew and wasn't taken elsewhere."""
+        old, parent = (self.info(target.app).get("olds") or [self.info(target.app).get("old"), None])[:2]
+        newest = self._head(target.old_zone)[1] or {}
+        refused = {*(record.get("apart") or ()), *self._sent_again(target, newest.get("snapshot") or "")[1:]}
+        return old in refused or parent in refused and not self._sent_again(target, old) and old not in self._sent_again(target, newest.get("snapshot") or "")
+
     def _files_then(self, target: Target, record: dict) -> dict | None:
         """The newest settled old state's list of files."""
         try:
@@ -133,8 +153,13 @@ class OldPlace:
         record, settled = self._settled_olds(target, head)
         if not head or old in settled or later in settled:
             look["used"] = look["used"] or (use if ran else None)
+            if head and self._began_anew(target, record):       # the account's data comes back, and what was made here since is added
+                kept = old in (record.get("apart") or ())       # what it began with is a version in the account
+                return base if kept and self._decide(target, base, look, self.remote_manifest(target, head)).keep != "remote" else None
             return base
         look["used"] = look["used"] or (use if ran or sent else None)
+        if self._began_anew(target, record):
+            return None                             # nobody deleted what it lacks, and the account's data comes back
         return self._files_then(target, record) if self._follows(target, old, parent, record) else None
 
     def _tell_old(self, target: Target, head: dict | None) -> None:
@@ -145,18 +170,22 @@ class OldPlace:
         if not old or old in record.get("ids", ()) or self._sweeping(head):
             return
         values = {key: record.get(key) for key in ("old", "snapshot", "manifest", "era", "apart") if key != "apart" or record.get(key)}
+        apart = [old] if info.get("apart") == old or self._apart(record) and parent in (record["old"], None) and not self._sent_again(target, old) else []
         if not record.get("old") or self._follows(target, old, parent, record):
-            manifest = self._old_base(target)
-            if manifest is None:
-                return
-            try:
-                stored = self.store_manifest(self.engine.zone(target.zone)["zone"], manifest, None)       # type: ignore[index]
-            except HubError as error:
-                if error.code != "quota":
-                    raise
-                return
-            values = {"old": old, "snapshot": stored["_snapshot"], "manifest": stored["_blobs"], "era": self._era(target),
-                      **({"apart": True} if info.get("apart") == old or record.get("apart") and parent in (record["old"], None) else {})}
+            if not (apart and record.get("manifest")):
+                manifest = self._old_base(target)
+                if manifest is None:
+                    return
+                try:
+                    stored = self.store_manifest(self.engine.zone(target.zone)["zone"], manifest, None)       # type: ignore[index]
+                except HubError as error:
+                    if error.code != "quota":
+                        raise
+                    return
+                values.update(snapshot=stored["_snapshot"], manifest=stored["_blobs"])
+            values.update(old=old, era=self._era(target))
+            if apart := [*dict.fromkeys([*apart, *(record.get("apart") or ())])][:OLD_IDS]:
+                values["apart"] = apart
         self.engine.save(target.zone, "old", {**values, "ids": [*dict.fromkeys(one for one in (old, parent, *record.get("ids", ())) if one)][:OLD_IDS]})
 
     def _old_copy(self, target: Target) -> dict | None:
@@ -204,26 +233,30 @@ class OldPlace:
         if head:
             self._tell_old(target, head)
             record, _ids = self._settled_olds(target, head)
+            if self._apart(record) and not self._sent_again(target, old["snapshot"]):
+                same = self._decide(target, None, look, remote, old_place=True).act is Act.NOTHING
+                return remote, Decision(Act.NOTHING, reason="same-result") if same else Decision(Act.SEND, "remote", reason="still-apart")
             before = self._files_then(target, record) if self._follows(target, old["snapshot"], old.get("parent"), record) else None
             if before is None:
                 return remote, Decision(Act.SEND, "remote", reason="unknown-order")
             follows = old.get("parent") == record["old"]
         else:
             before, follows = self._old_base(target), old.get("parent") == self.info(target.app).get("old")
+            if self._began_anew(target, {}):
+                return remote, self._decide(target, None, look, remote, old_place=True)
         compared = self._compare_old(target, before, look, remote, follows) if before else Compared()
-        if compared.empty or compared.anew:
+        # "own": the device says that what is gone went in the very folder that held it (1.luma.51)
+        if (compared.empty or compared.anew) and not (follows and old.get("own") is True):
             self.set_info(target.app, apart=old["snapshot"])
             return remote, Decision(Act.SEND, "remote", reason="started-over")
         if head:                    # two uses in an older Luma look the same: their times aren't known, so what is in both isn't one since
             before, look = {**before, "used": None}, {**look, "used": None} if look["used"] == before.get("used") else look
         choice = self._decide(target, before, look, remote, old_place=True)
         if choice.act is Act.TAKE:
-            if head and (choice.reason == "nobody-used" or record.get("apart")):
-                return remote, Decision(Act.SEND, "remote", reason="still-apart" if record.get("apart") else "nobody-used")     # what the account has stays, and that is here
+            if head and choice.reason == "nobody-used":
+                return remote, Decision(Act.SEND, "remote", reason="nobody-used")     # what the account has stays, and that is here
             if compared.much or compared.gone:
                 choice = replace(choice, keep="local", reason="replaces-much")
-        elif choice.keep == "remote" and record.get("apart"):
-            choice = replace(choice, reason="still-apart")
         return remote, choice
 
     def _compare_old(self, target: Target, before: dict, look: dict, remote: dict, follows: bool) -> Compared:
@@ -260,7 +293,8 @@ class OldPlace:
         return None
 
     def _note_old(self, target: Target, old: dict, manifest: dict) -> None:
-        write_note(self._manifest_path(target, old=True), plain(manifest))
+        if self.info(target.app).get("apart") != old["snapshot"]:       # else: what came before it is what there is in common
+            write_note(self._manifest_path(target, old=True), plain(manifest))
         self.set_info(target.app, old=old["snapshot"], olds=[old["snapshot"], old.get("parent"), None])
 
     def _empty_old_place(self, target: Target, head: dict | None) -> None:

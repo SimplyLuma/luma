@@ -96,6 +96,9 @@ class Words(unittest.TestCase):
         self.assertIn("the only copy of 2 large files.", W.delete_body({**rows[0], "only": 2}, NOW))
         self.assertIn("Settings only", W.version({**rows[0], "part": "settings"}, now=NOW)["line"])
         self.assertIn("No files", W.version({**rows[0], "part": "emptied"}, now=NOW)["line"])
+        here = {**rows[0], "here": True}
+        self.assertIn("On this device only", W.version(here, now=NOW)["line"])
+        self.assertEqual(W.delete_body(here, NOW), "The version from Surface, 10 December, is deleted. This can’t be undone.")
         self.assertIn("Maps will be empty on every device", W.empty_body("Maps"))
         self.assertNotIn("Settings only", W.version(rows[0], now=NOW)["line"])
         self.assertEqual(W.only_on(dell, NOW), "Only on Dell, last seen 3 September")

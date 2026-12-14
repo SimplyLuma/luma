@@ -147,7 +147,8 @@ class OldRecord(TypedDict, total=False):
     snapshot: str | None                # with ``manifest``: the list of files of the newest settled state
     manifest: list[list] | None
     era: dict[str, str] | None
-    apart: bool                         # the app began anew there, and that was not taken
+    apart: list[str]                    # the old states whose app began anew, and what followed: not taken
+    # while the newest one is among them, ``manifest`` is the list of the last one before them
     ids: list[str]
 
 
@@ -359,7 +360,7 @@ _VERSION = {"state": _state_id, "snapshot": _state_id, "manifest": _own_pieces, 
                 type(row) is list and len(row) == 3 and type(row[0]) is str and _ID.match(row[0]) is not None and _device(row[1]) and _number(row[2]) for row in v)}
 _OLD = {"old": _maybe(_state_id), "snapshot": _maybe(_state_id), "manifest": _maybe(_own_pieces),
         "era": _maybe(lambda v: type(v) is dict and len(v) <= 16 and all(_text(key, 64) and _text(one, 64) for key, one in v.items())),
-        "apart": lambda v: type(v) is bool,
+        "apart": lambda v: type(v) is list and len(v) <= MAX_LINE and all(_state_id(one) for one in v),
         "ids": lambda v: type(v) is list and len(v) <= MAX_LINE and all(_state_id(one) for one in v)}
 
 

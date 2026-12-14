@@ -2,7 +2,7 @@
 """org.projectluma.ConnectSync1.AppData: each app's state, its other versions and its notices, served next to
 ConnectSync1 for Luma's own UI. The answers come from a backend with the calls of ``AppData``:
 
-    overview() -> [app rows]       versions(app) -> [rows]        use_version(app, id)      delete_version(app, id)
+    overview() -> [app rows]       listed(app) -> [rows]          use_version(app, id)      delete_version(app, id)
     open_version(app, id) -> path  seen(app, id)                  devices() -> [rows]       remove_device(id)
     give_up(app, path)
 
@@ -61,7 +61,7 @@ class AppDataMethods:
         return self._json(self.appdata_backend.overview())
 
     def appdata_Versions(self, _sender, app):
-        return self._json(self.appdata_backend.versions(app))
+        return self._json(self.appdata_backend.listed(app))
 
     def appdata_UseVersion(self, _sender, app, version):
         with self.sync.exclusive():

@@ -27,7 +27,8 @@
          until when it goes by itself, null: not by time (nobody saw its notice, or it is the newest of that device);
          only how many large files nobody else has (the Delete question says so); part "settings": it holds the app's settings
          and none of its files, so using it leaves the files as they are (the row says so); "emptied": the person had deleted
-         the app's files, and using it empties the app on every device (ask first); "": the whole state. -->
+         the app's files, and using it empties the app on every device (ask first); "": the whole state. here true: files
+         an earlier version of Luma kept on this device only; using them leaves the app's others as they are. -->
     <method name="Versions"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- Makes a kept state the one on every device; the present one is then kept. -->
     <method name="UseVersion"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>
