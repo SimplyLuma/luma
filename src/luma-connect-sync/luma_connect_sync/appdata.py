@@ -1746,7 +1746,7 @@ class AppData:
         """Keep a state whole before another takes its place. Nothing else has happened yet: stopped here, it is kept twice
         under one name at most."""
         state = manifest.get("state") or state_of(manifest, None).id          # type: ignore[union-attr]
-        if self.engine.get(target.zone, f"version:{state}")[1]:
+        if self.engine.get(target.zone, f"version:{state}")[1] and self._readable(target, state):
             return
         if label and label != target.zone:
             manifest = self._carried(target, {**manifest, "state": state}, label)
@@ -1760,6 +1760,14 @@ class AppData:
         if not ok and not current:
             raise SnapshotAborted("the state that would be replaced couldn't be kept")
         self.changed(target.app)
+
+    def _readable(self, target: Target, state: str) -> bool:
+        """Whether every piece of a kept version is in the account: one that was kept while a sweep ran may lack some."""
+        record, zone = self.engine.get(target.zone, f"version:{state}")[1], self.engine.zone(target.zone)["zone"]      # type: ignore[index]
+        own = [blob for blob, _generation in (record or {}).get("manifest") or []]                                     # type: ignore[union-attr]
+        if not own or self.engine.missing(zone, own):
+            return False
+        return not self.engine.missing(zone, sorted(pieces(json.loads(b"".join(self.engine.get_blob(zone, blob) for blob in own)))))
 
     def _carried(self, target: Target, manifest: dict, label: str) -> dict:
         """A state of the old place, piece by piece in the new one."""
@@ -1898,11 +1906,16 @@ class AppData:
         now = self.use_log.now()
         return now is None or not isinstance(sweep.get("at"), int) or now - sweep["at"] < SWEEP_LEASE * 1000
 
-    def _steady(self, target: Target, at: int) -> bool:
-        """Whether the account's state is still the one seen before something was kept: no sweep began since, so every piece
-        of what was kept is there and stays."""
+    def _steady(self, target: Target, at: int, state: str = "") -> bool:
+        """Whether the account's state is still the one seen before ``state`` was kept: no sweep began since, so every piece
+        of it is there and stays. Otherwise it is kept once more, and one that lacks pieces goes."""
         self.engine.fetch(target.zone)
-        return self.engine.get(target.zone, "head")[0] == at
+        if self.engine.get(target.zone, "head")[0] == at:
+            return True
+        if state and self.engine.get(target.zone, f"version:{state}")[1] and not self._sweeping(self.engine.get(target.zone, "head")[1]) \
+                and not self._readable(target, state):
+            self.engine.save(target.zone, f"version:{state}", None)
+        return False
 
     def _needed(self, target: Target) -> set[str]:
         """The pieces of every state in the account, the manifests' own included."""
@@ -1911,7 +1924,12 @@ class AppData:
             if not isinstance(record, dict) or not (name == "head" or name.startswith("version:")):
                 continue
             own = [blob for blob, _generation in record["manifest"]]
-            manifest = json.loads(b"".join(self.engine.get_blob(self.engine.zone(target.zone)["zone"], blob) for blob in own))      # type: ignore[index]
+            try:
+                manifest = json.loads(b"".join(self.engine.get_blob(self.engine.zone(target.zone)["zone"], blob) for blob in own))      # type: ignore[index]
+            except HubError as error:
+                if error.status != 404 or name == "head":
+                    raise
+                continue                # stopped while it was kept, during a sweep: what it was is still where it came from
             out.update(own, pieces(manifest))
         return out
 
@@ -2279,7 +2297,7 @@ class AppData:
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look, remote if label == target.zone else None)
                 self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
                                  notice=choice.reason != "nobody-used" and (choice.reason != "first-sync" or bool(look["used"])))
-            if choice.keep and not self._steady(target, at):
+            if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
             if choice.act is Act.SEND:
                 if not choice.keep and base and head and self._replaces_older(target, base, look):

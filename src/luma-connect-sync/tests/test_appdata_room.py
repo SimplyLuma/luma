@@ -62,7 +62,7 @@ class RoomTests(one.OneStateTests):
     def test_a_sweep_at_any_moment_of_another_devices_sending(self) -> None:
         """The same content comes back while its pieces are being deleted: at every request of the sender a sweep runs."""
         film, at, short, swept = os.urandom(2 << 20), 0, 0, 0
-        while short < 2:
+        while short < 3:
             at += 1
             self.used(self.a)
             self.put(self.a, "data/film", film), self.put(self.a, "data/doc", f"a{at}".encode())
@@ -70,10 +70,12 @@ class RoomTests(one.OneStateTests):
             (self.a.target(APP).folder / "data/film").unlink()
             self.sync(self.a, self.b, self.a)           # the film's pieces belong to no state now
             self.put(self.b, "data/film", film), self.used(self.b)
-            if at % 2:                                  # and a version is kept on the way
+            if at % 3:                                  # and a version is kept on the way: theirs, or ours
+                self.put(self.b, "data/doc", f"ours{at}".encode())
                 self.put(self.a, "data/doc", f"theirs{at}".encode()), self.used(self.a)
+                if at % 3 == 1:
+                    self.used(self.b)
                 self.sync(self.a)
-                self.put(self.b, "data/doc", f"ours{at}".encode()), self.used(self.b)
             calls, real = [], self.b.hub._send
 
             def send(*args, **more):
@@ -91,7 +93,11 @@ class RoomTests(one.OneStateTests):
             self.sync(self.b, self.a, self.b)
             self.whole(self.a)
             self.assertEqual(self.files(self.a), self.files(self.b))
-            self.assertEqual(self.files(self.a)["data/film"], film)
+            films = [self.files(self.a).get("data/film")]
+            for row in self.a.appdata.versions(APP):
+                films += [path.read_bytes() for path in self.a.appdata.open_version(APP, row["id"]).glob("data/film")]
+                self.a.appdata.delete_version(APP, row["id"])
+            self.assertIn(film, films)
             short = short + 1 if len(calls) < at else 0
         self.assertGreater(min(at, swept), 7)
 
