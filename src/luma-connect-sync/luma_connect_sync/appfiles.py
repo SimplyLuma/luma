@@ -354,7 +354,7 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     left, fewer = min(left, has / had), 2 * has <= had
     other = now[1] != known[1] or sizes < size and counts is not None and counts in (count, 1, 2, 3, 4)
     renews = len([one for one in renews or () if one != now[0]]) >= (2 if had < ENOUGH else 1)        # the first time nobody can tell
-    proven = count is not None and counts is not None and counts < count or not renews and other
+    proven = count is not None and counts is not None and counts < count and not (renews and count <= 4) or not renews and other     # a file just written counts 1 to 4
     if had < ENOUGH:
         if left == 1 or not (proven and not renews or other and has < had and left <= 0.5):
             return ""
