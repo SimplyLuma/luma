@@ -1118,6 +1118,7 @@ class AppData:
             manifest["state"] = state_of(manifest, None).id
             if manifest["state"] != look["state"] or manifest["dconf"] != look["dconf"]:
                 raise SnapshotAborted("the folder changed while it was read")
+            gone -= set(uploads.pending)        # a piece's id comes from its content: read again here, it goes up again
             if gone & pieces(manifest):
                 manifest = self._without_gone(self._from_old(target, manifest, gone, uploads), gone, now)
             manifest = self.store_manifest(zone, manifest, parent, uploads)
@@ -1794,8 +1795,8 @@ class AppData:
         files: dict[str, dict] = {}
         reasons: dict[str, str] = {}
         for rel in stay:
-            if rel in account and (account[rel]["t"] != "l" or safe_link(rel, account[rel]["to"])):
-                files[rel] = dict(account[rel])             # as the account has it
+            if rel in account and unit_of(rel) not in large and (account[rel]["t"] != "l" or safe_link(rel, account[rel]["to"])):
+                files[rel] = dict(account[rel])             # as the account has it; a file too large here is as it is here, with its -wal or without
             if left.get(rel) != "large" and (rel in account or left.get(rel) in ("unreadable", "device")):
                 reasons[rel] = {"unreadable": UNREADABLE, "device": DEVICE}.get(left.get(rel, ""), EXCLUDED)
         reasons.update({rel: DEVICE for rel in _device_names(account, self.device_globs(target.app)) if rel in stay})
@@ -1907,7 +1908,8 @@ class AppData:
         for manifest in (base, look, remote):
             rows = view(manifest, self.arch)
             known.update({_bytes_key(rows, rel): entry["c"] for rel, entry in rows.items() if entry.get("c")})
-        before, ours, theirs = (state_of(manifest, self.arch, here=self.device, known=known, own=own) for manifest in (base, look, remote))
+        before, ours = (state_of(manifest, self.arch, here=self.device, known=known, own=own) for manifest in (base, look))
+        theirs = state_of(remote, self.arch, known=known, own=own)      # also its own large file may be gone here: it can't come back from the account
         return decide(before, ours, theirs or State(""), app_open=False)
 
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
