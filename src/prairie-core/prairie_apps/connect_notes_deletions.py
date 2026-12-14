@@ -75,32 +75,32 @@ def in_common(store: NotesStore, note_id: str, known: dict | None) -> dict:
     return {key: before[key] for key in ("synced", "synced_meta") if before.get(key)}
 
 
-def _text_there(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
-    """Whether the account had this text, last synced as ``known``. Deleting a folder takes its pages out of it."""
-    if known and known.get("etag") == sync.etag_here(page):
-        return True
+def _as_it_was(store: NotesStore, page: Note):
+    """This page as it may have been synced: deleting a folder, or the page above, took it out of there."""
     layout = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout'").fetchone()
-    return bool(known) and known.get("etag") in {
-        sync.etag_here(replace(page, folder_id=folder, favorite=favorite))
-        for folder in {page.folder_id, *(json.loads(layout[0]) if layout else ())} for favorite in (False, True)}
+    for folder in dict.fromkeys((page.folder_id, *(json.loads(layout[0]) if layout else ()))):
+        for favorite in (page.favorite, not page.favorite):
+            yield replace(page, folder_id=folder, favorite=favorite)
 
 
 def all_there(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
-    """The same of everything in the page: formatting, pictures, ink and recordings too."""
-    from .notes_sync_metadata import digest, metadata
+    """Whether the account had everything in this page, last synced as ``known``: text, formatting, pictures, ink and
+    recordings."""
+    from .notes_sync_metadata import metadata
     try:
         details = metadata(store, page)
     except (ValueError, TypeError, KeyError):
         return False
     above = store.connection.execute("SELECT parent_id FROM note_hierarchy WHERE child_id=?", (page.id,)).fetchone()
-    return _text_there(sync, store, page, known) and (known.get("meta") or known.get("meta_etag")) in {
-        digest({**details, "parent": parent}) for parent in (details["parent"], above and above[0])}
+    parents = {details["parent"], above and above[0]}
+    return bool(known) and any(sync.is_version(known, was, {**details, "parent": parent})
+                               for was in _as_it_was(store, page) for parent in parents)
 
 
 def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> str:
     """Whether a page in Recently Deleted has text written here that was never synced ("" if not)."""
     if known:
-        return "" if _text_there(sync, store, page, known) else "edited"
+        return "" if any(known.get("etag") == sync.etag_here(was) for was in _as_it_was(store, page)) else "edited"
     return (store.account_deletion(page.id) or {}).get("kept", "")
 
 

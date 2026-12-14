@@ -54,7 +54,7 @@ class ClearingHub(Hub):
             reason = ("unknown" if row is None else "live" if not row["deleted"] else
                       "changed" if row["rev"] != entry["rev"] and not row.get("cleared") else
                       "other_text" if not row.get("cleared") and (row["etag"] != entry["etag"] or row["meta"] is not None
-                                                                  and digest(row["meta"]) != entry.get("meta_etag")) else "")
+                                                                  and entry.get("meta_etag") not in forms(row["meta"])) else "")
             if reason:
                 refused.append({"id": entry["id"], "reason": reason})
                 continue
@@ -64,6 +64,11 @@ class ClearingHub(Hub):
             done.append({"id": entry["id"], "rev": row["rev"]})
         self.refusals += [entry["reason"] for entry in refused]
         return {**reply, "revision": self.revision, "cleared": done, "not_cleared": refused}
+
+
+def forms(meta) -> tuple[str, str]:
+    """The two names the Hub takes for a page's details: the devices' digest, and its own ``meta_etag``, which is another."""
+    return digest(meta), digest({"hub": meta})
 
 
 def clear(store: NotesStore, *ids: str, everywhere: bool = False) -> None:
@@ -423,6 +428,7 @@ class StandaloneApp(SystemSync):
         super().setUp()
         from notes_library_sync_unit import DeletionTests
         case = DeletionTests()
+        case.meta_etag = lambda meta: forms(meta)[1]
         case.setUp()
         self.addCleanup(case.tearDown)
         case.hub, self.stores = self.hub, case.stores

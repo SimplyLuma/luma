@@ -45,6 +45,12 @@ class _Records:
     def etag_here(self, note):
         return note_etag(note.title,note.body,note.folder_id,note.favorite,listed_attachments({'runs':list(note.runs)}))
 
+    def is_version(self, known, page, details):
+        # (The Hub's meta_etag is its own, not the digest of the details.)
+        return known.get('etag') == self.etag_here(page) and known.get('content') == self.sync._content({
+            'title':page.title,'body':page.body,'folder_id':page.folder_id,'favorite':bool(page.favorite),
+            'attachments':listed_attachments(details),'meta':details})
+
     def handwriting_or_voice_changed(self, store, mine, known):
         return bool(detail_blobs(mine.runs)) and self.unsent(store,mine,known)
 
@@ -311,10 +317,10 @@ class NotesLibrarySync:
                     continue
                 if mine is not None and mine.deleted_at is not None:
                     if still_deleted(records,store,mine,item,back=note_id in back):
-                        theirs = {'etag':item['etag'],'meta_etag':item['meta_etag']}
+                        theirs = {'etag':item['etag'],'meta_etag':item['meta_etag'],'content':self._content(item)}
                         lossy = not all_there(records,store,mine,theirs)
                         with store.connection:     # The deletion goes up below.
-                            self._remember(store,note_id,{**theirs,'sent':expected,'content':self._content(item),'lossy':lossy},item['modified_at'])
+                            self._remember(store,note_id,{**theirs,'sent':expected,'lossy':lossy},item['modified_at'])
                         continue
                     try:
                         self._write(store,item,expected)

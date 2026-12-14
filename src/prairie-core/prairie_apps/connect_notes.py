@@ -1082,6 +1082,11 @@ class NotesDeltaSync:
     def etag_here(note: Note) -> str:
         return local_etag(note)
 
+    def is_version(self, known: dict, page: Note, details: dict) -> bool:
+        """Whether the version last synced is this page with these details."""
+        from .notes_sync_metadata import digest
+        return known.get("etag") == local_etag(page) and known.get("meta") == digest(details)
+
     def handwriting_or_voice_changed(self, store: NotesStore, mine: Note, known: dict) -> bool:
         """For a page whose text is as last synced: whether its ink or recordings may not be. They are in the
         page's details, and the host's version does not count them, so any other detail changed here on a page

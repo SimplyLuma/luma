@@ -57,7 +57,7 @@ def deletion_stands(sync, store: NotesStore, page: Cleared, item: dict, revision
     if not {item["etag"], here} & {page.etag, page.synced.get("etag")}:
         return False
     meta = item.get("meta")
-    return (not isinstance(meta, dict) or digest(meta) == page.synced.get("meta")
+    return (not isinstance(meta, dict) or page.synced.get("meta") in (digest(meta), item.get("meta_etag"))
             or digest({"runs": meta.get("runs")}) == page.runs)
 
 

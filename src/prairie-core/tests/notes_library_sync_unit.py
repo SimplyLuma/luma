@@ -252,17 +252,20 @@ class DeletionTests(unittest.TestCase):
         client=NotesHubClient(self.server.address)
         session=NotesSession(f'00000000-0000-0000-0000-00000000000{number}','synthetic-notes-token','a'*64,'Notes fixture',client.origin)
         return NotesLibrarySync(session,client,directory)
-    def answer(self,path,payload=None):
+    @staticmethod
+    def meta_etag(meta):
         from prairie_apps.notes_sync_metadata import digest
+        return digest(meta)
+    def answer(self,path,payload=None):
         url=path
         if path.endswith('/capabilities'):return {'notes_delta':1,'notes_meta':2,'notes_files':1,'notes_layout':2,'notes_deletions':1}
         if payload is None:
             reply=self.hub.get_json(url)
             if '/sync/notes' in path:
-                reply['items']=[item if item.get('deleted') else dict(item,meta_etag=digest(item['meta'])) for item in reply['items']]
+                reply['items']=[item if item.get('deleted') else dict(item,meta_etag=self.meta_etag(item['meta'])) for item in reply['items']]
             return reply
         reply=self.hub.post_json(url,payload)
-        for row in reply.get('accepted',[]):row['meta_etag']=digest(self.hub.rows[row['id']]['meta'])
+        for row in reply.get('accepted',[]):row['meta_etag']=self.meta_etag(self.hub.rows[row['id']]['meta'])
         return reply
     def round(self,names='abab'):
         for name in names:self.assertEqual(self.syncs[name].run(),'Notes synced')
