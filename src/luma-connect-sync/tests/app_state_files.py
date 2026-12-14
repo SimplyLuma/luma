@@ -414,6 +414,10 @@ class Files:
         except (pkg.hub.Offline, pkg.appdata.SnapshotAborted):
             return "not now"
         except (OSError, sqlite3.OperationalError, pkg.hub.HubError) as error:
+            if getattr(error, "code", "") == "signature_required" and abs(self.w.skew[d]) > 600_000:
+                self.w.strict = False           # the Hub takes nothing from a device whose clock is that wrong
+                self.w.count["refused for its clock"] += 1
+                return "not now"
             if faults.kind == "full" or d in self.w.bad:
                 return "failed"
             raise Fault("error", f"{d}: {type(error).__name__}: {error}") from error

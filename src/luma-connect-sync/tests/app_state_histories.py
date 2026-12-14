@@ -141,7 +141,7 @@ class World:
         self.skew, self.boot = Counter(), Counter()
         self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
         self.contact: set[tuple[str, int]] = set()
-        self.uses: list[tuple[int, str, int, int]] = []      # when, device, boot, state
+        self.uses: list[tuple[int, str, int, int, int]] = []     # when, device, boot, state, how far off that time can be
         self.seen_at: dict[str, tuple[int, Content]] = {}
         self.saved: dict[str, int] = {}
         self.backup_state: dict[str, int] = {}
@@ -235,8 +235,13 @@ class World:
             self.oracle.gone.add(before[rel])           # by the person's hand, where it was
         self.oracle.edited(d, after, f"{d}, edit {n}")
         if kind in PERSON:
-            self.uses.append((self.now, d, self.boot[d], self.oracle.at[d]))
+            self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
             self.adapter.used(d)
+
+    def near(self, d: str) -> int:
+        """A sleep the running time missed shows only between two contacts: before the first one since the start, a use can
+        be as old as the start."""
+        return 5_000 if (d, self.boot[d]) in self.contact else 5_000 + self.now - self.booted[d]
 
     def sync(self, d: str, where: str, fault: str = "", at: int = 0, other: str = ""):
         if fault == "race" and (other in self.lost or other in self.offline):
@@ -253,6 +258,7 @@ class World:
             self.dirty.add(d)
             if first and self.adapter.account():
                 self.joined.add(d)              # it may have been sent before the end
+                self.strict = self.strict and not mine
         elif result == "ok" and d not in self.offline:
             self.dirty.discard(d)
         if result == "ok" and not was_open and d not in self.offline:
@@ -270,7 +276,9 @@ class World:
                                             f"      {show(theirs[0])}\n      with {show(now)}")
         if was_open and self.adapter.read(d) != before:
             raise Fault("open", f"{where}: the folder was changed while the app is open")
-        if self.adapter.own(d) != own and not (result == "killed" and self.adapter.read(d) is None):
+        if result not in ("ok", "not now"):
+            self.count["own files away after a stop"] += self.adapter.own(d) != own     # until the next sync
+        elif self.adapter.own(d) != own != "gone":
             raise Fault("own-files", f"{where}: files that never sync were touched: {own} -> {self.adapter.own(d)}")
 
     def between(self, other: str) -> None:
@@ -306,7 +314,7 @@ class World:
         content = {**self.oracle.nodes[state].content, "config/glib-2.0/settings/keyfile": f"#{n}"}
         self.adapter.write(d, self.adapter.read(d) or {}, {r: v for r, v in content.items()})
         self.oracle.at[d] = self.oracle.add(content, {now, state}, d, f"{d}, backup {n}")
-        self.uses.append((self.now, d, self.boot[d], self.oracle.at[d]))
+        self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
         self.adapter.used(d)
         return None
 
@@ -417,6 +425,7 @@ class World:
         for d in here:
             self.good(d)
             self.offline.discard(d)
+            self.skew[d] = 0
             if d in self.open:
                 self.open.discard(d)
                 self.adapter.opened(d, False)
@@ -436,6 +445,9 @@ class World:
                 f"{d}: {show(self.adapter.read(d))}" for d in here) + f"\n      size {self.adapter.size()}")
         if self.dirty & set(here):
             raise Fault("stuck", f"{sorted(self.dirty & set(here))} never sync again after a kill")
+        for d in here:
+            if self.adapter.own(d) == "gone":
+                raise Fault("own-files", f"{d}'s files that never sync never came back")
         if self.count["fat"]:
             return                          # a database over the limit: the others keep what they have
         states = {d: {r: v for r, v in (self.adapter.read(d) or {}).items() if not is_large(v)} for d in new}
@@ -448,9 +460,11 @@ class World:
 
     def last_used(self, new: list[str]) -> None:
         if not self.strict or not self.uses or not new or self.h["old"] or self.ever_lost or \
-                any((d, boot) not in self.contact for _at, d, boot, _n in self.uses):
+                any((d, boot) not in self.contact for _at, d, boot, _n, _near in self.uses):
             return
-        final, (_at, d, _boot, number) = self.oracle.at.get(new[0], 0), self.uses[-1]
+        final, (at, d, _boot, number, near) = self.oracle.at.get(new[0], 0), self.uses[-1]
+        if any(other != d and before + off >= at - near for before, other, _b, _n, off in self.uses):
+            return                          # the bounds touch
         if not self.oracle.from_(final, number):
             raise Fault("not-last-used", f"{d} was used last, but the devices end on\n      {show(self.oracle.nodes[final].content)}\n"
                                          f"      and not on {show(self.oracle.nodes[number].content)}")
