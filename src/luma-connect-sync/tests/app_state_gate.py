@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The gate for app data sync: every profile of histories, changed accounts, and every stop, in one table.
 
-    python tests/app_state_gate.py OUT NUMBER [PART ...] [accept=KIND,KIND]
+    python tests/app_state_gate.py OUT NUMBER [PART ...] [accept=KIND,KIND] [group=I/N] [final]
 
-PART is a profile of app_state_histories.py, "account" or "stops"; none means all. OUT holds one file per finished piece, so
-a run that was stopped, or one with a larger NUMBER, goes on from there. OUT/table.txt is the result, OUT/shrunk has one short
-history per cause. LUMA_OLD_SYNC as in app_state_histories.py. Exit 0: everything ran and nothing was found."""
+PART is a profile of app_state_histories.py, "apart", "account", "stops", "suite" (every test file) or "mutants"; none means all
+but the last two. "older@50" and "stops@50": the other device, or the one before its update, has the version in LUMA_OLD_TREES/50.
+OUT holds one file per finished piece, so a run that was stopped, or one with a larger NUMBER, goes on from there. OUT/table.txt
+is the result, OUT/shrunk has one short history per cause. ``group``: only every N-th piece. ``final``: what has no result counts
+as a fault, and the last line is GATE-GREEN or GATE-RED with their number. STOPS_DONE=NAME|NAME: scenarios to leave out.
+LUMA_OLD_SYNC as in app_state_histories.py. Exit 0: everything ran and nothing was found."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -24,6 +27,8 @@ PIECE, LONGEST = 20, 3600
 MOST = 12         # pieces at once, fewer from each temperature of the warmest NVMe on
 CORES = int(os.environ.get("CORES", MOST))        # fewer while others need the machine
 FEWER = ((74_000, 2), (70_000, 6))
+# Red in the released versions' own code, which these tests load.
+KNOWN = ("test_late_device_syncs (test_review3.MoveFrom43", "test_late_device_syncs (test_review3.Move.", "test_database_grows_too_large_and_shrinks (test_review3.LeftOut")
 VARIANTS = (["apps"], ["apps", "large"], ["apps", "absent"], [], ["large"], ["absent", "large"])      # of device_data_histories.py
 
 
@@ -71,15 +76,40 @@ def stops(name: str, fault: str, then: bool) -> tuple[int, list[dict]]:
                    "text": text[:2500], "times": number} for kind, (number, text) in found.items()]
 
 
+def suite(file: str) -> tuple[int, list[dict]]:
+    env = {**os.environ, "PYTHONPATH": ""}
+    try:
+        run = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", "discover", "-v", "-s", "tests", "-p", file], capture_output=True, text=True, timeout=1800,
+                             env=env, errors="replace")
+        said, ended = run.stderr, re.search(r"^Ran (\d+) test", run.stderr, re.M)
+    except subprocess.TimeoutExpired:
+        said, ended = "", None
+    red = dict.fromkeys(line for line in said.splitlines() if re.match(r"(FAIL|ERROR): ", line) and not any(known in line for known in KNOWN))
+    faults = [{"seed": file, "kind": line.split(" (")[0], "text": line + "\n" + said.split(line, 1)[1][:1500]} for line in red]
+    return int(ended[1]) if ended else 0, faults if ended else [{"seed": file, "kind": "no result", "text": said[-1500:]}]
+
+
+def mutants(name: str) -> list[dict]:
+    import app_state_mutants
+    said = app_state_mutants.broken(name, 60)
+    return [] if said.startswith("seen") else [{"seed": name, "kind": "not seen", "text": said}]
+
+
 def piece(args: list[str]) -> None:
     import logging
     logging.disable(logging.CRITICAL)
     import app_state_histories as h
     path, accept, part, *rest = args
+    whole, (part, _, older) = part, part.partition("@")
+    if older:
+        os.environ["LUMA_OLD_SYNC"] = str(Path(os.environ["LUMA_OLD_TREES"], older))
     h.ACCEPT.update(filter(None, accept.split(",")))
     started = time.time()
     if part == "shrink":
         profile, seed, word = rest
+        profile, _, older = profile.partition("@")
+        if older:
+            os.environ["LUMA_OLD_SYNC"] = str(Path(os.environ["LUMA_OLD_TREES"], older))
         history = h.generate(int(seed), profile)
         if fault := h.trial(history, "new"):
             history, fault = h.shrink(history, "new", fault, 240)
@@ -90,11 +120,15 @@ def piece(args: list[str]) -> None:
         return
     if part == "stops":
         number, faults = stops(rest[0], rest[1], rest[2] == "then")
+    elif part == "suite":
+        number, faults = suite(rest[0])
+    elif part == "mutants":
+        number, faults = 1, mutants(rest[0])
     else:
         first, last = map(int, rest)
         number, faults = last - first, accounts(first, last) if part == "account" else apart(first, last) if part == "apart" else histories(part, first, last)
     done = Path(path)
-    done.with_suffix(".new").write_text(json.dumps({"part": part, "number": number, "faults": faults, "seconds": round(time.time() - started)}))
+    done.with_suffix(".new").write_text(json.dumps({"part": whole, "number": number, "faults": faults, "seconds": round(time.time() - started)}))
     done.with_suffix(".new").replace(done)
 
 
@@ -112,8 +146,9 @@ def at_once() -> int:
 
 
 class Gate:
-    def __init__(self, out: Path, number: int, parts: list[str], accept: str) -> None:
-        self.out, self.number, self.parts, self.accept = out, number, parts, accept
+    def __init__(self, out: Path, number: int, parts: list[str], accept: str, group: str = "0/1", final: bool = False) -> None:
+        self.out, self.number, self.parts, self.accept, self.final = out, number, parts, accept, final
+        self.group = tuple(map(int, group.split("/")))
         self.lock, self.running, self.broken = threading.Condition(), 0, []
         (out / "pieces").mkdir(parents=True, exist_ok=True)
         (out / "shrunk").mkdir(exist_ok=True)
@@ -123,12 +158,18 @@ class Gate:
         rows = []
         for at in range(0, self.number, PIECE):             # a little of everything first
             for part in self.parts:
-                if part != "stops":
+                if part.partition("@")[0] not in ("stops", "suite", "mutants"):
                     rows.append((f"{part}-{at:06}", [part, str(at), str(at + PIECE)]))
-        if "stops" in self.parts:
-            rows += [(f"stops-{i:02}-{fault}-{then}", ["stops", name, fault, then])
-                     for i, name in enumerate(steps.SCENARIOS) for fault in ("crash", "full", "power", "dark") for then in ("alone", "then")]
-        return rows
+        for part in (p for p in self.parts if p.startswith("stops")):
+            rows += [(f"{part}-{i:02}-{fault}-{then}", [part, name, fault, then])
+                     for i, (name, (old, _steps)) in enumerate(steps.SCENARIOS.items()) if (old if "@" in part else name not in os.environ.get("STOPS_DONE", "").split("|"))
+                     for fault in ("crash", "full", "power", "dark") for then in ("alone", "then")]
+        if "suite" in self.parts:
+            rows += [(f"suite-{path.stem}", ["suite", path.name]) for path in sorted(Path(__file__).resolve().parent.glob("test_*.py"))]
+        if "mutants" in self.parts:
+            from app_state_mutants import MUTANTS
+            rows += [(f"mutants-{i:02}", ["mutants", name]) for i, name in enumerate(MUTANTS)]
+        return rows[self.group[0]::self.group[1]]
 
     def one(self, name: str, args: list[str], path: Path) -> None:
         with self.lock:
@@ -177,7 +218,8 @@ class Gate:
             commit = (self.out / "commit").read_text().strip() if (self.out / "commit").exists() else "?"
             state = "finished" if finished else "running"
             text = "\n".join([f"{commit}" + (f", looking past {self.accept}" if self.accept else "") + f": {state} {time.strftime('%d %b %H:%MZ', time.gmtime())}",
-                              "profile | histories | faults | seeds", *lines, *(f"not run: {b}" for b in self.broken)]) + "\n"
+                              "profile | histories | faults | seeds", *lines, *(f"not run: {b}" for b in self.broken),
+                              *([f"GATE-RED {bad + len(self.broken)}" if bad or self.broken else "GATE-GREEN"] if finished and self.final else [])]) + "\n"
             (self.out / "table.new").write_text(text)
             (self.out / "table.new").replace(self.out / "table.txt")
         return bad + len(self.broken)
@@ -186,6 +228,8 @@ class Gate:
         for _again in range(2):             # a piece can also fail because the machine stood still
             self.broken = []
             self.all([(name, args, path) for name, args in self.wanted() if not (path := self.out / "pieces" / f"{name}.json").exists()])
+            if not self.broken:
+                break
         short = []
         for part, rows in self.results().items():
             seen = set()
@@ -194,7 +238,7 @@ class Gate:
                 if fault["kind"] in seen or (path := self.out / "shrunk" / f"{part}-{word}.json").with_suffix(".txt").exists():
                     continue
                 seen.add(fault["kind"])
-                if part in ("stops", "account", "apart"):
+                if part.partition("@")[0] in ("stops", "account", "apart", "suite", "mutants"):
                     path.with_suffix(".txt").write_text(f"{fault['seed']}\n{fault['text']}\n")
                 else:
                     short.append((path.stem, ["shrink", part, str(fault["seed"]), fault["kind"]], path))
@@ -209,8 +253,11 @@ def main() -> int:
     from app_state_histories import PROFILES
     out, number, *rest = sys.argv[1:]
     accept = next((r[7:] for r in rest if r.startswith("accept=")), "")
-    parts = [r for r in rest if "=" not in r] or [*PROFILES, "apart", "account", "stops"]
-    return bool(Gate(Path(out), int(number), parts, accept).run())
+    group = next((r[6:] for r in rest if r.startswith("group=")), "0/1")
+    parts = [r for r in rest if "=" not in r and r != "final"] or [*PROFILES, "apart", "account", "stops"]
+    if "profiles" in parts:
+        parts[parts.index("profiles"):parts.index("profiles") + 1] = [*PROFILES, "apart"]
+    return bool(Gate(Path(out), int(number), parts, accept, group, "final" in rest).run())
 
 
 if __name__ == "__main__":
