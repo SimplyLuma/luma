@@ -420,6 +420,12 @@ class Owners:
         start = TYPES[kind][2][0] if TYPES[kind][2] else ""
         rows = {} if not start else self._old(kind, device, f"apart:{start}", f"left:{start}", f"foreign:{kind}", f"compared:{kind}", f"pending:{kind}",
                                               f"hollow:{kind}")
+        if kind == "app_data":
+            # What the app's folder was last compared with, else a change made while nobody was signed in would be a new
+            # device's. "old:": the account may have been set up again and have nothing of it (AppData._sync_app).
+            for key, row in self._old(kind, device, "app:").items():
+                if isinstance(row, dict) and row.get("base") and key[4:] not in (rows.get("foreign:app_data") or []):
+                    rows[key] = {**row, "base": f"old:{str(row['base']).removeprefix('old:')}", "use_synced": 0}
         if not rows:
             return
         if kind in ("passwords", "wifi"):

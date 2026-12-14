@@ -844,7 +844,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
 
 def pieces(manifest: dict) -> set[str]:
     """Every piece a manifest's files are in."""
-    return {part[0] for rows in (manifest["files"], *(manifest.get("arch_files") or {}).values()) for entry in rows.values()
+    return {part[0] for rows in (manifest.get("files") or {}, *(manifest.get("arch_files") or {}).values()) for entry in rows.values()
             for part in [*(entry.get("p") or []), *(entry.get("pad") or [])]}
 
 
@@ -2450,8 +2450,9 @@ class AppData:
         new_old = bool(old) and old["snapshot"] not in (info.get("old"), (head or {}).get("old"))
         newest = head if head and head["snapshot"] != base_id else old if new_old else None
         if not quiet:
-            self._unsent(target, self.use_log.count(app) != (info.get("use_synced") or 0))
-            return self._state(app, "waiting", reason="app-open") if newest else info.get("state", "synced")
+            used = self.use_log.count(app) != (info.get("use_synced") or 0)
+            self._unsent(target, used)
+            return self._state(app, "waiting", reason="app-open") if newest or used or not base_id else info.get("state", "synced")
         if newest and apps.newer_build(newest, version, version_date):
             return self._state(app, "waiting_update", reason="update")
         aside = self._set_aside(target, head) if back and base_id is None else None
