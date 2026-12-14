@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An app that began anew in its folder while other files stayed: its database is made new (damaged, wiped, a failed update)
+beside settings, cookies and logs that are as they were. Decision 43: the database says it by itself."""
+from __future__ import annotations
+
+import json
+import os
+import random
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import db_shapes as shapes  # noqa: E402
+import test_appdata_one_state as one  # noqa: E402
+from luma_connect_sync import appdata  # noqa: E402
+
+APP, DB = one.APP, "data/library.db"
+OTHERS = {"config/settings.ini": b"[ui]\nsize=3\n", "data/cookies": b"made up cookies" * 9, "data/run.log": b"started\n" * 40}
+STAYED = [(), tuple(OTHERS)[:1], tuple(OTHERS)]
+
+
+class BeganAnew(one.OneStateTests):
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(appdata, "MAX_FILE", 1 << 24)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.rng = random.Random(5)
+
+    def again(self) -> None:
+        self.tearDown(); self.doCleanups(); self.setUp()
+
+    def start(self, app: shapes.App, stayed=tuple(OTHERS), uses: int = 4, how: str = "in place", wal: bool = False) -> Path:
+        """Both devices have a library with a person's work in it; the second one has used it a few times since."""
+        for rel in stayed:
+            self.put(self.a, rel, OTHERS[rel])
+        at = self.put(self.a, DB, b"")
+        shapes.make(at, app, self.rng, True, wal=wal)
+        self.sync(self.a, self.b, self.a)
+        mine = self.b.target(APP).folder / DB
+        self.sync(self.b)
+        for _ in range(uses):
+            shapes.change(mine, app, self.rng, lambda db: (app.edit(db, self.rng), app.add(db, self.rng, 1)), how)
+            self.used(self.b)
+            self.sync(self.b, self.a)
+        self.assertEqual(self.files(self.a), self.files(self.b))
+        self.assertEqual(self.told() if stayed or app.size > 16 else [], [])
+        return mine
+
+    def told(self) -> list[dict]:
+        return [row for row in self.b.appdata.versions(self.b.target(APP)) if not row["seen"]]
+
+    def after(self) -> tuple[dict, dict]:
+        before = self.files(self.a)
+        self.used(self.b)
+        self.sync(self.b, self.a, self.b, self.a)
+        return before, self.files(self.a)
+
+    def comes_back(self, holds: bytes | None = None) -> None:
+        before, now = self.after()
+        self.assertEqual(now, before, "a reset went to another device")
+        self.assertEqual(self.files(self.b), before, "the account's data isn't back")
+        self.assertEqual(len(self.told()), 1, "said once")
+        if holds is not None:
+            place = self.b.appdata.open_version(self.b.target(APP), self.told()[0]["id"])
+            self.assertEqual((Path(place) / DB).read_bytes(), holds, "what was here isn't kept")
+
+    def goes_on(self, kept: int | None, told: int) -> None:
+        mine = self.files(self.b)
+        before, now = self.after()
+        self.assertEqual((now, self.files(self.b)), (mine, mine), "the change didn't arrive, or was taken back")
+        rows = self.b.appdata.versions(self.b.target(APP))
+        self.assertEqual((len(rows) if kept is not None else None, len(self.told())), (kept, told))
+        if kept:
+            place = self.b.appdata.open_version(self.b.target(APP), rows[0]["id"])
+            self.assertEqual({rel: (Path(place) / rel).read_bytes() for rel in before}, before)
+
+    def test_a_new_database(self) -> None:
+        """With nothing in it, the app's own first rows, or a few new ones; whatever else stayed."""
+        for name in ("Notes", "Tasks", "Feeds", "Keys", "Queue"):
+            for stayed in STAYED:
+                for more in (0, 3):
+                    with self.subTest(app=name, stayed=len(stayed), more=more):
+                        self.again()
+                        at, app = self.start(app := shapes.APPS[name](min(shapes.APPS[name].size, 200)), stayed), app
+                        at.unlink()
+                        shapes.make(at, app, self.rng, False, more=more)
+                        self.comes_back(at.read_bytes())
+
+    def test_a_new_database_in_the_same_inode(self) -> None:
+        at = self.start(app := shapes.Notes())
+        new = at.with_name("new")
+        shapes.make(new, app, self.rng, False, more=2)
+        inode = at.stat().st_ino
+        at.write_bytes(new.read_bytes()); new.unlink()
+        self.assertEqual(at.stat().st_ino, inode)
+        self.comes_back(at.read_bytes())
+
+    def test_a_new_database_with_a_log(self) -> None:
+        at = self.start(app := shapes.Feeds(size=200), wal=True)
+        at.unlink()
+        shapes.make(at, app, self.rng, False, wal=True, more=2)
+        self.comes_back()
+
+    def test_a_new_database_of_an_app_that_always_writes_a_new_file(self) -> None:
+        """Its count says nothing, so nearly all has to be gone."""
+        at = self.start(app := shapes.Feeds(size=200), how="anew")
+        at.unlink()
+        shapes.make(at, app, self.rng, False, more=3)
+        self.comes_back(at.read_bytes())
+
+    def test_the_damaged_one_lies_beside_it(self) -> None:
+        at = self.start(app := shapes.Notes())
+        at.rename(at.with_name("library.db.damaged"))
+        shapes.make(at, app, self.rng, False)
+        self.comes_back()
+
+    def test_used_again_before_the_next_look(self) -> None:
+        """It came back and is used: that is a change, and nothing is said again."""
+        at = self.start(app := shapes.Notes())
+        at.unlink(); shapes.make(at, app, self.rng, False)
+        self.comes_back()
+        shapes.change(at, app, self.rng, lambda db: app.add(db, self.rng, 1), "in place")
+        self.after()
+        self.assertEqual(self.files(self.a), self.files(self.b))
+        self.assertEqual(len(self.told()), 1)
+
+    def test_use_makes_no_notice(self) -> None:
+        for name in shapes.APPS:
+            for how in ("in place", "anew", "copy"):
+                with self.subTest(app=name, how=how):
+                    self.again()
+                    at = self.start(app := shapes.APPS[name](min(shapes.APPS[name].size, 200)), how=how)
+                    shapes.change(at, app, self.rng, lambda db: app.drop(db, self.rng, .3), how)
+                    self.goes_on(0 if how == "in place" else None, 0)      # where another file takes its place, the state before may be kept
+                    for _ in range(2):
+                        shapes.change(at, app, self.rng, lambda db: app.all_of_them(db, self.rng), how)
+                        self.goes_on(0 if how == "in place" else None, 0)
+
+    def test_deleted_in_the_app(self) -> None:
+        """The same database goes on, only most or all of what the person had is gone: it goes to the others, and the state
+        before is a version that nobody is asked about."""
+        for part in (.8, 1):
+            with self.subTest(part=part):
+                self.again()
+                at = self.start(app := shapes.Feeds(size=200))
+                shapes.change(at, app, self.rng, lambda db: app.drop(db, self.rng, part), "in place")
+                self.goes_on(1, 0)
+
+    def test_most_is_gone_in_an_app_that_writes_a_new_file(self) -> None:
+        at = self.start(app := shapes.Feeds(size=200), how="anew")
+        shapes.change(at, app, self.rng, lambda db: app.drop(db, self.rng, .7), "anew")
+        self.goes_on(1, 1)
+
+    def test_most_of_it_came_with_the_app(self) -> None:
+        """A new database has nearly as much in it: a change, but the state before is kept, and said."""
+        at = self.start(app := shapes.Cards())
+        at.unlink(); shapes.make(at, app, self.rng, False)
+        self.goes_on(1, 1)
+
+    def test_a_small_one_never_counts(self) -> None:
+        for name in ("Counter", "Prefs"):
+            with self.subTest(app=name):
+                self.again()
+                at = self.start(app := shapes.APPS[name](min(shapes.APPS[name].size, 200)), uses=2)
+                at.unlink(); shapes.make(at, app, self.rng, False, more=app.size)
+                self.goes_on(0, 0)
+
+    def test_a_small_one_alone_that_is_always_a_new_file(self) -> None:
+        """Nothing else tells, so the first time it counts as begun anew; from then on it is known to be saved like that."""
+        at = self.start(app := shapes.Counter(), (), uses=1, how="anew")
+        told = len(self.told())
+        for _ in range(3):
+            shapes.change(at, app, self.rng, lambda db: app.all_of_them(db, self.rng), "anew")
+            self.goes_on(None, told)
+
+    def test_a_library_that_is_no_database(self) -> None:
+        for name in ("data/library.json", "data/library.txt"):
+            with self.subTest(name=name):
+                self.again()
+                self.start(shapes.Counter(), uses=0)
+                self.put(self.a, name, json.dumps([shapes.word(self.rng, 40) for _ in range(60)]).encode())
+                self.sync(self.a, self.b)
+                self.put(self.b, name, b'["welcome"]')
+                self.goes_on(1, 1)
+                self.put(self.b, "data/run.log", b"started\n")
+                self.after()
+                self.assertEqual(len(self.b.appdata.versions(self.b.target(APP))), 1, "a log that is begun anew says nothing")
+
+
+for name in dir(one.OneStateTests):
+    if name.startswith("test_"):
+        setattr(BeganAnew, name, None)          # they run in their own file
+
+if __name__ == "__main__":
+    unittest.main()

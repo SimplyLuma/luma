@@ -46,7 +46,8 @@ COST_STEPS = 10_000_000                         # SQLite's own steps, above 16 f
 COST_VALUE = 64 * 1024 * 1024                   # one value or row
 COST_TABLES = 20_000
 CHILD_SECONDS, CHILD_MEMORY = 120, 768 * 1024 * 1024
-SAMPLE = 16
+SAMPLE = 64
+HEAD = 28                       # a SQLite database's says how often it was changed
 
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 FICLONE = 0x40049409
@@ -389,7 +390,7 @@ def remove_at(dir_fd: int, name: str, *, entries: int | None = None) -> bool:
 
 @dataclass(frozen=True)
 class Digest:
-    """A file's contents. ``head``: its first 20 bytes (ELF, SQLite, LMDB)."""
+    """A file's contents. ``head``: its first HEAD bytes (ELF, SQLite, LMDB)."""
     h: str
     size: int
     head: bytes = b""
@@ -527,7 +528,7 @@ class Digests:
         """A file just written here (downloaded), with its final mode and times: the next look doesn't read it."""
         self.system(fd)
         info = os.fstat(fd)
-        self.put(info, "file", {"h": digest, "s": info.st_size, "head": (head or os.pread(fd, 20, 0)).hex()})
+        self.put(info, "file", {"h": digest, "s": info.st_size, "head": (head or os.pread(fd, HEAD, 0)).hex()})
 
     def file(self, root: int, rel: str, info: os.stat_result, *, change: Callable[[bytes], bytes] | None = None) -> Digest:
         """The digest of a file below the folder open as ``root``, as ``walk`` found it. Reads it only where it isn't known.
@@ -554,11 +555,11 @@ class Digests:
                 with os.fdopen(os.dup(fd), "rb") as stream:
                     data = change(stream.read(info.st_size + 1))
                 digest.update(data)
-                size, head = len(data), data[:20]
+                size, head = len(data), data[:HEAD]
             else:
                 buffer = memoryview(bytearray(min(BLOCK, info.st_size + 1)))
                 while got := os.readv(fd, [buffer]):
-                    head = head or bytes(buffer[:20])[:got]
+                    head = head or bytes(buffer[:HEAD])[:got]
                     digest.update(buffer[:got])
                     size += got
                     if size > info.st_size:
@@ -584,7 +585,7 @@ class Digests:
         self.system(root)
         info = members[rel]
         beside = "|".join(f"{name[len(rel):]}:{':'.join(map(str, _key(one)))}" for name, one in sorted(members.items()) if name != rel and not name.endswith("-shm"))
-        if (known := self.get(info, "db2", beside)) is not None:
+        if (known := self.get(info, "db3", beside)) is not None:
             return Database(known["digest"], known["why"], tuple(known["sample"]), known["rows"])
         began, opened = time.time_ns(), {}              # type: ignore[var-annotated]
         try:
@@ -599,7 +600,7 @@ class Digests:
             for fd in opened.values():
                 os.close(fd)
         if found.why != NO_ROOM and all(abs(began - one.st_ctime_ns) >= resolution(one) for name, one in members.items() if not name.endswith("-shm")):
-            self.put(info, "db2", {"digest": found.digest, "why": found.why, "sample": found.sample, "rows": found.rows}, beside, began=began)
+            self.put(info, "db3", {"digest": found.digest, "why": found.why, "sample": found.sample, "rows": found.rows}, beside, began=began)
             self.flush()
         return found
 
@@ -643,7 +644,7 @@ class Digests:
 
 
 def database_files(heads: Mapping[str, bytes]) -> set[str]:
-    """Which of these files are databases, or parts of one: {path: its first 20 bytes} (Digest.head), so nothing is opened."""
+    """Which of these files are databases, or parts of one: {path: its first bytes} (Digest.head), so nothing is opened."""
     stores = {rel.rpartition("/")[0] for rel in heads if fnmatch.fnmatchcase(rel.rpartition("/")[2], "MANIFEST-*")} & \
         {rel.rpartition("/")[0] for rel in heads if rel.rpartition("/")[2] == "CURRENT"}
     return {rel for rel, head in heads.items() if rel.lower().endswith((*DATABASE_NAMES, *DATABASE_SUFFIXES)) or rel.rpartition("/")[0] in stores
@@ -798,7 +799,7 @@ def _one(here: int, there: int, name: str, same: Same, known: dict | None, diges
             moment = info.st_mtime_ns if same.mtime is None else same.mtime
             os.utime(writer, ns=(moment, moment))
             if digests and digest:
-                digests.put(os.fstat(writer), "file", known or {"h": digest, "s": info.st_size, "head": os.pread(writer, 20, 0).hex()})
+                digests.put(os.fstat(writer), "file", known or {"h": digest, "s": info.st_size, "head": os.pread(writer, HEAD, 0).hex()})
             out.files[rel] = digest
         finally:
             os.close(writer)

@@ -83,11 +83,12 @@ def compare(before: dict[str, dict], here: dict[str, dict], there: dict[str, dic
     after ``before`` (``follows``), a database that doesn't count every write has most pages others; or half of the files are gone by name, of an
     app that leaves some alone when it is used. The files of the last change don't count then, if half are others. What an
     app writes the same at each start is no content that was kept, if a database with other content says that it began anew.
-    An app without files: most settings are gone, and no other is as it was. Any doubt says no: then it is a change."""
+    A database says it alone, whatever other files stayed, if it is another one (fewer changes, most pages others) and
+    smaller; as large as it was, it replaces much. An app without files: most settings are gone, and no other is as it was. Any doubt says no: then it is a change."""
     def counts(rel: str) -> bool:           # not a CPU's own binaries, nor logs
         return not (rel.endswith(SQLITE_SUFFIXES) or any(rows.get(rel, {}).get("arch") or rows.get(rel, {}).get("large") for rows in (before, here, there)))
     out, mine = Compared(), {rel: entry for rel, entry in here.items() if made(entry) and counts(rel)}
-    gone, replaced, databases, more, other = set(), set(), set(), False, False
+    gone, replaced, databases, more, other, reset = set(), set(), set(), False, False, False
     for rel, entry in mine.items():
         new, old = there.get(rel), before.get(rel)
         if new and (new.get("h") == entry["h"] or old and new.get("h") == old.get("h")) or new is None and old is None:
@@ -113,13 +114,16 @@ def compare(before: dict[str, dict], here: dict[str, dict], there: dict[str, dic
         if after < counted or written or follows and after == counted and not same_pages(ours, theirs):
             databases.add(rel)
             other = True
+            if after < counted and not same_pages(ours, theirs):        # a new one beside files that stayed
+                reset, out.much = reset or new["s"] < before[rel]["s"], True
 
     def most(files: set[str]) -> bool:
         return 2 * len(files) > len(mine) or 2 * sum(mine[rel]["s"] for rel in files) > sum(entry["s"] for entry in mine.values())
     had, own, left = (settings_rows(dumps or {}) for dumps in dconf)
     unset = {key for key in own.keys() & had.keys() if key not in left}
     out.gone = bool(gone or unset)
-    out.much = most(gone) or bool(mine) and gone | replaced == mine.keys() or 2 * len(unset) > len(own)
+    out.much = out.much or most(gone) or bool(mine) and gone | replaced == mine.keys() or 2 * len(unset) > len(own)
+    out.anew = reset
     held = {rel: entry for rel, entry in before.items() if made(entry) and counts(rel)}
     if held:
         contents = {entry.get("h") for entry in there.values()}
@@ -137,8 +141,8 @@ def compare(before: dict[str, dict], here: dict[str, dict], there: dict[str, dic
                     bool(databases) and not more
                     or follows and bool(lasting) and 2 * sum(not made(there.get(rel)) for rel in files) >= len(files))
         out.empty = not any(made(entry) and counts(rel) for rel, entry in there.items())
-        out.anew = anew(set(held)) or follows and anew(held.keys() - set(habits.get("changed") or ()))
+        out.anew = reset or anew(set(held)) or follows and anew(held.keys() - set(habits.get("changed") or ()))
     elif had:
         out.empty = not left and not any(made(entry) for entry in there.values())
-        out.anew = 2 * len(had.keys() - left.keys()) > len(had) and not had.items() & left.items()
+        out.anew = reset or 2 * len(had.keys() - left.keys()) > len(had) and not had.items() & left.items()
     return out

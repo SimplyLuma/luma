@@ -126,6 +126,7 @@ class Journal:
         was stopped after them is finished."""
         self._recover_folder(target)
         self._settings(target)
+        self._finish_copy(target)
         note = self.info(target.app).get("next")
         if note and not note["sent"]:
             if note["folder"] == _inode(target.folder) and note["owner"] == target.owner:

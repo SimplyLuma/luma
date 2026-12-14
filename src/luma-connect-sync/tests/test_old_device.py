@@ -58,6 +58,21 @@ class OldDevice(unittest.TestCase):
                 w.start("Old", "new"); w.round("Old"); w.round()
                 self.assertEqual([w.now("Old"), w.now("New")], [self.has(*"abcdefgh", "i", "n")] * 2)
 
+    def test_a_new_database_beside_files_that_stayed(self):
+        """The database was made new there, settings and cookies are as they were: not taken, what it holds is a version."""
+        w, many = self.world("db"), [f"{n} {'made up ' * 20}" for n in range(200)]
+        for n in range(3):
+            w.use("Old", {"lib.db": set(many[:150 + n]), "settings": "size=3", "cookies": "cookies"}); w.round()
+        for had in (many[:152], [*many[:152], "n"]):
+            w.use("New", {"lib.db": set(had)}); w.round(); w.round()
+        before = w.now("New")
+        (w.target("Old").folder / "lib.db").unlink()
+        w.use("Old", self.lib("z")); w.round(); w.round()
+        self.assertEqual(w.now("New"), before)
+        self.assertIn({**before, **self.has("z")}, w.kept("New"))
+        w.start("Old", "new"); w.round("Old"); w.round()
+        self.assertEqual([w.now("Old"), w.now("New")], [before] * 2)
+
     def test_an_app_that_writes_its_database_as_a_new_file(self):
         """Used here, the database is another file with other rows, as some apps save: that is a change, not an app that began
         anew. It goes out, nothing is taken back and nobody is asked."""

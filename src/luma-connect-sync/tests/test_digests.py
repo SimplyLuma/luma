@@ -83,7 +83,7 @@ class Files(Base):
         self.write("a/b", "x" * 3_000_000)
         self.settle()
         first = self.digest("a/b")
-        self.assertEqual((first.h, first.size, first.head), (hashlib.sha256(b"x" * 3_000_000).hexdigest(), 3_000_000, b"x" * 20))
+        self.assertEqual((first.h, first.size, first.head), (hashlib.sha256(b"x" * 3_000_000).hexdigest(), 3_000_000, b"x" * digests.HEAD))
         self.assertEqual((self.digest("a/b"), self.store.read_bytes), (first, 3_000_000))
         self.store.close()
         self.store = Digests(self.root / "digests.db")
@@ -170,10 +170,10 @@ class Databases(Base):
         self.sql("b.db", "VACUUM")
         one, two = self.database("a.db"), self.database("b.db")
         self.assertNotEqual((self.folder / "a.db").read_bytes(), (self.folder / "b.db").read_bytes())
-        self.assertEqual((one, one.why, one.rows, len(one.sample)), (two, "", 50, 16))
+        self.assertEqual((one, one.why, one.rows, len(one.sample)), (two, "", 50, 50))
         self.sql("b.db", "UPDATE t SET x='y' WHERE id=3")
         self.assertNotEqual(self.database("b.db").digest, one.digest)
-        self.assertGreaterEqual(len(set(self.database("b.db").sample) & set(one.sample)), 15)
+        self.assertGreaterEqual(len(set(self.database("b.db").sample) & set(one.sample)), 49)
 
     def test_types_count(self) -> None:
         found = set()

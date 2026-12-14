@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Random histories of apps whose database begins anew while other files stay.   began_anew_histories.py FROM TO PROCS [SHOW]
+
+Three devices, one change at a time, the library one of db_shapes. A reset (new file or the same inode; empty, with the app's own rows
+or with a few new ones; any of the other files unchanged; another device ahead or not) never reaches another device if half of the rows are gone (of an app that writes new files, most): the
+account's state comes back, what was there is a version, said once. Any other use arrives and says nothing, unless most of a
+library that is written as a new file is gone (where a device sees that for the first time, it may come back). Nothing is ever nowhere."""
+from __future__ import annotations
+
+import collections
+import contextlib
+import multiprocessing
+import random
+import sqlite3
+import sys
+import traceback
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+import db_shapes as shapes  # noqa: E402
+import test_appdata_began_anew as rig  # noqa: E402
+
+APPS = ("Notes", "Tasks", "Feeds", "History", "Queue", "Keys", "Cards", "Counter", "Prefs")
+
+
+def rows(path: Path) -> int:
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        return sum(db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0] for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
+
+
+class World(rig.BeganAnew):
+    def runTest(self) -> None:
+        pass
+
+    def history(self, seed: int) -> tuple[list[str], list[str], collections.Counter]:
+        rng = self.rng = random.Random(seed)
+        name, how, wal = rng.choice(APPS), rng.choice(("in place", "in place", "anew", "copy")), rng.random() < .5
+        app = shapes.APPS[name](min(shapes.APPS[name].size, rng.choice((60, 200))))
+        stayed = rng.sample(tuple(rig.OTHERS), rng.randint(0, 3))
+        log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
+        self.start(app, stayed, rng.randint(2, 5), how, wal)
+        devices, told = {"a": self.a, "b": self.b}, 0
+        at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
+
+        def notices() -> int:
+            return len(self.told())
+        for step in range(rng.randint(3, 9)):
+            d = rng.choice("ab")
+            here, others = devices[d], [devices[key] for key in devices if key != d]
+            before, kind = self.files(here), rng.choices(("use", "all", "some", "most", "reset"), (5, 1, 1, 1, 4))[0]
+            if app.size < 10 and kind in ("some", "most"):
+                kind = "use"
+            if kind == "reset":
+                ahead = rng.random() < .3
+                if ahead:
+                    shapes.change(at["b" if d == "a" else "a"], app, rng, lambda db: app.add(db, rng, 2), how)
+                    self.used(others[0]); self.sync(others[0]); before = self.files(others[0])
+                more, same = rng.choice((0, 0, 1, 3)), rng.random() < .3
+                new = at[d].with_name("new")
+                shapes.make(new, app, rng, False, wal, more)
+                had, has = rows(at[d]), rows(new)
+                for end in ("-wal", "-shm"):
+                    at[d].with_name(at[d].name + end).unlink(missing_ok=True)
+                at[d].write_bytes(new.read_bytes()) if same else new.replace(at[d])
+                new.unlink(missing_ok=True)
+                log.append(f"{d}: reset, {more} new{', same inode' if same else ''}{', the other one is ahead' if ahead else ''}")
+                self.used(here)
+            else:
+                part = {"some": .3, "most": .7}.get(kind, 0)
+                shapes.change(at[d], app, rng, lambda db: app.all_of_them(db, rng) if kind == "all" else app.drop(db, rng, part) if part
+                              else (app.edit(db, rng), app.add(db, rng, rng.randint(1, 3))), how)
+                log.append(f"{d}: {kind}")
+                self.used(here)
+            mine, kept = self.files(here), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            self.sync(here, *others, here, *others)
+            self.sync(self.b)
+            now, theirs, after, versions = self.files(here), [self.files(one) for one in others], notices(), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            if any(one != now for one in theirs):
+                faults.append(f"{step} apart")
+            what = "taken back" if now == before and mine != before else "goes out" if now == mine else "mixed"
+            count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after - told}"] += 1
+            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after != told):
+                faults.append(f"{step} {kind}: {what}, told {after - told}")
+            again = kind == "reset" and not more and any("reset, 0" in one for one in log[:-1])      # the same empty library is one version
+            if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and versions > kept) \
+                    and (what != "taken back" or after != told + 1 and not again):
+                faults.append(f"{step} reset: {what}, told {after - told}")
+            told = after
+            if faults:
+                break
+        return faults, log, count
+
+
+def run(seed: int):
+    world = World()
+    world.setUp()
+    try:
+        return seed, *world.history(seed)
+    except Exception:  # noqa: BLE001
+        return seed, [traceback.format_exc()[-900:]], [], collections.Counter()
+    finally:
+        world.tearDown(); world.doCleanups()
+
+
+if __name__ == "__main__":
+    first, last, procs = (int(one) for one in sys.argv[1:4])
+    show, bad, total = int((sys.argv[4:] or [3])[0]), [], collections.Counter()
+    with multiprocessing.get_context("spawn").Pool(procs, maxtasksperchild=10) as pool:
+        for seed, faults, log, count in pool.imap_unordered(run, range(first, last)):
+            total.update(count)
+            if faults:
+                bad.append(seed)
+                if len(bad) <= show:
+                    print("seed", seed, faults, *log, sep="\n   ", flush=True)
+    print(*(f"{n:5} {what}" for what, n in sorted(total.items())), sep="\n")
+    print(f"{last - first} histories, {len(bad)} bad {sorted(bad)[:30]}")
+    sys.exit(bool(bad))

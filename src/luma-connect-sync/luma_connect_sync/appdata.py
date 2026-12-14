@@ -48,8 +48,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import appdata_records as records, apps, crypto, digests
-from .startedover import habit
-from .appdisk import sync_folder, sync_tree, write_note
+from .startedover import habit, sqlite_changes
+from .appdisk import sync_folder, sync_tree, which_file, write_note
 from .account import SyncStateError
 from .appstate import Act, covered, decide, Decision, DEVICE, EXCLUDED, State, UNREADABLE
 from .appuse import later, parse as parse_use, UseLog
@@ -59,7 +59,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, shares,
+    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, replaced_library, shares, shrunk_library,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, passed_on, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -1121,7 +1121,7 @@ class AppData(Journal, Versions, OldPlace):
             elif stat.S_ISLNK(info.st_mode):
                 files[rel] = {"t": "l", "to": os.readlink(folder / rel)}
         heads: dict[str, bytes] = {}
-        contents: dict[str, list] = {}          # databases: [what is in it, inode, some of its rows, how many]
+        contents: dict[str, list] = {}          # databases: [what is in it, which file it is, some of its rows, how many, changes counted, size]
         root = open_folder(folder) if regular else None
         try:
             for rel, info in sorted(regular.items()):
@@ -1151,7 +1151,7 @@ class AppData(Journal, Versions, OldPlace):
                 content = old["c"]          # the same bytes, only too costly to read here: no change
             content = content or hashlib.sha256("+".join(files[m]["h"] for m in members if not m.endswith("-shm")).encode()).hexdigest()
             files[rel]["c"] = content
-            contents[rel] = [content, regular[rel].st_ino, sample, count]
+            contents[rel] = [content, which_file(folder / rel), sample, count, sqlite_changes(heads[rel]), regular[rel].st_size]
         if base is not None:
             self._remember_rows(target, view(common, self.arch), contents)
         arch_files = {arch: dict(rows) for arch, rows in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
@@ -1238,7 +1238,7 @@ class AppData(Journal, Versions, OldPlace):
         return (found.digest, list(found.sample), found.rows) if found.digest else (None, None, 0)
 
     def _rows(self, target: Target) -> dict[str, list]:
-        """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample, rows]}."""
+        """The databases of the common state, when they were last seen here as they are in it: {rel: [content, which file, sample, rows, changes, size]}."""
         try:
             return json.loads(self._manifest_path(target).with_suffix(".rows").read_text())
         except (OSError, ValueError):
@@ -1246,11 +1246,16 @@ class AppData(Journal, Versions, OldPlace):
 
     def _remember_rows(self, target: Target, account: dict[str, dict], contents: dict[str, list]) -> None:
         was, now = self._rows(target), {}
+        renews = {rel: content for rel, content in (self.info(target.app).get("renews") or {}).items() if rel in account}
         for rel, entry in account.items():
             if entry.get("c") and rel in contents and contents[rel][0] == entry["c"]:
                 now[rel] = contents[rel]
             elif rel in was and was[rel][0] == entry.get("c"):
-                now[rel] = was[rel]
+                now[rel], here = was[rel], contents.get(rel)            # the app wrote since: into this file, or as a new one
+                if here and here[1] != was[rel][1] and 2 * here[3] > was[rel][3] and rel not in renews:
+                    renews[rel] = here[0]
+        if renews != (self.info(target.app).get("renews") or {}):
+            self.set_info(target.app, renews=renews)
         if now != was:
             write_note(self._manifest_path(target).with_suffix(".rows"), json.dumps(now))
 
@@ -1273,15 +1278,21 @@ class AppData(Journal, Versions, OldPlace):
         return ([rel for rel in files if rel not in there and not what(was, rel) & have],
                 [rel for rel in there if not what(was, rel) & what(now, rel) and rel not in SETTINGS_KEYFILES], len(files))
 
+    def _libraries(self, target: Target, base: dict, look: dict) -> set[str]:
+        """What became of the databases of the common state: the words of replaced_library(). A reset app may keep its
+        settings, cookies and logs, so nothing but the database says it."""
+        now, was, renews = look.get("_rows") or {}, view(base, self.arch), self.info(target.app).get("renews") or {}
+        rows = {rel: row for rel, row in self._rows(target).items() if rel in was and row[0] == was[rel].get("c")}
+        return {replaced_library([*row, renews.get(rel)], now[rel], sum(one[3] for one in rows.values())) for rel, row in rows.items() if rel in now and now[rel][0] != row[0]}
+
     def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
-        """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
-        back), or most files are gone, or a library is another file now with fewer rows ("most"): the state before is kept."""
-        now, gone = view(look, self.arch), self._gone(base, look)
-        here, rows = look.get("_rows") or {}, self._rows(target)
-        if 2 * len(gone[0]) > gone[2] and not look["emptied"] or any(
-                rel in here and rel in rows and here[rel][1] != rows[rel][1] and here[rel][3] < (rows[rel][3:] or [0])[0] for rel in gone[1]):
+        """Whether the account's state is kept before this one takes its place, and why: most of the files or of a database
+        are gone ("most", which is told; "much", when that was done in the app), what goes out is from another folder than was
+        synced last, or an older file takes a newer one's place (a copy put back)."""
+        now, gone, libraries = view(look, self.arch), self._gone(base, look), self._libraries(target, base, look)
+        if 2 * len(gone[0]) > gone[2] and not look["emptied"] or libraries & {"most", "anew", "small"} or shrunk_library(view(base, self.arch), now):
             return "most"
-        return "older" if self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder)) or any(
+        return "much" if "much" in libraries else "older" if self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder)) or any(
             entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
             for rel, entry in view(base, self.arch).items()) else ""
 
@@ -1289,24 +1300,18 @@ class AppData(Journal, Versions, OldPlace):
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
         no common state. In another folder than was synced last, everything of that state has to be there, or a database
         with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same
-        one: nothing is as it was and a database is another file with half of the rows at most (any doubt says no, as in
-        startedover.py: then it is a change), or most of the files are gone while the app didn't run;
-        an empty one has its own rule (_emptied)."""
+        one: a database says so by itself (replaced_library), whatever other files stayed; one with few rows only if nothing
+        else is as it was; or most of the files are gone while the app didn't run; an empty one has its own rule (_emptied)."""
         base = base.get("given") or base.get("chosen") or base          # what the folder was given last
         gone, changed, count = self._gone(base, look)
         moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
+        if not moved:
+            libraries = self._libraries(target, base, look)
+            return "anew" in libraries or bool(libraries & {"small", "tiny"}) and len(gone) + len(changed) >= count or 2 * len(gone) > count and not self._ran(target.app)
         now, rows = look.get("_rows") or {}, self._rows(target)
-        stayed = not moved and len(gone) + len(changed) < count         # some apps write their database as a new file each time
-        for rel in [] if stayed else changed:
-            here, known = now.get(rel), rows.get(rel)
-            same = shares(known[2], here[2], 1 if moved else 0.51) if known and here and (known[2] or not moved) else None
-            if moved and not same or same is False and here[1] != known[1]:     # type: ignore[index]
-                return True
-        return bool(gone) if moved else 2 * len(gone) > count and not self._ran(target.app)
-
-    # -- other versions: whole states in the account, found there by every device
+        return bool(gone) or any(not (now.get(rel) and rows.get(rel) and rows[rel][2] and shares(rows[rel][2], now[rel][2], 1)) for rel in changed)
 
     def _target(self, app) -> Target:
         found = app if isinstance(app, Target) else targets(self.device).get(app)

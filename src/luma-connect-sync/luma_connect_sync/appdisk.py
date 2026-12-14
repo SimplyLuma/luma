@@ -2,9 +2,11 @@
 """What has to be on the disk before something else may go (app data contract, decision 22)."""
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import stat
+import struct
 import sys
 import threading
 from pathlib import Path
@@ -60,3 +62,17 @@ def sync_tree(folder: Path) -> None:
                     os.close(descriptor)
     for above in reversed(folders):
         sync_folder(above)
+
+
+def which_file(path: Path) -> str:
+    """This file and no other one, also where the file system gives a deleted one's inode to the next: inode and time of birth."""
+    info = os.lstat(path)
+    born = getattr(info, "st_birthtime_ns", 0) or int(getattr(info, "st_birthtime", 0) * 1e9)
+    if not born and sys.platform == "linux":
+        found = ctypes.create_string_buffer(256)                # struct statx: stx_mask at 0, stx_btime at 80
+        with contextlib.suppress(AttributeError):
+            if ctypes.CDLL(None).statx(-100, os.fsencode(path), 0x100, 0x800, found) == 0:
+                mask, = struct.unpack_from("I", found, 0)
+                seconds, rest = struct.unpack_from("qI", found, 80)
+                born = seconds * 10 ** 9 + rest if mask & 0x800 else 0
+    return f"{info.st_ino}:{born}"
