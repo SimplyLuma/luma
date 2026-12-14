@@ -793,9 +793,14 @@ class Sync:
             self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
 
     def _older_luma(self) -> bool:
-        """Whether a device of the account may still keep app data where versions before 3 do: its list says otherwise."""
+        """Whether a device of the account may still keep app data where versions before 3 do: its list says otherwise. One
+        not seen for OLD_PLACE_DAYS doesn't count. True where the devices aren't known."""
         members, said = self._member_devices(), self.engine.all(apps.ZONE)
-        return not members or any((said.get(PRESENCE + device, (0, None))[1] or {}).get("app_data") != appdata.PLACE for device in members)
+        if not members:
+            return True
+        since = (self.appdata.now() - appdata.OLD_PLACE_DAYS * 86400) * 1000
+        gone = {row.get("device") for row in self.account.state(fresh=False).get("devices") or [] if 0 < (row.get("last_seen_at") or 0) < since}
+        return any((said.get(PRESENCE + device, (0, None))[1] or {}).get("app_data") != appdata.PLACE for device in members - gone)
 
     def _member_devices(self) -> set[str] | None:
         """The account's current devices, or None when that isn't known (nothing is retired then)."""

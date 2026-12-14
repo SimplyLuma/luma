@@ -2,7 +2,10 @@
 """One test per cause that the generated histories (app_state_histories.py) found in AppData."""
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
+import sqlite3
 import sys
 import time
 import unittest
@@ -152,6 +155,58 @@ class WholeTests(room.one.OneStateTests):
         self.used(self.a)
         self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
         self.assertEqual(self.a.appdata.overview()[0]["reason"], "app-open")
+
+    def database(self, device, rows: int, wal: bool = False) -> None:
+        path = self.put(device, "data/list.db", b"")
+        path.unlink()
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA journal_mode=" + ("WAL" if wal else "DELETE"))
+            db.execute("CREATE TABLE t (a)")
+            db.executemany("INSERT INTO t VALUES (?)", [(f"{n:099}",) for n in range(rows)])
+            db.commit()
+            if wal:                                                         # as a killed app leaves it
+                kept = {name: path.with_name(name).read_bytes() for name in ("list.db", "list.db-wal")}
+        for name, data in (kept if wal else {}).items():
+            path.with_name(name).write_bytes(data)
+
+    def test_a_database_that_grew_too_large_goes_without_its_old_wal(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 50_000):
+            self.database(self.a, 3, wal=True)
+            self.sync(self.a)
+            target = self.a.target(APP)
+            self.assertIn("data/list.db-wal", self.a.appdata.base_manifest(target)["files"])
+            (target.folder / "data/list.db-wal").unlink()
+            self.database(self.a, 2000)
+            self.sync(self.a, self.a)
+            files = self.a.appdata.base_manifest(target)["files"]
+            self.assertEqual({rel: bool(entry.get("large")) for rel, entry in files.items() if entry["t"] == "f"}, {"data/list.db": True})
+
+    def test_a_file_whose_piece_was_swept_goes_up_again_as_it_is_here(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/list", b"2"), self.put(self.b, "data/own", b"b"), self.used(self.b)
+        self.sync(self.b)
+        zone = self.a.engine.zone(self.a.target(APP).zone)["zone"]
+        self.a.engine.delete_blobs(zone, sorted(appdata.pieces(self.a.appdata.base_manifest(self.a.target(APP)))))
+        self.put(self.a, "data/own", b"a"), self.used(self.a)               # used last: its state wins, with the list it has
+        self.sync(self.a, self.b)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"1", "data/own": b"a"},) * 2)
+
+    def test_its_own_large_database_is_gone_with_the_folder(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 50_000):
+            self.database(self.a, 2000)
+            self.put(self.a, "data/save", b"1")
+            self.sync(self.a)
+            target = self.a.target(APP)
+            away = target.folder.rename(target.folder.with_name("away"))    # a disk that isn't there
+            target.folder.mkdir()
+            self.sync(self.a, self.a, self.a)
+            self.assertEqual(self.files(self.a), {})                        # not the save without its database
+            self.assertIn("data/list.db", self.a.appdata.remote_manifest(target, self.a.engine.get(target.zone, "head")[1])["files"])
+            shutil.rmtree(target.folder)
+            away.rename(target.folder)
+            self.sync(self.a)
+            self.assertEqual(self.a.appdata.overview()[0]["status"], "synced")
 
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
