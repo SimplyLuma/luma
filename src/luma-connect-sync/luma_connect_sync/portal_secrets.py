@@ -28,6 +28,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from . import store_mark
 from .quiet import HELPERS
 
 log = logging.getLogger("luma-connect-sync")
@@ -152,11 +153,54 @@ def _stamp(app: str) -> list[int]:
         return []
 
 
+def mark(engine, local, target) -> store_mark.Mark:
+    """Beside the app's keyring file, in the folder that never syncs: it goes with the app's data into a backup and back."""
+    path = keyring_file(target.app).with_name(".luma-sync")
+
+    def read() -> dict | None:
+        try:
+            return json.loads(path.read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def write(said: dict) -> None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = path.with_name(".luma-sync.new")
+        temporary.unlink(missing_ok=True)
+        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(handle, "w") as file:
+            json.dump(said, file)
+        temporary.replace(path)
+
+    return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{target.zone}", read, write)
+
+
+def _keep(engine, local, target, items, entries) -> None:
+    """These are in the app now. ``had``: the secrets it has, to tell later which were renewed here."""
+    local.put(f"portal:{target.zone}", {"stamp": _stamp(target.app), "applied": fingerprint(items),
+                                        "had": {_who([entry]).pop(): fingerprint([entry]) for entry in entries}})
+    mark(engine, local, target).renew(True)
+
+
+def _put_back(engine, local, target) -> str:
+    """Whether this is the keyring file synced last. One from another account's time is kept apart."""
+    seen, stamp = local.get(f"portal:{target.zone}") or {}, _stamp(target.app)
+    if not stamp or stamp == seen.get("stamp") or local.get(f"foreign:sign_ins:{target.zone}"):
+        return store_mark.SAME
+    found = mark(engine, local, target).compare()
+    if found == store_mark.OTHER:
+        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
+    elif seen.get("stamp") and stamp[1] < seen["stamp"][1]:
+        return store_mark.OLDER             # written before the one synced last
+    return found
+
+
 def changed(engine, local, target) -> bool:
     """Cheap: the app's keyring file moved since we last read it."""
     if engine.refuses(ZONE, target.keychain_name):
         return False
     _look_back(local, target)
+    _put_back(engine, local, target)
     if local.get(f"foreign:sign_ins:{target.zone}"):
         return False
     seen = local.get(f"portal:{target.zone}", {})
@@ -189,13 +233,14 @@ def kept_apart(engine, local, target) -> bool:
     if engine.refuses(ZONE, target.keychain_name):
         return True
     _look_back(local, target)
-    mark = f"foreign:sign_ins:{target.zone}"
+    _put_back(engine, local, target)
+    row = f"foreign:sign_ins:{target.zone}"
     stamp = _stamp(target.app)
-    held = local.get(mark)
+    held = local.get(row)
     if not held:
         return False
     if not stamp:
-        local.delete(mark)                     # the app's sign-ins were deleted here: the account's come back
+        local.delete(row)                      # the app's sign-ins were deleted here: the account's come back
         return False
     if held["stamp"] != stamp:
         entries = read(target.app)
@@ -206,11 +251,12 @@ def kept_apart(engine, local, target) -> bool:
         if held.get("who") is not None:
             apart &= set(held["who"])
         if here and not apart:
-            local.delete(mark)
+            local.delete(row)
+            mark(engine, local, target).renew(True)
             local.delete(f"portal:{target.zone}")
             return False
         if here:                                # nothing read is an app that can't be asked now: looked at again
-            local.put(mark, {"stamp": stamp, "who": sorted(apart)})
+            local.put(row, {"stamp": stamp, "who": sorted(apart)})
             # What a version before this one goes by: nothing to send, nothing to store.
             local.put(f"portal:{target.zone}", {"stamp": stamp, "applied": fingerprint((record or {}).get("items") or [])})
     return True
@@ -225,7 +271,13 @@ def publish(engine, local, target) -> None:
     state = local.get(f"portal:{target.zone}", {})
     _version, record = engine.get(ZONE, target.keychain_name)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
-    merged = {fingerprint([e]): e for e in synced + entries}
+    # One for each sign-in: the account's, unless the app renewed its own since they were last the same here. An older
+    # version adds a renewed one behind the one before it, so the last one counts.
+    had, same = state.get("had", {}), state.get("stamp") and _put_back(engine, local, target) == store_mark.SAME
+    merged = {_who([e]).pop(): e for e in synced}
+    for who, entry in {_who([e]).pop(): e for e in entries}.items():
+        if who not in merged or (same and had.get(who) != fingerprint([entry])):
+            merged[who] = entry
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
     if items and (record or {}).get("items") != items:
         engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
@@ -237,7 +289,7 @@ def publish(engine, local, target) -> None:
     if missing:
         write(target.app, missing)
         log.info("%s: %d sign-ins stored", target.app, len(missing))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    _keep(engine, local, target, items, items)
 
 
 def restore(engine, local, target) -> None:
@@ -254,6 +306,7 @@ def restore(engine, local, target) -> None:
     if (record or {}).get("owner") != target.owner:
         log.info("%s: synced sign-ins belong to another publisher of this app; not stored", target.app)
         return
-    write(target.app, items)
-    log.info("%s: %d sign-ins stored", target.app, len(items))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    latest = list({_who([e]).pop(): e for e in items}.values())
+    write(target.app, latest)
+    log.info("%s: %d sign-ins stored", target.app, len(latest))
+    _keep(engine, local, target, items, latest)

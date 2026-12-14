@@ -200,6 +200,7 @@ class Sync:
         self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
+        self.engine.owners = self.owners
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
@@ -239,6 +240,21 @@ class Sync:
         return done
 
     _counted = 0.0
+
+    def _say_used(self) -> None:
+        """In the stores whose pass doesn't run now: that they are used under this sign-in (store_mark.py)."""
+        running = {name for name, _part in self._parts()} if self.account.activated() and self.owners.settled() else set()
+        for name, use in (("passwords", lambda: self.passwords.use()), ("wifi", lambda: self.wifi.use()), ("sign_ins", self._sign_ins_used)):
+            if name not in running:
+                try:
+                    use()
+                except Exception as error:  # noqa: BLE001 - locked or not running: asked again by the next cycle
+                    log.debug("%s can't say that it was used: %s", name, type(error).__name__)
+
+    def _sign_ins_used(self) -> None:
+        for app, target in appdata.targets(self.hub.device).items():
+            if portal_secrets.keyring_file(app).is_file():
+                portal_secrets.mark(self.engine, self.local, target).use()
 
     def _count_held(self, again: bool = False) -> None:
         """How many items of each held type are here, for GetState. Local only, no secrets read; a store that can't be
@@ -405,6 +421,8 @@ class Sync:
         settings = self.settings()
         started = time.time()
         requests_at_start = self.hub.requests
+        if only_app is None and self.owners is not None:
+            self._say_used()
         if only_app is None and self.account.activated():
             self._count_held()
         if only_app is None and self.idle(remote_seq):

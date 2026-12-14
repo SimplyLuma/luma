@@ -44,7 +44,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clock, device_data
+from . import clock, device_data, store_mark
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -57,6 +57,7 @@ SYSTEM_DIR = Path("/usr/share/luma/sync/keychain.d")
 PACKAGE_DIR = Path(__file__).resolve().parent.parent / "data" / "sync" / "keychain.d"
 CLASSES = ("computer", "handheld", "tv")
 MAX_SECRET = 64 * 1024
+MARK_SCHEMA = "org.projectluma.ConnectSync.Mark"     # store_mark.py; like all of Connect's own, it never syncs
 NM_SCHEMA = "org.freedesktop.NetworkManager.Connection"
 
 NEVER_SCHEMA_PREFIXES = ("org.projectluma.Connect", "org.projectluma.Tide.", "org.freedesktop.NetworkManager.",
@@ -157,6 +158,14 @@ class Passwords:
             self._keyring = Keyring()
         return self._keyring
 
+    def mark(self) -> store_mark.Mark:
+        return store_mark.Mark(self.engine, self.local, self.device, "passwords", lambda: self.keyring.mark("passwords"),
+                               lambda said: self.keyring.put_mark("passwords", said))
+
+    def use(self) -> None:
+        if self.keyring.available():
+            self.mark().use()
+
     def entries(self) -> list[Entry]:
         return [e for e in (self._entries if self._entries is not None else allow_list()) if self.device_class in e.classes]
 
@@ -189,9 +198,11 @@ class Passwords:
     def _local(self, names: dict[str, dict]) -> dict[str, dict]:
         """name -> item, for every syncable item here and every item synced before (found by its attributes)."""
         items: dict[str, dict] = {}
+        self._unread = set()                    # here, and not to be read now: neither changed nor deleted
         for query in self._searches():
             for item in self.keyring.search(query):
                 if item.get("secret") is None or len(item["secret"]) > MAX_SECRET:
+                    self._unread.add(name_of(item["attributes"]))
                     continue                    # not text, or too large: stays here
                 if self.accepts(item["attributes"], item["label"]):
                     items.setdefault(name_of(item["attributes"]), item)
@@ -199,7 +210,9 @@ class Passwords:
             if name in items or not attributes:
                 continue
             for item in self.keyring.search(attributes):
-                if identity(item["attributes"]) == identity(attributes) and item.get("secret") is not None:
+                if identity(item["attributes"]) == identity(attributes) and item.get("secret") is None:
+                    self._unread.add(name)
+                elif identity(item["attributes"]) == identity(attributes):
                     if never(item["attributes"], item["label"]) == "marked this device only" or self.accepts(item["attributes"], item["label"]):
                         items[name] = item
                     break
@@ -233,6 +246,7 @@ class Passwords:
         return out
 
     def _put_state(self, name: str, state: dict | None) -> None:
+        self.mark().due()
         key = f"password:{self.zone}:{name}"
         if state is None:
             self.local.delete(key)
@@ -253,6 +267,23 @@ class Passwords:
         items = self._local(known)
         if not self.keyring.available() or device_data.unanswered(self.local, "passwords", not items):
             return counts                       # it locked while it was read: what isn't in the list isn't gone
+        found = self.mark().compare()
+        if not self.keyring.available():
+            return counts
+        if found == store_mark.OTHER and self.engine.owners is not None:
+            self.engine.owners.put_back("passwords")
+            states = self._state_names()
+        elif found == store_mark.OLDER:
+            log.info("Passwords: this keyring isn't the one synced last; the account's items count")
+            for name, state in list(states.items()):
+                item = items.get(name)
+                if name in self._unread or (item and state.get("local_only") and never(item["attributes"], item["label"])):
+                    continue
+                here = item and fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+                states[name] = store_mark.corrected(state, here, remote.get(name), attrs=(item or {}).get("attributes"))
+                if states[name] != state:
+                    self._put_state(name, states[name])
+            states = {name: state for name, state in states.items() if state is not None}
         synced_here = [n for n, st in states.items() if st.get("synced") and not st.get("gone") and not st.get("detached")]
         if len(synced_here) > 1 and not items:
             # Every synced item gone at once is a keyring that started over (made again, or reset), not deletes: this
@@ -271,6 +302,9 @@ class Passwords:
         fresh = self._not_compared(items)
         outgoing: dict[str, tuple[dict, dict]] = {}
         for name in sorted(set(items) | set(remote) | set(states)):
+            if name not in items and name in self._unread and (states.get(name) or {}).get("synced"):
+                counts["kept"] += 1
+                continue
             state = self._kept_apart(name, items.get(name), remote.get(name), states.get(name), name in fresh)
             if state and state.get("foreign"):
                 counts["kept"] += 1
@@ -290,6 +324,8 @@ class Passwords:
         if fresh or (device_data.returning(self.local, "passwords") and not self.local.get("empty:passwords")):
             device_data.returned(self.local, "passwords")
             self.local.put("compared:passwords", [json.dumps(query, sort_keys=True) for query in self._searches()])
+        if not device_data.returning(self.local, "passwords"):
+            self.mark().renew(found != store_mark.SAME)
         return counts
 
     def _not_compared(self, items: dict[str, dict]) -> set[str]:
@@ -461,11 +497,26 @@ class Keyring:
                 item.delete_sync(None)
         return True
 
+    def mark(self, kind: str) -> dict | None:
+        """What the keyring says about itself (store_mark.py)."""
+        found = self._items({SCHEMA: MARK_SCHEMA, "kind": kind}, True)
+        if not self.available():
+            raise RuntimeError("the keyring is locked")
+        value = found[0].get_secret() if found else None
+        try:
+            return json.loads(value.get_text() or "") if value is not None else None
+        except ValueError:
+            return None
+
+    def put_mark(self, kind: str, said: dict) -> None:
+        self.store("Luma Connect Sync (not a password)", {SCHEMA: MARK_SCHEMA, "kind": kind}, json.dumps(said))
+
     # NetworkManager's secrets kept by the session's agent ("only for this user"), as GNOME Shell stores them.
     def nm_secret(self, uuid: str, setting: str, key: str) -> str | None:
-        for item in self.search({SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key}):
-            return item["secret"]
-        return None
+        found = self.search({SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key})
+        if not self.available() or (found and found[0]["secret"] is None):
+            raise RuntimeError("the keyring can't be read")
+        return found[0]["secret"] if found else None
 
     def store_nm_secret(self, uuid: str, connection: str, setting: str, key: str, secret: str) -> None:
         self.store(f"Network secret for {connection}/{setting}/{key}",

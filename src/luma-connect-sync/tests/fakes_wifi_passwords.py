@@ -23,6 +23,7 @@ class FakeNetworkManager:
         self.writes: list[tuple[str, str]] = []
         self.running = True
         self.unreadable = False
+        self.said: dict | None = None
         self._n = 0
 
     def make(self, ssid: str, *, psk: str | None = "hunter22", key_mgmt: str = "wpa-psk", conn_id: str | None = None,
@@ -67,6 +68,14 @@ class FakeNetworkManager:
         if path not in self.profiles:
             raise wifi.BackendError("no such profile")
         return copy.deepcopy(self.profiles[path]["secrets"].get(setting, {}))
+
+    def mark(self) -> dict | None:
+        if self.unreadable or not self.running:
+            raise wifi.BackendError("it is starting")
+        return copy.deepcopy(self.said)
+
+    def put_mark(self, said: dict) -> None:
+        self.said = copy.deepcopy(said)
 
     def active_uuids(self) -> set[str]:
         return set(self.active)
@@ -115,6 +124,7 @@ class FakeKeyring:
     def __init__(self) -> None:
         self.items: list[dict] = []
         self.locked = False
+        self.said: dict[str, dict] = {}
         self.writes = 0
         self._clock = 0
 
@@ -151,6 +161,14 @@ class FakeKeyring:
         self.writes += 1
         self.items = [i for i in self.items if identity(i["attributes"]) != identity(attributes)]
         return True
+
+    def mark(self, kind: str) -> dict | None:
+        assert not self.locked
+        return copy.deepcopy(self.said.get(kind))
+
+    def put_mark(self, kind: str, said: dict) -> None:
+        assert not self.locked
+        self.said[kind] = copy.deepcopy(said)
 
     def nm_secret(self, uuid: str, setting: str, key: str) -> str | None:
         found = self.find({SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key})

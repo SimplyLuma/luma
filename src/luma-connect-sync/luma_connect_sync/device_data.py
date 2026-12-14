@@ -41,6 +41,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import store_mark
 from .hub import HubError
 
 log = logging.getLogger("luma-connect-sync")
@@ -254,9 +255,11 @@ class Owners:
             accounts = data.setdefault("accounts", {})
             if mine not in accounts:            # a Hub that moved to another address still lists the same registrations
                 mine = next((name for name, devices in accounts.items() if own & set(devices)), mine)
-            accounts[mine] = sorted({*accounts.get(mine, []), self.device})
             current = data.get("current") or {}
+            accounts[mine] = sorted({*accounts.get(mine, []), self.device, *(own & {path.name for path in self.root.iterdir()})})
             others = [device for device in current.get("unnamed", []) if device not in own]
+            if others:
+                data["others"] = True           # signed in, and never said whose
             data["current"] = {"device": self.device, "account": mine}
             types = data.setdefault("types", {})
             for kind in TYPES:
@@ -277,6 +280,35 @@ class Owners:
         held = [kind for kind in TYPES if self.held(kind)]
         if held:
             log.info("On this device and not this account's, so not syncing: %s", ", ".join(held))
+
+    # -- what the marks in the stores are compared with (store_mark.py)
+    @staticmethod
+    def _claimed(data: dict, name: str) -> list[str]:
+        return data.get("claimed", {}).get(name.split(":")[0], [])
+
+    def own_sign_ins(self, name: str) -> set[str]:
+        data = self._data()
+        return {store_mark.sign_in(device) for device in
+                {self.device, *data.get("accounts", {}).get(self._account(data), []), *self._claimed(data, name)}}
+
+    def alone(self, name: str) -> bool:
+        """No other account was signed in on this device, as far as anyone knows, or the person said that it is all this one's."""
+        data = self._data()
+        return bool(self._claimed(data, name)) or not (data.get("accounts", {}).keys() - {self._account(data)}) and not data.get("others")
+
+    def marked(self, name: str) -> bool:
+        return name in self._data().get("marked", [])
+
+    def mark(self, name: str) -> None:
+        if not self.marked(name):
+            with self._writing() as data:
+                data["marked"] = sorted({*data.get("marked", []), name})
+
+    def put_back(self, kind: str) -> None:
+        """The store is one from under another account: compared as after a return to this one."""
+        if not returning(self.local, kind):
+            log.info("What is here was put back from when another account was signed in: %s", kind)
+            self._begin_return(kind, self.device)
 
     # -- the one check
     def reason(self, kind: str) -> str:
@@ -349,6 +381,7 @@ class Owners:
                 entry = data["types"][one]
                 if "unknown" in entry:
                     data["types"][one] = {"owner": mine, "device": self.device}
+                    data.setdefault("claimed", {})[one] = sorted(path.name for path in self.root.iterdir() if path.is_dir())
                     done.append(one)
                 elif kind and entry.get("owner") != mine:
                     raise Held(sentence(kind))

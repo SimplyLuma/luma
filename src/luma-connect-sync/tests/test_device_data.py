@@ -3,6 +3,7 @@
 two accounts, and everything both accounts' servers hold, opened with each account's own keys."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -406,6 +408,10 @@ class DeviceDataTests(AccountsBase):
     # -- 5. the first start of this version
     def forget_owners(self) -> None:
         (self.home / ".local/state/luma/connect-sync/owners.json").unlink()
+        self.keyring.said, self.nm.said = {}, None      # nor did the version before mark the stores
+        for path in (self.home / ".local/state/luma/connect-sync").glob("*/state.sqlite"):
+            with contextlib.suppress(sqlite3.Error), closing(sqlite3.connect(path)) as db, db:
+                db.execute("DELETE FROM kv WHERE substr(key,1,5)='mark:'")
 
     def test_upgrade_with_one_account_notices_nothing(self) -> None:
         self.first_account()

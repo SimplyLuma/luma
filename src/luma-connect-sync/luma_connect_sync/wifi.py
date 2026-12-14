@@ -53,7 +53,7 @@ import pwd
 import time
 import uuid as uuidlib
 
-from . import clock, device_data
+from . import clock, device_data, store_mark
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -93,7 +93,7 @@ RECEIVER_KEEPS = {(SECURITY, "key-mgmt")}
 # GVariant types of every key Sync writes.
 TYPES = {("connection", "id"): "s", ("connection", "uuid"): "s", ("connection", "type"): "s",
          ("connection", "autoconnect"): "b", ("connection", "autoconnect-priority"): "i", ("connection", "metered"): "i",
-         ("connection", "permissions"): "as", (WIRELESS, "ssid"): "ay", (WIRELESS, "mode"): "s", (WIRELESS, "hidden"): "b",
+         ("connection", "permissions"): "as", ("connection", "interface-name"): "s", (WIRELESS, "ssid"): "ay", (WIRELESS, "mode"): "s", (WIRELESS, "hidden"): "b",
          (SECURITY, "key-mgmt"): "s", (SECURITY, "auth-alg"): "s", (SECURITY, "proto"): "as", (SECURITY, "pairwise"): "as",
          (SECURITY, "group"): "as", (SECURITY, "pmf"): "i", (SECURITY, "wep-key-type"): "u", (SECURITY, "wep-tx-keyidx"): "u",
          (SECURITY, "leap-username"): "s", (SECURITY, "psk"): "s", (SECURITY, "psk-flags"): "u",
@@ -223,6 +223,10 @@ def content(record: dict) -> dict:
             (("ssid", ""), ("sec", ""), ("s", {}), ("ip", {}), ("secret", {}), ("agent", []), ("ask", []))}
 
 
+def _agent_owned(settings: dict) -> bool:
+    return any(int(settings.get(setting, {}).get(flag, 0) or 0) & AGENT_OWNED for (setting, _key), flag in SECRETS.items())
+
+
 def this_user() -> str:
     try:
         return pwd.getpwuid(os.getuid()).pw_name
@@ -237,6 +241,7 @@ class Wifi:
         self.engine, self.local, self.device = engine, local, device
         self._backend, self._keyring = backend, keyring
         self.user = this_user()
+        self._lost: set[str] = set()
 
     @property
     def backend(self):
@@ -250,6 +255,19 @@ class Wifi:
             from .passwords import Keyring
             self._keyring = Keyring()
         return self._keyring
+
+    def marks(self, agent: bool) -> list[store_mark.Mark]:
+        """NetworkManager's, and the keyring's when it keeps passwords of these networks."""
+        marks = [store_mark.Mark(self.engine, self.local, self.device, "wifi", self.backend.mark, self.backend.put_mark)]
+        if agent:
+            marks.append(store_mark.Mark(self.engine, self.local, self.device, "wifi:keyring", lambda: self.keyring.mark("wifi"),
+                                         lambda said: self.keyring.put_mark("wifi", said)))
+        return marks
+
+    def use(self) -> None:
+        if self.backend.available():
+            self.marks(False)[0].use()
+            self.marks(True)[1].use()
 
     # -- reading this device
     def _secrets(self, profile: dict) -> tuple[dict[str, str], dict[str, str]] | None:
@@ -279,6 +297,8 @@ class Wifi:
                     return None
                 if value:
                     secrets[label], kinds[label] = value, "agent"
+                else:
+                    self._lost.add(profile["uuid"])     # the keyring hasn't got it (any more)
                 continue
             if setting not in fetched:
                 try:
@@ -358,6 +378,30 @@ class Wifi:
         if self.engine.zone(ZONE, create=False) is not None:
             self.engine.fetch(ZONE)
         remote = {name: value for name, (_v, value, _w) in self.engine.all(ZONE).items() if valid(value)}
+        agent = {name for name, rows in profiles.items() if _agent_owned(rows[0]["settings"])}
+        marks = self.marks(bool(agent))
+        try:
+            found = [mark.compare() for mark in marks]
+        except Exception:  # noqa: BLE001 - one of them can't say now: nothing is taken as changed or deleted
+            return counts
+        unsure = False
+        if store_mark.OTHER in found and self.engine.owners is not None:
+            self.engine.owners.put_back("wifi")
+            states = {name: state for name in self._state_names() if isinstance(state := self.local.get(f"wifi:{name}"), dict)}
+        elif store_mark.OLDER in found:
+            log.info("Wi-Fi: these networks aren't the ones synced last; the account's count")
+            for name in list(states) if found[0] == store_mark.OLDER else sorted(agent & set(states)):
+                rows = profiles.get(name, [])
+                stays = bool(rows) and stays_here(rows[0]["settings"], rows[0].get("flags", 0), self.user) is not None
+                read = self._secrets(rows[0]) if rows and not stays else None
+                if stays or (rows and read is None) or not (rows or whole):
+                    unsure = unsure or not stays
+                    continue
+                state = store_mark.corrected(states[name], fingerprint(describe(rows[0]["settings"], *read)) if rows else None, remote.get(name))
+                if state != states[name]:
+                    self._put_state(name, state)
+                    states[name] = state
+            states = {name: state for name, state in states.items() if state is not None}
         active = self.backend.active_uuids()
         back, unread = device_data.returning(self.local, "wifi"), False
         outgoing: dict[str, dict] = {}
@@ -385,6 +429,10 @@ class Wifi:
                     counts["skipped"] += 1              # another device wrote it meanwhile: settled next cycle
         if back and not unread and whole and (profiles or not self.local.get("empty:wifi")):
             device_data.returned(self.local, "wifi")
+        if whole and not unsure and not device_data.returning(self.local, "wifi"):
+            agent = any(_agent_owned(rows[0]["settings"]) for rows in self._profiles().values())
+            for mark, said in zip(self.marks(agent), [*found, store_mark.SAME]):
+                mark.renew(said != store_mark.SAME)
         return counts
 
     def _kept_apart(self, name, profiles, record, state, back: bool) -> dict | None:
@@ -410,6 +458,8 @@ class Wifi:
         return [key[len("wifi:"):] for (key,) in rows]
 
     def _put_state(self, name: str, state: dict | None) -> None:
+        for mark in self.marks(True):
+            mark.due()
         if state is None:
             self.local.delete(f"wifi:{name}")
         else:
@@ -436,6 +486,8 @@ class Wifi:
             return "skipped"                    # secrets not readable now: neither sent nor replaced
         body = describe(profile["settings"], *read)
         here = fingerprint(body)
+        if profile["uuid"] in self._lost and state and not state.get("detached") and record and set(record.get("agent", [])) - set(body["agent"]):
+            state = {**state, "fp": here, "c": None}        # a keyring without the password: the account's is stored again
         local_changed = state is None or state.get("fp") != here
         remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c")))
         if record is not None and remote_newer and (state is None or not local_changed or state.get("detached")):
@@ -769,6 +821,35 @@ class NetworkManager:
                 raw.setdefault(setting, {})[key] = self._variant(setting, key, value)
         self._call(path, "org.freedesktop.NetworkManager.Settings.Connection", "Update2",
                    self.GLib.Variant("(a{sa{sv}}ua{sv})", (raw, UPDATE_TO_DISK | UPDATE_NO_REAPPLY, {})), "(a{sv})")
+
+    # The mark (store_mark.py): user data of a profile that is never connected and that no Wi-Fi or network list shows.
+    def _mark_uuid(self) -> str:
+        return str(uuidlib.uuid5(uuidlib.NAMESPACE_DNS, f"mark.{MARK}.{os.getuid()}"))
+
+    def _mark_path(self) -> str | None:
+        try:
+            return self._call(self.SETTINGS, "org.freedesktop.NetworkManager.Settings", "GetConnectionByUuid",
+                              self.GLib.Variant("(s)", (self._mark_uuid(),)), "(o)").unpack()[0]
+        except BackendError:
+            paths = self._call(self.SETTINGS, "org.freedesktop.NetworkManager.Settings", "ListConnections", None, "(ao)").unpack()[0]
+            if not paths:
+                raise                           # it is starting: nobody can tell yet
+            return None
+
+    def mark(self) -> dict | None:
+        path = self._mark_path()
+        data = user_data(self._python(self._settings_raw(path))) if path else {}
+        return {"id": data[f"{MARK}.id"], "used": data.get(f"{MARK}.used", "").split()} if data.get(f"{MARK}.id") else None
+
+    def put_mark(self, said: dict) -> None:
+        path = self._mark_path()
+        data = {f"{MARK}.id": said["id"], f"{MARK}.used": " ".join(said["used"])}
+        if path:
+            self.update(path, {"user": {"data": data}}, {})
+        else:
+            self.add({"connection": {"id": "Luma Connect Sync", "uuid": self._mark_uuid(), "type": "dummy", "autoconnect": False,
+                                     "interface-name": f"lumasync{os.getuid()}"[:15], "permissions": [f"user:{this_user()}"]},
+                      "ipv4": {"method": "disabled"}, "ipv6": {"method": "disabled"}, "user": {"data": data}})
 
     def delete(self, path: str) -> None:
         self._call(path, "org.freedesktop.NetworkManager.Settings.Connection", "Delete", None, None)

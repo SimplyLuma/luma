@@ -121,6 +121,7 @@ class Engine:
         self._seq_lock = threading.Lock()
         # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
         self.refuses = lambda label, name="": ""
+        self.owners = None                  # device_data.Owners, where this device's data has one
 
     # ------------------------------------------------------------ zones
     def bundle(self):
