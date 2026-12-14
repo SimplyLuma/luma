@@ -1,0 +1,239 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Session: which app was used last, and when
+
+Sync takes an app's state from the device where the app was used last. An
+app left open isn't used: its window has to be in front, with input.
+lumaAppUse.js keeps that for every mode of the Shell from the focused app
+and Mutter's idle monitor, without polling and without looking at events:
+one idle watch, and a one-shot active watch per app that comes to the front.
+org.projectluma.Session1.GetAppUse answers unsandboxed system callers, like
+GetSnapshot; the signal AppUseChanged names no app.
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -95,6 +95,8 @@
+     <file>ui/lumaWindowCorners.js</file>
+     <file>ui/lumaWindowWatch.js</file>
+     <file>ui/lumaSession.js</file>
++    <file>ui/lumaAppUse.js</file>
++    <file>ui/lumaAppUseModel.js</file>
+     <file>ui/lumaContinue.js</file>
+     <file>ui/lumaTvContinue.js</file>
+     <file>ui/lumaFocusVisible.js</file>
+diff --git a/js/ui/lumaAppUse.js b/js/ui/lumaAppUse.js
+--- /dev/null
++++ b/js/ui/lumaAppUse.js
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Feeds lumaAppUseModel.js from the Shell, in every mode (desktop, phone,
++// tablet, TV). No polling and nothing per event: Mutter's idle watch fires
++// once when input has stopped, the active watch once at the next input.
++import GLib from 'gi://GLib';
++import Shell from 'gi://Shell';
++
++import * as LoginManager from '../misc/loginManager.js';
++import {AppUse, ENTER_GRACE_MS, QUIET_MS, RETURN_GRACE_MS} from './lumaAppUseModel.js';
++import * as Main from './main.js';
++
++function clock() {
++    const up = Math.floor(GLib.get_monotonic_time() / 1000);
++    try {
++        // CLOCK_BOOTTIME, which GLib doesn't give to JavaScript.
++        const [, bytes] = GLib.file_get_contents('/proc/uptime');
++        return {up, boot: Math.max(up, Math.floor(parseFloat(new TextDecoder().decode(bytes)) * 1000))};
++    } catch {
++        return {up, boot: up};
++    }
++}
++
++const isTv = () => Main.presentation?._state?.posture?.effective === 'tv';
++
++export class LumaAppUse {
++    constructor(changed) {
++        this._monitor = global.backend.get_core_idle_monitor();
++        this._tracker = Shell.WindowTracker.get_default();
++        this._activeWatch = 0;
++        this._away = false;
++        this._use = new AppUse({
++            clock, changed,
++            idle: () => this._monitor.get_idletime(),
++            watch: on => this._watch(on),
++            returnGrace: () => isTv() || Main.presentation?.mode === 'mobile' ? ENTER_GRACE_MS : RETURN_GRACE_MS,
++        });
++        this._monitor.add_idle_watch(QUIET_MS, () => this._use.quiet());
++        this._tracker.connectObject('notify::focus-app', () => this._update(), this);
++        Main.screenShield?.connectObject('locked-changed', () => this._update(),
++            'active-changed', () => this._update(), this);
++        LoginManager.getLoginManager().connectObject('prepare-for-sleep',
++            (_manager, aboutToSuspend) => aboutToSuspend && this._use.suspend(), this);
++        this._update();
++    }
++
++    // In TV mode a controller's buttons are input too (tvInput.js).
++    read() {
++        return {...this._use.read(), controllers: isTv()};
++    }
++
++    _update() {
++        if (Main.screenShield?.locked || Main.screenShield?.active) {
++            this._away = true;
++            this._use.front(null);
++            return;
++        }
++        const app = this._tracker.focus_app;
++        if (!app || app.is_window_backed()) {
++            this._use.front(null);
++            return;
++        }
++        const sandbox = app.get_windows().map(w => w.get_sandboxed_app_id()).find(id => id) ?? '';
++        this._use.front({app: app.get_id(), sandbox}, !this._away);
++        this._away = false;
++    }
++
++    _watch(on) {
++        if (this._activeWatch)
++            this._monitor.remove_watch(this._activeWatch);
++        this._activeWatch = on ? this._monitor.add_user_active_watch(() => {
++            this._activeWatch = 0;
++            this._use.input();
++        }) : 0;
++    }
++}
+diff --git a/js/ui/lumaAppUseModel.js b/js/ui/lumaAppUseModel.js
+--- /dev/null
++++ b/js/ui/lumaAppUseModel.js
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Which app the person used last, and when. An app counts as used while its
++// window is in front and there is input; one merely left open doesn't. Sync
++// asks, to know which device's state of an app is the one in use.
++//
++// Input isn't watched event by event. Mutter knows when the last one was;
++// what it can't say is whether that one was for the app or left it. So the
++// first input after the app came to the front counts from `grace` later on:
++// a press that opens another app isn't a use of the one it leaves.
++
++export const QUIET_MS = 60 * 1000;
++export const ENTER_GRACE_MS = 1500;
++// Back at a device whose app was left open: with a pointer, getting to
++// another window is input too.
++export const RETURN_GRACE_MS = 5000;
++const MAX_APPS = 256;
++
++export class AppUse {
++    // clock() -> {up, boot} in ms, without and with sleep; idle() -> ms since
++    // the last input; watch(on): call input() at the next one; changed(): tell Sync.
++    constructor({clock, idle, watch, returnGrace, changed}) {
++        Object.assign(this, {_clock: clock, _idle: idle, _watch: watch, _returnGrace: returnGrace, _changed: changed});
++        this._front = null;
++        this._first = null;     // the first input of this stretch
++        this._grace = 0;
++        this._apps = new Map(); // id -> {app, sandbox, used, front}
++    }
++
++    // Another app came to the front (null: none, or the screen is locked).
++    // chosen: false if it was there when the person came back.
++    front(app, chosen = true) {
++        if ((app?.app ?? null) === (this._front?.app ?? null))
++            return;
++        this._commit();
++        this._front = app;
++        this._begin(chosen ? ENTER_GRACE_MS : this._returnGrace());
++        this._changed();
++    }
++
++    input() {
++        this._first ??= this._clock().up;
++    }
++
++    // No input for QUIET_MS.
++    quiet() {
++        if (!this._front)
++            return;
++        this._commit();
++        this._begin(this._returnGrace());
++        this._changed();
++    }
++
++    suspend() {
++        this._commit();
++        this._begin(this._returnGrace());
++    }
++
++    read() {
++        this._commit();
++        return {apps: [...this._apps.values()]};
++    }
++
++    _begin(grace) {
++        this._first = null;
++        this._grace = grace;
++        this._watch(this._front !== null);
++    }
++
++    _commit() {
++        if (!this._front)
++            return;
++        const now = this._clock();
++        const {app, sandbox} = this._front;
++        const entry = this._apps.get(app) ?? {app, sandbox, used: null};
++        entry.front = [now.up, now.boot];
++        if (this._first !== null && now.up - this._first >= this._grace) {
++            const ago = Math.min(this._idle(), now.up - this._first);
++            entry.used = [now.up - ago, now.boot - ago];
++        }
++        this._apps.delete(app);
++        this._apps.set(app, entry);
++        if (this._apps.size > MAX_APPS)
++            this._apps.delete(this._apps.keys().next().value);
++    }
++}
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -22,6 +22,7 @@
+ import St from 'gi://St';
+ 
+ import * as LoginManager from '../misc/loginManager.js';
++import * as LumaAppUse from './lumaAppUse.js';
+ import * as Signals from '../misc/signals.js';
+ import * as Main from './main.js';
+ import * as Mpris from './mpris.js';
+@@ -69,6 +70,10 @@
+     <method name="GetSnapshot">
+       <arg type="s" name="snapshot" direction="out"/>
+     </method>
++    <method name="GetAppUse">
++      <arg type="s" name="use" direction="out"/>
++    </method>
++    <signal name="AppUseChanged"/>
+     <method name="Restore">
+       <arg type="s" name="snapshot" direction="in"/>
+       <arg type="s" name="mode" direction="in"/>
+@@ -466,6 +471,7 @@
+ 
+         this._watchWindows();
+         this._watchSession();
++        this._appUse = new LumaAppUse.LumaAppUse(() => this._dbusImpl.emit_signal('AppUseChanged', null));
+ 
+         if (Main.layoutManager._startingUp)
+             Main.layoutManager.connectObject('startup-complete', () => this._restoreAtLogin(), this);
+@@ -1585,6 +1591,17 @@
+             await this._requireHost(invocation);
+             const snapshot = readJson(GLib.build_filenamev([this._dir, 'current.json']));
+             invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(snapshot ?? {})]));
++        } catch (e) {
++            invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED, e.message);
++        }
++    }
++
++    // Which app was used when (lumaAppUse.js), for Connect Sync. The signal
++    // says only that there is something to ask for.
++    async GetAppUseAsync(_params, invocation) {
++        try {
++            await this._requireHost(invocation);
++            invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(this._appUse.read())]));
+         } catch (e) {
+             invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED, e.message);
+         }
