@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import digests
-from .appstate import Entry, LARGE as TOO_LARGE, State, content_id, covered
+from .appstate import Entry, LARGE as TOO_LARGE, State, content_id, covered, in_folder
 from .apptargets import SETTINGS_KEYFILES, SQLITE_SUFFIXES, safe_relative
 from .appuse import Use, parse as parse_use
 from .engine import Engine, LocalState
@@ -198,6 +198,12 @@ def names_files(manifest: dict | None) -> bool:
         entry["t"] != "d" for rows in ((manifest or {}).get("files") or {}, *((manifest or {}).get("arch_files") or {}).values()) for entry in rows.values())
 
 
+def part_of(manifest: dict) -> str:
+    """What a version says about the app's files, for its row: "" holds them, "emptied" the person had deleted the last one,
+    "settings" nothing."""
+    return "settings" if not names_files(manifest) else "" if names_files({**manifest, "emptied": False}) else "emptied"
+
+
 def decided(version: dict, here: dict, account: dict, arch: str) -> dict:
     """What a kept version makes of the app's data: it decides about the parts it names, and what it doesn't name stays as it
     is. The parts are the folder (one folder is one state: what a version that names it lacks isn't in it), each CPU's own
@@ -305,7 +311,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
     for path, dump in (manifest.get("dconf") or {}).items():
         if dump.strip():
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
-    emptied = bool(manifest.get("emptied")) and not files
+    emptied = bool(manifest.get("emptied")) and not in_folder(files)
     return State(manifest.get("state") or content_id(files, None, emptied), manifest.get("parent") or "", manifest.get("device") or "",
                  parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied, frozenset(manifest.get("tied") or ()))
 

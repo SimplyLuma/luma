@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_appdata_one_state as one  # noqa: E402
 from luma_connect_sync import appdata, appdata_records as records  # noqa: E402
 from luma_connect_sync.account import SyncStateError  # noqa: E402
-from luma_connect_sync.appfiles import decided, names_files, passed_on, state_of  # noqa: E402
+from luma_connect_sync.appstate import Act, decide, Entry, State  # noqa: E402
+from luma_connect_sync.appfiles import decided, names_files, part_of, passed_on, state_of  # noqa: E402
 
 APP, DAY = one.APP, 86400
 JUNK = (7, -1, 1.5, True, None, "x" * 40, "\udc80", [], [7], [None], [[]], ["/etc"], {}, {"a": 7})
@@ -45,6 +46,28 @@ class Decided(unittest.TestCase):
     def test_a_folder_the_person_emptied_is_named(self) -> None:
         now = state({"doc": "a"})
         self.assertEqual(decided(state(emptied=True), now, now, "x86_64")["files"], {})
+
+    def test_emptied_isnt_not_held(self) -> None:
+        """40: both without files and with the same settings, yet two states, also in their records."""
+        settings = {"/p/": "k=1"}
+        emptied, alone, now = state((), settings, emptied=True), state((), settings), state({"doc": "a"})
+        self.assertNotEqual(emptied["state"], alone["state"])
+        self.assertEqual([part_of(one) for one in (emptied, alone, now)], ["emptied", "settings", ""])
+        self.assertEqual(decided(emptied, now, now, "x86_64")["files"], {})
+        self.assertEqual(decided(alone, now, now, "x86_64")["files"], now["files"])
+        unmarked = {key: one for key, one in alone.items() if key != "emptied"}         # no mark: not held
+        self.assertEqual((part_of(unmarked), decided(unmarked, now, now, "x86_64")["files"]), ("settings", now["files"]))
+        row = {"state": "a" * 32, "snapshot": "b" * 32, "manifest": [["c" * 64, 1]], "device": "d", "time": 1, "kept": 1, "winner": ""}
+        self.assertEqual([records.read_version({**row, "size": size})["part"] for size in (0, 5)], ["settings", ""])
+
+    def test_files_gone_while_the_settings_stay(self) -> None:
+        """8: a folder emptied from outside is no change, whatever settings lie elsewhere."""
+        one_, settings = Entry("x", 1, 0o600, "file"), {"dconf:/p/": Entry("k", 1, 0, "settings")}
+        base = State("1", "", "a", None, {"doc": one_, **settings}, {})
+        found = decide(base, State("2", "1", "b", None, settings, {}), base, app_open=False)
+        self.assertEqual((found.act, found.reason), (Act.NOTHING, "missing-folder"))
+        found = decide(base, State("2", "1", "b", None, settings, {}, True), base, app_open=False)
+        self.assertEqual(found.act, Act.SEND)
 
     def test_the_files_of_a_cpu_it_never_knew(self) -> None:
         now = state({"doc": "a"}, arch_files={"aarch64": {"plugin.so": "b", "doc/in": "c"}, "x86_64": {"plugin.so": "d"}})
@@ -88,6 +111,17 @@ class Versions(one.OneStateTests):
         self.assertEqual((target.folder / "data/doc").read_bytes(), b"1")
         self.sync(self.a, self.b)
         self.assertEqual((self.b.target(APP).folder / "data/doc").read_bytes(), b"1")
+
+    def test_used_one_that_was_emptied_empties(self) -> None:
+        self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)
+        target = self.a.target(APP)
+        ident = self.keep(self.a, {}, dconf={"/" + APP.replace(".", "/") + "/": "[/]\nk=1\n"}, emptied=True)
+        self.assertEqual([row["part"] for row in self.a.appdata.versions(target)], ["emptied"])
+        self.assertIsNone(self.a.appdata.other_state(target))
+        with mock.patch.object(appdata, "dconf_load"):
+            self.a.appdata.use_version(target, ident)
+            self.sync(self.a, self.b, self.a)
+        self.assertEqual([path for device in (self.a, self.b) for path in device.target(APP).folder.rglob("*") if path.is_file()], [])
 
     def test_it_takes_no_place_of_one_with_files(self) -> None:
         self.put(self.a, "data/doc", b"1"), self.sync(self.a, self.b)

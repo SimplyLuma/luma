@@ -19,7 +19,7 @@ from pathlib import Path
 from . import appdata_records as records, crypto, digests
 from .account import SyncStateError
 from .appdisk import write_note
-from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, decided, names_files, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
+from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, decided, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
 from .apptargets import Target, denied, safe_relative
 from .appuse import boottime
@@ -151,7 +151,7 @@ class Versions:
         record = {"state": state, "snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": manifest.get("device", ""),
                   "device_name": manifest.get("_device_name") or (self.device_name if manifest.get("device") == self.device else ""),
                   "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or manifest.get("created") or self._moment(), "size": travels(manifest), "winner": winner,
-                  **dates, "picked": picked, "part": "" if names_files(manifest) else "settings",
+                  **dates, "picked": picked, "part": part_of(manifest),
                   "large": sorted({(entry["h"], entry["large"], entry["s"]) for rows in (manifest["files"], *manifest["arch_files"].values())
                                    for entry in rows.values() if entry.get("large")})[:200]}
         if not travels(manifest) and not any(entry["t"] != "d" for entry in view(manifest, self.arch).values()) and \
@@ -247,7 +247,8 @@ class Versions:
 
     def versions(self, app) -> list[dict]:
         """[{id, device, time, size, seen, until, only, part}], newest first. ``part``: what it holds where that isn't the whole
-        state: "settings", the app's files stay as they are when it is used (decided). ``until``: when it goes by itself (s), VERSION_DAYS after
+        state: "settings", the app's files stay as they are when it is used (decided); "emptied", it has none, and using it empties
+        the folder. ``until``: when it goes by itself (s), VERSION_DAYS after
         its notice was seen; None: not while nobody has seen it, and never the newest one kept of each device (one with settings alone
         takes no place of one with files) or one with the only copy of a large file (``only``: how many, to be said before the person deletes it)."""
         target = self._target(app)
@@ -255,11 +256,11 @@ class Versions:
         only = {state: self._only_copies(target, row) for state, row in rows.items()}
         since, newest = self._seen_since(target, rows), {}      # type: ignore[var-annotated]
         for state, row in rows.items():
-            for part in {"settings", row.get("part") or "files"}:
+            for part in {"settings", "files" if row["part"] != "settings" else "settings"}:
                 newest[row.get("device", ""), part] = max(newest.get((row.get("device", ""), part), (0, "")), (row.get("kept", 0), state))
         stays = {state for _kept, state in newest.values()}
         return sorted(({"id": state, "device": row.get("device_name") or row.get("device", ""), "time": row.get("time", 0),
-                        "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state], "part": row.get("part", ""),
+                        "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state], "part": row["part"],
                         "until": since[state] + VERSION_DAYS * 86400 if state in since and state not in stays and not only[state] else None}
                        for state, row in rows.items()), key=lambda row: -row["time"])
 

@@ -83,6 +83,8 @@ class Words(unittest.TestCase):
         self.assertIn("This is the only copy of 1 large file. This can", W.delete_body({**rows[0], "only": 1}, NOW))
         self.assertIn("the only copy of 2 large files.", W.delete_body({**rows[0], "only": 2}, NOW))
         self.assertIn("Settings only", W.version({**rows[0], "part": "settings"}, now=NOW)["line"])
+        self.assertIn("No files", W.version({**rows[0], "part": "emptied"}, now=NOW)["line"])
+        self.assertIn("Maps will be empty on every device", W.empty_body("Maps"))
         self.assertNotIn("Settings only", W.version(rows[0], now=NOW)["line"])
         self.assertEqual(W.only_on(dell, NOW), "Only on Dell, last seen 3 September")
         self.assertEqual(W.names({"apps": [{"app": str(i), "name": str(i)} for i in range(6)]}), "0, 1, 2 and 3 more")

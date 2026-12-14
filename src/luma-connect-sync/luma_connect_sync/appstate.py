@@ -76,7 +76,14 @@ def content_id(files: Mapping[str, Entry], left_out: Mapping[str, str] | None = 
         return ""
     body = [sorted((rel, e.digest, e.size if e.kind != "db" else 0, e.mode, e.kind or "file") for rel, e in files.items()),
             sorted(rel for rel, why in (left_out or {}).items() if why == LARGE)]
+    if files and emptied:               # settings beside a folder the person emptied: not the settings alone
+        body.append("emptied")          # type: ignore[arg-type]
     return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def in_folder(files: Iterable[str]) -> bool:
+    """Whether any of these is in the app's folder: settings kept elsewhere are "dconf:/path/"."""
+    return any(not rel.startswith("dconf:") for rel in files)
 
 
 def covered(rel: str, paths: Iterable[str]) -> bool:
@@ -112,8 +119,9 @@ def changes(base: State | None, side: State) -> dict[str, Entry | None]:
 
 
 def _missing(base: State | None, side: State) -> bool:
-    """A folder that is missing or suddenly empty is no change, whatever was in it."""
-    return bool(base and base.files) and not side.files and not side.emptied
+    """A folder that is missing or suddenly empty is no change, whatever was in it; settings lie elsewhere and say nothing
+    about it."""
+    return base is not None and not in_folder(side.files) and not side.emptied and in_folder(base.files)
 
 
 def _unreadable(side: State) -> bool:

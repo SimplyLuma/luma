@@ -137,10 +137,14 @@ def notice(row: dict, now: float | None = None) -> dict | None:
 
 def version(row: dict, me: str = "", now: float | None = None, hours24: bool = True) -> dict:
     parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else "",
-             "Settings only" if row.get("part") == "settings" else "",
+             {"settings": "Settings only", "emptied": "No files"}.get(row.get("part") or "", ""),
              f"Kept until {date(row['until'], row['until'])}" if row.get("until") else ""]
     return {"id": row["id"], "title": row.get("device") or "Unknown device", "line": " · ".join(p for p in parts if p),
             "me": bool(me) and row.get("device") == me}
+
+
+def empty_body(name: str) -> str:
+    return f"This version has no files. {name} will be empty on every device. What it has now is kept as another version."
 
 
 def delete_body(row: dict, now: float | None = None) -> str:

@@ -519,6 +519,17 @@ class AppDataMixin:
     def _ap_use(self, app: str, version: str) -> None:
         if self.app_busy:
             return
+        row = self._ap_version(app, version)
+        if row.get("part") == "emptied":
+            from luma_appkit import DestructiveDialog
+            DestructiveDialog.ask(self.content_bin, title="Use this version?", body=W.empty_body(self._ap_name(app)), action="Use This Version",
+                                  on_confirm=lambda _also: self._ap_use_now(app, version))
+        else:
+            self._ap_use_now(app, version)
+
+    def _ap_use_now(self, app: str, version: str) -> None:
+        if self.app_busy:
+            return
         name, at = self._ap_name(app), self._ap_version(app, version).get("time")
         self.app_busy, self.ov_version = (app, version), None
         self._render_page()
