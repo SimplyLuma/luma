@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -10,41 +11,169 @@ import stat
 import time
 from pathlib import Path
 
-from .appfiles import _inode, apart, manifest_state, unit_of, view
+from .appfiles import SnapshotAborted, _inode, apart, manifest_state, unit_of, view
 from .appstate import Act, Decision
 from .apptargets import Target, native_apps, native_folder
+from .crypto import CryptoError
+from .hub import HubError
 
 log = logging.getLogger("luma-connect-sync")
 
 OLD_PLACE_DAYS = 90              # the place versions before 3 use is emptied this long after the first state in the new one
+OLD_IDS = 200                    # how many settled states of the old place the account's record names
 
 
 class OldPlace:
-    """App data that was on this device before, or in the place older versions of Luma used."""
+    """App data that was on this device before, or in the place older versions of Luma used.
+
+    The old place's states follow each other: each was made by a device that had the one before. What became of them is in
+    the new place's record "old", for as long as the app has data:
+
+    * ``ids``: the old states that are settled: in the line of the account's state, or kept as another version
+    * ``old``: the newest of them; ``snapshot`` and ``manifest``: its list of files, which is what a device that still comes
+      from a later old state has in common with the account
+    * ``era``: which old place: one that was emptied can be made again by a device that was away, and starts anew
+
+    On the device, ``old`` in the app's info is the newest old state its folder comes from or it has settled, and its list of
+    files is in the old place's manifest. It is told to the account once this device and the account agree (_tell_old)."""
 
     def _move(self, target: Target) -> None:
         """The first time after the update: what this device last had in common with the old place is where it goes on."""
         info = self.info(target.app)
-        if info.get("v") == 3:
+        if info.get("v") != 3:
+            self.set_info(target.app, v=3, **self._moved(target, info))
+        elif info.get("base") and info["base"] not in (info.get("own"), f"old:{info.get('old')}"):
+            mirrored = self.engine.get(target.old_zone, "head")[1] or {}
+            if info.get("own") and info["base"] in (mirrored.get("snapshot"), mirrored.get("parent")):
+                # An older Luma ran here again meanwhile. It went on from the old place and from this folder.
+                self.set_info(target.app, base=info["own"], old=info["base"], olds=self._olds(info["base"], mirrored))
+
+    def _moved(self, target: Target, info: dict) -> dict:
+        base, old = info.get("base"), self._manifest_path(target, old=True)
+        if not base or info.get("owner") != target.owner or not old.is_file():
+            return {}
+        self._manifest_path(target).write_bytes(old.read_bytes())
+        self._manifest_path(target).chmod(0o600)
+        mirrored = self.engine.get(target.old_zone, "head")[1] or {}
+        ran = float(self.local.get(f"opened:{target.app}", 0) or 0) >= float(info.get("last_synced") or 0) > 0
+        return {"base": f"old:{base}", "old": base, "olds": self._olds(base, mirrored),
+                "ran": [mirrored.get("snapshot") != base or bool(mirrored.get("opened", True)), ran]}
+
+    @staticmethod
+    def _olds(base: str, mirrored: dict) -> list:
+        """[an old state, the one before it, a later one this device has seen but not had], as far as they are known."""
+        if mirrored.get("snapshot") == base:
+            return [base, mirrored.get("parent"), None]
+        return [base, None, mirrored.get("snapshot")]
+
+    def _settled_olds(self, target: Target, head: dict | None) -> tuple[dict, set[str]]:
+        """(the account's record of the old place, every old state that is settled). Without a state in the new place none is."""
+        record = self.engine.get(target.zone, "old")[1] if head else None
+        if not isinstance(record, dict) or not isinstance(record.get("ids"), list):
+            record = {}
+        return record, {one for one in (*record.get("ids", ()), (head or {}).get("old")) if isinstance(one, str)}
+
+    def _era(self, target: Target) -> dict[str, str]:
+        """Tells the old place from one that was made again after it was emptied: the keys differ."""
+        zone = self.engine.zone(target.old_zone, create=False)
+        if zone is None:
+            return {}
+        every = sorted({entry["generation"] for entry in zone.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)})
+        out = {}
+        for generation in {*every[:2], *every[-2:]}:
+            with contextlib.suppress(CryptoError, HubError, ValueError, KeyError):
+                out[str(generation)] = hashlib.sha256(b"luma-old-place\0" + self.engine.key(zone["zone"], generation)).hexdigest()[:16]
+        return out
+
+    def _follows(self, target: Target, old: str, parent: str | None, record: dict) -> bool:
+        """Whether an old state that isn't settled was made from the newest one that is."""
+        if not record.get("old"):
+            return False
+        if parent and parent == record["old"]:
+            return True
+        newest = self.engine.get(target.old_zone, "head")[1] or {}
+        was = record.get("era")
+        return newest.get("snapshot") == old and isinstance(was, dict) and any(was.get(key) == value for key, value in self._era(target).items())
+
+    def _files_then(self, target: Target, record: dict) -> dict | None:
+        """The newest settled old state's list of files."""
+        try:
+            return {key: value for key, value in self.remote_manifest(target, {**record, "owner": target.owner}).items() if not key.startswith("_")}
+        except (SnapshotAborted, CryptoError, KeyError, ValueError, TypeError):
+            return None
+        except HubError as error:
+            if error.status != 404:
+                raise
+            return None
+
+    def _common(self, target: Target, base_id: str | None, base: dict, head: dict | None, look: dict) -> dict | None:
+        """What a device that comes from the old place has in common with the account's state: the old state it last had, if
+        the account's state comes from that, too. Was it sent after the first device moved, it is the one before it, so
+        what was sent last counts as this device's change. None where that isn't known: then nothing here gives way unseen."""
+        info = self.info(target.app)
+        if base_id != f"old:{info.get('old')}":
+            return base
+        old, parent, later = info.get("olds") or [info["old"], None, None]
+        sent, ran = info.get("ran") or [True, False]
+        use = {"device": self.device, "at": None, "sure": False}        # in the older Luma: its time isn't known
+        record, settled = self._settled_olds(target, head)
+        if not head or old in settled or later in settled:
+            look["used"] = look["used"] or (use if ran else None)
+            return base
+        look["used"] = look["used"] or (use if ran or sent else None)
+        return self._files_then(target, record) if self._follows(target, old, parent, record) else None
+
+    def _tell_old(self, target: Target, head: dict | None) -> None:
+        """This device and the account agree: the old state it comes from, or has looked at, is settled."""
+        info, at = self.info(target.app), self.engine.get(target.zone, "old")
+        old, parent, later = info.get("olds") or [info.get("old"), None, None]
+        record = at[1] if isinstance(at[1], dict) and isinstance(at[1].get("ids"), list) else {}
+        if not old or old in record.get("ids", ()) or self._sweeping(head):
             return
-        base, old, values = info.get("base"), self._manifest_path(target, old=True), {"v": 3}
-        if base and info.get("owner") == target.owner and old.is_file():
-            self._manifest_path(target).write_bytes(old.read_bytes())
-            self._manifest_path(target).chmod(0o600)
-            values.update(base=f"old:{base}", old=base)
-        self.set_info(target.app, **values)
+        values = {key: record.get(key) for key in ("old", "snapshot", "manifest", "era")}
+        if not record.get("old") or self._follows(target, old, parent, record):
+            manifest = self._old_base(target)
+            if manifest is None:
+                return
+            try:
+                stored = self.store_manifest(self.engine.zone(target.zone)["zone"], manifest, None)       # type: ignore[index]
+            except HubError as error:
+                if error.code != "quota":
+                    raise
+                return
+            values = {"old": old, "snapshot": stored["_snapshot"], "manifest": stored["_blobs"], "era": self._era(target)}
+        self.engine.save(target.zone, "old", {**values, "ids": [*dict.fromkeys(one for one in (old, parent, *record.get("ids", ())) if one)][:OLD_IDS]})
 
     def _old_head(self, target: Target, head: dict | None) -> dict | None:
-        """The old place's state, if this device and the account's state don't know it yet."""
+        """The old place's state, if this device and the account don't know it yet, and if it can be read."""
+        if self.engine.zone(target.old_zone, create=False) is None:
+            if self.engine.get(target.old_zone, "head")[1]:
+                self.engine.local.forget_zone(self.engine.zone_id(target.old_zone))     # emptied while this device was away
+            return None
         old = self.engine.get(target.old_zone, "head")[1]
-        return old if old and old["snapshot"] not in (self.info(target.app).get("old"), (head or {}).get("old")) else None
+        if not old or old["snapshot"] == self.info(target.app).get("old") or old["snapshot"] in self._settled_olds(target, head)[1]:
+            return None
+        try:
+            self.remote_manifest(target, old, target.old_zone)
+        except (SnapshotAborted, CryptoError) as error:
+            log.warning("%s: what an older version of Luma sent can't be read: %s", target.app, error)
+            return None
+        except HubError as error:
+            if error.status != 404:
+                raise
+            return None                     # replaced while it was read, or its place was emptied and made again
+        return old
 
     def _old_side(self, target: Target, old: dict, head: dict | None, look: dict) -> tuple[dict, Decision]:
         """What a device from before version 3 wrote in the old place is a side of its own: (its state, what to do with it)."""
         remote = self.remote_manifest(target, old, target.old_zone)
         remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
-        before = self._old_base(target)
-        return remote, self._decide(target, before, look, remote, old_place=True) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
+        if not head:
+            return remote, self._decide(target, self._old_base(target), look, remote, old_place=True)
+        self._tell_old(target, head)
+        record, _ids = self._settled_olds(target, head)
+        before = self._files_then(target, record) if self._follows(target, old["snapshot"], old.get("parent"), record) else None
+        return remote, self._decide(target, before, look, remote, old_place=True) if before else Decision(Act.SEND, "remote", reason="unknown-order")
 
     def _old_account(self, target: Target, old: dict, head: dict | None, remote: dict, taken: dict, act: Act) -> dict | None:
         """What this device and the account have in common once ``taken`` from the old place is in the folder: the account's
@@ -55,9 +184,8 @@ class OldPlace:
         return {**remote, "_snapshot": f"old:{old['snapshot']}"} if act is Act.COMBINE else None
 
     def _old_base(self, target: Target) -> dict | None:
-        for path in (self._manifest_path(target, old=True),):
-            with contextlib.suppress(OSError, ValueError):
-                return json.loads(path.read_text())
+        with contextlib.suppress(OSError, ValueError):
+            return json.loads(self._manifest_path(target, old=True).read_text())
         return None
 
     def _note_old(self, target: Target, old: dict, manifest: dict) -> None:
@@ -66,11 +194,12 @@ class OldPlace:
         temporary.write_text(json.dumps({key: value for key, value in manifest.items() if not key.startswith("_")}))
         temporary.chmod(0o600)
         temporary.replace(path)
-        self.set_info(target.app, old=old["snapshot"])
+        self.set_info(target.app, old=old["snapshot"], olds=[old["snapshot"], old.get("parent"), None])
 
     def _empty_old_place(self, target: Target, head: dict | None) -> None:
         """OLD_PLACE_DAYS after the first state in the new place, once no device of the account uses an older Luma: that one
         can't do without it (zone_unknown at every sync), and a state without its pieces would be worse."""
+        self._tell_old(target, head)
         since = (head or {}).get("since")
         if since and not self.older_luma() and self._aged() and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
             old = self.engine.get(target.old_zone, "head")[1]
@@ -118,10 +247,13 @@ class OldPlace:
     def _adopt(self, target: Target) -> None:
         """A folder that is still as this account last synced it here goes on from there."""
         old = self.local.get(f"base:app:{target.app}") or {}
+        if old.get("base") and old.get("v") != 3:       # this account was last signed in here with an older Luma
+            old = {**old, "v": 3, **self._moved(target, old)}
+            self.local.put(f"base:app:{target.app}", old)
         base = self.base_manifest(target)
         if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
             others = {unit_of(rel) for rel in apart(self.local, target.app)} & {unit_of(rel) for rel in view(base, self.arch)}
-            self.set_info(target.app, base=old["base"], v=old.get("v"), old=old.get("old"), owner=target.owner, unseen=sorted({*(old.get("unseen") or []), *others}))
+            self.set_info(target.app, base=old["base"], **{key: old.get(key) for key in ("v", "own", "old", "olds", "ran")}, owner=target.owner, unseen=sorted({*(old.get("unseen") or []), *others}))
             self._returned(target.app, True)
 
     def _note_left(self, target: Target, back: bool) -> None:

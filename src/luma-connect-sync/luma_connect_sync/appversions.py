@@ -288,7 +288,7 @@ class Versions:
     def _states(self, target: Target):
         """(its own pieces, the manifest) of every state in the account."""
         for name, (_version, record, _writer) in self.engine.all(target.zone).items():
-            if not isinstance(record, dict) or not (name == "head" or name.startswith("version:")):
+            if not isinstance(record, dict) or not (name == "head" or name == "old" and record.get("manifest") or name.startswith("version:")):
                 continue
             own = [blob for blob, _generation in record["manifest"]]
             try:
