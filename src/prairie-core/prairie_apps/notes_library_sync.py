@@ -220,8 +220,10 @@ class NotesLibrarySync:
             title = item['title'][:227] + ' (other copy)' if copy else item['title']
             folder = item.get('folder_id')
             if folder is not None:
-                connection.execute('INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,0,0,1)',
-                                   (folder, item['folder_name'].strip()[:240] or 'Notes'))
+                made = connection.execute('INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,0,0,1)',
+                                          (folder, item['folder_name'].strip()[:240] or 'Notes'))
+                if made.rowcount:
+                    store._note_folder(folder, 'page')
             values = (target_id, title, item['body'], encoded(item['meta']['runs']).decode(),
                       item['created_at'],item['modified_at'],folder,int(item['favorite']),item['meta']['order'])
             connection.execute('''INSERT INTO notes(id,title,body,runs_json,created_at,modified_at,folder_id,favorite,sort_order)

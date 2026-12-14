@@ -62,6 +62,7 @@ class Folder:
 
 # Metadata rows about deletions the account made known to this library (see account_deletion).
 DELETION_KEY = "sync-deletion:"
+FOLDER_KEY = "folder-sync:"
 NOTICE_KEY = "sync-deletion-notice:"
 
 
@@ -264,8 +265,9 @@ class NotesStore:
         with self.connection:
             for table in ("note_crdt", "kept_versions"):
                 self.connection.execute(f"DELETE FROM {table}")
-            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','sidebar-root-order') "
-                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%'")
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','cloud-layout-held','cloud-layout-sent','sidebar-root-order') "
+                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%' "
+                                    "OR key LIKE 'folder-sync:%'")
         self.forget_versions()
 
     def forget_versions(self) -> None:
@@ -348,6 +350,7 @@ class NotesStore:
                 self.connection.execute(
                     "INSERT INTO folders(id,name,favorite,sort_order,expanded) VALUES (?,?,0,?,1)",
                     (folder_id, name, self._next_order("folders")))
+                self._note_folder(folder_id, "page")
             row = self.connection.execute("SELECT folder_id,deleted_at FROM notes WHERE id=?",
                                           (note_id,)).fetchone()
             values = (_clean_note_title(title), body, json.dumps(runs, separators=(",", ":")),
@@ -772,12 +775,27 @@ class NotesStore:
                     "UPDATE folders SET sort_order=? WHERE id=?", (order, folder.id)
                 )
 
-    def delete_folder(self, folder_id: str) -> None:
+    def _note_folder(self, folder_id: str, what: str) -> None:
+        """For the folders' sync (notes_layout_sync.py): "page", it only came with a page another device put in
+        it; "deleted", the person deleted it here (also when a page brought it since); "back", and undid that."""
+        self.connection.execute(f"INSERT OR {'IGNORE' if what == 'page' else 'REPLACE'} INTO metadata(key,value) "
+                                "VALUES(?,?)", (FOLDER_KEY + folder_id, what))
+
+    def folder_notes(self) -> dict[str, str]:
+        return {row[0].removeprefix(FOLDER_KEY): row[1] for row in self.connection.execute(
+            "SELECT key,value FROM metadata WHERE key LIKE ?", (FOLDER_KEY + "%",))}
+
+    def delete_folder(self, folder_id: str, *, elsewhere: bool = False) -> None:
+        """``elsewhere``: another device deleted it; this one follows."""
         self.get_folder(folder_id)
         with self.connection:
             cursor = self.connection.execute("DELETE FROM folders WHERE id=?", (folder_id,))
             self.connection.execute("DELETE FROM metadata WHERE key=? OR (key LIKE 'folder-parent:%' AND value=?)",
                                     ('folder-parent:' + folder_id, folder_id))
+            if elsewhere:
+                self.connection.execute("DELETE FROM metadata WHERE key=?", (FOLDER_KEY + folder_id,))
+            else:
+                self._note_folder(folder_id, "deleted")
         if cursor.rowcount != 1:
             raise KeyError(folder_id)
         self._normalize_note_order(None)
@@ -808,6 +826,8 @@ class NotesStore:
                 [(now, now, note_id) for note_id, _folder, visible in notes if visible])
             self.connection.execute(f"DELETE FROM folders WHERE id IN ({holes})", tuple(folder_ids))
             self.connection.execute(f"DELETE FROM metadata WHERE key IN ({','.join('?' * len(marks))})", marks)
+            for fid in folder_ids:
+                self._note_folder(fid, "deleted")
         self._normalize_note_order(None)
         return {"folder_ids": folder_ids, "folders": folders, "metadata": metadata, "notes": notes}
 
@@ -819,6 +839,7 @@ class NotesStore:
                 self.connection.execute(
                     "INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,?,?,?)",
                     (folder["id"], folder["name"], folder["favorite"], folder["sort_order"], folder["expanded"]))
+                self._note_folder(folder["id"], "back")
             self.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", trashed["metadata"])
             for note_id, folder_id, visible in trashed["notes"]:
                 if visible:

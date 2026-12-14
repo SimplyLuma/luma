@@ -6,12 +6,15 @@ from another account's time, a folder deleted elsewhere that still holds pages) 
 named there. An entry there for a page that is not here yet is kept, after the entry it follows. The order is
 published when something of the account's is missing from it or was moved here; an entry too many is no reason,
 and goes with the next change, so two devices that don't have the same pages never answer each other.
+
+A folder the person deleted here stays deleted: one that comes back empty, because another device wrote to it
+meanwhile or still had it, is deleted again. One with a page in it comes back with the page.
 """
 from copy import deepcopy
 import json
 
 from .connect_sync import ConnectError
-from .notes_backend import _validate_mark
+from .notes_backend import FOLDER_KEY, _validate_mark
 from .notes_sync_metadata import digest, encoded, identifier
 
 
@@ -22,6 +25,28 @@ FIELDS = {'root': ('kind','id','order'), 'folder': ('kind','id','name','parent',
 
 def _known_fields(item):
     return {key:item[key] for key in FIELDS[item['kind']] if key in item}
+
+
+def _sound(items,before=None):
+    """A tree: two devices that move folders, or delete one, at the same time can leave a folder in one that is
+    gone, or two inside each other. Such a folder goes to the top level. Of two inside each other the one that
+    was there ``before`` goes, else the one with the lower id: a device that sends its move again keeps it."""
+    before = before or {}
+    folders = {key:item for key,item in items.items() if item['kind']=='folder'}
+    parents = {key:item['parent'] if item['parent'] in folders else None for key,item in folders.items()}
+    for key in sorted(parents):
+        path = [key]
+        while (above := parents[path[-1]]) is not None and above not in path:
+            path.append(above)
+        if above is not None:
+            ring = path[path.index(above):]
+            parents[min(ring,key=lambda each:(before.get(each,{}).get('parent')!=parents[each],each))] = None
+    return {key:{**item,'parent':parents[key]} if key in folders else item for key,item in items.items()}
+
+
+def _merged(here,there,before):
+    """What was changed here on what was changed there; the account's where both changed the same."""
+    return {**there,**{key:value for key,value in here.items() if there[key]==before.get(key,there[key])}}
 
 
 def _in_order(mine, theirs):
@@ -59,7 +84,7 @@ class NotesLayoutSync:
         return result
 
     @staticmethod
-    def validate(items):
+    def validate(items,before=None):
         if not isinstance(items,list) or len(items)>1000:
             raise ConnectError('The cloud folder list could not be read.')
         result = {}
@@ -96,17 +121,9 @@ class NotesLayoutSync:
                 else:
                     raise ValueError()
                 result[key] = deepcopy(item)
-            for key,item in result.items():
-                if item['kind']!='folder':
-                    continue
-                ancestor,visited = item['parent'],{key}
-                while ancestor is not None:
-                    if ancestor in visited or ancestor not in result or result[ancestor]['kind']!='folder':
-                        raise ValueError()
-                    visited.add(ancestor);ancestor = result[ancestor]['parent']
         except (KeyError,TypeError,ValueError):
             raise ConnectError('The cloud folder layout is invalid. Local folders are unchanged.') from None
-        return result
+        return _sound(result,before)
 
     @staticmethod
     def _apart(store,pages):
@@ -150,17 +167,22 @@ class NotesLayoutSync:
         ``pages``: (ids of the pages the account has, ids of those it can't be said of now); every other page stays
         here only. Without it all of them are the account's."""
         reply = self.request('GET','collections/notes-layout')
-        account = self.validate(reply.get('items'))
-        remote = {key:_known_fields(item) for key,item in account.items()}
-        if type(reply.get('revision')) is not int or reply['revision']<0:
-            raise ConnectError('The cloud folder revision could not be read.')
         row = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout'").fetchone()
         known = json.loads(row[0]) if row else {}
+        account = self.validate(reply.get('items'),known)
+        remote = {key:_known_fields(item) for key,item in account.items()}
+        listed = {row['uid']:_known_fields(row['data']) for row in reply['items']}      # as the Hub has it
+        if type(reply.get('revision')) is not int or reply['revision']<0:
+            raise ConnectError('The cloud folder revision could not be read.')
         if 'root' not in remote:
             # Every published layout has its root order. A list without one was never published, or was
             # reset: nothing in it says a folder was deleted, and this device's folders go up again.
             known = {}
-        local = self.snapshot(store)
+        local,noted = self.snapshot(store),store.folder_notes()
+        deleted = {key for key,what in noted.items() if what=='deleted'}
+        restored = {key for key,what in noted.items() if what=='back' and key in local}
+        # Not this device's to publish: the device that made it does, or it was deleted since.
+        came = {key for key,what in noted.items() if what!='back' and 'root' in remote}
         apart = self._apart(store,pages) if 'root' not in remote and not account_wins else set()
         incoming = {}
         for key,item in remote.items():
@@ -179,26 +201,29 @@ class NotesLayoutSync:
                 # Removed here since the last exchange: publish the delete
                 # instead of taking the folder back from the account, also
                 # when its name, icon or place changed there meanwhile.
-                if key in known:
+                if key in known or key in deleted:
                     continue
                 incoming[key] = item
-            elif local[key]==known.get(key):
+            elif local[key]==known.get(key) or key not in known:
+                # Unchanged here; or the first layout exchange, or a folder that
+                # came with a page just before this: nothing says this device
+                # changed anything, so the account's layout is taken as it is.
                 incoming[key] = item
-            elif not row or key not in known:
-                # The first layout exchange here, or a folder that came with a
-                # page just before this: nothing says this device changed
-                # anything since, so the account's layout is taken as it is,
-                # without copies.
-                incoming[key] = item
-            elif item!=known.get(key):
-                # Keep a concurrent local folder version before taking the cloud
-                # name/icon. Its pages remain in the original stable folder.
-                existing = local[key]
-                store.create_folder(existing['name'][:227]+' (other copy)',mark=existing['mark'])
-                incoming[key] = item
-        if incoming:
-            store._backup_before_v70_write()
+            elif item!=known[key]:
+                incoming[key] = _merged(local[key],item,known[key])
+        incoming.update((key,item) for key,item in _sound({**local,**incoming},known).items() if item!={**local,**incoming}[key])
+        # What this device and the account have in common, kept before anything else can fail: a pass that
+        # stops must not make an exchanged folder look like a new one.
+        common = {**known,**{key:item for key,item in remote.items()
+                            if key in incoming or key in local and item['kind']=='folder'}}
+        learned = 'root' in remote and not account_wins and common!=known
+        if incoming or learned:
+            if incoming:
+                store._backup_before_v70_write()
             with store.connection:
+                if learned:
+                    store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",
+                                             (json.dumps(common,allow_nan=False),))
                 for key,item in incoming.items():
                     if item['kind']=='root':
                         store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('sidebar-root-order',?)",
@@ -217,9 +242,14 @@ class NotesLayoutSync:
         # here too, whatever its name, icon, place or favourite is here. Its pages went to Recently Deleted
         # on their own records before this; one still in it was not deleted, and keeps the folder here until
         # it moves or goes. A folder inside it that was not deleted moves to the top level.
-        for key,item in known.items():
-            if key not in remote and item.get('kind')=='folder' and key in local and not store.list_notes(folder_id=key):
-                store.delete_folder(key)
+        elsewhere = {key for key,item in known.items() if item['kind']=='folder'}|came
+        if not row and 'root' in remote:
+            # Never exchanged (an older library): a folder whose pages the account deleted was the account's.
+            elsewhere |= {note.folder_id for note in store.list_notes(deleted=True)
+                          if note.folder_id and note.id in store.account_deletions()}
+        for key in sorted(elsewhere.intersection(local).difference(restored)):
+            if (key not in remote or key in deleted) and not store.list_notes(folder_id=key):
+                store.delete_folder(key,elsewhere=key not in deleted)
         if not publish:
             return
         if account_wins:
@@ -233,27 +263,51 @@ class NotesLayoutSync:
         # A folder deleted on another device that is kept here (it still holds pages, or changed
         # here) stays on this device only: publishing it would bring it back on every device.
         # Folders inside it stay here too, so the account never names a missing parent.
-        withheld = {key for key,item in current.items()
-                    if item['kind']=='folder' and (key in known and key not in remote or key in apart)}
+        # One that was renamed, marked or moved here after that, or got another folder, is the person's
+        # again, and is published.
+        held = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout-held'").fetchone()
+        held = json.loads(held[0]) if held else {}
+        again = restored|{key for key,item in held.items() if key in current and any(
+            current[key][field]!=item[field] for field in ('name','mark','parent','favorite'))}
+        absent = {key for key,item in current.items() if item['kind']=='folder'
+                  and (key not in remote and (key in known or key in came) or key in apart)}
+        for key,item in current.items():
+            if item['kind']=='folder' and key not in absent and item['parent']!=known.get(key,{}).get('parent'):
+                while (key := current[key]['parent']) is not None:
+                    again.add(key)
+        withheld = absent-(again-apart)
         while grown := {key for key,item in current.items()
                         if item['kind']=='folder' and item['parent'] in withheld} - withheld:
             withheld |= grown
         shown = {key:item for key,item in current.items() if key!='root' and key not in withheld}
         there = remote.get('root',{}).get('order')
         mine,needed = self._shared_order(current['root']['order'],there,withheld,pages)
-        changes = [{'op':'delete','uid':key} for key in remote if key not in current and key in known]
-        if needed or changes or any(remote.get(key)!=item for key,item in shown.items()):
+        # A device that always puts its own order back (an earlier version) is not answered for ever.
+        sent = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout-sent'").fetchone()
+        sent,this = json.loads(sent[0]) if sent else ['',0],digest(mine)
+        if needed and there is not None:
+            sent = [this,sent[1]+1 if sent[0]==this else 1]
+            needed = sent[1]<=3
+        changes = [{'op':'delete','uid':key} for key in listed if key not in current and (key in known or key in deleted)]
+        if needed or changes or any(listed.get(key)!=item for key,item in shown.items()):
             shown['root'] = {**current['root'],'order':self._with_theirs(store,mine,there,pages)}
         changes = [{'op':'upsert','uid':key,'data':{**account.get(key,{}),**item}}
-                   for key,item in shown.items() if remote.get(key)!=item]+changes
+                   for key,item in shown.items() if listed.get(key)!=item]+changes
         if changes:
             result = self.request('POST','collections/notes-layout',{'base_revision':reply['revision'],'changes':changes})
             if result.get('conflict'):
                 raise ConnectError('Folders changed on another device during sync. The next sync will merge them.')
             accepted = {key:_known_fields(item) for key,item in self.validate(result.get('items')).items()}
-            if any(accepted.get(key)!=item for key,item in shown.items()):
-                raise ConnectError('The Hub did not confirm the folder layout.')
+        # What was sent is the account's now; what another device wrote meanwhile is taken on the next pass.
         layout = json.dumps(current,allow_nan=False)
-        if not row or row[0] != layout:     # any write in the library starts the next pass
+        kept = {key:current[key] for key in withheld-apart}
+        done = [FOLDER_KEY+key for key,what in noted.items() if what!='deleted' or key in current]
+        if not row or row[0]!=layout or learned or held!=kept or done or needed:     # any write in the library starts the next pass
             with store.connection:
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(layout,))
+                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout-held',?)",(json.dumps(kept),))
+                store.connection.executemany('DELETE FROM metadata WHERE key=?',[(key,) for key in done])
+                if needed and there is not None:
+                    store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout-sent',?)",(json.dumps(sent),))
+        if changes and any(accepted.get(key)!=item for key,item in shown.items()):
+            raise ConnectError('The Hub did not confirm the folder layout.')
