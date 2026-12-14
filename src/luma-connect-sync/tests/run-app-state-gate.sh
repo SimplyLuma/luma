@@ -19,7 +19,7 @@ echo "$commit" > "$root/runs/$commit/commit"
 chown -R 1000:1000 "$root/runs/$commit"
 systemctl reset-failed "$unit" 2> /dev/null || true
 systemd-run -q --unit "$unit" --collect -p TimeoutStopSec=60 -p ExecStop="/usr/bin/podman stop -t 5 $unit" \
-    podman run --rm --init --name "$unit" --cpus 12 --network none -u 1000 -w /tree -v "$root/trees/$commit:/tree:ro" -v "$root/old:/old:ro" \
-    -v "$root/runs/$commit:/out" --tmpfs /tmp:size=8g,mode=1777 -e HOME=/home/conform -e TMPDIR=/tmp -e PYTHONPATH=.:tests \
+    podman run --rm --init --name "$unit" --cpus 12 --network none -u 1000 -w /tree -v "$root/trees/$commit:/tree:ro,z" -v "$root/old:/old:ro,z" \
+    -v "$root/runs/$commit:/out:z" --tmpfs /tmp:size=8g,mode=1777 -e HOME=/home/conform -e TMPDIR=/tmp -e PYTHONPATH=.:tests \
     -e PYTHONDONTWRITEBYTECODE=1 -e LUMA_OLD_SYNC=/old "$image" nice -n 15 python3 -W ignore tests/app_state_gate.py /out "$@"
 echo "$unit"
