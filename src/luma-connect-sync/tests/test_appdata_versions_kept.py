@@ -138,6 +138,5 @@ class KeptTests(one.OneStateTests):
         self.assertEqual(self.a.appdata.look(self.a.target(APP), None)["tied"], ["db"])
 
 
-del one.OneStateTests
 if __name__ == "__main__":
     unittest.main()

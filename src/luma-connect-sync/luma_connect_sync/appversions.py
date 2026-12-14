@@ -74,9 +74,9 @@ class Versions:
             files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
             out.append({"label": version.name, "device": device, "at": at, "files": files[:50]})
         told = self.local.get(f"copies:{app}", {})
-        now = {row["label"]: told.get(row["label"]) or self.now() for row in out}
-        if now != told:
-            self.local.put(f"copies:{app}", now)            # the person sees them in Settings from now on
+        now, agree = {row["label"]: told.get(row["label"]) or self.now() for row in out}, self._clocks_agree()
+        if (noted := {label: at for label, at in now.items() if agree or label in told}) != told:
+            self.local.put(f"copies:{app}", noted)          # the person sees them in Settings from now on
         for row in out:
             row["kept_until"] = now[row["label"]] + VERSION_DAYS * 86400
         return sorted(out, key=lambda v: -v["at"])
@@ -134,10 +134,14 @@ class Versions:
         """Keep a state whole before another takes its place. Nothing else has happened yet: stopped here, it is kept twice
         under one name at most."""
         state = manifest.get("state") or state_of(manifest, None).id          # type: ignore[union-attr]
-        was = self.engine.get(target.zone, f"version:{state}")[1]
+        was = self._versions(target, own=True).get(state)
+        # A device's versions are in the order they were kept in, whatever its clock did in between.
+        before = [row["kept"] for one, row in self._versions(target, own=True).items() if one != state and row.get("device") == manifest.get("device", "")]
+        kept, sure = max([self._moment(), *(at + 1 for at in before)]), self._clocks_agree()
+        dates = {"kept": kept, "seen": None if notice else self._moment(), "sure": sure}
         if was and self._readable(target, state):       # replaced once more: its time here starts again, and a choice stays one
-            again = {**was, "kept": self.now(), "seen": None if notice else self.now(), "winner": winner, "picked": picked or bool(was.get("picked"))}
-            if (again["seen"] is None, again["picked"]) != (was.get("seen") is None, bool(was.get("picked"))) or self.now() - was["kept"] > 600:
+            again = {**was, **dates, "winner": winner, "picked": picked or bool(was.get("picked"))}
+            if (again["seen"] is None, again["picked"]) != (was.get("seen") is None, bool(was.get("picked"))) or abs(kept - was["kept"]) > 600:
                 self.engine.save(target.zone, f"version:{state}", again)
                 self.changed(target.app)
             return
@@ -145,8 +149,8 @@ class Versions:
             manifest = self._carried(target, {**manifest, "state": state}, label)
         record = {"state": state, "snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": manifest.get("device", ""),
                   "device_name": manifest.get("_device_name") or (self.device_name if manifest.get("device") == self.device else ""),
-                  "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or manifest.get("created") or self.now(), "kept": self.now(), "size": travels(manifest), "winner": winner,
-                  "seen": None if notice else self.now(), "picked": picked,
+                  "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or manifest.get("created") or self._moment(), "size": travels(manifest), "winner": winner,
+                  **dates, "picked": picked,
                   "large": sorted({(entry["h"], entry["large"], entry["s"]) for rows in (manifest["files"], *manifest["arch_files"].values())
                                    for entry in rows.values() if entry.get("large")})[:200]}
         if not travels(manifest) and not any(entry["t"] != "d" for entry in view(manifest, self.arch).values()) and \
@@ -189,9 +193,28 @@ class Versions:
         finally:
             uploads.close()
 
-    def _versions(self, target: Target) -> dict[str, dict]:
+    def _versions(self, target: Target, own: bool = False) -> dict[str, dict]:
+        """{state id: record} of what is kept. ``own``: also the account's own state, where it is kept, too."""
         zone = self._zone(target)
-        return {state: row for state, row in zone.versions.items() if state != (zone.head or {}).get("state")}      # type: ignore[misc]
+        return {state: row for state, row in zone.versions.items() if own or state != (zone.head or {}).get("state")}      # type: ignore[misc]
+
+    def _seen_since(self, target: Target, rows: dict[str, dict]) -> dict[str, int]:
+        """{state id: when its VERSION_DAYS began}. The record's date counts where both clocks of the device that wrote it
+        agreed; else it is any number, and the time counts since this device first had it, by two clocks that agree here."""
+        noted, agree, out = self.local.get(f"dated:{target.app}", {}), self._clocks_agree(), {}
+        dated = {}
+        for state, row in rows.items():
+            if not row.get("seen"):
+                continue
+            if row.get("sure") and row["seen"] <= self.now() + AHEAD:
+                out[state] = row["seen"]
+            elif state in noted and noted[state][0] == row["seen"]:
+                dated[state], out[state] = noted[state], noted[state][1]
+            elif agree:
+                dated[state], out[state] = [row["seen"], self.now()], self.now()
+        if dated != noted:
+            self.local.put(f"dated:{target.app}", dated)
+        return out
 
     def _zone(self, target: Target) -> records.Zone:
         """The app's records in the account, checked: what is bad is named in the log, the rest counts."""
@@ -199,6 +222,16 @@ class Versions:
         for error in zone.bad.values():
             log.warning("%s: %s", target.app, error)
         return zone
+
+    def _head(self, label: str) -> tuple[int, dict | None]:
+        """(version, the record) of the account's state. A bad one is none here; a sync stops for it before (Zone.stop)."""
+        at, value = self.engine.get(label, "head")[:2]
+        try:
+            if label.startswith("appstate:"):
+                return at, records.read_head(value) if value is not None else None     # type: ignore[return-value]
+        except records.BadRecord:
+            return at, None
+        return at, value if isinstance(value, dict) and isinstance(value.get("snapshot"), str) and isinstance(value.get("manifest"), list) else None
 
     def _only_copies(self, target: Target, row: dict) -> int:
         """How many large files the version names that no other place is known to have: not this device's folder, nor, by the
@@ -218,12 +251,12 @@ class Versions:
         target = self._target(app)
         rows = self._versions(target)
         only = {state: self._only_copies(target, row) for state, row in rows.items()}
-        newest: dict[str, tuple[int, str]] = {}
+        since, newest = self._seen_since(target, rows), {}      # type: ignore[var-annotated]
         for state, row in rows.items():
             newest[row.get("device", "")] = max(newest.get(row.get("device", ""), (0, "")), (row.get("kept", 0), state))
         return sorted(({"id": state, "device": row.get("device_name") or row.get("device", ""), "time": row.get("time", 0),
                         "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state],
-                        "until": row["seen"] + VERSION_DAYS * 86400 if row.get("seen") and newest[row.get("device", "")][1] != state and not only[state] else None}
+                        "until": since[state] + VERSION_DAYS * 86400 if state in since and newest[row.get("device", "")][1] != state and not only[state] else None}
                        for state, row in rows.items()), key=lambda row: -row["time"])
 
     def _version(self, target: Target, state: str) -> dict:
@@ -250,7 +283,7 @@ class Versions:
         manifest = self._version(target, state)
         self._recover(target)
         self._settle(target)
-        at, head = self.engine.get(target.zone, "head")
+        at, head = self._head(target.zone)
         if self._sweeping(head):                                    # type: ignore[arg-type]
             return None
         account = self.remote_manifest(target, head)                # type: ignore[arg-type]
@@ -353,11 +386,11 @@ class Versions:
         info = self.engine.zone(target.zone, create=False) if target.syncs else None
         if info is None:
             return 0
-        head = self.engine.get(target.zone, "head")[1]
+        head = self._head(target.zone)[1]
         if not head or self._sweeping(head) or not force and not head.get("sweep") and self.local.get(f"swept:{target.app}") == head.get("snapshot"):
             return 0
         self.engine.fetch(target.zone)
-        head, zone = self.engine.get(target.zone, "head")[1] or {}, info["zone"]
+        head, zone = self._head(target.zone)[1] or {}, info["zone"]
         plain = {key: value for key, value in head.items() if key != "sweep"}
         if not head or self._sweeping(head) or self.use_log.now() is None:
             return 0
@@ -476,7 +509,7 @@ class Versions:
         else:
             states = [state] if state in rows and not rows[state].get("seen") else []
         for one in states:
-            self.engine.save(target.zone, f"version:{one}", {**rows[one], "seen": self.now()})
+            self.engine.save(target.zone, f"version:{one}", {**rows[one], "seen": self._moment(), "sure": self._clocks_agree()})
         if states or state.startswith("both-"):
             self.changed(target.app)
 
@@ -531,7 +564,7 @@ class Versions:
         mine = sorted((row for row in versions.values() if row.get("device") == self.device and not row.get("seen")), key=lambda row: -row["kept"])
         if not mine:
             return None
-        lately = [row for row in versions.values() if not row.get("picked") and self.now() - row["kept"] < FLIP_DAYS * 86400]
+        lately = [row for row in versions.values() if not row.get("picked") and abs(self.now() - row["kept"]) < FLIP_DAYS * 86400]
         pair = {row["device"]: row.get("device_name", "") for row in lately}
         if len(lately) >= FLIPS and len(pair) > 1:
             both = "both-" + hashlib.sha256(" ".join(sorted(pair)).encode()).hexdigest()[:16]
@@ -580,15 +613,18 @@ class Versions:
 
     def other_state(self, app) -> dict | None:
         """The newest other version the app hasn't merged yet: {id, device, time}. The same one until merged(), whatever comes
-        or is tidied away meanwhile: the app may be in the middle of it. Only a person's Delete here ends it early."""
+        or is tidied away meanwhile: the app may be in the middle of it. A person's Delete here ends it early, and a state
+        taken from another device that merged it."""
         target = self._target(app)
         key, zone = f"offered:{target.app}", self.engine.zone_id(target.zone)
         given = self.local.get(key)
         rows = self._versions(target)
-        if given and given["zone"] == zone and ((self._opened(target) / given["row"]["id"]).is_dir() or given["row"]["id"] in rows):
-            return given["row"]
         done = self.local.get(f"merged:{target.app}", [])
         shared = [one for one in (self.base_manifest(target) or {}).get("merged") or [] if one not in rows or not self._holds_for_it(target, rows[one])]
+        if given and given["row"]["id"] in shared:      # merged on another device, and this one has taken what came of it
+            self.local.delete(key)
+        elif given and given["zone"] == zone and ((self._opened(target) / given["row"]["id"]).is_dir() or given["row"]["id"] in rows):
+            return given["row"]
         row = next(({name: row[name] for name in ("id", "device", "time")} for row in self.versions(target)
                     if row["id"] not in done and row["id"] not in shared and not rows[row["id"]].get("picked")), None)
         if row:

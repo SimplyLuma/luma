@@ -132,6 +132,7 @@ class VersionRecord(TypedDict, total=False):
     winner: str
     seen: int | None
     picked: bool
+    sure: bool                          # both clocks of the device that wrote ``kept`` and ``seen`` agreed then
     large: list[list]                   # [[digest, device, size]]: large files that are kept with it, each on its device
 
 
@@ -347,7 +348,7 @@ _HEAD = {"snapshot": _state_id, "manifest": _own_pieces, "owner": _text, "device
          "created": _time, "since": _maybe(_time), "version": _text, "version_date": _time, "bytes": _number,
          "old": lambda v: v is None or v == "" or type(v) is str and _PARENT.match(v) is not None, "sweep": _maybe(_sweep)}
 _VERSION = {"state": _state_id, "snapshot": _state_id, "manifest": _own_pieces, "device": lambda v: v == "" or _device(v), "device_name": _text,
-            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool,
+            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool, "sure": lambda v: type(v) is bool,
             "large": lambda v: type(v) is list and len(v) <= 1000 and all(
                 type(row) is list and len(row) == 3 and type(row[0]) is str and _ID.match(row[0]) is not None and _device(row[1]) and _number(row[2]) for row in v)}
 _OLD = {"old": _maybe(_state_id), "snapshot": _maybe(_state_id), "manifest": _maybe(_own_pieces),

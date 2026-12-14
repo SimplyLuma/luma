@@ -18,6 +18,19 @@ def sync_folder(folder: Path) -> None:
         os.close(descriptor)
 
 
+def write_note(path: Path, data: str | bytes) -> None:
+    """A note of this service's own, 0o600: after a power cut it is the one before or this one, never an empty file."""
+    temporary = path.with_name(f"{path.name}.tmp")
+    temporary.unlink(missing_ok=True)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(data.encode() if isinstance(data, str) else data)
+        stream.flush()
+        os.fsync(descriptor)
+    os.replace(temporary, path)
+    sync_folder(path.parent)
+
+
 def sync_tree(folder: Path) -> None:
     """Every file and folder in it is on the disk, contents and names. Raises OSError where that can't be had."""
     if sys.platform == "linux":

@@ -45,7 +45,7 @@ class OldPlace:
         if info.get("v") != 3:
             self.set_info(target.app, v=3, **self._moved(target, info))
         elif info.get("own") and (base := str(info.get("base") or "").removeprefix("old:")) and base not in (info["own"], info.get("old")):
-            mirrored = self.engine.get(target.old_zone, "head")[1] or {}
+            mirrored = self._head(target.old_zone)[1] or {}
             if base in (mirrored.get("snapshot"), mirrored.get("parent")):
                 # An older Luma ran here again meanwhile. It went on from the old place and from this folder.
                 self.set_info(target.app, base=info["own"], back=info["own"], old=base, olds=self._olds(base, mirrored))
@@ -56,7 +56,7 @@ class OldPlace:
             return {}
         self._manifest_path(target).write_bytes(old.read_bytes())
         self._manifest_path(target).chmod(0o600)
-        mirrored = self.engine.get(target.old_zone, "head")[1] or {}
+        mirrored = self._head(target.old_zone)[1] or {}
         ran = float(self.local.get(f"opened:{target.app}", 0) or 0) >= float(info.get("last_synced") or 0) > 0
         return {"base": f"old:{base}", "old": base, "olds": self._olds(base, mirrored),
                 "ran": [mirrored.get("snapshot") != base or bool(mirrored.get("opened", True)), ran]}
@@ -100,7 +100,7 @@ class OldPlace:
             return False
         if parent and parent == record["old"]:
             return True
-        newest = self.engine.get(target.old_zone, "head")[1] or {}
+        newest = self._head(target.old_zone)[1] or {}
         was = record.get("era")
         return newest.get("snapshot") == old and isinstance(was, dict) and any(was.get(key) == value for key, value in self._era(target).items())
 
@@ -157,7 +157,7 @@ class OldPlace:
 
     def _old_copy(self, target: Target) -> dict | None:
         """The old place's state, if it can be read whole."""
-        old = self.engine.get(target.old_zone, "head")[1]
+        old = self._head(target.old_zone)[1]
         if not old:
             return None
         if self.engine.zone(target.old_zone, create=False) is None:
@@ -180,7 +180,7 @@ class OldPlace:
 
     def _old_head(self, target: Target, head: dict | None) -> dict | None:
         """The old place's state, if this device and the account don't know it yet."""
-        mirrored = self.engine.get(target.old_zone, "head")[1]
+        mirrored = self._head(target.old_zone)[1]
         if mirrored and mirrored["snapshot"] in {self.info(target.app).get("old"), *self._settled_olds(target, head)[1]}:
             return None
         return self._old_copy(target)
@@ -233,7 +233,7 @@ class OldPlace:
         self._tell_old(target, head)
         since = (head or {}).get("since")
         if since and not self.older_luma() and self._aged() and self.now() - since > OLD_PLACE_DAYS * 86400 and self.engine.zone(target.old_zone, create=False) is not None:
-            old = self.engine.get(target.old_zone, "head")[1]
+            old = self._head(target.old_zone)[1]
             if not old or self.now() - int(old.get("created") or 0) > OLD_PLACE_DAYS * 86400:
                 self.engine.delete_zone(target.old_zone)
                 log.info("%s: the place older versions used is emptied", target.app)

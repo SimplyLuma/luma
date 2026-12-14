@@ -81,7 +81,7 @@ class Journal:
 
     def _settle(self, target: Target) -> None:
         """What a stop left and only the account can tell, or has to take in, before the folder is read. The app is closed."""
-        note, head = self.info(target.app).get("next"), self.engine.get(target.zone, "head")[1] or {}
+        note, head = self.info(target.app).get("next"), self._head(target.zone)[1] or {}
         if note and note["owner"] == target.owner and note["snapshot"] in (head.get("snapshot"), *(head.get("line") or [])):
             self._done(target, note)        # it was sent, and others may have sent since
         elif note:
@@ -100,7 +100,7 @@ class Journal:
                     self.keep_version(target, rel, target.folder / rel, f"{self.device_name or 'this device'} (replaced)")
         look = self.look(target, None)
         if not app_is_foreign and any(entry["t"] != "d" for entry in view(look, self.arch).values()):
-            at, head = self.engine.get(target.zone, "head")
+            at, head = self._head(target.zone)
             if self._sweeping(head):
                 raise SnapshotAborted("another device tidies this app's versions up")
             _snapshot, mine = self.snapshot(target, None, None, look=look)

@@ -219,14 +219,20 @@ class Engine:
 
     def _went_back(self, now: dict[str, int], listed: set[str]) -> None:
         """A zone is listed with a lower sequence than before only by a Hub that was restored: it is read again from the
-        start, and what the Hub hasn't any more is sent again (behind). A zone that is gone was deleted, unless others went
-        back in the same listing; then it is as if it never was (lost)."""
+        start, and what the Hub hasn't any more is sent again (behind). A zone that is gone was deleted, unless the Hub
+        went back: others did in the same listing, or the account is at a lower sequence than was seen. Then it is as if it
+        never was (lost)."""
         was = self.local.seqs()
         back = [zone for zone, seq in now.items() if seq < was.get(zone, 0)]
         for zone in back:
             log.warning("the Hub went back to an earlier state of a zone")
             self.local.set_token(zone, 0)
-        if back and (lost := set(was) - listed):
+        lost = set(was) - listed
+        if lost and not back:
+            seq = self.hub.get("account").get("seq")        # asked once for each time a zone is gone
+            back = [*lost] if isinstance(seq, int) and seq < max(was.values()) else []
+        if back and lost:
+            log.warning("the Hub went back to before a zone was made")
             self.local.put("zones_lost", sorted({*self.local.get("zones_lost", []), *lost}))
         if now != was:
             self.local.set_seqs(now, only=True)

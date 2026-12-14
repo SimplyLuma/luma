@@ -48,7 +48,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import appdata_records as records, apps, crypto, digests
-from .appdisk import sync_folder, sync_tree
+from .appdisk import sync_folder, sync_tree, write_note
 from .account import SyncStateError
 from .appstate import Act, covered, decide, Decision, DEVICE, EXCLUDED, State, UNREADABLE
 from .appuse import later, parse as parse_use, UseLog
@@ -357,11 +357,7 @@ class AppData(Journal, Versions, OldPlace):
             return None
 
     def _keep_base(self, target: Target, manifest: dict, snapshot: str) -> None:
-        path = self._manifest_path(target)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(manifest))
-        os.chmod(temporary, 0o600)
-        temporary.replace(path)
+        write_note(self._manifest_path(target), json.dumps(manifest))
         self.set_info(target.app, base=snapshot, own=snapshot, back=None, owner=target.owner, folder=_inode(target.folder), next=None)
 
     def _away(self, target: Target, base: dict) -> bool:
@@ -599,7 +595,7 @@ class AppData(Journal, Versions, OldPlace):
                 "version_date": manifest.get("version_date", 0), "version": manifest.get("version", ""), "state": manifest.get("state", ""), "old": self.info(target.app).get("old"),
                 "since": self.info(target.app).get("since_new") or self.now(),
                 "bytes": travels(manifest)}
-        if last := self.engine.get(target.zone, "head")[1]:
+        if last := self._head(target.zone)[1]:
             head["line"] = [last["snapshot"], *(last.get("line") or [])][:LINE]
         self._note(target, manifest, snapshot, _inode(target.folder), self._uses, sent=True)
         ok, _current = self.engine.save(target.zone, "head", head)
@@ -934,6 +930,11 @@ class AppData(Journal, Versions, OldPlace):
         at = self.use_log.now()
         return at is not None and abs(at / 1000 - time.time()) < 86400
 
+    def _moment(self) -> int:
+        """Seconds, for what others compare: the Hub's clock, also where this device's own is another."""
+        at = self.use_log.now()
+        return int(at / 1000) if at is not None else int(time.time())
+
     def _aged(self) -> bool:
         """Whether anything may go by its age now: both clocks agree, and did on an earlier day, too (every sync looks). One
         jump of the Hub's clock or of this device's is never enough."""
@@ -1222,9 +1223,9 @@ class AppData(Journal, Versions, OldPlace):
         """Whether the account's state is still the one seen before ``state`` was kept: no sweep began since, so every piece
         of it is there and stays. Otherwise it is kept once more, and one that lacks pieces goes."""
         self.engine.fetch(target.zone)
-        if self.engine.get(target.zone, "head")[0] == at:
+        if self._head(target.zone)[0] == at:
             return True
-        if state and self.engine.get(target.zone, f"version:{state}")[1] and not self._sweeping(self.engine.get(target.zone, "head")[1]) \
+        if state and self.engine.get(target.zone, f"version:{state}")[1] and not self._sweeping(self._head(target.zone)[1]) \
                 and not self._readable(target, state):
             self.engine.save(target.zone, f"version:{state}", None)
         return False
@@ -1350,7 +1351,7 @@ class AppData(Journal, Versions, OldPlace):
             self.changed(app)                   # a version was kept, seen or deleted somewhere
         if quiet:
             self._settle(target)
-        head = self.engine.get(target.zone, "head")[1]
+        head = self._head(target.zone)[1]
         if self.use_log.waiting(app):
             self.engine.refresh_zones()             # any answer of the Hub after the use gives it its time
         self._turned_up(target)
@@ -1395,7 +1396,7 @@ class AppData(Journal, Versions, OldPlace):
             return self._state(app, "synced", reason="", from_device=(head or {}).get("device_name", ""))
         for _attempt in range(6):
             info, label = self.info(app), target.zone
-            at, head = self.engine.get(target.zone, "head")
+            at, head = self._head(target.zone)
             fresh_head = bool(head) and head["snapshot"] != base_id
             if base and base_id == f"old:{info.get('old')}":
                 base = self.base_manifest(target)
@@ -1470,7 +1471,7 @@ class AppData(Journal, Versions, OldPlace):
                                                    remote if fresh_head and label == target.zone else None)
                 if self.publish(target, snapshot, manifest):
                     again = False
-                    self._adopt_state(target, self.engine.get(target.zone, "head")[1], manifest, manifest)      # type: ignore[arg-type]
+                    self._adopt_state(target, self._head(target.zone)[1], manifest, manifest)      # type: ignore[arg-type]
                     base_id, base = snapshot, self.base_manifest(target)
                     continue
             else:
