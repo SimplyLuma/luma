@@ -166,14 +166,28 @@ async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
                 };
                 o.insert(k.to_string(), v);
             }
+            // Listen before casting: a screen that answers at once can end the session before Cast returns.
+            let rule = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender("org.projectluma.Beam1")
+                .map_err(e)?
+                .interface("org.projectluma.Beam1.Session")
+                .map_err(e)?
+                .member("StateChanged")
+                .map_err(e)?
+                .build();
+            let mut states = zbus::MessageStream::for_match_rule(rule, conn, None).await.map_err(e)?;
             let (path,): (zbus::zvariant::OwnedObjectPath,) = p.call("Cast", &(arg(1)?, arg(2)?, o)).await.map_err(e)?;
             println!("{}", path.as_str());
             let s = zbus::Proxy::new(conn, "org.projectluma.Beam1", path.clone(), "org.projectluma.Beam1.Session").await.map_err(e)?;
-            let mut states = s.receive_signal("StateChanged").await.map_err(e)?;
             loop {
                 tokio::select! {
                     m = states.next() => {
                         let Some(m) = m else { break };
+                        let m = m.map_err(e)?;
+                        if m.header().path().map(|p| p.as_str()) != Some(path.as_str()) {
+                            continue;
+                        }
                         let (state, reason): (String, String) = m.body().deserialize().map_err(e)?;
                         println!("{state} {reason}");
                         if state == "ended" {

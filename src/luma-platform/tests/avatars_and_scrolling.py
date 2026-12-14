@@ -32,9 +32,9 @@ def settle(seconds: float = 0.3) -> None:
 
 
 INITIALS = {
-    "Nick McMillan": "NM",
-    "Nick": "N",
-    "nick mcmillan": "NM",
+    "Sam Rivera": "SR",
+    "Sam": "S",
+    "sam rivera": "SR",
     "Alexandra Montgomery-Richardson": "AM",
     "Dr. Priya Raman": "PR",
     "Martin Luther King Jr.": "MK",
@@ -55,7 +55,7 @@ INITIALS = {
     "   ": "",
 }
 KINDS = {
-    "Nick McMillan": "initials",
+    "Sam Rivera": "initials",
     "+1 (512) 555-0147": "person",
     "+15125550147": "person",
     "512-555-0147": "person",
@@ -75,7 +75,7 @@ for name, expected in KINDS.items():
         failures.append(f"kind of {name!r}: {avatar_kind(name)!r}, expected {expected!r}")
 if avatar_kind("Weekend Crew", group=True) != "group":
     failures.append("a group is drawn as a group")
-if avatar_tone("Nick McMillan") != avatar_tone("nick  mcmillan"):
+if avatar_tone("Sam Rivera") != avatar_tone("sam  rivera"):
     failures.append("the tone is stable across spacing and case")
 
 app = Adw.Application(application_id="org.projectluma.AvatarScrollTest", flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -83,13 +83,13 @@ assert app.register(None)
 install_appkit()
 
 # Each avatar shows exactly one of: initials, a glyph, a photo.
-for name, group, kind in (("Nick McMillan", False, "initials"), ("72975", False, "business"),
+for name, group, kind in (("Sam Rivera", False, "initials"), ("72975", False, "business"),
                           ("+1 (512) 555-0147", False, "person"), ("Hive Cow Collective", True, "group")):
     avatar = Avatar(name, medium=True, group=group)
     child = avatar.get_first_child()
     if avatar.kind != kind or child.get_next_sibling() is not None:
         failures.append(f"{name}: kind {avatar.kind}")
-    if kind == "initials" and not (isinstance(child, Gtk.Label) and child.get_label() == "NM"):
+    if kind == "initials" and not (isinstance(child, Gtk.Label) and child.get_label() == "SR"):
         failures.append(f"{name}: initials label {child}")
     if kind != "initials" and not (isinstance(child, Gtk.Image) and child.get_icon_name() in AVATAR_GLYPHS.values()):
         failures.append(f"{name}: glyph {child}")

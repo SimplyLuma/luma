@@ -81,6 +81,23 @@ class IndexerTests(unittest.TestCase):
         cached = self.indexer.scan_async(self.source.id).result(timeout=10)
         self.assertEqual((cached.indexed, cached.unchanged), (0, 2))
 
+    def test_songs_scanned_without_tags_are_read_once_more(self) -> None:
+        self.assertFalse(self.store.consume_untagged_scan(True), "an empty library has nothing to read again")
+        self.assertFalse(self.store.consume_untagged_scan(False))
+        (self.music / "track.mp3").write_bytes(b"not parsed by the basic reader")
+        self.assertFalse(self.indexer.reads_tags)
+        self.indexer.scan_async(self.source.id).result(timeout=10)
+        self.assertFalse(self.store.consume_untagged_scan(False))
+        self.assertTrue(self.store.consume_untagged_scan(True))
+        self.assertFalse(self.store.consume_untagged_scan(True))
+        again = self.indexer.scan_async(self.source.id, force=True).result(timeout=10)
+        self.assertEqual((again.indexed, again.unchanged), (1, 0))
+
+    def test_songs_with_a_sample_rate_are_not_read_again(self) -> None:
+        self._wav(self.music / "Harbour Light.wav")
+        self.indexer.scan_async(self.source.id).result(timeout=10)
+        self.assertFalse(self.store.consume_untagged_scan(True))
+
     def test_non_audio_files_are_ignored(self) -> None:
         (self.music / "notes.txt").write_text("not music")
         result = self.indexer.scan_async(self.source.id).result(timeout=10)

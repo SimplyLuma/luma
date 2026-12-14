@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A tooltip leaves its target when the target is disposed, and a finger never shows it."""
+"""A tooltip leaves its target when the target is disposed, and a finger never shows it; focus shows it only with keys."""
 import gc
 import time
 import gi
@@ -62,6 +62,16 @@ def main():
     for tip in tips:
         assert tip.get_parent() is None, "a tooltip must not outlive its target as its child"
         assert not tip.get_visible()
+
+    # Focus a page change moved here names nothing; focus moved with keys does.
+    for keys in (False, True):
+        tip = fill()[-1]
+        settle()
+        window.set_focus_visible(keys)
+        tip.get_parent().grab_focus()
+        assert bool(tip._timer or tip.get_visible()) is keys, f"focus {'by' if keys else 'without'} keys"
+        while (child := box.get_first_child()) is not None:
+            box.remove(child)
 
     assert _touch(Controller(Device(Gdk.InputSource.TOUCHSCREEN)))
     assert not _touch(Controller(Device(Gdk.InputSource.MOUSE)))
