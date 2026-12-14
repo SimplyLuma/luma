@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import threading
 import time
 from contextlib import contextmanager
@@ -506,7 +507,7 @@ class Sync:
                 self._peers_changed(listing)
                 self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
-                whole = not self.local.get("app_data_failed") and (
+                whole = not self._apps_failed() and (
                     self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed)
                 self.local.put("cycle_seq", seq_at_start if whole else None)
                 self.local.put("cycle_local", self.local_fingerprint())
@@ -999,8 +1000,8 @@ class Sync:
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
                 continue
-            except (OSError, CryptoError, ValueError, KeyError, TypeError, OverflowError) as error:
-                # A file that can't be read, a full disk, a state that makes no sense: the other apps go on.
+            except (OSError, CryptoError, ValueError, KeyError, TypeError, OverflowError, RuntimeError, subprocess.SubprocessError) as error:
+                # A file that can't be read, a full disk, a state that makes no sense, no answer from its sign-in helper: the others go on.
                 log.warning("%s: not synced this time: %s: %s", app, type(error).__name__, error)
                 failed[app] = target.name or app
                 continue
@@ -1013,6 +1014,11 @@ class Sync:
         self.local.put("app_data_failed", failed)       # said by get_state, and the next cycle isn't idle
         if waiting and self.watcher is not None:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
+
+    def _apps_failed(self) -> list[str]:
+        """Names of the apps whose data couldn't be synced in the last pass; none while app data doesn't sync here."""
+        on = self.settings()["categories"].get("app_data", True) and not _held(self, "app_data")
+        return sorted(self.local.get("app_data_failed", {}).values()) if on else []
 
     def _ask_for_update(self, app: str, kind: str) -> None:
         """Data from a newer version of the app waits for this device's app to update (an older app may not read it).
@@ -1306,7 +1312,7 @@ class Sync:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
-        failed = sorted(self.local.get("app_data_failed", {}).values()) if settings["categories"].get("app_data", True) else []
+        failed = Sync._apps_failed(self)
         if failed and not attention:
             others = f" and {len(failed) - 1} more app{'s' if len(failed) > 2 else ''}" if failed[1:] else ""
             attention = {"reason": "app_data", "detail": f"{failed[0]}{others} couldn’t sync. Luma tries again by itself."}

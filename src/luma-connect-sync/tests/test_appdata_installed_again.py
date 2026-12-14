@@ -41,6 +41,12 @@ class Tests(test_appdata_gone.GoneTests):
                         self.assertIn(text, kept)
                 self.disk.rename(self.disk.with_name(f"disk{number}"))
 
+    def test_it_wrote_only_caches(self) -> None:
+        self.again({"cache/x": "cache"})
+        (self.folder / "data").mkdir()
+        self.sync(self.a, self.b, self.a, self.b)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({**OLD, "cache/x": "cache"}, OLD))
+
     def test_the_other_device_went_on(self) -> None:
         self.again({WORK: "empty library"})
         self.put(self.b, WORK, "more work")

@@ -779,8 +779,8 @@ class AppData:
     def _away(self, target: Target, base: dict) -> bool:
         """The app's folder is missing, or another one than was synced last and without a file in it, while files were
         synced: a disk that isn't there, a reinstall, a copy on its way. Nothing is sent or applied then, so what comes
-        back is compared with what it was. Empty in the next cycle too, it counts as emptied; missing, it never does.
-        Emptied in the very folder synced last, its files were deleted."""
+        back is compared with what it was. Empty in the next cycle too, the account's copy comes back (_installed_again);
+        missing, it waits. Emptied in the very folder synced last, its files were deleted."""
         here, info = _inode(target.folder), self.info(target.app)
         if not any(entry["t"] != "d" for entry in view(base, self.arch).values()) or target.folder.is_symlink() or \
                 any(not stat.S_ISDIR(entry.st_mode) for _rel, entry in walk(target.folder, self.patterns_for(target))):
@@ -794,13 +794,13 @@ class AppData:
 
     def _installed_again(self, target: Target, base: dict) -> bool:
         """Another folder than was synced last, and most of the files of then aren't here as they were: the app was installed
-        again after its data was deleted. What it wrote at its first start replaces nothing of the account's."""
+        again after its data was deleted. What it wrote at its first start, or that it wrote nothing yet, replaces and
+        deletes nothing of the account's."""
         if self.info(target.app).get("folder") in (None, _inode(target.folder)):
             return False
         here = quick_state(target.folder, self.patterns_for(target))
         synced = {rel: state for rel, state in manifest_state(base, self.arch).items() if state[0] != "d"}
-        return any(state[0] != "d" for state in here.values()) and \
-            2 * sum(here.get(rel) == state for rel, state in synced.items()) < len(synced)
+        return 2 * sum(here.get(rel) == state for rel, state in synced.items()) < len(synced)
 
     def _keep_replaced(self, target: Target, base: dict | None, local: dict, account: dict | None) -> None:
         """Before this device's files go out: what they delete or replace on the account is kept as a version if this is
@@ -1253,13 +1253,13 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
+            # On the disk before the old folder goes: after a power cut, files without their contents would go out as a change.
+            os.sync()
             whole: list[str] = []
             if folder.is_dir():
                 whole = self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
                                 {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current),
                                         self.patterns_for(target))
-            # On the disk before the old folder goes: after a power cut, files without their contents would go out as a change.
-            os.sync()
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():

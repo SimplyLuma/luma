@@ -97,6 +97,11 @@ class WholeCycleTests(DeviceDataTests or unittest.TestCase):
         self.assertEqual((state["state"], state["attention"]),
                          ("attention", {"reason": "app_data", "detail": "Editor couldn’t sync. Luma tries again by itself."}))
         self.sync.local.put("app_data_failed", {EDITOR: "Editor", "b": "Maps", "c": "Write"})
+        self.sync.set_setting(category="app_data", on=False)
+        self.cycles(3)
+        self.assertTrue(self.sync.idle(self.sync.local.get("cycle_seq")), "no whole cycle every time")
+        self.assertEqual(self.sync.state()["state"], "up_to_date")
+        self.sync.set_setting(category="app_data", on=True)
         self.assertIn("Editor and 2 more apps", self.sync.state()["attention"]["detail"])
         self.cycles(1)
         self.assertEqual(self.sync.state()["state"], "up_to_date")

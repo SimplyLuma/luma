@@ -96,7 +96,7 @@ class GoneTests(test_sync.Base):
         self.back()
         self.both({NOTE: "note 2", OTHER: "changed here before"})
 
-    def test_another_empty_folder_counts_the_second_time(self) -> None:
+    def test_into_another_empty_folder_the_data_comes_back(self) -> None:
         self.put(self.b, NOTE, "note 2")
         self.sync(self.b)
         self.folder.rename(self.disk)
@@ -104,12 +104,12 @@ class GoneTests(test_sync.Base):
         self.sync(self.a, state="waiting")
         self.assertTrue(self.looks_again())
         self.sync(self.a, self.b)
-        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2"},) * 2)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2", OTHER: "other 1"},) * 2)
         self.put(self.b, "data/more", "more")
         self.sync(self.b, self.a)
-        self.back()                                     # nothing of what was synced since is in it: it is kept beside
-        self.both({NOTE: "note 2", "data/more": "more"})
-        self.assertLessEqual({"note 1", "other 1"}, set(self.kept(self.a)))
+        self.back()                                     # most of what was synced since isn't in it
+        self.both({NOTE: "note 2", OTHER: "other 1", "data/more": "more"})
+        self.assertIn("note 1", self.kept(self.a))
 
     # -- the same folder: as ever
     def test_deleted_in_the_app(self) -> None:
@@ -133,9 +133,9 @@ class GoneTests(test_sync.Base):
         shutil.copytree(self.folder, self.root / "own")
         shutil.rmtree(self.folder)
         (self.folder / "data").mkdir(parents=True)
-        self.both({})
-        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         want = {NOTE: "note 1", OTHER: "other 1"}
+        self.both(want)
+        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         self.both(want)
         (self.folder / "trash").mkdir()                 # the app's trash, and back
         os.replace(self.folder / NOTE, self.folder / "trash/note")
