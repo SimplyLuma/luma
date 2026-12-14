@@ -53,12 +53,13 @@ _WORDS = re.compile(r"\w+")
 
 class _Line:
     """A line: its text, its paragraph styles, and its other formatting as ``{run without its place: positions}``."""
-    __slots__ = ("text", "block", "inline", "token", "_words")
+    __slots__ = ("text", "block", "inline", "token", "objects", "_words")
 
     def __init__(self, text: str, block: frozenset, inline: dict) -> None:
         self.text, self.block, self.inline = text, block, inline
         objects = sorted((min(at), json.loads(key).get("src", "")) for key, at in inline.items() if _is_object(key))
         self.token = text if not objects else text + "\0" + json.dumps(objects)
+        self.objects = [src for _at, src in objects]
         self._words = None
 
     def __eq__(self, other) -> bool:
@@ -340,9 +341,11 @@ def _like(one: _Line, other: _Line, work: _Work) -> float:
     the same line, 0."""
     if one.token == other.token:
         return 100.0 if one.filled() else 0.01
-    if not (one.filled() and other.filled()) or one.token.partition("\0")[2] != other.token.partition(
-            "\0")[2] or max(len(one.text), len(other.text)) > LONG:
+    if not (one.filled() and other.filled()) or one.objects != other.objects or max(
+            len(one.text), len(other.text)) > LONG:
         return 0.0
+    if one.objects:
+        return 1.0
     a, b = one.words(work), other.words(work)
     work.take(2 + min(len(a), len(b)))
     both = max(sum(_ends(one.text.casefold(), other.text.casefold())), sum(map(len, (a & b).elements())))
@@ -363,20 +366,6 @@ def _matched(base: list[_Line], side: list[_Line], work: _Work) -> tuple[dict[in
                    if len(found) == 1 and len(free.get(token, ())) == 1}
 
 
-def _rewritten(base: list[_Line], side: list[_Line], pairs: dict, moved: dict) -> set[int]:
-    """Lines of base with other words in their very place: as many lines went as came, and none was ticked (a done
-    entry that goes was cleared, and what came is new)."""
-    found, after = set(), -1
-    for i, j in sorted(pairs.items()) + [(len(base), len(side))]:
-        gone = [at for at in range(after + 1, i) if at not in moved and base[at].filled()]
-        came = [at for at in range((pairs[after] if after >= 0 else -1) + 1, j)
-                if at not in moved.values() and side[at].filled()]
-        if len(gone) == len(came) and not any(CHECKED in base[at].block for at in gone):
-            found.update(gone)
-        after = i
-    return found | {i for i, j in pairs.items() if base[i].token != side[j].token}
-
-
 def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[_Line] | None,
           work: _Work) -> list[_Line]:
     sides = (one, other)
@@ -388,6 +377,7 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
 
     # The lines that came to each gap of base: ``(line, its line of base)``.
     came: list[list[list[tuple[_Line, int | None]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
+    new: list[dict[str, list[tuple[int, _Line]]]] = [{}, {}]
     for which, (side, (pairs, moved)) in enumerate(zip(sides, found)):
         back, origin, gap = {j: i for i, j in pairs.items()}, {j: i for i, j in moved.items()}, 0
         for j, line in enumerate(side):
@@ -395,11 +385,9 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
                 gap = back[j] + 1
                 continue
             came[which][gap].append((line, origin.get(j)))
-    changed = [_rewritten(base, side, *match) for side, match in zip(sides, found)]
-    for i in changed[0] & changed[1]:
-        ends = [side[pairs[i]].token if i in pairs else None for side, (pairs, _moved) in zip(sides, found)]
-        if None in ends or ends[0] != ends[1]:
-            raise _Unclear          # The same line, with other words on both sides.
+            if j not in origin and line.filled():
+                new[which].setdefault(line.token, []).append((gap, line))
+    _certain(base, sides, found, new)
     where: dict[int, tuple[int, int]] = {}      # Of a moved line in two places: the first, as (gap, side).
     for which in (0, 1):
         for gap, lines in enumerate(came[which]):
@@ -435,6 +423,27 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
         if gap < len(base) and gap not in where and (line := kept(gap)) is not None:
             result.append(line)
     return result
+
+
+def _certain(base: list[_Line], sides: tuple, found: list, new: list) -> None:
+    """A line that went from one side and was changed on the other was deleted only if that side has no line, new or
+    with new words, it could be in. One that went from both: each may have written it anew in its place."""
+    tokens = Counter(line.token for line in base)
+    written = [bool(side) or any(base[i].token != lines[j].token for i, j in pairs.items())
+               for side, lines, (pairs, _moved) in zip(new, sides, found)]
+    gaps = [{gap for lines in side.values() for gap, _line in lines} for side in new]
+    holes = [0, 0]
+    for i, line in enumerate(base):
+        places = [pairs.get(i, moved.get(i)) for pairs, moved in found]
+        if line.filled() and None in places:
+            stays = next((side[j] for side, j in zip(sides, places) if j is not None), None)
+            if stays is None:
+                unclear = all(hole in each for hole, each in zip(holes, gaps))
+            else:
+                unclear = stays != line and (written[places.index(None)] or tokens[line.token] > 1)
+            if unclear:
+                raise _Unclear
+        holes = [i + 1 if i in pairs else hole for hole, (pairs, _moved) in zip(holes, found)]
 
 
 # ----------------------------------------------------------------------- pages

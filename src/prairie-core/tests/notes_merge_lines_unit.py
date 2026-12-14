@@ -84,6 +84,29 @@ class Merge(unittest.TestCase):
         self.lists(base, ["- oat milk", "- eggs"], ["- oat milk", "x eggs"], ["- oat milk", "x eggs"])
         self.lists([""], ["one"], ["two"], None)
 
+    def with_picture(self, *lines):
+        new = page(*lines)
+        at = new["body"].index("￼")
+        return {**new, "runs": [*new["runs"], {"start": at, "end": at + 1, "style": "image", "src": PICTURE}]}
+
+    def test_a_line_with_a_picture_changed_here_and_ticked_there(self):
+        result = self.merged(self.with_picture("- tiles like ￼", "- paint"), self.with_picture(
+            "- white tiles like ￼", "- paint"), self.with_picture("x tiles like ￼", "- paint"))
+        self.assertEqual(shown(result), ["x white tiles like ￼", "- paint"])
+
+    def test_a_line_that_may_be_another_keeps_both(self):
+        """Ticked or changed there, and here gone from its place: it may be a line that came here."""
+        base = ["- milk", "- eggs", "- bread"]
+        self.lists(base, ["- eggs", "- bread", "- milk 2 l"], ["x milk", "- eggs", "- bread"], None)
+        self.lists(base, ["- cream", "- eggs", "- bread"], ["x milk", "- eggs", "- bread"], None)
+        self.lists(base, ["- eggs and some milk", "- bread"], ["x milk", "- eggs", "- bread"], None)
+        self.lists(["- milk", "- milk"], ["- milk"], ["- milk", "x milk"], None)
+        self.lists(base, ["- eggs", "- bread"], ["x milk", "- eggs", "- bread"], ["- eggs", "- bread"])
+
+    def test_formatting_of_words_rewritten_here_keeps_both(self):
+        base = page("- milk and eggs", "- tea")
+        self.assertIsNone(self.merged(base, page("- milk and bread", "- tea"), styled(base, "eggs", "bold")))
+
     def test_long_pages_are_quick(self):
         """The open page is merged while its window waits. What would take long is not compared: both versions stay."""
         rng = random.Random(1)
