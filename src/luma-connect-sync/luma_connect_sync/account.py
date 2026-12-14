@@ -939,7 +939,7 @@ class Account:
         except CryptoError as error:
             raise SyncStateError("bad_key", str(error)) from None
         recovery = crypto.recovery_keys(entropy, self.account)
-        at = int(time.time())
+        at = self.hub.now()
         self.hub.call("DELETE", "account", {"at": at, "proof": b64(recovery.auth.sign(crypto.recovery_delete_message(self.account, at)))})
 
 

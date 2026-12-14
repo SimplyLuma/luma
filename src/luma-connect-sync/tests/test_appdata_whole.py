@@ -10,11 +10,13 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_appdata_room as room  # noqa: E402
 from luma_connect_sync import appdata  # noqa: E402
+from luma_connect_sync.sync import Sync  # noqa: E402
 
 APP = room.APP
 
@@ -122,6 +124,10 @@ class WholeTests(room.one.OneStateTests):
         with mock.patch.object(self.a.appdata, "_keep_base", side_effect=OSError(28, "full")), self.assertRaises(OSError):
             self.sync(self.a)
         self.assertEqual(self.a.appdata.info(APP)["reason"], "failed")      # not "synced"
+        one = SimpleNamespace(hub=self.a.hub, appdata=self.a.appdata, watcher=SimpleNamespace(quiet=lambda _app: True))
+        self.assertFalse(Sync.waiting_and_quiet(one))
+        with mock.patch("time.time", return_value=time.time() + 200):
+            self.assertTrue(Sync.waiting_and_quiet(one), "tried again by itself")
         self.put(self.a, "data/list", b"2")
         self.sync(self.a, self.b)
         self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"2"},) * 2)
@@ -209,6 +215,55 @@ class WholeTests(room.one.OneStateTests):
             away.rename(target.folder)
             self.sync(self.a)
             self.assertEqual(self.a.appdata.overview()[0]["status"], "synced")
+
+    def test_open_and_the_app_wrote_by_itself(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "synced")
+        self.put(self.a, "data/list", b"1 and more")
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
+
+    def test_an_empty_folder_is_not_synced(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        (self.a.target(APP).folder / "data/list").unlink()                  # not in the app: no change of the person
+        self.sync(self.a)
+        row, = self.a.appdata.overview()
+        self.assertEqual((row["status"], row["reason"]), ("waiting", "missing-folder"))
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a)
+        self.assertEqual(self.a.appdata.overview()[0]["status"], "synced")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_folder_nobody_can_read_is_not_an_empty_one(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/more", b"2")
+        self.sync(self.b)
+        folder = self.a.target(APP).folder
+        folder.chmod(0)
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o700))
+        self.sync(self.a, self.a)
+        row, = self.a.appdata.overview()
+        self.assertEqual((row["status"], row["reason"]), ("problem", "unreadable"))
+        folder.chmod(0o700)
+        self.sync(self.a)
+        self.assertEqual(self.files(self.a), {"data/list": b"1", "data/more": b"2"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_emptied_in_the_app_after_it_couldn_t_be_read(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        part = self.a.target(APP).folder / "data"
+        part.chmod(0)
+        self.sync(self.a)
+        part.chmod(0o700)
+        (part / "list").unlink()
+        self.used(self.a)
+        with mock.patch.object(appdata.time, "time", lambda now=time.time() + 3600: now):
+            self.a.appdata.mark_opened(APP)
+        self.sync(self.a, self.b)
+        self.assertEqual((self.a.appdata.overview()[0]["status"], self.files(self.b)), ("synced", {}))
 
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))

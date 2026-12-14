@@ -49,6 +49,8 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
 # A new connection may take long on a poor link (seen: a TLS handshake of ~14 s at 15 % packet loss on 2.4 GHz Wi-Fi).
 CONNECT_TIMEOUT = 45
+CLOCK_OFF = 240                  # s: a signed request further from the Hub's time than about this is refused (its window is 300)
+CLOCK = "This device's clock is wrong."
 OFFLINE = "Can't reach Luma's server."
 SIGNED_IN_ELSE = "The Luma account on this device changed."
 log = logging.getLogger("luma-connect-sync")
@@ -73,10 +75,10 @@ class Offline(HubError):
 def refuses(error: HubError) -> str:
     """Why the Hub itself turns this device away: ``not_enabled`` (Sync isn't open to its account), ``not_enrolled`` (it was
     removed from Luma Connect), or "" for everything else: no connection, a Hub that is restarting or busy, another
-    server's answer, a request the Hub couldn't check (``signature_required``: often a wrong clock here)."""
+    server's answer, a request the Hub couldn't check (``signature_required``, ``clock``)."""
     if error.status == 403 and error.code == "not_enabled":
         return "not_enabled"
-    if error.status == 401 and error.body.get("error") and error.code != "signature_required":
+    if error.status == 401 and error.body.get("error") and error.code not in ("signature_required", "clock"):
         return "not_enrolled"
     return ""
 
@@ -220,6 +222,27 @@ class Hub:
             raise Offline(SIGNED_IN_ELSE)
 
     def _send(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None) -> tuple[int, bytes, str]:
+        """One request. Where the Hub refuses one for its time, it did nothing, and its answer brought the time it goes by:
+        signed with that, the request is tried once more. The system's clock stays as it is."""
+        at = self.now()
+        try:
+            return self._send_once(method, path, data, content_type, timeout, at)
+        except HubError as error:
+            if error.code != "signature_required" or abs(self.now() - at) <= CLOCK_OFF:
+                raise
+        try:
+            return self._send_once(method, path, data, content_type, timeout, self.now())
+        except HubError as error:
+            if error.code != "signature_required" or abs(time.time() - self.now()) <= CLOCK_OFF:
+                raise
+            raise HubError(error.status, CLOCK, "clock", error.body) from None
+
+    def now(self) -> int:
+        """What a request is signed with (s): the Hub's time as of its last answer, this device's before the first one."""
+        at = self.clock()
+        return int(time.time()) if at is None else at // 1000
+
+    def _send_once(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None, at: int) -> tuple[int, bytes, str]:
         url = self.registration.hub + (path if path.startswith("/") else PREFIX + path)
         headers = {"Authorization": f"Bearer {self.registration.token}", "Accept": "application/json", "User-Agent": USER_AGENT}
         if data is not None:
@@ -227,7 +250,6 @@ class Hub:
         relative = path if not path.startswith("/") else ""
         if method != "GET" and relative and not relative.startswith("devices/self") and self.signer is not None:
             from .crypto import b64, request_message
-            at = int(time.time())
             headers["X-Luma-Sync-Time"] = str(at)
             headers["X-Luma-Sync-Signature"] = b64(self.signer(request_message(self.device, method, relative, at, data or b"")))
         left = self.paused_until - time.monotonic()

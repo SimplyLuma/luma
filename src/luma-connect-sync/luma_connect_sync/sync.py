@@ -43,6 +43,7 @@ NOT_YET_RECHECK = 12 * 3600
 # An app waiting for an update before newer data applies asks Depot to look at most this often.
 UPDATE_ASK_SECONDS = 6 * 3600
 # Each device's list of the apps it has, in the apps zone: "presence:<device id>".
+FAILED_AGAIN = 120               # s until an app whose pass failed is tried again although nothing changed
 PRESENCE = "presence:"
 # "Apps follow me", per device: on (Depot apps arrive on their own, the rest are offered), ask (everything is offered)
 # or off (the apps category is off: nothing arrives and nothing is sent).
@@ -389,8 +390,13 @@ class Sync:
         """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran), or its folder was
         found empty and has to be so again (AppData._away). A missing one changes local_fingerprint when it is back."""
         for app in appdata.targets(self.hub.device):
-            state, empty = (self.appdata.info(app).get(name) for name in ("state", "empty"))
-            if (state == "waiting" and empty != 0 or state == "synced" and empty) and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
+            info = self.appdata.info(app)
+            again = info.get("state") == "waiting"
+            if info.get("reason") == "missing-folder":
+                again = bool(info.get("empty"))
+            elif info.get("reason") in ("failed", "clock"):
+                again = abs(time.time() - (info.get("failed") or 0)) > FAILED_AGAIN     # a broken disk isn't asked all the time
+            if again and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
                 return True
         return False
 
@@ -440,6 +446,8 @@ class Sync:
                 if refused == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
+                if error.code == "clock":
+                    return self._record("attention", str(error), code="clock")
                 if error.status == 429:
                     return self._record("syncing", str(error), code="rate_limited")
                 raise
@@ -496,6 +504,8 @@ class Sync:
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
+                if error.code == "clock":
+                    return self._record("attention", str(error), code="clock")
                 if error.code == "quota":
                     return self._record("attention", "New changes stay on this device until there's room.", code="quota")
                 if error.code == "rekey_pending":
@@ -1306,7 +1316,7 @@ class Sync:
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = recovery_notice(replaced)
-        elif last.get("code") in {"keys_unreadable", "not_enabled"}:
+        elif last.get("code") in {"keys_unreadable", "not_enabled", "clock"}:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}

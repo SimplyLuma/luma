@@ -1873,7 +1873,7 @@ class AppData:
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
                "left_out": reasons, "used": self._latest(self.last_use(target.app), (base or {}).get("used")),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
-        out["emptied"] = self._emptied(target, base, here, [*beside, *left])
+        out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
             self.set_info(target.app, unreadable=closed)
@@ -2357,10 +2357,11 @@ class AppData:
             values.update(base=f"old:{base}", old=base)
         self.set_info(target.app, **values)
 
-    def _failed(self, target: Target, text: str = "") -> None:
+    def _failed(self, target: Target, text: str = "", reason: str = "failed") -> None:
         """This pass came to no result, and the row says so: never "synced" from the pass before. The next one tries again."""
         with contextlib.suppress(OSError, sqlite3.Error):       # the disk may be full
-            self._state(target.app, "waiting", reason="failed", detail={"text": text[:200]} if text else {})
+            self.set_info(target.app, failed=int(time.time()))
+            self._state(target.app, "waiting", reason=reason, detail={"text": text[:200]} if text else {})
 
     def _hold(self, target: Target, reason: str, state: str = "held", **detail) -> str:
         log.info("%s: nothing is changed this time (%s)", target.app, reason)
@@ -2379,7 +2380,7 @@ class AppData:
                     raise SnapshotAborted("the account's state was replaced while it was read") from None
                 if error.code != "quota":
                     if error.status:
-                        self._failed(target)
+                        self._failed(target, reason="clock" if error.code == "clock" else "failed")
                     raise
             except SnapshotAborted:
                 self._failed(target)
@@ -2420,6 +2421,12 @@ class AppData:
             return self._state(app, "off")
         if not target.syncs:
             return self._state(app, "local_only")
+        try:
+            os.scandir(target.folder).close()
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:                             # not an empty folder: nothing is known of it
+            return self._hold(target, "unreadable", path=".")
         self._recover(target)
         self._move(target)
         for label in (target.zone, target.old_zone):
@@ -2454,7 +2461,8 @@ class AppData:
         if not quiet:
             used = self.use_log.count(app) != (info.get("use_synced") or 0)
             self._unsent(target, used)
-            return self._state(app, "waiting", reason="app-open") if newest or used or not base_id else info.get("state", "synced")
+            return self._state(app, "waiting", reason="app-open") if newest or used or not base_id or self.local_changed(target, self.base_manifest(target)) \
+                else info.get("state", "synced")
         if newest and apps.newer_build(newest, version, version_date):
             return self._state(app, "waiting_update", reason="update")
         aside = self._set_aside(target, head) if back and base_id is None else None
@@ -2462,7 +2470,7 @@ class AppData:
             return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
         if base and self._away(target, base):
-            return self._hold(target, "missing-folder", "waiting") if newest else info.get("state", "synced")
+            return self._hold(target, "missing-folder", "waiting")
         if base and self.info(app).get("empty") is not None and not any(True for _ in walk(target.folder, self.patterns_for(target))):
             base = None                         # another folder, and still empty: new here, so the account's state comes back
         if not back:
@@ -2510,6 +2518,8 @@ class AppData:
                 self._unsent(target, False)
                 if info.get("folder") != _inode(target.folder):
                     self.set_info(app, folder=_inode(target.folder))
+                if choice.reason == "missing-folder":
+                    return self._hold(target, "missing-folder", "waiting")      # nothing is here, and the account has a state
                 return self._state(app, "synced", reason="", detail={})
             if choice.act is Act.HOLD:
                 self._unsent(target, self.use_log.count(app) != (info.get("use_synced") or 0))
