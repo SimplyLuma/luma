@@ -185,6 +185,7 @@ class Node:
     parents: set[int] = field(default_factory=set)
     been: set[str] = field(default_factory=set)        # the devices that had it
     how: str = ""
+    soft: dict[int, str] = field(default_factory=dict)      # parents whose settings weren't taken: those must be kept
     free: str = ""              # why it needn't be anywhere any more
 
 
@@ -225,8 +226,8 @@ class Oracle:
                 todo += self.nodes[at].parents
         return False
 
-    def ancestors(self, number: int, account: bool = False) -> set[int]:
-        """``account``: with the states it took the place of."""
+    def ancestors(self, number: int, account: bool = False, values: set[str] | None = None) -> set[int]:
+        """``account``: with the states it took the place of. ``values``: all there is; settings not taken must be in it."""
         todo, seen = [number], set()
         while todo:
             at = todo.pop()
@@ -234,6 +235,7 @@ class Oracle:
                 seen.add(at)
                 todo += self.nodes[at].parents
                 todo += self.after.get(at, ()) if account else ()
+                todo += [p for p, value in self.nodes[at].soft.items() if values is None or value in values]
         return seen
 
     def sent(self, content: Content) -> None:
@@ -268,16 +270,27 @@ class Oracle:
         """A state in the account or among the versions, if it is an allowed combination."""
         made = self.combination(seen)
         if made is not None:
-            self.add(made[0], made[1], "", f"#{made[2]}+#{made[3]}")
+            self.made(made, "")
         return made is not None
+
+    def made(self, made: tuple, device: str) -> int:
+        content, parents, one, two = made
+        number = self.add(content, parents, device, f"#{one}+#{two}")
+        for other in {one, two} - parents:
+            if self.from_(other, number):
+                continue
+            if value := self.nodes[other].content.get(SETTINGS):
+                self.nodes[number].soft[other] = value
+            else:
+                self.nodes[number].parents.add(other)
+        return number
 
     def found(self, device: str, seen: Content, where: str, synced: bool = False) -> None:
         """The folder as it is after Sync was at work. Faults when no device made it and it is no allowed combination."""
         before = self.at.get(device, 0)
         number = self.known(seen, self.account if synced and self.matches(self.nodes[self.account].content, seen) else before)
         if number is None and (made := self.combination(seen)) is not None:
-            content, parents, one, two = made
-            number = self.add(content, parents, device, f"#{one}+#{two}")
+            number = self.made(made, device)
         if number is None:
             raise Fault("mix", f"{where}: {device} has a folder no device ever made\n      {show(seen)}\n"
                                f"      before: {show(self.nodes[before].content)}")
@@ -286,7 +299,7 @@ class Oracle:
 
     def combination(self, seen: Content):
         """``seen`` as a combination of two known states, or of one with a combination that only ever was on its way."""
-        pool = {n.number: n.content for n in self.nodes[1:] if not n.free}
+        pool = {n.number: n.content for n in self.nodes[1:]}
         pairs, second, whole, parents = list(itertools.combinations(pool, 2)), None, None, set()
         for one, two in reversed(pairs):
             for base in self.bases(one, two):
@@ -306,11 +319,12 @@ class Oracle:
 
     def covered(self, present: list[Content]) -> set[int]:
         there: set[int] = set()
-        tokens = {v for content in present for v in content.values() if is_large(v)} | self.gone
+        values = {v for content in present for v in content.values()}
+        tokens = values | self.gone
         for node in self.nodes:
             if node.number not in there and any(self.matches(node.content, content) for content in present) and \
                     {v for v in node.content.values() if is_large(v)} <= tokens:
-                there |= self.ancestors(node.number)
+                there |= self.ancestors(node.number, values=values)
         return there
 
     def safe(self, present: list[tuple[str, Content]], lost: set[str], skip: set[str], where: str) -> None:

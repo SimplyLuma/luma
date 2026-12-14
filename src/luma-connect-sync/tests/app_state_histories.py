@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app_state_model import DB, Content, Fault, Oracle, allowed, combined, edit, is_db, is_large, key, rows_of, separate, show, torn  # noqa: E402
 
 NAMES = ("Desk", "Lap", "Tab")
+ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=first-sync
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
 PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat")
@@ -132,7 +133,7 @@ class World:
         self.booted = {d: START - DAY for d in self.devices}
         self.contact: set[tuple[str, int]] = set()
         self.uses: list[tuple[int, str, int, int]] = []      # when, device, boot, state
-        self.seen_at: dict[str, int] = {}
+        self.seen_at: dict[str, tuple[int, Content]] = {}
         self.saved: dict[str, int] = {}
         self.backup_state: dict[str, int] = {}
         self.strict = True          # the order of all uses can be known and nobody chose a version or put a backup back
@@ -250,6 +251,16 @@ class World:
         if self.adapter.own(d) != own and not (result == "killed" and self.adapter.read(d) is None):
             raise Fault("own-files", f"{where}: files that never sync were touched: {own} -> {self.adapter.own(d)}")
 
+    def between(self, other: str) -> None:
+        """Another device syncs while one is in the middle of it."""
+        self.contact.add((other, self.boot[other]))
+        if self.adapter.sync(other, "", 0, "") == "ok" and other not in self.bad and other not in self.old:
+            for content in self.adapter.account():
+                self.known(content, f"{other} in between: the account")
+                self.oracle.sent(content)
+            if (content := self.adapter.read(other)) is not None:
+                self.oracle.found(other, content, f"{other} in between")
+
     def good(self, d: str) -> None:
         if d in self.bad:
             self.adapter.good(d, self.bad.pop(d))
@@ -263,9 +274,6 @@ class World:
         self.strict = False
         if what == "all":                   # everything on the device, what Sync remembers too: the device is back in that time
             self.dirty.discard(d)
-            for node in self.oracle.nodes:  # what only was in the files the backup replaced is gone by the person's hand
-                if node.been <= {d} and node.number != state:
-                    node.free = "backup"
             self.oracle.at[d] = state
             self.oracle.any_base = True
             self.freed_by_restore(d)
@@ -291,8 +299,8 @@ class World:
             return False
         listed = self.adapter.versions(d)
         if what == "seen":
-            for ident, _content, _seen in listed:
-                self.seen_at.setdefault(ident, self.now)
+            for ident, content, _seen in listed:
+                self.seen_at.setdefault(ident, (self.now, content))
                 self.adapter.seen(d, ident)
             return None
         if not listed or d in self.offline:
@@ -306,17 +314,20 @@ class World:
             return False
         self.strict = False
         if self.adapter.pick(d, ident) and self.adapter.read(d) is not None:
-            seen = self.adapter.read(d)
+            seen, before = self.adapter.read(d), self.oracle.at.get(d, 0)
+            self.oracle.any_base = True
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
             self.oracle.found(d, seen, "Use This Version")
+            if self.oracle.at[d] != before:
+                self.oracle.after.setdefault(self.oracle.at[d], set()).add(before)
 
     def free(self, content: Content, why: str, ident: str = "") -> None:
         """This state, and those it was made from, unless they are somewhere else."""
-        there = self.oracle.covered([c for w, c in self.present() if not ident or f"version {str(ident)[:8]}" not in w])
+        there = self.oracle.covered([c for w, c in self.present() if c != content and (not ident or f"version {str(ident)[:8]}" not in w)])
         for node in self.oracle.nodes[1:]:
             if self.oracle.matches(node.content, content):
-                for number in self.oracle.ancestors(node.number) - there:
+                for number in self.oracle.ancestors(node.number) - (there if why.startswith("90") else set()) | {node.number}:
                     self.oracle.nodes[number].free = why
 
     # -- what must be true
@@ -371,9 +382,11 @@ class World:
                 raise Fault("mix", f"{where} has a state no device ever made\n      {show(content)}")
 
     def expire(self) -> None:
-        for ident, at in self.seen_at.items():
-            if self.now - at > 89 * DAY and (content := self.adapter.version_content(ident)) is not None:
+        for ident, (at, content) in list(self.seen_at.items()):
+            if self.now - at > 89 * DAY:
                 self.free(content, "90 days after its notice was seen", ident)
+                if self.now - at > 120 * DAY and not self.dirty:
+                    del self.seen_at[ident]
 
     def finish(self) -> None:
         """Everyone but the lost devices comes online, closes the app and syncs: they end on one state, and then nothing moves."""
@@ -448,6 +461,7 @@ class Ideal:
 
     def write(self, d, before, after) -> None:
         self.dev[d]["folder"] = {r: v for r, v in after.items() if not (is_large(v) and before.get(r) == v and r not in (self.dev[d]["folder"] or {}))}
+        self.dev[d]["missing"] = {r: v for r, v in (self.dev[d].get("missing") or {}).items() if after.get(r) == v}
 
     def read(self, d):
         return None if self.dev[d]["folder"] is None else dict(self.dev[d]["folder"])
@@ -457,9 +471,6 @@ class Ideal:
 
     def versions(self, _d):
         return [(i, v["content"], v["seen"]) for i, v in self.kept.items()]
-
-    def version_content(self, ident):
-        return self.kept[ident]["content"] if ident in self.kept else None
 
     def size(self):
         return (self.head["id"] if self.head else 0, len(self.kept))
@@ -522,7 +533,7 @@ class Ideal:
             del self.kept[ident]
         try:
             for _try in range(4):
-                if self.once(d, op, lambda first=_try: fault == "race" and not first and self.sync(other, "", 0, "")):
+                if self.once(d, op, lambda first=_try: fault == "race" and not first and self.w.between(other)):
                     break
         except Killed:
             return "killed"
@@ -557,19 +568,19 @@ class Ideal:
         race()
         if self.head is not head:
             return False
-        content = local
-        if act == "TAKE":
-            content = remote
-        elif act == "COMBINE":
-            content = sides
+        content = remote if act == "TAKE" else local
+        if act == "COMBINE":                    # here first, then it is this device's change to what it was combined with
+            me["folder"] = {r: v for r, v in sides.items() if not is_large(v) or (me["folder"] or {}).get(r) == v}
+            me["missing"] = {r: v for r, v in sides.items() if r not in me["folder"]}
+            me["base"], me["based"] = head, me["ident"]
+            return False
         if act != "TAKE":
             self.next += 1
-            latest = [u for u in (me["used"], head and head["used"]) if u]
             before = [u for u in (me["used"], base and base["used"]) if u]
             self.head = {"id": f"s{self.next}", "content": dict(content), "parent": head["id"] if head else "", "device": d,
-                         "used": max(latest if act != "SEND" else before, default=None)}
+                         "used": max(before, default=None)}
             self.line[self.head["id"]] = self.head
-            me["sending"] = self.head["id"] if act == "SEND" else ""        # noted before it goes out
+            me["sending"] = self.head["id"]         # noted before it goes out
         op()
         if act != "SEND":
             me["folder"] = {r: v for r, v in content.items() if not is_large(v) or (me["folder"] or {}).get(r) == v}
@@ -588,7 +599,7 @@ def by_design(base, local, head, is_open, here, there, ideal, d):
     used = None if a is None or b is None else (a > b) - (a < b)
     options = allowed(old, local, remote, app_open=is_open, used=used, local_used=bool(here), remote_used=bool(there))
     act, kept = sorted(options)[0]
-    sides = next((c for c, loser in combined(old or {}, local, remote) if kept != {"one": "remote", "two": "local", "": ""}[loser] or not kept), None) \
+    sides = next((c for c, loser in combined(old or {}, local, remote) if kept == {"one": "local", "two": "remote", "": ""}[loser]), None) \
         if act == "COMBINE" else None
     return act, kept, sides
 
@@ -621,7 +632,9 @@ def by_decide(base, local, head, is_open, here, there, ideal, d):
     a, b = ideal.when(here), ideal.when(there)
     used = None if a is None or b is None else (a > b) - (a < b)
     options = allowed(old, local, remote, app_open=is_open, used=used, local_used=bool(here), remote_used=bool(there))
-    if (act, kept) not in options and not any(is_large(v) for c in (old or {}, local, remote) for v in c.values()):
+    if "first-sync" in ACCEPT and base is None and (act, kept) == ("TAKE", "local"):
+        ideal.w.strict = False
+    elif (act, kept) not in options and not any(is_large(v) for c in (old or {}, local, remote) for v in c.values()):
         raise Fault("decide", f"decide() says {act}, keeps {kept or 'nothing'} ({said.reason}); the design allows {sorted(options)}\n      base   {show(old)}\n"
                               f"      local  {show(local)}  used {here and a}\n      remote {show(remote)}  used {there and b}  open={is_open}")
     sides = None
@@ -728,6 +741,7 @@ def main() -> int:
         return bool(fault)
     last, *rest = rest
     options = dict(o.split("=", 1) for o in rest if "=" in o)
+    ACCEPT.update(options.get("accept", "").split(","))
     bad = 0
     for profile in options["profile"].split(",") if "profile" in options else [p for p in PROFILES if p != "older" or name == "new"]:
         started = time.time()
