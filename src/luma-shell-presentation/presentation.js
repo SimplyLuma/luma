@@ -16,11 +16,10 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
-import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
+import {barsStepAside, displayDensity, earlierToolkit, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
     visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
-import {HandheldPowerButton} from './powerButton.js';
 import {CallTakeover} from './incomingCall.js';
 import {reconcileGrid} from './grid.js';
 import {HomeEditor} from './homeEditor.js';
@@ -44,6 +43,8 @@ const INK_SAMPLE_MS = 400;
 const INK_SETTLE_MAX_MS = 2000;
 // How long bars peeked over a fullscreen application stay after the pull.
 const PEEK_MS = 3000;
+// How long peeked bars take to slide in from their edge.
+const PEEK_SLIDE_MS = 180;
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
@@ -57,8 +58,8 @@ function clientFullscreen(window) {
 }
 
 // Android task windows reserve the Shell's bars themselves (bars.json), so
-// they stay full screen under them; every other client is placed below the
-// status bar in Mobile.
+// they stay full screen under them; every other client is maximized: below
+// the status bar in Mobile, the whole screen in Tablet.
 function isAndroidTaskWindow(window) {
     const app = Shell.WindowTracker.get_default().get_window_app(window);
     if ((app?.get_id?.() ?? '').startsWith('waydroid.'))
@@ -78,23 +79,24 @@ function button(name, onClick, styleClass = '') {
 // as its LumaUI (Lucide) glyph, following the indicator's state as it changes.
 class StatusGlyphs {
     constructor() {
-        this._icons = new Map();
-        this._containers = new Map();
+        this._actors = new Map();
     }
 
     watch(actor) {
-        if (this._containers.has(actor) || this._icons.has(actor))
+        if (this._actors.has(actor))
             return;
+        const ids = [actor.connect('destroy', () => this._actors.delete(actor))];
         if (actor instanceof St.Icon) {
             const original = actor.icon_name;
             // Battery sets a themed gicon rather than an icon name.
-            const ids = ['notify::icon-name', 'notify::gicon']
-                .map(signal => actor.connect(signal, () => this._draw(actor)));
-            this._icons.set(actor, {ids, original});
+            for (const signal of ['notify::icon-name', 'notify::gicon'])
+                ids.push(actor.connect(signal, () => this._draw(actor)));
+            this._actors.set(actor, {ids, original});
             this._draw(actor);
             return;
         }
-        this._containers.set(actor, actor.connect('child-added', (_actor, child) => this.watch(child)));
+        ids.push(actor.connect('child-added', (_actor, child) => this.watch(child)));
+        this._actors.set(actor, {ids});
         for (const child of actor.get_children())
             this.watch(child);
     }
@@ -103,20 +105,17 @@ class StatusGlyphs {
         const glyph = statusGlyph(icon.icon_name);
         if (!glyph)
             return;
-        this._icons.get(icon).original = icon.icon_name;
+        this._actors.get(icon).original = icon.icon_name;
         icon.icon_name = glyph;
     }
 
     release() {
-        for (const [icon, {ids, original}] of this._icons) {
-            ids.forEach(id => icon.disconnect(id));
-            if (original && icon.icon_name !== original)
-                icon.icon_name = original;
+        for (const [actor, {ids, original}] of this._actors) {
+            this._actors.delete(actor);
+            ids.forEach(id => actor.disconnect(id));
+            if (original && actor.icon_name !== original)
+                actor.icon_name = original;
         }
-        for (const [container, id] of this._containers)
-            container.disconnect(id);
-        this._icons.clear();
-        this._containers.clear();
     }
 }
 
@@ -137,7 +136,6 @@ export class Presentation {
         this._statusActionSignals = [];
         this._settings = settings ?? new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
         this._watchHomePreferences();
-        this._powerButton = new HandheldPowerButton();
         this._callTakeover = new CallTakeover(this);
         this._motion = new HandheldMotion(this);
         this._page = 0;
@@ -212,6 +210,17 @@ export class Presentation {
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}));
         Main.layoutManager.addChrome(this._gestureBar, {affectsStruts: false, trackFullscreen: false});
         this._gestureBar.hide();
+        // While the bars step aside for a fullscreen application, two thin
+        // invisible bands at the top and bottom edges take the touches that
+        // start there, so a pull that peeks the bars never reaches the
+        // application as input (Android's sticky immersive). Touches anywhere
+        // else go to the application untouched.
+        this._edgeGuards = ['top', 'bottom'].map(edge => {
+            const guard = new St.Widget({reactive: true, name: `luma-fullscreen-edge-${edge}`});
+            Main.layoutManager.addChrome(guard, {affectsStruts: false, trackFullscreen: false});
+            guard.hide();
+            return guard;
+        });
         this._tasks = new TabletTasks(this);
         this._backNavigation = new HandheldBackNavigation(this);
         this._gridDrag = new SwitcherDrag(this);
@@ -240,31 +249,56 @@ export class Presentation {
             pan_axis: Clutter.PanAxis.Y});
         homePan.set_begin_threshold(8);
         homePan.connect('may-recognize', gesture => {
-            if (!this._gestureBar.visible || Main.actionMode !== Shell.ActionMode.NORMAL ||
-                !this._tasks.navigationEnabled) return false;
+            this._homePanPeek = false;
+            if (Main.actionMode !== Shell.ActionMode.NORMAL) return false;
             const event = gesture.get_point_event(0);
             if (!event) return false;
             const delta = gesture.get_accumulated_delta_abs();
             const [x, y] = event.get_coords();
+            // Bars stepped aside for a fullscreen application: a pull up from
+            // the bottom edge peeks them; the next pull goes home. Recognizing
+            // cancels the application's touch, so the pull is not game input.
+            if (!this._gestureBar.visible && this._barsStepAside() && !Main.sessionMode.isLocked) {
+                const bar = this._gestureBar;
+                this._homePanPeek = peekPullUp(x - delta.get_x(), y - delta.get_y(), delta.get_y(),
+                    {x: bar.x, y: bar.y, width: bar.width, height: bar.height}, this._scale);
+                return this._homePanPeek;
+            }
+            if (!this._gestureBar.visible || !this._tasks.navigationEnabled) return false;
             const [left, top] = this._gestureBar.get_transformed_position();
             const [width, height] = this._gestureBar.get_transformed_size();
             return x - delta.get_x() >= left && x - delta.get_x() < left + width &&
                 y - delta.get_y() >= top && y - delta.get_y() < top + height;
         });
         homePan.connect('recognize', gesture => {
+            if (this._homePanPeek) {
+                this.peekBars(true);
+                return;
+            }
             this._homePanDistance = 0;
             this._tasks.beginNavigation(this._gestureBar, gesture);
             this._tasks.beginLift();
         });
         homePan.connect('pan-update', gesture => {
+            if (this._homePanPeek) return;
             this._homePanDistance += gesture.get_delta_abs().get_y();
             this._tasks.verticalUpdate(this._homePanDistance);
         });
         homePan.connect('end', () => {
+            if (this._homePanPeek) {
+                this._homePanPeek = false;
+                this.peekBars(false);
+                return;
+            }
             this._tasks.endNavigation();
             this._tasks.verticalEnd(this._homePanDistance);
         });
         homePan.connect('cancel', () => {
+            if (this._homePanPeek) {
+                this._homePanPeek = false;
+                this.peekBars(false);
+                return;
+            }
             this._tasks.endNavigation();
             if (this._tasks._hold) GLib.source_remove(this._tasks._hold);
             this._tasks._hold = 0;
@@ -290,9 +324,15 @@ export class Presentation {
         this._connect(this._settings, 'changed::surface-treatment', () => this._updateStatusStyle());
         this._connect(this._settings, 'changed::reduce-transparency', () => this._syncAccessibilityStyles());
         this._connect(St.Settings.get(), 'notify::high-contrast', () => this._syncAccessibilityStyles());
-        this._connect(this._clock, 'notify::clock', () => {
-            this._time.text = this._clock.clock.trim();
-        });
+        this._connect(this._clock, 'notify::clock', () => this._syncClockText());
+        // Quick Options, the calendar and notifications opened over a
+        // fullscreen application bring the status bar back while they are open.
+        for (const menu of [Main.panel.statusArea.quickSettings?.menu, Main.panel.statusArea.dateMenu?.menu])
+            if (menu) this._connect(menu, 'open-state-changed', () => this._syncBars());
+        // GNOME's drag from the top edge takes fullscreen from any window. In
+        // Tablet and Mobile that edge peeks the bars and opens Quick Options.
+        const unfullscreen = global.stage.get_action('Window unfullscreen top drag');
+        if (unfullscreen) this._connect(unfullscreen, 'may-recognize', () => this.mode === 'desktop');
         this._connect(this._appSystem, 'installed-changed', () => this._rebuild());
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
         this._connect(Main.layoutManager, 'monitors-changed', () => {
@@ -677,17 +717,20 @@ export class Presentation {
     _loanStatus() {
         if (this._statusLoans?.size) return;
         this._statusLoans = new Map();
-        this._panelChildren = Main.panel._rightBox.get_children();
-        for (const actor of this._panelChildren) {
-            this._statusLoans.set(actor, {x_expand: actor.x_expand,
-                x_align: actor.x_align, clip_to_allocation: actor.clip_to_allocation});
+        const loans = this._statusLoans;
+        for (const actor of Main.panel._rightBox.get_children()) {
+            const destroyId = actor.connect('destroy', () => loans.delete(actor));
+            loans.set(actor, {destroyId, properties: {x_expand: actor.x_expand,
+                x_align: actor.x_align, clip_to_allocation: actor.clip_to_allocation}});
             // Indicators open on release here, so a drag that starts on them
             // is the status bar's pull rather than a press-time toggle.
             for (const indicator of [actor, actor.child].filter(Boolean)) {
                 const click = indicator._clickGesture;
                 if (click?.get_recognize_on_press?.()) {
                     click.set_recognize_on_press(false);
-                    (this._pressRecognizers ??= []).push(click);
+                    const presses = this._pressRecognizers ??= new Map();
+                    const destroyId = indicator.connect('destroy', () => presses.delete(indicator));
+                    presses.set(indicator, {click, destroyId});
                 }
             }
             move(actor, this._statusRight);
@@ -701,17 +744,30 @@ export class Presentation {
     }
 
     _releaseStatus() {
-        this._statusGlyphs?.release();
-        for (const click of this._pressRecognizers ?? [])
-            click.set_recognize_on_press(true);
-        this._pressRecognizers = [];
-        for (const [actor, properties] of this._statusLoans ?? []) {
-            if (actor.get_parent() === this._statusRight)
-                move(actor, Main.panel._rightBox);
-            Object.assign(actor, properties);
-            actor.set_size(-1, -1);
+        const glyphs = this._statusGlyphs;
+        const presses = this._pressRecognizers;
+        const loans = this._statusLoans;
+        this._statusGlyphs = null;
+        this._pressRecognizers = null;
+        this._statusLoans = null;
+        try {
+            glyphs?.release();
+        } finally {
+            try {
+                for (const [indicator, {click, destroyId}] of presses ?? []) {
+                    indicator.disconnect(destroyId);
+                    click.set_recognize_on_press(true);
+                }
+            } finally {
+                for (const [actor, {destroyId, properties}] of loans ?? []) {
+                    actor.disconnect(destroyId);
+                    if (actor.get_parent() === this._statusRight)
+                        move(actor, Main.panel._rightBox);
+                    Object.assign(actor, properties);
+                    actor.set_size(-1, -1);
+                }
+            }
         }
-        this._statusLoans?.clear();
     }
 
     _leaveHandheld() {
@@ -722,6 +778,7 @@ export class Presentation {
         this._status.hide();
         this._syncStatusCompositing();
         this._gestureBar.hide();
+        this._edgeGuards.forEach(guard => guard.hide());
         this._releaseStatus();
         this._restoreMobileLockPanel();
         for (const [window, saved] of this._windows) {
@@ -734,6 +791,7 @@ export class Presentation {
             const fullscreen = saved.fullscreen || clientFullscreen(window);
             if (!fullscreen) window.unmake_fullscreen();
             if (!saved.maximized) window.unmaximize();
+            else if (!window.is_maximized()) window.set_maximize_flags(saved.maximized);
             // A window first configured in Mobile has no earlier windowed
             // rectangle. Let Mutter/client defaults restore it on Desktop.
             if (!fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
@@ -861,6 +919,9 @@ export class Presentation {
             // unmaximizes it) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            for (const signal of ['notify::gtk-unique-bus-name', 'notify::gtk-window-object-path'])
+                this._windows.get(window).keepIds.push(window.connect(signal, () => this._watchToolkit(window)));
+            this._watchToolkit(window);
             // An application that asks for fullscreen in a side-by-side pair
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
@@ -877,26 +938,61 @@ export class Presentation {
     _placeHandheldWindow(window) {
         if (this._placesInWorkArea(window)) {
             // The status bar reserves the top edge in Mobile, so the work area
-            // starts below it; the transparent gesture strip floats over the
-            // bottom of the window. A window whose application asked for
-            // fullscreen (a video, a game) keeps it, and the bars step aside
-            // (_barsStepAside). Fullscreen the Shell gave it earlier, in
-            // Tablet or before this rule, becomes the work area.
-            if (clientFullscreen(window))
+            // starts below it; in Tablet nothing is reserved and the work area
+            // is the whole screen, under the status bar. The transparent
+            // gesture strip floats over the bottom of the window. The Shell
+            // maximizes rather than fullscreens, so a client sees fullscreen
+            // only when it asked for it: a window whose application asked
+            // (a video, a game) keeps it, and the bars step aside
+            // (_barsStepAside). Fullscreen the Shell gave a window earlier,
+            // before this rule, becomes the work area; fullscreen the Shell
+            // took from a window that asked is given back.
+            if (clientFullscreen(window)) {
+                if (!window.is_fullscreen())
+                    window.make_fullscreen();
                 return;
+            }
             if (window.is_fullscreen() && typeof window.get_client_fullscreen === 'function')
                 window.unmake_fullscreen();
             if (!window.is_fullscreen() && !window.is_maximized())
-                window.maximize(Meta.MaximizeFlags.BOTH);
+                window.maximize();
         } else {
             window.make_fullscreen();
+            // An earlier toolkit drops its status inset while maximized, also
+            // under fullscreen.
+            if (this._windows.get(window)?.earlierToolkit && window.is_maximized())
+                window.unmaximize();
         }
     }
 
-    // Mobile places ordinary clients below its status bar. Only Android task
-    // windows, which inset themselves from bars.json, are kept full screen.
+    // LumaUI windows say that they keep their status inset when Tablet
+    // maximizes them (the luma-tablet-maximized action). One that has only
+    // luma-status-ink comes from an earlier toolkit, which takes a maximized
+    // handheld window for one placed below the status bar: Tablet keeps it
+    // fullscreen, as before, and the bars stay (it did not ask).
+    _watchToolkit(window) {
+        const saved = this._windows.get(window);
+        const name = window.get_gtk_unique_bus_name?.(), path = window.get_gtk_window_object_path?.();
+        if (!saved || !name || !path || saved.toolkitPath === path) return;
+        saved.toolkitPath = path;
+        Gio.DBus.session.call(name, path, 'org.gtk.Actions', 'List', null, new GLib.VariantType('(as)'),
+            Gio.DBusCallFlags.NONE, -1, this._cancellable, (bus, result) => {
+                try {
+                    const [actions] = bus.call_finish(result).deepUnpack();
+                    if (this._windows.get(window) !== saved) return;
+                    saved.earlierToolkit = earlierToolkit(actions);
+                    if (saved.earlierToolkit) this._queueKeep(window);
+                } catch (_error) { /* No actions: not a LumaUI window. */ }
+            });
+    }
+
+    // Tablet and Mobile maximize ordinary clients into the work area. Only
+    // Android task windows, which inset themselves from bars.json, are kept
+    // full screen. Fullscreen is the client's own state: LumaUI drops its
+    // frame and safe areas for it, browsers and players hide their chrome.
     _placesInWorkArea(window) {
-        return this.mode === 'mobile' && !isAndroidTaskWindow(window);
+        if (isAndroidTaskWindow(window)) return false;
+        return this.mode === 'mobile' || this.mode === 'tablet' && !this._windows.get(window)?.earlierToolkit;
     }
 
     // Applications that draw nothing special for the Shell's status bar would
@@ -930,18 +1026,29 @@ export class Presentation {
     // Tablet and Mobile give the screen to an application that asked for
     // fullscreen itself (a game, a video): the status bar and the home gesture
     // bar step aside until it leaves fullscreen or Home opens. A pull from the
-    // top edge peeks them (StatusPulls).
+    // top edge (StatusPulls) or the bottom edge (the home pan) peeks them;
+    // Quick Options, the calendar or notifications open over it keep them.
     _barsStepAside(peek = this._barsPeek) {
+        const menus = Main.panel.statusArea;
         return barsStepAside(this.mode, {clientFullscreen: clientFullscreen(this._statusWindow),
-            home: this._home.visible, peek: Boolean(peek)});
+            home: this._home.visible, peek: Boolean(peek),
+            menus: Boolean(menus.quickSettings?.menu.isOpen || menus.dateMenu?.menu.isOpen ||
+                this._handheldOptions?.isOpen || peekNotificationLip()?.isOpen)});
     }
 
     _syncBars() {
         if (this._destroyed) return;
         const unlocked = !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
+        const wasVisible = this._status.visible;
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
         this._tasks?.sync();
+        this._syncClockText();
+        this._syncEdgeGuards();
+        // Peeked over a fullscreen application, the bars slide in from their
+        // edges; the application's own content does not move.
+        if (this._status.visible && !wasVisible && clientFullscreen(this._statusWindow))
+            this._slideInBars();
     }
 
     // Peeked bars stay while the pull lasts (holding) and PEEK_MS after it,
@@ -981,6 +1088,41 @@ export class Presentation {
         if (visible) global.compositor.disable_unredirect();
         else global.compositor.enable_unredirect();
         this._statusComposited = visible;
+    }
+
+    // The status clock adds the date while it shows over a fullscreen
+    // application, where nothing else on screen tells it.
+    _syncClockText() {
+        if (!this._time || !this._clock) return;
+        const time = this._clock.clock.trim();
+        if (this.mode === 'desktop' || !clientFullscreen(this._statusWindow)) {
+            this._time.text = time;
+            return;
+        }
+        const date = new Date().toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'});
+        this._time.text = `${date}  ${time}`;
+    }
+
+    _syncEdgeGuards() {
+        const guard = !this._status.visible && this._barsStepAside() &&
+            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
+        const band = PEEK_EDGE * (this._scale ?? 1);
+        const [top, bottom] = this._edgeGuards;
+        top.set_position(this._status.x, this._status.y);
+        top.set_size(this._status.width, band);
+        bottom.set_position(this._gestureBar.x, this._gestureBar.y + this._gestureBar.height - band);
+        bottom.set_size(this._gestureBar.width, band);
+        top.visible = bottom.visible = guard;
+    }
+
+    _slideInBars() {
+        for (const [actor, from] of [[this._status, -this._status.height],
+            [this._gestureBar, this._gestureBar.height]]) {
+            if (!actor.visible) continue;
+            actor.remove_transition('translation-y');
+            actor.translation_y = from;
+            actor.ease({translation_y: 0, duration: PEEK_SLIDE_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
     }
 
     _restoreMobileLockPanel() {
@@ -1027,12 +1169,24 @@ export class Presentation {
                 }
                 for (const window of saved.minimized)
                     if (window.get_compositor_private()) window.minimize();
-                if (saved.home) { this._home.show(); this._home.grab_key_focus(); }
+                const hasVisibleWindow = [...this._windows.keys()].some(window =>
+                    window.get_compositor_private() && !window.minimized &&
+                    window.showing_on_its_workspace());
+                if (saved.home || !hasVisibleWindow) {
+                    this._home.show();
+                    this._home.grab_key_focus();
+                }
             }
         }
         if (this.mode !== 'desktop') {
             if (unlocked) this._loanStatus();
-            else this._releaseStatus();
+            else {
+                try {
+                    this._releaseStatus();
+                } catch (error) {
+                    logError(error, 'Failed to return handheld status actors');
+                }
+            }
         }
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
@@ -1092,10 +1246,12 @@ export class Presentation {
         const hint = this._statusActions?.get_action_state('luma-status-ink')?.deep_unpack();
         const treatment = this._settings.get_user_value('surface-treatment')?.deep_unpack();
         const darkSurface = treatment ? treatment === 'dark' : this._state?.appearance === 'prefer-dark';
+        const tint = this._home.visible ? null : this._statusTint;
         this._statusInk = this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
         this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};` +
+            (tint ? `background-color: rgb(${tint.red}, ${tint.green}, ${tint.blue});` : ''));
         this._tasks?.updateInk();
     }
 
@@ -1132,6 +1288,33 @@ export class Presentation {
     // get ink for the colour under the bar: its top pixel row, clear of the
     // clock, indicators and the centred island. The gesture handle follows
     // the bottom row beside it.
+    // An ordinary application placed below the status bar and filling the
+    // screen (Mobile) lends the bar its top colour, as a phone's status bar
+    // takes the app's: the bar paints that colour and its ink follows it.
+    // Android task windows already draw under the bar, a client fullscreen
+    // has no bar, and Home shows the wallpaper.
+    _tintsStatus(window) {
+        if (!window || this._home.visible || !this._status.visible || !this._placesInWorkArea(window) ||
+            clientFullscreen(window) || window.minimized)
+            return false;
+        const work = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
+        const frame = window.get_frame_rect();
+        return frame.x <= work.x && frame.y <= work.y && frame.x + frame.width >= work.x + work.width;
+    }
+
+    // The bar's colour from the app's top row: the colour most of the four
+    // samples share.
+    _tintFrom(colors) {
+        const near = (a, b) => Math.abs(a.red - b.red) + Math.abs(a.green - b.green) + Math.abs(a.blue - b.blue) <= 24;
+        let best = [];
+        for (const color of colors) {
+            const group = colors.filter(other => near(color, other));
+            if (group.length > best.length) best = group;
+        }
+        const mean = key => Math.round(best.reduce((sum, color) => sum + color[key], 0) / best.length);
+        return {red: mean('red'), green: mean('green'), blue: mean('blue')};
+    }
+
     _sampleInk() {
         const display = Main.layoutManager.primaryMonitor;
         if (!display || this._home.visible || !this._statusWindow || this.mode === 'desktop') return;
@@ -1140,17 +1323,26 @@ export class Presentation {
             this._screenshot ??= new Shell.Screenshot();
             const edge = Math.round(this._scale ?? 1);
             const point = (fraction, y) => [display.x + Math.round(display.width * fraction), y];
-            const points = [0.06, 0.3, 0.7, 0.94].map(fraction => point(fraction, display.y + edge));
+            const tints = this._tintsStatus(this._statusWindow);
+            // Tinting reads the app's own top row, just under the bar;
+            // otherwise the row under the bar itself.
+            const topRow = tints ? Math.round(this._status.y + this._status.height) + edge : display.y + edge;
+            const points = [0.06, 0.3, 0.7, 0.94].map(fraction => point(fraction, topRow));
             points.push(...[0.06, 0.94].map(fraction => point(fraction,
                 display.y + display.height - 1 - edge)));
             const pixels = this._screenshot.pick_colors(new GLib.Variant('a(ii)', points))?.deep_unpack();
             if (pixels?.length !== points.length) throw Error('Status ink capture failed');
             const colors = pixels.slice(0, 4).map(([red, green, blue]) => ({red, green, blue}));
             const bottom = pixels.slice(4).map(([red, green, blue]) => ({red, green, blue}));
-            const sampled = {all: inkFor(colors), left: inkFor(colors.slice(0, 2)),
-                right: inkFor(colors.slice(2)), bottom: inkFor(bottom)};
-            if (!this._destroyed && JSON.stringify(sampled) !== JSON.stringify(this._sampledInk)) {
+            const tint = tints ? this._tintFrom(colors) : null;
+            const ink = tint ? inkFor([tint]) : null;
+            const sampled = tint
+                ? {all: ink, left: ink, right: ink, bottom: inkFor(bottom)}
+                : {all: inkFor(colors), left: inkFor(colors.slice(0, 2)), right: inkFor(colors.slice(2)), bottom: inkFor(bottom)};
+            if (!this._destroyed && (JSON.stringify(sampled) !== JSON.stringify(this._sampledInk) ||
+                JSON.stringify(tint) !== JSON.stringify(this._statusTint ?? null))) {
                 this._sampledInk = sampled;
+                this._statusTint = tint;
                 this._updateStatusStyle();
             }
         } catch (error) {
@@ -1163,7 +1355,11 @@ export class Presentation {
     // Applications that draw under Shell chrome (Android's status and
     // navigation bar insets) read the chrome's logical heights here.
     _publishBars(top, bottom) {
-        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom})}\n`;
+        // clientFullscreen: in Tablet and Mobile a window is fullscreen only
+        // when its application asked. LumaUI drops its frame on that word; a
+        // Shell that makes every window fullscreen does not say it.
+        const clientFullscreen = typeof Meta.Window.prototype.get_client_fullscreen === 'function';
+        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom, clientFullscreen})}\n`;
         if (text === this._publishedBars) return;
         try {
             const directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'luma-shell']);
@@ -1547,7 +1743,6 @@ export class Presentation {
         this._backNavigation.destroy();
         this._tv.destroy();
         this._liveWidgets?.destroy();
-        this._powerButton.destroy();
         this._callTakeover.destroy();
         this._motion.destroy();
         this._cancellable.cancel();
@@ -1579,6 +1774,10 @@ export class Presentation {
         this._modeUtilityRow?.destroy();
         Main.layoutManager.removeChrome(this._status);
         Main.layoutManager.removeChrome(this._gestureBar);
+        this._edgeGuards.forEach(guard => {
+            Main.layoutManager.removeChrome(guard);
+            guard.destroy();
+        });
         Main.layoutManager.removeChrome(this._home);
         this._status.destroy();
         this._gestureBar.destroy();

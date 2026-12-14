@@ -80,10 +80,10 @@ class AppDataHistoriesTests(big.test_sync.Base):
         self.sync(self.a, self.b)
         mine = self.put(self.b, "data/disk", b"x" * 5000)
         l = self.link(self.a, "data/disk", "list")
-        self.sync(self.a, self.b)
-        mine.unlink()
-        self.sync(self.b, self.a)
+        self.sync(self.a, self.b, self.a)
         self.assertTrue(l.is_symlink(), "A's link deleted, nobody did that")
+        self.assertTrue(mine.is_symlink())
+        self.assertEqual([p.stat().st_size for p in self.root.rglob(".*.luma-sync-large/*")], [5000])
 
     def test_top_folder_read_only(self):
         self.put(self.a, "list", b"1"); self.sync(self.a, self.b)
@@ -189,7 +189,8 @@ class AppDataHistoriesTests(big.test_sync.Base):
         self.assertEqual(self.at(self.a, "data/x.foo").read_bytes(), b"A's own"); self.assertFalse(self.at(self.a, "data/jar").exists())
         self.assertEqual([p for p in self.a.appdata.versions_root.rglob("x.foo")], [])
         self.lists(self.a); self.sync(self.a, self.b, c); self.settles()          # the list shrinks again
-        every = [p.read_bytes() for p in self.root.rglob("x.foo")]
+        every = [p.read_bytes() for d in (self.a, self.b, c) for p in (d.target(APP).folder / "data/x.foo",
+                 *(d.appdata.open_version(d.target(APP), row["id"]) / "data/x.foo" for row in d.appdata.versions(d.target(APP)))) if p.exists()]
         for data in (b"A's own", b"C2"): self.assertIn(data, every)
         self.assertEqual(self.at(self.a, "data/jar/c").read_bytes(), b"B")
 

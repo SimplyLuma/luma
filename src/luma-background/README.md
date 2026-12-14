@@ -14,12 +14,11 @@ limits and reports. The [declaration parser](luma_background/declaration.py),
 | `registry.py` | Which apps have agents: declarations, portal autostart entries, portal decisions; which autostart entries an agent replaces |
 | `policy.py` | The person's decisions over `defaults.toml` |
 | `units.py`, `systemd.py` | Generated units and timers, and the user manager's D-Bus API |
-| `manager.py` | Wakes, schedules, Power Saver, crashes, prompts, reporting (no D-Bus, testable) |
+| `manager.py` | Wakes, schedules, Power Saver, crashes, reporting (no D-Bus, testable) |
 | `wakes.py` | NetworkManager, logind and power-profiles-daemon |
 | `portal.py` | The Background portal backend and the portal permission table |
 | `login.py` | Open at Login: whether an app starts at login, from every autostart source, and the standard writes that change it |
 | `identity.py` | Who is calling, from D-Bus credentials |
-| `prompt.py` | The one-time question, as a notification |
 | `service.py`, `cli.py` | `org.projectluma.Background1`, and `luma-background` |
 | `wake.py` | `org.projectluma.BackgroundWake1`, the polkit-guarded system helper that wakes a suspended computer for alarms |
 

@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -138,6 +139,34 @@ class OnTheBus(AppsBase):
 
 
 class ImplOnTheBus(OnTheBus):
+    def test_the_apps_own_folder(self):
+        """Version 2: the other device's whole state, merged, and files of this device; for the caller's own app only."""
+        home, kept = self.root / "home", self.root / "kept"
+        (home / "data").mkdir(parents=True)
+        kept.mkdir()
+        (kept / "library").write_text("theirs")
+        merged, asked = [], []
+        state = self.a.api.one_state
+        state.folder_of = lambda app: asked.append(app) or home
+        state.source = lambda _binding: types.SimpleNamespace(
+            other_state=lambda app: None if merged else {"id": "v1", "device": "Zenbook", "time": 5}, open_version=lambda app, _id: kept,
+            merged=lambda app, version: merged.append((app, version)), only_elsewhere=lambda app: [("data/game.iso", f"{app} on Zenbook")])
+        self.assertEqual(self.call(self.frontend, "LeftOut", "", (), "(a(ss))")[0], ([("data/game.iso", f"{APP} on Zenbook")],))
+        (version, path, device, at), _ = self.call(self.frontend, "OtherState", "", (), "(sssx)")
+        self.assertEqual((version, device, at, (Path(path) / "library").read_text()), ("v1", "Zenbook", 5000, "theirs"))
+        with self.assertRaises(GLib.Error) as caught:
+            self.call(self.frontend, "Merged", "s", ("v2",), "()")
+        self.assertIn("NotFound", caught.exception.message)
+        self.call(self.frontend, "Merged", "s", ("v1",), "()")
+        self.assertEqual(self.call(self.frontend, "OtherState", "", (), "(sssx)")[0], ("", "", "", 0))
+        self.call(self.frontend, "SetDeviceFiles", "as", (["data/sync.json"],), "()")
+        self.assertEqual(state.device_files.of(APP), ["data/sync.json"])
+        for globs, error in ((["../other"], "Invalid"), (["/etc"], "Invalid")):
+            with self.assertRaises(GLib.Error) as caught:
+                self.call(self.frontend, "SetDeviceFiles", "as", (globs,), "()")
+            self.assertIn(error, caught.exception.message)
+        self.assertEqual((merged, set(asked)), ([(APP, "v1")], {APP}))
+
     def test_only_the_portal_may_call(self):
         other = Gio.DBusConnection.new_for_address_sync(self.address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
                                                         | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)

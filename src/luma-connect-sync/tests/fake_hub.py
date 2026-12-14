@@ -542,8 +542,7 @@ class FakeHub:
         counts[report["estimate"]["bucket"]] += 1
         return 204, b""
 
-    @staticmethod
-    def check_request(a: dict, who: dict, device: str, method: str, path: str, body: bytes, headers: dict) -> None:
+    def check_request(self, a: dict, who: dict, device: str, method: str, path: str, body: bytes, headers: dict) -> None:
         """Like the Hub (sync/routes.mjs signedBy): a request that changes something carries the device's signature."""
         row = a["devices"].get(device)
         if not row or row["state"] == "revoked":
@@ -553,7 +552,7 @@ class FakeHub:
         except ValueError:
             raise Refused(401, "signature_required") from None
         message = f"luma-sync-request-v1\0{device}\0{method}\0{path}\0{at}\0".encode() + hashlib.sha256(body).digest()
-        if abs(time.time() - at) > 300 or not signed(row["sign_pub"], headers.get("x-luma-sync-signature", ""), message):
+        if abs(time.time() + self.ahead / 1000 - at) > 300 or not signed(row["sign_pub"], headers.get("x-luma-sync-signature", ""), message):
             raise Refused(401, "signature_required")
 
     def check_statement(self, a: dict, account: str, device: str, data: dict) -> None:

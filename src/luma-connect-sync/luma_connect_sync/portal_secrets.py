@@ -153,6 +153,12 @@ def fingerprint(entries: list[dict[str, object]]) -> str:
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
+def _name(target) -> str:
+    """The app in this device's own rows. They keep the name they had before app data moved to another zone: what is kept
+    apart there belongs to another account."""
+    return target.old_zone
+
+
 def _stamp(app: str) -> list[int]:
     try:
         info = keyring_file(app).stat()
@@ -180,7 +186,7 @@ def mark(engine, local, target) -> store_mark.Mark:
             json.dump(said, file)
         put_in_place(temporary, path)
 
-    return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{target.zone}", read, write,
+    return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{_name(target)}", read, write,
                            store_mark.Had(engine, local, "sign_ins"))
 
 
@@ -195,18 +201,18 @@ def _keep(engine, local, target, items, entries, said=None, stamp=None, before=(
     had = store_mark.Had(engine, local, "sign_ins")
     values = {_who([entry]).pop(): fingerprint([entry]) for entry in entries}
     for entry in before:
-        had.saw(f"{target.zone}:{_who([entry]).pop()}", fingerprint([entry]), (times or {}).get(_who([entry]).pop()))
+        had.saw(f"{_name(target)}:{_who([entry]).pop()}", fingerprint([entry]), (times or {}).get(_who([entry]).pop()))
     for who, value in values.items():
-        had.saw(f"{target.zone}:{who}", value)
-    local.put(f"portal:{target.zone}", {"stamp": stamp or _stamp(target.app), "applied": fingerprint(items), "list": had.list,
+        had.saw(f"{_name(target)}:{who}", value)
+    local.put(f"portal:{_name(target)}", {"stamp": stamp or _stamp(target.app), "applied": fingerprint(items), "list": had.list,
                                         "had": {who: had.value(who, value) for who, value in values.items()}})
     (said or mark(engine, local, target)).renew(True)
 
 
 def _put_back(engine, local, target) -> str:
     """Whether this is the keyring file synced last. One from another account's time is kept apart."""
-    seen, stamp = local.get(f"portal:{target.zone}") or {}, _stamp(target.app)
-    if not stamp or local.get(f"foreign:sign_ins:{target.zone}"):
+    seen, stamp = local.get(f"portal:{_name(target)}") or {}, _stamp(target.app)
+    if not stamp or local.get(f"foreign:sign_ins:{_name(target)}"):
         return store_mark.SAME
     said = mark(engine, local, target)
     try:
@@ -218,7 +224,7 @@ def _put_back(engine, local, target) -> str:
     except OSError:
         found = store_mark.OTHER            # nobody can tell whose it is
     if found == store_mark.OTHER:
-        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
+        local.put(f"foreign:sign_ins:{_name(target)}", {"stamp": None})
     elif seen.get("stamp") and stamp[1] < seen["stamp"][1]:
         return store_mark.OLDER             # written before the one synced last
     return found
@@ -230,9 +236,9 @@ def changed(engine, local, target) -> bool:
         return False
     _look_back(engine, local, target)
     _put_back(engine, local, target)
-    if local.get(f"foreign:sign_ins:{target.zone}"):
+    if local.get(f"foreign:sign_ins:{_name(target)}"):
         return False
-    seen = local.get(f"portal:{target.zone}", {})
+    seen = local.get(f"portal:{_name(target)}", {})
     return bool(_stamp(target.app)) and seen.get("stamp") != _stamp(target.app)
 
 
@@ -242,12 +248,12 @@ def _look_back(engine, local, target) -> None:
     pending = local.get("pending:sign_ins", [])
     if target.app not in pending:
         return
-    stamp, base = _stamp(target.app), local.get(f"base:portal:{target.zone}") or {}
+    stamp, base = _stamp(target.app), local.get(f"base:portal:{_name(target)}") or {}
     if stamp and stamp == base.get("stamp"):
-        local.put(f"portal:{target.zone}", base)
+        local.put(f"portal:{_name(target)}", base)
         mark(engine, local, target).renew(True)
     elif stamp:
-        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
+        local.put(f"foreign:sign_ins:{_name(target)}", {"stamp": None})
     local.put("pending:sign_ins", [app for app in pending if app != target.app])
 
 
@@ -280,7 +286,7 @@ def kept_apart(engine, local, target) -> bool:
         return True
     _look_back(engine, local, target)
     _put_back(engine, local, target)
-    row = f"foreign:sign_ins:{target.zone}"
+    row = f"foreign:sign_ins:{_name(target)}"
     stamp = _stamp(target.app)
     held = local.get(row)
     if not held:
@@ -302,12 +308,12 @@ def kept_apart(engine, local, target) -> bool:
         if here and not apart:
             local.delete(row)
             mark(engine, local, target).renew(True)
-            local.delete(f"portal:{target.zone}")
+            local.delete(f"portal:{_name(target)}")
             return False
         if here:                                # nothing read is an app that can't be asked now: looked at again
             local.put(row, {**held, "stamp": stamp, "who": sorted(apart)})
             # What a version before this one goes by: nothing to send, nothing to store.
-            local.put(f"portal:{target.zone}", {"stamp": stamp, "applied": fingerprint((record or {}).get("items") or [])})
+            local.put(f"portal:{_name(target)}", {"stamp": stamp, "applied": fingerprint((record or {}).get("items") or [])})
     return True
 
 
@@ -326,7 +332,7 @@ def publish(engine, local, target) -> None:
     except UNREAD as error:
         log.info("%s: its sign-ins can't be read now: %s", target.app, type(error).__name__)
         return
-    state = local.get(f"portal:{target.zone}", {})
+    state = local.get(f"portal:{_name(target)}", {})
     record = _record(engine, target)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
     # One for each sign-in: the account's, unless the app renewed its own since they were last the same here. An older
@@ -335,10 +341,10 @@ def publish(engine, local, target) -> None:
     last = state.get("had", {}) if state.get("list") == had.list else None
     merged = {_who([e]).pop(): e for e in synced}
     for who, entry in {_who([e]).pop(): e for e in entries}.items():
-        here, name = fingerprint([entry]), f"{target.zone}:{who}"
+        here, name = fingerprint([entry]), f"{_name(target)}:{who}"
         if who not in merged:
             merged[who] = entry
-        elif here == fingerprint([merged[who]]) or not local.get(f"mark:sign_ins:{target.zone}"):
+        elif here == fingerprint([merged[who]]) or not local.get(f"mark:sign_ins:{_name(target)}"):
             continue                            # the same, or never compared here: the account's
         elif found == store_mark.SAME and last is not None:
             if last.get(who) != had.value(who, here) and not (times.get(who) and had.listed(name, here, times[who])):
@@ -348,7 +354,7 @@ def publish(engine, local, target) -> None:
         elif whose == store_mark.UNSURE:
             unsure.append(who)
     if unsure:
-        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": _stamp(target.app), "who": unsure, "unsure": target.name or target.app})
+        local.put(f"foreign:sign_ins:{_name(target)}", {"stamp": _stamp(target.app), "who": unsure, "unsure": target.name or target.app})
         return
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
     if items and (record or {}).get("items") != items:
@@ -372,12 +378,12 @@ def restore(engine, local, target) -> None:
         engine.fetch(ZONE)
     if kept_apart(engine, local, target):
         return
-    if ((local.get(f"portal:{target.zone}") or {}).get("stamp") or local.get(f"mark:sign_ins:{target.zone}")) and uses_portal(target.app) and changed(engine, local, target):
+    if ((local.get(f"portal:{_name(target)}") or {}).get("stamp") or local.get(f"mark:sign_ins:{_name(target)}")) and uses_portal(target.app) and changed(engine, local, target):
         publish(engine, local, target)          # what was changed in the app isn't stored over
         return
     record = _record(engine, target)
     items = (record or {}).get("items") or []
-    state = local.get(f"portal:{target.zone}", {})
+    state = local.get(f"portal:{_name(target)}", {})
     if not items or state.get("applied") == fingerprint(items):
         return
     if (record or {}).get("owner") != target.owner:

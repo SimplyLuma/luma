@@ -17,6 +17,7 @@ import time
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import connect_overview as V
+from .connect_app_pages import AppDataMixin
 from .connect_view import answerable, held_rows, held_types
 
 # A category here → the services behind it, where the names differ.
@@ -46,6 +47,7 @@ def style(appearance: dict) -> str:
 @define-color cn_ok #69c27e; @define-color cn_warn #f2af48; @define-color cn_bad #f66d67;
 window.cn box.cn-pagebox { padding: 26px 32px 120px; color: @luma_ink; }
 window.cn.cn-phone box.cn-pagebox { padding: 102px 16px 140px; }
+window.cn.cn-phone box.cn-pagebox.cn-live { padding-bottom: 24px; } /* the kit keeps the bar's room under it */
 window.cn label.cn-dim { color: @luma_muted; }
 window.cn label.cn-mid { color: @luma_ink_secondary; }
 
@@ -87,8 +89,11 @@ window.cn box.cn-row.cat:hover { background: alpha(@cn_fill, 0.6); }
 window.cn box.cn-row.cat.sel { background: @cn_fill; box-shadow: inset 0 0 0 1.5px @cn_prog; }
 window.cn label.cn-row-title { font-size: 13px; font-weight: 500; line-height: 18px; }
 window.cn label.cn-row-sub { margin-top: 2px; font-size: 12px; letter-spacing: 0.12px; line-height: 16px; color: @luma_muted; }
-window.cn label.cn-row-sub.wait { color: @cn_warn; }
-window.cn label.cn-row-sub.bad { color: @cn_bad; }
+window.cn label.cn-row-sub.wait { color: @luma_warning_ink; } /* words: the kit's inks, which read on white too */
+window.cn label.cn-row-sub.bad, window.cn label.cn-dhd-line.bad { color: @luma_danger_ink; }
+window.cn box.cn-said { border-spacing: 5px; }
+window.cn box.cn-said image { margin-top: 2px; color: @luma_muted; }
+window.cn box.cn-said.bad image { color: @luma_danger_ink; }
 window.cn box.cn-row.soon label.cn-row-title, window.cn box.cn-row.soon .cn-lead { opacity: 0.55; }
 window.cn box.cn-ri { min-width: 30px; min-height: 30px; border-radius: 9px; background: @cn_fill; }
 window.cn box.cn-ri image { color: @luma_ink_secondary; }
@@ -96,6 +101,8 @@ window.cn box.cn-ri.bad image { color: @cn_bad; }
 window.cn box.cn-ri.warn image, window.cn box.cn-ri.wait image { color: @cn_warn; }
 window.cn .cn-app { min-width: 30px; min-height: 30px; border-radius: 8px; }
 window.cn box.cn-trail { border-spacing: 8px; }
+window.cn box.cn-trail.cn-below { margin-top: 10px; margin-bottom: 4px; }
+window.cn button.cn-up { margin-bottom: 18px; }
 window.cn switch.cn-dis { opacity: 0.4; }
 /* the bar's word-alone key is v73 .bt.pri (0 14), the kit's word button 12 a side */
 window.cn .lumaui-action-center button.primary.text-button { padding-left: 14px; padding-right: 14px; }
@@ -269,13 +276,14 @@ def flow(css: str, rows: int, columns: int) -> Gtk.FlowBox:
     return box
 
 
-class OverviewMixin:
+class OverviewMixin(AppDataMixin):
     """Mixed into ConnectWindow. self.ov is None until ConnectSync1 answers (then the old places stay)."""
 
     ov: dict | None = None
     ov_place = "home"
     ov_selected: str | None = None
     ov_busy = False
+    ov_dock_ask: dict | None = None     # GetDock while turning "Use the same dock" back on asks which dock to keep
 
     # ── data ───────────────────────────────────────────────────────────────
     def _ov_start(self) -> None:
@@ -288,8 +296,9 @@ class OverviewMixin:
             return
         for signal in ("StateChanged", "AppsChanged", "RestoreChanged"):
             self.ov_bus.signal_subscribe(SYNC_BUS, SYNC_BUS, signal, SYNC_PATH, None, Gio.DBusSignalFlags.NONE,
-                                         lambda *_: self._ov_soon())
+                                         lambda *_: (self._ov_soon(), self._ap_soon()))
         self._ov_refresh()
+        self._ap_start()
 
     def _ov_soon(self) -> None:
         if not self.ov_timer:
@@ -318,6 +327,8 @@ class OverviewMixin:
                     return      # no Connect Sync here (or not signed in): the places Connect had stay
                 answers["storage"] = answers["storage"] or {"used": 0, "quota": 0, "kinds": []}
                 answers["progress"] = answers["progress"] or {"items": []}
+                if self.ov is None and self.ov_tv():
+                    self.panel = "home"     # a TV opens on Overview (tv.html)
                 self.ov = answers
                 self._update()
         for key, interface, method in calls:
@@ -354,11 +365,13 @@ class OverviewMixin:
         if item is not None and item.get("available", True) and not any(r["id"] == "clipboard" for r in rows):
             me = self._ov_me()["device"]
             on = bool(item.get("enabled"))
-            peers = {d["device"]: "ok" if on else None for d in self.ov["devices"] if d.get("form") in {"phone", "laptop", "desktop", "tablet"}}
+            forms = {"phone", "laptop", "desktop", "tablet"}      # Connect1 passes copied text between these, never a TV
+            peers = {d["device"]: "ok" if on else None for d in self.ov["devices"] if d.get("form") in forms}
+            here = ("ok" if on else "own") if self._ov_me().get("form", "laptop") in forms else "na"
             clip = {"id": "clipboard", "group": "between", "group_name": "Between devices", "name": "Clipboard", "owner_app": None,
                     "engine": "connect1", "enabled": on, "state": "ok" if on else "own", "last_success_at": None,
                     "item_count": None, "waiting_count": None, "problem": None,
-                    "devices": {**{d["device"]: "na" for d in self.ov["devices"]}, **peers, me: "ok" if on else "own"},
+                    "devices": {**{d["device"]: "na" for d in self.ov["devices"]}, **peers, me: here},
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
@@ -377,7 +390,7 @@ class OverviewMixin:
         return held_rows(self._ov_held(), device_noun(), ((self.cloud or {}).get("account") or {}).get("name"))
 
     def _ov_issues(self) -> list[dict]:
-        return [*self._held_rows(), *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
+        return [*self._held_rows(), *self._ap_issues(), *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
         if self.compact:
@@ -388,6 +401,11 @@ class OverviewMixin:
     def ov_rows(self) -> list[tuple]:
         """(key, title, icon, trailing) for the sidebar's places under the account: Overview, then every device."""
         out = [("home", "Overview", "cloud", ("count", len(self._ov_issues())))]
+        if self.ov_tv():
+            # On a TV the account card is the island's row after Overview (tv.html), the devices after a hairline.
+            out.append(("account", self._account_name(), "user", (None, None)))
+        if any(c["id"] == "app_data" for c in self.ov["categories"]):
+            out.append(("apps", "App data", "app-window", (None, None)))
         for device in self.ov["devices"]:
             out.append((f"dev:{device['device']}", device["name"], V.icon(device),
                         ("me", None) if device.get("this_device") else ("online", None) if V.online(device) else (None, None)))
@@ -604,12 +622,13 @@ class OverviewMixin:
         css = ["cat"] + (["soon"] if row["state"] == "soon" else []) + (["sel"] if self.ov_selected == row["id"] else [])
         box = self._ov_row(card, self._ov_lead(row), row["name"], words, tone=tone, trail=[dots, switch], css=tuple(css))
         box.set_focusable(True)
+        press = (lambda: self.ov_go("apps")) if row["id"] == "app_data" else \
+            (lambda r=row: self.ov_select(None if self.ov_selected == r["id"] else r["id"]))
         click = Gtk.GestureClick()
-        click.connect("released", lambda *_a, r=row: self.ov_select(None if self.ov_selected == r["id"] else r["id"]))
+        click.connect("released", lambda *_a: press())
         box.add_controller(click)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, key, *_a, r=row: key in (0xff0d, 0x020) and
-                     (self.ov_select(None if self.ov_selected == r["id"] else r["id"]) or True))
+        keys.connect("key-pressed", lambda _c, key, *_a: key in (0xff0d, 0x020) and (press() or True))
         box.add_controller(keys)
 
     # ── pages ──────────────────────────────────────────────────────────────
@@ -658,24 +677,26 @@ class OverviewMixin:
         section.append(self._ov_grid(tiles, 5 if mode == "wide" else 3, "cn-together"))
         return scroller
 
-    def _ov_header(self, box: Gtk.Box, lead: Gtk.Widget, title: str, lines: list[str], *, me: bool = False) -> None:
+    def _ov_header(self, box: Gtk.Box, lead: Gtk.Widget, title: str, lines: list[str], *, me: bool = False) -> list[Gtk.Label]:
         header = Gtk.Box()
         header.add_css_class("cn-dhd")
         lead.set_valign(Gtk.Align.CENTER)
         header.append(lead)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
         top = Gtk.Box()
-        top.append(label(title, "cn-dhd-title", ellipsize=True))
+        box.cn_title = label(title, "cn-dhd-title", ellipsize=True)
+        top.append(box.cn_title)
         if me:
             chip = label("This device", "cn-me-chip")
             chip.set_valign(Gtk.Align.CENTER)
             top.append(chip)
         words.append(top)
-        for line in lines:
-            if line:
-                words.append(label(line, "cn-dhd-line", wrap=True))
+        shown = [label(line, "cn-dhd-line", wrap=True) for line in lines if line]
+        for line in shown:
+            words.append(line)
         header.append(words)
         box.append(header)
+        return shown
 
     def ov_device_page(self, device_id: str) -> Gtk.Widget:
         device = next((d for d in self.ov["devices"] if d["device"] == device_id), None)
@@ -692,11 +713,14 @@ class OverviewMixin:
                 continue
             card = self._ov_card(self._ov_group(box, group_name))
             for row, (kind, said) in shown:
+                title = row["name"]
                 if device.get("this_device"):
                     trail = self._ov_switch(row, kind not in {"own", "soon", None}, sensitive=V.switchable(row))
+                    if row["id"] == "dock":
+                        title, said = V.dock_switch(row, self.ov["devices"])
                 else:
                     trail = mark(kind, device["name"])
-                self._ov_row(card, self._ov_lead(row), row["name"], said, tone=kind if kind in {"wait", "bad"} else "",
+                self._ov_row(card, self._ov_lead(row), title, said, tone=kind if kind in {"wait", "bad"} else "",
                              trail=[trail], css=("cat",) + (("soon",) if row["state"] == "soon" else ()))
         if not device.get("this_device"):
             short = device["name"]
@@ -782,9 +806,16 @@ class OverviewMixin:
         center = getattr(self, "ov_center", None)
         if center is None:
             return
-        from luma_appkit import BarAction
+        from luma_appkit import BarAction, BarContext
         phone = self._ov_mode() == "phone"
-        items = []
+        items = self.ap_bar() if self.ov_place == "apps" or self.ov_place.startswith("app:") else []
+        if self.ov_dock_ask:
+            ask = self.ov_dock_ask
+            center.show_bar([BarAction("", "Keep this one", lambda: self._ov_dock("device"), keep_label=True),
+                             BarAction("", "Use theirs", lambda: self._ov_dock("group"), primary=True, keep_label=True)],
+                            context=BarContext("dock", V.dock_question(ask), on_dismiss=lambda: self._ov_dock(None)))
+            center.set_visible(True)
+            return
         if self.ov_selected:
             row = next((r for r in self._ov_categories() if r["id"] == self.ov_selected), None)
             if row:
@@ -810,7 +841,6 @@ class OverviewMixin:
 
     # ── actions ────────────────────────────────────────────────────────────
     def ov_go(self, place: str) -> None:
-        self.ov_place, self.ov_selected = place, None
         self.select_panel(place)
 
     def ov_select(self, category: str | None) -> None:
@@ -840,8 +870,49 @@ class OverviewMixin:
                 self.cloud_sync.set_service(pending.pop(0), on, next_one)
             self.ov_busy = True
             next_one()
+        elif row["id"] == "dock":
+            self._ov_set_dock(on, "")
         else:
             self._ov_call("SetCategory", "(sb)", (row["id"], on))
+
+    def _ov_set_dock(self, on: bool, keep: str) -> None:
+        """Use the same dock as the other devices of this kind. Turning it back on when the docks differ asks, once,
+        in the bar: keep this one (it goes to the others) or use theirs."""
+        def finished(connection, result):
+            try:
+                connection.call_finish(result)
+            except GLib.Error as error:
+                if Gio.DBusError.get_remote_error(error) == f"{SYNC_BUS}.Error.DockChoice":
+                    self._ov_ask_dock()
+                    return
+                self._say(error.message.split(":")[-1].strip() or "That didn’t finish.")
+            self.ov_dock_ask = None
+            self.page_key = None
+            self._ov_refresh()
+        if self.ov_bus is None:
+            return
+        self.ov_bus.call(SYNC_BUS, SYNC_PATH, SYNC_BUS, "SetDock", GLib.Variant("(bs)", (on, keep)), None,
+                         Gio.DBusCallFlags.NONE, 25000, None, finished)
+
+    def _ov_ask_dock(self) -> None:
+        def got(connection, result):
+            try:
+                self.ov_dock_ask = json.loads(connection.call_finish(result).unpack()[0])
+            except (GLib.Error, ValueError):
+                self.ov_dock_ask = {"group": "computer", "device_word": "computer"}
+            self.page_key = None
+            self._render_page()
+        self.ov_bus.call(SYNC_BUS, SYNC_PATH, SYNC_BUS, "GetDock", None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE,
+                         25000, None, got)
+
+    def _ov_dock(self, keep: str | None) -> None:
+        """The answer in the bar: "device", "group", or None (dismissed: the dock stays this device's own)."""
+        if keep is None:
+            self.ov_dock_ask = None
+            self.page_key = None
+            self._render_page()
+            return
+        self._ov_set_dock(True, keep)
 
     def _ov_keep(self, row: dict) -> None:
         self.ov_selected = None
@@ -904,6 +975,8 @@ class OverviewMixin:
             self._ov_sync_now()
         elif kind == "paused":
             self._ask_paused()
+        elif kind == "versions" and value and self._ap_row(value):
+            self.ov_go(f"app:{value}")
         else:
             self._ov_settings("recovery" if kind == "recovery" else "sync")
 
@@ -923,11 +996,14 @@ class OverviewMixin:
             self._ov_settings("sync")
 
     def ov_page(self, place: str) -> Gtk.Widget:
+        if self.ov_tv():
+            return self.tv_page(place)
         page = (self.ov_account_page() if place == "account" else self.ov_device_page(place[4:]) if place.startswith("dev:")
+                else self.ov_apps_page() if place == "apps" else self.ov_app_page(place[4:]) if place.startswith("app:")
                 else self.ov_home_page())
         GLib.idle_add(lambda: (self.ov_bar(), False)[1])
         return page
 
     def ov_key(self) -> str:
-        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov,
+        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov_tv(), self.ov, self.ov_dock_ask, self._ap_issues(),
                            int(time.time() // 60)], sort_keys=True, default=str)

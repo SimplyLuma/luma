@@ -91,7 +91,7 @@ checks = {
   "ShellState1 unreachable from the sandbox": not by(new, "shellstate-direct")[0]["reachable"],
   "portal merges luma + GTK namespaces": {"org.projectluma.presentation", "org.freedesktop.appearance"} <= set(by(new, "portal-namespaces")[0]["namespaces"]),
   "baseline stays desktop (the bug)": by(old, "initial")[0]["experience"] == "desktop",
-  "tablet with the 52 px inset": (lambda r: r["experience"] == "tablet" and r["lumaui_tablet_mode"] and r["tablet_frame_top"] == 52 and not r["decorated"] and (r["status_height"], r["gesture_height"]) == (44, 28))(by(new, "initial")[0]),
+  "tablet with the 44 px inset": (lambda r: r["experience"] == "tablet" and r["lumaui_tablet_mode"] and r["tablet_frame_top"] == 44 and not r["decorated"] and (r["status_height"], r["gesture_height"]) == (44, 28))(by(new, "initial")[0]),
   "live switch to mobile": any(r["experience"] == "mobile" for r in by(new, "changed")),
   "live switch to desktop, insets 0": (lambda r: r["experience"] == "desktop" and r["decorated"] and r["status_height"] == 0)(by(new, "final")[0]),
 }

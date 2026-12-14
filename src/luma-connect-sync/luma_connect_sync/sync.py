@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -42,6 +43,7 @@ NOT_YET_RECHECK = 12 * 3600
 # An app waiting for an update before newer data applies asks Depot to look at most this often.
 UPDATE_ASK_SECONDS = 6 * 3600
 # Each device's list of the apps it has, in the apps zone: "presence:<device id>".
+FAILED_AGAIN = 120               # s until an app whose pass failed is tried again although nothing changed
 PRESENCE = "presence:"
 # "Apps follow me", per device: on (Depot apps arrive on their own, the rest are offered), ask (everything is offered)
 # or off (the apps category is off: nothing arrives and nothing is sent).
@@ -59,8 +61,6 @@ DECLARED = (Path("/etc/luma-device-class"), Path("/run/luma/experience"))
 DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
                     "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
                     "laptop": "computer"}
-# App data (folder snapshots) syncs between computers only (ADR-054 §3: handhelds in Phase 3, never on a TV).
-APP_DATA_CLASSES = {"computer"}
 
 
 def device_class() -> str:
@@ -204,6 +204,10 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
+        self.appdata.changed = lambda app: self.emit("AppDataChanged", app)
+        self.appdata.account_state = lambda: self.account.known_state() or {}
+        self.appdata.older_luma = self._older_luma
+        self.uses = self.appdata.use_log        # when a person used which app here (appuse_source.py tells it)
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
         self.clipboard = clipboard.Clipboard(self.engine, self.account, self.local, registration.device, self.devices,
@@ -226,6 +230,9 @@ class Sync:
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
             self.apps_binding = self.apps_api.attach(self)
+            one_state = getattr(self.apps_api, "one_state", None)
+            if one_state is not None:
+                self.appdata.device_globs = one_state.device_files.of
         if new_here:
             self._say_used()        # before anything is put in a store under this sign-in
 
@@ -332,8 +339,6 @@ class Sync:
         off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
         categories = {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
                       for name in CATEGORIES}
-        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
-            categories["app_data"] = False      # not on this kind of device, whatever was stored
         follow = values.get("apps_follow") if values.get("apps_follow") in {"on", "ask"} else "on"
         return {"enabled": values.get("enabled", True), "categories": categories,
                 "apps_follow": follow if categories["apps"] else "off"}
@@ -420,8 +425,13 @@ class Sync:
         """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran), or its folder was
         found empty and has to be so again (AppData._away). A missing one changes local_fingerprint when it is back."""
         for app in appdata.targets(self.hub.device):
-            state, empty = (self.appdata.info(app).get(name) for name in ("state", "empty"))
-            if (state == "waiting" and empty != 0 or state == "synced" and empty) and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
+            info = self.appdata.info(app)
+            again = info.get("state") == "waiting"
+            if info.get("reason") == "missing-folder":
+                again = bool(info.get("empty"))
+            elif info.get("reason") in ("failed", "clock"):
+                again = abs(time.time() - (info.get("failed") or 0)) > FAILED_AGAIN     # a broken disk isn't asked all the time
+            if again and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
                 return True
         return False
 
@@ -473,6 +483,8 @@ class Sync:
                 if refused == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
+                if error.code == "clock":
+                    return self._record("attention", str(error), code="clock")
                 if error.status == 429:
                     return self._record("syncing", str(error), code="rate_limited")
                 raise
@@ -530,6 +542,8 @@ class Sync:
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
+                if error.code == "clock":
+                    return self._record("attention", str(error), code="clock")
                 if error.code == "quota":
                     return self._record("attention", "New changes stay on this device until there's room.", code="quota")
                 if error.code == "rekey_pending":
@@ -681,6 +695,8 @@ class Sync:
 
     def _offline(self, error: Exception) -> dict:
         """The Hub couldn't be reached: said so in the status ("Paused" with this line in Settings), never silence."""
+        if self.settings()["categories"].get("app_data"):
+            self.appdata.offline()
         return self._record("offline", OFFLINE + " Sync tries again on its own.", reason=str(error))
 
     def hub_refuses(self) -> bool:
@@ -823,8 +839,18 @@ class Sync:
         said = set((before[1] or {}).get("apps") or []) if before else set()
         kept = {app for app in said if app.split(":", 1)[0] not in listable}
         now = sorted(mine | kept)
-        if before is None or sorted(said) != now:
-            self.engine.save(apps.ZONE, name, {"apps": now})
+        if before is None or sorted(said) != now or (before[1] or {}).get("app_data") != appdata.PLACE:
+            self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
+
+    def _older_luma(self) -> bool:
+        """Whether a device of the account may still keep app data where versions before 3 do: its list says otherwise. One
+        not seen for OLD_PLACE_DAYS doesn't count. True where the devices aren't known."""
+        members, said = self._member_devices(), self.engine.all(apps.ZONE)
+        if not members:
+            return True
+        since = (self.appdata.now() - appdata.OLD_PLACE_DAYS * 86400) * 1000
+        gone = {row.get("device") for row in self.account.state(fresh=False).get("devices") or [] if 0 < (row.get("last_seen_at") or 0) < since}
+        return any((said.get(PRESENCE + device, (0, None))[1] or {}).get("app_data") != appdata.PLACE for device in members - gone)
 
     def _member_devices(self) -> set[str] | None:
         """The account's current devices, or None when that isn't known (nothing is retired then)."""
@@ -1029,6 +1055,9 @@ class Sync:
                 if error.code != "stale_generation":
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
+                continue
+            except (OSError, sqlite3.Error) as error:
+                log.warning("%s: its data couldn't be synced: %s", app, error)     # the row says so; the other apps go on
                 continue
             if state == "waiting" and not quiet:
                 waiting.add(app)
@@ -1332,7 +1361,7 @@ class Sync:
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = recovery_notice(replaced)
-        elif last.get("code") in {"keys_unreadable", "not_enabled"}:
+        elif last.get("code") in {"keys_unreadable", "not_enabled", "clock"}:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
@@ -1367,7 +1396,7 @@ class Sync:
 
     def recent_conflicts(self) -> list[dict]:
         """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
-        recorded before app data was kept to computers no longer shows: both copies are kept either way)."""
+        from when it did no longer shows: both copies are kept either way)."""
         if not self.settings()["categories"].get("app_data", True):
             return []
         return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]

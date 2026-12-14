@@ -87,7 +87,9 @@ class GoneTests(test_sync.Base):
     def test_missing_for_long_deletes_nothing(self) -> None:
         self.put(self.a, OTHER, "changed here before")
         self.folder.rename(self.disk)
-        self.sync(self.a, self.b, self.a, self.b, self.a)
+        self.sync(self.a, self.a, state="waiting")
+        self.sync(self.b)
+        self.sync(self.a, state="waiting")
         self.assertEqual(self.files(self.b), {NOTE: "note 1", OTHER: "other 1"})
         self.put(self.b, NOTE, "note 2")
         self.sync(self.b)
@@ -104,24 +106,27 @@ class GoneTests(test_sync.Base):
         self.sync(self.a, state="waiting")
         self.assertTrue(self.looks_again())
         self.sync(self.a, self.b)
-        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2"},) * 2)
+        self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2", OTHER: "other 1"},) * 2)       # a new folder takes the account's state
         self.put(self.b, "data/more", "more")
         self.sync(self.b, self.a)
         self.back()                                     # what this one never had is kept, whatever is in use then
         self.both({NOTE: "note 1", OTHER: "other 1"})
-        self.assertEqual(self.kept(self.a), ["more", "note 2", "other 1"])
+        target = self.a.target(APP)
+        more = [self.a.appdata.open_version(target, row["id"]) / "data/more" for row in self.a.appdata.versions(target)]
+        self.assertIn("more", [path.read_text() for path in more if path.exists()], "the state before is kept whole")
 
     # -- the same folder: as ever
     def test_deleted_in_the_app(self) -> None:
         (self.folder / NOTE).unlink()
         self.both({OTHER: "other 1"})
-        (self.folder / OTHER).unlink()                  # the last one
-        self.sync(self.a, self.b)
-        self.assertEqual(self.files(self.b), {})
+        (self.folder / OTHER).unlink()                  # the last one: an empty folder is no change
+        self.sync(self.a, state="waiting")
+        self.assertFalse(self.looks_again(), "only a change here or on another device makes a difference")
+        self.sync(self.b)
+        self.assertEqual(self.files(self.b), {OTHER: "other 1"})
         self.put(self.a, "list", "1")
         self.both({"list": "1"})
         (self.folder / "list").unlink()
-        self.both({})
         self.put(self.a, "settings", "set")
         self.put(self.a, "albums/one", "1")
         self.both({"settings": "set", "albums/one": "1"})
@@ -133,9 +138,10 @@ class GoneTests(test_sync.Base):
         shutil.copytree(self.folder, self.root / "own")
         shutil.rmtree(self.folder)
         (self.folder / "data").mkdir(parents=True)
-        self.both({})
-        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         want = {NOTE: "note 1", OTHER: "other 1"}
+        self.sync(self.a, state="waiting")
+        self.both(want)                                 # nobody deleted what a new folder lacks
+        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         self.both(want)
         (self.folder / "trash").mkdir()                 # the app's trash, and back
         os.replace(self.folder / NOTE, self.folder / "trash/note")
@@ -197,13 +203,12 @@ class GoneTests(test_sync.Base):
         self.assertFalse(self.folder.exists())
         self.put(self.a, "data/new", "new")
         self.sync(self.a, self.b, self.a)
-        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "other 1", "data/new": "new"})
+        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "not sent yet"})   # what the device had goes on
+        target = self.a.target(APP)
+        made = [self.a.appdata.open_version(target, row["id"]) / "data/new" for row in self.a.appdata.versions(target)]
+        self.assertEqual([path.read_text() for path in made], ["new"])
         self.assertEqual(self.files(self.b), self.files(self.a))
-        self.assertIn("not sent yet", self.kept(self.a))
-        old, = (path for path in self.folder.parent.iterdir() if path.name != APP)      # the app's old folder is never thrown away
-        self.assertEqual((old / OTHER).read_text(), "not sent yet")
-        self.sync(self.a, self.a)
-        self.assertEqual(len(os.listdir(self.folder.parent)), 2, "once, not each time")
+        self.assertEqual([name for name in os.listdir(self.folder.parent) if "old" in name], [], "nothing lives on in a hidden folder")
 
     def stopped_between_the_renames(self) -> Path:
         self.put(self.a, OTHER, "not sent yet")

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_device_data as base  # noqa: E402
 from fakes_wifi_passwords import FakeKeyring, FakeNetworkManager  # noqa: E402
+from harness import used  # noqa: E402
 from luma_connect_sync import passwords, portal_secrets, store_mark, wifi  # noqa: E402
 from luma_connect_sync.passwords import NM_SCHEMA, SCHEMA  # noqa: E402
 
@@ -526,6 +527,84 @@ class StoreMarkTests(HELD):
                 saved.append(self.backup())
             for one in KINDS:
                 self.assertEqual(self.holds(one), want[one], f"seed {seed}, step {step}: {one}")
+
+    # -- an app's folder is synced as one state; its sign-ins and their mark stay out of that
+    def on_the_other(self, name: str, text: str) -> None:
+        member = self.members[self.account]
+        target = member.target(base.APP)
+        member.account.refresh()
+        member.appdata.sync_app(target, quiet=True)
+        (target.folder / "data").mkdir(parents=True, exist_ok=True)
+        (target.folder / "data" / name).write_text(text)
+        used(member, base.APP)
+        member.appdata.sync_app(target, quiet=True)
+
+    def test_the_mark_goes_with_the_apps_folder_and_is_no_part_of_it(self) -> None:
+        self.file("note.txt", "v1")
+        self.start_with({"one": "value 1"})
+        self.assertTrue(self.mark_file.exists())
+        data, app, mark = self.sync.appdata, base.APP, self.mark_file.read_text()
+        head = lambda: self.sync.engine.get(self.target().zone, "head")[1]  # noqa: E731
+        before = head()["snapshot"]
+        self.mark_file.unlink()                             # the mark alone, gone and back, is no change of the app's data
+        self.cycles()
+        self.mark_file.write_text(mark)
+        self.cycles()
+        self.assertEqual((head()["snapshot"], data.info(app)["state"]), (before, "synced"))
+        self.assertFalse(data.local_changed(self.target(), data.base_manifest(self.target())))
+        self.on_the_other("note.txt", "v2")                 # the folder is taken whole
+        inode = self.target().folder.stat().st_ino
+        self.cycles()
+        self.assertEqual(self.file("note.txt"), "v2")
+        self.assertNotEqual(self.target().folder.stat().st_ino, inode)
+        here = lambda: (json.loads(self.mark_file.read_text())["id"], self.ring_file.read_text())  # noqa: E731
+        now = lambda: (self.sync.local.get(f"mark:sign_ins:{self.target().old_zone}")["now"], "sealed")  # noqa: E731
+        self.assertEqual(here(), now())
+        self.same({"one": "value 1"}, ("sign_ins",))
+        self.put("sign_ins", "one", "value 2 sign_ins")     # renewed here, and the folder taken in the same pass
+        self.on_the_other("note.txt", "v3")
+        self.cycles()
+        self.assertEqual(self.file("note.txt"), "v3")
+        self.same({"one": "value 2"}, ("sign_ins",))
+        self.file("note.txt", "v4 here")                    # both changed: one is kept as a version, and then used
+        self.on_the_other("note.txt", "v4 there")
+        self.cycles()
+        lost = {"v4 here", "v4 there"} - {self.file("note.txt")}
+        data.use_version(app, data.versions(app)[0]["id"])
+        self.assertEqual({self.file("note.txt")}, lost)
+        self.cycles()
+        self.assertEqual(here(), now())
+        self.same({"one": "value 2"}, ("sign_ins",))
+        names = {str(path) for path in data.look(self.target(), None)["files"]} | set(data.left_out(self.target())) | {
+            name for name, _device in data.only_elsewhere(app)} | {
+            path.name for path in (self.home / ".local/state").rglob("*") if path.is_file() and "keyring" in str(path)}
+        self.assertFalse([name for name in names if "luma-sync" in name or "keyring" in name], names)
+        self.assertNotIn("luma-sync", json.dumps(self.held_by(self.account)))
+        self.assertIsNone(self.sync.state()["attention"])
+
+    def test_sign_ins_kept_apart_before_app_data_moved_stay_apart(self) -> None:
+        """The rows of the version before are found again: what is another account's isn't sent after an update."""
+        self.file("note.txt", "v1")
+        self.start_with({"one": "value 1"})
+        self.sign_in(self.other)
+        self.cycles()
+        self.put("sign_ins", "two", "of B")
+        self.sign_in(self.account)
+        self.cycles(3)
+        zone = self.target().old_zone
+        self.assertEqual(zone, f"appdata:{base.OWNER}:{base.APP}")
+        self.assertEqual([key for key, _row in self.sync.local.db.execute("SELECT key,value FROM kv WHERE key LIKE '%sign_ins:app%' OR key LIKE 'portal:%'")
+                          if zone not in key], [])
+        self.assertTrue(self.sync.local.get(f"foreign:sign_ins:{zone}"))
+        self.assertEqual(self.holds("sign_ins"), {"one": "value 1 sign_ins"})
+        with self.sync.local.lock:                          # that version knew no marks
+            self.sync.local.db.execute("DELETE FROM kv WHERE key LIKE 'mark:%' OR key LIKE 'had:%'")
+        self.mark_file.unlink(missing_ok=True)
+        self.sync = self.start()
+        self.cycles()
+        self.put("sign_ins", "one", "value 2 sign_ins")     # the app renews its token
+        self.cycles()
+        self.assertNotIn("two", self.holds("sign_ins"))
 
     def test_histories(self) -> None:
         self.history(1)

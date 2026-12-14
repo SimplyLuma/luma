@@ -42,7 +42,7 @@ grep -Fq "picture-uri='file:///usr/share/backgrounds/luma/luma-prism.png'" \
 grep -Fq '[org/gnome/desktop/a11y/applications]' "$handheld_profile"
 grep -Fq 'screen-keyboard-enabled=false' "$handheld_profile"
 grep -Fq 'idle-delay=uint32 60' "$handheld_profile"
-grep -Fq "power-button-action='nothing'" "$handheld_profile"
+grep -Fq "power-button-action='suspend'" "$handheld_profile"
 grep -Fq "sleep-inactive-ac-type='nothing'" "$handheld_profile"
 grep -Fq "sleep-inactive-battery-type='nothing'" "$handheld_profile"
 grep -Fq "enabled-extensions=['dash-to-dock@micxgx.gmail.com', 'tiling-toggle@project-luma.local', 'handheld@project-luma.local']" \
@@ -62,7 +62,7 @@ test "$(gsettings get org.gnome.desktop.background picture-uri)" = \
   "'file:///usr/share/backgrounds/luma/luma-prism.png'"
 test "$(gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled)" = false
 test "$(gsettings get org.gnome.desktop.session idle-delay)" = 'uint32 60'
-test "$(gsettings get org.gnome.settings-daemon.plugins.power power-button-action)" = "'nothing'"
+test "$(gsettings get org.gnome.settings-daemon.plugins.power power-button-action)" = "'suspend'"
 test "$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type)" = "'nothing'"
 test "$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type)" = "'nothing'"
 test "$(gsettings get org.gnome.desktop.wm.preferences button-layout)" = "':'"

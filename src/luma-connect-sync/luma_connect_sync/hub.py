@@ -27,6 +27,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPErrorProcessor, HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
+from .appuse import boottime
+
 PREFIX = "/api/sync/v1/"
 MAX_RESPONSE = 32 * 1024 * 1024    # the largest answer read (a key rotation's zone list); more is refused (review L2)
 
@@ -47,6 +49,8 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
 # A new connection may take long on a poor link (seen: a TLS handshake of ~14 s at 15 % packet loss on 2.4 GHz Wi-Fi).
 CONNECT_TIMEOUT = 45
+CLOCK_OFF = 240                  # s: a signed request further from the Hub's time than about this is refused (its window is 300)
+CLOCK = "This device's clock is wrong."
 OFFLINE = "Can't reach Luma's server."
 SIGNED_IN_ELSE = "The Luma account on this device changed."
 log = logging.getLogger("luma-connect-sync")
@@ -71,10 +75,10 @@ class Offline(HubError):
 def refuses(error: HubError) -> str:
     """Why the Hub itself turns this device away: ``not_enabled`` (Sync isn't open to its account), ``not_enrolled`` (it was
     removed from Luma Connect), or "" for everything else: no connection, a Hub that is restarting or busy, another
-    server's answer, a request the Hub couldn't check (``signature_required``: often a wrong clock here)."""
+    server's answer, a request the Hub couldn't check (``signature_required``, ``clock``)."""
     if error.status == 403 and error.code == "not_enabled":
         return "not_enabled"
-    if error.status == 401 and error.body.get("error") and error.code != "signature_required":
+    if error.status == 401 and error.body.get("error") and error.code not in ("signature_required", "clock"):
         return "not_enrolled"
     return ""
 
@@ -191,8 +195,10 @@ class Hub:
         self._waiting: set = set()              # the sockets of open long-polls: retire() ends them
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
-        # The Hub's clock in its last answer: (its Date in ms, time.monotonic() then).
-        self._date: tuple[int, float] | None = None
+        # The Hub's clock in its last answer: (its Date in ms, this device's running time then, sleep included).
+        self._date: tuple[int, int] | None = None
+        # Told each answer's Date in ms and how long the exchange took (appuse.UseLog.server_time, set by Sync).
+        self.on_time: Callable[[int, int], None] | None = None
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
         self.signer: Callable[[bytes], bytes] | None = None
 
@@ -216,6 +222,27 @@ class Hub:
             raise Offline(SIGNED_IN_ELSE)
 
     def _send(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None) -> tuple[int, bytes, str]:
+        """One request. Where the Hub refuses one for its time, it did nothing, and its answer brought the time it goes by:
+        signed with that, the request is tried once more. The system's clock stays as it is."""
+        at = self.now()
+        try:
+            return self._send_once(method, path, data, content_type, timeout, at)
+        except HubError as error:
+            if error.code != "signature_required" or abs(self.now() - at) <= CLOCK_OFF:
+                raise
+        try:
+            return self._send_once(method, path, data, content_type, timeout, self.now())
+        except HubError as error:
+            if error.code != "signature_required" or abs(time.time() - self.now()) <= CLOCK_OFF:
+                raise
+            raise HubError(error.status, CLOCK, "clock", error.body) from None
+
+    def now(self) -> int:
+        """What a request is signed with (s): the Hub's time as of its last answer, this device's before the first one."""
+        at = self.clock()
+        return int(time.time()) if at is None else at // 1000
+
+    def _send_once(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None, at: int) -> tuple[int, bytes, str]:
         url = self.registration.hub + (path if path.startswith("/") else PREFIX + path)
         headers = {"Authorization": f"Bearer {self.registration.token}", "Accept": "application/json", "User-Agent": USER_AGENT}
         if data is not None:
@@ -223,7 +250,6 @@ class Hub:
         relative = path if not path.startswith("/") else ""
         if method != "GET" and relative and not relative.startswith("devices/self") and self.signer is not None:
             from .crypto import b64, request_message
-            at = int(time.time())
             headers["X-Luma-Sync-Time"] = str(at)
             headers["X-Luma-Sync-Signature"] = b64(self.signer(request_message(self.device, method, relative, at, data or b"")))
         left = self.paused_until - time.monotonic()
@@ -294,14 +320,16 @@ class Hub:
                     connection.timeout = max(timeout, CONNECT_TIMEOUT)
                     connection.connect()        # TCP and TLS: CONNECT_TIMEOUT, then the request's own timeout
                 connection.sock.settimeout(timeout)
+                sent = boottime()
                 with self._long_poll(connection.sock, target):
                     connection.request(method, target, body=data, headers=headers)
                     response = connection.getresponse()
+                    answered = boottime()
                     raw = response.read(MAX_RESPONSE + 1)
                 if method == "GET":
                     self._check_signed_in()     # an answer for an account that has left is taken nowhere
                 answer = {key.title(): value for key, value in response.getheaders()}
-                self._note_date(answer.get("Date"))
+                self._note_date(answer.get("Date"), sent, answered)
                 if response.will_close:
                     connection.close()
                 return response.status, raw, answer
@@ -344,16 +372,23 @@ class Hub:
             with self._recent_lock:
                 self._waiting.discard(sock)
 
-    def _note_date(self, value: str | None) -> None:
+    def _note_date(self, value: str | None, sent: int, answered: int) -> None:
+        """An answer's Date, made between ``sent`` and ``answered`` (boottime ms)."""
         try:
-            self._date = int(parsedate_to_datetime(value or "").timestamp() * 1000), time.monotonic()
+            date = int(parsedate_to_datetime(value or "").timestamp() * 1000)
         except (TypeError, ValueError, OverflowError):
-            pass
+            return
+        self._date = date, answered
+        if self.on_time is not None:
+            try:
+                self.on_time(date, max(0, boottime() - sent))
+            except Exception:  # noqa: BLE001 - the answer itself is good; the next one measures again
+                log.exception("The server's time couldn't be kept")
 
     def clock(self) -> int | None:
         """The Hub's time now in ms, to about a second, from its last answer; None before the first one."""
         seen = self._date
-        return None if seen is None else seen[0] + int((time.monotonic() - seen[1]) * 1000)
+        return None if seen is None else seen[0] + boottime() - seen[1]
 
     WARN_EVERY = 60.0
 

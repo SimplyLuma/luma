@@ -88,7 +88,7 @@ class PresenceTests(unittest.TestCase):
         zone = Zone()
         dell = Device("dell", zone, {"dell"}, {"flatpak:org.videolan.VLC"})
         dell.cycle()
-        self.assertEqual(zone.rows[PRESENCE + "dell"][1], {"apps": ["flatpak:org.videolan.VLC"]})
+        self.assertEqual(zone.rows[PRESENCE + "dell"][1], {"apps": ["flatpak:org.videolan.VLC"], "app_data": 3})
         dell.saves.clear()
         dell.cycle()
         self.assertEqual(dell.saves, [], "an unchanged list isn't written again")
@@ -125,6 +125,27 @@ class PresenceTests(unittest.TestCase):
         dell.installed.add("flatpak:org.gimp.GIMP")
         dell.cycle()
         self.assertEqual(new.cycle(), ["org.gimp.GIMP"])
+
+    def test_whether_a_device_has_an_older_luma(self) -> None:
+        zone = Zone()
+        dell, tab = Device("dell", zone, {"dell", "tab"}, set()), Device("tab", zone, {"dell", "tab"}, set())
+        dell.cycle()
+        dell.account, dell.appdata.now = SimpleNamespace(state=lambda fresh: {}), lambda: 0
+        self.assertTrue(Sync._older_luma(dell), "nothing is known of the other one")
+        zone.put(PRESENCE + "tab", {"apps": []}, "tab")
+        self.assertTrue(Sync._older_luma(dell))
+        tab.cycle()
+        self.assertFalse(Sync._older_luma(dell))
+
+        dell.members.add("lost")
+        rows = {"dell": {}, "tab": {}, "lost": {"last_seen_at": 911 * 86400_000}}
+        dell.appdata = SimpleNamespace(now=lambda: 1000 * 86400)
+        dell.account = SimpleNamespace(state=lambda fresh: {"devices": [{"device": name, "state": "member", **row} for name, row in rows.items()]})
+        self.assertTrue(Sync._older_luma(dell))
+        rows["lost"]["last_seen_at"] = 909 * 86400_000
+        self.assertFalse(Sync._older_luma(dell), "not seen for 90 days: it doesn't keep the old place for ever")
+        rows["lost"] = {}
+        self.assertTrue(Sync._older_luma(dell), "when it was last seen isn't known")
 
     def test_an_older_device_without_presence_still_counts_by_its_records(self) -> None:
         zone = Zone()

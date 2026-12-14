@@ -1,0 +1,137 @@
+From: Project Luma <build@projectluma.org>
+Subject: [PATCH] luma-sync: an app's own folder (version 2)
+
+OtherState, Merged, LeftOut and SetDeviceFiles on org.projectluma.portal.Sync:
+the other device's whole state, the report that an app merged it, the large
+files that are only on another device, and the files that belong to this one. The forwarder passes them on like every
+other call, with the caller it names. OtherState may copy a large folder
+before it answers, so it has the longer deadline of PutAsset.
+---
+diff --git a/data/org.projectluma.portal.Sync.xml b/data/org.projectluma.portal.Sync.xml
+index 4ac656e..409f71e 100644
+--- a/data/org.projectluma.portal.Sync.xml
++++ b/data/org.projectluma.portal.Sync.xml
+@@ -26,7 +26,10 @@
+     BadDescriptor, TimedOut, NotFound, Refused, Quota, RateLimited, Failed,
+     NotSupported}.
+ 
+-    This documentation describes version 1 of this interface.
++    OtherState, Merged, LeftOut and SetDeviceFiles are about the app's own folder
++    and were added in version 2.
++
++    This documentation describes version 2 of this interface.
+ -->
+ <node>
+   <interface name="org.projectluma.portal.Sync">
+@@ -141,6 +144,21 @@
+     <method name="DeleteZone">
+       <arg type="s" name="zone" direction="in"/>
+     </method>
++    <method name="OtherState">
++      <arg type="s" name="id" direction="out"/>
++      <arg type="s" name="path" direction="out"/>
++      <arg type="s" name="device" direction="out"/>
++      <arg type="x" name="time_ms" direction="out"/>
++    </method>
++    <method name="Merged">
++      <arg type="s" name="id" direction="in"/>
++    </method>
++    <method name="LeftOut">
++      <arg type="a(ss)" name="files" direction="out"/>
++    </method>
++    <method name="SetDeviceFiles">
++      <arg type="as" name="globs" direction="in"/>
++    </method>
+     <signal name="Changed">
+       <arg type="s" name="zone"/>
+       <arg type="a{sv}" name="details"/>
+diff --git a/src/luma-sync-portal.c b/src/luma-sync-portal.c
+index 14cd102..5269281 100644
+--- a/src/luma-sync-portal.c
++++ b/src/luma-sync-portal.c
+@@ -62,7 +62,7 @@
+ #define SYNC_IMPL_PATH "/org/projectluma/ConnectSync1/Apps"
+ #define SYNC_IMPL_IFACE "org.projectluma.impl.portal.Sync"
+ #define SYNC_ERROR SYNC_IFACE ".Error"
+-#define SYNC_VERSION 1
++#define SYNC_VERSION 2
+ /* Longer than the implementation's own deadlines (10 s, 130 s for PutAsset). */
+ #define SYNC_CALL_TIMEOUT_MS (30 * 1000)
+ #define SYNC_ASSET_TIMEOUT_MS (150 * 1000)
+@@ -682,7 +682,8 @@ sync_method_call (GDBusConnection       *connection,
+ 
+   f->args = g_variant_ref_sink (g_variant_builder_end (&args));
+   f->fds = g_steal_pointer (&out_fds);
+-  f->asset = fd_arg >= 0;
++  /* These copy files before they answer. */
++  f->asset = fd_arg >= 0 || g_strcmp0 (method_name, "OtherState") == 0;
+   /* The forward runs on the main context and answers asynchronously: no portal thread waits for Sync. */
+   g_main_context_invoke (NULL, forward_start, f);
+ }
+diff --git a/tests/templates/lumasync.py b/tests/templates/lumasync.py
+index c026d21..8c14574 100644
+--- a/tests/templates/lumasync.py
++++ b/tests/templates/lumasync.py
+@@ -126,3 +126,23 @@ def OpenAsset(self, caller, zone, record, name, version):
+         dbus.String("here"),
+         dbus.Dictionary({"fd": dbus.types.UnixFd(fd), "size": dbus.Int64(12 + len(name))}, signature="sv"),
+     )
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}", out_signature="sssx")
++def OtherState(self, caller):
++    return (str(caller["app_id"]), "/path", "Zenbook", dbus.Int64(5000))
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}s", out_signature="")
++def Merged(self, caller, version):
++    pass
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}", out_signature="a(ss)")
++def LeftOut(self, caller):
++    return [("data/game.iso", "Zenbook")]
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}as", out_signature="")
++def SetDeviceFiles(self, caller, globs):
++    pass
+diff --git a/tests/test_luma_sync.py b/tests/test_luma_sync.py
+index 06e5c16..c49113f 100644
+--- a/tests/test_luma_sync.py
++++ b/tests/test_luma_sync.py
+@@ -41,7 +41,7 @@ class TestLumaSync:
+     def test_version(self, portals, dbus_con):
+         obj = dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+         props = dbus.Interface(obj, "org.freedesktop.DBus.Properties")
+-        assert props.Get(IFACE, "version") == 1
++        assert props.Get(IFACE, "version") == 2
+ 
+     def test_caller_is_named_by_the_portal(self, portals, dbus_con, xdp_app_info):
+         intf = sync_iface(dbus_con)
+@@ -163,6 +163,16 @@ class TestLumaSync:
+         assert all(e.get_dbus_name() == f"{ERROR}.RateLimited" for e in errors)
+ 
+     @pytest.mark.parametrize("required_templates", [{}])
++    def test_the_apps_own_folder(self, portals, dbus_con, xdp_app_info):
++        """Version 2: the caller's app is the only one these calls can be about."""
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        intf = sync_iface(dbus_con)
++        assert tuple(intf.OtherState()) == (xdp_app_info.app_id, "/path", "Zenbook", 5000)
++        intf.Merged("v1")
++        assert [tuple(row) for row in intf.LeftOut()] == [("data/game.iso", "Zenbook")]
++        intf.SetDeviceFiles(["data/sync.json"])
++
+     def test_no_implementation_fails_fast_and_backs_off(self, portals, dbus_con, xdp_app_info):
+         """With nothing owning the name and activation failing, a call fails; the next ones fail at once (back-off)
+         and the portal keeps answering everything else meanwhile."""
+@@ -180,7 +190,7 @@ class TestLumaSync:
+             dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"),
+             "org.freedesktop.DBus.Properties",
+         )
+-        assert props.Get(IFACE, "version") == 1
++        assert props.Get(IFACE, "version") == 2
+         xdp.wait_for(lambda: len(replies) + len(errors) == 4)
+         assert time.monotonic() - start < 2.0
+         assert not replies
