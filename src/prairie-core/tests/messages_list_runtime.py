@@ -74,8 +74,8 @@ def main() -> int:
                                                                               {"id": "b", "name": "Jordan", "phone": "+15125550121"}]})
     google.set_display_name("g1", "Hive Cow Collective and the Extremely Long Group Name That Never Ends")
     google.add("g1", "Becky: fence is fixed!\nGoogle Messages\nphotos tomorrow\n\nand more", direction="incoming", state="received", timestamp=now - 30)
-    google.remember_conversation({"id": "d1", "kind": "direct", "participants": [{"id": "n", "name": "Nick McMillan", "phone": "+15125550105"}]})
-    google.set_display_name("d1", "Nick McMillan")
+    google.remember_conversation({"id": "d1", "kind": "direct", "participants": [{"id": "n", "name": "Robin Vale", "phone": "+15125550105"}]})
+    google.set_display_name("d1", "Robin Vale")
     google.add("d1", "Sounds good", direction="incoming", state="read", timestamp=now - 240)
 
     def services(self, _application):
