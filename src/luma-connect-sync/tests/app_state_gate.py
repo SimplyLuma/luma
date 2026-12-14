@@ -6,7 +6,7 @@
 PART is a profile of app_state_histories.py, "apart", "account", "stops", "suite" (every test file) or "mutants"; none means all
 but the last two. "older@50" and "stops@50": the other device, or the one before its update, has the version in LUMA_OLD_TREES/50.
 OUT holds one file per finished piece, so a run that was stopped, or one with a larger NUMBER, goes on from there. OUT/table.txt
-is the result, OUT/shrunk has one short history per cause. ``group``: only every N-th piece. ``final``: what has no result counts
+is the result, OUT/shrunk has one short history per cause. ``group``: only every N-th piece; only=REGEX: those of that name. ``final``: what has no result counts
 as a fault, and the last line is GATE-GREEN or GATE-RED with their number. STOPS_DONE=NAME|NAME: scenarios to leave out.
 LUMA_OLD_SYNC as in app_state_histories.py. Exit 0: everything ran and nothing was found."""
 from __future__ import annotations
@@ -146,9 +146,9 @@ def at_once() -> int:
 
 
 class Gate:
-    def __init__(self, out: Path, number: int, parts: list[str], accept: str, group: str = "0/1", final: bool = False) -> None:
+    def __init__(self, out: Path, number: int, parts: list[str], accept: str, group: str = "0/1", final: bool = False, only: str = "") -> None:
         self.out, self.number, self.parts, self.accept, self.final = out, number, parts, accept, final
-        self.group = tuple(map(int, group.split("/")))
+        self.only, self.group = only, tuple(map(int, group.split("/")))
         self.lock, self.running, self.broken = threading.Condition(), 0, []
         (out / "pieces").mkdir(parents=True, exist_ok=True)
         (out / "shrunk").mkdir(exist_ok=True)
@@ -159,7 +159,8 @@ class Gate:
         for at in range(0, self.number, PIECE):             # a little of everything first
             for part in self.parts:
                 if part.partition("@")[0] not in ("stops", "suite", "mutants"):
-                    rows.append((f"{part}-{at:06}", [part, str(at), str(at + PIECE)]))
+                    to = min(at + PIECE, self.number)
+                    rows.append((f"{part}-{at:06}" + (f"-{to}" if to < at + PIECE else ""), [part, str(at), str(to)]))
         for part in (p for p in self.parts if p.startswith("stops")):
             rows += [(f"{part}-{i:02}-{fault}-{then}", [part, name, fault, then])
                      for i, (name, (old, _steps)) in enumerate(steps.SCENARIOS.items()) if (old if "@" in part else name not in os.environ.get("STOPS_DONE", "").split("|"))
@@ -169,7 +170,7 @@ class Gate:
         if "mutants" in self.parts:
             from app_state_mutants import MUTANTS
             rows += [(f"mutants-{i:02}", ["mutants", name]) for i, name in enumerate(MUTANTS)]
-        return rows[self.group[0]::self.group[1]]
+        return [row for row in rows if re.search(self.only, row[0])][self.group[0]::self.group[1]]
 
     def one(self, name: str, args: list[str], path: Path) -> None:
         with self.lock:
@@ -254,10 +255,11 @@ def main() -> int:
     out, number, *rest = sys.argv[1:]
     accept = next((r[7:] for r in rest if r.startswith("accept=")), "")
     group = next((r[6:] for r in rest if r.startswith("group=")), "0/1")
+    only = next((r[5:] for r in rest if r.startswith("only=")), "")
     parts = [r for r in rest if "=" not in r and r != "final"] or [*PROFILES, "apart", "account", "stops"]
     if "profiles" in parts:
         parts[parts.index("profiles"):parts.index("profiles") + 1] = [*PROFILES, "apart"]
-    return bool(Gate(Path(out), int(number), parts, accept, group, "final" in rest).run())
+    return bool(Gate(Path(out), int(number), parts, accept, group, "final" in rest, only).run())
 
 
 if __name__ == "__main__":
