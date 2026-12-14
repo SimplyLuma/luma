@@ -124,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     app = commands.add_parser("app")
     app.add_argument("action", choices=["on", "off", "delete"])
     app.add_argument("app")
+    earlier = commands.add_parser("earlier", help="earlier states of an app that the account still has; fetch one as a version on this device")
+    earlier.add_argument("app")
+    earlier.add_argument("state", nargs="?", help="as the list names it; the app's data stays as it is until that version is used in Settings")
     wipe = commands.add_parser("delete-account", help="delete everything synced, from the Hub (needs the recovery key)")
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
@@ -331,6 +334,22 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 sync.appdata.set_info(arguments.app, enabled=arguments.action == "on")
             print("Done.")
+        elif arguments.command == "earlier":
+            from .earlier import Earlier
+            target = appdata.targets(sync.hub.device).get(arguments.app)
+            if target is None:
+                raise SyncStateError("unknown_app", "That app isn't on this device.")
+            names = {row["device"]: row["name"] for row in sync.devices()}
+            with sync.exclusive():
+                account = Earlier(sync.appdata, target)
+                try:
+                    if arguments.state:
+                        print(f"Kept on this device: {account.keep(arguments.state, names)}\n"
+                              f"To use it, close the app and run: gnome-control-center users sync versions {target.app}")
+                    else:
+                        _print({"states": account.rows(names), "too_large_to_list": account.unread})
+                except appdata.SnapshotAborted as error:
+                    raise SyncStateError("no_state", str(error)) from None
         elif arguments.command == "delete-account":
             text = Path(arguments.words_file).read_text() if arguments.words_file else sys.stdin.read()
             with sync.exclusive():
