@@ -148,7 +148,9 @@ async function work() {
     if (run === '2') {
         await step('after the Shell started again, earlier uses stay', async () => { await sleep(500); return {[A]: 'same', [B]: 'same'}; });
         await open(A);
-        await step('and new ones count', async () => { const t = await use(2500); await open(B); return {[A]: ['used', t - 400, up()]}; });
+        await step('and new ones count', async () => { const t = await use(2500);
+            // The Shell may still be reopening the other app's windows (session restore): don't depend on them.
+            await (mode === 'desktop' ? open(B) : home()); return {[A]: ['used', t - 400, up()]}; });
         return;
     }
 
