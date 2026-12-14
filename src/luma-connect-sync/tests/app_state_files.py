@@ -129,7 +129,7 @@ class Files:
         self.real_time = time.time
         for patch in self.patches:
             patch.start()
-        self.keys, self.dev, self.cache = {}, {}, {}
+        self.keys, self.dev, self.cache, self.tokens = {}, {}, {}, {}
         for d in ("Watch", *world.devices):
             self.keys[d] = enrol_fake(self.url, "acct-proof", d)
             self.restart(d)
@@ -175,6 +175,11 @@ class Files:
         engine = pkg.engine.Engine(hub, account, local)
         data = pkg.appdata.AppData(engine, local, ident, d)
         data.versions_root = root / "versions"
+        if hasattr(data, "use_log"):
+            from luma_connect_sync import appuse
+            data.use_log = appuse.UseLog(local, ident, lambda: appuse.Moment(f"{d}-{self.w.boot[d]}", self.w.now - self.w.booted[d],
+                                                                             self.w.now - self.w.booted[d]))
+            hub.on_time = data.use_log.server_time
         self.dev[d] = type("Device", (), dict(hub=hub, local=local, account=account, engine=engine, appdata=data))
 
     def update(self, d) -> None:
@@ -195,6 +200,13 @@ class Files:
     def used(self, d) -> None:
         self.active = d
         self.dev[d].appdata.mark_opened(APP)
+        self.note_use(d)
+
+    def note_use(self, d) -> None:
+        """A window in front, with input, then no longer."""
+        if log := getattr(self.dev[d].appdata, "use_log", None):
+            log.seen(APP, front=True, input=True)
+            log.seen(APP, front=False, input=False)
 
     def write(self, d, before: Content, after: Content) -> None:
         folder = self.folder(d)
@@ -210,7 +222,8 @@ class Files:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 fresh = path.with_name(path.name + ".new")          # as apps save
-                fresh.write_bytes(pad(after[rel]))
+                fresh.write_bytes(data := pad(after[rel]))
+                self.tokens[hashlib.sha256(data).hexdigest()] = after[rel]
                 fresh.replace(path)
             for each in (path, path.with_name(path.name + "-wal")):
                 if each.exists():
@@ -280,35 +293,67 @@ class Files:
         if self.name == "today":
             return []                   # it has no whole states to speak of
         watch, target = self.dev["Watch"], self.target("Watch")
-        return [c for c in [self.state_in(watch, target)] if c is not None]
+        head = self.zone(watch, target) and watch.engine.get(target.zone, "head")[1]
+        content = self.state_in(watch, target, head) if head else None
+        return [content] if content is not None else []
 
-    def state_in(self, watch, target) -> Content | None:
-        raise NotImplementedError("appdata/core hasn't said how a state is read yet")
+    def zone(self, dev, target) -> bool:
+        if dev.engine.zone(target.zone, create=False) is None:
+            return False
+        dev.engine.fetch(target.zone)
+        return True
+
+    def state_in(self, dev, target, record: dict) -> Content | None:
+        """None: its database is too large to travel, so nobody else can look at it."""
+        if record["snapshot"] not in self.cache:
+            manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}), self.root / "whole"
+            shutil.rmtree(place, ignore_errors=True)
+            place.mkdir()
+            zone, large, pieces = dev.engine.zone(target.zone, create=False)["zone"], {}, {}
+            for rel, entry in sorted(manifest["files"].items()):
+                if entry["t"] != "f":
+                    continue
+                if entry.get("large"):
+                    large[rel] = self.tokens.get(entry["h"])
+                    continue
+                (place / rel).parent.mkdir(parents=True, exist_ok=True)
+                dev.appdata._assemble(zone, entry, place / rel, pieces)
+            self.cache[record["snapshot"]] = None if any(v is None for v in large.values()) else {**(self.content(place) or {}), **large}
+        return self.cache[record["snapshot"]]
 
     def versions(self, d) -> list[tuple[str, Content, bool]]:
         if self.name == "today" or d in self.w.old:
             return []
-        data = self.dev[d].appdata
+        watch, target = self.dev["Watch"], self.target("Watch")
+        if not self.zone(watch, target):
+            return []
         out = []
-        for entry in data.versions(APP):
-            path = Path(data.open_version(APP, entry["id"]))
-            out.append((entry["id"], self.content(path) or {}, bool(entry.get("seen"))))
+        for entry in watch.appdata.versions(target):
+            content = self.state_in(watch, target, watch.appdata._versions(target)[entry["id"]])
+            if content is not None:
+                out.append((entry["id"], content, bool(entry["seen"])))
         return out
 
     def size(self):
-        with self.fake.lock if hasattr(self.fake, "lock") else contextlib.nullcontext():
-            return len(self.fake.everything())
+        """What the account and the devices hold: bytes there, files here."""
+        with self.fake.lock:
+            return len(self.fake.everything()), sum(1 for d in self.w.devices for _p in (self.root / d).rglob("*"))
 
     # -- what the person chooses
     def pick(self, d, ident) -> bool:
-        self.dev[d].appdata.use_version(APP, ident)
+        self.zone(self.dev[d], self.target(d))
+        self.active = d
+        self.dev[d].appdata.use_version(self.target(d), ident)
+        self.note_use(d)
         return True
 
     def seen(self, d, ident) -> None:
-        self.dev[d].appdata.seen(APP, ident)
+        self.zone(self.dev[d], self.target(d))
+        self.dev[d].appdata.seen(self.target(d), ident)
 
     def drop(self, d, ident) -> None:
-        self.dev[d].appdata.delete_version(APP, ident)
+        self.zone(self.dev[d], self.target(d))
+        self.dev[d].appdata.delete_version(self.target(d), ident)
 
     # -- accidents
     def bad(self, d, how) -> None:

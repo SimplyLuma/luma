@@ -62,6 +62,9 @@ def edit(content: Content, what: str, name: int, n: int) -> Content:
     elif what == "del-big" and "data/disc.iso" in out:
         del out["data/disc.iso"]
         out[f"data/trash{n}.txt"] = value
+    elif what == "first":                       # the app is opened for the first time: an empty library, nothing else
+        if DB not in out:
+            out[DB] = as_db({**rows_of({}), "starts": n})
     elif what in ("add", "play", "drop", "start"):
         db = rows_of(content)
         ids = sorted(db["rows"], key=int)
@@ -161,6 +164,8 @@ def allowed(base: Content | None, local: Content, remote: Content, *, app_open: 
         return {("HOLD", ""), ("HOLD", "local"), ("HOLD", "remote"), ("SEND", "remote")}     # a SEND waits for the app to close
     if theirs and not mine:
         return {("TAKE", "")}
+    if base is None and local:                  # never one state before: the account's wins, however fresh this one is
+        used, local_used, remote_used = -1, True, True
     if separate(old, local, remote):
         clash = changes(old, local).get(SETTINGS, 0) != changes(old, remote).get(SETTINGS, 0) and \
             SETTINGS in changes(old, local) and SETTINGS in changes(old, remote)
@@ -171,6 +176,8 @@ def allowed(base: Content | None, local: Content, remote: Content, *, app_open: 
                                                   {"local", "remote"})
         return {("COMBINE", side) for side in sides}
     here, there = ("SEND", "remote"), ("TAKE", "local")
+    if not local_used and not remote_used:      # the app wrote by itself on both
+        return {there}
     if local_used != remote_used:
         return {here if local_used else there}
     return {1: {here}, -1: {there}}.get(used, {here, there})

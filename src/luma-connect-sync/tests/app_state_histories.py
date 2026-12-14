@@ -29,7 +29,7 @@ NAMES = ("Desk", "Lap", "Tab")
 ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=REASON,REASON
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
-PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat")
+PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first")
 
 
 # ================================================================ histories
@@ -45,6 +45,8 @@ PROFILES = {
     "person": dict(edit=10, sync=9, open=1, wait=3, net=1, pick=3, seen=3, drop=1, crash=1),
     "large": dict(edit=12, sync=8, open=1, wait=1, net=1, crash=2, bad=1),
     "older": dict(edit=10, sync=9, open=1, wait=2, net=1, update=2, lose=1, back=1, crash=1),
+    # the last device is new: the person opens the app there once, the last use of all, before it ever syncs
+    "fresh": dict(edit=10, sync=8, open=1, wait=1, net=2, crash=1),
     "all": dict(edit=14, sync=10, open=2, wait=3, net=3, reboot=1, clock=1, crash=3, full=1, race=1, bad=2, backup=1, restore=1, lose=1,
                 back=1, pick=1, seen=1, drop=1),
 }
@@ -93,6 +95,11 @@ def generate(seed: int, profile: str) -> dict:
             steps.append(["drop", d, rng.randint(0, 5)])
         else:
             steps.append([what, d])
+    if profile == "fresh":
+        new = devices[-1]
+        n += 1
+        steps = [s for s in steps if new not in s[1:]] + [["sync", devices[0]], ["edit", new, "first", 0, n], ["sync", new]] + \
+            [one(rng.choice(devices)) if rng.random() < .5 else ["sync", rng.choice(devices)] for _ in range(rng.randint(0, 6))]
     return {"seed": seed, "profile": profile, "app": app, "devices": devices, "old": old, "steps": steps}
 
 
@@ -103,6 +110,7 @@ def told(step: list) -> str:
         return f"{d}: " + {"doc": f"writes doc{name}=#{n}", "del-doc": f"deletes doc{name}", "set": f"changes a setting (#{n})",
                            "big": f"saves a file over the limit (L{n})", "del-big": "deletes the file over the limit",
                            "add": f"adds game{n} to the library", "play": f"plays a game (its save is now #{n})", "drop": "removes a game",
+                           "first": f"opens the app for the first time: an empty library (#{n})",
                            "start": f"the app starts and writes to its database (#{n}), nobody uses it", "vacuum": "the app rewrites its database, same rows",
                            "fat": "the library itself grows over the limit"}[kind]
     if what == "sync":
@@ -127,10 +135,11 @@ class World:
         self.ever_lost: set[str] = set()
         self.bad: dict[str, str] = {}
         self.dirty: set[str] = set()
+        self.joined: set[str] = set()           # had a state in common with the account once
         self.synced: set[str] = set()           # in this step
         self.old: set[str] = set(history["old"])
         self.skew, self.boot = Counter(), Counter()
-        self.booted = {d: START - DAY for d in self.devices}
+        self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
         self.contact: set[tuple[str, int]] = set()
         self.uses: list[tuple[int, str, int, int]] = []      # when, device, boot, state
         self.seen_at: dict[str, tuple[int, Content]] = {}
@@ -234,18 +243,31 @@ class World:
             fault = ""
         was_open, before = d in self.open, self.adapter.read(d) if d not in self.bad else None
         own = self.adapter.own(d)
+        mine, first = self.oracle.at.get(d, 0), d not in self.joined and d not in self.old
+        theirs = [c for c in self.adapter.account()[:1] if c] if first else []
         if d not in self.offline:
             self.contact.add((d, self.boot[d]))
         result = self.adapter.sync(d, fault, at, other)
         self.count[f"sync {result}"] += 1
         if result == "killed":
             self.dirty.add(d)
+            if first and self.adapter.account():
+                self.joined.add(d)              # it may have been sent before the end
         elif result == "ok" and d not in self.offline:
             self.dirty.discard(d)
         if result == "ok" and not was_open and d not in self.offline:
             self.synced.add(d)
         if d in self.bad:
             return
+        if first and result == "ok" and d not in self.offline and not was_open and (theirs or self.adapter.account()):
+            self.joined.add(d)
+            if mine and theirs:
+                self.strict = False             # no common state: the account's wins, whoever was used last
+                number, now = self.oracle.known(theirs[0]), self.adapter.account()[0]
+                if number is not None and key(now) != key(theirs[0]) and fault != "race" and not any(
+                        key(now) == key(c) for c, _l in combined({}, self.oracle.nodes[mine].content, theirs[0])):
+                    raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
+                                            f"      {show(theirs[0])}\n      with {show(now)}")
         if was_open and self.adapter.read(d) != before:
             raise Fault("open", f"{where}: the folder was changed while the app is open")
         if self.adapter.own(d) != own and not (result == "killed" and self.adapter.read(d) is None):
@@ -260,6 +282,7 @@ class World:
                 self.oracle.sent(content)
             if (content := self.adapter.read(other)) is not None:
                 self.oracle.found(other, content, f"{other} in between")
+                self.joined.add(other)
 
     def good(self, d: str) -> None:
         if d in self.bad:
@@ -295,7 +318,7 @@ class World:
                 node.free = "backup"
 
     def versions(self, d: str, what: str, which: int = 0):
-        if d in self.old or d in self.dirty or d in self.bad:
+        if d in self.old or d in self.dirty or d in self.bad or d in self.offline:
             return False
         listed = self.adapter.versions(d)
         if what == "seen":
