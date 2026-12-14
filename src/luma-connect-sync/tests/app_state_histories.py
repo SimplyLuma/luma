@@ -27,11 +27,11 @@ from app_state_model import DB, SETTINGS, Content, Fault, Oracle, allowed, combi
 
 NAMES = ("Desk", "Lap", "Tab")
 ACCEPT: set[str] = set()        # deviations from the design that are known and are to be looked past: accept=REASON,REASON
-OFFERS = ("merges", "picks", "largemerges")      # where it is looked at what an app is offered
+OFFERS = ("merges", "picks", "largemerges", "offers")      # where it is looked at what an app is offered
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
 PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first", "clear")
-FILES = ("older", "merges", "emptied", "picks", "again", "power", "hub", "dates", "settings", "names", "largemerges")        # only with real folders
+FILES = ("older", "merges", "emptied", "picks", "again", "power", "hub", "dates", "settings", "names", "largemerges", "offers")        # only with real folders
 
 
 # ================================================================ histories
@@ -65,6 +65,8 @@ PROFILES = {
     "names": dict(edit=10, sync=9, open=1, wait=1, net=1, crash=2, pick=1),
     # an app that merges, large files that only one device has, and time
     "largemerges": dict(edit=10, sync=10, wait=4, net=1, merge=5, seen=2, pick=1),
+    # a version merged on one of two devices that are offered it, one turned down, the only copy of a large file merged without it (31)
+    "offers": dict(edit=4, sync=6, wait=1, open=1),
     "all": dict(edit=14, sync=10, open=2, wait=3, net=3, reboot=1, clock=1, crash=3, full=1, race=1, bad=2, backup=1, restore=1, lose=1,
                 back=1, pick=1, seen=1, drop=1),
 }
@@ -142,6 +144,9 @@ def generate(seed: int, profile: str) -> dict:
     if profile == "dates":
         for block in rng.sample(("by age", "kept again", "stale use"), rng.randint(1, 3)):
             steps += dates(block, devices, rng, one, edits)
+    if profile == "offers":
+        for block in rng.sample(("merged", "turned down", "only copy"), rng.randint(1, 3)):
+            steps += offers(block, devices, rng, one, edits)
     if profile == "fresh":
         new = devices[-1]
         n += 1
@@ -167,6 +172,23 @@ def dates(block: str, devices: list[str], rng, one, edits) -> list:
         return [*calm, *apart(), ["seen", a], ["wait", 24 * 80], *both, ["pick", a, 0], *both, ["pick", a, 0], *both, *apart(), ["seen", a], ["wait", 24 * 15],
                 *both, ["wait", 30], *both]
     return [["hub", "clock", 24 * 200], one(a), *both, *calm, *[one(b), ["wait", 1], one(a), ["wait", 1], *both][rng.randint(0, 1):], *calm]
+
+
+def offers(block: str, devices: list[str], rng, one, edits) -> list:
+    """Two devices with different states, and what becomes of the one that isn't used."""
+    a, b = rng.sample(devices, 2)
+    mine, calm = "doc" if "doc" in edits else "add", [["sync", d] for d in devices] * 2
+
+    def edit_(d: str, kind: str = mine) -> list:
+        step = one(d)
+        return [*step[:2], kind, rng.randint(1, 3), step[4]]
+    later = [["wait", 1], edit_(b), ["sync", b], *calm]          # b is used last: a's state is the other version
+    if block == "merged":
+        return [*calm, edit_(a), *later, edit_(rng.choice((a, b)), "merge"), *[["sync", d] for d in rng.sample(devices, len(devices))], *calm]
+    if block == "turned down":
+        return [*calm, edit_(a), *later, ["pick", rng.choice((a, b)), 0], *calm, edit_(rng.choice((a, b)), "merge"), *calm]
+    days = [["seen", a], *calm, ["wait", 24 * 100], *calm, ["wait", 30], *calm]
+    return [*calm, edit_(a, "big"), *([edit_(a)] * rng.randint(0, 1)), *later, *([edit_(b, "merge"), *calm] * rng.randint(0, 1)), *days, edit_(a), *later, *days]
 
 
 def told(step: list) -> str:
@@ -466,6 +488,8 @@ class World:
             self.oracle.at[d] = self.oracle.add(after, {mine, number}, d, f"{d}, merged {n}")
             self.uses.append((self.now, d, self.boot[d], self.oracle.at[d], self.near(d)))
             self.adapter.used(d)
+        if twin:
+            self.count["offered to two devices"] += 1
         self.adapter.merged(d, ident)
         if twin and self.offers(twin) != ident and mine != self.oracle.at[d]:
             raise Fault("merged-early", f"{d}'s app merged version {ident[:8]} and sent nothing yet, but {twin} isn't offered it any more")
@@ -600,8 +624,10 @@ class World:
         self.adapter.good(d, how)
         away = self.oracle.at.get(d, 0)
         if d in self.never_held:
-            away = self.never_held.pop(d)
+            alone, away = away, self.never_held.pop(d)
             self.oracle.nodes[away].free = ""
+            if alone and self.oracle.nodes[alone].content.get(SETTINGS) == self.oracle.nodes[away].content.get(SETTINGS) and not self.oracle.from_(alone, away):
+                self.oracle.nodes[away].parents.add(alone)          # the settings alone, whole: the state that is back holds them
         if (here := self.adapter.read(d)) is None or getattr(self.adapter, "dconf", None) is None:
             return
         files, value = {r: v for r, v in self.oracle.nodes[away].content.items() if r != SETTINGS}, here.get(SETTINGS)

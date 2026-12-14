@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
 import copy
 import io
 import json
@@ -20,6 +21,7 @@ from unittest import mock
 import app_state_files
 from app_state_histories import DAY, World
 from app_state_model import Fault
+from luma_connect_sync import appdata_records as records
 
 A, B = "org.example.A", "org.example.B"
 KINDS = ("record", "record", "manifest", "unreadable", "deep", "opened", "unchanged")
@@ -151,22 +153,27 @@ class Apart:
             entry = manifest["files"][rel]
             entry[rng.choice(sorted(entry))] = rng.choice(JUNK[:15])
         elif what == "path":
-            manifest["files"][rng.choice(("../../../evil.txt", "/etc/evil.txt", "data/../../evil.txt", "cache/evil.txt", "a/" * 200 + "evil.txt", "data/\u0000evil.txt"))] = manifest["files"].pop(rel)
+            path = rng.choice(("../../../evil.txt", "/etc/evil.txt", "data/../../evil.txt", "cache/evil.txt", "a/" * 200 + "evil.txt", "data/\u0000evil.txt"))
+            manifest["files"][path] = manifest["files"].pop(rel)
         elif what == "top":
             manifest[rng.choice(sorted(manifest))] = rng.choice(JUNK[:15])
         else:
             manifest["files"]["data/out"] = {"t": "l", "to": "/etc/passwd"}
         self.told.append(f"Lap's state with a wrong {what}")
-        before = self.folder("Desk", A)
+        before, sound = self.folder("Desk", A), what in ("field", "top") or what == "path" and path.startswith("cache/")       # the rest may be a state like any other
+        with contextlib.suppress(Exception):            # whoever can write a state can name it, too: its id is the one of its content
+            manifest["state"] = self.files.pkg["Lap"].appdata.state_of({**manifest, "state": ""}, None).id
         try:
-            made = lap.appdata.store_manifest(target.zone, manifest, head["snapshot"])
-        except Exception:       # noqa: BLE001      its own writer refuses: nothing reaches the account
+            made = lap.appdata.store_manifest(lap.engine.zone_id(target.zone), manifest, head["snapshot"])
+        except (TypeError, AttributeError, ValueError, records.BadRecord):      # its own writer refuses: nothing reaches the account
+            self.told.append("which can't even be written")
             return
-        lap.engine.write(lap.engine.zone_id(target.zone), "head", {**head, **made}, base)
+        state = {"state": manifest["state"]} if isinstance(manifest.get("state"), str) else {}
+        lap.engine.write(lap.engine.zone_id(target.zone), "head", {**head, **state, "snapshot": made["_snapshot"], "manifest": made["_blobs"]}, base)
         for _turn in range(2):
             self.good_goes_on("Desk", "a bad list of files")
             now = self.folder("Desk", A)
-            if now != before and (what != "field" and what != "top" or set(now) - set(before)):
+            if now != before and (not sound or set(now) - set(before)):
                 raise Fault("bad-record", f"Desk's folder of the app changed to {sorted(now)}")
         if found := [p for p in self.files.root.rglob("*evil*") if "cache" not in p.parts or "Desk" in p.parts]:
             raise Fault("bad-record", f"a path that leaves the folder was written: {found[0].relative_to(self.files.root)}")
@@ -175,18 +182,23 @@ class Apart:
         path = self.targets("Desk")[A].folder / "data/two.txt"
         self.write("Desk", A, "data/two.txt")
         path.chmod(0)
+        wrong = ""
         self.told.append("a file of the first app can't be read any more")
         for turn in range(3):
             time.sleep(.15)
             said = self.good_goes_on("Desk", "an unreadable file")
             if said["A"][0] == "synced":
                 raise Fault("false-synced", "an app with a file nobody can read says it is synced")
+            if said["A"][1] != "unreadable":            # 17: "A folder with any unreadable part is held whole ("unreadable")"
+                wrong = f"an app with a file nobody can read says {said['A']}"
             if turn > 1 and "three.txt" in self.read:
                 raise Fault("read-again", f"pass {turn + 1} with nothing new in the first app read {Counter(self.read)}")
         path.chmod(0o600)
         self.good_goes_on("Desk", "readable again")
         if (said := self.good_goes_on("Desk", "readable again"))["A"][0] != "synced":
             raise Fault("stuck", f"the file can be read again and the app says {said['A']}")
+        if wrong:
+            raise Fault("not-unreadable", wrong)
 
     def deep(self) -> None:
         self.write("Desk", A, "data/" + "d/" * self.rng.choice((66, 90, 300)) + "x.txt")
