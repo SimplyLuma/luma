@@ -260,8 +260,11 @@ for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label()))
         popover.popup()
         settle(0.05)
         center.show_bar([kit.BarAction("folder", "Open", nothing)])
-        settle(0.4)
-        collect()
+        started = time.monotonic()      # the bar takes its old keys out once they have faded
+        while popover.get_parent() is not None and time.monotonic() - started < 10:
+            settle(0.1)
+            collect()
+        print(f"{type(popover).__name__} off its bar button after {time.monotonic() - started:.1f} s")
         if popover.get_parent() is not None:
             failures.append(f"a {type(popover).__name__} is still on a bar button that has left the bar")
             break
