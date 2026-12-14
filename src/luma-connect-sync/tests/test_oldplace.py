@@ -192,6 +192,20 @@ class Accounts(unittest.TestCase):
         self.assertEqual(u.row()["state"], "synced")
         self.assertIsNotNone(u.case.sync.engine.get(u.case.sync.appdata._target(accounts.APP).zone, "head")[1])
 
+    def test_signed_in_anew_before_the_update(self):
+        """The row handed to a new sign-in of the same account says "old:" already, with the older Luma, too: the account
+        still hears which old state is settled."""
+        import test_review3_accounts as accounts
+        u = accounts.Update("setUp"); self.addCleanup(u.doCleanups); u.setUp()
+        u.case.file("f1", "a1"); u.case.sign_in(u.A); u.cycle(); u.case.sign_in(u.A)
+        u.to(u.new); u.case.sign_in(u.A); u.cycle(); u.cycle()
+        data = u.case.sync.appdata
+        target = data._target(accounts.APP)
+        record, head = (data.engine.get(target.zone, name)[1] for name in ("old", "head"))
+        self.assertEqual(record["old"], data.engine.get(target.old_zone, "head")[1]["snapshot"])
+        self.assertEqual(head["old"], record["old"])
+        self.assertEqual(set(data._files_then(target, record)["files"]), {"data", "data/f1"})
+
 
 if __name__ == "__main__":
     unittest.main()
