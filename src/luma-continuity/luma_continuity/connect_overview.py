@@ -129,6 +129,9 @@ def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dic
     if state.get("member") and not (state.get("recovery") or {}).get("saved_at") and reason != "new_recovery_key":
         out.append({"k": "warn", "icon": "key-round", "title": "Recovery key not saved",
                     "detail": "If you lose every device, it’s the only way back.", "action": "Save key…", "do": ("recovery", None)})
+    for name in state.get("older_devices") or []:          # once per device; an app's line only points to it
+        out.append({"k": "wait", "icon": "clock", "title": f"{name or 'A device'} has an older version of Luma",
+                    "detail": "Its app data arrives here, but it gets new changes only after its update.", "action": "Show", "do": ("go", "apps")})
     for row in categories:
         waiting = row.get("waiting_count")
         if waiting and row.get("enabled"):

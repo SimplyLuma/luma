@@ -607,7 +607,7 @@ class DataTests(Base):
 
         def state(dev):
             dev.account._state = None
-            fake = SimpleNamespace(local=dev.local, account=dev.account, hub=dev.hub,
+            fake = SimpleNamespace(local=dev.local, _older_names=lambda: [], account=dev.account, hub=dev.hub,
                                    settings=lambda: {"enabled": True, "categories": {}})
             return Sync.state(fake)
 

@@ -90,8 +90,8 @@ def why(row: dict, here: str = "this device") -> str:
     if reason == "older-device":
         names = detail.get("devices") or []
         if len(names) > 1:
-            return f"{both(names)} have older versions of Luma. Their changes arrive here, but they get new ones only after their update."
-        return f"{device or 'Another device'} has an older version of Luma. Its changes arrive here, but it gets new ones only after its update."
+            return f"Changes from here reach {both(names)} after their updates"
+        return f"Changes from here reach {device or 'another device'} after its update"
     if reason == "large-files":
         if found := wanted(row):
             return found[0]["line"] if len(found) == 1 else f"Waiting for {len(found)} files" + (f" from {both(devices)}" if (devices := sorted({one['device'] for one in found if one['device']})) else "")

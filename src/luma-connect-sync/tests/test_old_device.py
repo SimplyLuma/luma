@@ -6,7 +6,9 @@ from __future__ import annotations
 import os
 import shutil
 import unittest
+from unittest import mock
 
+from luma_connect_sync import appdata, sync
 from review3_rig import World
 
 
@@ -55,6 +57,18 @@ class OldDevice(unittest.TestCase):
                 self.assertEqual(len(told), 1, "said once")
                 w.start("Old", "new"); w.round("Old"); w.round()
                 self.assertEqual([w.now("Old"), w.now("New")], [self.has(*"abcdefgh", "i", "n")] * 2)
+
+    def test_said_once_for_the_device(self):
+        """State() names the device, whatever number of apps it has; one that says it has the new version isn't named."""
+        rows = [{"device": f"d-{name}", "name": name, "state": "member", "last_seen_at": 0} for name in ("Here", "Dell", "Tablet")]
+        said = {f"{sync.PRESENCE}d-Dell": (1, {"apps": ["a:1", "b:1", "c:1"]}, ""), f"{sync.PRESENCE}d-Tablet": (1, {"apps": ["a:1"], "app_data": appdata.PLACE}, "")}
+        one = mock.Mock(hub=mock.Mock(device="d-Here"), settings=lambda: {"categories": {}}, **{
+            "account.state.return_value": {"devices": rows}, "account.known_state.return_value": {}, "engine.all.return_value": said, "appdata.now.return_value": 10 ** 9})
+        for name in ("_member_devices", "_older_luma", "_older_devices"):
+            setattr(one, name, getattr(sync.Sync, name).__get__(one))
+        self.assertEqual(sync.Sync._older_names(one), ["Dell"])
+        said[f"{sync.PRESENCE}d-Dell"][1]["app_data"] = appdata.PLACE
+        self.assertEqual(sync.Sync._older_names(one), [])
 
     def test_nobody_says_synced_for_it(self):
         w = self.world("file")

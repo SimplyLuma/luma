@@ -805,6 +805,11 @@ class Sync:
         if before is None or sorted(said) != now or (before[1] or {}).get("app_data") != appdata.PLACE:
             self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
 
+    def _older_names(self) -> list[str]:
+        """_older_devices() for State(), which answers whatever the Hub does."""
+        known = self.account.known_state() is not None and self.account.activated()
+        return self._older_devices() if known and self.settings()["categories"].get("app_data", True) else []
+
     def _older_devices(self) -> list[str]:
         """The names of the devices that still keep app data where versions before 3 do, as their own lists say."""
         if self._older_luma() is False:
@@ -1366,6 +1371,8 @@ class Sync:
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0),
+                # Devices with an older version of Luma: their app data arrives here, what is made here reaches them after their update.
+                "older_devices": self._older_names(),
                 # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
                 "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
                 "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
