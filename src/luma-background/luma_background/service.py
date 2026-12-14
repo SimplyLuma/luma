@@ -23,7 +23,6 @@ from .login import LoginItemError, LoginItems  # noqa: E402
 from .manager import Manager, NotFound, Refused  # noqa: E402
 from .policy import SYSTEM_DEFAULTS, PolicyStore, load_defaults  # noqa: E402
 from .portal import BACKEND_NAME, BackgroundPortal, PermissionStoreMirror  # noqa: E402
-from .prompt import NotificationPrompt  # noqa: E402
 from .registry import Layout, Registry, NATIVE_SERVICE_APPS, native_service_role  # noqa: E402
 from .state import StateStore  # noqa: E402
 from .systemd import SystemdClient  # noqa: E402
@@ -168,11 +167,10 @@ class BackgroundService:
         self.policy = PolicyStore(config_home / "luma-background/policy.json", load_defaults(SYSTEM_DEFAULTS))
         self.state = StateStore(state_home / "luma-background/state.json")
         self.systemd = SystemdClient(connection, on_unit_changed=self._unit_changed)
-        self.prompt = NotificationPrompt(connection)
         self.permissions = PermissionStoreMirror(connection, self._permission_changed)
         self.manager = Manager(
             Registry(self.layout), self.policy, self.state, self.systemd, AgentBus(connection),
-            self.permissions, self.prompt, on_changed=self._changed,
+            self.permissions, on_changed=self._changed,
         )
         self._changed_apps: set[str] = set()
         self._changed_all = False
@@ -187,7 +185,6 @@ class BackgroundService:
         # name (they talk to Background1's), and answers only xdg-desktop-portal.
         self.portal_connection = portal_connection or connection
         self.portal = BackgroundPortal(self.portal_connection, self.manager.portal_notify_background,
-                                       self.manager.cancel_prompt,
                                        is_frontend=IdentityResolver(self.portal_connection).is_portal_frontend)
         self.system_bus = system_bus
         self._sources = []
@@ -388,7 +385,7 @@ class BackgroundService:
         elif not allowed and caller.app_id == app:
             source = "app"
         else:
-            raise Refused("only Settings, the dock, or the person answering the prompt can allow an app")
+            raise Refused("only Settings or the dock can allow an app")
         self.manager.set_allowed(app, bool(allowed), source)
         invocation.return_value(None)
 

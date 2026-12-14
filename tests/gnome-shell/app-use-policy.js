@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// lumaAppUseModel.js: which app counts as used. Runs in gjs (%check) and node.
-const {AppUse, ENTER_GRACE_MS, QUIET_MS, RETURN_GRACE_MS} = await import(
-    globalThis.process?.env.APP_USE_MODEL ?? 'resource:///org/gnome/shell/ui/lumaAppUseModel.js');
+// Which app counts as used (0439, lumaAppUseModel.js).
+// Run: gjs -m app-use-policy.js js/ui/lumaAppUseModel.js (node too)
+const gjs = typeof globalThis.ARGV !== 'undefined';
+const [file] = gjs ? globalThis.ARGV : process.argv.slice(2);
+const path = file.startsWith('/') ? file
+    : `${gjs ? (await import('gi://GLib')).default.get_current_dir() : process.cwd()}/${file}`;
+const {AppUse, ENTER_GRACE_MS, POINTER_SETTLE_MS, QUIET_MS, RETURN_GRACE_MS, SETTLE_MS} = await import(`file://${path}`);
 
 let failed = 0;
 function check(what, got, wanted) {
@@ -22,7 +26,10 @@ class Person {
         this.use = new AppUse({
             clock: () => ({up: this.up, boot: this.up + this.slept}),
             idle: () => this.up - this.last,
-            watch: on => (this.armed = on),
+            watch: (on, settle) => {
+                this.armed = on;
+                this.armedAt = settle ? this.up + (pointer ? POINTER_SETTLE_MS : SETTLE_MS) : this.up;
+            },
             returnGrace: () => pointer ? RETURN_GRACE_MS : ENTER_GRACE_MS,
             changed: () => this.changes++,
         });
@@ -42,7 +49,7 @@ class Person {
 
     press() {
         this.last = this.up;
-        if (this.armed) {
+        if (this.armed && this.up >= this.armedAt) {
             this.armed = false;
             this.use.input();
         }
@@ -63,6 +70,12 @@ let p = new Person().press().open('a');
 p.wait(2000).press().wait(5000).press().open('b');
 check('worked in, then left', p.used('a'), p.up);
 check('only just opened', p.used('b'), null);
+
+p = new Person().press().open('a').wait(80).press().wait(5000).press().wait(300).open('b');
+check('the keys that chose it let go, looked at, left', p.used('a'), null);
+
+p = new Person(false).press().open('a').wait(800).press().wait(1800).press().open(null);
+check('a quick tap on a phone, then home', p.used('a'), p.up);
 
 p = new Person().press().open('a').wait(20_000).press().open(null);
 check('looked at; the only input left it', p.used('a'), null);
@@ -102,6 +115,10 @@ for (let i = 0; i < 400; i++)
     p.open(`app${i}`).wait(5000).press().wait(2000);
 check('the list ends somewhere', p.use.read().apps.length, 256);
 check('and keeps the newest', p.use.read().apps.at(-1).app, 'app399');
+
+p = new Person().open('a').wait(70_000).press().open('b').wait(500_000).open('a').wait(10);
+const row = p.use.read().apps.find(r => r.app === 'a');
+check('in front since it came back, not since the first time', row.front[0] - row.since, 10);
 
 if (failed)
     throw new Error(`${failed} checks failed`);

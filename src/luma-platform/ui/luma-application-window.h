@@ -91,8 +91,13 @@ void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, c
 void luma_application_window_set_edge_to_edge(LumaApplicationWindow *self, gboolean enabled);
 /* Full screen, the content is the whole screen (a remote desktop, a video): no title row, no gutter, no window or
  * island corner or shadow. Followed live: leaving full screen brings the frame back (and with it the close control).
- * The app keeps its own way out of full screen on screen or on Escape. Desktop only: handheld and TV postures have
- * no frame to drop. */
+ * The app keeps its own way out of full screen on screen or on Escape. On a tablet or phone any full screen window
+ * already drops the frame and its safe areas; this adds the desktop's title row. */
 void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *self, gboolean enabled);
 gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self);
+/* One call for the whole screen in every presentation (API level 21): TRUE asks for full screen with the immersive
+ * frame (set_immersive_fullscreen); the shell hides its status and home bars until an edge swipe peeks them. FALSE
+ * gives the screen back. */
+void luma_application_window_set_immersive(LumaApplicationWindow *self, gboolean enabled);
+gboolean luma_application_window_get_immersive(LumaApplicationWindow *self);
 G_END_DECLS

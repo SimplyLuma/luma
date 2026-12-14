@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 10 Dec 2026 18:00:00 -0600
+Subject: [PATCH] main: one power button for every session mode
+
+The power button belonged to the Presentation (handheld class only), plus
+a second one for the greeter, and gsd-media-keys handled the key
+everywhere else: a short press on a laptop or a Surface opened the power
+off dialog. main.js now builds one PowerButton (lumaPresentation/
+powerButton.js) in every session mode, outside the Presentation so the
+login screen, initial setup and a session without a Shelf keep it. A
+short press sleeps, holding it opens the power menu. Its decisions live
+in powerButtonModel.js, added to the resources here.
+---
+ js/js-resources.gresource.xml |  1 +
+ js/ui/main.js                 | 22 ++++++++++++----------
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index c03e6be..1292541 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -179,6 +179,7 @@
+     <file>ui/lumaPresentation/layout.js</file>
+     <file>ui/lumaPresentation/safeAreas.js</file>
+     <file>ui/lumaPresentation/powerButton.js</file>
++    <file>ui/lumaPresentation/powerButtonModel.js</file>
+     <file>ui/lumaPresentation/incomingCall.js</file>
+     <file>ui/lumaPresentation/grid.js</file>
+     <file>ui/lumaPresentation/homeEditor.js</file>
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 464ca59..4056721 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -27,7 +27,7 @@ import * as PadOsd from './padOsd.js';
+ import * as Panel from './panel.js';
+ import * as Shelf from './shelf.js';
+ import * as Presentation from './lumaPresentation/presentation.js';
+-import {HandheldPowerButton} from './lumaPresentation/powerButton.js';
++import {PowerButton} from './lumaPresentation/powerButton.js';
+ import {TvGreeter} from './lumaPresentation/tv.js';
+ import * as LumaStickyDock from './lumaStickyDock.js';
+ import * as RunDialog from './runDialog.js';
+@@ -74,7 +74,7 @@ export let extensionManager = null;
+ export let panel = null;
+ export let shelf = null;
+ export let presentation = null;
+-let greeterPowerButton = null;
++let powerButton = null;
+ let tvGreeter = null;
+ export let stickyDock = null;
+ export let stickyDockManager = null;
+@@ -430,15 +430,17 @@ async function _initializeUI() {
+         }
+     }
+ 
+-    // The login screen builds no Presentation, which owns the handheld power
+-    // button, so a short press there did nothing. Give the greeter its own:
+-    // it blanks and wakes the display (nothing to lock before a login).
++    // The power button in every session mode and presentation: a short
++    // press sleeps, holding it opens the power menu (lumaPresentation/
++    // powerButton.js). Not part of the Presentation, so the login screen,
++    // initial setup and a session without a Shelf keep it too.
++    try {
++        powerButton = new PowerButton();
++    } catch (e) {
++        logError(e, 'the power button could not be set up');
++    }
++
+     if (sessionMode.isGreeter) {
+-        try {
+-            greeterPowerButton = new HandheldPowerButton();
+-        } catch (e) {
+-            logError(e, 'the greeter power button could not be set up');
+-        }
+         // On a TV the remote drives the login screen (tv.js, TvGreeter).
+         try {
+             if (TvGreeter.wanted())

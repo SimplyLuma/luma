@@ -71,7 +71,8 @@ const setup = () => {
     const left = window('left'), right = window('right');
     const t = Object.assign(new scope.Tasks(), {
         enabled: true, monitor: {width: 1280, height: 800}, pickerSide: null,
-        home: {_homeMinimized: new Set(), _home: {hide() {}}, _scale: 1},
+        home: {_homeMinimized: new Set(), _home: {hide() {}}, _scale: 1,
+            _placeHandheldWindow(w) { w.placed = true; }},
         closeOverlay() {}, sync() {}, _trackPlacement() {},
         canFit: w => w.fits});
     t.groups = [{left, right, ratio: .5}];
@@ -87,7 +88,7 @@ const setup = () => {
     assert.ok(left.minimized && left.alive, 'its partner steps aside, still running');
     assert.deepEqual(t.groups, [], 'no one-sided pair is left to reopen the half Home picker');
     assert.equal(t.groupFor(left), undefined, 'the former partner has no group');
-    assert.ok(left.fullscreen, 'the former partner comes back full screen on its own');
+    assert.ok(left.placed && !left.fullscreen, 'the former partner comes back over the whole screen on its own');
 }
 {
     const {t, left, right} = setup();

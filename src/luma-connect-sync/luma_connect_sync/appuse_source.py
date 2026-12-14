@@ -51,7 +51,7 @@ class Source:
     def __init__(self, uses: Callable[[], UseLog | None], controller: Callable[[], bool] = controller_connected) -> None:
         self.uses, self.controller = uses, controller       # the log of who is signed in now; None: nobody
         self.tells = False                  # the shell of this session says what is used
-        self._taken: dict[str, tuple[int, int]] = {}        # app -> the last use and the last moment in front taken
+        self._taken: dict[str, tuple[int, int]] = {}        # app -> the last use and the last possible one taken
         self._asking = self._again = False
         self._connection = None
 
@@ -92,24 +92,26 @@ class Source:
 
     def take(self, answer: dict) -> None:
         """The Shell's list: {"controllers": it reads them, "apps": [{"app", "sandbox", "used": [up, boot] | null,
-        "front": [up, boot]}]}, times in ms as appuse.awake() and boottime() count them."""
-        apps = [(app_id(str(row["app"]), str(row.get("sandbox") or "")), row.get("used"), row["front"]) for row in answer["apps"]]
+        "since": up, "front": [up, boot]}]}: since when and until when it was in front the last time; times in ms as appuse.awake() and boottime() count them."""
+        apps = [(app_id(str(row["app"]), str(row.get("sandbox") or "")), row.get("used"), row["front"], int(row.get("since", row["front"][0])))
+                for row in answer["apps"]]
         unseen = not answer.get("controllers")
         self.tells = True
         uses = self.uses()
         if uses is None:
             return
         pads = None
-        for app, used, front in apps:
+        for app, used, front, since in apps:
             was_used, was_front = self._taken.get(app, (-1, -1))
             if used is not None and int(used[0]) > was_used:
                 uses.seen(app, front=True, input=True, at=Moment(boot_id(), int(used[1]), int(used[0])))
-                was_used = was_front = int(used[0])
-            if unseen and int(front[0]) - max(was_used, was_front) >= STILL:
+                was_used = int(used[0])
+            if unseen and int(front[0]) > was_front and int(front[0]) - max(was_used, since) >= STILL:
                 pads = self.controller() if pads is None else pads
                 if pads:
                     uses.seen(app, front=True, input=None, at=Moment(boot_id(), int(front[1]), int(front[0])))
-            self._taken[app] = was_used, max(was_front, int(front[0]))
+                    was_front = int(front[0])
+            self._taken[app] = was_used, was_front
 
     def closed(self, app: str) -> None:
         """The app ran and closed (quiet.Watcher). Only where the shell can't tell does that say anything."""

@@ -725,7 +725,7 @@ class TvPagesMixin:
                              lambda app=row["app"]: self.ov_go(f"app:{app}"))
 
         def say(made: TvLiveRow, row: dict) -> None:
-            made.say(row["name"], *W.line(row))
+            made.say(row["name"], *W.line(row, here="this TV"))
             count, value = row.get("versions") or 0, made.get_last_child().get_prev_sibling()
             value.set_label(f"{count} other {'version' if count == 1 else 'versions'}")
             value.set_visible(bool(count))
@@ -764,7 +764,7 @@ class TvPagesMixin:
 
         def say_told(made: TvLiveRow, item: tuple) -> None:
             what, found = item
-            made.say(*((found["title"], found["body"]) if what == "said" else ("Use This Version",) if what == "use" else ("OK",)))
+            made.say(*((found["title"], found["body"]) if what == "said" else ("Switch Back",) if what == "use" else ("OK",)))
             made.set_focusable(what != "said")
 
         def make_here(key: str) -> TvLiveRow:
@@ -808,7 +808,7 @@ class TvPagesMixin:
             row, versions = self._ap_row(app), self.app_versions.get(app)
             known = row is not None
             name.set_label((row or first)["name"])
-            _say_line(said, line, *(W.line(row) if known else ("", "")))
+            _say_line(said, line, *(W.line(row, here="this TV") if known else ("", "")))
             under.set_label(W.under(row) if known else "")
             under.set_visible(bool(under.get_label()))
             found = W.notice(row) if known else None
@@ -833,7 +833,8 @@ class TvPagesMixin:
         refresh()
         if self.app_versions.get(app) is None:
             self._ap_read_versions(app)
-        self._tv_start(scroller, told if told.rows else here, None)
+        # On the notice's OK: a second press too many changes nothing.
+        self._tv_start(scroller, told if told.rows else here, next((key for key in told.rows if key.startswith("ok:")), None))
         return scroller
 
     def tv_page(self, place: str) -> Gtk.Widget:

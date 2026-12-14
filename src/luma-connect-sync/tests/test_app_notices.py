@@ -147,7 +147,7 @@ class Answers(unittest.TestCase):
             return GLib.Variant("(s)", (":1.5",))
         service.connection = types.SimpleNamespace(call_sync=call_sync, call=lambda *_a: None)
         service.watcher.on_opened({GAME})
-        self.assertEqual(notified[0][5], ["default", "", "use", "Use This Version", "ok", "OK"])
+        self.assertEqual(notified[0][5], ["default", "", "use", "Switch Back", "ok", "OK"])
         answer = GLib.Variant("(us)", (7, "ok"))
         service._offer_answered(None, ":1.9", "", "", "", answer)
         self.assertEqual(data.calls, [])
