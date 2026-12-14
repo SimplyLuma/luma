@@ -1628,6 +1628,11 @@ class AppData:
         if not was[1] and _inode(target.folder.parent) == was[0]:
             self.local.delete(key)          # made since, where nothing was
             return
+        info = self.info(target.app)
+        if info.get("base") and self._folder_noted(info) is None:
+            # An earlier version synced it since, into folders it doesn't note: this one is no disk that came back.
+            self.local.put(key, [_inode(target.folder.parent), _inode(target.folder)])
+            return
         self.local.put("foreign:app_data", sorted({*self.local.get("foreign:app_data", []), target.app}))
         self.local.put("pending:sign_ins", sorted({*self.local.get("pending:sign_ins", []), target.app}))
         self.set_info(target.app, base=None)
@@ -1639,7 +1644,8 @@ class AppData:
         base = self.base_manifest(target)
         if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
             others = {unit_of(rel) for rel in apart(self.local, target.app)} & {unit_of(rel) for rel in view(base, self.arch)}
-            self.set_info(target.app, base=old["base"], owner=target.owner, unseen=sorted({*(old.get("unseen") or []), *others}))
+            self.set_info(target.app, base=old["base"], owner=target.owner, folder=_inode(target.folder),
+                          unseen=sorted({*(old.get("unseen") or []), *others}))
             self._returned(target.app, True)
 
     def _note_left(self, target: Target, back: bool) -> None:

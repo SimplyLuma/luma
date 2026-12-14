@@ -84,6 +84,22 @@ class Tests(test_appdata_gone.GoneTests):
             self.put(self.a, name, f"new in {name}")
         self.both({name: f"new in {name}" for name in (NOTE, OTHER, WORK)})
 
+    def test_an_earlier_version_ran_after_a_start_with_nothing(self) -> None:
+        """The folder was empty once and its data came back. The new folder an earlier version made later is no other disk."""
+        self.again({})
+        self.folder.mkdir()
+        self.both(OLD)
+        self.assertIsNotNone(self.a.local.get(f"hollow:app_data:{test_appdata_gone.APP}"))
+        noted = {key: self.a.appdata.info(test_appdata_gone.APP)[key] for key in ("folder", "folder_of")}
+        hollow = self.a.local.get(f"hollow:app_data:{test_appdata_gone.APP}")
+        self.put(self.b, WORK, "from the other device")
+        self.sync(self.b)
+        self.sync(self.a)
+        self.a.local.put(f"app:{test_appdata_gone.APP}", {**self.a.appdata.info(test_appdata_gone.APP), **noted})
+        self.a.local.put(f"hollow:app_data:{test_appdata_gone.APP}", hollow)
+        self.put(self.a, NOTE, "changed before the update")
+        self.both({**OLD, NOTE: "changed before the update", WORK: "from the other device"})
+
     def test_a_folder_moved_to_another_disk_is_the_same(self) -> None:
         self.folder.rename(self.disk)
         shutil.copytree(self.disk, self.folder, copy_function=shutil.copy2)
