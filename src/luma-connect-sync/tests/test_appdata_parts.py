@@ -79,6 +79,58 @@ class Decided(unittest.TestCase):
         now = state({"doc": "a", "here/only": "b"})
         self.assertIn("here/only", decided(state({"doc": "c"}, left_out={"here/only": "device"}), now, now, "x86_64")["files"])
 
+    def large(self, digest: str, holder: str, rel: str = "big", **more) -> dict:
+        """A state of ``d`` with a large file that is on ``holder``."""
+        out = state({"doc": "a", rel: digest}, **more)
+        out["files"][rel]["large"] = holder
+        return out
+
+    def test_a_large_file_it_never_had_stays_as_it_is(self) -> None:
+        """40a: nothing but the version names the one it knows of."""
+        version, none = {**self.large("b", "other"), "device": "maker"}, state({"doc": "c"})
+
+        def big(here, account, held=()):
+            row = decided(version, here, account, "x86_64", {digest * 64 for digest in held})["files"].get("big")
+            return row and (row["h"][0], row.get("large"))
+        mine, theirs, passed = self.large("e", "d"), self.large("f", "other"), self.large("b", "other")
+        for name, here, account, held, want in (
+                ("saved here, not sent yet", mine, none, "e", ("e", "d")),
+                ("saved here, the account has another", mine, theirs, "e", ("e", "d")),
+                ("on another device", theirs, theirs, "", ("f", "other")),
+                ("another one since, not taken yet", passed, theirs, "", ("f", "other")),
+                ("the very one", passed, passed, "", ("b", "other")),
+                ("deleted since, not taken yet", passed, none, "", None),
+                ("deleted since", none, none, "", None),
+                ("deleted here, not sent yet", none, mine, "", None),
+                ("small by now", state({"big": "e"}), state({"big": "e"}), "", ("e", None)),
+                ("kept here for a version", mine, mine, "eb", ("b", "d")),
+                ("the folder is missing", state(), theirs, "", ("f", "other"))):
+            with self.subTest(name):
+                self.assertEqual(big(here, account, held), want)
+        renamed = self.large("b", "other", "disc")
+        out = decided(version, renamed, renamed, "x86_64")["files"]
+        self.assertEqual((out.get("big", {}).get("large"), "disc" in out), ("other", False))
+
+    def test_a_large_file_it_had_or_left_out(self) -> None:
+        now, theirs = self.large("e", "d"), {**self.large("b", "other"), "device": "other"}
+        self.assertEqual(decided(theirs, now, now, "x86_64", {"e" * 64})["files"]["big"], theirs["files"]["big"])
+        for why in ("unreadable", "device", "excluded"):
+            for version in ({**theirs, "left_out": {"big": why}}, state({"doc": "c"}, left_out={"big": why})):
+                with self.subTest(why, named="big" in version["files"]):
+                    self.assertEqual(decided(version, now, state({"doc": "a"}), "x86_64", {"e" * 64})["files"]["big"], now["files"]["big"])
+
+    def test_settings_alone_name_no_large_file_that_is_gone(self) -> None:
+        version, here = state((), {"/p/": "k=2"}), self.large("b", "other")
+        before = json.dumps(here)
+        self.assertEqual(set(decided(version, here, state({"doc": "a"}), "x86_64")["files"]), {"doc"})
+        self.assertEqual(json.dumps(here), before)
+
+    def test_a_large_database_and_its_log_stay_together(self) -> None:
+        version, now = {**self.large("b", "other", "x.db"), "device": "maker"}, self.large("e", "d", "x.db")
+        now["files"]["x.db-wal"] = {**now["files"]["x.db"], "h": "f" * 64}
+        out = decided(version, now, now, "x86_64", {"e" * 64, "f" * 64})["files"]
+        self.assertEqual((out["x.db"]["h"][0], out["x.db-wal"]["h"][0]), ("e", "f"))
+
     def test_settings_before_version_3(self) -> None:
         now = state({"doc": "a"}, {"/p/": "k=1"})
         self.assertEqual(decided({**state({"doc": "c"}), "v": 2}, now, now, "x86_64")["dconf"], {"/p/": "k=1"})

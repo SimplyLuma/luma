@@ -293,7 +293,7 @@ class Versions:
             return None
         account = self.remote_manifest(target, head)                # type: ignore[arg-type]
         look = self.look(target, self.base_manifest(target))
-        manifest = decided(manifest, look, account, self.arch)
+        manifest = decided(manifest, look, account, self.arch, self._held_large(target, look))
         choice = self._decide(target, None, look, manifest)
         if choice.act is Act.HOLD and choice.reason == "unreadable":
             raise SyncStateError("failed", f"{records.shown(self.info(target.app).get('unreadable') or target.name or target.app)} can't be read.")
@@ -343,6 +343,11 @@ class Versions:
             os.chmod(opened, 0o700)
             remove_tree(opened)
         self.changed(target.app)
+
+    def _held_large(self, target: Target, look: dict) -> set[str]:
+        """The digests of the large files on this device: in the app's folder, or beside it for a version."""
+        return {path.name for path in self._large_place(target).glob("*")} | {
+            entry["h"] for rel, entry in view(look, self.arch).items() if entry.get("large") == self.device and (target.folder / rel).is_file()}
 
     def _sweeping(self, head: dict | None) -> bool:
         """Another device deletes pieces of this zone now: nothing is uploaded here until it says it is done, since a piece
