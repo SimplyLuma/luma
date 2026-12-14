@@ -121,7 +121,7 @@ def secrets_question(services,name,device,later=False):
     whose=f'{name}’s account, the one signed in now,' if name else 'the account signed in now'
     body=(f'Luma can’t tell which account the {words} on {device} belong to, so they’re paused. '
           f'If you sync them, they go to {whose} and to all its devices.')
-    if later and any(item['id']!='sign_ins' for item in services):body+=' You can change this later in Luma Connect.'
+    if later and any(item['id']!='sign_ins' for item in services):body+=' If you keep them here, you can still sync them later.'
     return {'title':f'Sync {words}?','body':body,'keep':'Keep Them Here','sync':'Sync Them',
         'services':sorted(item['id'] for item in services)}
 

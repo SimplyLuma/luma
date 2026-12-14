@@ -87,6 +87,7 @@ class QuestionTests(unittest.TestCase):
         self.offer(); second = self.window.paused_dialog
         self.assertEqual(second.heading, 'Sync passwords and Wi-Fi networks?')
         self.assertIn('they go to Alex’s account, the one signed in now, and to all its devices', second.body)
+        self.assertTrue(second.body.endswith('If you keep them here, you can still sync them later.'), 'not the other way round')
         self.assertEqual((second.default, second.close), ('keep', 'keep'))
         second.answered(second, 'sync')
         self.assertEqual([sent[:3] for sent in self.sent], [('adopt', ['passwords', 'wifi'], 'd')])
