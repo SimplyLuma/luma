@@ -23,6 +23,7 @@ from pathlib import Path
 from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
+from .crypto import CryptoError
 from .engine import Engine, LocalState, state_directory
 from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
@@ -505,7 +506,8 @@ class Sync:
                 self._peers_changed(listing)
                 self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
-                whole = self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed
+                whole = not self.local.get("app_data_failed") and (
+                    self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed)
                 self.local.put("cycle_seq", seq_at_start if whole else None)
                 self.local.put("cycle_local", self.local_fingerprint())
             if time.time() - self.local.get("pruned", 0) > 86400:
@@ -976,6 +978,7 @@ class Sync:
         if not _held(self, "sign_ins") and device_data.returning(self.local, "sign_ins"):
             self.appdata.look_back("sign_ins", set())
         waiting: set[str] = set()
+        failed = {app: name for app, name in self.local.get("app_data_failed", {}).items() if only_app and app != only_app}
         for app, target in sorted(targets.items()):
             if only_app and app != only_app:
                 continue
@@ -988,9 +991,18 @@ class Sync:
                 log.info("%s: %s; trying again at the next quiet point", app, error)
                 continue
             except HubError as error:
+                if error.status == 404:         # a piece the Hub doesn't have: this app's trouble alone
+                    log.warning("%s: the account hasn't all of its state: %s", app, error)
+                    failed[app] = target.name or app
+                    continue
                 if error.code != "stale_generation":
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
+                continue
+            except (OSError, CryptoError, ValueError, KeyError, TypeError, OverflowError) as error:
+                # A file that can't be read, a full disk, a state that makes no sense: the other apps go on.
+                log.warning("%s: not synced this time: %s: %s", app, type(error).__name__, error)
+                failed[app] = target.name or app
                 continue
             if state == "waiting" and not quiet:
                 waiting.add(app)
@@ -998,6 +1010,7 @@ class Sync:
                 self._ask_for_update(app, target.kind)
             if state != before:
                 self.emit("RestoreChanged", app)
+        self.local.put("app_data_failed", failed)       # said by get_state, and the next cycle isn't idle
         if waiting and self.watcher is not None:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
 
@@ -1293,6 +1306,10 @@ class Sync:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
+        failed = sorted(self.local.get("app_data_failed", {}).values()) if settings["categories"].get("app_data", True) else []
+        if failed and not attention:
+            others = f" and {len(failed) - 1} more app{'s' if len(failed) > 2 else ''}" if failed[1:] else ""
+            attention = {"reason": "app_data", "detail": f"{failed[0]}{others} couldn’t sync. Luma tries again by itself."}
         conflicts = Sync.recent_conflicts(self)
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
