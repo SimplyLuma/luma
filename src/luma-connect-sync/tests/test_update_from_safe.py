@@ -222,6 +222,30 @@ class Update(unittest.TestCase):
         w.start("Desk", "new"), w.round()
         self.assertEqual([w.now("Desk"), self.get("Desk")], [{**HAS, "note": "4"}, SIZE])
 
+    def test_what_it_sent_before_it_began_anew_and_nobody_saw(self) -> None:
+        """Desk sent its work, then the app began anew there and that was sent, once or twice, before Lap looked: the work is a
+        version, and there is one notice for it."""
+        for first in (True, False):                     # whether Lap has a state in the new place already
+            for more in (False, True):
+                with self.subTest(first=first, more=more):
+                    self.doCleanups(), self.setUp()
+                    w = self.w
+                    w.start("Lap", "new")
+                    if first:
+                        w.sync("Lap")
+                    w.use("Desk", {"doc/work": "never seen"}), w.sync("Desk")
+                    self.anew("Desk", {"lib.db": {"new"}, "doc/begun": "begun"}), w.sync("Desk")
+                    if more:
+                        w.use("Desk", {"doc/begun": "begun more"}), w.sync("Desk")
+                    w.round("Lap")
+                    self.assertEqual(w.now("Lap"), HAS)
+                    self.assertIn({**HAS, "doc/work": "never seen"}, w.kept("Lap"))
+                    self.assertIn("begun", repr(w.kept("Lap")))
+                    rows = w.dev["Lap"].data._versions(w.target("Lap")).values()
+                    self.assertEqual(sum(not row["seen"] for row in rows), 1)
+                    w.start("Desk", "new"), w.round()
+                    self.assertEqual([w.now("Desk"), w.now("Lap")], [HAS] * 2)
+
     def test_the_update_stopped_half_a_copy(self) -> None:
         w = self.w
         half = w.root / "Lap/versions" / APP / ".new-0badcafe"

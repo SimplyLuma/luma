@@ -1585,7 +1585,7 @@ class AppData(Journal, Versions, OldPlace):
                 return self._state(app, "waiting", reason="")       # in a moment: the next cycle
             theirs = {**remote, "_blobs": source["manifest"], "_device_name": source.get("device_name")} if remote and source else None
             if choice.keep == "remote":
-                self._keep_state(target, theirs, winner=self.device_name, label=label, notice=choice.reason != "still-apart")      # type: ignore[arg-type]
+                self._keep_state(target, theirs, winner=self.device_name, label=label, notice=choice.reason not in ("still-apart", "started-over-kept"))      # type: ignore[arg-type]
             elif choice.keep == "local":
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look, remote if label == target.zone else None)
                 self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
