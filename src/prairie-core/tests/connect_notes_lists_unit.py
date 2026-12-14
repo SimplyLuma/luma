@@ -245,6 +245,55 @@ class System(Case):
         self.put(1, *self.lines(1), "- jam")
         self.one_page("x milk", "- eggs", "- bread", "- tea", "- jam")
 
+    def test_the_answer_was_lost(self):
+        self.start()
+        self.put(1, *BASE, "- tea")
+        self.hub.lose_answer = True
+        with self.assertRaises(Exception):
+            self.sync(1)
+        self.sync(0)
+        self.put(0, "- milk", "- eggs", "- tea", "- rice")
+        self.sync(0)
+        self.put(1, "x milk", "- eggs", "- bread", "- tea")
+        self.one_page("x milk", "- eggs", "- tea", "- rice")
+
+    def kept(self, store):
+        return [tuple(row) for row in store.connection.execute("SELECT note_id,page FROM note_synced")]
+
+    def test_nothing_is_kept_of_pages_gone_for_good(self):
+        self.start()
+        store = self.stores()[0]
+        with sqlite3.connect(store.path) as older:      # any program, without foreign keys
+            older.execute("UPDATE notes SET deleted_at='2026-12-01' WHERE id=?", (self.page,))
+        self.assertEqual(self.kept(store), [])
+        store.restore_note(self.page)
+        self.settle()
+        self.put(0, "- secret")
+        self.settle()
+        self.assertIn("secret", str(self.kept(store)))
+        self.put(0, "")
+        self.settle()
+        self.assertNotIn("secret", str(self.kept(store)))
+        with store.connection:
+            store.connection.execute("DELETE FROM notes WHERE id=?", (self.page,))
+        self.assertEqual(self.kept(store), [])
+
+    def test_a_list_too_long_to_keep_replaces_the_earlier_one(self):
+        self.start()
+        self.put(0, "- " + "word " * 40000)
+        self.settle()
+        self.assertEqual([self.kept(store) for store in self.stores()], [[], []])
+
+    def test_deleted_and_brought_back_with_a_change_there(self):
+        self.start()
+        self.stores()[0].soft_delete_note(self.page)
+        self.stores()[0].restore_note(self.page)
+        self.put(0, *BASE, "- tea")
+        self.put(1, "x milk", "- eggs", "- bread")
+        self.settle()
+        there = {line for note in self.stores()[0].list_notes() for line in shown({"body": note.body, "runs": note.runs})}
+        self.assertLessEqual({"x milk", "- tea"}, there)
+
     def test_another_owner(self):
         self.start()
         self.stores()[0].forget_versions()

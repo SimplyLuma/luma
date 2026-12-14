@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where the holding-back of a library (connect_library) meets the versions kept in it (notes_versions). Made-up data."""
+import os
+import random
 import unittest
 from unittest import mock
 
@@ -7,6 +9,9 @@ import connect_adopt_unit as adopting
 import connect_library_unit as base
 import connect_notes_apart_unit as apart
 from prairie_apps import connect_library as library, connect_sync as sync
+
+
+HISTORIES = int(os.environ.get("LUMA_NOTES_HISTORIES", "25"))
 
 
 def bodies(store, deleted=False):
@@ -205,6 +210,48 @@ class Gate(base.LibraryCase):
                     self.assertEqual(self.bodies(self.other), self.all())
                     self.assertLessEqual(set(self.all()), set(self.bodies()))
                     self.assertLessEqual(set(self.bodies()) - set(self.all()), {"of B"})
+
+
+class Changes(base.LibraryCase):
+    def test_changes_under_three_sign_ins(self):
+        """Lines written under A, under B, and under A again, with another device of A's writing too."""
+        for seed in range(HISTORIES):
+            with self.subTest(seed):
+                self.setUp()
+                rng, words = random.Random(seed), iter(range(10 ** 6))
+                self.join("A")
+                note = self.write("List", "\n".join(f"w{next(words)}w line" for _ in range(4)))
+                self.sync()
+                self.join("A", self.other)
+                self.sync(self.other)
+                added, gone, under_b, who = set(), set(), set(), "A"
+                for _ in range(12):
+                    env = rng.choice((self.env, self.env, self.other))
+                    act = rng.random()
+                    if act < .35:
+                        self.sync(env, fails=True)
+                    elif act < .5 and env is self.env:
+                        who = "B" if who == "A" else "A"
+                        self.switch(who)
+                    else:
+                        lines = self.store(env).get_note(note).body.split("\n")
+                        if rng.random() < .25 and len(lines) > 1:
+                            gone.add(lines.pop(rng.randrange(len(lines))))
+                        new = f"w{next(words)}w new"
+                        lines.insert(rng.randrange(len(lines) + 1), new)
+                        added.add(new)
+                        if who == "B" and env is self.env:
+                            under_b.add(new)
+                        self.edit(note, "\n".join(lines), env)
+                if who == "B":
+                    self.switch("A")
+                for _ in range(4):
+                    self.sync(fails=True)
+                    self.sync(self.other, fails=True)
+                there = {line for env in (self.env, self.other) for body in self.bodies(env) for line in body.split("\n")}
+                self.assertEqual(added - gone - there, set())
+                self.assertFalse(under_b & set(str(self.hub.accounts["A"].notes[note]["body"]).split("\n")))
+                self.doCleanups()
 
 
 if __name__ == "__main__":

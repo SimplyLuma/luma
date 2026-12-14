@@ -107,6 +107,13 @@ class Merge(unittest.TestCase):
         base = page("- milk and eggs", "- tea")
         self.assertIsNone(self.merged(base, page("- milk and bread", "- tea"), styled(base, "eggs", "bold")))
 
+    def test_a_line_written_on_both_sides_is_there_once(self):
+        base = ["- milk", "- eggs", "- bread"]
+        self.lists(base, ["x milk", "- eggs", "- bread", "- tea"], ["- milk", "- eggs", "- tea", "- rice"],
+                   ["x milk", "- eggs", "- tea", "- rice"])
+        self.lists(base, ["- jam", "- tea", *base], [*base, "x tea", "- jam"], ["- jam", "x tea", *base])
+        self.lists(base, ["- tea", *base, "- tea"], ["- milk", "- tea", "- eggs", "- bread"], None)
+
     def test_long_pages_are_quick(self):
         """The open page is merged while its window waits. What would take long is not compared: both versions stay."""
         rng = random.Random(1)

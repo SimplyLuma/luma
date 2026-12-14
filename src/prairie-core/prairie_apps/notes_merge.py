@@ -375,8 +375,8 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
                 "checklist" in line.block for line in side if line.filled()):
             raise _Unclear          # Another text altogether.
 
-    # The lines that came to each gap of base: ``(line, its line of base)``.
-    came: list[list[list[tuple[_Line, int | None]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
+    # The lines that came to each gap of base: ``(line, its line of base or, where both sides wrote it, its words)``.
+    came: list[list[list[tuple[_Line, int | str | None]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
     new: list[dict[str, list[tuple[int, _Line]]]] = [{}, {}]
     for which, (side, (pairs, moved)) in enumerate(zip(sides, found)):
         back, origin, gap = {j: i for i, j in pairs.items()}, {j: i for i, j in moved.items()}, 0
@@ -388,17 +388,23 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
             if j not in origin and line.filled():
                 new[which].setdefault(line.token, []).append((gap, line))
     _certain(base, sides, found, new)
-    where: dict[int, tuple[int, int]] = {}      # Of a moved line in two places: the first, as (gap, side).
+    twice = {token: (new[0][token][0][1], new[1][token][0][1]) for token in new[0].keys() & new[1].keys()
+             if len(new[0][token]) == len(new[1][token]) == 1 and new[0][token][0][0] != new[1][token][0][0]}
+    where: dict[int | str, tuple[int, int]] = {}    # Of a line in two places: the first, as (gap, side).
     for which in (0, 1):
         for gap, lines in enumerate(came[which]):
-            for _line_there, origin in lines:
+            for at, (line, origin) in enumerate(lines):
+                if origin is None and line.token in twice:
+                    lines[at] = line, (origin := line.token)
                 if origin is not None:
                     where[origin] = min(where.get(origin, (gap, which)), (gap, which))
 
     def own(*pair: _Line) -> _Line | None:
         return next((line for line, side in zip(pair, sides) if side is settle), None)
 
-    def kept(i: int) -> _Line | None:
+    def kept(i: int | str) -> _Line | None:
+        if isinstance(i, str):
+            return _line(None, *twice[i], work, own(*twice[i]))
         places = [pairs.get(i, moved.get(i)) for pairs, moved in found]
         if None not in places:
             partners = [side[j] for side, j in zip(sides, places)]
@@ -407,6 +413,7 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
         return stays if stays is not None and stays.token != base[i].token else None
 
     result: list[_Line] = []
+    left: tuple[set[str], set[str]] = (set(), set())
     for gap in range(len(base) + 1):
         a, b = [[merged for line, origin in came[which][gap]
                  if (merged := line if origin is None else kept(origin) if where[origin] == (gap, which) else None)
@@ -415,13 +422,17 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
                          lambda i, j: a[i].token == b[j].token) if a and b else {}
         i = j = 0
         for until in [*sorted(pairs.items()), (len(a), len(b))]:
-            result += a[i:until[0]] + b[j:until[1]]
+            for lines, seen in ((a[i:until[0]], left[0]), (b[j:until[1]], left[1])):
+                result += lines
+                seen.update(line.token for line in lines if line.filled())
             i, j = until
             if i < len(a):          # Written on both sides: once.
                 result.append(_line(None, a[i], b[j], work, own(a[i], b[j])))
             i, j = i + 1, j + 1
         if gap < len(base) and gap not in where and (line := kept(gap)) is not None:
             result.append(line)
+    if left[0] & left[1] & new[0].keys() & new[1].keys():
+        raise _Unclear              # Both wrote it, one of them more than once or in another order.
     return result
 
 
