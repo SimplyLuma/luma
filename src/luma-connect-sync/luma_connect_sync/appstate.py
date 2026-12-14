@@ -23,10 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
-try:
-    from .appuse import Use, later
-except ImportError:                     # until appuse.py is merged
-    from .appuse_standin import Use, later
+from .appuse import Use, later
 
 LARGE, EXCLUDED, DEVICE, UNREADABLE = "large", "excluded", "device", "unreadable"
 
@@ -62,8 +59,8 @@ class Decision:
     """``combined``: every path of the combined state and the side it comes from; a path that isn't in it was deleted.
 
     ``reason``: unchanged | same-result | one-side | first-sync | used-here | used-there | used-last | unknown-order |
-    same-device | separate-files, and where nothing may happen now: missing-folder | app-open | large-database |
-    unreadable | not-used."""
+    nobody-used | separate-files, and where nothing may happen now: missing-folder | app-open | large-database |
+    unreadable."""
     act: Act
     keep: str = ""                      # "" | local | remote: the side kept whole as another version
     combined: Mapping[str, str] = field(default_factory=dict)
@@ -137,19 +134,22 @@ def _used_since(base: State | None, side: State) -> Use | None:
 
 
 def _winner(base: State | None, local: State, remote: State) -> tuple[str, str]:
-    """(local | remote | "", reason): whose state becomes the common one when both changed."""
+    """(local | remote, reason): whose state becomes the common one when both changed. Never by who asks: what can't be told
+    by the uses goes by the parents, then by what the account has."""
     here, there = _used_since(base, local), _used_since(base, remote)
     if here is None and there is None:
-        return "", "not-used"           # only the app itself wrote, on both: the next use on either decides
+        return "remote", "nobody-used"  # only the app itself wrote, on both
     if there is None:
         return "local", "used-here"
     if here is None:
         return "remote", "used-there"
-    if here.device == there.device:
-        return "local", "same-device"   # a restored backup, or an answer that was lost: what is here is what is in use
     order = later(here, there)
-    if order is None:
-        return "local", "unknown-order"
+    if order is None or order == 0:
+        if local.parent and local.parent == remote.id:
+            return "local", "unknown-order"
+        if order is None or remote.parent and remote.parent == local.id:
+            return "remote", "unknown-order"
+        return ("local" if local.id > remote.id else "remote"), "unknown-order"
     return ("remote", "used-last") if order < 0 else ("local", "used-last")
 
 
@@ -164,8 +164,6 @@ def _combine(base: State | None, local: State, remote: State, ours: dict, theirs
         if any(entry is None or entry.kind != "settings" for entry in (ours[rel], theirs[rel])):
             return None
     side, reason = _winner(base, local, remote) if both else ("local", "separate-files")
-    if not side:
-        return None
     combined: dict[str, str] = {}
     for rel in {*before, *local.files, *remote.files}:
         if rel in both:
@@ -219,17 +217,17 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
         return _settled(local, remote, Decision(Act.TAKE, reason="one-side"), app_open)
     if _same_result(local, remote, ours, theirs):
         return Decision(Act.NOTHING, reason="same-result")
-    combined = _combine(base, local, remote, ours, theirs)
-    if combined is not None:
-        return _settled(local, remote, combined, app_open)
     if base is None:
         # Never one state before: a new device joins the account's, however fresh its own is. What it had is kept.
         return _settled(local, remote, Decision(Act.TAKE, "local", reason="first-sync"), app_open)
+    combined = _combine(base, local, remote, ours, theirs)
+    if combined is not None:
+        return _settled(local, remote, combined, app_open)
     side, reason = _winner(base, local, remote)
-    if not side:
-        return Decision(Act.HOLD, reason=reason)
     if side == "local":
         if any(why == UNREADABLE for why in local.left_out.values()):
             return Decision(Act.HOLD, reason="unreadable")      # what nobody can read here may have changed there
+        if app_open:
+            return Decision(Act.HOLD, reason="app-open")        # its folder isn't a state yet, and it decides about another
         return Decision(Act.SEND, "remote", reason=reason)
     return _settled(local, remote, Decision(Act.TAKE, "local", reason=reason), app_open)

@@ -87,8 +87,8 @@ class Order(unittest.TestCase):
     def test_shapes(self):
         a, b = Use("a", 2000, True), Use("b", 1000, True)
         self.assertEqual((later(a, b), later(b, a)), (1, -1))
-        self.assertEqual(later(a, Use("a", 9000, True)), 0)
-        self.assertEqual(later(a, Use("b", 2000, True)), 0)
+        self.assertEqual(later(a, Use("a", 9000, True)), -1)
+        self.assertIsNone(later(a, Use("b", 2000, True)))
         self.assertIsNone(later(a, Use("b", None, True)))
         self.assertIsNone(later(None, None))
         self.assertEqual((later(a, None), later(None, a)), (1, -1))

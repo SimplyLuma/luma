@@ -198,7 +198,10 @@ class GoneTests(test_sync.Base):
         self.assertFalse(self.folder.exists())
         self.put(self.a, "data/new", "new")
         self.sync(self.a, self.b, self.a)
-        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "other 1", "data/new": "new"})
+        self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "other 1"})        # a new folder takes the account's state
+        target = self.a.target(APP)
+        made = [self.a.appdata.open_version(target, row["id"]) / "data/new" for row in self.a.appdata.versions(target)]
+        self.assertEqual([path.read_text() for path in made], ["new"])
         self.assertEqual(self.files(self.b), self.files(self.a))
         self.assertIn("not sent yet", self.kept(self.a))
         old, = (path for path in self.folder.parent.iterdir() if path.name != APP)      # the app's old folder is never thrown away

@@ -99,7 +99,8 @@ def parse(value, now: int | None = None) -> Use | None:
 
 
 def later(a: Use | None, b: Use | None) -> int | None:
-    """1: ``a`` was the later use, -1: ``b`` was, 0: the same device or the same moment, None: it can't be known.
+    """1: ``a`` was the later use, -1: ``b`` was, 0: the same use, None: it can't be known. One device's uses are compared by
+    time like any others: a backup put back there is older than what it replaces.
 
     None for a state nobody used: any sure use is later than it, and two of them have no order. A possible use
     (``sure`` False) lies no later than its time, so it can be the earlier one for certain, never the later one."""
@@ -107,15 +108,15 @@ def later(a: Use | None, b: Use | None) -> int | None:
         return None
     if a is None or b is None:
         return (1 if a.sure else None) if b is None else (-1 if b.sure else None)
-    if a.device == b.device:
-        return 0                            # one device's states follow from each other: their parents say which
+    if a == b:
+        return 0
     if a.at is None or b.at is None:
         return None
     if a.at - a.near > b.at + b.near:
         return 1 if a.sure else None
     if b.at - b.near > a.at + a.near:
         return -1 if b.sure else None
-    return 0 if a.at == b.at and not a.near and not b.near and a.sure and b.sure else None
+    return None
 
 
 # ---------------------------------------------------------------- what this device remembers
