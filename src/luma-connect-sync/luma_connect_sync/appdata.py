@@ -1873,7 +1873,7 @@ class AppData:
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
                "left_out": reasons, "used": self._latest(self.last_use(target.app), (base or {}).get("used")),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
-        out["emptied"] = self._emptied(target, base, here, [*beside, *left])
+        out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
             self.set_info(target.app, unreadable=closed)

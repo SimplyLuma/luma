@@ -250,6 +250,21 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.a)
         self.assertEqual(self.files(self.a), {"data/list": b"1", "data/more": b"2"})
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_emptied_in_the_app_after_it_couldn_t_be_read(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        part = self.a.target(APP).folder / "data"
+        part.chmod(0)
+        self.sync(self.a)
+        part.chmod(0o700)
+        (part / "list").unlink()
+        self.used(self.a)
+        with mock.patch.object(appdata.time, "time", lambda now=time.time() + 3600: now):
+            self.a.appdata.mark_opened(APP)
+        self.sync(self.a, self.b)
+        self.assertEqual((self.a.appdata.overview()[0]["status"], self.files(self.b)), ("synced", {}))
+
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
 
