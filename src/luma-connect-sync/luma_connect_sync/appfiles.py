@@ -187,7 +187,50 @@ def without(manifest: dict, units: set[str]) -> dict:
     def rest(files: dict) -> dict:
         return {rel: entry for rel, entry in files.items() if unit_of(rel) not in units}
     return {**manifest, "files": rest(manifest.get("files") or {}),
-            "arch_files": {arch: rest(files) for arch, files in (manifest.get("arch_files") or {}).items()}}
+            "arch_files": {arch: rest(files) for arch, files in (manifest.get("arch_files") or {}).items()},
+            **({"chosen": without(manifest["chosen"], units)} if manifest.get("chosen") else {})}
+
+
+def names_files(manifest: dict | None) -> bool:
+    """Whether a state says anything about the app's folder: it names files, or that the person deleted the last one. One
+    with neither holds settings only: the folder was missing, or never had a file."""
+    return bool((manifest or {}).get("emptied")) or any(
+        entry["t"] != "d" for rows in ((manifest or {}).get("files") or {}, *((manifest or {}).get("arch_files") or {}).values()) for entry in rows.values())
+
+
+def decided(version: dict, here: dict, account: dict, arch: str) -> dict:
+    """What a kept version makes of the app's data: it decides about the parts it names, and what it doesn't name stays as it
+    is. The parts are the folder (one folder is one state: what a version that names it lacks isn't in it), each CPU's own
+    files, the settings, and every path it says it left out without having it. ``here``: this device's folder (look),
+    ``account``: the account's state; a folder that says nothing itself stays as the account has it."""
+    still = here if names_files(here) else account
+    out = {**version, "files": dict(version["files"]), "arch_files": dict(version.get("arch_files") or {}), "dconf": dict(version.get("dconf") or {})}
+    if version.get("v") != 3:                       # before version 3 a state named the settings it could read, and no others
+        out["dconf"] = {**(here.get("dconf") or {}), **out["dconf"]}
+    if not names_files(version):
+        out.update({key: still.get(key) for key in ("v", "files", "left_out", "tied", "emptied")}, arch_files=dict(still.get("arch_files") or {}))
+        out["tied"] = out["tied"] or []
+    files = out["files"]
+
+    def free(rel: str) -> bool:
+        above = rel.split("/")
+        return (rel not in files or bool(files[rel].get("arch"))) and all(
+            files.get("/".join(above[:i]), {"t": "d"})["t"] == "d" for i in range(1, len(above)))
+    absent = {rel for rel in version.get("left_out") or {} if rel not in version["files"]}
+    files.update({rel: entry for rel, entry in (view(account, arch) if absent else {}).items() if covered(rel, absent) and free(rel)})
+    for cpu in {*(still.get("arch_files") or {}), *(account.get("arch_files") or {})} - set(out["arch_files"]):
+        rows = ((still if cpu == arch else account).get("arch_files") or {}).get(cpu) or {}
+        if rows := {rel: entry for rel, entry in rows.items() if free(rel)}:
+            out["arch_files"][cpu] = rows
+            if cpu == arch:
+                files.update(rows)
+    return {**out, "state": state_of({**out, "state": ""}, None).id}        # type: ignore[union-attr]
+
+
+def passed_on(base: dict | None) -> dict | None:
+    """What this device hands on without having it itself: as the common state has it, or, while a version the person chose
+    here isn't sent yet, as that has it ("chosen", noted with the common state and gone with it)."""
+    return (base or {}).get("chosen") or base
 
 
 DATABASE_NAMES = (".db", ".db3", ".sqlite", ".sqlite3", ".realm", ".mdb", ".ldb", ".kdbx")

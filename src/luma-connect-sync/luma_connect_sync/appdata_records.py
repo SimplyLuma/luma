@@ -100,6 +100,9 @@ class StateRecord(TypedDict, total=False):
     created: int
     version: str
     version_date: int
+    kind: str
+    merged: list[str]                   # the other versions an app merged into it, by state id
+    tied: list[str]                     # folders ("" = the app's own) whose files may be parts of one database
 
 
 class Head(TypedDict, total=False):
@@ -134,6 +137,7 @@ class VersionRecord(TypedDict, total=False):
     picked: bool
     sure: bool                          # both clocks of the device that wrote ``kept`` and ``seen`` agreed then
     large: list[list]                   # [[digest, device, size]]: large files that are kept with it, each on its device
+    part: str                           # "settings": it holds nothing else, and says nothing about the app's files
 
 
 class OldRecord(TypedDict, total=False):
@@ -348,7 +352,7 @@ _HEAD = {"snapshot": _state_id, "manifest": _own_pieces, "owner": _text, "device
          "created": _time, "since": _maybe(_time), "version": _text, "version_date": _time, "bytes": _number,
          "old": lambda v: v is None or v == "" or type(v) is str and _PARENT.match(v) is not None, "sweep": _maybe(_sweep)}
 _VERSION = {"state": _state_id, "snapshot": _state_id, "manifest": _own_pieces, "device": lambda v: v == "" or _device(v), "device_name": _text,
-            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool, "sure": lambda v: type(v) is bool,
+            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool, "part": lambda v: v in ("", "settings"), "sure": lambda v: type(v) is bool,
             "large": lambda v: type(v) is list and len(v) <= 1000 and all(
                 type(row) is list and len(row) == 3 and type(row[0]) is str and _ID.match(row[0]) is not None and _device(row[1]) and _number(row[2]) for row in v)}
 _OLD = {"old": _maybe(_state_id), "snapshot": _maybe(_state_id), "manifest": _maybe(_own_pieces),
@@ -443,6 +447,14 @@ def read_devices(value: object) -> list[dict]:
         raise BadRecord("devices", "isn't a list")
     return [_fields(row, "devices", {"device": _device, "name": _maybe(_text), "class": _maybe(_text), "last_seen_at": _maybe(_time)}, ("device",))
             for row in value]
+
+
+def read_room(value: object) -> int | None:
+    """The bytes that are free in the account, from the Hub's answer about it. None: it doesn't say."""
+    usage = value.get("usage") if type(value) is dict else None
+    if type(usage) is not dict or not _number(usage.get("quota_bytes")) or not _number(usage.get("bytes")):
+        return None
+    return max(0, usage["quota_bytes"] - usage["bytes"])
 
 
 def read_blobs(value: object) -> set[str]:
@@ -583,6 +595,8 @@ def write_state(manifest: Mapping) -> bytes:
             state["arch_files"] = {arch: _rows_written(rows) for arch, rows in state["arch_files"].items()}
         if state.get("left_out"):
             state["left_out"] = {escaped(rel): why for rel, why in state["left_out"].items()}
+        if state.get("tied"):
+            state["tied"] = [escaped(rel) for rel in state["tied"]]
     return json.dumps(state, sort_keys=True).encode()
 
 
@@ -600,6 +614,17 @@ def _below(rel: str, links: Collection[str]) -> bool:
     return False
 
 
+_STATE_FIELDS: dict[str, Callable[[Any], bool]] = {
+    "v": lambda v: _number(v, 0, 1000), "state": lambda v: v == "" or _state_id(v),
+    "parent": lambda v: v is None or v == "" or type(v) is str and _PARENT.match(v) is not None,
+    "app": _text, "owner": _text, "kind": _text, "device": lambda v: v == "" or _device(v), "used": _maybe(_use), "emptied": lambda v: type(v) is bool,
+    "created": _time, "version": _text, "version_date": _time, "files": lambda v: type(v) is dict,
+    "arch_files": lambda v: v is None or type(v) is dict and len(v) <= 64, "left_out": lambda v: v is None or type(v) is dict and len(v) <= MAX_ENTRIES,
+    "dconf": lambda v: v is None or type(v) is dict and len(v) <= 1000,
+    "merged": lambda v: type(v) is list and len(v) <= 1000 and all(map(_state_id, v)),
+    "tied": lambda v: type(v) is list and len(v) <= 2000 and all(type(one) is str and len(one) <= 3 * MAX_PATH + 2 for one in v)}
+
+
 def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str] = (), here: Collection[str] = (), snapshot: str | None = None) -> StateRecord:
     """A state's manifest. ``body``: its bytes, as the pieces in the head or version record hold them, or the dict a
     device has made or noted itself (keys that start with "_" are the caller's own and are passed through). ``dconf``: the
@@ -608,23 +633,20 @@ def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str]
 
     A version 3 state has the id its content gives (appdata.state_of), or is refused. Links that lead out of the folder are
     dropped, as by every version; a path below a link is refused."""
+    strict = not isinstance(body, dict)
     if isinstance(body, (bytes, bytearray, memoryview)):
         body = bytes(body)
         if snapshot is not None and hashlib.sha256(body).hexdigest()[:32] != snapshot:
             raise BadRecord("state", "its manifest isn't the one its record names")
         value, own = _parsed(body), {}
+        if type(value) is dict:                 # names for what a device notes beside a state, never part of one
+            value = {key: one for key, one in value.items() if not key.startswith("_") and key != "chosen"}
     elif type(body) is dict:
         own = {key: one for key, one in body.items() if type(key) is str and key.startswith("_")}
         value = {key: one for key, one in body.items() if key not in own} if own else body
     else:
         raise BadRecord("state", "isn't a record")
-    state = _fields(value, "state", {
-        "v": lambda v: _number(v, 0, 1000), "state": lambda v: v == "" or _state_id(v),
-        "parent": lambda v: v is None or v == "" or type(v) is str and _PARENT.match(v) is not None,
-        "app": _text, "owner": _text, "kind": _text, "device": lambda v: v == "" or _device(v), "used": _maybe(_use), "emptied": lambda v: type(v) is bool,
-        "created": _time, "version": _text, "version_date": _time, "files": lambda v: type(v) is dict,
-        "arch_files": lambda v: v is None or type(v) is dict and len(v) <= 64, "left_out": lambda v: v is None or type(v) is dict and len(v) <= MAX_ENTRIES,
-        "dconf": lambda v: v is None or type(v) is dict and len(v) <= 1000}, ("app", "owner", "files"))
+    state = _fields(value, "state", _STATE_FIELDS, ("app", "owner", "files"))
     if state["app"] != app or state["owner"] != owner:
         raise BadRecord("state", "belongs to another app or publisher")
     if state.get("v", 0) > NEWEST:
@@ -633,7 +655,6 @@ def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str]
     if len(files) + sum(len(rows) if type(rows) is dict else 0 for rows in arch_files.values()) > MAX_ENTRIES:
         raise BadRecord("state", "too many files")
     if state.get("v", 0) == NEWEST:
-        strict = type(body) is bytes
         state["files"] = files = _rows_read(files, strict)
         state["arch_files"] = arch_files = {arch: _rows_read(rows, strict) if type(rows) is dict else rows for arch, rows in arch_files.items()}
         if strict and any(type(rel) is not str or _is_raw(rel) for rel in left_out):
@@ -642,6 +663,12 @@ def read_state(body: bytes | dict, *, app: str, owner: str, dconf: Iterable[str]
         if len(plain) != len(left_out):
             raise BadRecord("state", "a name twice")
         state["left_out"] = left_out = plain
+        if tied := state.get("tied"):
+            if strict and any(map(_is_raw, tied)):
+                raise BadRecord("state", "a name that is no text, and isn't in the form for those")
+            state["tied"] = tied = [unescaped(rel) if rel[:2] == RAW else rel for rel in tied]
+            if not all(rel == "" or path_ok(rel) for rel in tied):
+                raise BadRecord("state", "tied isn't what it has to be")
     links, dropped, count = set(), set(), 0
     for rel, entry in files.items():
         if not path_ok(rel):

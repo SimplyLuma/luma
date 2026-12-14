@@ -60,7 +60,7 @@ from .apptargets import (
 from .appfiles import (
     _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, shares,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
-    open_verified, PACK_LIMIT, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
+    open_verified, PACK_LIMIT, passed_on, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
 from .appjournal import Journal
 from .appversions import Versions
@@ -206,7 +206,11 @@ def _told():
     except digests.Changed as error:
         raise SnapshotAborted(str(error)) from None
     except digests.Unreadable as error:
-        raise PermissionError(error.errno or errno.EACCES, f"{records.shown(error.rel)} can't be read") from None
+        raise UnreadableHere(error.errno or errno.EACCES, f"{records.shown(error.rel)} can't be read", error.rel) from None
+
+
+class UnreadableHere(PermissionError):
+    """A part of the app's folder that can't be read (``filename``): the folder is held whole until it can be."""
 
 
 class TooMuchHere(SnapshotAborted):
@@ -393,13 +397,42 @@ class AppData(Journal, Versions, OldPlace):
         changed here since the common state stay and go out, unless others changed them, too: then both are kept."""
         look, common = self.look(target, None), base.get("dconf") or {}
         remote = self.remote_manifest(target, head) if head else None
-        if remote is None or any(entry["t"] != "d" for entry in view(look, self.arch).values()) or look["left_out"] or look["dconf"] != common != (remote.get("dconf") or {}) or \
+        if remote is None or any(entry["t"] != "d" for entry in view(look, self.arch).values()) or look["left_out"] or \
                 self._decide(target, None, look, remote).act is not Act.TAKE:
             return self.info(target.app).get("base"), None
-        changed = look["dconf"] != common
+        changed, there = look["dconf"] != common, remote.get("dconf") or {}
+        if changed and there != common:
+            if look["dconf"] != there:
+                self._keep_as_it_was(target, base, look, remote, head)      # type: ignore[arg-type]
+            self.local.delete(f"merged:{target.app}")
+            changed = False
         self._take(target, head, {**remote, "dconf": look["dconf"]} if changed else remote, look, remote if changed else None)     # type: ignore[arg-type]
         self.set_info(target.app, line=head.get("line") or [], **({} if changed else {"use_synced": self._uses}))       # type: ignore[union-attr]
         return self.info(target.app)["base"], self.base_manifest(target)
+
+    def _keep_as_it_was(self, target: Target, base: dict, look: dict, remote: dict, head: dict) -> None:
+        """Keep this device's state while its folder is missing. That is no change to the files, so its state is the files as
+        they were synced last with the settings as they are now. Where those files are nowhere any more: with the account's, if
+        both can be combined, else the settings alone, and the version says so ("part")."""
+        zone = self.engine.zone(target.zone)["zone"]                        # type: ignore[index]
+
+        def with_settings(files: dict) -> dict:
+            out = {key: value for key, value in files.items() if not key.startswith("_")} | {key: look[key] for key in ("dconf", "device", "used")} | \
+                {"created": int(time.time()), "parent": base.get("state") or "", "state": ""}
+            return {**out, "state": state_of(out, None).id}                 # type: ignore[union-attr]
+        mine = with_settings(passed_on(base))                               # type: ignore[arg-type]
+        if gone := self.engine.missing(zone, sorted(pieces(mine))):         # others changed these files since, and nobody here did
+            again = self._without_gone(mine, gone, remote)
+            mine = again if again["state"] == mine["state"] else with_settings(remote) \
+                if self._decide(target, base, mine, remote).act is Act.COMBINE else look
+        for _attempt in range(3):
+            at, now = self._head(target.zone)
+            if self._sweeping(now) or (now or {}).get("snapshot") != head["snapshot"]:
+                break
+            self._keep_state(target, self.store_manifest(zone, mine, None), winner=head.get("device_name", ""), notice=bool(look["used"]))
+            if self._steady(target, at, mine["state"]):
+                return
+        raise SnapshotAborted("the account changed meanwhile")
 
     @staticmethod
     def _above(target: Target) -> list[int] | None:
@@ -418,6 +451,8 @@ class AppData(Journal, Versions, OldPlace):
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
+        if base.get("chosen"):
+            return True                         # a version the person chose here, not sent yet
         left: dict[str, str] = {}
         here, there, account = quick_state(target.folder, self.patterns_for(target), left), manifest_state(base, self.arch), view(base, self.arch)
         # A file too large to travel belongs to the state, too (look()), but for those that stay here only.
@@ -448,6 +483,8 @@ class AppData(Journal, Versions, OldPlace):
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
         zone = self.engine.zone(target.zone)["zone"]  # type: ignore[index]
+        if (base or {}).get("chosen"):
+            base = {**passed_on(base), "state": base.get("state")}      # type: ignore[dict-item,union-attr]
         account = view(base, self.arch)
         previous = {rel: entry for rel, entry in account.items() if entry["t"] == "f"} if (base or {}).get("v") == 3 else {}
         look = look or self.look(target, base)
@@ -952,7 +989,8 @@ class AppData(Journal, Versions, OldPlace):
                 new = applied["files"].get(rel)
                 return new if new and [new.get(k) for k in ("t", "h", "to", "m")] == [entry.get(k) for k in ("t", "h", "to", "m")] else entry
             self._keep_base(target, {**{key: value for key, value in account.items() if not key.startswith("_")},
-                                     "files": {rel: as_here(rel, entry) for rel, entry in account["files"].items() if rel not in foreign}},
+                                     "files": {rel: as_here(rel, entry) for rel, entry in account["files"].items() if rel not in foreign},
+                                     **({"chosen": {key: value for key, value in applied.items() if key != "chosen"}} if account.get("chosen") else {})},
                             account["_snapshot"])
         return applied
 
@@ -1010,6 +1048,7 @@ class AppData(Journal, Versions, OldPlace):
     def look(self, target: Target, base: dict | None) -> dict:
         """The app's folder as a manifest without pieces: what it holds, by digest, and what is left out and why."""
         folder = target.folder
+        common, base = base, passed_on(base)
         account, left, beside = view(base, self.arch), {}, []
         here = dict(walk(folder, self.patterns_for(target), left, beside))
         left.update({rel: "device" for rel in device_files(folder, here, self.device_globs(target.app))})
@@ -1081,20 +1120,20 @@ class AppData(Journal, Versions, OldPlace):
             files[rel]["c"] = content
             contents[rel] = [content, regular[rel].st_ino, sample, count]
         if base is not None:
-            self._remember_rows(target, account, contents)
+            self._remember_rows(target, view(common, self.arch), contents)
         arch_files = {arch: dict(rows) for arch, rows in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
-               "left_out": reasons, "used": self._latest(*((self._judged({"used": used}) or {}).get("used") for used in (self.last_use(target.app), (base or {}).get("used")))),
+               "left_out": reasons, "used": self._latest(*((self._judged({"used": used}) or {}).get("used") for used in (self.last_use(target.app), (common or {}).get("used")))),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
         # What the app merged here (Merged) is in this state; other devices aren't offered it once they have it.
-        out["merged"] = list(dict.fromkeys([*((base or {}).get("merged") or []), *(self.local.get(f"merged:{target.app}", []) if base else [])]))[-200:]
+        out["merged"] = list(dict.fromkeys([*((common or {}).get("merged") or []), *(self.local.get(f"merged:{target.app}", []) if base else [])]))[-200:]
         # Files beside a lock, a journal or a write-ahead file may be parts of one database, whatever its format.
         out["tied"] = [above for above in sorted({rel.rpartition("/")[0] for rel, entry in files.items() if entry["t"] != "d"})
                        if any(LOCKS.fullmatch(name) for name in _names(folder / above))][:1000]
         out["_rows"] = contents
-        out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
+        out["emptied"] = "unreadable" not in left.values() and self._emptied(target, common, here, [*beside, *left])
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
             self.set_info(target.app, unreadable=closed)
@@ -1247,6 +1286,8 @@ class AppData(Journal, Versions, OldPlace):
             if not self.still_quiet(target.app):
                 raise SyncStateError("app_running", f"Close {name} first.") from None
             raise SyncStateError("failed", str(error)) from None
+        except UnreadableHere as error:
+            raise SyncStateError("failed", str(error.strerror)) from None
         except HubError as error:
             if error.code != "quota":
                 raise
@@ -1322,6 +1363,8 @@ class AppData(Journal, Versions, OldPlace):
                 return self._hold(target, "name-refused", what=records.shown(error.rel))
             except TooMuchHere as error:
                 return self._hold(target, "too-much", what=str(error))
+            except UnreadableHere as error:
+                return self._hold(target, "unreadable", path=records.shown(error.filename or "."))
             except SnapshotAborted:
                 self._failed(target)
                 raise
@@ -1334,8 +1377,7 @@ class AppData(Journal, Versions, OldPlace):
             self.set_info(target.app, swept_full=self.now())        # once a day: what it frees may be enough
             if not self.sweep(target, force=True):
                 break
-        usage = (self.account_state() or {}).get("usage") or {}
-        free = {"free": max(0, usage["quota_bytes"] - usage["bytes"])} if {"quota_bytes", "bytes"} <= set(usage) else {}
+        free = {"free": left} if (left := records.read_room(self.account_state())) is not None else {}
         return self._hold(target, "no-room", needed=folder_bytes(target.folder, self.patterns_for(target)), **free)
 
     def _unsent(self, target: Target, unsent: bool) -> None:
@@ -1486,6 +1528,8 @@ class AppData(Journal, Versions, OldPlace):
                     self.set_info(app, folder=_inode(target.folder))
                 if info.get("above") != (above := self._above(target)):
                     self.set_info(app, above=above)
+                if base and base.get("chosen"):     # the version the person chose is what the account has
+                    self._keep_base(target, {key: value for key, value in base.items() if key != "chosen"}, base_id)   # type: ignore[arg-type]
                 if choice.reason == "missing-folder":
                     return self._hold(target, "missing-folder", "waiting")      # nothing is here, and the account has a state
                 return self._state(app, "synced", reason="", detail={})
@@ -1507,7 +1551,7 @@ class AppData(Journal, Versions, OldPlace):
             if choice.keep == "local" and head:
                 self._tell_old(target, head)        # the old state this folder comes from is in what was kept
             if choice.act is Act.SEND:
-                if not choice.keep and base and head and (older := self._replaces_older(target, base, look)):
+                if not choice.keep and base and not base.get("chosen") and head and (older := self._replaces_older(target, base, look)):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
                                               "_device_name": head.get("device_name")}, winner=self.device_name, notice=older == "most")
                 if label == target.old_zone:

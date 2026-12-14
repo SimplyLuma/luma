@@ -99,6 +99,26 @@ class Found(unittest.TestCase):
             with self.subTest(seed):
                 self.assertIsNone(apart.trial(seed, "record"))
 
+    def test_a_version_without_anothers_large_file(self) -> None:
+        """One folder is one state: the version used lacks the file, so it goes, and nobody brings it back."""
+        self.good('[["edit", "Lap", "start", 1, 8], ["sync", "Lap"], ["edit", "Lap", "big", 0, 14], ["edit", "Desk", "doc", 1, 13], '
+                  '["sync", "Desk"], ["sync", "Lap"], ["pick", "Desk", 0]]',
+                  "offers", "both")
+
+    def test_settings_changed_on_both_and_the_folder_gone(self) -> None:
+        """8: a missing folder is no change, so what is kept is the files and the settings, not the settings alone."""
+        self.good('[["edit", "Desk", "doc", 2, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "set", 1, 3], '
+                  '["edit", "Desk", "set", 1, 5], ["sync", "Desk"], ["bad", "Lap", "missing"], ["sync", "Lap"]]',
+                  "settings", "settings")
+
+    def test_a_list_that_holds_a_number(self) -> None:
+        """25: "tied" and "merged" of a state are checked like every other field."""
+        self.assertIsNone(apart.trial(8, "manifest"))
+
+    def test_one_file_nobody_can_read(self) -> None:
+        """17: the row says so, with its path."""
+        self.assertIsNone(apart.trial(0, "unreadable"))
+
 
 if __name__ == "__main__":
     unittest.main()

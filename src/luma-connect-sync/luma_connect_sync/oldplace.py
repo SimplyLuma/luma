@@ -381,7 +381,8 @@ class OldPlace:
 
     def siblings(self, target: Target) -> list[dict]:
         """Kept versions of files that changed on two devices, newest first."""
-        return sorted((value for name, (_v, value, _w) in self.engine.all(target.zone).items() if name.startswith("sibling:")),
+        return sorted((value for name, (_v, value, _w) in self.engine.all(target.zone).items() if name.startswith("sibling:")
+                       and isinstance(value, dict) and type(value.get("at")) is int),
                       key=lambda value: -value["at"])
 
     def delete_synced(self, target: Target) -> None:

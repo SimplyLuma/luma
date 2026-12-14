@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, appdata_records, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -811,8 +811,11 @@ class Sync:
         if not members:
             return True
         since = (self.appdata.now() - appdata.OLD_PLACE_DAYS * 86400) * 1000
-        gone = {row.get("device") for row in self.account.state(fresh=False).get("devices") or [] if 0 < (row.get("last_seen_at") or 0) < since}
-        return any((said.get(PRESENCE + device, (0, None))[1] or {}).get("app_data") != appdata.PLACE for device in members - gone)
+        try:
+            gone = {row["device"] for row in appdata_records.read_devices(self.account.state(fresh=False).get("devices") or []) if 0 < (row.get("last_seen_at") or 0) < since}
+            return any(appdata_records.read_presence(said.get(PRESENCE + device, (0, None))[1] or {})["app_data"] != appdata.PLACE for device in members - gone)
+        except appdata_records.BadRecord:
+            return True
 
     def _member_devices(self) -> set[str] | None:
         """The account's current devices, or None when that isn't known (nothing is retired then)."""
