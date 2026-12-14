@@ -180,7 +180,7 @@ class Files:
             data.use_log = appuse.UseLog(local, ident, lambda: appuse.Moment(f"{d}-{self.w.boot[d]}", self.w.now - self.w.booted[d],
                                                                              self.w.now - self.w.booted[d]))
             hub.on_time = data.use_log.server_time
-        self.dev[d] = type("Device", (), dict(hub=hub, local=local, account=account, engine=engine, appdata=data))
+        self.dev[d] = type("Device", (), dict(hub=hub, local=local, account=account, engine=engine, appdata=data, hub_error=pkg.hub.HubError))
 
     def update(self, d) -> None:
         self.pkg[d] = package()
@@ -304,7 +304,13 @@ class Files:
         return True
 
     def state_in(self, dev, target, record: dict) -> Content | None:
-        """None: its database is too large to travel, so nobody else can look at it."""
+        """None: its database is too large to travel, or a part couldn't be read, so nobody else can look at it whole."""
+        try:
+            return self.assembled(dev, target, record)
+        except dev.hub_error as error:
+            raise Fault("missing-piece", f"a state in the account can't be read any more: {error.code or error}") from None
+
+    def assembled(self, dev, target, record: dict) -> Content | None:
         if record["snapshot"] not in self.cache:
             manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}), self.root / "whole"
             shutil.rmtree(place, ignore_errors=True)
@@ -318,7 +324,8 @@ class Files:
                     continue
                 (place / rel).parent.mkdir(parents=True, exist_ok=True)
                 dev.appdata._assemble(zone, entry, place / rel, pieces)
-            self.cache[record["snapshot"]] = None if any(v is None for v in large.values()) else {**(self.content(place) or {}), **large}
+            unread = "unreadable" in (manifest.get("left_out") or {}).values()      # the state says itself that a part is missing
+            self.cache[record["snapshot"]] = None if unread or any(v is None for v in large.values()) else {**(self.content(place) or {}), **large}
         return self.cache[record["snapshot"]]
 
     def versions(self, d) -> list[tuple[str, Content, bool]]:
@@ -359,7 +366,7 @@ class Files:
     def bad(self, d, how) -> None:
         folder, aside = self.folder(d), self.root / d / "aside"
         if how == "unreadable":
-            (folder / "data").chmod(0)
+            next(iter(p for p in (folder / "data", folder / "config") if p.is_dir())).chmod(0)
             return
         folder.rename(aside)
         if how == "empty":
@@ -368,7 +375,8 @@ class Files:
     def good(self, d, how) -> None:
         folder, aside = self.folder(d), self.root / d / "aside"
         if how == "unreadable":
-            (folder / "data").chmod(0o700)
+            for part in folder.iterdir():
+                part.chmod(0o700)
             return
         shutil.rmtree(folder, ignore_errors=True)
         aside.rename(folder)
