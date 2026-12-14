@@ -181,7 +181,8 @@ class Review(big.test_sync.Base):
                 zone = self.a.engine.zone(target.zone)["zone"]
                 self.a.engine.refresh_zones()
                 self.a.engine.fetch(target.zone)
-                stored = self.a.appdata.store_manifest(zone, bad, None)
+                with mock.patch.object(appdata.records, "write_state", lambda m: json.dumps(m, sort_keys=True).encode()):      # as a device writes it that checks nothing
+                    stored = self.a.appdata.store_manifest(zone, bad, None)
                 self.a.engine.save(target.zone, "head", {"snapshot": stored["_snapshot"], "manifest": stored["_blobs"], "device": "a", "owner": target.owner,
                                                          "device_name": "Desktop", "created": 1, "state": bad["state"]})
                 self.b.engine.refresh_zones()
@@ -344,6 +345,7 @@ class Review(big.test_sync.Base):
         for n in range(8):
             self.put(self.a, f"data/big{n}", os.urandom(1 << 20))
         self.put(self.a, "data/zz", b"closed").chmod(0)
+        time.sleep(0.2)                     # what was written this moment is read again: another write could leave the same times
         read = [0]
         real = appdata.open_verified
 
@@ -352,7 +354,13 @@ class Review(big.test_sync.Base):
             read[0] += info.st_size
             return fd
         rows = []
-        with mock.patch.object(appdata, "open_verified", counted):
+        seen = appdata.digests.open_as_seen
+
+        def counted_there(root, rel, info):
+            fd = seen(root, rel, info)
+            read[0] += info.st_size
+            return fd
+        with mock.patch.object(appdata, "open_verified", counted), mock.patch.object(appdata.digests, "open_as_seen", counted_there):
             for _ in range(3):
                 read[0] = 0
                 try:

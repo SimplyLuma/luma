@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import hashlib
 import os
 import random
 import shutil
-import sqlite3
 import stat
 import time
 from pathlib import Path
 
+from . import digests
 from .appstate import Entry, LARGE as TOO_LARGE, State, content_id, covered
 from .apptargets import SETTINGS_KEYFILES, SQLITE_SUFFIXES, safe_relative
 from .appuse import Use, parse as parse_use
@@ -114,8 +113,14 @@ def device_files(folder: Path, here: dict[str, os.stat_result], globs: list[str]
     found = {rel: info for rel, info in here.items() if not stat.S_ISDIR(info.st_mode) and covered(globs, unit_of(rel))}
     if not found:
         return set()
-    regular = {rel: info for rel, info in here.items() if stat.S_ISREG(info.st_mode)}
-    databases = {unit_of(rel) for rel in database_files(folder, {rel: info for rel, info in regular.items() if rel in found or rel.endswith("/CURRENT")})}
+    heads = {}
+    for rel, info in here.items():
+        if stat.S_ISREG(info.st_mode):
+            heads[rel] = b""
+            if rel in found and info.st_size >= 100:
+                with contextlib.suppress(OSError), open(folder / rel, "rb") as stream:
+                    heads[rel] = stream.read(20)
+    databases = {unit_of(rel) for rel in digests.database_files(heads)}
     return {rel for rel in found if unit_of(rel) not in databases}
 
 
@@ -130,18 +135,13 @@ def _device_names(known, globs: list[str]) -> set[str]:
         for row in (rows.get(rel), rows.get(unit_of(rel)))) and unit_of(rel) == rel}
 
 
-def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
+def everything(folder: Path, closed=lambda _rel: False):
     """(path, lstat) of all there is in the folder, parents first. Raises SnapshotAborted where it can't look.
     ``closed``: folders it doesn't go into."""
     try:
-        for entry in sorted(os.scandir(folder / rel if rel else folder), key=lambda entry: entry.name):
-            path = f"{rel}/{entry.name}" if rel else entry.name
-            info = entry.stat(follow_symlinks=False)
-            yield path, info
-            if stat.S_ISDIR(info.st_mode) and not closed(path):
-                yield from everything(folder, path, closed)
-    except OSError as error:
-        raise SnapshotAborted(f"{rel or 'the folder'} can't be read: {error.strerror}") from None
+        yield from digests.everything(folder, closed)
+    except (digests.Unreadable, digests.TooMuch) as error:
+        raise SnapshotAborted(f"the folder can't be read: {error}") from None
 
 
 def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, list]:
@@ -172,15 +172,8 @@ def _join(source: Path, destination: Path) -> None:
 
 def remove_tree(folder: Path) -> None:
     """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
-    if folder.is_dir() and not folder.is_symlink():
-        with contextlib.suppress(OSError):
-            os.chmod(folder, 0o700)
-    for root, dirs, _files in os.walk(folder):
-        for name in dirs:
-            if not os.path.islink(os.path.join(root, name)):
-                with contextlib.suppress(OSError):
-                    os.chmod(os.path.join(root, name), 0o700)
-    shutil.rmtree(folder, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        digests.remove(folder)
 
 
 def without(manifest: dict, units: set[str]) -> dict:
@@ -195,22 +188,6 @@ DATABASE_NAMES = (".db", ".db3", ".sqlite", ".sqlite3", ".realm", ".mdb", ".ldb"
 DATABASE_PARTS = ("CURRENT", "MANIFEST-*", "*.ldb", "LOCK")       # LevelDB: a folder of files that are one database
 
 
-def database_files(folder: Path, files: dict[str, os.stat_result]) -> set[str]:
-    """Which of these are databases, or parts of one: other files can depend on what is in them."""
-    out, stores = set(), {rel.rpartition("/")[0] for rel in files if rel.rpartition("/")[2] == "CURRENT"}
-    for rel, info in files.items():
-        above, _, name = rel.rpartition("/")
-        if name.lower().endswith(DATABASE_NAMES) or unit_of(rel) != rel or \
-                above in stores and any(fnmatch.fnmatchcase(other, "MANIFEST-*") for other in _names(folder / above)):
-            out.add(rel)
-        elif info.st_size >= 100:
-            with contextlib.suppress(OSError), open(folder / rel, "rb") as stream:
-                head = stream.read(20)
-                if head.startswith(b"SQLite format 3\0") or head[16:20] == b"\xde\xc0\xef\xbe":      # LMDB
-                    out.add(rel)
-    return out
-
-
 def _names(folder: Path) -> list[str]:
     try:
         return os.listdir(folder)
@@ -218,48 +195,18 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
-SAMPLE = 64                      # this many rows of a database are remembered, by digest (shares)
-
-
 def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -> str | None:
-    """What is in a SQLite database (read_database)."""
-    return read_database(folder, rel, members, scratch)[0]
-
-
-def read_database(folder: Path, rel: str, members: list[str], scratch: Path) -> tuple[str | None, list[str] | None]:
-    """What is in a SQLite database: its tables and rows, not how the file holds them, with what is still in its log; and
-    the SAMPLE rows with the smallest digests. Read from a copy. None where it can't be told (another kind of database,
-    a module this device hasn't)."""
+    """What is in the SQLite database ``rel`` (digests.Digests.database), read once and noted nowhere else than in
+    ``scratch``. None where it can't be told."""
     scratch.mkdir(mode=0o700)
+    root, known = digests.open_folder(folder), digests.Digests(scratch / "digests.db")
     try:
-        for member in members:
-            if not member.endswith("-shm"):
-                shutil.copyfile(folder / member, scratch / ("db" + member[len(rel):]), follow_symlinks=False)
-        with contextlib.closing(sqlite3.connect(scratch / "db")) as db:
-            db.text_factory = bytes
-            digest, sample = hashlib.sha256(), set()
-
-            def add(row: tuple, table: bytes | None = None) -> None:
-                line = b"".join(f"{type(value).__name__}:{len(data)}:".encode() + data for value in row
-                                for data in (value if isinstance(value, bytes) else repr(value).encode(),)) + b"\n"
-                digest.update(line)
-                if table is not None:
-                    sample.add(hashlib.sha256(table + b"\n" + line).hexdigest()[:16])
-                    if len(sample) > SAMPLE * 64:
-                        sample.difference_update(sorted(sample)[SAMPLE:])
-            for pragma in ("user_version", "application_id", "encoding"):
-                add(db.execute(f"PRAGMA {pragma}").fetchone())
-            tables = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-            for row in tables:
-                add(row)
-                if row[0] == b"table" and not (row[3] or b"").upper().startswith(b"CREATE VIRTUAL"):
-                    name = row[1].decode().replace('"', '""')
-                    for values in db.execute(f'SELECT * FROM "{name}" NOT INDEXED'):
-                        add(values, row[1])
-            return digest.hexdigest(), sorted(sample)[:SAMPLE]
-    except (sqlite3.Error, OSError, UnicodeDecodeError):
-        return None, None
+        return known.database(root, rel, {member: os.lstat(folder / member) for member in members}).digest or None
+    except (OSError, digests.Changed, digests.Unreadable):
+        return None
     finally:
+        known.close()
+        os.close(root)
         remove_tree(scratch)
 
 
@@ -268,7 +215,7 @@ def shares(before: list[str] | None, now: list[str] | None) -> bool | None:
     None: its sample doesn't tell."""
     if before is None or now is None:
         return None
-    if len(now) == SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
+    if len(now) >= digests.SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
         before = [row for row in before if row <= now[-1]]
         if not before:
             return None
@@ -311,7 +258,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
     emptied = bool(manifest.get("emptied")) and not files
     return State(manifest.get("state") or content_id(files, None, emptied), manifest.get("parent") or "", manifest.get("device") or "",
-                 parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied)
+                 parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied, frozenset(manifest.get("tied") or ()))
 
 
 def _use(value: object) -> Use | None:

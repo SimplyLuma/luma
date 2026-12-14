@@ -83,7 +83,9 @@ class BigFileTests(test_sync.Base):
         """The service is killed at B's rename number ``at``: nothing after it runs."""
         rename, calls = os.rename, []
 
-        def killed(*args):
+        def killed(*args, **where):
+            if where:                           # a folder being deleted
+                return rename(*args, **where)
             calls.append(1)
             if len(calls) >= at:
                 raise SystemExit
@@ -232,8 +234,10 @@ class BigFileTests(test_sync.Base):
         base = self.put(self.b, "data/big.sqlite3", b"d" * 5000)
         self.put(self.a, "data/big.sqlite3-wal", b"w")
         self.sync(self.a, self.b, self.a)
-        self.assertEqual(base.read_bytes(), b"d" * 5000)
-        self.assertFalse((base.parent / "big.sqlite3-wal").exists())
+        # Both changed it: one device's whole, never the log of one beside the database of the other; B's is kept.
+        self.assertEqual((base.read_bytes(), (base.parent / "big.sqlite3-wal").read_bytes()), (b"d", b"w"))
+        version, = self.b.appdata.versions(self.b.target(APP))
+        self.assertEqual((self.b.appdata.open_version(self.b.target(APP), version["id"]) / "data/big.sqlite3").read_bytes(), b"d" * 5000)
         self.assertEqual((self.a.target(APP).folder / "data/big.sqlite3-wal").read_bytes(), b"w")
 
     def test_a_large_database_and_its_log(self) -> None:

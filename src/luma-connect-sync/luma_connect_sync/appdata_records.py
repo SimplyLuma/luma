@@ -355,6 +355,17 @@ def read_version(value: object, *, state: str | None = None) -> VersionRecord:
     return {"device_name": "", "size": 0, "seen": None, "picked": False, **row}     # type: ignore[typeddict-item,return-value]
 
 
+def read_old(value: object) -> dict:
+    """What became of the place older versions use: {"ids": its settled states, "old": the newest of them, "snapshot" and
+    "manifest": that one's list of files, "era": which place it was} (oldplace.py)."""
+    row = _fields(value, "old", {"ids": lambda v: type(v) is list and len(v) <= MAX_LINE and all(_state_id(one) for one in v), "old": _maybe(_state_id),
+                                 "snapshot": _maybe(_state_id), "manifest": _maybe(_own_pieces),
+                                 "era": _maybe(lambda v: type(v) is dict and len(v) <= 20 and all(_text(one) for pair in v.items() for one in pair))}, ("ids",))
+    if len({row.get(name) is None for name in ("old", "snapshot", "manifest")}) > 1:
+        raise BadRecord("old", "is half there")
+    return row
+
+
 def read_mark(value: object) -> dict:
     """unsent:<device>, gone:<device>, said:<notice>: {"at": time}."""
     return _fields(value, "mark", {"at": _time}, ("at",))

@@ -11,6 +11,7 @@ import stat
 import time
 from pathlib import Path
 
+from . import appdata_records as records
 from .appfiles import SnapshotAborted, _inode, apart, manifest_state, pieces, unit_of, view
 from .appstate import Act, Decision
 from .apptargets import Target, native_apps, native_folder
@@ -69,10 +70,20 @@ class OldPlace:
 
     def _settled_olds(self, target: Target, head: dict | None) -> tuple[dict, set[str]]:
         """(the account's record of the old place, every old state that is settled). Without a state in the new place none is."""
-        record = self.engine.get(target.zone, "old")[1] if head else None
-        if not isinstance(record, dict) or not isinstance(record.get("ids"), list):
-            record = {}
+        record = self._old_record(target) if head else {}
         return record, {one for one in (*record.get("ids", ()), (head or {}).get("old")) if isinstance(one, str)}
+
+    def _old_record(self, target: Target) -> dict:
+        value = self.engine.get(target.zone, "old")[1]
+        try:
+            return records.read_old(value) if value else {}
+        except records.BadRecord as error:
+            log.warning("%s: %s", target.app, error)
+            return {}
+
+    def _old_files(self, target: Target) -> dict | None:
+        """The record, if it names a list of files: its pieces are needed."""
+        return record if (record := self._old_record(target)).get("manifest") else None
 
     def _era(self, target: Target) -> dict[str, str]:
         """Tells the old place from one that was made again after it was emptied: the keys differ."""
@@ -128,9 +139,8 @@ class OldPlace:
 
     def _tell_old(self, target: Target, head: dict | None) -> None:
         """This device and the account agree: the old state it comes from, or has looked at, is settled."""
-        info, at = self.info(target.app), self.engine.get(target.zone, "old")
+        info, record = self.info(target.app), self._old_record(target)
         old, parent, later = info.get("olds") or [info.get("old"), None, None]
-        record = at[1] if isinstance(at[1], dict) and isinstance(at[1].get("ids"), list) else {}
         if not old or old in record.get("ids", ()) or self._sweeping(head):
             return
         values = {key: record.get(key) for key in ("old", "snapshot", "manifest", "era")}

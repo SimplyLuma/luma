@@ -4,6 +4,7 @@
 Older versions run for real (LUMA_43, LUMA_97: review3_rig.py). Each test with a database and with a plain file."""
 from __future__ import annotations
 import functools
+import importlib.util
 import os
 import unittest
 from unittest import mock
@@ -163,7 +164,7 @@ class OldPlace(unittest.TestCase):
         self.assertEqual(set(data._files_then(w.target("Desk"), record)["files"]), {"lib.db" if self.kind == "db" else "library.json"})
 
 
-@unittest.skipUnless(os.environ.get("LUMA_97"), "needs the older version's code")
+@unittest.skipUnless(os.environ.get("LUMA_97") and importlib.util.find_spec("gi"), "needs the older version's code and gi")
 class Accounts(unittest.TestCase):
     def test_changed_under_another_account_before_the_update(self):
         """The folder isn't as the own account left it, and no device of it has moved: its state in the old place comes back,

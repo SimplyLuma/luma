@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import hashlib
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from .appdisk import sync_folder
 from .appfiles import SnapshotAborted, _inode, _join, open_folder, open_verified, remove_tree, view
-from .apptargets import Target
+from .apptargets import carry_window_state, Target
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -124,6 +125,7 @@ class Journal:
         """An update that was stopped between its two renames left the app without its folder: the old one goes back. One that
         was stopped after them is finished."""
         self._recover_folder(target)
+        self._settings(target)
         note = self.info(target.app).get("next")
         if note and not note["sent"]:
             if note["folder"] == _inode(target.folder) and note["owner"] == target.owner:
@@ -131,6 +133,17 @@ class Journal:
             else:
                 self.set_info(target.app, next=None)
         self._tidy_large(target)
+
+    def _settings(self, target: Target) -> None:
+        """The settings that belong to the folder that was put in place, loaded after it: stopped before, they are loaded at
+        the next start, ahead of everything; where the old folder came back, not at all."""
+        from .appdata import dconf_dump, dconf_load
+        if not (noted := self.info(target.app).get("settings")):
+            return
+        if noted[0] == _inode(target.folder):
+            for path, dump in noted[1].items():
+                dconf_load(path, carry_window_state(dump, dconf_dump(path)))
+        self.set_info(target.app, settings=None)
 
     def _recover_folder(self, target: Target) -> None:
         folder, before = target.folder, self.local.get(f"base:app:{target.app}") or {}
@@ -165,12 +178,16 @@ class Journal:
     def _put_large(self, target: Target, root: int | None, aside: dict[str, dict]) -> None:
         """A second name for each, before the folder is swapped: the first one goes with the old folder."""
         place = self._large_place(target)
+        if aside:
+            self._note_large(target, lambda known: known | {entry["h"] for entry in aside.values()})
         for rel, entry in aside.items():
             place.mkdir(mode=0o700, exist_ok=True)
-            os.close(open_verified(root, rel, os.lstat(target.folder / rel)))       # type: ignore[arg-type]
+            before = os.lstat(target.folder / rel)
+            os.close(open_verified(root, rel, before))      # type: ignore[arg-type]
             if not (place / entry["h"]).exists():
                 os.link(target.folder / rel, place / entry["h"], follow_symlinks=False)
             info = os.lstat(place / entry["h"])
+            self.digests.moved(before, info)
             if info.st_size != entry["s"] or info.st_nlink > 1 and info.st_mtime_ns != entry["mt"]:
                 if info.st_nlink > 1:
                     (place / entry["h"]).unlink()
@@ -189,17 +206,35 @@ class Journal:
                 if path := twice.pop(os.lstat(target.folder / rel).st_ino, None):
                     path.unlink()
                     if os.lstat(target.folder / rel).st_nlink > 1:
-                        for opened in (self.versions_root / target.app).glob(".*"):
+                        for opened in self._opened(target).glob("*"):
                             remove_tree(opened)         # unpacked again when it is asked for
         with contextlib.suppress(OSError):
             place.rmdir()
 
+    def _note_large(self, target: Target, change) -> tuple[set[str], set[str]]:
+        """What each account used on this device keeps in the large place: (this account's before, the others')."""
+        path, mine = self.versions_root.parent / "large" / f"{target.app}.json", hashlib.sha256(self.engine.bundle().account.encode()).hexdigest()[:24]
+        book: dict[str, list[str]] = {}
+        with contextlib.suppress(FileNotFoundError):
+            book = json.loads(path.read_text())
+        was = set(book.get(mine, []))
+        if (now := change(was)) != was:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({**book, mine: sorted(now)}))
+            temporary.chmod(0o600)
+            temporary.replace(path)
+        return was, {digest for account, digests in book.items() if account != mine for digest in digests}
+
     def _prune_large(self, target: Target) -> None:
-        """A large file goes with the last state that names it."""
+        """A large file goes with the last state that names it, of every account that was used here: what this account never
+        noted as its own isn't its to delete."""
         place = self._large_place(target)
         kept = {path.name for path in place.glob("*")} if target.syncs and self.info(target.app).get("owner") == target.owner else set()
         if kept:
+            named = self._large_named(target)
+            was, others = self._note_large(target, lambda _was: named & kept)
             for path in place.glob("*"):
-                if path.name in kept - self._large_named(target):
+                if path.name in kept & was - named - others:
                     path.unlink()
             self._tidy_large(target)

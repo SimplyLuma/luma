@@ -1021,6 +1021,10 @@ class Sync:
             except (OSError, sqlite3.Error) as error:
                 log.warning("%s: its data couldn't be synced: %s", app, error)     # the row says so; the other apps go on
                 continue
+            except Exception as error:      # one app's fault is that app's alone, whatever it is  # noqa: BLE001
+                log.warning("%s: its data couldn't be synced: %s", app, type(error).__name__, exc_info=log.isEnabledFor(logging.DEBUG))
+                self.appdata._failed(target, type(error).__name__)
+                continue
             if state == "waiting" and not quiet:
                 waiting.add(app)
             if state == "waiting_update":
