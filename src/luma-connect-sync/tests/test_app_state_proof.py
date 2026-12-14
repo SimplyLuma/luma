@@ -10,6 +10,7 @@ from unittest import mock
 
 import app_state_files
 from app_state_histories import World
+from app_state_model import Fault, Oracle
 from luma_connect_sync import appdata, sync
 
 
@@ -55,6 +56,26 @@ class OneAppsTrouble(unittest.TestCase):
                 head = self.files.dev["Desk"].appdata
                 target = self.targets["org.example.B"]
                 self.assertFalse(head.local_changed(target, head.base_manifest(target)), "the other app's change wasn't sent")
+
+
+class AStopWhileTaking(unittest.TestCase):
+    """The judge itself: what may be in a folder after a stop, when the state before and the one taken each have a large file."""
+
+    def found(self, taking: dict, seen: dict) -> dict:
+        oracle, mine = Oracle(), {"data/a": "1", "data/disc.iso": "L3"}
+        oracle.edited("Desk", taking, "Desk")
+        oracle.edited("Lap", mine, "Lap")
+        oracle.found("Lap", seen, "here", taking=taking, gone={"L3"} - set(seen.values()))
+        return oracle.content("Lap")
+
+    def test_whole_or_a_fault(self) -> None:
+        alike, other = {"data/a": "1", "data/disc.iso": "L4"}, {"data/a": "2", "data/disc.iso": "L4"}
+        self.assertEqual(self.found(alike, {"data/a": "1"}), alike)
+        self.assertEqual(self.found(other, {"data/a": "2"}), other)
+        self.assertEqual(self.found(other, {"data/a": "1", "data/disc.iso": "L3"})["data/disc.iso"], "L3")
+        for taking, seen in ((other, {"data/a": "1"}), (other, {"data/a": "2", "data/disc.iso": "L3"}), (other, {"data/disc.iso": "L3"})):
+            with self.subTest(seen=seen), self.assertRaises(Fault):
+                self.found(taking, seen)
 
 
 if __name__ == "__main__":

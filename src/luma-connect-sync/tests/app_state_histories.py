@@ -151,6 +151,7 @@ class World:
         self.newest: dict[str, tuple[str, int]] = {}        # version -> its device and time, of all there ever were
         self.superseded: set[str] = set()       # versions of which the same device has a newer one
         self.equal: dict[str, Content] = {}     # device -> its folder when it last was the account's state
+        self.stopped: dict[str, tuple[Content | None, set[str]]] = {}     # device -> the state it was taking, its large files before
         self.meanwhile = lambda: None           # what another device does in the middle of a person's choice
         self.elsewhere: set[str] = set()        # the file over the limit in their state was on another device when they synced last
         self.old: set[str] = set(history["old"])
@@ -307,6 +308,8 @@ class World:
             self.contact[d, self.boot[d]] = self.now
             self.contacts.append((d, self.now))
         result = self.adapter.sync(d, fault, at, other)
+        if result in ("killed", "failed") and before is not None:
+            self.stopped[d] = next(iter(self.adapter.account()), None), {v for v in before.values() if is_large(v)}
         self.count[f"sync {result}"] += 1
         if d not in self.offline and not fault and d not in self.old:
             self.failed[d] = 0 if result == "ok" else self.failed[d] + 1
@@ -453,6 +456,7 @@ class World:
             return None
         if done in ("killed", "failed"):
             self.oracle.any_base = True
+            self.stopped[d] = content, {v for v in (before or {}).values() if is_large(v)}
             return None
         for each, body, seen in self.adapter.versions(d):
             if seen:                            # what the person replaced by their own choice has no notice to wait for
@@ -516,7 +520,8 @@ class World:
                 continue
             if wrong := torn(content) if not self.h["old"] else "":
                 raise Fault("torn", f"{where}: on {d} {wrong}\n      {show(content)}")
-            self.oracle.found(d, content, where, d in self.synced)
+            taking, had = self.stopped.pop(d, (None, set()))
+            self.oracle.found(d, content, where, d in self.synced, taking, had - set(content.values()))
         for d in self.synced & {d for d in self.devices if d not in self.old and d not in self.bad}:
             here = "data/disc.iso" in self.oracle.content(d) and "data/disc.iso" not in (self.adapter.read(d) or {})
             self.elsewhere = self.elsewhere | {d} if here else self.elsewhere - {d}
@@ -559,7 +564,6 @@ class World:
         for d in here:
             self.good(d)
             self.offline.discard(d)
-            self.skew[d] = 0
             if d in self.open:
                 self.open.discard(d)
                 self.adapter.opened(d, False)
