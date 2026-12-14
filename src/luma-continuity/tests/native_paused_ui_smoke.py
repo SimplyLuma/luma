@@ -104,7 +104,7 @@ def closes(response):
 REPORT.update(report(answers=True,answer='keep'))
 closes('Keep Them Here');assert ANSWERS==[('keep',['calendar','contacts','notes'])]
 assert 'Needs a look' not in words(window) and window.sidebar_shape[0][2]==('count',0)
-REPORT.update(report(answers=True));window.paused_offered=(REPORT['library_question']['account'],('calendar','contacts','notes'));window._refresh_cloud();pump()
+REPORT.update(report(answers=True));window.paused_offered=(REPORT['library_question']['account'],None,('calendar','contacts','notes'));window._refresh_cloud();pump()
 assert window.paused_dialog is None
 choose=next(w for w in descendants(rows(window)['Notes, contacts and calendars are paused']) if isinstance(w,Gtk.Button))
 assert choose.get_label()=='Choose…';choose.emit('clicked');pump()
