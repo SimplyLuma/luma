@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from luma_connect_sync.account import Account  # noqa: E402
 from luma_connect_sync.appdata import AppData, Target  # noqa: E402
+from luma_connect_sync.appuse import Use  # noqa: E402
 from luma_connect_sync.engine import Engine, LocalState  # noqa: E402
 from luma_connect_sync.hub import Hub, Registration  # noqa: E402
 from luma_connect_sync.keystore import FileKeystore  # noqa: E402
@@ -71,3 +72,34 @@ def tree(folder: Path) -> dict[str, bytes]:
 
 
 os.environ.setdefault("LUMA_CONNECT_SYNC_KEYSTORE", "file:/nonexistent")
+
+
+class Uses:
+    """The use log's answers with times far enough apart to tell."""
+    clock = 0
+
+    def __init__(self, device: str) -> None:
+        self.device, self.uses, self.at = device, 0, None
+
+    def seen(self, _app, **_how) -> None:
+        Uses.clock += 10_000
+        self.uses, self.at = self.uses + 1, Uses.clock
+
+    def count(self, _app) -> int:
+        return self.uses
+
+    def last(self, _app):
+        return Use(self.device, self.at, True) if self.uses else None
+
+    def waiting(self, _app) -> bool:
+        return False
+
+    def now(self) -> None:
+        return None
+
+
+def used(device, app: str) -> None:
+    """The person used the app on this device now."""
+    if not isinstance(device.appdata.use_log, Uses):
+        device.appdata.use_log = Uses(device.hub.device)
+    device.appdata.use_log.seen(app)

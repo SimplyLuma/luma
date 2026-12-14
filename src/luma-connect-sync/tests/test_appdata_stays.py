@@ -144,6 +144,7 @@ os._exit(0)"""], check=True)
         link = self.at(self.b, "data")
         link.parent.mkdir(parents=True)
         link.symlink_to(drive)
+        self.sync(self.a, self.b)                                  # B joins: the account's state first
         for number in range(3):
             self.put(self.b, "config/b", b"b%d" % number)
             self.put(self.a, "config/a", b"a%d" % number)

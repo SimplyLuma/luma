@@ -16,7 +16,7 @@ import unittest.mock
 import uuid
 from pathlib import Path
 
-from harness import enrol_fake, make_device, temporary_root, tree
+from harness import enrol_fake, make_device, temporary_root, tree, used
 
 from luma_connect_sync import appdata, crypto
 from luma_connect_sync.account import SyncStateError
@@ -432,7 +432,7 @@ class DataTests(Base):
         (ta.folder / "data/documents/recipe.txt").write_text("written by the app on A\n")   # nobody opened it on A
         self.a.appdata.sync_app(ta, quiet=True)
         time.sleep(0.02)
-        self.b.appdata.mark_opened(tb.app)
+        used(self.b, tb.app)
         (tb.folder / "data/documents/recipe.txt").write_text("from B, newer\n")
         self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
         self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
@@ -446,12 +446,12 @@ class DataTests(Base):
         self.fill(ta.folder)
         self.a.appdata.sync_app(ta, quiet=True)
         self.b.appdata.sync_app(tb, quiet=True)
-        self.a.appdata.mark_opened(ta.app)                  # the person used it on both devices
+        used(self.a, ta.app)                  # the person used it on both devices
         (ta.folder / "data/documents/recipe.txt").write_text("from A\n")
         (ta.folder / "data/only-a.txt").write_text("a\n")
         self.a.appdata.sync_app(ta, quiet=True)
         time.sleep(0.02)
-        self.b.appdata.mark_opened(tb.app)
+        used(self.b, tb.app)
         (tb.folder / "data/documents/recipe.txt").write_text("from B, newer\n")
         (tb.folder / "data/only-b.txt").write_text("b\n")
         self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")

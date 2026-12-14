@@ -42,8 +42,7 @@ class OneStateTests(big.test_sync.Base):
         db.close()
 
     def used(self, device) -> None:
-        time.sleep(0.01)
-        device.appdata.mark_opened(APP)
+        big.test_sync.used(device, APP)
 
     def two_libraries(self) -> tuple[dict, dict]:
         """Both changed their library and a save named by it; B's state is sent last."""

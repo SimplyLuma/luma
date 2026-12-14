@@ -51,7 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import apps, crypto
-from .appstate import EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, Use, changes, content_id, decide
+from .appstate import EXCLUDED, LARGE as TOO_LARGE, UNREADABLE, Act, Decision, Entry, State, content_id, decide
+from .appuse import UseLog, parse as parse_use
 from .engine import Engine, LocalState
 from .hub import HubError
 
@@ -773,9 +774,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
     for path, dump in (manifest.get("dconf") or {}).items():
         if dump.strip():
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
-    used = manifest.get("used")
-    use = Use(str(used[0]), used[1] if isinstance(used[1], int) else None, bool(used[2])) if isinstance(used, list) and len(used) == 3 else None
-    return State(manifest.get("state") or content_id(files), manifest.get("parent") or "", manifest.get("device") or "", use, files, left)
+    return State(manifest.get("state") or content_id(files), manifest.get("parent") or "", manifest.get("device") or "", parse_use(manifest.get("used")), files, left)
 
 
 # ---------------------------------------------------------------- uploads: spooled, checked in one batch, sent in random order
@@ -835,7 +834,9 @@ class AppData:
         self.patterns = excludes()
         self.arch = apps.native_arch()
         self.versions_root = Path.home() / ".local/share/luma/connect-sync/versions"
-        self.use_log = None             # appuse.UseLog, set by the service
+        self._uses = 0
+        self.use_log = UseLog(local, device)        # appuse_source.py tells it, the Hub's answers give it the time
+        engine.hub.on_time = self.use_log.server_time
         self.still_quiet: Callable[[str], bool] = lambda app: True    # the service sets this from its watcher
 
     def patterns_for(self, target: Target) -> list[str]:
@@ -1394,6 +1395,7 @@ class AppData:
         def what(entry: dict | None) -> tuple:
             return tuple((entry or {}).get(key) for key in ("t", "h", "to"))
         self.set_info(target.app, unseen=sorted({unit_of(rel) for rel in {*mine, *before} if unit_of(rel) in here and
+                                                 mine.get(rel, {}).get("large") != self.device and
                                                  (unit_of(rel) in earlier | others or what(mine.get(rel)) != what(before.get(rel)))}))
         if account is None:
             # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
@@ -1483,17 +1485,15 @@ class AppData:
     # -- the folder and the account as states (appstate.py)
     def now(self) -> int:
         """Seconds, by the Hub's clock when this device has measured it."""
-        clock = getattr(self.engine.hub, "server_now_ms", None)
-        at = clock() if callable(clock) else None
+        at = self.use_log.now()
         return int(at / 1000) if at else int(time.time())
 
-    def last_use(self, app: str) -> list | None:
-        """The last time a person used the app here since this device's state was last the account's: [device, ms, sure]."""
-        if self.use_log is not None:
-            use = self.use_log.last(app)
-            found = [use.device, use.at, use.sure] if use else None
-            return found if found != self.info(app).get("use_synced") else None
-        return [self.device, int(float(self.local.get(f"opened:{app}", 0)) * 1000), False] if self.opened_since_sync(app) else None
+    def last_use(self, app: str) -> dict | None:
+        """The last time a person used the app here since this device's state was last the account's."""
+        if self.use_log.count(app) == (self.info(app).get("use_synced") or 0):
+            return None
+        use = self.use_log.last(app)
+        return use.record() if use else None
 
     def look(self, target: Target, base: dict | None) -> dict:
         """The app's folder as a manifest without pieces: what it holds, by digest, and what is left out and why."""
@@ -1508,7 +1508,9 @@ class AppData:
         for rel, why in left.items():
             if why == "large":
                 here[rel] = os.lstat(folder / rel)
-        large = {unit_of(rel) for rel, why in left.items() if why == "large" and rel not in others}
+        # Where another device put something else under the same name, that never arrived: both stay where they are.
+        unseen = {unit for unit in self.info(target.app).get("unseen") or () if unit in {unit_of(rel) for rel in account}}
+        large = {unit_of(rel) for rel, why in left.items() if why == "large" and rel not in others} - unseen
         regular = {rel: info for rel, info in here.items() if stat.S_ISREG(info.st_mode) and (rel not in stay or unit_of(rel) in large)}
         moved = self.info(target.app).get("folder") not in (None, _inode(folder))
         files: dict[str, dict] = {}
@@ -1680,7 +1682,7 @@ class AppData:
         self._keep_state(target, {**account, "_blobs": head["manifest"], "_device_name": head.get("device_name")},     # type: ignore[index]
                          winner=self.device_name, notice=False)
         self.apply(target, manifest, sent=look, account=account)
-        self.local.put(f"opened:{target.app}", time.time())         # the person chose it here, now
+        self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
         return sorted(manifest["files"])
 
     def delete_version(self, app, state: str) -> None:
@@ -1790,6 +1792,7 @@ class AppData:
     def _sync_app(self, target: Target, quiet: bool, version_date: int, version: str) -> str:
         from . import portal_secrets
         app, flatpak = target.app, target.kind == "flatpak"
+        self._uses = self.use_log.count(app)        # what comes after this belongs to the next sync
         if not self.enabled(app):
             return self._state(app, "off")
         if not target.syncs:
@@ -1806,6 +1809,8 @@ class AppData:
                     self.engine.local.forget_zone(self.engine.zone_id(label))       # another device emptied it meanwhile
                     self.engine.refresh_zones()
         head = self.engine.get(target.zone, "head")[1]
+        if self.use_log.waiting(app):
+            self.engine.refresh_zones()             # any answer of the Hub after the use gives it its time
         self._turned_up(target)
         back = app in self.local.get("foreign:app_data", [])
         if back and quiet:
@@ -1852,8 +1857,6 @@ class AppData:
                 base, look = None, self.look(target, None)
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
             choice, source = self._decide(base, look, remote), head
-            if unseen and choice.reason == "not-used":
-                choice = Decision(Act.TAKE, "local", reason="one-side")         # the account's copy of them is what is in use
             if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
                 if head and fresh_head:         # the same here already (also: it was sent, only the answer was lost)
                     self._adopt_state(target, head, remote, look)
@@ -1864,7 +1867,7 @@ class AppData:
             if (choice.act is Act.NOTHING or not head) and old and old["snapshot"] not in (self.info(app).get("old"), (head or {}).get("old")):
                 # A device from before version 3 wrote in the old place: a side of its own.
                 label, source, remote = target.old_zone, old, self.remote_manifest(target, old, target.old_zone)
-                remote = {**remote, "used": [old.get("device", ""), None, False] if old.get("opened", True) else None, "device": old.get("device", "")}
+                remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
                 before = self._old_base(target)
                 choice = self._decide(before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
                 if choice.act is Act.NOTHING:
@@ -1882,7 +1885,8 @@ class AppData:
                 self._keep_state(target, theirs, winner=self.device_name, label=label)      # type: ignore[arg-type]
             elif choice.keep == "local":
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look)
-                self._keep_state(target, mine, winner=source.get("device_name", ""))        # type: ignore[union-attr]
+                self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
+                                 notice=choice.reason != "nobody-used" and (choice.reason != "first-sync" or bool(look["used"])))
             if choice.act is Act.SEND:
                 if not choice.keep and base and head and self._replaces_older(target, base, look):
                     self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
@@ -1911,13 +1915,9 @@ class AppData:
                     portal_secrets.restore(self.engine, self.local, target)
                 base_id, base = self.info(app)["base"], self.base_manifest(target)
                 if choice.act is Act.TAKE and label == target.zone:
-                    self.set_info(app, use_synced=self._use_mark(app), old=head.get("old") or info.get("old"))     # type: ignore[union-attr]
+                    self.set_info(app, use_synced=self._uses, old=head.get("old") or info.get("old"))     # type: ignore[union-attr]
                     self._state(app, "synced", reason="", from_device=source.get("device_name") or source.get("device"))        # type: ignore[union-attr]
         return self._state(app, "waiting")
-
-    def _use_mark(self, app: str) -> list | None:
-        use = self.use_log.last(app) if self.use_log is not None else None
-        return [use.device, use.at, use.sure] if use else None
 
     def _take(self, target: Target, head: dict, manifest: dict, look: dict | None, account: dict | None, label: str | None = None) -> None:
         self._set_progress(target.app, "restoring", 0.0, total=travels(manifest))
@@ -1935,7 +1935,7 @@ class AppData:
         base = {key: value for key, value in manifest.items() if not key.startswith("_")}
         base["files"] = {rel: as_here(rel, entry) for rel, entry in manifest["files"].items()}
         self._keep_base(target, base, head["snapshot"])
-        self.set_info(target.app, use_synced=self._use_mark(target.app), last_synced=int(time.time()), old=head.get("old") or self.info(target.app).get("old"))
+        self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), old=head.get("old") or self.info(target.app).get("old"))
 
     def _combined(self, look: dict, remote: dict, choice: Decision) -> dict:
         """The manifest of both sides' files. No database changed, so a database's parts come with it from where it is."""
