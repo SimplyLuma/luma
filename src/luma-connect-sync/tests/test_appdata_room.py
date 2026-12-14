@@ -175,17 +175,32 @@ class RoomTests(one.OneStateTests):
         self.sync(self.a, self.b, self.a, self.b)
         self.assertEqual((self.files(self.a), self.files(self.b)), ({}, {}))
 
-    def test_an_app_luma_brought_waits_to_be_opened(self) -> None:
+    def test_data_comes_ahead_of_the_first_start(self) -> None:
+        """Nobody opened the app here, and nobody asked for it: it never opens empty."""
+        self.put(self.a, "data/doc", b"1")
+        self.sync(self.a, self.b)
+        self.assertEqual(self.files(self.b), {"data/doc": b"1"})
+
+    def test_opened_before_its_data_could_come(self) -> None:
         self.put(self.a, "data/doc", b"1")
         self.sync(self.a)
-        self.b.appdata.local.put(f"brought:{APP}", True)
-        self.sync(self.b)
-        self.assertEqual(self.files(self.b), {})
-        row, = self.b.appdata.overview()
-        self.assertEqual((row["status"], row["reason"], row["since"]), ("waiting", "not-opened", None))
-        self.b.appdata.mark_opened(APP)
+        self.put(self.b, "data/doc", b"empty")
+        self.used(self.b)
         self.sync(self.b)
         self.assertEqual(self.files(self.b), {"data/doc": b"1"})
+        row, = self.b.appdata.overview()
+        self.assertEqual((row["status"], row["versions"], bool(row["notice"])), ("synced", 1, True))
+
+    def test_no_room_on_this_device(self) -> None:
+        self.put(self.a, "data/doc", b"12345")
+        self.sync(self.a)
+        with mock.patch.object(appdata.shutil, "disk_usage", lambda _path: mock.Mock(free=3)):
+            self.sync(self.b)
+        row, = self.b.appdata.overview()
+        self.assertEqual((row["status"], row["reason"], row["detail"]), ("problem", "no-room-here", {"needed": 5, "free": 3}))
+        self.assertEqual(self.files(self.b), {})
+        self.sync(self.b)
+        self.assertEqual(self.files(self.b), {"data/doc": b"12345"})
 
     def test_only_on_a_device_that_is_gone(self) -> None:
         with mock.patch.object(appdata, "MAX_FILE", 1000):

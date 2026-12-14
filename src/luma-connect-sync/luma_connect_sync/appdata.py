@@ -87,6 +87,10 @@ DEFAULT_EXCLUDES = [
 DATA_DIRS = [Path("/usr/share/luma/sync"), Path(__file__).resolve().parent.parent / "data" / "sync"]
 
 
+class NoRoomHere(Exception):
+    """The state doesn't fit on this device's disk: (bytes needed, bytes free)."""
+
+
 class SnapshotAborted(Exception):
     """A file changed while it was read, the app opened, or a manifest broke a rule; nothing was changed."""
 
@@ -452,6 +456,18 @@ def _part_ok(part: object) -> bool:
             and part[1] >= 1)
 
 
+def _file_ok(entry: dict, here: bool) -> bool:
+    """``here``: in this device's own folder, so it may have no pieces yet. A large file's digest names it on the disk."""
+    size, digest = entry.get("s"), entry.get("h")
+    if not isinstance(size, int) or size < 0 or not isinstance(digest, str):
+        return False
+    if entry.get("large"):
+        return isinstance(entry["large"], str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+    parts = entry.get("p") or []
+    return size <= MAX_FILE and all(_part_ok(p) for p in parts) and all(_part_ok(p + [0, 0]) for p in entry.get("pad") or []) and \
+        ("p" not in entry and here or sum(p[3] for p in parts) == size)
+
+
 def check_manifest(target: Target, manifest: dict, here=()) -> dict:
     """Refuse a manifest that names another owner or app, or a path that leaves the folder; drop links out of it and
     dconf paths that aren't the app's own. ``here``: files of this device's own folder, which have no pieces yet."""
@@ -469,15 +485,8 @@ def check_manifest(target: Target, manifest: dict, here=()) -> dict:
             if not safe_link(rel, entry.get("to")):
                 continue
             links.add(rel)
-        if entry["t"] == "f" and entry.get("large"):
-            if not (isinstance(entry["large"], str) and isinstance(entry.get("s"), int) and entry["s"] >= 0 and isinstance(entry.get("h"), str)):
-                raise SnapshotAborted("the manifest describes a file it can't hold")
-        elif entry["t"] == "f":
-            if not (isinstance(entry.get("s"), int) and 0 <= entry["s"] <= MAX_FILE and isinstance(entry.get("h"), str)
-                    and all(_part_ok(p) for p in entry.get("p") or []) and all(_part_ok(p + [0, 0]) for p in entry.get("pad") or [])):
-                raise SnapshotAborted("the manifest describes a file it can't hold")
-            if sum(p[3] for p in entry.get("p") or []) != entry["s"] and not ("p" not in entry and rel in here):
-                raise SnapshotAborted("the manifest's pieces don't add up to the file")
+        if entry["t"] == "f" and not _file_ok(entry, rel in here):
+            raise SnapshotAborted("the manifest describes a file it can't hold")
         clean[rel] = entry
     for rel in clean:
         parts = rel.split("/")
@@ -488,9 +497,7 @@ def check_manifest(target: Target, manifest: dict, here=()) -> dict:
         if not isinstance(arch, str) or not isinstance(entries, dict) or len(arch) > 32:
             raise SnapshotAborted("the manifest's per-CPU files are malformed")
         for rel, entry in entries.items():
-            if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") != "f" or not (
-                    isinstance(entry.get("s"), int) and 0 <= entry["s"] <= MAX_FILE and isinstance(entry.get("h"), str)
-                    and all(_part_ok(p) for p in entry.get("p") or []) and ("p" not in entry and rel in here or sum(p[3] for p in entry.get("p") or []) == entry["s"])):
+            if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") != "f" or not _file_ok(entry, rel in here):
                 raise SnapshotAborted("the manifest describes a file it can't hold")
             parts = rel.split("/")
             if any("/".join(parts[:i]) in links for i in range(1, len(parts) + 1)):
@@ -792,10 +799,10 @@ def _bytes_key(files: dict[str, dict], rel: str) -> str:
     return f"{files[rel]['h']}+{(files.get(rel + '-wal') or {}).get('h', '')}"
 
 
-def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: dict[str, str] | None = None) -> State | None:
+def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: dict[str, str] | None = None, own: set[str] = frozenset()) -> State | None:
     """The manifest as the rule compares it: as a device with CPU ``arch`` has it, or with every CPU's files (None).
-    ``here``: this device; a large file of its own isn't left out for it, so it can be deleted. ``known``: {bytes of a
-    database: its content}, for manifests from before version 3."""
+    ``here``: this device; a large file of its own isn't left out for it, so it can be deleted, nor is one it holds for a
+    version (``own``: digests). ``known``: {bytes of a database: its content}, for manifests from before version 3."""
     if manifest is None:
         return None
     files, left = {}, dict(manifest.get("left_out") or {})
@@ -810,7 +817,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             kind = "db" if entry.get("k") == "db" else "settings" if rel in SETTINGS_KEYFILES else "file"
             digest = entry.get("c") or (known or {}).get(_bytes_key(rows, rel)) or entry["h"]
             files[start + rel] = Entry(digest, entry["s"], entry["m"], kind)
-            if entry.get("large") and entry["large"] != here:
+            if entry.get("large") and entry["large"] != here and entry["h"] not in own:
                 left[start + rel] = TOO_LARGE
     for path, dump in (manifest.get("dconf") or {}).items():
         if dump.strip():
@@ -1313,6 +1320,7 @@ class AppData:
                     self._keep_base(target, json.loads(path.read_text()), pending[1])
                     log.info("%s: an update that was stopped is finished", target.app)
             self.set_info(target.app, next=None)
+        self._tidy_large(target)
 
     def _recover_folder(self, target: Target) -> None:
         folder, before = target.folder, self.local.get(f"base:app:{target.app}") or {}
@@ -1367,10 +1375,20 @@ class AppData:
         known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
         mine = view(manifest, self.arch)
         stay = self.left_out(target, mine)
+        here_now = view(sent, self.arch)
+        # This device's own large files that the new state doesn't name go with the version that does, never beside another
+        # state's files. A manifest from before version 3 couldn't name them.
+        aside = {rel: entry for rel, entry in here_now.items() if entry.get("large") == self.device and mine.get(rel, {}).get("h") != entry["h"]} \
+            if manifest.get("v") == 3 else {}
+        units = {unit_of(rel) for rel in aside}
+        stay = {rel for rel in stay if unit_of(rel) not in units}
         cache: dict[str, bytes] = {}
         total = travels(manifest) or 1
         done = 0
-        here_now = view(sent, self.arch)
+        free = shutil.disk_usage(folder.parent).free
+        if total > free:
+            staging.rmdir()
+            raise NoRoomHere(total, free)
         foreign: set[str] = set()          # another CPU's binary from a device that doesn't tag them yet
         disk: dict[str, int] = {}          # settings keyfiles as written here (with this device's window state)
         try:
@@ -1455,13 +1473,20 @@ class AppData:
                 os.chmod(path, stat.S_IMODE(here.st_mode))
                 os.utime(path, ns=(here.st_mtime_ns, here.st_mtime_ns))
                 foreign.add(rel)
+            self._put_large(target, root, aside)
+            for rel, entry in mine.items():
+                if entry.get("large") and rel not in stay and (kept := self._large_place(target) / entry["h"]).is_file():
+                    (staging / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    if (staging / rel).parent.resolve() != staging.resolve() / Path(rel).parent:
+                        raise SnapshotAborted("the manifest would write through a symlink")
+                    os.link(kept, staging / rel)
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
             whole: list[str] = []
             if folder.is_dir():
                 whole = self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
-                                {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current),
+                                {**view(base, self.arch), **here_now}, foreign & set(current) | set(aside) | {f"{unit}-shm" for unit in units},
                                         self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
@@ -1474,6 +1499,7 @@ class AppData:
                 os.rename(folder, old)
                 os.rename(staging, folder)
                 self._finish(target, old, whole)
+                self._tidy_large(target)
             else:
                 os.rename(staging, folder)
         except BaseException:
@@ -1526,6 +1552,49 @@ class AppData:
                                      "files": {rel: as_here(rel, entry) for rel, entry in account["files"].items() if rel not in foreign}},
                             account["_snapshot"])
         return applied
+
+    # -- large files of states that aren't in use
+    def _large_place(self, target: Target) -> Path:
+        """Beside the app's folder, so that a file only changes its name: {digest: file}."""
+        return target.folder.parent / f".{target.folder.name}.luma-sync-large"
+
+    def _put_large(self, target: Target, root: int | None, aside: dict[str, dict]) -> None:
+        """A second name for each, before the folder is swapped: the first one goes with the old folder."""
+        place = self._large_place(target)
+        for rel, entry in aside.items():
+            place.mkdir(mode=0o700, exist_ok=True)
+            os.close(open_verified(root, rel, os.lstat(target.folder / rel)))       # type: ignore[arg-type]
+            if not (place / entry["h"]).exists():
+                os.link(target.folder / rel, place / entry["h"], follow_symlinks=False)
+            info = os.lstat(place / entry["h"])
+            if info.st_size != entry["s"] or info.st_nlink > 1 and info.st_mtime_ns != entry["mt"]:
+                if info.st_nlink > 1:
+                    (place / entry["h"]).unlink()
+                raise SnapshotAborted(f"{rel} changed during the update")
+
+    def _tidy_large(self, target: Target) -> None:
+        """What is in the app's folder (again) has no second name: the app may write in it."""
+        place = self._large_place(target)
+        twice = {path.stat().st_ino: path for path in place.glob("*") if path.stat().st_nlink > 1}
+        if twice:
+            left: dict[str, str] = {}
+            for _ in walk(target.folder, self.patterns_for(target), left):
+                pass
+            for rel in left:
+                if path := twice.pop(os.lstat(target.folder / rel).st_ino, None):
+                    path.unlink()
+        with contextlib.suppress(OSError):
+            place.rmdir()
+
+    def _prune_large(self, target: Target) -> None:
+        """A large file goes with the last state that names it."""
+        place = self._large_place(target)
+        kept = {path.name for path in place.glob("*")} if target.syncs and self.info(target.app).get("owner") == target.owner else set()
+        if kept:
+            for path in place.glob("*"):
+                if path.name in kept - self._large_named(target):
+                    path.unlink()
+            self._tidy_large(target)
 
     # -- conflicts
     def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
@@ -1606,6 +1675,7 @@ class AppData:
                 if record.get("seen") and record["seen"] < cutoff:
                     self._forget_version(target, state)
             try:
+                self._prune_large(target)
                 self.sweep(target)
             except HubError as error:
                 if error.status == 0 or error.code in ("quota", "stale_generation"):
@@ -1758,12 +1828,13 @@ class AppData:
             self.set_info(app, wiped=time.time())
         return False
 
-    def _decide(self, base: dict | None, look: dict, remote: dict | None) -> Decision:
+    def _decide(self, target: Target, base: dict | None, look: dict, remote: dict | None) -> Decision:
         known: dict[str, str] = {}
+        own = {path.name for path in self._large_place(target).glob("*")}
         for manifest in (base, look, remote):
             rows = view(manifest, self.arch)
             known.update({_bytes_key(rows, rel): entry["c"] for rel, entry in rows.items() if entry.get("c")})
-        before, ours, theirs = (state_of(manifest, self.arch, here=self.device, known=known) for manifest in (base, look, remote))
+        before, ours, theirs = (state_of(manifest, self.arch, here=self.device, known=known, own=own) for manifest in (base, look, remote))
         return decide(before, ours, theirs or State(""), app_open=False)
 
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
@@ -1886,7 +1957,7 @@ class AppData:
             return None
         account = self.remote_manifest(target, head)                # type: ignore[arg-type]
         look = self.look(target, self.base_manifest(target))
-        if self._decide(None, look, manifest).act is Act.HOLD:
+        if self._decide(target, None, look, manifest).act is Act.HOLD:
             raise SyncStateError("large_database", "A large database of this version is only on another device.")
         if look["state"] and look["state"] != account.get("state"):
             _snapshot, mine = self.snapshot(target, None, self.base_manifest(target), look=look, now=account)
@@ -1916,6 +1987,7 @@ class AppData:
         with self._asked(target):
             self._forget_version(target, state)
             try:
+                self._prune_large(target)
                 self.sweep(target, force=True)
             except (HubError, SnapshotAborted) as error:
                 log.info("%s: its room is freed later: %s", target.app, error)      # prune_versions, once a day
@@ -1952,7 +2024,14 @@ class AppData:
 
     def _needed(self, target: Target) -> set[str]:
         """The pieces of every state in the account, the manifests' own included."""
-        out: set[str] = set()
+        return {blob for own, manifest in self._states(target) for blob in (*own, *pieces(manifest))}
+
+    def _large_named(self, target: Target) -> set[str]:
+        return {entry["h"] for _own, manifest in self._states(target) for rows in (manifest["files"], *manifest["arch_files"].values())
+                for entry in rows.values() if entry.get("large")}
+
+    def _states(self, target: Target):
+        """(its own pieces, the manifest) of every state in the account."""
         for name, (_version, record, _writer) in self.engine.all(target.zone).items():
             if not isinstance(record, dict) or not (name == "head" or name.startswith("version:")):
                 continue
@@ -1963,8 +2042,7 @@ class AppData:
                 if error.status != 404 or name == "head":
                     raise
                 continue                # stopped while it was kept, during a sweep: what it was is still where it came from
-            out.update(own, pieces(manifest))
-        return out
+            yield own, manifest
 
     def sweep(self, target: Target, force: bool = False) -> int:
         """Delete the pieces no state in the account names. Returns how many.
@@ -2127,7 +2205,7 @@ class AppData:
         if info.get("unreadable"):
             return "problem", "unreadable", {"path": info["unreadable"]}
         if state == "held":
-            return {"no-room": "problem", "unreadable": "problem", "large-database": "held"}.get(reason, "waiting"), reason, detail
+            return {"no-room": "problem", "no-room-here": "problem", "unreadable": "problem", "large-database": "held"}.get(reason, "waiting"), reason, detail
         if state == "waiting":
             return "waiting", reason, detail
         if large := self._elsewhere(target):
@@ -2183,6 +2261,8 @@ class AppData:
         for again in (True, False):
             try:
                 return self._sync_app(target, quiet, version_date, version)
+            except NoRoomHere as error:
+                return self._hold(target, "no-room-here", needed=error.args[0], free=error.args[1])
             except HubError as error:
                 if error.status == 404 and error.code == "blob_unknown":
                     raise SnapshotAborted("the account's state was replaced while it was read") from None
@@ -2197,12 +2277,6 @@ class AppData:
         usage = (self.account_state() or {}).get("usage") or {}
         free = {"free": max(0, usage["quota_bytes"] - usage["bytes"])} if {"quota_bytes", "bytes"} <= set(usage) else {}
         return self._hold(target, "no-room", needed=folder_bytes(target.folder, self.patterns_for(target)), **free)
-
-    def _belongs(self, target: Target) -> bool:
-        """App data follows an app the person installed or opened on this device themself, not one that Luma brought."""
-        app = target.app
-        brought = target.kind == "native" or app in apps.image_apps() or bool(self.local.get(f"brought:{app}"))
-        return not brought or bool(self.info(app).get("base") or self.local.get(f"opened:{app}") or self.use_log.count(app))
 
     def _unsent(self, target: Target, unsent: bool) -> None:
         """Tell the account that this device has changes nobody else has, once they are there for an hour (an app left open):
@@ -2229,8 +2303,6 @@ class AppData:
             return self._state(app, "local_only")
         self._recover(target)
         self._move(target)
-        if not self._belongs(target):
-            return self._state(app, "waiting", reason="not-opened")
         for label in (target.zone, target.old_zone):
             if self.engine.zone(label, create=False) is not None:
                 try:
@@ -2294,7 +2366,7 @@ class AppData:
             if base and self._fresh(target, base, look):
                 base, look = None, self.look(target, None)
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
-            choice, source = self._decide(base, look, remote), head
+            choice, source = self._decide(target, base, look, remote), head
             if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
                 if head and fresh_head:         # the same here already (also: it was sent, only the answer was lost)
                     self._adopt_state(target, head, remote, look)
@@ -2307,7 +2379,7 @@ class AppData:
                 label, source, remote = target.old_zone, old, self.remote_manifest(target, old, target.old_zone)
                 remote = {**remote, "used": {"device": old.get("device", ""), "at": None, "sure": False} if old.get("opened", True) else None, "device": old.get("device", "")}
                 before = self._old_base(target)
-                choice = self._decide(before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
+                choice = self._decide(target, before, look, remote) if before or not head else Decision(Act.SEND, "remote", reason="unknown-order")
                 if choice.act is Act.NOTHING:
                     self._note_old(target, old, remote)
                     continue

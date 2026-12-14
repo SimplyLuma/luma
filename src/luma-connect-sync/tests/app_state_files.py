@@ -284,6 +284,12 @@ class Files:
         content = self.content(self.folder(d))
         return content or (None if content is None else {})
 
+    def large(self, d) -> set[str]:
+        """The files over the limit that are on this device, in the folder or beside it."""
+        folder = self.folder(d)
+        return {path.read_bytes().split(b"\n")[0].decode() for path in (*(folder / "data").rglob("*.iso"), *folder.parent.glob(f".{APP}.luma-sync-large/*"))
+                if path.is_file() and path.stat().st_size > LIMIT and not path.read_bytes().startswith(b"SQLite")}
+
     def own(self, d) -> str:
         path = self.folder(d) / "cache/thumbs"
         return path.read_text() if path.exists() else "gone"

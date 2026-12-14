@@ -80,10 +80,10 @@ class AppDataHistoriesTests(big.test_sync.Base):
         self.sync(self.a, self.b)
         mine = self.put(self.b, "data/disk", b"x" * 5000)
         l = self.link(self.a, "data/disk", "list")
-        self.sync(self.a, self.b)
-        mine.unlink()
-        self.sync(self.b, self.a)
+        self.sync(self.a, self.b, self.a)
         self.assertTrue(l.is_symlink(), "A's link deleted, nobody did that")
+        self.assertTrue(mine.is_symlink())
+        self.assertEqual([p.stat().st_size for p in self.root.rglob(".*.luma-sync-large/*")], [5000])
 
     def test_top_folder_read_only(self):
         self.put(self.a, "list", b"1"); self.sync(self.a, self.b)

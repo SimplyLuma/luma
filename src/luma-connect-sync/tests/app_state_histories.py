@@ -309,8 +309,9 @@ class World:
         if d not in self.backup_state or d in self.bad:
             return False
         self.open.discard(d)
-        state = self.backup_state[d]
+        state, large = self.backup_state[d], self.adapter.large(d)
         self.adapter.restore(d, what)
+        self.oracle.gone |= large - self.adapter.large(d)
         self.strict = False
         if what == "all":                   # everything on the device, what Sync remembers too: the device is back in that time
             self.dirty.discard(d)
@@ -417,6 +418,11 @@ class World:
             self.known(content, f"{where}: {holder}")
             if not self.h["old"] and (wrong := torn(content)):
                 raise Fault("torn", f"{where}: {holder}: {wrong}\n      {show(content)}")
+        there = {v for d in self.devices if d not in self.bad for v in self.adapter.large(d)}
+        for holder, content in present:
+            if missing := {v for v in content.values() if is_large(v)} - there - self.oracle.gone:
+                if not self.bad and not self.ever_lost and not self.h["old"]:
+                    raise Fault("large-gone", f"{where}: {holder} names {sorted(missing)}, and no device has it\n      {show(content)}")
         self.oracle.safe(present, self.lost, set(self.h["old"]), where)
 
     def known(self, content: Content, where: str) -> None:
@@ -497,7 +503,7 @@ class Ideal:
 
     def start(self, world: World) -> None:
         self.w, self.head, self.kept, self.next, self.line = world, None, {}, 0, {}
-        self.dev = {d: dict(folder=None, base=None, used=None, synced_use=None, backup=None, ident=0, based=0, sending="") for d in world.devices}
+        self.dev = {d: dict(folder=None, base=None, used=None, synced_use=None, backup=None, ident=0, based=0, sending="", store=set()) for d in world.devices}
 
     def opened(self, d, is_open) -> None: ...
     def restart(self, d) -> None: ...
@@ -550,10 +556,20 @@ class Ideal:
         content = self.kept[ident]["content"]
         if self.read(d) is not None:
             self.keep(self.virtual(d), d)
-        self.dev[d]["folder"] = {r: v for r, v in content.items() if not is_large(v) or (self.dev[d]["folder"] or {}).get(r) == v}
-        self.dev[d]["missing"] = {r: v for r, v in content.items() if r not in self.dev[d]["folder"]}
+        self.put(d, content)
         self.used(d)
         return True
+
+    def put(self, d, content: Content) -> None:
+        """The state, whole: a large file of its own that isn't in it goes with the version that has it, and comes back with it."""
+        me = self.dev[d]
+        me["store"] |= {v for v in (me["folder"] or {}).values() if is_large(v)}
+        me["folder"] = {r: v for r, v in content.items() if not is_large(v) or v in me["store"]}
+        me["missing"] = {r: v for r, v in content.items() if r not in me["folder"]}
+        me["store"] -= set(me["folder"].values())
+
+    def large(self, d):
+        return self.dev[d]["store"] | {v for v in (self.read(d) or {}).values() if is_large(v)}
 
     def keep(self, content: Content, d: str) -> None:
         if content and not any(v["content"] == content for v in self.kept.values()):
@@ -619,8 +635,7 @@ class Ideal:
             return False
         content = remote if act == "TAKE" else local
         if act == "COMBINE":                    # here first, then it is this device's change to what it was combined with
-            me["folder"] = {r: v for r, v in sides.items() if not is_large(v) or (me["folder"] or {}).get(r) == v}
-            me["missing"] = {r: v for r, v in sides.items() if r not in me["folder"]}
+            self.put(d, sides)
             me["base"], me["based"] = head, me["ident"]
             return False
         if act != "TAKE":
@@ -632,8 +647,7 @@ class Ideal:
             me["sending"] = self.head["id"]         # noted before it goes out
         op()
         if act != "SEND":
-            me["folder"] = {r: v for r, v in content.items() if not is_large(v) or (me["folder"] or {}).get(r) == v}
-            me["missing"] = {r: v for r, v in content.items() if r not in me["folder"]}
+            self.put(d, content)
         elif me["folder"] is not None:
             op()
         me["base"], me["synced_use"], me["based"] = self.head, me["used"], me["ident"]     # with the swap, or found by the next start

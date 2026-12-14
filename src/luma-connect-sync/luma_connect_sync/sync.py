@@ -757,8 +757,6 @@ class Sync:
                 apps.check(value)
                 self._install_state(name, "installing", value)
                 apps.install(value)
-                if not asked and want is not True and value.get("id"):
-                    self.local.put(f"brought:{value['id']}", True)      # nobody chose it here: its data waits for that (AppData._belongs)
             except apps.NotYet as error:
                 # No build for this CPU: the same app's Android version, if the account has one, is offered instead.
                 offer = self._android_instead(value, everything)
