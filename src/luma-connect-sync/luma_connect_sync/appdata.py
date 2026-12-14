@@ -1583,6 +1583,9 @@ class AppData:
             for rel in left:
                 if path := twice.pop(os.lstat(target.folder / rel).st_ino, None):
                     path.unlink()
+                    if os.lstat(target.folder / rel).st_nlink > 1:
+                        for opened in (self.versions_root / target.app).glob(".*"):
+                            remove_tree(opened)         # unpacked again when it is asked for
         with contextlib.suppress(OSError):
             place.rmdir()
 
@@ -1672,7 +1675,7 @@ class AppData:
                 if told < cutoff and label and "/" not in label and not label.startswith("."):
                     remove_tree(self.versions_root / app / label)
             for state, record in self._versions(target).items() if target.syncs else ():
-                if record.get("seen") and record["seen"] < cutoff:
+                if record.get("seen") and record["seen"] < cutoff and state != self._offered(app):
                     self._forget_version(target, state)
             try:
                 self._prune_large(target)
@@ -1684,7 +1687,7 @@ class AppData:
             except SnapshotAborted as error:
                 log.warning("%s: what no state needs any more stays in the account: %s", app, error)
             for opened in (self.versions_root / app).glob(".*"):
-                if opened.is_dir() and opened.stat().st_ctime < time.time() - 7 * 86400:
+                if opened.is_dir() and opened.name != f".{self._offered(app)}" and opened.stat().st_ctime < time.time() - 7 * 86400:
                     remove_tree(opened)         # unpacked again when it is asked for
 
     # -- the folder and the account as states (appstate.py)
@@ -1985,6 +1988,8 @@ class AppData:
         if state not in self._versions(target):
             raise SyncStateError("no_version", "That version isn't kept any more.")
         with self._asked(target):
+            if state == self._offered(target.app):
+                self.local.delete(f"offered:{target.app}")
             self._forget_version(target, state)
             try:
                 self._prune_large(target)
@@ -2105,6 +2110,8 @@ class AppData:
                     (path if entry["t"] == "d" else path.parent).mkdir(mode=0o700, parents=True, exist_ok=True)
                     if entry["t"] == "l":
                         path.symlink_to(entry["to"])
+                    elif entry.get("large") and (kept := self._large_place(target) / entry["h"]).is_file():
+                        os.link(kept, path)             # on this device; _tidy_large ends it when the app writes in it again
                     elif entry["t"] == "f" and not entry.get("large"):
                         self._assemble(self.engine.zone(target.zone)["zone"], entry, path, cache)      # type: ignore[index]
                         os.utime(path, ns=(entry["mt"], entry["mt"]))
@@ -2227,16 +2234,34 @@ class AppData:
 
     # -- for apps that merge by themselves
     def other_state(self, app) -> dict | None:
-        """The newest other version the app hasn't merged yet: {id, device, time}. The same one until merged()."""
+        """The newest other version the app hasn't merged yet: {id, device, time}. The same one until merged(), whatever comes
+        or is tidied away meanwhile: the app may be in the middle of it. Only a person's Delete here ends it early."""
         target = self._target(app)
+        key, zone = f"offered:{target.app}", self.engine.zone_id(target.zone)
+        given = self.local.get(key)
+        if given and given["zone"] == zone and ((self.versions_root / target.app / f".{given['row']['id']}").is_dir() or
+                                                given["row"]["id"] in self._versions(target)):
+            return given["row"]
         done = self.local.get(f"merged:{target.app}", [])
-        return next(({key: row[key] for key in ("id", "device", "time")} for row in self.versions(target) if row["id"] not in done), None)
+        row = next(({name: row[name] for name in ("id", "device", "time")} for row in self.versions(target) if row["id"] not in done), None)
+        if row:
+            try:
+                self.open_version(target, row["id"])    # whole on this device before it is promised
+            except HubError as error:
+                log.info("%s: the other state can't be read now: %s", target.app, error)
+                return None
+            self.local.put(key, {"zone": zone, "row": row})
+        return row
 
     def merged(self, app, state: str) -> None:
         """The app's own folder holds both now. The version stays."""
         target = self._target(app)
         done = [known for known in self.local.get(f"merged:{target.app}", []) if known != state]
         self.local.put(f"merged:{target.app}", [*done, state][-200:])
+        self.local.delete(f"offered:{target.app}")
+
+    def _offered(self, app: str) -> str:
+        return ((self.local.get(f"offered:{app}") or {}).get("row") or {}).get("id", "")
 
     # -- one app, start to finish
     def _move(self, target: Target) -> None:

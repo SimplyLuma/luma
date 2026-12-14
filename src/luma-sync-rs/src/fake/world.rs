@@ -148,8 +148,8 @@ struct Hub {
 }
 
 pub(super) struct World {
-    /// Per device: the state kept for the app to merge, and the files it declared as the device's own.
-    pub(super) folders: HashMap<usize, (Option<crate::client::OtherState>, Vec<String>)>,
+    /// Per device: the state kept for the app to merge, the files it declared as the device's own, and those only another has.
+    pub(super) folders: HashMap<usize, (Option<crate::client::OtherState>, Vec<String>, Vec<crate::client::LeftOut>)>,
     /// The account whose Hub `hub`, `hub_seq` and `hub_files` are; the others' wait in `hubs`.
     mounted: String,
     hubs: HashMap<String, Hub>,

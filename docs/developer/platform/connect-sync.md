@@ -289,7 +289,8 @@ Ask once at each start, before you open your own files:
    there is nothing to merge.
 2. `path` is the whole folder of the other device, as it was there: the same
    layout as `~/.var/app/<your app>`. It is a read-only copy in your app's
-   cache. Open a SQLite database in it with `mode=ro&immutable=1`.
+   cache. A file over 1 GB is in it when it is on this device. Open a SQLite
+   database in it with `mode=ro&immutable=1`.
 3. Merge it into your own files. Leave your files valid at every step: your app
    may be stopped halfway, and then gets the same state again.
 4. `Merged(id)` when your folder holds both. The copy goes away, and the merged
@@ -299,8 +300,18 @@ Ask once at each start, before you open your own files:
 A large state is copied once, which can take longer than other calls (up to
 130 seconds). If the call times out, ask again at the next start.
 
-`Merged` with an `id` that isn't the current one is `NotFound`: a newer state
-took its place. Ask again.
+Until `Merged(id)`, `OtherState()` keeps answering with the same `id` and
+`path`, also after a restart of your app or the device, and when a newer state
+waits already. That one comes after it. `Merged` with another `id` is
+`NotFound`: ask again.
+
+### Large files on another device
+
+A file over 1 GB stays on the device it is on. `LeftOut()` answers
+`[(path, device)]`: the files that belong to your app's folder as it is now and
+that only another device has, with the name the person gave that device. `path`
+starts at the top of your app's folder. Use it to say where a file is instead
+of showing it as missing.
 
 ### Files that stay on this device
 
@@ -776,10 +787,11 @@ that orders versions.
 | `DeleteZone(s zone)` | On every device; restorable in Settings for 30 days |
 | `OtherState() → s id, s path, s device, x time_ms` | Version 2. The whole state [kept from another device](#merge-the-other-state), as a read-only copy; `id` `""`: none |
 | `Merged(s id)` | Version 2. Your app's folder now holds both |
+| `LeftOut() → a(ss) files` | Version 2. [Large files that are only on another device](#large-files-on-another-device): path, device |
 | `SetDeviceFiles(as globs)` | Version 2. [Files that stay on this device](#files-that-stay-on-this-device) |
 
-Property `version` (`u`): `2`. Version 1 has no `OtherState`, `Merged` and
-`SetDeviceFiles`.
+Property `version` (`u`): `2`. Version 1 has no `OtherState`, `Merged`, `LeftOut`
+and `SetDeviceFiles`.
 
 ### Signals
 

@@ -806,6 +806,10 @@ fn the_apps_own_folder() {
     assert_eq!(app.merged("v0").unwrap_err().kind(), ErrorKind::NotFound);
     app.merged("v1").unwrap();
     assert_eq!(app.other_state().unwrap(), None);
+    assert_eq!(app.left_out().unwrap(), []);
+    let film = LeftOut { path: "data/game.iso".into(), device: "Surface".into() };
+    laptop.set_left_out(vec![film.clone()]);
+    assert_eq!(app.left_out().unwrap(), [film]);
     app.set_device_files(&["data/sync.json"]).unwrap();
     assert_eq!(app.set_device_files(&["../x"]).unwrap_err().kind(), ErrorKind::Invalid);
     assert_eq!(laptop.device_files(), ["data/sync.json"]);

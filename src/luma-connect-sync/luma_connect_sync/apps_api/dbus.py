@@ -561,6 +561,8 @@ class AppsPortal:
         if method == "Merged":
             api.one_state.merged(ctx, str(args[0]))
             return None, []
+        if method == "LeftOut":
+            return GLib.Variant("(a(ss))", (api.one_state.left_out(ctx),)), []
         if method == "SetDeviceFiles":
             api.one_state.set_device_files(ctx, args[0])
             return None, []

@@ -127,6 +127,14 @@ class Other(Base):
         self.state.merged(self.ctx(), "v1")
         self.assertEqual((outside / GIVEN / "mine").read_text(), "keep")
 
+    def test_nothing_is_taken_away_while_the_account_isnt_there(self):
+        self.versions.keep(GAME, "v1")
+        path = Path(self.state.other_state(self.ctx())[1])
+        self.state.source = lambda _binding: None
+        self.assertEqual(self.state.other_state(self.ctx()), ("", "", "", 0))
+        self.assertEqual(self.state.left_out(self.ctx()), [])
+        self.assertTrue((path / "data/library.txt").is_file())
+
     def test_a_link_the_app_left_beside_it_is_unlinked_not_followed(self):
         self.versions.keep(GAME, "v1")
         given = self.homes[GAME] / "cache" / GIVEN

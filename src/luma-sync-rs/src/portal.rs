@@ -15,7 +15,7 @@ use zbus::message::{Sequence, Type as MessageType};
 use zbus::zvariant::{DynamicDeserialize, DynamicType, Fd, OwnedValue, Value};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
-use crate::client::{Backend, Delete, OtherState, Put};
+use crate::client::{Backend, Delete, LeftOut, OtherState, Put};
 use crate::error::{Error, ErrorKind, Result};
 use crate::signals::{Mailbox, Signals};
 use crate::types::*;
@@ -184,6 +184,11 @@ impl Backend for Portal {
 
     fn merged(&self, id: &str) -> Result<()> {
         self.send(self.timeout, "Merged", &(id,)).map(drop)
+    }
+
+    fn left_out(&self) -> Result<Vec<LeftOut>> {
+        let (files,): (Vec<(String, String)>,) = parse(&self.send(self.timeout, "LeftOut", &())?)?;
+        Ok(files.into_iter().map(|(path, device)| LeftOut { path: path.into(), device }).collect())
     }
 
     fn set_device_files(&self, globs: &[&str]) -> Result<()> {

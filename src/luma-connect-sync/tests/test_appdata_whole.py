@@ -2,9 +2,12 @@
 """One test per cause that the generated histories (app_state_histories.py) found in AppData."""
 from __future__ import annotations
 
+import os
 import sys
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_appdata_room as room  # noqa: E402
@@ -14,6 +17,12 @@ APP = room.APP
 
 
 class WholeTests(room.one.OneStateTests):
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(appdata, "targets", lambda device="": {APP: (self.a if device == self.a.appdata.device else self.b).target(APP)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def large(self, device) -> list[bytes]:
         """What the device keeps beside the folder for versions."""
         return [path.read_bytes()[:1] for path in sorted(device.appdata._large_place(device.target(APP)).glob("*"))]
@@ -55,6 +64,39 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.a, self.b)
         self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"a", "data/disc": b"a" * 5000}, []))
         self.assertEqual((self.b.target(APP).folder / "data/disc").stat().st_ino, inode)
+
+    def test_the_other_state_is_the_same_until_it_is_merged(self) -> None:
+        self.two_libraries()
+        target, first = self.a.target(APP), self.a.appdata.other_state(APP)
+        place = self.a.appdata.open_version(APP, first["id"])
+        self.library(self.a, "later a"), self.library(self.b, "later b"), self.used(self.a), self.used(self.b)
+        self.sync(self.a, self.b, self.a, self.b)
+        self.assertGreater(len(self.a.appdata.versions(target)), 1)                 # a newer one waits
+        self.b.engine.fetch(target.zone)
+        self.b.appdata.delete_version(APP, first["id"])                             # tidied away on another device
+        self.a.engine.fetch(target.zone)
+        later, month = time.time, 30 * 86400
+        with mock.patch.object(appdata.time, "time", lambda: later() + month):      # past the week an opened one stays
+            self.a.appdata.prune_versions()
+        again = appdata.AppData(self.a.engine, self.a.local, self.a.appdata.device, self.a.appdata.device_name)     # the service restarts
+        again.versions_root = self.a.appdata.versions_root
+        self.assertEqual(again.other_state(APP), first)
+        self.assertTrue((again.open_version(APP, first["id"]) / "data/library").is_file())
+        again.merged(APP, first["id"])
+        second = again.other_state(APP)
+        self.assertNotIn(second, (first, None))
+        again.delete_version(APP, second["id"])                                     # by the person, here
+        self.assertNotEqual(again.other_state(APP), second)
+
+    def test_the_other_state_has_this_devices_large_files(self) -> None:
+        self.test_two_large_files_of_one_name()
+        self.sync(self.b)
+        target, other = self.a.target(APP), self.a.appdata.other_state(APP)
+        place = self.a.appdata.open_version(APP, other["id"])
+        self.assertEqual((place / "data/disc").read_bytes(), b"a" * 5000)
+        self.a.appdata.use_version(target, other["id"])
+        self.assertEqual((target.folder / "data/disc").stat().st_nlink, 1)          # the app writes in no other file
+        self.assertEqual(self.a.appdata.only_elsewhere(APP), [])
 
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
