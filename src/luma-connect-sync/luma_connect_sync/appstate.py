@@ -227,5 +227,7 @@ def decide(base: State | None, local: State, remote: State, *, app_open: bool) -
     if side == "local":
         if any(why == UNREADABLE for why in local.left_out.values()):
             return Decision(Act.HOLD, reason="unreadable")      # what nobody can read here may have changed there
+        if app_open:
+            return Decision(Act.HOLD, reason="app-open")        # its folder isn't a state yet, and it decides about another
         return Decision(Act.SEND, "remote", reason=reason)
     return _settled(local, remote, Decision(Act.TAKE, "local", reason=reason), app_open)
