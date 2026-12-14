@@ -61,6 +61,7 @@ class DeviceDataTests(AccountsBase):
         for patch in (mock.patch.dict(os.environ, env),
                       mock.patch.object(apps, "installed_names", lambda: set(self.installed)),
                       mock.patch.object(apps, "local_records", lambda device, _c="computer": {n: {**record(n), "from": device} for n in self.installed}),
+                      mock.patch.object(apps, "flatpak_available", lambda: True),
                       mock.patch.object(apps, "image_apps", lambda: set()), mock.patch.object(apps, "check", self._no_build),
                       mock.patch.object(apps, "flatpak_build", lambda _app: ("", 0)),
                       mock.patch.object(apps_used, "local_records", lambda *_: {}), mock.patch.object(apps_used, "present", lambda: set(self.installed)),
