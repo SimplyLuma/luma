@@ -158,6 +158,25 @@ class Switching(Clearing, Gate):
                 self.assertEqual((self.store().cleared_pages(), self.wishes()), ({}, []))
                 self.settled()
 
+    def test_the_question_once_notes_does_not_sync_here(self):
+        """A Notes window in a sandbox can't read Connect's switches, only the library."""
+        def offered():
+            return self.store().connection.execute("SELECT 1 FROM metadata WHERE key='sync-clears'").fetchone() is not None
+        self.open()
+        self.assertTrue(offered() and self.says())
+        directory = sync.connect_data_directory(self.env)
+        services.save_enabled(directory, {service: False for service in services.SERVICE_IDS}, self.env)
+        self.assertFalse(self.says())
+        self.sync()
+        self.assertFalse(offered())
+        services.save_enabled(directory, {service: service == "notes" for service in services.SERVICE_IDS}, self.env)
+        self.sync()
+        self.assertTrue(offered() and self.says())
+        self.switch("B")
+        self.assertFalse(self.says())
+        self.sync()
+        self.assertFalse(offered())
+
     def test_cleared_signed_out(self):
         self.open()
         self.delete(self.ids[0])

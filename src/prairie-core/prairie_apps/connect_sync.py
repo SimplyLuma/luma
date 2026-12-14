@@ -763,6 +763,9 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         except ConnectError as error:
             problems.append(error)
             notes_unsure = True
+    if http is not None and not dry_run and notes_delta is None and not notes_unsure:
+        from .notes_clearing import not_offered
+        not_offered(notes_store)
     for service, fields, build in (
         ("contacts", CONTACT_FIELDS,
          lambda: contacts_snapshot(identity.device_id, observed_at=observed_at,

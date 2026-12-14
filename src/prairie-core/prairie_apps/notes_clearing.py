@@ -20,13 +20,13 @@ import ctypes
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import time
 
 #: Pages leave Recently Deleted for good only while this is on: after 30 days, by Delete Now and by Delete All. Off,
-#: nothing of it shows and nothing is counted, so the 30 days begin when it is turned on. It stays off until sync
-#: knows cleared pages: without that a page cleared here would come back from the account.
-CLEARING = False
+#: nothing of it shows and nothing is counted, so the 30 days begin when it is turned on.
+CLEARING = True
 
 KEEP_DAYS = 30
 DAY = 86400
@@ -128,6 +128,20 @@ def offered(store, by: str | None) -> None:
             store.connection.execute("DELETE FROM metadata WHERE key=?", (OFFERED_KEY,))
             if by:
                 store.connection.execute("INSERT INTO metadata(key,value) VALUES(?,?)", (OFFERED_KEY, by))
+
+
+def not_offered(path: Path) -> None:
+    """This library does not sync now (Notes is off, or it is another account's). A Notes window in a sandbox sees
+    neither, only what the library says."""
+    try:
+        library = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=rw", uri=True)
+        try:
+            with library:
+                library.execute("DELETE FROM metadata WHERE key=?", (OFFERED_KEY,))
+        finally:
+            library.close()
+    except sqlite3.Error:
+        pass        # no library yet, or one from before it kept this
 
 
 def reaches_every_device(store) -> bool:
