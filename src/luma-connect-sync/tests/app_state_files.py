@@ -225,6 +225,8 @@ class Files:
             view = new.account.join_view()
             first.account.approve(first.account.join_requests()[0]["id"], view.code)
             new.account.confirm_join(True)
+        if world.h.get("profile") == "hub" and not world.h.get("alone"):
+            self.others_write()
         for d in world.devices:
             own = self.folder(d) / "cache"
             own.mkdir(parents=True)
@@ -564,7 +566,7 @@ class Files:
     def bad(self, d, how) -> None:
         folder, aside = self.folder(d), self.root / d / "aside"
         if how == "unreadable":
-            next(iter(p for p in (folder / "data", folder / "config") if p.is_dir())).chmod(0)
+            next((p for p in (folder / "data", folder / "config") if p.is_dir()), folder).chmod(0)
             return
         folder.rename(aside)
         if how == "empty":
@@ -573,6 +575,7 @@ class Files:
     def good(self, d, how) -> None:
         folder, aside = self.folder(d), self.root / d / "aside"
         if how == "unreadable":
+            folder.chmod(0o700)
             for part in folder.iterdir():
                 part.chmod(0o700)
             return
