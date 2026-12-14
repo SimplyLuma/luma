@@ -3,9 +3,9 @@
 # run-app-state-gate.sh COMMIT NUMBER [PART...] [accept=KIND,..]   the whole gate on one commit, in the background
 # run-app-state-gate.sh wait COMMIT       until it ends, then the table     | table COMMIT | stop COMMIT
 # For a build machine with systemd and podman. ROOT holds trees/COMMIT (src/luma-connect-sync as of that commit), old (the
-# version before whole states) and runs/COMMIT. Each commit's run is a unit and a container of its own; started again, it goes on.
+# version before whole states) and runs/COMMIT; IMAGE has python3, python3-cryptography and what the package check needs. Each commit's run is a unit and a container of its own; started again, it goes on.
 set -eu
-root=${ROOT:-/srv/ssd-build/appsync-proof} image=${IMAGE:-localhost/tps-notes-test:1}
+root=${ROOT:-/srv/ssd-build/appsync-proof} image=${IMAGE:-localhost/appsync-proof:1}
 case $1 in
 wait) while systemctl is-active -q "appsync-gate-$2"; do sleep 30; done; cat "$root/runs/$2/table.txt"; exit ;;
 table) cat "$root/runs/$2/table.txt"; exit ;;
