@@ -65,8 +65,18 @@
   }
  ],
  "text_aliases": {
-  "Changed on Surface Pro 11 and Dell XPS 14 before they synced. Both copies are kept.": "Changed on Surface Pro 11 and Living room TV before they synced. Both copies are kept.",
-  "Apps follow me": "Apps installed"
+  "Changed on Surface Pro 11 and Dell XPS 14 before they synced. Both copies are kept.": "Changed on Tablet and Living room TV before they synced. Both copies are kept.",
+  "Apps follow me": "Apps installed",
+  "Dell XPS 14": "Laptop",
+  "Surface Pro 11": "Tablet",
+  "Pixel 9 Pro Fold": "Phone",
+  "Intel Core Ultra 7 155H": "Intel Core 5",
+  "Snapdragon X Elite": "Snapdragon X",
+  "Tensor G4": "Snapdragon 8",
+  "Raspberry Pi 5": "Arm",
+  "Nick": "Alex",
+  "N": "A",
+  "nick@example.com": "alex@example.com"
  },
  "icon_aliases": {
   "luma-connect-cast": "cast",
@@ -104,7 +114,7 @@
    "gtk": [
     {
      "env": {
-      "LUMA_CONFORM_CONNECT_STATE": "fold"
+      "LUMA_CONFORM_CONNECT_STATE": "phone"
      }
     }
    ]

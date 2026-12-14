@@ -32,9 +32,9 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
     GITHUB = {"provider": "github", "name": "GitHub", "manage_url": "https://github.com/settings/security"}
 
     def hub_profile(**overrides):
-        profile = {"name": "nmcmil", "name_source": "sign_in", "sign_in_name": "nmcmil",
-                   "email": "nick@example.com", "email_source": "sign_in", "email_verified": True,
-                   "email_verified_by": "GitHub", "sign_in_email": "nick@example.com",
+        profile = {"name": "alex-r", "name_source": "sign_in", "sign_in_name": "alex-r",
+                   "email": "alex@example.com", "email_source": "sign_in", "email_verified": True,
+                   "email_verified_by": "GitHub", "sign_in_email": "alex@example.com",
                    "phone": None, "phone_verified": False, "discoverable_by_phone": False, "phone_lookup": "off",
                    "sign_in": GITHUB, "verification": {"email": False, "phone": False, "phone_lookup": False},
                    "updated_at": None}
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
                                     email_source="profile" if chosen else "sign_in",
                                     email_verified=not chosen, email_verified_by=None if chosen else "GitHub")
             if "name" in payload:
-                self.profile.update(name=payload["name"] or "nmcmil",
+                self.profile.update(name=payload["name"] or "alex-r",
                                     name_source="profile" if payload["name"] else "sign_in")
             if "discoverable_by_phone" in payload:
                 on = bool(payload["discoverable_by_phone"] and self.profile["phone"])
@@ -87,15 +87,15 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
 
     # --- terminal wording is honest about verification ------------------------
     lines = profile_lines(hub_profile())
-    assert lines[0] == "Name: nmcmil (from GitHub)", lines
-    assert "Email: nick@example.com (verified by GitHub)" in lines, lines
+    assert lines[0] == "Name: alex-r (from GitHub)", lines
+    assert "Email: alex@example.com (verified by GitHub)" in lines, lines
     assert "Phone number: (none)" in lines and "Findable by phone number: off" in lines, lines
     assert lines[-1] == "Sign-in: GitHub; change your password at https://github.com/settings/security", lines
-    typed = profile_lines(hub_profile(name="Nick", name_source="profile", email="n@luma.example", email_source="profile",
+    typed = profile_lines(hub_profile(name="Alex", name_source="profile", email="a@luma.example", email_source="profile",
                                       email_verified=False, email_verified_by=None, phone="+14155550199",
                                       discoverable_by_phone=True, phone_lookup="waiting_for_verification"))
-    assert typed[0] == "Name: Nick", typed
-    assert "Email: n@luma.example (not verified)" in typed, typed
+    assert typed[0] == "Name: Alex", typed
+    assert "Email: a@luma.example (not verified)" in typed, typed
     assert "Phone number: +1 415-555-0199 (not verified)" in typed, typed
     assert "Findable by phone number: on, once the number is verified" in typed, typed
     assert not any("verified by" in line for line in typed[1:3]), "a typed address must never read as verified"
@@ -103,11 +103,11 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
     assert local[-1] == "Sign-in: Luma Connect", local
 
     # --- which fields a `profile set` asks for ---------------------------------
-    assert profile_changes(name="Nick") == {"name": "Nick"}
+    assert profile_changes(name="Alex") == {"name": "Alex"}
     assert profile_changes(reset_name=True, remove_phone=True, reset_email=True) == {"name": None, "phone": None, "email": None}
     assert profile_changes(phone="+1 415 555 0199", discoverable="on") == {"phone": "+1 415 555 0199", "discoverable_by_phone": True}
     assert profile_changes(discoverable="off") == {"discoverable_by_phone": False}
-    assert profile_changes(stdin_text='{"email": "n@luma.example", "phone": null}') == {"email": "n@luma.example", "phone": None}
+    assert profile_changes(stdin_text='{"email": "a@luma.example", "phone": null}') == {"email": "a@luma.example", "phone": None}
     for arguments, words in (
         ({}, "Nothing to change"),
         ({"name": "A", "reset_name": True}, "not both"),
@@ -132,22 +132,22 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
     else:
         raise AssertionError("a profile was read without a registration")
 
-    save_identity(DeviceIdentity("19982c3a-3226-4ed7-a2ae-e551667efed6", TOKEN, "https://hub.example", "ThinkPad", "2026-09-14T00:00:00+00:00"))
+    save_identity(DeviceIdentity("00000000-0000-4000-8000-000000000001", TOKEN, "https://hub.example", "Laptop", "2026-09-14T00:00:00+00:00"))
 
     # --- read and change through the device route --------------------------------
     hub = StubHub()
-    assert get_profile(http=hub)["name"] == "nmcmil"
+    assert get_profile(http=hub)["name"] == "alex-r"
     assert hub.calls[-1] == ("GET", "https://hub.example/api/hub/sync/profile", None, TOKEN)
-    changed = set_profile({"name": "Nick", "phone": "+14155550199"}, http=hub)
-    assert changed["name"] == "Nick" and changed["phone"] == "+14155550199" and changed["phone_verified"] is False
-    assert hub.calls[-1][:3] == ("PATCH", "https://hub.example/api/hub/sync/profile", {"name": "Nick", "phone": "+14155550199"})
+    changed = set_profile({"name": "Alex", "phone": "+14155550199"}, http=hub)
+    assert changed["name"] == "Alex" and changed["phone"] == "+14155550199" and changed["phone_verified"] is False
+    assert hub.calls[-1][:3] == ("PATCH", "https://hub.example/api/hub/sync/profile", {"name": "Alex", "phone": "+14155550199"})
     try:
         set_profile({"verified": True}, http=hub)
     except ConnectError as error:
         assert "Unknown profile field" in str(error)
     else:
         raise AssertionError("an unknown field was sent")
-    assert hub.calls[-1][2] == {"name": "Nick", "phone": "+14155550199"}, "nothing may be sent for a refused field"
+    assert hub.calls[-1][2] == {"name": "Alex", "phone": "+14155550199"}, "nothing may be sent for a refused field"
 
     # The hub's own words for a refusal reach the person; its status does not bury them.
     try:
@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
 
     # --- the status report carries the profile -------------------------------------
     report = connect_sync.status(http=hub)
-    assert report["profile"]["name"] == "Nick" and report["account"]["name"] == "Nick", report
+    assert report["profile"]["name"] == "Alex" and report["account"]["name"] == "Alex", report
 
     # --- the command line: show, set from flags, set from standard input -----------
     real_client = connect_sync.HubClient
@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             assert main(["profile"]) == 0
-        assert "Name: Nick" in output.getvalue() and "Phone number: +1 415-555-0199 (not verified)" in output.getvalue()
+        assert "Name: Alex" in output.getvalue() and "Phone number: +1 415-555-0199 (not verified)" in output.getvalue()
         assert TOKEN not in output.getvalue(), "the device token must never be printed"
 
         output = io.StringIO()
@@ -207,15 +207,15 @@ with tempfile.TemporaryDirectory(prefix="luma-connect-profile-test-") as directo
 
         # The Connect app sends personal details this way so they never sit in argv.
         output, real_stdin = io.StringIO(), sys.stdin
-        sys.stdin = io.StringIO('{"email": "n@luma.example"}')
+        sys.stdin = io.StringIO('{"email": "a@luma.example"}')
         try:
             with contextlib.redirect_stdout(output):
                 assert main(["profile", "set", "--stdin", "--json"]) == 0
         finally:
             sys.stdin = real_stdin
         saved = json.loads(output.getvalue())
-        assert saved["email"] == "n@luma.example" and saved["email_verified"] is False
-        assert hub.calls[-1][2] == {"email": "n@luma.example"}
+        assert saved["email"] == "a@luma.example" and saved["email_verified"] is False
+        assert hub.calls[-1][2] == {"email": "a@luma.example"}
 
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):

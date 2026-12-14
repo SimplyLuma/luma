@@ -49,6 +49,16 @@
    "gtk": "luma_appkit+widgets+NavigationSidebar"
   }
  ],
+ "text_aliases": {
+  "Nick": "Alex",
+  "N": "A",
+  "nick@simplyluma.com": "alex@example.com",
+  "Nick’s XPS": "Alex’s laptop",
+  "ThinkPad": "Office laptop",
+  "Nick’s Fold": "Alex’s phone",
+  "Pixel 9 Pro Fold": "Phone",
+  "Pixel 9": "Old phone"
+ },
  "states": [
   {
    "name": "account",

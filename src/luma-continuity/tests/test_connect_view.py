@@ -38,8 +38,8 @@ class ConnectViewTest(unittest.TestCase):
     GITHUB = {'provider': 'github', 'name': 'GitHub', 'manage_url': 'https://github.com/settings/security'}
 
     def profile(self, **overrides):
-        base = {'name': 'nmcmil', 'name_source': 'sign_in', 'email': 'nick@example.com', 'email_source': 'sign_in',
-                'email_verified': True, 'email_verified_by': 'GitHub', 'sign_in_email': 'nick@example.com',
+        base = {'name': 'alex-r', 'name_source': 'sign_in', 'email': 'alex@example.com', 'email_source': 'sign_in',
+                'email_verified': True, 'email_verified_by': 'GitHub', 'sign_in_email': 'alex@example.com',
                 'phone': None, 'phone_verified': False, 'discoverable_by_phone': False, 'phone_lookup': 'off',
                 'sign_in': self.GITHUB, 'verification': {'email': False, 'phone': False, 'phone_lookup': False}}
         base.update(overrides)
@@ -53,10 +53,10 @@ class ConnectViewTest(unittest.TestCase):
 
     def test_profile_rows_say_what_is_verified_and_by_whom(self):
         rows = profile_subtitles(self.profile())
-        self.assertEqual(rows, {'name': 'nmcmil', 'email': 'nick@example.com · Verified by GitHub', 'phone': 'Not added'})
-        typed = profile_subtitles(self.profile(email='n@luma.example', email_source='profile', email_verified=False,
+        self.assertEqual(rows, {'name': 'alex-r', 'email': 'alex@example.com · Verified by GitHub', 'phone': 'Not added'})
+        typed = profile_subtitles(self.profile(email='a@luma.example', email_source='profile', email_verified=False,
                                                email_verified_by=None, phone='+14155550199'))
-        self.assertEqual(typed['email'], 'n@luma.example · Not verified')
+        self.assertEqual(typed['email'], 'a@luma.example · Not verified')
         self.assertEqual(typed['phone'], '+1 415-555-0199 · Not verified')
         self.assertEqual(profile_subtitles(None), {'name': 'No name', 'email': 'Not added', 'phone': 'Not added'})
 

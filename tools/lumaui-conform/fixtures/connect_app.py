@@ -7,7 +7,7 @@ LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused | q
 plain-question | plain-kept | plain-account for an account without Connect Sync. Nothing talks to D-Bus or the network.
 
 With LUMA_POSTURE=tv (scenario connect-app-tv, mockups/apps/connect/tv.html) the window is this TV ("Living room
-TV", as tv.html sets it): home (the remote on Sync now), fold and tv (a device's page, the remote on its island row).
+TV", as tv.html sets it): home (the remote on Sync now), phone and tv (a device's page, the remote on its island row).
 """
 from __future__ import annotations
 
@@ -32,18 +32,18 @@ A.ConnectWindow._ov_start = lambda self: setattr(self, "ov_bus", None)
 NOW = time.time()
 MIN = 60
 DEVICES = [
-    {"device": "dell", "name": "Dell XPS 14", "class": "computer", "form": "laptop", "cpu": "Intel Core Ultra 7 155H", "arch": "x86_64",
+    {"device": "laptop", "name": "Laptop", "class": "computer", "form": "laptop", "cpu": "Intel Core 5", "arch": "x86_64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": True, "last_seen": NOW - 2 * MIN, "online": True},
-    {"device": "surface", "name": "Surface Pro 11", "class": "computer", "form": "tablet", "cpu": "Snapdragon X Elite", "arch": "aarch64",
+    {"device": "tablet", "name": "Tablet", "class": "computer", "form": "tablet", "cpu": "Snapdragon X", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": False, "last_seen": NOW - 48 * MIN, "online": None},
-    {"device": "fold", "name": "Pixel 9 Pro Fold", "class": "handheld", "form": "phone", "cpu": "Tensor G4", "arch": "aarch64",
+    {"device": "phone", "name": "Phone", "class": "handheld", "form": "phone", "cpu": "Snapdragon 8", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.25"}, "this_device": False, "last_seen": NOW - 6 * MIN, "online": True},
-    {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64",
+    {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Arm", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.24"}, "this_device": False, "last_seen": NOW - 26 * 60 * MIN, "online": None},
 ]
 TV = os.environ.get("LUMA_POSTURE") == "tv"
 if TV:
-    # tv.html: this TV is "me" (seen now), the Dell another device seen 2 min ago.
+    # tv.html: this TV is "me" (seen now), the laptop another device seen 2 min ago.
     DEVICES[0].update(this_device=False)
     DEVICES[3].update(this_device=True, last_seen=NOW, online=True)
 IDS = [d["device"] for d in DEVICES]
@@ -68,8 +68,8 @@ CATEGORIES = [
     row("things", "messages", "Messages and calls", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Messages"),
     row("apps", "apps", "Apps installed", "connect-sync", ["ok"] * 4, count=64),
     row("apps", "app_data", "App data", "connect-sync", ["bad", "bad", "ok", "na"], count=12, state="bad",
-        problem={"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface",
-                 "from_name": "Surface Pro 11"}),
+        problem={"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "tablet",
+                 "from_name": "Tablet"}),
     row("setup", "settings", "System settings", "connect-sync", ["ok"] * 4),
     row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
     row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
@@ -81,28 +81,26 @@ CATEGORIES = [
     row("between", "continue", "Continue", "connect-sync", ["ok"] * 4),
 ]
 STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": None}, "enabled": True,
-         "attention": {"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface"}}
+         "attention": {"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "tablet"}}
 STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
            "kinds": [{"kind": "things", "bytes": 920 * 2 ** 20}, {"kind": "app_data", "bytes": 520 * 2 ** 20},
                      {"kind": "settings", "bytes": 180 * 2 ** 20}]}
-CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "tv" if TV else "dell"}, "devices": [],
-         "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
+CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Alex"}, "device": {"id": "tv" if TV else "laptop"}, "devices": [],
+         "profile": {"name": "Alex", "email": "alex@example.com", "email_verified": True, "email_verified_by": "Google",
                      "sign_in": {"method": "google", "name": "Google"}},
          "services": []}
 
 
 def paused(window, phone: bool) -> None:
     """Notes, contacts and calendars whose account can't be told (connect_view.held_rows)."""
-    names = {"dell": "Laptop", "surface": "Tablet", "fold": "Phone", "tv": "Living room TV"}
-    order = ["fold", "dell", "surface", "tv"] if phone else IDS
+    order = ["phone", "laptop", "tablet", "tv"] if phone else IDS
     here = order[0]
-    devices = [{**d, "name": names[d["device"]], "this_device": d["device"] == here}
+    devices = [{**d, "this_device": d["device"] == here}
                for d in sorted(DEVICES, key=lambda d: order.index(d["device"]))]
-    rows = [{**r, "state": "ok", "problem": None, "devices": {**r["devices"], "dell": "ok", "surface": "ok"}}
+    rows = [{**r, "state": "ok", "problem": None, "devices": {**r["devices"], "laptop": "ok", "tablet": "ok"}}
             if r["id"] == "app_data" else r for r in CATEGORIES]
     held = os.environ.get("LUMA_CONFORM_CONNECT_HELD", "notes contacts calendar").split()
-    window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"},
-                    "library_question": {"account": "0" * 64, "device": "fixture"},
+    window.cloud = {**CLOUD, "library_question": {"account": "0" * 64, "device": "fixture"},
                     "services": [{"id": i, "name": i.title(), "enabled": True, "answers": True,
                                   **({"answer": "keep"} if os.environ.get("LUMA_CONFORM_CONNECT_STATE", "").endswith("kept") else {}), "held_reason": os.environ.get("LUMA_CONFORM_CONNECT_REASON", "owner-unknown"),
                                   "local_count": int(os.environ.get("LUMA_CONFORM_CONNECT_COUNT", "12"))} for i in held]}
@@ -124,7 +122,7 @@ def plain(window) -> None:
              "weather-places": "Weather", "leaf-books": "Books", "tide-sources": "Music", "messages": "Messages", "calls": "Call history"}
     held = {item["id"]: {**item, "name": names[item["id"]]} for item in window.cloud["services"]}
     window.ov = None
-    window.cloud = {**window.cloud, "devices": [{"id": "dell", "name": "Laptop"}, {"id": "fold", "name": "Phone"}], "services": [
+    window.cloud = {**window.cloud, "devices": [{"id": "laptop", "name": "Laptop"}, {"id": "phone", "name": "Phone"}], "services": [
         held.get(i) or {"id": i, "name": name, "enabled": True, "last_success_at": NOW - 2 * MIN, "item_count": 5} for i, name in names.items()]}
 
 
@@ -137,7 +135,7 @@ def build(app: Adw.Application) -> None:
     window = A.ConnectWindow(app)
     window.set_default_size(*((1920, 1080) if TV else (1180, 820)))
     window.state = {"account_status": "signed_out", "enabled": True,
-                    "companion_devices": [{"fingerprint": "fold", "name": "Pixel 9 Pro Fold", "reachable": True}],
+                    "companion_devices": [{"fingerprint": "phone", "name": "Phone", "reachable": True}],
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
@@ -149,12 +147,12 @@ def build(app: Adw.Application) -> None:
     window._update()
     if window.ov is None:
         window.select_panel("account" if which == "account" else "sync")
-    elif TV and which in ("fold", "tv"):
+    elif TV and which in ("phone", "tv"):
         # ?place=dev:<id>: that device's page, the remote on its row in the island.
         window.ov_go(f"dev:{which}")
         GLib.timeout_add(400, lambda: (window.set_focus_visible(True), window.rows[f"dev:{which}"].grab_focus(), False)[2])
     elif which == "device":
-        window.ov_go("dev:surface")
+        window.ov_go("dev:tablet")
     elif which == "account":
         window.ov_go("account")
     else:

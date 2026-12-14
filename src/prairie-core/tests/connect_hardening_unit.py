@@ -569,7 +569,7 @@ class TvTests(Temp):
         db.commit(); db.close()
         hub, model_calls, keyring = shared.FakeHub(), [], {}
         hub.lists["tide-sources"] = {"revision": 1, "gone": set(), "items": [{"uid": "nav", "data": {
-            "name": "Navidrome", "kind": "subsonic", "uri": "https://music.example", "account": "nick",
+            "name": "Navidrome", "kind": "subsonic", "uri": "https://music.example", "account": "alex",
             "capabilities": []}}]}
         secret_gets = []
         real_get = hub.get_json
@@ -694,7 +694,7 @@ class TideLibraryTests(Temp):
         hub = Hub2()
         path = self.library("dev", [])
         self.edit(path, "INSERT INTO sources VALUES('nav','Navidrome','subsonic','https://music.example',0,'','online',"
-                        "'secret-service:nav',0,0,'nick')")
+                        "'secret-service:nav',0,0,'alex')")
         state = {}
         collection = connect_tide.tide_collection(path, "", fetch_secret=lambda uid: None, on_pulled=lambda *a: None)
         sync = lambda: sync_collection(collection, address="https://hub.test", token="t", http=hub, state=state,

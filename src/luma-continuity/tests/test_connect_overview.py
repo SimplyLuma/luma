@@ -12,7 +12,7 @@ STATE = {"state": "attention", "member": True, "last_sync": NOW - 120, "recovery
 DEVICES = [
     {"device": OTHER, "name": "laptop-two", "class": "computer", "form": None, "model": None, "cpu": None, "arch": None,
      "os": None, "this_device": False, "last_seen": NOW - 48 * 60, "online": None, "categories": {}},
-    {"device": ME, "name": "laptop-one", "class": "computer", "form": "laptop", "model": "XPS 14 DA14260",
+    {"device": ME, "name": "laptop-one", "class": "computer", "form": "laptop", "model": "Laptop 14 AB1234",
      "cpu": "Intel(R) Core(TM) Ultra X7 358H", "arch": "x86_64", "os": {"name": "Luma", "version": "Prairie, Beta 1.1"},
      "this_device": True, "last_seen": NOW - 60, "online": True, "categories": {}},
 ]
@@ -29,7 +29,7 @@ class OverviewWords(unittest.TestCase):
         other, me = (V.card(d, NOW) for d in DEVICES)
         self.assertEqual((other["name"], other["kind"], other["cpu"], other["model"]), ("laptop-two", "Computer", None, None))
         self.assertEqual(other["seen"], "Seen 48 min ago")
-        self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "XPS 14 DA14260", "This device"))
+        self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "Laptop 14 AB1234", "This device"))
 
     def test_issues_and_hero(self):
         found = V.issues(STATE, [NOTES, WALLPAPER], DEVICES)

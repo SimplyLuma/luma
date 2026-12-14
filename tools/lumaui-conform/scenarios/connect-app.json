@@ -36,6 +36,19 @@
    "GSETTINGS_BACKEND": "memory"
   }
  },
+ "text_aliases": {
+  "Dell XPS 14": "Laptop",
+  "Surface Pro 11": "Tablet",
+  "Pixel 9 Pro Fold": "Phone",
+  "Intel Core Ultra 7 155H": "Intel Core 5",
+  "Snapdragon X Elite": "Snapdragon X",
+  "Tensor G4": "Snapdragon 8",
+  "Raspberry Pi 5": "Arm",
+  "Nick": "Alex",
+  "N": "A",
+  "nick@example.com": "alex@example.com",
+  "Changed on Surface Pro 11 and Dell XPS 14 before they synced. Both copies are kept.": "Changed on Tablet and Laptop before they synced. Both copies are kept."
+ },
  "states": [
   {
    "name": "home",
