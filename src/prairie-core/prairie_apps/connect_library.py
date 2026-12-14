@@ -396,7 +396,8 @@ def _in_use(environment, registration: str) -> dict | None:
     for name in (path, path.with_name(path.name + "-wal")):
         try:
             found = name.stat()
-            files.append((found.st_ino, found.st_size, found.st_ctime_ns))
+            # As root, SQLite sets the owner of the -wal each time: its st_ctime says nothing.
+            files.append((found.st_ino, found.st_size, found.st_ctime_ns if name == path else found.st_mtime_ns))
         except OSError:
             files.append(None)
     known = _asked.get(str(path))

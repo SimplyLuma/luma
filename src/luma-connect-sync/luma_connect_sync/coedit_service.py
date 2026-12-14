@@ -102,9 +102,9 @@ def _last_checked(mark: dict) -> bool:
     directory, which starts a pass, so it is only opened when it has changed."""
     try:
         files = []
-        for name in (mark["path"], mark["path"] + "-wal"):
-            found = Path(name)
-            files.append((found.stat().st_ino, found.stat().st_size, found.stat().st_ctime_ns) if found.exists() else None)
+        for name, when in ((mark["path"], "st_ctime_ns"), (mark["path"] + "-wal", "st_mtime_ns")):
+            found = Path(name).stat() if os.path.exists(name) else None
+            files.append(found and (found.st_ino, found.st_size, getattr(found, when)))
         known = _marks.get(mark["path"])
         if known is None or known[0] != files:
             with closing(sqlite3.connect(f"file:{quote(mark['path'])}?mode=ro", uri=True, timeout=2)) as library:

@@ -476,7 +476,7 @@ class Moments(mod.PutBack):
         its directory says so, and the path unit starts the next pass, for as long as the page is open."""
         self.join("A"); self.write("a", "of A"); path = sync.notes_store_path(self.env); keep = self.store(); keep.list_notes()
         for _ in range(3): self.sync()
-        files = lambda: [(f.stat().st_ino, f.stat().st_size, f.stat().st_ctime_ns) for f in (path, path.with_name(path.name + "-wal"))]
+        files = lambda: [(f.stat().st_ino, f.stat().st_size, f.stat().st_mtime_ns) for f in (path, path.with_name(path.name + "-wal"))]
         before = files(); self.sync()
         self.assertEqual(files(), before)
 
