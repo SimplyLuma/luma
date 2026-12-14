@@ -107,9 +107,9 @@ class GoneTests(test_sync.Base):
         self.assertEqual((self.files(self.a), self.files(self.b)), ({NOTE: "note 2"},) * 2)
         self.put(self.b, "data/more", "more")
         self.sync(self.b, self.a)
-        self.back()                                     # what this one never had is kept, whatever is in use then
-        self.both({NOTE: "note 1", OTHER: "other 1"})
-        self.assertEqual(self.kept(self.a), ["more", "note 2", "other 1"])
+        self.back()                                     # nothing of what was synced since is in it: it is kept beside
+        self.both({NOTE: "note 2", "data/more": "more"})
+        self.assertLessEqual({"note 1", "other 1"}, set(self.kept(self.a)))
 
     # -- the same folder: as ever
     def test_deleted_in_the_app(self) -> None:

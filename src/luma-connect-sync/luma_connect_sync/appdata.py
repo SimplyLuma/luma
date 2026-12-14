@@ -792,6 +792,16 @@ class AppData:
         self.set_info(target.app, empty=here)
         return True
 
+    def _installed_again(self, target: Target, base: dict) -> bool:
+        """Another folder than was synced last, and most of the files of then aren't here as they were: the app was installed
+        again after its data was deleted. What it wrote at its first start replaces nothing of the account's."""
+        if self.info(target.app).get("folder") in (None, _inode(target.folder)):
+            return False
+        here = quick_state(target.folder, self.patterns_for(target))
+        synced = {rel: state for rel, state in manifest_state(base, self.arch).items() if state[0] != "d"}
+        return any(state[0] != "d" for state in here.values()) and \
+            2 * sum(here.get(rel) == state for rel, state in synced.items()) < len(synced)
+
     def _keep_replaced(self, target: Target, base: dict | None, local: dict, account: dict | None) -> None:
         """Before this device's files go out: what they delete or replace on the account is kept as a version if this is
         another folder than was synced last (set up anew, or from before), and what is replaced by an older file always."""
@@ -1476,6 +1486,14 @@ class AppData:
         if base and self._away(target, base):
             log.info("%s: its folder is missing or empty; nothing is changed this time", app)
             return self._state(app, "waiting") if remote_new else info.get("state", "synced")
+        if base and head and not back and self._installed_again(target, base):
+            log.info("%s: installed again here; the account's copy comes back", app)
+            if target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target):
+                portal_secrets.publish(self.engine, self.local, target)
+            self.apply(target, self.remote_manifest(target, head), sent=self._set_aside(target, head, "before its data came back"))
+            if target.kind == "flatpak":
+                portal_secrets.restore(self.engine, self.local, target)
+            return self._state(app, "synced")
         if not back:
             self._note_left(target, False)
         unseen = set(info.get("unseen") or ()) if base else set()
@@ -1660,7 +1678,7 @@ class AppData:
             if now != before:
                 self.local.put(f"{name}:app:{target.app}", now)
 
-    def _set_aside(self, target: Target, head: dict | None) -> dict | None:
+    def _set_aside(self, target: Target, head: dict | None, when: str = "another account") -> dict | None:
         """The folder was changed while another account was signed in. What isn't as this account left it is copied to the
         kept versions (Settings lists them for VERSION_DAYS), then the account's copy is applied over it. Returns what may
         go then, as it was when it was copied: left in the folder, it would be sent to this account. None while the account
@@ -1677,7 +1695,7 @@ class AppData:
             return None
         left = manifest_state(self.base_manifest(target), self.arch)
         changed = [rel for rel, state in here.items() if left.get(rel) != state]
-        who = f"{self.device_name or 'this device'} (another account)"
+        who = f"{self.device_name or 'this device'} ({when})"
         for rel in changed:
             source = target.folder / rel
             if source.is_file() and not source.is_symlink():
@@ -1692,7 +1710,7 @@ class AppData:
                 kept = folder / f"{time.strftime('%Y%m%d-%H%M%S')} settings {number}.dconf"
                 kept.write_text(text)
                 kept.chmod(0o600)
-        log.info("%s: changed while another account was signed in here; %d files kept as a version", target.app, len(changed))
+        log.info("%s: %d files that were here are kept as a version (%s)", target.app, len(changed), when)
         return {"changed": changed, "files": {rel: {"t": "f", "s": state[1], "mt": state[2], "m": state[3]} if state[0] == "f" else
                           {"t": "l", "to": state[1]} if state[0] == "l" else {"t": "d", "m": state[1]} for rel, state in here.items()}}
 

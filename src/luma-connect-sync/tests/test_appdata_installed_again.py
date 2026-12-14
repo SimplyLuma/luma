@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An app whose data was deleted and that is installed again gets the account's data; its fresh folder replaces nothing."""
+from __future__ import annotations
+
+import shutil
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_appdata_gone  # noqa: E402
+from luma_connect_sync import appdata  # noqa: E402
+
+NOTE, OTHER = test_appdata_gone.NOTE, test_appdata_gone.OTHER
+WORK = "data/library"
+OLD = {NOTE: "note 1", OTHER: "other 1", WORK: "years of work"}
+
+
+class Tests(test_appdata_gone.GoneTests):
+    def setUp(self) -> None:
+        super().setUp()
+        self.put(self.a, WORK, OLD[WORK])
+        self.sync(self.a, self.b, self.a)
+
+    def again(self, files: dict[str, str]) -> None:
+        self.folder.rename(self.disk)           # beside, so its inode isn't used again
+        for name, text in files.items():
+            self.put(self.a, name, text)
+
+    def test_what_it_writes_at_its_first_start(self) -> None:
+        for number, files in enumerate(({WORK: "empty library"}, {NOTE: "", OTHER: "", WORK: ""}, {"data/first-start": "x"},
+                                        {NOTE: "note 1", WORK: "empty library", "cfg": "default"})):
+            with self.subTest(files):
+                self.again(files)
+                self.both(OLD)
+                kept = self.kept(self.a)
+                for name, text in files.items():
+                    if text and text not in OLD.values():
+                        self.assertIn(text, kept)
+                self.disk.rename(self.disk.with_name(f"disk{number}"))
+
+    def test_the_other_device_went_on(self) -> None:
+        self.again({WORK: "empty library"})
+        self.put(self.b, WORK, "more work")
+        self.sync(self.b)
+        self.both({**OLD, WORK: "more work"})
+
+    def test_an_app_with_one_file(self) -> None:
+        for name in (NOTE, OTHER):
+            (self.folder / name).unlink()
+        self.both({WORK: OLD[WORK]})
+        self.again({WORK: "empty library"})
+        self.both({WORK: OLD[WORK]})
+
+    def test_stopped_before_the_data_is_back(self) -> None:
+        self.again({WORK: "empty library"})
+        with mock.patch.object(appdata.AppData, "apply", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.a.appdata.sync_app(self.a.target(test_appdata_gone.APP), quiet=True)
+        self.sync(self.b)
+        self.both(OLD)
+
+    def test_what_is_written_afterwards_goes_out(self) -> None:
+        self.again({WORK: "empty library"})
+        self.both(OLD)
+        self.put(self.a, WORK, "new work")
+        self.both({**OLD, WORK: "new work"})
+
+    def test_a_folder_moved_to_another_disk_is_the_same(self) -> None:
+        self.folder.rename(self.disk)
+        shutil.copytree(self.disk, self.folder, copy_function=shutil.copy2)
+        self.put(self.a, WORK, "new work")
+        self.both({**OLD, WORK: "new work"})
+
+
+for inherited in [name for name in dir(test_appdata_gone.GoneTests) if name.startswith("test_")]:
+    setattr(Tests, inherited, None)       # they run in their own file
+
+
+if __name__ == "__main__":
+    unittest.main()
