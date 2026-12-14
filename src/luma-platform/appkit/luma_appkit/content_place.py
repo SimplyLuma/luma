@@ -43,6 +43,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .structure_layers import LayerHost  # noqa: E402
@@ -129,15 +130,15 @@ class PlaceSearch(Gtk.Box):
         self.append(self.entry)
         self.list = _Suggestions()
         self.entry.update_relation([Gtk.AccessibleRelation.CONTROLS], [Gtk.AccessibleList.new_from_list([self.list])])
-        self.entry.connect("changed", self._changed)
+        self.entry.connect("changed", weakly(self._changed))
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.entry.add_controller(keys)
         focus = Gtk.EventControllerFocus()
-        focus.connect("leave", lambda *_a: GLib.timeout_add(150, self._left))
+        focus.connect("leave", weakly(self, lambda self, *_a: GLib.timeout_add(150, self._left)))
         self.entry.add_controller(focus)
         click = Gtk.GestureClick()
-        click.connect("pressed", lambda *_a: self.entry.grab_focus())
+        click.connect("pressed", weakly(self, lambda self, *_a: self.entry.grab_focus()))
         self.add_controller(click)
         if not self._loaded:
             threading.Thread(target=self._load, daemon=True).start()
@@ -328,7 +329,7 @@ class PlaceSearch(Gtk.Box):
         row.set_child(line)
         row.update_property([Gtk.AccessibleProperty.LABEL], [f"{place.name}, {subtitle}" if subtitle else place.name])
         row.update_state([Gtk.AccessibleState.SELECTED], [int(on)])
-        row.connect("clicked", lambda _b, i=index: self.pick(i))
+        row.connect("clicked", weakly(self, lambda self, _b, i=index: self.pick(i)))
         return row
 
     def _present(self) -> None:
@@ -344,7 +345,7 @@ class PlaceSearch(Gtk.Box):
             # activate another control, even if that control does not take focus.
             self._dismiss_root = root
             self._dismiss_controller = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-            self._dismiss_controller.connect("pressed", self._outside_pressed)
+            self._dismiss_controller.connect("pressed", weakly(self._outside_pressed))
             root.add_controller(self._dismiss_controller)
         self.list.set_visible(True)
         metrics = tokens.PLACE_SEARCH

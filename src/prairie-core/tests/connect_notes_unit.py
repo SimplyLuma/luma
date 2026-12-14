@@ -404,6 +404,20 @@ class FallbackAndPacingTests(DeltaCase):
         self.assertFalse(delta.supported())
         self.assertEqual(sum(1 for _m, url in self.host.requests if url.endswith("/capabilities")), 1)
 
+    def test_a_host_that_stops_saying_it_speaks_the_protocol_gets_no_snapshot(self) -> None:
+        self.store.create_note(title="Kept")
+        self.sync()
+        scope = "https://host.example|dev-1"
+        self.state[f"{scope}|capabilities"]["checked"] = 0
+        for error in (HubResponseError(401, "Unauthorized"), HubResponseError(503, "Busy")):
+            self.host.refuse = error
+            delta = NotesDeltaSync(address="https://host.example", token="t", device_id="dev-1", http=self.host, state=self.state,
+                                   scope=scope, store_path=self.store_path, observed_at=1, clock=lambda: self.now)
+            with self.assertRaises(connect_sync.ConnectError):
+                delta.supported()
+        self.host.refuse = None
+        self.assertTrue(delta.supported(), "and it goes on when the host answers again")
+
     def test_a_rate_limit_is_remembered_and_nothing_is_sent_until_it_passes(self) -> None:
         state: dict = {}
         error = HubResponseError(429, "Too Many Requests", retry_after=120)

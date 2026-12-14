@@ -22,7 +22,8 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango, LumaAppearance, LumaUI  # noqa: E402
 
-from . import lumaui_tokens, window_frame, window_policy
+from . import _popovers, lumaui_tokens, window_frame, window_policy
+from ._weakly import weakly
 from .commands import CommandRegistry
 # The menu is one component, defined once, in menus.py.
 from .menus import Menu, command_popover
@@ -192,6 +193,7 @@ def _portal_prefers_dark() -> bool:
 
 
 def install_appkit() -> None:
+    _popovers.install()
     display = Gdk.Display.get_default()
     if display is None or display in _appkit_providers:
         return
@@ -998,8 +1000,8 @@ class ScrollView(Gtk.ScrolledWindow):
         self._fade_top_start, self._fade_top_end = fade_top_start, end
         self._fade_top_always = fade_top_always
         adjustment = self.get_vadjustment()
-        adjustment.connect("value-changed", lambda *_: self.queue_draw())
-        adjustment.connect("changed", lambda *_: self.queue_draw())
+        adjustment.connect("value-changed", weakly(self, lambda self, *_: self.queue_draw()))
+        adjustment.connect("changed", weakly(self, lambda self, *_: self.queue_draw()))
         if child is not None:
             self.set_child(child)
 
@@ -1148,7 +1150,7 @@ class NavigationSidebar(Gtk.Box):
         self._scroll = scroll
         self.list.connect("realize", lambda lb: lb.set_adjustment(None))
         keys = Gtk.EventControllerKey()
-        keys.connect("key-released", self._key_moved)
+        keys.connect("key-released", weakly(self._key_moved))
         self.list.add_controller(keys)
         self.append(scroll)
         # Anything that belongs to the sidebar as a whole rather than to one
@@ -1483,10 +1485,10 @@ class InlineRenameField(Gtk.Entry):
         self.add_css_class("luma-inline-rename")
         self.connect("activate", lambda *_: self.finish())
         focus = Gtk.EventControllerFocus()
-        focus.connect("leave", lambda *_: self.finish())
+        focus.connect("leave", weakly(self, lambda self, *_: self.finish()))
         self.add_controller(focus)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key_pressed)
+        keys.connect("key-pressed", weakly(self._key_pressed))
         self.add_controller(keys)
 
     def begin(self) -> None:
@@ -1593,12 +1595,12 @@ class NumericField(Gtk.Box):
 
         self.entry = Gtk.Entry(hexpand=True, width_chars=3, xalign=0)
         self.entry.add_css_class("luma-numeric-entry")
-        self.entry.connect("activate", lambda *_: self._commit())
+        self.entry.connect("activate", weakly(self, lambda self, *_: self._commit()))
         leave = Gtk.EventControllerFocus()
-        leave.connect("leave", lambda *_: self._commit())
+        leave.connect("leave", weakly(self, lambda self, *_: self._commit()))
         self.entry.add_controller(leave)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key_pressed)
+        keys.connect("key-pressed", weakly(self._key_pressed))
         self.entry.add_controller(keys)
         self.append(self.entry)
 
@@ -1608,12 +1610,12 @@ class NumericField(Gtk.Box):
             self.append(suffix)
 
         drag = Gtk.GestureDrag()
-        drag.connect("drag-begin", self._drag_begin)
-        drag.connect("drag-update", self._drag_update)
+        drag.connect("drag-begin", weakly(self._drag_begin))
+        drag.connect("drag-update", weakly(self._drag_update))
         self.label.add_controller(drag)
         pointer = Gtk.EventControllerMotion()
-        pointer.connect("enter", lambda *_: self.label.set_cursor_from_name("ew-resize"))
-        pointer.connect("leave", lambda *_: self.label.set_cursor_from_name(None))
+        pointer.connect("enter", weakly(self, lambda self, *_: self.label.set_cursor_from_name("ew-resize")))
+        pointer.connect("leave", weakly(self, lambda self, *_: self.label.set_cursor_from_name(None)))
         self.label.add_controller(pointer)
         self.update_property([Gtk.AccessibleProperty.LABEL], [label])
 
@@ -1724,7 +1726,7 @@ class AlignCluster(Gtk.Box):
             button.add_css_class("luma-icon-button")
             button.set_tooltip_text(label)
             button.update_property([Gtk.AccessibleProperty.LABEL], [label])
-            button.connect("clicked", lambda _b, value=action: self.emit("align", value))
+            button.connect("clicked", weakly(self, lambda self, _b, value=action: self.emit("align", value)))
             self.append(button)
             self.buttons[action] = button
 

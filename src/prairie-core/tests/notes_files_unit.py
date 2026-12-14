@@ -86,9 +86,14 @@ class FileTests(unittest.TestCase):
                 note = store.create_note()
                 note = store.update_note(note.id, title='', body='\ufffc\n\ufffc', runs=(file, image))
                 sync = object.__new__(NotesDeltaSync)
+                sync.scope, sync.state, sync.store_path = 'test|laptop', {}, Path(scratch) / 'notes.sqlite3'
                 with mock.patch.object(sync, '_picture_name', return_value=image['src']):
                     runs = sync._runs_for(note.body, ['b' * 64], note)
                 self.assertEqual(runs, (file, image))
                 self.assertEqual(note_attachments(note), ['b' * 64])
             finally:
                 store.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

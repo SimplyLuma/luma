@@ -53,6 +53,7 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens  # noqa: E402
 
 __all__ = [
@@ -785,7 +786,7 @@ class TvNowPlayingPill(_UnitFollower, Gtk.Box):
         # the pill is at most 520 wide: the words take what the sleeve, equaliser and padding leave
         rest = p_["max_width"] - p_["padding_start"] - p_["padding_end"] - p_["sleeve"] - 2 * p_["gap"] - \
             MEDIA["equalizer"]["bars"] * (MEDIA["equalizer"]["bar_width"] + MEDIA["equalizer"]["bar_gap"])
-        self.append(_Capped(words, lambda: rest * self._unit()))
+        self.append(_Capped(words, weakly(self, lambda self: rest * self._unit())))
         self.equalizer = TvEqualizer()
         self.append(self.equalizer)
         self._focused = False

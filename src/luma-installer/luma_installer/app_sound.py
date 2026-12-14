@@ -45,11 +45,13 @@ shows the switch.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
 from pathlib import Path
 
+LOG = logging.getLogger(__name__)
 UNIT = "luma-application-sound"
 UNIT_DIRECTORIES = (Path("/usr/lib/systemd/user"), Path("/etc/systemd/user"))
 FOLDER = "luma-sound"
@@ -153,14 +155,19 @@ def migrate(model=None, *, records=None, flatpaks=None, metadata=None, categorie
     flatpaks = app_permissions.flatpak_apps() if flatpaks is None else flatpaks
     apps = {**records, **flatpaks}
     allowed = []
-    if not first.exists():
-        allowed += _by_kind(model, apps, metadata or _flatpak_metadata, categories or _launcher_categories)
-        _stamp(first, allowed)
-    if not second.exists():
-        kept = keep_recorders(model, apps, recorded() if recorded else recorded_names(),
-                              names or application_names)
-        _stamp(second, kept)
-        allowed += kept
+    try:
+        if not first.exists():
+            allowed += _by_kind(model, apps, metadata or _flatpak_metadata, categories or _launcher_categories)
+            _stamp(first, allowed)
+        if not second.exists():
+            kept = keep_recorders(model, apps, recorded() if recorded else recorded_names(),
+                                  names or application_names)
+            _stamp(second, kept)
+            allowed += kept
+    except app_permissions.StoreUnavailable:
+        # An answer the store could not give may be a "no": nothing is
+        # written, and the pass runs again at the next sign-in.
+        LOG.warning("the permission store did not answer; the microphone is left as it is")
     return allowed
 
 
@@ -172,7 +179,8 @@ def _stamp(path: Path, allowed: list[str]) -> None:
 def _by_kind(model, apps: dict, metadata, categories) -> list[str]:
     from . import app_permissions
     table, entry = app_permissions.PORTAL_DEVICES["microphone"]
-    rows = model.store.lookup(table, entry)
+    rows = model.store.rows(table, entry)
+    uses = model.store.rows(app_permissions.TABLE, "uses")
     allowed = []
     for app, record in apps.items():
         if app in rows:
@@ -180,7 +188,7 @@ def _by_kind(model, apps: dict, metadata, categories) -> list[str]:
         if record.get("format") == "flatpak":
             asks = flatpak_asks(*metadata(app))
         else:
-            asks = "microphone" in model.store.lookup(app_permissions.TABLE, "uses").get(app, []) or \
+            asks = "microphone" in uses.get(app, []) or \
                 suggests_microphone(categories(app, record))
         if asks:
             model.set_device(app, "microphone", True)
@@ -196,14 +204,15 @@ def keep_recorders(model, apps: dict, recorded, names) -> list[str]:
     """Allow the microphone to applications with no row that recorded here before; never removes one."""
     from . import app_permissions
     table, entry = app_permissions.PORTAL_DEVICES["microphone"]
-    rows = model.store.lookup(table, entry)
+    rows = model.store.rows(table, entry)
+    used = model.store.rows(app_permissions.TABLE, "used")
     heard = {_plain(name) for name in recorded if len(_plain(name)) >= 3} | set(recorded)
     allowed = []
     for app, record in apps.items():
         if app in rows:
             continue
         called = {app, *(_plain(name) for name in names(app, record))}
-        if "microphone" in model.used(app) or called & heard - {""}:
+        if any(token.split("@")[0] == "microphone" for token in used.get(app, [])) or called & heard - {""}:
             model.set_device(app, "microphone", True)
             allowed.append(app)
     return allowed

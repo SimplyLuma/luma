@@ -212,6 +212,10 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Mod data goes to the /var the system runs on, also when /var is a subvolume
+  or a file system of its own; it is copied where it can't be a hard link.
+
 * Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.32
 - Turning a desktop Mod off: a template unit is asked about by its loaded
   instances (the GNOME Mod's shell unit rolled every off back); units and

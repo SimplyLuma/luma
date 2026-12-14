@@ -120,7 +120,7 @@ prairie-icon-theme-0.1.0-1.luma.53.fc44.noarch
 # Luma Connect, messaging and accounts
 luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
-luma-continuity-0.1.0-0.71.experiment.fc44.noarch
+luma-continuity-0.1.0-0.72.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
 luma-connect-sync-0.2.1-1.luma.49.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
@@ -163,7 +163,7 @@ luma-vitals-memory-guard-0.1.0-1.luma.20.fc44.noarch
 luma-vitals-crash-evidence-0.1.0-1.luma.20.fc44.noarch
 luma-vitals-power-guard-0.1.0-1.luma.20.fc44.noarch
 luma-vitals-wifi-power-0.1.0-1.luma.20.fc44.noarch
-viola-browser-stable-151.0.7922.72-15.viola8210.native57.creator20261211.1.fc44.x86_64
+viola-browser-stable-151.0.7922.72-15.viola8210.native58.creator20261213.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
 luma-glide-0.1.0-1.luma.7.fc44.x86_64
 luma-beam-0.1.0-1.luma.5.fc44.x86_64

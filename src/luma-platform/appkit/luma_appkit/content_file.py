@@ -41,6 +41,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .action_center import BarAction, make_control  # noqa: E402
@@ -365,7 +366,7 @@ class FileCard(Gtk.Box):
             self.open_button = None
         else:
             self.open_button = OpenButton(self.file, content_type=content_type, small=True,
-                                          on_open=on_open or (lambda: _launch(self, self.file, self.app, self.name)))
+                                          on_open=on_open or (weakly(self, lambda self: _launch(self, self.file, self.app, self.name))))
             self.append(self.open_button)
         self.update_property([Gtk.AccessibleProperty.LABEL], [f"{self.name}, {second}"])
 

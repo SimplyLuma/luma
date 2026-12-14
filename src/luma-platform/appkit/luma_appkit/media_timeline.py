@@ -15,6 +15,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from .icons import icon_name
 from .lumaui_tokens import MEDIA
 
@@ -98,15 +99,15 @@ class Timeline(Gtk.Box):
         self._tool_buttons = {}
         for name, glyph, label in (("select", "mouse-pointer-2", "Select"),
                                    ("blade", "scissors", "Blade")):
-            button = self._icon_button(glyph, label, lambda _b, name=name: self.set_tool(name, emit=True))
+            button = self._icon_button(glyph, label, weakly(self, lambda self, _b, name=name: self.set_tool(name, emit=True)))
             self.tools.append(button)
             self._tool_buttons[name] = button
-        self.snap_button = self._icon_button("magnet", "Snapping", lambda *_: self.set_snapping(not self.snapping, emit=True))
+        self.snap_button = self._icon_button("magnet", "Snapping", weakly(self, lambda self, *_: self.set_snapping(not self.snapping, emit=True)))
         self.tools.append(self.snap_button)
         self.zoom_controls = Gtk.Box(spacing=2)
         self.header.append(self.zoom_controls)
-        self.zoom_controls.append(self._icon_button("zoom-out", "Zoom out", lambda *_: self.set_zoom(self.zoom / 1.25, emit=True)))
-        self.zoom_controls.append(self._icon_button("zoom-in", "Zoom in", lambda *_: self.set_zoom(self.zoom * 1.25, emit=True)))
+        self.zoom_controls.append(self._icon_button("zoom-out", "Zoom out", weakly(self, lambda self, *_: self.set_zoom(self.zoom / 1.25, emit=True))))
+        self.zoom_controls.append(self._icon_button("zoom-in", "Zoom in", weakly(self, lambda self, *_: self.set_zoom(self.zoom * 1.25, emit=True))))
 
         self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
                                            vscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -121,13 +122,13 @@ class Timeline(Gtk.Box):
         self.scroller.set_child(self.surface)
         motion = Gtk.EventControllerMotion()
         motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        motion.connect("motion", self._on_skim)
-        motion.connect("leave", lambda *_: self._emit("skim", None))
+        motion.connect("motion", weakly(self._on_skim))
+        motion.connect("leave", weakly(self, lambda self, *_: self._emit("skim", None)))
         self.surface.add_controller(motion)
         self._render()
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_key)
+        keys.connect("key-pressed", weakly(self._on_key))
         self.add_controller(keys)
 
     @staticmethod
@@ -252,7 +253,7 @@ class Timeline(Gtk.Box):
         ruler.set_size_request(width, RULER_HEIGHT)
         self.surface.put(ruler, 0, 0)
         ruler_click = Gtk.GestureClick()
-        ruler_click.connect("pressed", lambda _g, _n, x, _y: self._emit("seek", min(self.duration, max(0, x / self._pps))))
+        ruler_click.connect("pressed", weakly(self, lambda self, _g, _n, x, _y: self._emit("seek", min(self.duration, max(0, x / self._pps)))))
         ruler.add_controller(ruler_click)
         every = 1 if self._pps > 40 else 5 if self._pps > 18 else 10
         for second in range(0, int(self.duration) + 1, every):
@@ -295,17 +296,17 @@ class Timeline(Gtk.Box):
                 self._class(button, "selected", clip.id in self.selected)
                 self.surface.put(button, round(start * self._pps), top + 3)
                 self._clip_buttons[clip.id] = button
-                button.connect("clicked", lambda _b, c=clip, s=start: self._clip_click(c, s))
+                button.connect("clicked", weakly(self, lambda self, _b, c=clip, s=start: self._clip_click(c, s)))
                 if not getattr(lane, "locked", False):
                     drag = Gtk.GestureDrag()
-                    drag.connect("drag-begin", lambda g, x, y, c=clip, s=start, d=length, w=clip_width: self._drag_begin(g, x, c, s, d, w))
-                    drag.connect("drag-end", lambda g, dx, dy, c=clip: self._drag_end(g, dx, c))
+                    drag.connect("drag-begin", weakly(self, lambda self, g, x, y, c=clip, s=start, d=length, w=clip_width: self._drag_begin(g, x, c, s, d, w)))
+                    drag.connect("drag-end", weakly(self, lambda self, g, dx, dy, c=clip: self._drag_end(g, dx, c)))
                     button.add_controller(drag)
                 if getattr(clip, "transition_after", None):
                     transitions.append((clip, start + length))
             for clip, seam in transitions:
                 transition = self._icon_button("blend", f"Remove {clip.transition_after} transition",
-                                               lambda _b, identifier=clip.id: self._emit("transition_remove", identifier))
+                                               weakly(self, lambda self, _b, identifier=clip.id: self._emit("transition_remove", identifier)))
                 transition.add_css_class("timeline-transition")
                 transition.set_size_request(20, 20)
                 self.surface.put(transition, round(seam * self._pps) - 10, top + 20)

@@ -62,6 +62,10 @@ PHONE_WIDTH = 560
 
 
 class ResponsiveChrome:
+    # A page's own fullscreen hides the chrome; leaving it lays the chrome out again.
+    fullscreen_page = False
+    relayout = False
+
     def __init__(self, host):
         self.host = host
         if not host.mini:
@@ -172,9 +176,12 @@ class ResponsiveChrome:
             for widget in (self.host.forward, self.host.reload, self.download_anchor):
                 widget.set_visible(not dense)
             return GLib.SOURCE_CONTINUE
+        if self.fullscreen_page:
+            return GLib.SOURCE_CONTINUE   # the page has the screen; chrome returns on exit
         phone = not self.host.mini and not self.on_tv() and 0 < self.host.get_width() < PHONE_WIDTH
         compact = not self.host.mini and 0 < self.host.get_width() < COMPACT_WIDTH
-        if phone != self.phone or compact != self.compact:
+        if self.relayout or phone != self.phone or compact != self.compact:
+            self.relayout = False
             focused = self.host.get_focus()
             edit = self.capture_address_edit()
             self.reveal_bar()
@@ -531,7 +538,37 @@ class ResponsiveChrome:
             return GLib.SOURCE_REMOVE
         setattr(self, name, GLib.timeout_add(delay if self._animations() else 0, run))
 
+    def page_fullscreen(self, active):
+        """A page's own fullscreen: the chrome steps aside and the page fills the window."""
+        if active == self.fullscreen_page:
+            return
+        self.fullscreen_page = active
+        host, layout = self.host, self.host.sidebar_layout
+        if active:
+            self.query_generation += 1
+            host.address_suggestions.close()
+            self.center.close_search()
+            self.center.fold()
+            self.panel = None
+            sheet = getattr(self, 'share_sheet', None)
+            if sheet:
+                sheet.close()
+            layout.hide_peek()
+            for widget in (self.center.bar, self.bar_handle, host.title_bar,
+                           layout.fixed, layout.handle, layout.edge):
+                widget.set_visible(False)
+            host.page.grab_focus()
+        else:
+            # Lay the chrome out again for the window's size after fullscreen.
+            self.relayout = True
+            self.bar_hidden = False
+            self.center.bar.set_visible(True)
+            host.title_bar.set_visible(not (host.phone_device and self.phone))
+            self.allocated()
+
     def reveal_bar(self):
+        if self.fullscreen_page:
+            return
         bar = self.center.bar
         tucked = not bar.get_visible() or bar.has_css_class('viola-bar-tucked')
         self.bar_hidden = False
@@ -593,7 +630,7 @@ class ResponsiveChrome:
         return None
 
     def page_scrolled(self, dx, dy):
-        if abs(dy) < abs(dx) or not dy or self.on_tv():
+        if abs(dy) < abs(dx) or not dy or self.on_tv() or self.fullscreen_page:
             return  # (on a TV the bar is on demand: LumaUI puts it away)
         # Scrolling the page ends address editing before chrome retreats.
         if self.host.address_focused():

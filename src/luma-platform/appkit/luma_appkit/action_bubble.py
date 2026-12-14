@@ -38,6 +38,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .action_center import SEPARATOR, BarAction, make_control  # noqa: E402
@@ -152,7 +153,7 @@ class SelectionBubble(Gtk.Box):
                 self._buttons[item.icon] = widget
             self.append(widget)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._bubble_key)
+        keys.connect("key-pressed", weakly(self._bubble_key))
         self.add_controller(keys)
         self._track(view)
 
@@ -207,23 +208,23 @@ class SelectionBubble(Gtk.Box):
 
     def _track(self, view: Gtk.Widget) -> None:
         legacy = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        legacy.connect("event", self._view_event)
+        legacy.connect("event", weakly(self._view_event))
         view.add_controller(legacy)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._view_key)
+        keys.connect("key-pressed", weakly(self._view_key))
         view.add_controller(keys)
         if isinstance(view, Gtk.TextView):
             buffer = view.get_buffer()
-            buffer.connect("mark-set", self._mark_set)
-            buffer.connect("changed", lambda *_a: self.hide())
-            view.connect("notify::vadjustment", lambda *_a: self._watch_scroll())
+            buffer.connect("mark-set", weakly(self._mark_set))
+            buffer.connect("changed", weakly(self, lambda self, *_a: self.hide()))
+            view.connect("notify::vadjustment", weakly(self, lambda self, *_a: self._watch_scroll()))
             self._watch_scroll()
 
     def _watch_scroll(self) -> None:
         adjustment = getattr(self.view, "get_vadjustment", lambda: None)()
         if adjustment is not None and not getattr(adjustment, "_lumaui_bubble", False):
             adjustment._lumaui_bubble = True
-            adjustment.connect("value-changed", lambda *_a: self.hide())
+            adjustment.connect("value-changed", weakly(self, lambda self, *_a: self.hide()))
 
     def _view_event(self, _controller: Gtk.EventControllerLegacy, event: Gdk.Event) -> bool:
         if event is None:
@@ -487,17 +488,17 @@ class FloatingMenu(Gtk.Box):
                 if getattr(row, "shortcut", None):
                     button.update_property([Gtk.AccessibleProperty.KEY_SHORTCUTS], [row.shortcut])
                 button.update_property([Gtk.AccessibleProperty.LABEL], [name])
-                button.connect("clicked", self._activated, row)
+                button.connect("clicked", weakly(self._activated), row)
                 self.buttons.append(button)
                 self.append(button)
                 target = button
             if target is None:
                 continue
             hover = Gtk.EventControllerMotion()
-            hover.connect("enter", lambda _c, _x, _y, b=target, r=row: self._hover(b, r))
+            hover.connect("enter", weakly(self, lambda self, _c, _x, _y, b=target, r=row: self._hover(b, r)))
             target.add_controller(hover)
         motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self._motion)
+        motion.connect("motion", weakly(self._motion))
         self.add_controller(motion)
 
     # ── opening ─────────────────────────────────────────────────────────
@@ -549,7 +550,7 @@ class FloatingMenu(Gtk.Box):
             return self
         catcher = Gtk.Box(hexpand=True, vexpand=True)
         click = Gtk.GestureClick(button=0)
-        click.connect("released", lambda *_a: self.close())
+        click.connect("released", weakly(self, lambda self, *_a: self.close()))
         catcher.add_controller(click)
         self._catcher = catcher
         host.add_overlay(catcher)
@@ -572,7 +573,7 @@ class FloatingMenu(Gtk.Box):
             prefer = side or ("above" if rect.y > host.get_height() * 0.5 else "below")
             float_at(host, self, rect, prefer=prefer, align=align, offset=8, edge=edge, flip=side is None)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         if root is not None:
             root.add_controller(keys)
             self._keys = keys
@@ -846,7 +847,7 @@ class FloatingMenu(Gtk.Box):
                 cell.set_child(box)
                 extra = row.description or row.note
                 cell.update_property([Gtk.AccessibleProperty.LABEL], [f"{row.label}, {extra}" if extra else row.label])
-                cell.connect("clicked", lambda _b, r=row: self._grown_chosen(r))
+                cell.connect("clicked", weakly(self, lambda self, _b, r=row: self._grown_chosen(r)))
                 first = first or cell
             if whole and column > 0:
                 line, column = line + 1, 0
@@ -855,8 +856,8 @@ class FloatingMenu(Gtk.Box):
             if whole or column == columns:
                 line, column = line + 1, 0
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, keyval, _code, _state:
-                     keyval == Gdk.KEY_Escape and (self.close() or True))
+        keys.connect("key-pressed", weakly(self, lambda self, _c, keyval, _code, _state:
+                     keyval == Gdk.KEY_Escape and (self.close() or True)))
         grid.add_controller(keys)
         host.append(grid)
         self._grown = grid
@@ -962,9 +963,10 @@ class SearchMenu(FloatingMenu):
         self.command_buttons = []
         self._selected = 0
         self._on_cancel = on_cancel
+        super().__init__([MenuSection(content)], label=label)
         for row in self.command_rows:
             item = RichMenuItem(row.label, icon=row.icon,
-                                on_activate=lambda r=row: self._run(r))
+                                on_activate=weakly(self, lambda self, r=row: self._run(r)))
             button = item.menu_widget(lambda: None)
             self.command_buttons.append(button)
             content.append(button)
@@ -972,10 +974,9 @@ class SearchMenu(FloatingMenu):
         from .content_type import apply_type
         apply_type(self.empty, "caption", muted=True)
         content.append(self.empty)
-        super().__init__([MenuSection(content)], label=label)
-        self.field.entry.connect("changed", lambda *_a: self._filter())
+        self.field.entry.connect("changed", weakly(self, lambda self, *_a: self._filter()))
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.field.add_controller(keys)  # also owns keys in the shared mobile panel
         self._filter()
 
