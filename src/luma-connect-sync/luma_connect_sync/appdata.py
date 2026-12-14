@@ -1289,7 +1289,8 @@ class AppData(Journal, Versions, OldPlace):
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
         no common state. In another folder than was synced last, everything of that state has to be there, or a database
         with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same
-        one: a database in another file with half of the rows at most, or most of the files gone while the app didn't run;
+        one: nothing is as it was and a database is another file with half of the rows at most (any doubt says no, as in
+        startedover.py: then it is a change), or most of the files are gone while the app didn't run;
         an empty one has its own rule (_emptied)."""
         base = base.get("given") or base.get("chosen") or base          # what the folder was given last
         gone, changed, count = self._gone(base, look)
@@ -1297,7 +1298,8 @@ class AppData(Journal, Versions, OldPlace):
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
         now, rows = look.get("_rows") or {}, self._rows(target)
-        for rel in changed:
+        stayed = not moved and len(gone) + len(changed) < count         # some apps write their database as a new file each time
+        for rel in [] if stayed else changed:
             here, known = now.get(rel), rows.get(rel)
             same = shares(known[2], here[2], 1 if moved else 0.51) if known and here and (known[2] or not moved) else None
             if moved and not same or same is False and here[1] != known[1]:     # type: ignore[index]
