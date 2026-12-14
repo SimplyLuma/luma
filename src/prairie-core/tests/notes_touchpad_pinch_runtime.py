@@ -105,6 +105,52 @@ class TouchpadPinch(T.TouchTest):
     def test_touchpad_pinch_zooms_pages_at_the_pointer(self):
         self.check('pages')
 
+    # Ctrl and the wheel, the pointer still
+    def wheel(self, steps):
+        rig, name, iface = T.RIG, 'org.gnome.Mutter.RemoteDesktop', 'org.gnome.Mutter.RemoteDesktop.Session'
+        key = lambda down: rig._call(name, rig.rd_session, iface, 'NotifyKeyboardKeycode',
+                                     GLib.Variant('(ub)', (29, down)), None)
+        for _ in range(2):                           # mutter adds its keyboard with the first key, GTK binds it later
+            key(True)
+            pump(.1)
+            key(False)
+            pump(.1)
+        key(True)
+        pump(.1)
+        for _ in range(abs(steps)):
+            rig._call(name, rig.rd_session, iface, 'NotifyPointerAxisDiscrete',
+                      GLib.Variant('(ui)', (0, -1 if steps > 0 else 1)), None)
+            pump(.012)                               # a quick turn: steps between a layout and the next motion
+        key(False)
+        pump(.5)
+
+    def check_wheel(self, layout):
+        if layout != 'scroll':
+            self.w._set_ink_layout(layout)
+            pump(.6)
+        mx, my = self.middle_of_note()
+        at = (mx + 40, my - 60)
+        self.move_pointer(at[0] - 20, at[1])
+        self.move_pointer(*at)
+        if layout != 'canvas':
+            self.ink.set_zoom(2.0)                       # wider than the window: narrower, it stays centred
+            pump(.6)
+        z0, held = self.ink.frame.zoom, self.ink.sheet_point(*self.frame_xy(*at))
+        self.wheel(12)
+        self.assertGreater(self.ink.frame.zoom, z0 * 1.5, f'{layout}: Ctrl and the wheel did not zoom')
+        now = self.ink.sheet_point(*self.frame_xy(*at))
+        off = [(a - b) * self.ink.frame.scale for a, b in zip(now, held)]
+        self.assertLess(math.hypot(*off), 4, f'{layout}: the point under the pointer moved by {off} px')
+
+    def test_ctrl_wheel_zooms_canvas_at_the_still_pointer(self):
+        self.check_wheel('canvas')
+
+    def test_ctrl_wheel_zooms_scroll_at_the_still_pointer(self):
+        self.check_wheel('scroll')
+
+    def test_ctrl_wheel_zooms_pages_at_the_still_pointer(self):
+        self.check_wheel('pages')
+
 
 def load_tests(loader, _tests, _pattern):
     """Only this module's tests (TouchTest's own run in notes_touch_runtime)."""

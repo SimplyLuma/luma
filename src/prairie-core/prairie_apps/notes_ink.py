@@ -1066,12 +1066,6 @@ class NoteInk:
         from .notes_picture_edit import PictureEdit
         self.pictures = PictureEdit(self)        # choose, resize, move, turn, crop pictures by hand
         self._pinch_from = None
-        self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
-        pointer = Gtk.EventControllerMotion()
-        pointer.connect("motion", self._pointer_moved)
-        pointer.connect("enter", self._pointer_moved)
-        pointer.connect("leave", lambda *_: setattr(self, "_pointer", None))
-        self.widget.add_controller(pointer)
         zoom_keys = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         zoom_keys.connect("scroll", self._ctrl_scroll)
         self.widget.add_controller(zoom_keys)
@@ -2954,11 +2948,23 @@ class NoteInk:
         state = controller.get_current_event_state()
         if not state & _gtk()[0].ModifierType.CONTROL_MASK:
             return False
-        self.set_zoom(self.frame.zoom * (1.1 ** -dy), at=self._pointer)
+        self.set_zoom(self.frame.zoom * (1.1 ** -dy), at=self._pointer_now())
         return True
 
-    def _pointer_moved(self, _motion, x, y) -> None:
-        self._pointer = (x, y)
+    def _pointer_now(self) -> tuple[float, float] | None:
+        """The pointer over the note now, in frame pixels. Asked of the surface at each step, not kept from
+        the last motion: a zoom step moves the note under a still pointer and no motion follows it."""
+        native = self.frame.get_native()
+        # The seat's pointer: asking for the event's own (physical) device crashes in GTK's Wayland code.
+        device = native.get_display().get_default_seat().get_pointer() if native is not None else None
+        if device is None:
+            return None
+        ok, x, y, _state = native.get_surface().get_device_position(device)
+        if not ok:
+            return None
+        tx, ty = native.get_surface_transform()
+        found = native.translate_coordinates(self.frame, x - tx, y - ty)
+        return (found[1], found[2]) if len(found) == 3 else found
 
     # ── touch (notes_touch.TouchRouter owns every finger on the note) ──
     def own_touch(self, scroller):
