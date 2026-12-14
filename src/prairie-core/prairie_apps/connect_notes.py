@@ -757,8 +757,11 @@ class NotesDeltaSync:
                         continue  # Unchanged there; the change here goes up.
                     if known is None and not self._holds(store, note_id, etag):
                         # Nothing says which is the later one: the host's is the page, this one stays beside it.
-                        if keep_other_copy(store, mine) is not None:
+                        copy = keep_other_copy(store, mine)
+                        if copy is not None:
                             counts["kept"] += 1
+                            if record["withheld"].get(note_id) == mine.modified_at:
+                                record["withheld"][copy.id] = copy.modified_at      # written for another account
                         if self._take(store, item, mine):
                             counts["received"] += 1
                         else:
