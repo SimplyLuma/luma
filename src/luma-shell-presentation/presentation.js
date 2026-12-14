@@ -361,6 +361,7 @@ export class Presentation {
             }
         });
         this._connect(global.window_manager, 'map', (_manager, actor) => {
+            this._tasks.mapped(actor.meta_window);
             if (this.mode !== 'desktop' && !Main.sessionMode.isLocked &&
                 this._manage(actor.meta_window)) {
                 this._home.hide();
