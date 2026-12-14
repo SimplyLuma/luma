@@ -717,8 +717,8 @@ def _single_mark_script(character: str) -> bool:
 def avatar_initials(name: str) -> str:
     """The initials a name is recognised by, or "" when it has none worth showing.
 
-    First letters of the first and last words ("Nick McMillan" is NM, "Nick"
-    is N), ignoring punctuation, emoji and honorifics ("(Mom) ❤️" is M, "Dr.
+    First letters of the first and last words ("Sam Rivera" is SR, "Sam"
+    is S), ignoring punctuation, emoji and honorifics ("(Mom) ❤️" is M, "Dr.
     Priya Raman" is PR). Scripts written without initials show the name's first
     character ("李小龙" is 李). Digits and symbols alone have no initials.
     """

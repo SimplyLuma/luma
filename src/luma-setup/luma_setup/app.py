@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         return application.run(argv[:1])
     if "--welcome" in argv:
         from .welcome import pending
-        welcome = pending() if not system.fixture() else dict(system.fixture().get("welcome", {"full_name": "Nick McMillan", "lift": False}))
+        welcome = pending() if not system.fixture() else dict(system.fixture().get("welcome", {"full_name": "Sam Rivera", "lift": False}))
         if welcome is None:
             return 0   # done, or never asked for
         application.welcome = welcome
