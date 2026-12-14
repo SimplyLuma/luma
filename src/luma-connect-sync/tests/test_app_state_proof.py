@@ -27,16 +27,16 @@ class OneAppsTrouble(unittest.TestCase):
 
     def pass_(self, error: Exception | None) -> dict[str, str]:
         dev = self.files.dev["Desk"]
-        real = dev.appdata.sync_app
+        real = dev.appdata._sync_app
 
-        def call(target, **kw):
+        def call(target, *args):
             if error and target.app == "org.example.A":
                 raise error
-            return real(target, **kw)
+            return real(target, *args)
         me = types.SimpleNamespace(hub=dev.hub, local=dev.local, appdata=dev.appdata, watcher=types.SimpleNamespace(quiet=lambda _a: True, wait_for=lambda _a: None),
                                    emit=lambda *_a: None, _ask_for_update=lambda *_a: None)
         with mock.patch.object(appdata, "targets", lambda _d="": self.targets), mock.patch.object(sync, "_held", lambda *_a: False), \
-                mock.patch.object(sync.apps, "flatpak_build", lambda _a: ("", 0)), mock.patch.object(dev.appdata, "sync_app", call):
+                mock.patch.object(sync.apps, "flatpak_build", lambda _a: ("", 0)), mock.patch.object(dev.appdata, "_sync_app", call):
             try:
                 sync.Sync.sync_appdata(me)
             except type(error) if error else ():
