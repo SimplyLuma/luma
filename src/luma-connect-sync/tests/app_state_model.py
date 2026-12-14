@@ -339,15 +339,23 @@ class Oracle:
                 self.nodes[number].parents.add(other)
         return number
 
-    def found(self, device: str, seen: Content, where: str, synced: bool = False) -> None:
+    def found(self, device: str, seen: Content, where: str, synced: bool = False, taking: Content | None = None, gone: set[str] = frozenset()) -> None:
         """The folder as it is after Sync was at work. Faults when no device made it and it is no allowed combination."""
+        # A stop while ``taking`` a state: with the large files ``gone`` that were in the folder, it isn't the state before any more,
+        # whatever else the two have in common. It is the one taken, whole, or nothing that may be found there.
         before = self.at.get(device, 0)
+        if gone and taking is not None and self.matches(taking, seen) and (number := self.by.get(key(taking))) is not None:
+            self.nodes[number].been.add(device)
+            self.at[device] = number
+            return
         number = self.known(seen, self.account if synced and self.matches(self.nodes[self.account].content, seen) else before)
         if number is None and (made := self.combination(seen)) is not None:
             number = self.made(made, device)
         if number is None:
             raise Fault("mix", f"{where}: {device} has a folder no device ever made\n      {show(seen)}\n"
                                f"      before: {show(self.nodes[before].content)}")
+        if missing := gone & set(self.nodes[number].content.values()):
+            raise Fault("mix", f"{where}: {device}'s folder is the one before, without its {sorted(missing)}\n      {show(seen)}")
         self.nodes[number].been.add(device)
         self.at[device] = number
 
