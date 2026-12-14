@@ -17,6 +17,8 @@ the host's version.
   state are not of the same time, and the count says which is the older one.
 - ``sync-apart``: {page: its modified_at}, the pages written here while another account was signed in
   (``withheld`` in the state), so that they stay here when the state is lost.
+- ``sync-owner``: {account, sign_ins}, hashes: the account this library syncs with, and the sign-ins on this device
+  it was used under since it was last checked (connect_library). A backup that is put back may say others.
 
 The standalone app keeps ``at`` and ``past`` in its acknowledgements
 (``cloud-ack:``), which are in the library already.
@@ -27,7 +29,7 @@ import hashlib
 import json
 import os
 
-ROW, LIBRARY, APART = "sync-version:", "sync-library", "sync-apart"
+ROW, LIBRARY, APART, OWNER = "sync-version:", "sync-library", "sync-apart", "sync-owner"
 PAST = 64
 FIELDS = ("etag", "sent", "meta", "lossy")
 
@@ -98,6 +100,29 @@ def put_apart(store, pages: dict[str, str]) -> None:
         with store.connection:
             store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                                      (APART, json.dumps(pages, sort_keys=True)))
+
+
+def owner(store) -> dict | None:
+    row = store.connection.execute("SELECT value FROM metadata WHERE key=?", (OWNER,)).fetchone()
+    said = _read(row[0]) if row else None
+    return said if isinstance(said, dict) and isinstance(said.get("account"), str) and isinstance(said.get("sign_ins"), list) else None
+
+
+def put_owner(store, account: str, sign_ins: list[str], mark: str = "") -> None:
+    said = {"account": account, "sign_ins": sign_ins, **({"mark": mark} if mark else {})}
+    if said != owner(store):
+        with store.connection:
+            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                     (OWNER, json.dumps(said, sort_keys=True)))
+
+
+def used(store, sign_in: str) -> dict:
+    """The library, also when nobody knows whose, is used under this sign-in from now on."""
+    said = owner(store) or {"account": "", "sign_ins": []}
+    if sign_in not in said["sign_ins"]:
+        said["sign_ins"].append(sign_in)
+        put_owner(store, said["account"], said["sign_ins"], said.get("mark", ""))
+    return said
 
 
 def renew_library(connection, *seen) -> list:

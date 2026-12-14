@@ -238,6 +238,7 @@ class NotesDeltaSync:
         # changed here in that time that couldn't be dealt with yet; after the first pass only those are looked at.
         self.away = away
         self.left: set[str] = set()
+        self.library_mark: str | None = None       # of the library this pass was allowed to sync (connect_library.py)
         self._waiting: set[str] = set()
         self.address = address
         self.token = token
@@ -443,9 +444,15 @@ class NotesDeltaSync:
         self.revived, self.recalled, self._written = set(), set(), False
         store = NotesStore(self.store_path)
         try:
+            self.same_library(store)
             self.versions, here = notes_versions.rows(store), notes_versions.library(store)
+            when = dict(store.connection.execute("SELECT id,modified_at FROM notes"))
             for note_id, written in notes_versions.apart(store).items():
-                if note_id not in acked:
+                if when.get(note_id) == written:
+                    # As it was written then, also when it was edited since, and this library then put back.
+                    acked.pop(note_id, None)
+                    record["withheld"][note_id] = written
+                elif note_id not in acked:
                     record["withheld"].setdefault(note_id, written)
             self.other_library = here != mine
             older = bool(mine) and (here is None or here[0] <= mine[0] and here != mine)
@@ -567,11 +574,17 @@ class NotesDeltaSync:
                 return None
         return self._since is not None and item["id"] not in self._since
 
+    def same_library(self, store: NotesStore) -> None:
+        from .connect_sync import ConnectError
+        if self.library_mark and (notes_versions.owner(store) or {}).get("mark") != self.library_mark:
+            raise ConnectError("The Notes library was replaced during this sync. The next sync looks at it first.")
+
     def _exchange(self) -> dict | None:
         from .connect_sync import ConnectError
         acked: dict[str, dict] = self.record["notes"]
         store = NotesStore(self.store_path)
         try:
+            self.same_library(store)
             withheld = self.record["withheld"]
             live = [note for note in store.list_notes()
                     if note.id not in self._waiting and withheld.get(note.id) != note.modified_at]

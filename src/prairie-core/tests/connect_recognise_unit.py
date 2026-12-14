@@ -168,6 +168,8 @@ class Case(ret.DavReturn):
             path.unlink()
         (directory / ".sync.lock").touch()
         sync._save_state({}, self.env)
+        with self.store().connection as database:
+            database.execute("DELETE FROM metadata WHERE key='sync-owner'")
 
     def same_in_b(self):
         """The released version let A's library into B."""

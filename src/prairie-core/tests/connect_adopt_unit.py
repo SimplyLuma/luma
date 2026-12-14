@@ -69,6 +69,9 @@ class Adopt(cut.Dav):
         (directory / "libraries.json").unlink(missing_ok=True)
         (directory / ".sync.lock").touch()
         sync._save_state({}, self.env)
+        if sync.notes_store_path(self.env).exists():
+            with self.store().connection as database:
+                database.execute("DELETE FROM metadata WHERE key='sync-owner'")     # it didn't say whose the library is
 
     def ask(self):
         row = {s["id"]: s for s in sync.status(environment=self.env, http=self.hub)["services"]}

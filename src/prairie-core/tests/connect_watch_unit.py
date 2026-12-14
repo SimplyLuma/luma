@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import threading
@@ -239,7 +240,7 @@ class SharingAccessTests(unittest.TestCase):
         self.notes_path = self.root/'notes.sqlite3'
         with contextlib.closing(NotesStore(self.notes_path)) as store:
             self.note = store.create_note(title='Owned page', body='Keep this local content')
-        self.notes_bytes = self.notes_path.read_bytes()
+        self.notes_bytes = self.library()
         sync._save_state({self.scope+'|revision': 2, self.scope+'|collaboration-revision': 2}, self.env)
         self.enabled = {'notes': True, 'contacts': True, 'calendar': False, 'photos': False,
             'world-clocks': False, 'weather-places': False, 'messages': False, 'calls': False,
@@ -265,9 +266,14 @@ class SharingAccessTests(unittest.TestCase):
         return sync.push(environment=self.env, notes_path=self.notes_path,
             contacts_loader=lambda: (self.contact,), out=io.StringIO(), **kwargs)
 
+    def library(self):
+        """Everything in it but whose it is, which the pass notes before it asks for anything."""
+        with contextlib.closing(sqlite3.connect(self.notes_path)) as database:
+            return [line for line in database.iterdump() if "'sync-owner'" not in line]
+
     def unchanged_local_data(self):
         self.assertEqual(sync.device_file(self.env).read_bytes(), self.identity_bytes)
-        self.assertEqual(self.notes_path.read_bytes(), self.notes_bytes)
+        self.assertEqual(self.library(), self.notes_bytes)
         self.assertEqual(sync.load_identity(self.env), self.identity)
         self.assertEqual(sync.device_file(self.env).stat().st_mode & 0o777, 0o600)
 

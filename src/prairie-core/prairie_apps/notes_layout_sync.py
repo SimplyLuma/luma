@@ -253,5 +253,7 @@ class NotesLayoutSync:
             accepted = {key:_known_fields(item) for key,item in self.validate(result.get('items')).items()}
             if any(accepted.get(key)!=item for key,item in shown.items()):
                 raise ConnectError('The Hub did not confirm the folder layout.')
-        with store.connection:
-            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(json.dumps(current,allow_nan=False),))
+        layout = json.dumps(current,allow_nan=False)
+        if not row or row[0] != layout:     # any write in the library starts the next pass
+            with store.connection:
+                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(layout,))
