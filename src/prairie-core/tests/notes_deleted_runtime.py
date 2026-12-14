@@ -759,7 +759,7 @@ class OpenPageClearedTests(NoticeTests):
 
 
 class PhoneOpenPageClearedTests(OpenPageClearedTests):
-    phone = True
+    size = (402, 874)
 
 
 class PhoneOpenPageDeletedTests(OpenPageDeletedTests):

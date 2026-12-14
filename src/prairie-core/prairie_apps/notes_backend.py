@@ -656,9 +656,12 @@ class NotesStore:
         self._clear_copies()
         try:
             _scrub(self.connection)
+            self.connection.execute("PRAGMA busy_timeout=0")        # it would keep writers waiting while it waits
             self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         except sqlite3.Error as error:
             print(f"luma-notes: remnants in the library stay until the next look: {error}", file=sys.stderr)
+        finally:
+            self.connection.execute("PRAGMA busy_timeout=5000")
 
     def copies(self) -> list[str]:
         """The safety copies beside the library (_backup_before_v70_write)."""
