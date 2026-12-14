@@ -181,7 +181,8 @@ class Review(big.test_sync.Base):
                 zone = self.a.engine.zone(target.zone)["zone"]
                 self.a.engine.refresh_zones()
                 self.a.engine.fetch(target.zone)
-                stored = self.a.appdata.store_manifest(zone, bad, None)
+                with mock.patch.object(appdata.records, "write_state", lambda m: json.dumps(m, sort_keys=True).encode()):      # as a device writes it that checks nothing
+                    stored = self.a.appdata.store_manifest(zone, bad, None)
                 self.a.engine.save(target.zone, "head", {"snapshot": stored["_snapshot"], "manifest": stored["_blobs"], "device": "a", "owner": target.owner,
                                                          "device_name": "Desktop", "created": 1, "state": bad["state"]})
                 self.b.engine.refresh_zones()

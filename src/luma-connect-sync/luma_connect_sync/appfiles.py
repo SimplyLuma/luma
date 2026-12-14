@@ -8,11 +8,11 @@ import hashlib
 import os
 import random
 import shutil
-import sqlite3
 import stat
 import time
 from pathlib import Path
 
+from . import digests
 from .appstate import Entry, LARGE as TOO_LARGE, State, content_id, covered
 from .apptargets import SETTINGS_KEYFILES, SQLITE_SUFFIXES, safe_relative
 from .appuse import Use, parse as parse_use
@@ -218,48 +218,18 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
-SAMPLE = 64                      # this many rows of a database are remembered, by digest (shares)
-
-
 def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -> str | None:
-    """What is in a SQLite database (read_database)."""
-    return read_database(folder, rel, members, scratch)[0]
-
-
-def read_database(folder: Path, rel: str, members: list[str], scratch: Path) -> tuple[str | None, list[str] | None]:
-    """What is in a SQLite database: its tables and rows, not how the file holds them, with what is still in its log; and
-    the SAMPLE rows with the smallest digests. Read from a copy. None where it can't be told (another kind of database,
-    a module this device hasn't)."""
+    """What is in the SQLite database ``rel`` (digests.Digests.database), read once and noted nowhere else than in
+    ``scratch``. None where it can't be told."""
     scratch.mkdir(mode=0o700)
+    root, known = digests.open_folder(folder), digests.Digests(scratch / "digests.db")
     try:
-        for member in members:
-            if not member.endswith("-shm"):
-                shutil.copyfile(folder / member, scratch / ("db" + member[len(rel):]), follow_symlinks=False)
-        with contextlib.closing(sqlite3.connect(scratch / "db")) as db:
-            db.text_factory = bytes
-            digest, sample = hashlib.sha256(), set()
-
-            def add(row: tuple, table: bytes | None = None) -> None:
-                line = b"".join(f"{type(value).__name__}:{len(data)}:".encode() + data for value in row
-                                for data in (value if isinstance(value, bytes) else repr(value).encode(),)) + b"\n"
-                digest.update(line)
-                if table is not None:
-                    sample.add(hashlib.sha256(table + b"\n" + line).hexdigest()[:16])
-                    if len(sample) > SAMPLE * 64:
-                        sample.difference_update(sorted(sample)[SAMPLE:])
-            for pragma in ("user_version", "application_id", "encoding"):
-                add(db.execute(f"PRAGMA {pragma}").fetchone())
-            tables = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-            for row in tables:
-                add(row)
-                if row[0] == b"table" and not (row[3] or b"").upper().startswith(b"CREATE VIRTUAL"):
-                    name = row[1].decode().replace('"', '""')
-                    for values in db.execute(f'SELECT * FROM "{name}" NOT INDEXED'):
-                        add(values, row[1])
-            return digest.hexdigest(), sorted(sample)[:SAMPLE]
-    except (sqlite3.Error, OSError, UnicodeDecodeError):
-        return None, None
+        return known.database(root, rel, {member: os.lstat(folder / member) for member in members}).digest or None
+    except (OSError, digests.Changed, digests.Unreadable):
+        return None
     finally:
+        known.close()
+        os.close(root)
         remove_tree(scratch)
 
 
@@ -268,7 +238,7 @@ def shares(before: list[str] | None, now: list[str] | None) -> bool | None:
     None: its sample doesn't tell."""
     if before is None or now is None:
         return None
-    if len(now) == SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
+    if len(now) >= digests.SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
         before = [row for row in before if row <= now[-1]]
         if not before:
             return None
@@ -311,7 +281,7 @@ def state_of(manifest: dict | None, arch: str | None, *, here: str = "", known: 
             files[f"dconf:{path}"] = Entry(hashlib.sha256(dump.encode()).hexdigest(), len(dump), 0, "settings")
     emptied = bool(manifest.get("emptied")) and not files
     return State(manifest.get("state") or content_id(files, None, emptied), manifest.get("parent") or "", manifest.get("device") or "",
-                 parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied)
+                 parse_use(manifest.get("used")) if judged else _use(manifest.get("used")), files, left, emptied, frozenset(manifest.get("tied") or ()))
 
 
 def _use(value: object) -> Use | None:

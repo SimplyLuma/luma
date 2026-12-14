@@ -47,7 +47,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from . import apps, crypto
+from . import appdata_records as records, apps, crypto, digests
 from .appdisk import sync_folder, sync_tree
 from .account import SyncStateError
 from .appstate import Act, covered, decide, Decision, DEVICE, EXCLUDED, State, UNREADABLE
@@ -58,7 +58,7 @@ from .apptargets import (
     strip_window_state, Target, TOP_ONLY
 )
 from .appfiles import (
-    _bytes_key, _device_names, _inode, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, database_files, read_database, shares,
+    _bytes_key, _device_names, _inode, _names, _part_ok, _stat_key, AHEAD, apart, BLOCK, database_digest, database_files, shares,
     device_files, elf_arch, everything, LARGE, MANIFEST_PIECE, manifest_state, maybe_binary, open_beneath, open_folder,
     open_verified, PACK_LIMIT, pieces, remove_tree, SnapshotAborted, state_of, travels, unit_of, Uploads, view, without
 )
@@ -70,6 +70,7 @@ from .hub import HubError
 
 MAX_FILE = 1024 ** 3             # a larger file is in the state by name, size and digest, and stays where it is
 QUIET_SECONDS = 20
+LOCKS = re.compile(r"(?i)\.?lock(file)?|journal|.*[-.](lock|lck|journal|wal|shm)|.*\.mdb-lock")
 PLACE = 3                        # which place in the account app data uses; every device's list of apps says it (sync.py)
 LINE = 40                        # how many states before it the account's state names: a device that was stopped finds its own
 
@@ -178,44 +179,14 @@ def _file_ok(entry: dict, here: bool) -> bool:
         ("p" not in entry and here or sum(p[3] for p in parts) == size)
 
 
-def check_manifest(target: Target, manifest: dict, here=()) -> dict:
-    """Refuse a manifest that names another owner or app, or a path that leaves the folder; drop links out of it and
-    dconf paths that aren't the app's own. ``here``: files of this device's own folder, which have no pieces yet."""
-    files = manifest.get("files")
-    if not isinstance(files, dict):
-        raise SnapshotAborted("the manifest has no file list")
-    if manifest.get("app") != target.app or manifest.get("owner") != target.owner:
-        raise SnapshotAborted("the manifest belongs to another app or publisher")
-    links = set()
-    clean = {}
-    for rel, entry in files.items():
-        if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") not in {"f", "d", "l"}:
-            raise SnapshotAborted("the manifest names a path outside the app's folder")
-        if entry["t"] == "l":
-            if not safe_link(rel, entry.get("to")):
-                continue
-            links.add(rel)
-        if entry["t"] == "f" and not _file_ok(entry, rel in here):
-            raise SnapshotAborted("the manifest describes a file it can't hold")
-        clean[rel] = entry
-    for rel in clean:
-        parts = rel.split("/")
-        if any("/".join(parts[:i]) in links for i in range(1, len(parts))):
-            raise SnapshotAborted("the manifest puts a file below a symlink")
-    arch_files: dict[str, dict] = {}
-    for arch, entries in (manifest.get("arch_files") or {}).items():
-        if not isinstance(arch, str) or not isinstance(entries, dict) or len(arch) > 32:
-            raise SnapshotAborted("the manifest's per-CPU files are malformed")
-        for rel, entry in entries.items():
-            if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") != "f" or not _file_ok(entry, rel in here):
-                raise SnapshotAborted("the manifest describes a file it can't hold")
-            parts = rel.split("/")
-            if any("/".join(parts[:i]) in links for i in range(1, len(parts) + 1)):
-                raise SnapshotAborted("the manifest puts a file below a symlink")
-        arch_files[arch] = dict(entries)
-    allowed = allowed_dconf(target.app) if target.kind == "flatpak" else set()
-    dconf = {path: dump for path, dump in (manifest.get("dconf") or {}).items() if path in allowed and isinstance(dump, str)}
-    return {**manifest, "files": clean, "arch_files": arch_files, "dconf": dconf}
+def check_manifest(target: Target, manifest: dict | bytes, here=(), snapshot: str | None = None) -> dict:
+    """A state of this app as the account or this device has it, checked completely (appdata_records). ``here``: files of
+    this device's own folder, which have no pieces yet."""
+    try:
+        return records.read_state(manifest, app=target.app, owner=target.owner, dconf=allowed_dconf(target.app) if target.kind == "flatpak" else (),
+                                  here=here, snapshot=snapshot)     # type: ignore[return-value]
+    except records.BadRecord as error:
+        raise SnapshotAborted(str(error)) from None
 
 
 # ---------------------------------------------------------------- opening files beneath the folder (review M3)
@@ -351,6 +322,7 @@ class AppData(Journal, Versions, OldPlace):
         self.patterns = excludes()
         self.arch = apps.native_arch()
         self.versions_root = Path.home() / ".local/share/luma/connect-sync/versions"
+        self.digests = digests.Digests(self.root / "digests.db")
         self._uses = 0
         self.use_log = UseLog(local, device)        # appuse_source.py tells it, the Hub's answers give it the time
         engine.hub.on_time = self.use_log.server_time
@@ -572,6 +544,7 @@ class AppData(Journal, Versions, OldPlace):
             if own:
                 arch_files[self.arch] = own
             manifest = {"v": 3, "parent": (base or {}).get("state", ""), "used": look["used"], "left_out": look["left_out"], "emptied": look["emptied"],
+                        "merged": look["merged"], "tied": look["tied"],
                         "app": target.app, "owner": target.owner, "kind": target.kind, "files": files, "arch_files": arch_files,
                         "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
                         "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
@@ -624,7 +597,7 @@ class AppData(Journal, Versions, OldPlace):
     def store_manifest(self, zone: str, manifest: dict, parent: str | None, uploads: Uploads | None = None) -> dict:
         """The manifest as padded pieces; its id is the hash of its canonical form."""
         clean = {key: value for key, value in manifest.items() if not key.startswith("_")}
-        body = json.dumps(clean, sort_keys=True).encode()
+        body = records.write_state(clean)
         own = uploads is None
         uploads = uploads or Uploads(self.engine, zone, self.root / f".spool-{secrets.token_hex(4)}")
         try:
@@ -657,9 +630,7 @@ class AppData(Journal, Versions, OldPlace):
         if not all(isinstance(p, list) and len(p) == 2 and _part_ok(p + [0, 0]) for p in pieces) or len(pieces) > 64:
             raise SnapshotAborted("the snapshot's manifest list is malformed")
         body = b"".join(self.engine.get_blob(zone, blob) for blob, _generation in pieces)
-        if hashlib.sha256(body).hexdigest()[:32] != head["snapshot"]:
-            raise SnapshotAborted("the snapshot's manifest does not match its id")
-        manifest = check_manifest(target, json.loads(body))
+        manifest = check_manifest(target, body, snapshot=head["snapshot"])
         manifest["_snapshot"] = head["snapshot"]
         return self._judged(manifest)       # type: ignore[return-value]
 
@@ -882,8 +853,8 @@ class AppData(Journal, Versions, OldPlace):
                                         self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
-            for path, dump in (manifest.get("dconf") or {}).items():
-                dconf_load(path, carry_window_state(dump, dconf_dump(path)))
+            if manifest.get("dconf"):
+                self.set_info(target.app, settings=[staging.stat().st_ino, manifest["dconf"]])
             self._note_next(target, staging, manifest, account, foreign)
             sync_tree(staging)                  # before it is seen: a name without its contents would be read as a change
             sync_tree(self.root / "manifests")
@@ -893,11 +864,13 @@ class AppData(Journal, Versions, OldPlace):
                 os.rename(folder, old)
                 os.rename(staging, folder)
                 sync_folder(folder.parent)
+                self._settings(target)
                 self._finish(target, old, whole)
                 self._tidy_large(target)
             else:
                 os.rename(staging, folder)
                 sync_folder(folder.parent)
+                self._settings(target)
         except BaseException:
             if staging.is_dir():
                 remove_tree(staging)
@@ -1084,7 +1057,10 @@ class AppData(Journal, Versions, OldPlace):
             elif any(files[member].get("large") for member in members):
                 content = None                              # too large to copy: by its bytes
             else:
-                content, sample = read_database(folder, rel, members, self.root / f".db-{secrets.token_hex(4)}")
+                content, sample = self._read_database(folder, rel, {member: regular[member] for member in members})
+            old = account.get(rel) or {}
+            if not content and old.get("c") and [(account.get(m) or {}).get("h") for m in members if not m.endswith("-shm")] == [files[m]["h"] for m in members if not m.endswith("-shm")]:
+                content = old["c"]          # the same bytes, only too costly to read here: no change
             content = content or hashlib.sha256("+".join(files[m]["h"] for m in members if not m.endswith("-shm")).encode()).hexdigest()
             files[rel]["c"] = content
             now_seen[rel][2] = [key, content, sample]
@@ -1101,6 +1077,11 @@ class AppData(Journal, Versions, OldPlace):
         out = {"v": 3, "app": target.app, "owner": target.owner, "device": self.device, "files": files, "arch_files": arch_files,
                "left_out": reasons, "used": self._latest(*((self._judged({"used": used}) or {}).get("used") for used in (self.last_use(target.app), (base or {}).get("used")))),
                "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])}}
+        # What the app merged here (Merged) is in this state; other devices aren't offered it once they have it.
+        out["merged"] = list(dict.fromkeys([*((base or {}).get("merged") or []), *(self.local.get(f"merged:{target.app}", []) if base else [])]))[-200:]
+        # Files beside a lock, a journal or a write-ahead file may be parts of one database, whatever its format.
+        out["tied"] = [above for above in sorted({rel.rpartition("/")[0] for rel, entry in files.items() if entry["t"] != "d"})
+                       if any(LOCKS.fullmatch(name) for name in _names(folder / above))][:1000]
         out["emptied"] = "unreadable" not in left.values() and self._emptied(target, base, here, [*beside, *left])
         out["state"] = state_of(out, None).id
         if (closed := next((rel for rel, why in sorted(left.items()) if why == "unreadable"), None)) != self.info(target.app).get("unreadable"):
@@ -1139,6 +1120,21 @@ class AppData(Journal, Versions, OldPlace):
         before, ours = (state_of(manifest, self.arch, here=self.device, known=known, own=own, judged=True) for manifest in (base, look))
         theirs = state_of(remote, self.arch, known=known, own=own, judged=True)      # also its own large file may be gone here: it can't come back from the account
         return decide(before, ours, theirs or State(""), app_open=False, old_place=old_place)
+
+    def _read_database(self, folder: Path, rel: str, members: dict[str, os.stat_result]) -> tuple[str | None, list[str] | None]:
+        """(what is in it, some of its rows), or None for both where that can't be told: then its bytes count."""
+        root = open_folder(folder)
+        try:
+            found = self.digests.database(root, rel, members)
+        except digests.Changed as error:
+            raise SnapshotAborted(str(error)) from None
+        except digests.Unreadable:
+            return None, None
+        finally:
+            os.close(root)
+        if found.why == digests.NO_ROOM:
+            raise OSError(errno.ENOSPC, "no room to read a database")
+        return (found.digest, list(found.sample)) if found.digest else (None, None)
 
     def _rows(self, target: Target) -> dict[str, list]:
         """The databases of the common state, when they were last seen here as they are in it: {rel: [content, inode, sample]}."""
@@ -1351,6 +1347,10 @@ class AppData(Journal, Versions, OldPlace):
                     raise
                 self.engine.local.forget_zone(self.engine.zone_id(label))       # another device emptied it meanwhile
                 self.engine.refresh_zones()
+        try:
+            self._zone(target).stop()
+        except records.BadRecord as error:
+            raise SnapshotAborted(str(error)) from None
         again = self._again(target)
         rows = self.engine.all(target.zone)
         shown = hashlib.sha256(json.dumps(sorted((name, version) for name, (version, _value, _writer) in rows.items() if name != "head")).encode()).hexdigest()[:16]
@@ -1406,6 +1406,7 @@ class AppData(Journal, Versions, OldPlace):
                 base = without(base, unseen)    # type: ignore[arg-type]
             look = self.look(target, base)
             if base and self._fresh(target, base, look):
+                self.local.delete(f"merged:{app}")      # that was in the folder that is gone
                 base, look = None, self.look(target, None)
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
             choice, source = self._decide(target, base, look, remote), head
@@ -1450,7 +1451,7 @@ class AppData(Journal, Versions, OldPlace):
             elif choice.keep == "local":
                 _snapshot, mine = self.snapshot(target, None, base, version_date, version, look, remote if label == target.zone else None)
                 self._keep_state(target, mine, winner=source.get("device_name", ""),        # type: ignore[union-attr]
-                                 notice=told and choice.reason != "nobody-used" and (choice.reason != "first-sync" or bool(look["used"])))
+                                 notice=told and self._worth_telling(choice, look, remote))
             if choice.keep and not self._steady(target, at, (mine if choice.keep == "local" else theirs or {}).get("state", "")):
                 continue
             if choice.act is Act.SEND:
@@ -1474,6 +1475,8 @@ class AppData(Journal, Versions, OldPlace):
                     account = self._old_account(target, source, head, remote, taken, choice.act)        # type: ignore[arg-type]
                 else:
                     account = {**remote, "_snapshot": source["snapshot"]} if choice.act is Act.COMBINE else None        # type: ignore[index,dict-item]
+                if choice.act is Act.TAKE and choice.keep:
+                    self.local.delete(f"merged:{app}")
                 self._take(target, source, taken, look, account, label)                     # type: ignore[arg-type]
                 if choice.act is Act.COMBINE and not any(entry["t"] != "d" for entry in view(taken, self.arch).values()):
                     self.set_info(app, emptied=_inode(target.folder))       # each deleted what the other still had
@@ -1486,6 +1489,15 @@ class AppData(Journal, Versions, OldPlace):
                     self.set_info(app, use_synced=self._uses, old=head.get("old") or info.get("old"), line=head.get("line") or [])     # type: ignore[union-attr]
                     self._state(app, "synced", reason="", from_device=source.get("device_name") or source.get("device"))        # type: ignore[union-attr]
         return self._state(app, "waiting")
+
+    @staticmethod
+    def _worth_telling(choice: Decision, look: dict, remote: dict | None) -> bool:
+        """Whether the person hears that this device's state was replaced. Not where only the app itself wrote on both since
+        uses are counted, nor where the first sync replaced nothing but settings nobody made."""
+        if choice.reason == "nobody-used":
+            return not look["used"] and not (remote or {}).get("used")
+        return choice.reason != "first-sync" or bool(look["used"]) or any(entry["t"] != "d" for rows in (look["files"], *look["arch_files"].values())
+                                                                          for rel, entry in rows.items() if rel not in SETTINGS_KEYFILES)
 
     def _again(self, target: Target) -> bool:
         """The Hub went back to an earlier state (engine.behind): it gets what is newer here again, as far as its pieces are
@@ -1547,7 +1559,9 @@ class AppData(Journal, Versions, OldPlace):
         arch_files = {arch: rows for arch, rows in {**look["arch_files"], **remote["arch_files"]}.items() if arch != self.arch}
         if own := {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}:
             arch_files[self.arch] = own
-        return {**remote, "files": files, "arch_files": arch_files, "dconf": dconf, "left_out": {**remote.get("left_out", {}), **look["left_out"]}}
+        out = {**remote, "files": files, "arch_files": arch_files, "dconf": dconf, "left_out": {**remote.get("left_out", {}), **look["left_out"]},
+                "merged": list(dict.fromkeys([*(remote.get("merged") or []), *look["merged"]]))[-200:], "tied": sorted({*(remote.get("tied") or []), *look["tied"]})[:1000]}
+        return {**out, "state": state_of({**out, "state": ""}, None).id}        # type: ignore[union-attr]
 
     # -- the place older versions use
 

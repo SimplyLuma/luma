@@ -46,6 +46,7 @@ class State:
     files: Mapping[str, Entry] = field(default_factory=dict)
     left_out: Mapping[str, str] = field(default_factory=dict)      # path -> large | excluded | device | unreadable
     emptied: bool = False
+    tied: frozenset[str] = frozenset()      # folders with a lock or journal in them: their files may be one database
 
 
 class Act(Enum):
@@ -169,6 +170,8 @@ def _combine(base: State | None, local: State, remote: State, ours: dict, theirs
     """Both changes together, or None where the parts could depend on each other."""
     before: Mapping[str, Entry] = base.files if base else {}
     for rel in {*ours, *theirs}:
+        if any(rel.rpartition("/")[0] in side.tied for side in (base, local, remote) if side):
+            return None
         if any(entry is not None and entry.kind == "db" for entry in (before.get(rel), local.files.get(rel), remote.files.get(rel))):
             return None
     both = {rel for rel in ours if rel in theirs and not _same(ours[rel], theirs[rel])}

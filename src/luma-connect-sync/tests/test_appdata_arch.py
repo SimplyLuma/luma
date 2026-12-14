@@ -77,6 +77,7 @@ class ArchTests(Base):
         for entry in manifest["files"].values():
             entry.pop("arch", None)
         manifest["arch_files"] = {}
+        manifest["state"] = appdata.state_of({**manifest, "state": ""}, None).id
         self.write(self.ta.folder, "data/plugins/libfx.so", elf(ARM, b"arm build"))
         self.arm.appdata.apply(self.ta, manifest)
         self.assertEqual((self.ta.folder / "data/plugins/libfx.so").read_bytes(), elf(ARM, b"arm build"))

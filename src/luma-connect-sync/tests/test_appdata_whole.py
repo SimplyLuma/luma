@@ -97,7 +97,9 @@ class WholeTests(room.one.OneStateTests):
     def test_the_other_state_has_this_devices_large_files(self) -> None:
         self.test_two_large_files_of_one_name()
         self.sync(self.b)
-        target, other = self.a.target(APP), self.a.appdata.other_state(APP)
+        target = self.a.target(APP)
+        self.assertIsNone(self.a.appdata.other_state(APP), "turned down by the person (contract 31): not offered for merging")
+        other, = self.a.appdata.versions(APP)
         place = self.a.appdata.open_version(APP, other["id"])
         self.assertEqual((place / "data/disc").read_bytes(), b"a" * 5000)
         self.a.appdata.use_version(target, other["id"])
