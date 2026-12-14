@@ -119,7 +119,8 @@ class Move(unittest.TestCase):
         self.assertEqual(w.now("Desk"), w.now("Lap"))
 
     def test_late_device_syncs(self):
-        """A late device's first sync after the old place was emptied ends with AttributeError, for all apps after this one."""
+        """A late device's first sync after the old place was emptied: the released code it runs stops once (AttributeError, can't
+        be changed any more), and the next pass goes on."""
         w = self.world(Desk=self.OLD, Lap=self.OLD)
         w.use("Desk", {"lib.db": {"a"}}); w.round()
         w.start("Desk", "new"); w.use("Desk", {"lib.db": {"a", "b"}}); w.sync("Desk")
@@ -127,7 +128,11 @@ class Move(unittest.TestCase):
         for _ in range(100):
             w.t += DAY; w.sync("Desk")
         self.assertIsNone(w.dev["Desk"].engine.zone(w.target("Desk").old_zone, create=False))
-        w.sync("Lap")
+        with self.assertRaises(AttributeError):
+            w.sync("Lap")
+        w.sync("Lap"); w.start("Lap", "new"); w.round()
+        self.assertEqual(w.now("Lap"), w.now("Desk"))
+        self.assertIn({"lib.db": ("a", "late")}, [w.now("Desk"), *w.kept("Desk")])
 
     def test_late_device_replaces_nothing_newer(self):
         """Work of three months ago replaces what the person did today on the updated computer (that goes to Other Versions)."""
@@ -228,10 +233,11 @@ class LeftOut(unittest.TestCase):
                 w = self.world(Desk=old, Lap=old)
                 w.use("Desk", {"lib.db": {"a"}, "cover1": "x"}); w.round()
                 w.use("Desk", {"lib.db": {"a", *("g" * 900 + str(n) for n in range(300))}, "cover2": "y"}); w.round()
-                big = w.now("Desk")["lib.db"]
+                big, small = w.now("Desk")["lib.db"], w.now("Lap").get("lib.db")
+                self.assertEqual(small, None if old == "43" else ("a",))        # 43 itself deletes there what the other leaves out
                 w.start("Desk", "new"); w.start("Lap", "new"); w.round()
                 self.assertEqual(w.now("Desk")["lib.db"], big)
-                self.assertEqual(w.now("Lap")["lib.db"], ("a",))
+                self.assertEqual(w.now("Lap").get("lib.db"), small)
                 w.use("Desk", {"lib.db": {"a", "small again"}})
                 w.put("Desk", {"lib.db": None}); w.put("Desk", {"lib.db": {"a", "small again"}}); w.round()
                 self.assertEqual(w.now("Lap")["lib.db"], ("a", "small again"))
