@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import unittest
 import uuid
@@ -18,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 
 import apps_testkit as kit  # noqa: E402
 from fake_hub import FakeHub, serve  # noqa: E402
-from harness import enrol_fake, make_device, temporary_root  # noqa: E402
+from harness import enrol_fake, make_device, remove_root, temporary_root  # noqa: E402
 from luma_connect_sync.apps_api import identity, tokens as tk  # noqa: E402
 from luma_connect_sync.apps_api.api import AppsApi, Permissions  # noqa: E402
 from luma_connect_sync.apps_api.cycle import AppsCycle  # noqa: E402
@@ -137,7 +136,7 @@ class AppsBase(unittest.TestCase):
     def tearDown(self) -> None:
         self.server.shutdown()
         self.server.server_close()
-        shutil.rmtree(self.root, ignore_errors=True)
+        remove_root(self.root)
 
     def devices(self) -> dict:
         return {d.dev.hub.device: {"name": d.name, "class": "computer", "last_seen": 0} for d in (self.a, self.b)}

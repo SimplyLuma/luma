@@ -16,7 +16,7 @@ import unittest.mock
 import uuid
 from pathlib import Path
 
-from harness import enrol_fake, make_device, temporary_root, tree, used
+from harness import enrol_fake, make_device, remove_root, temporary_root, tree, used
 
 from luma_connect_sync import appdata, crypto
 from luma_connect_sync.account import SyncStateError
@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
         if self.server:
             self.server.shutdown()
             self.server.server_close()
-        shutil.rmtree(self.root, ignore_errors=True)
+        remove_root(self.root)
 
     def need_fake(self) -> None:
         if self.fake is None:

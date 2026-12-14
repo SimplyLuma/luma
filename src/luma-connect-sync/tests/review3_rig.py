@@ -3,12 +3,12 @@
 
 LUMA_43 and LUMA_97: src/luma-connect-sync of those commits (git archive). LUMA_SAFE: of the safety release, when it is given."""
 from __future__ import annotations
-import contextlib, hashlib, json, os, shutil, sqlite3, threading
+import contextlib, hashlib, json, os, sqlite3, threading
 from pathlib import Path
 from unittest import mock
 from app_state_files import package
 from fake_hub import FakeHub, serve
-from harness import OWNER, enrol_fake, temporary_root
+from harness import OWNER, enrol_fake, remove_root, temporary_root
 APP, LIMIT, DAY = "org.example.App", 150_000, 86400
 TREES = {"43": os.environ.get("LUMA_43", ""), "97": os.environ.get("LUMA_97", ""), "new": "",
          **({"safe": os.environ["LUMA_SAFE"]} if os.environ.get("LUMA_SAFE") else {})}         # 9723d6d8 with the fixes people update from
@@ -48,7 +48,7 @@ class World:
             patch.stop()
         os.environ["HOME"] = self.home or ""
         threading.Thread(target=lambda: (self.server.shutdown(), self.server.server_close()), daemon=True).start()
-        shutil.rmtree(self.root, ignore_errors=True)
+        remove_root(self.root)
 
     def start(self, d, version: str = "") -> None:
         """The sync process starts (again), maybe as another version, on what is on the disk."""
