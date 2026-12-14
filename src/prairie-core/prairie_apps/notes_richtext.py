@@ -1813,6 +1813,8 @@ class RichTextPage:
         self.view.set_cursor_visible(picture is None and self.caret)
         if changed:
             self.on_chosen()
+            if self.ink is not None:
+                self.ink.frame.queue_draw()          # the outline and handles are drawn by the note's frame
         if picture is None:
             if self.picture_bar is not None:
                 self.picture_bar.popdown()

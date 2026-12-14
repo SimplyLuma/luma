@@ -978,9 +978,11 @@ def open_capture(window, mode: str) -> CaptureView | None:
     phone = getattr(window, "phone", False)
     # A phone gives the whole screen to the camera (over its title island); a desktop the note's island.
     host = LayerHost.window_host(window) if phone else window.document_host
-    toolbar = getattr(window, "format_toolbar", None)
-    if toolbar is not None:
-        toolbar.set_visible(False)
+    # The note's bar and its corner (layout, Share) step aside: the view has the island to itself.
+    aside = [part for part in (getattr(window, "format_toolbar", None), getattr(window, "corner", None))
+             if part is not None and part.get_visible()]
+    for part in aside:
+        part.set_visible(False)
     subject = window.current.id
 
     def done(captures):
@@ -994,8 +996,8 @@ def open_capture(window, mode: str) -> CaptureView | None:
 
     def closed():
         window.capture_view = None
-        if toolbar is not None:
-            toolbar.set_visible(True)
+        for part in aside:
+            part.set_visible(True)
 
     view = CaptureView(mode, phone=phone, frames=fixture_frames(window),
                        fixture=bool(getattr(window, "fixture", None)), on_done=done, on_close=closed,
