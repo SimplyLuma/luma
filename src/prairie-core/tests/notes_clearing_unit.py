@@ -131,14 +131,42 @@ class CountTests(Library):
         self.assertEqual(self.each_day(40), [])
         self.assertIsNone(self.store.get_note(note).deleted_at)
 
-    def test_a_page_with_a_notice_waits_for_its_answer(self):
+    def test_a_page_with_a_notice_not_answered_is_held_once(self):
         note = self.page(deleted=False)
         self.store.trash_synced_note(note, expected=self.store.get_note(note), notice='edited',
                                      deletion={'scope': 's', 'rev': 1, 'etag': 'e'})
         self.look()
-        self.assertEqual(self.each_day(45), [])
-        self.store.answer_deletion_notices([note])
+        self.assertEqual(self.each_day(30), [])
+        self.assertEqual(self.left(note), 1)
         self.assertEqual(self.each_day(1), [note])
+
+    def test_notes_opened_rarely_clears_too(self):
+        for every in (6, 8, 10, 29, 40):
+            with self.subTest(every=every):
+                page = self.page()
+                self.look()
+                days = held = 0
+                while self.exists(page):
+                    self.computer.off(every)
+                    days += every
+                    held += self.left(page) == 7 and days > 23      # held from this look on
+                    self.assertLessEqual(self.left(page), max(30 - days, 7))
+                    self.look()
+                    self.assertLess(days, 37 + 2 * every)
+                self.assertLessEqual(held, 1)
+
+    def test_the_days_shown_are_the_days_it_has(self):
+        for away in (0, 10, 25, 60):
+            with self.subTest(away=away):
+                page = self.page()
+                self.look()
+                self.computer.off(away)
+                self.look()
+                shown = self.left(page)
+                self.assertEqual(shown, max(30 - away, 7))
+                self.assertEqual(self.each_day(shown - 1), [])
+                self.assertEqual(self.left(page), 1)
+                self.assertEqual(self.each_day(1), [page])
 
     def test_hourly_looks_write_once_an_hour(self):
         self.page()

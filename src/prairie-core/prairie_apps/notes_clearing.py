@@ -8,11 +8,15 @@ early. The library keeps the seconds that have passed as far as this computer ca
   clock does not move;
 - across a restart, by the wall clock when it was set from the network at both ends, and otherwise only
   the time since this boot. Time that cannot be proven is not counted: a page then stays longer.
-- After more than a week without a look (the computer was off, or an older copy of the library was put
-  back) nothing is cleared for another week.
 
 A page's own count starts at the first look that finds it deleted, and again when its text or its deletion
 changed since. So it starts when this device learns of a deletion, however old that is.
+
+A page that is due within a week when the person may not have seen that (no look for more than a week: the computer
+was off, the clock jumped, an older copy of the library was put back; or its notice is not answered) is held for a
+week from then on. That hold is written down with the page and given once, so no look ever renews it.
+
+The safety copies beside the library (``notes.sqlite3.before-*``) are counted and removed in the same way.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ CLEARING = True
 
 KEEP_DAYS = 30
 DAY = 86400
-#: No look for this long, and nothing is cleared for as long again.
+#: No look for this long, and what would go soon is held for as long, once.
 AWAY = 7 * DAY
 #: Looks closer together than this, with nothing new among the pages, write nothing.
 WRITE_EVERY = 3600
@@ -76,8 +80,8 @@ def _read(store, key: str) -> dict:
 
 
 def _counted(known: dict, now: Clock) -> dict:
-    """The library's clock moved on to `now`: {elapsed, boot, running, wall, at, hold}; at = elapsed when the wall
-    clock was last proven, hold = nothing is cleared before this much has elapsed."""
+    """The library's clock moved on to `now`: {elapsed, boot, running, wall, at}; at = elapsed when the wall clock was
+    last proven."""
     before = elapsed = float(known.get("elapsed", 0))
     if now.boot and known.get("boot") == now.boot:
         elapsed += max(0.0, now.running - float(known.get("running", 0)))
@@ -86,38 +90,41 @@ def _counted(known: dict, now: Clock) -> dict:
         if now.wall is not None and known.get("wall") is not None:
             elapsed = max(elapsed, float(known["at"]) + now.wall - float(known["wall"]))
     found = {"elapsed": elapsed, "boot": now.boot, "running": now.running, "wall": known.get("wall"),
-             "at": known.get("at", elapsed), "hold": float(known.get("hold", 0))}
+             "at": known.get("at", elapsed)}
     if now.wall is not None:
         found.update(wall=now.wall, at=elapsed)
-    if known and elapsed - before > AWAY:
-        found["hold"] = elapsed + AWAY
     return found
 
 
-def _look(store, now: Clock | None) -> dict:
-    return _counted(_read(store, CLOCK_KEY), now or clock_now())
-
-
-def _stamp(deleted_at: str, modified_at: str) -> str:
-    return f"{deleted_at}|{modified_at}"
-
-
-def _starts(store, elapsed: float) -> dict[str, tuple[str, float]]:
-    """{page: (its stamp, the count it started at)} of every deleted page; one not seen yet starts now."""
-    known = {key.removeprefix(SINCE_KEY): value for key, value in store.connection.execute(
+def _seen(store) -> dict[str, str]:
+    return {key.removeprefix(SINCE_KEY): value for key, value in store.connection.execute(
         "SELECT key,value FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
+
+
+def _counts(store, stamps: dict[str, str], known: dict, clock: dict) -> dict[str, dict]:
+    """{page or copy: {stamp, elapsed, hold}} for each of ``stamps``: the count it started at, now when it was not seen
+    yet, and the one its hold ends at, when it has one."""
+    elapsed, seen, unanswered = clock["elapsed"], _seen(store), store.deletion_notices()
+    away = bool(known) and elapsed - float(known.get("elapsed", 0)) > AWAY
     found = {}
-    for note_id, deleted_at, modified_at in store.connection.execute(
-            "SELECT id,deleted_at,modified_at FROM notes WHERE deleted_at IS NOT NULL"):
-        stamp, start = _stamp(deleted_at, modified_at), elapsed
+    for name, stamp in stamps.items():
+        row = {"stamp": stamp, "elapsed": elapsed}
         try:
-            seen = json.loads(known.get(note_id, "{}"))
-            if seen.get("stamp") == stamp:
-                start = min(elapsed, float(seen["elapsed"]))
+            before = json.loads(seen.get(name, "{}"))
+            if before.get("stamp") == stamp:
+                row["elapsed"] = min(elapsed, float(before["elapsed"]))
+                if "hold" in before:
+                    row["hold"] = float(before["hold"])
         except (ValueError, KeyError, TypeError, AttributeError):
             pass
-        found[note_id] = stamp, start
+        if "hold" not in row and (away or name in unanswered) and _left(row, elapsed) < AWAY:
+            row["hold"] = elapsed + AWAY
+        found[name] = row
     return found
+
+
+def _left(row: dict, elapsed: float) -> float:
+    return max(row["elapsed"] + KEEP_DAYS * DAY, row.get("hold", 0)) - elapsed
 
 
 def offered(store, by: str | None) -> None:
@@ -144,9 +151,23 @@ def not_offered(path: Path) -> None:
         pass        # no library yet, or one from before it kept this
 
 
-def reaches_every_device(store) -> bool:
-    """Whether Delete Now here deletes the page from the account and the other devices too: signed in, sync on, and
-    the account takes it (``offered``). The question says so only then, and only then is it passed on."""
+def _known_whole(store, note_id: str, deleted_at: str) -> bool:
+    """Whether Delete Now can name the version of this page the account has, text and details: it refuses the page
+    otherwise. Not so for one deleted before this was kept, or whose details never all came here."""
+    memory = store.account_deletion(note_id)
+    if memory and memory.get("at") == deleted_at:
+        return bool(memory.get("synced") and memory.get("synced_meta"))
+    synced = store.last_synced(note_id)
+    return bool(synced.get("etag") and synced.get("meta") and not synced.get("lossy"))
+
+
+def reaches_every_device(store, stamps: dict[str, str]) -> bool:
+    """Whether Delete Now here deletes these pages ({id: stamp}) from the account and the other devices too: signed in,
+    sync on, and the account takes every one of them. The question says so only then, and only then is it passed on."""
+    return _offered_now(store) and all(_known_whole(store, i, stamp.partition("|")[0]) for i, stamp in stamps.items())
+
+
+def _offered_now(store) -> bool:
     known = store.connection.execute("SELECT value FROM metadata WHERE key=?", (OFFERED_KEY,)).fetchone()
     if known is None:
         return False
@@ -167,10 +188,10 @@ def days_left(store, now: Clock | None = None) -> dict[str, int]:
     """{page: full days it still has}, at least 1 while it is there; nothing while no page is cleared. Reads only."""
     if not CLEARING:
         return {}
-    clock = _look(store, now)
-    least = max(0.0, clock["hold"] - clock["elapsed"])
-    return {note_id: max(1, round(max(least, KEEP_DAYS * DAY - (clock["elapsed"] - start)) / DAY))
-            for note_id, (_stamp_, start) in _starts(store, clock["elapsed"]).items()}
+    known = _read(store, CLOCK_KEY)
+    clock = _counted(known, now or clock_now())
+    return {note_id: max(1, round(_left(row, clock["elapsed"]) / DAY))
+            for note_id, row in _counts(store, store.deleted_stamps(), known, clock).items()}
 
 
 def days_left_line(days: int) -> str:
@@ -178,33 +199,28 @@ def days_left_line(days: int) -> str:
 
 
 def clear_due(store, now: Clock | None = None) -> list[str]:
-    """Count the time that passed and clear the pages whose 30 days are over. Pages with a notice the person
-    has not answered stay."""
+    """Count the time that passed and clear the pages whose 30 days, and hold if they have one, are over."""
     if not CLEARING:
         return []
     with store.connection:
         store.connection.execute("BEGIN IMMEDIATE")
         known = _read(store, CLOCK_KEY)
         clock = _counted(known, now or clock_now())
-        starts = _starts(store, clock["elapsed"])
-        kept = {key.removeprefix(SINCE_KEY) for (key,) in store.connection.execute(
-            "SELECT key FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
-        fresh = {i: start for i, start in starts.items() if start[1] == clock["elapsed"]}       # just begun
-        new = fresh or kept != starts.keys()
-        if known.get("boot") == clock["boot"] and not new and clock["elapsed"] - float(known["elapsed"]) < WRITE_EVERY:
+        pages = store.deleted_stamps()
+        counts = _counts(store, {**pages, **dict.fromkeys(store.copies(), "copy")}, known, clock)
+        rows, kept = {name: json.dumps(row, sort_keys=True) for name, row in counts.items()}, _seen(store)
+        if (known.get("boot") == clock["boot"] and rows == kept
+                and clock["elapsed"] - float(known["elapsed"]) < WRITE_EVERY):
             return []
-        put = [(CLOCK_KEY, json.dumps(clock, sort_keys=True))]
-        put += [(SINCE_KEY + i, json.dumps({"stamp": s, "elapsed": e}, sort_keys=True)) for i, (s, e) in fresh.items()]
-        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", put)
-        store.connection.executemany("DELETE FROM metadata WHERE key=?", [(SINCE_KEY + i,) for i in kept - starts.keys()])
-    if clock["elapsed"] < clock["hold"]:
-        due = {}
-    else:
-        waiting = store.deletion_notices()
-        due = {i: s for i, (s, start) in starts.items()
-               if clock["elapsed"] - start >= KEEP_DAYS * DAY and i not in waiting}
-    cleared = store.clear_deleted(due) if due else []
-    store.remove_cleared_files()
+        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", [
+            (CLOCK_KEY, json.dumps(clock, sort_keys=True)),
+            *((SINCE_KEY + name, row) for name, row in rows.items() if row != kept.get(name))])
+        store.connection.executemany("DELETE FROM metadata WHERE key=?",
+                                     [(SINCE_KEY + name,) for name in kept.keys() - rows.keys()])
+    due = {name for name, row in counts.items() if _left(row, clock["elapsed"]) <= 0}
+    cleared = store.clear_deleted({name: pages[name] for name in due & pages.keys()})
+    store.remove_copies(due - pages.keys())
+    store.tidy()
     if cleared:
         print(f"luma-notes: {len(cleared)} page(s) left Recently Deleted after {KEEP_DAYS} days", file=sys.stderr)
     return cleared

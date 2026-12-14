@@ -667,6 +667,101 @@ class OpenPageDeletedTests(NoticeTests):
         self.assertEqual((w.deleted, w.current is None), (None, False))
 
 
+class OpenPageClearedTests(NoticeTests):
+    """The open page goes for good, on another device or in another window, before its words are saved."""
+    test_waiting_at_the_start_and_show_opens_the_page = test_show_opens_the_list_for_several = test_dismiss = None
+    test_most_of_the_library_without_changes = None
+
+    def write(self, note):
+        w = self.open()
+        w._phone_open(w.store.get_note(note.id)) if w.phone else w._open_note(w.store.get_note(note.id))
+        pump(.3)
+        w.editor.grab_focus()
+        w.buffer.place_cursor(w.buffer.get_end_iter())
+        w.editor.emit('insert-at-cursor', ', typed before')
+        return w
+
+    def cleared(self, note):
+        self.deleted_elsewhere(note, '')
+        stamps = self.seed.deleted_stamps()
+        self.assertEqual(self.seed.clear_deleted({note.id: stamps[note.id]}), [note.id])
+
+    def bodies(self):
+        return sorted(note.body for note in self.seed.list_notes())
+
+    def test_typing_goes_on_in_a_page_of_its_own(self):
+        w = self.write(self.kept)
+        self.cleared(self.kept)
+        w.editor.emit('insert-at-cursor', ' and after')
+        self.assertTrue(pump_until(lambda: w.current is not None and w.current.id != self.kept.id))
+        page, caret = w.current.id, w.buffer.get_property('cursor-position')
+        self.assertEqual(self.stored(w.current).body, 'Still here, typed before and after')
+        w.editor.emit('insert-at-cursor', ', later')
+        self.assertEqual(w.buffer.get_property('cursor-position'), caret + 7)
+        self.assertTrue(pump_until(lambda: 'later' in self.seed.get_note(page).body))
+        self.assertEqual((w.current.id, w.deleted, w.editor.get_editable()), (page, None, True))
+        self.assertEqual(self.bodies().count('Still here, typed before and after, later'), 1)
+        self.assertFalse([body for body in self.bodies() if body.startswith('Still') and not body.endswith('later')])
+
+    def test_the_title(self):
+        w = self.write(self.kept)
+        self.cleared(self.kept)
+        w.title_entry.set_text('Another title')
+        w._flush_save()
+        self.assertEqual([note.body for note in self.seed.list_notes() if note.title == 'Another title'],
+                         ['Still here, typed before'])
+
+    def test_renamed_in_the_list(self):
+        w = self.write(self.kept)
+        self.cleared(self.kept)
+        w._finish_note_rename(self.kept, 'Another title')
+        w._flush_save()
+        self.assertEqual([note.body for note in self.seed.list_notes() if note.title == 'Another title'],
+                         ['Still here, typed before'])
+
+    def test_closing_the_window(self):
+        w = self.write(self.kept)
+        self.cleared(self.kept)
+        w.close()
+        self.assertIn('Still here, typed before', self.bodies())
+
+    def test_going_to_another_page(self):
+        w = self.write(self.kept)
+        other = next(note for note in self.seed.list_notes() if note.id != self.kept.id) if len(
+            self.seed.list_notes()) > 1 else self.seed.create_note(title='Other', body='Other')
+        self.cleared(self.kept)
+        w._open_note(other)
+        self.assertEqual(w.current.id, other.id)
+        self.assertIn('Still here, typed before', self.bodies())
+
+    def test_a_recording_that_ends_then(self):
+        w = self.write(self.kept)
+        self.cleared(self.kept)
+        w._flush_save()
+        page = w.current.id
+        metadata = {'src': 'a' * 64 + '.ogg', 'name': 'Recording', 'size': 10, 'mime': 'audio/ogg'}
+        w._note_file_ready(self.kept.id, metadata, None)        # it began on the page that is gone
+        self.assertEqual([run['src'] for run in self.seed.get_note(page).runs if run['style'] == 'file'], [metadata['src']])
+        w._note_file_ready('a page cleared while another is open', metadata, None)
+        self.assertEqual(sum(run['style'] == 'file' for note in self.seed.list_notes() for run in note.runs), 2)
+
+    def test_a_stroke(self):
+        w = self.write(self.kept)
+        w._flush_save()
+        self.cleared(self.kept)
+        ink, saved = {'start': 0, 'end': 0, 'style': 'ink', 'src': 'b' * 64 + '.ink', 'id': 'layer'}, w._page_state
+        with mock.patch.object(w, '_page_state', lambda: (*saved()[:2], (*saved()[2], ink))):
+            w._content_changed()
+            w._flush_save()
+            runs = self.seed.get_note(w.current.id).runs
+        self.assertNotEqual(w.current.id, self.kept.id)
+        self.assertEqual([run['src'] for run in runs if run['style'] == 'ink'], [ink['src']])
+
+
+class PhoneOpenPageClearedTests(OpenPageClearedTests):
+    phone = True
+
+
 class PhoneOpenPageDeletedTests(OpenPageDeletedTests):
     size = (402, 874)
     test_only_read = None

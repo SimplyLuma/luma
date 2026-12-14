@@ -391,15 +391,91 @@ class SystemSync(Case):
         self.assertEqual(self.bin("b"), {})
         self.quiet()
 
+    def told(self, *ids) -> bool:
+        stamps = self.stores["a"].deleted_stamps()
+        with mock.patch.object(notes_clearing, "_offered_now", lambda _store: True):
+            return notes_clearing.reaches_every_device(self.stores["a"], {i: stamps[i] for i in ids})
+
+    def test_the_question_goes_by_every_page(self) -> None:
+        older, new, *_ = self.pages()
+        a = self.stores["a"]
+        a.soft_delete_note(older)
+        self.go("ab")
+        self.assertTrue(self.told(older))
+        a.soft_delete_note(new)
+        self.assertTrue(self.told(older, new), "the second is not sent yet")
+        a.remember_account_deletions({older: {key: value for key, value in a.account_deletion(older).items()
+                                              if not key.startswith("synced")}})      # deleted before the update
+        self.assertEqual((self.told(new), self.told(older), self.told(older, new)), (True, False, False))
+        here = a.create_note(title="Only here", body="never sent")
+        a.soft_delete_note(here.id)
+        self.assertFalse(self.told(here.id))
+
+    def test_a_refused_request_does_not_stop_the_others(self) -> None:
+        from prairie_apps import connect_notes_clearing
+        from prairie_apps.connect_sync import HubResponseError
+        ids, post, sizes = self.pages(7), type(self.hub).post_json, []
+        for page in ids:
+            self.stores["a"].soft_delete_note(page)
+        self.go("ab")
+        clear(self.stores["a"], *ids, everywhere=True)
+
+        def refuses(hub, url, body, **kind):
+            if body.get("cleared"):
+                sizes.append(len(body["cleared"]))
+                if len(sizes) == 1:
+                    raise HubResponseError(413, "Too large")
+            return post(hub, url, body, **kind)
+        with mock.patch.object(connect_notes_clearing, "MOST", 3), mock.patch.object(type(self.hub), "post_json", refuses):
+            self.go("a")
+            self.assertEqual((sizes, len(self.wishes())), ([3, 3, 1], 4))
+            self.go("a")
+        self.assertEqual((sizes[3:], len(self.wishes())), ([3], 7))
+        self.go("b")
+        self.assertEqual(self.bin("b"), {})
+
+    def test_more_than_one_answer_holds(self) -> None:
+        from prairie_apps import connect_notes_clearing
+        get = type(self.hub).get_json
+
+        def short(hub, url, **kind):
+            reply = get(hub, url, **kind)
+            return {**reply, "complete": False, "items": []} if "since=" in url and len(reply["items"]) > 5 else reply
+        ids = self.pages(9)
+        for page in ids[:8]:
+            self.stores["a"].soft_delete_note(page)
+        self.go("ab")
+        clear(self.stores["a"], *ids[:8], everywhere=True)
+        with mock.patch.object(connect_notes_clearing, "MOST", 4), mock.patch.object(type(self.hub), "get_json", short):
+            self.go("ab")
+            self.assertEqual(len(self.bin("b")), 4, "the newest the host names; the others have their 30 days")
+        self.stores["a"].soft_delete_note(ids[8])
+        self.go("ab")
+        clear(self.stores["a"], ids[8], everywhere=True)
+        self.go("ab")
+        self.assertEqual(len(self.bin("b")), 4, "the next one goes as ever")
+
     def test_a_host_without_it_hears_nothing(self) -> None:
         self.hub.clears = False
         page, *_ = self.pages()
-        self.assertFalse(notes_clearing.reaches_every_device(self.stores["a"]))
+        self.assertFalse(notes_clearing.reaches_every_device(self.stores["a"], self.stores["a"].deleted_stamps()))
         self.stores["a"].soft_delete_note(page)
         clear(self.stores["a"], page, everywhere=True)
         self.quiet()
         self.assertEqual((self.wishes(), self.bin("b")), ([], {page: "text 0"}))
 
+
+    def test_the_thirty_days_end_while_notes_is_not_opened(self) -> None:
+        if isinstance(self, StandaloneApp):
+            self.skipTest("it syncs only while its window is open, which looks by itself")
+        page, *_ = self.pages()
+        self.stores["a"].soft_delete_note(page)
+        clock = notes_clearing.Clock("boot", 60.0, None)
+        with mock.patch.object(notes_clearing, "clock_now", lambda: clock):
+            for day in range(31):
+                clock = notes_clearing.Clock("boot", 60.0 + day * notes_clearing.DAY, None)
+                self.go("a")
+                self.assertEqual(page in self.bin("a"), day < 30, day)
 
     def test_the_question_says_so_only_where_it_is_so(self) -> None:
         self.pages(1)
@@ -408,7 +484,7 @@ class SystemSync(Case):
         with mock.patch("prairie_apps.connect_sync.load_identity", lambda: identity), \
                 mock.patch("prairie_apps.connect_services.enabled_services", lambda _directory: on), \
                 mock.patch("prairie_apps.connect_library.held_row", lambda _service: held):
-            says = lambda: notes_clearing.reaches_every_device(self.stores["a"])
+            says = lambda: notes_clearing.reaches_every_device(self.stores["a"], self.stores["a"].deleted_stamps())
             self.assertTrue(says())
             on["notes"] = False
             self.assertFalse(says(), "Notes is not synced")
@@ -454,10 +530,10 @@ class StandaloneApp(SystemSync):
 
     def test_the_question_says_so_only_where_it_is_so(self) -> None:
         self.pages(1)
-        self.assertTrue(notes_clearing.reaches_every_device(self.stores["a"]))
+        self.assertTrue(notes_clearing.reaches_every_device(self.stores["a"], self.stores["a"].deleted_stamps()))
         self.hub.clears = False
         self.go("a")
-        self.assertFalse(notes_clearing.reaches_every_device(self.stores["a"]))
+        self.assertFalse(notes_clearing.reaches_every_device(self.stores["a"], self.stores["a"].deleted_stamps()))
 
 
 if __name__ == "__main__":

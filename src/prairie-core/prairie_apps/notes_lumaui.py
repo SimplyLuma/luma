@@ -1608,12 +1608,20 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             Toast.show(self.document_host, error, kind='error')
             return False
         try:
-            stored = self.store.get_note(note_id)
-            if stored.deleted_at is not None or self._collaboration_role(note_id) not in ('owner', 'edit', 'revoked'):
+            if self._collaboration_role(note_id) not in ('owner', 'edit', 'revoked'):
                 return False
+            note_id = self._page_now(note_id)
+            stored = self.store.get_note(note_id) if self._in_library(note_id) else None
             if self.current and self.current.id == note_id:
                 self.page.insert_file(metadata)
                 self._flush_save()
+            elif stored is None or stored.deleted_at is not None:
+                # Its page was deleted meanwhile: what was recorded or chosen is a page of its own.
+                folder_id = self._folder_there(stored.folder_id) if stored else None
+                self.store.create_note(folder_id=folder_id, title=metadata.get('name', ''), body='\ufffc\n',
+                                       runs=(dict(metadata, start=0, end=1, style='file'),))
+                self._reload_sidebar()
+                Toast.show(self.document_host, 'The page was deleted. The file is on a new page.')
             else:
                 prefix = stored.body + ('\n' if stored.body and not stored.body.endswith('\n') else '')
                 run = dict(metadata, start=len(prefix), end=len(prefix) + 1, style='file')
@@ -2780,6 +2788,11 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         menu.popup(self.foot, edge=EDGE_MARGIN)
         field.grab_focus()
         self.folder_form = menu
+
+    def _save_as_own_page(self, state):
+        done = super()._save_as_own_page(state)
+        self._render_subject()
+        return done
 
     def _reload_open_note(self, stored):
         super()._reload_open_note(stored)

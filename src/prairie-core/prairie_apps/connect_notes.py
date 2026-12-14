@@ -73,6 +73,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import time
 from typing import Callable
@@ -368,6 +369,7 @@ class NotesDeltaSync:
         take, and then send this device's version of it straight away."""
         self.held, self.unrecorded = set(), set()
         new_state = not self.record.get("bootstrapped")
+        self._clear_due()
         self._bootstrap()
         self._compare_library(new_state)
         totals = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0}
@@ -414,6 +416,16 @@ class NotesDeltaSync:
     @property
     def _clears(self) -> bool:
         return bool(self.state.get(f"{self.scope}|capabilities", {}).get(OFFERED))
+
+    def _clear_due(self) -> None:
+        """The 30 days of Recently Deleted end too while Notes is not opened."""
+        store = NotesStore(self.store_path)
+        try:
+            notes_clearing.clear_due(store)
+        except sqlite3.Error as error:
+            _log(f"notes: Recently Deleted was not looked through: {error}")
+        finally:
+            store.close()
 
     def _pass_on_cleared(self) -> None:
         store = NotesStore(self.store_path)

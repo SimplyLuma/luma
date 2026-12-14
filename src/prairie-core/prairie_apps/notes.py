@@ -264,6 +264,7 @@ class NotesWindow(AppWindow):
         self.save_source = 0
         self._dirty_since = 0
         self._saved_state: tuple | None = None
+        self._own_pages: dict[str, str] = {}
         self._title_cleared_here = False
         # The note whose content the editor (title, text, handwriting) holds; None while it is being
         # loaded or cleared. Saves and the live document go only to this note.
@@ -750,7 +751,7 @@ class NotesWindow(AppWindow):
     def _duplicate_specific(self, source: Note) -> None:
         if self.current and self.current.id == source.id:
             self._flush_save()
-            source = self.store.get_note(source.id)
+            source = self.store.get_note(self._page_now(source.id))
         duplicate = self.store.create_note(
             folder_id=source.folder_id,
             title=f"{source.title} copy" if source.title else "",
@@ -780,6 +781,7 @@ class NotesWindow(AppWindow):
         was_current = self.current is not None and self.current.id == note.id
         if was_current:
             self._flush_save()
+            note = self.current
             self._leave_live_page()
         try:
             self.store.soft_delete_note(note.id)
@@ -1097,7 +1099,7 @@ class NotesWindow(AppWindow):
             self.save_status.saved()
             return GLib.SOURCE_REMOVE
         lost = self._losses(state)
-        if lost:
+        if lost and self._in_library(self.current.id):
             # Never written: a save that takes out pictures, files, recordings or the title the person did not
             # remove here (another device's or an import's change, a page shown half loaded) would lose them.
             print(f"prairie-notes: page {self.current.id}: not saved, it would lose {', '.join(lost)} "
@@ -1123,11 +1125,10 @@ class NotesWindow(AppWindow):
             self.current = self.store.update_note(self.current.id, title=title, body=body, runs=runs,
                                                   page_state=page_state)
         except (OSError, sqlite3.Error) as error:
-            self.save_status.failed(str(error))
-            self.save_source = GLib.timeout_add(1500, self._save)
-            return GLib.SOURCE_REMOVE
+            return self._save_later(error)
         except KeyError:
-            return GLib.SOURCE_REMOVE
+            # Cleared from the library meanwhile, here or on another device.
+            return self._save_as_own_page(state)
         self._saved_state = state
         self._title_cleared_here = False
         removed = getattr(self.page, "removed", None)
@@ -1141,6 +1142,54 @@ class NotesWindow(AppWindow):
             self._reload_sidebar_soon(select_id=self.current.id)
         self._refresh_semantics()
         return GLib.SOURCE_REMOVE
+
+    def _save_later(self, error: Exception) -> bool:
+        self.save_status.failed(str(error))
+        self.save_source = GLib.timeout_add(1500, self._save)
+        return GLib.SOURCE_REMOVE
+
+    def _in_library(self, note_id: str) -> bool:
+        try:
+            self.store.get_note(note_id)
+        except KeyError:
+            return False
+        except sqlite3.Error:
+            pass
+        return True
+
+    def _save_as_own_page(self, state: tuple) -> bool:
+        """The open page is gone from the library for good: all that is in the editor is saved as a page of its own,
+        which is the open one from here on. The editor is not touched, so the person writes on."""
+        gone, (title, body, runs) = self.current, state
+        try:
+            page = self.store.create_note(folder_id=self._folder_there(gone.folder_id), title=title, body=body,
+                                          runs=tuple(runs))
+        except (OSError, sqlite3.Error) as error:
+            return self._save_later(error)
+        print(f"prairie-notes: page {gone.id} was cleared elsewhere while being edited here; "
+              f"kept it as page {page.id}", file=sys.stderr)
+        self._leave_live_page()
+        self._own_pages[gone.id] = page.id
+        self.current, self._page_note_id, self._saved_state = page, page.id, state
+        self.current_folder = page.folder_id
+        self._title_cleared_here = False
+        self.save_status.saved()
+        self.toast_overlay.add_toast(Adw.Toast(
+            title=f"“{page.display_title}” was deleted for good. What is open here is kept as a new page.", timeout=6))
+        self._reload_sidebar_soon(select_id=page.id)
+        self._refresh_semantics()
+        if self.live is not None:
+            self.live.open(page)
+        return GLib.SOURCE_REMOVE
+
+    def _folder_there(self, folder_id: str | None) -> str | None:
+        return folder_id if any(folder.id == folder_id for folder in self.store.list_folders()) else None
+
+    def _page_now(self, note_id: str) -> str:
+        """The page that goes on as another one since (_save_as_own_page)."""
+        while note_id in self._own_pages and not self._in_library(note_id):
+            note_id = self._own_pages[note_id]
+        return note_id
 
     def _keep_in_recently_deleted(self, state: tuple, live) -> bool:
         """The open page was deleted on another device while it was written here: what was written stays on it,
@@ -1420,9 +1469,13 @@ class NotesWindow(AppWindow):
                 self.current = stored
                 self.current_folder = stored.folder_id
             elif self._has_local_edits():
-                pass  # Their text stays; saving keeps the other version as a copy.
+                # Their text stays; saving keeps the other version as a copy, or the page itself when it is gone.
+                if stored is None:
+                    if self.save_source:
+                        GLib.source_remove(self.save_source)
+                    self._save()
             elif stored is None or stored.deleted_at is not None:
-                gone = True
+                gone, writing = True, stored is None and self._in_page()
                 self._leave_live_page()
                 self._page_note_id = None
                 self.current = None
@@ -1861,7 +1914,7 @@ class NotesWindow(AppWindow):
             return
         if self.current and self.current.id == note.id:
             self._flush_save()
-        note = self.store.get_note(note.id)
+        note = self.store.get_note(self._page_now(note.id))
         name = "".join(char for char in note.display_title if char not in '/\\:*?"<>|').strip() or "Note"
         dialog = Gtk.FileDialog(title="Export as Markdown", initial_name=f"{name}.md")
 
@@ -1903,8 +1956,18 @@ class NotesWindow(AppWindow):
         try:
             if self.current and self.current.id == note.id:
                 self._flush_save()
-            updated = self.store.rename_note(note.id, title)
-            if self.current and self.current.id == note.id:
+            note_id = self._page_now(note.id)
+            try:
+                updated = self.store.rename_note(note_id, title)
+            except KeyError:
+                if self.current is None or self.current.id != note_id:
+                    self.toast_overlay.add_toast(Adw.Toast(title="Not renamed. This page was deleted."))
+                    self._reload_sidebar_soon()
+                    return True
+                self.title_entry.set_text(title)        # typed on the open page, which is kept as any edit of it
+                self._flush_save()
+                return True
+            if self.current and self.current.id == note_id:
                 self.current = updated
                 self.loading = True
                 self.title_entry.set_text(updated.title)
@@ -1913,7 +1976,7 @@ class NotesWindow(AppWindow):
             self._refresh_semantics()
         finally:
             self._renaming = False
-        self._reload_sidebar_soon(select_id=note.id)
+        self._reload_sidebar_soon(select_id=note_id)
         return True
 
     def _begin_folder_rename(self, folder_id: str) -> bool:

@@ -12,7 +12,9 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import tempfile
+from threading import Thread
 import uuid
 
 _ROOT_UNCHANGED = object()
@@ -66,6 +68,36 @@ NOTICE_KEY = "sync-deletion-notice:"
 # What stays of a page cleared from Recently Deleted: no text (see clear_deleted).
 CLEARED_KEY = "cleared:"
 CLEARED_FILES_KEY = "cleared-files"
+# Cleared pages that are still in a copy of the library (see _clear_copies).
+CLEARED_COPIES_KEY = "cleared-copies"
+# Nothing deleted before secure_delete was always on is left in this file (see _scrub).
+SCRUBBED_KEY = "scrubbed"
+
+
+def _erase_pages(connection: sqlite3.Connection, note_ids) -> None:
+    """Take pages out of a library, or out of a copy of one; their documents and places go along."""
+    connection.executemany("DELETE FROM notes WHERE id=?", [(note_id,) for note_id in note_ids])
+    connection.executemany("DELETE FROM metadata WHERE key=?", [
+        (key + note_id,) for note_id in note_ids for key in ("mark:note:", "deleted-since:", NOTICE_KEY, "sync-version:")])
+
+
+def _scrub(connection: sqlite3.Connection) -> None:
+    """Once per file: written anew, without the remnants of what was edited or deleted while those were only let go."""
+    if connection.execute("SELECT 1 FROM metadata WHERE key=?", (SCRUBBED_KEY,)).fetchone() is None:
+        connection.execute("VACUUM")
+        with connection:
+            connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,'1')", (SCRUBBED_KEY,))
+
+
+def _tidy(path: Path) -> None:
+    try:
+        store = NotesStore(path)
+        try:
+            store.tidy()
+        finally:
+            store.close()
+    except (OSError, sqlite3.Error) as error:
+        print(f"luma-notes: what was cleared is not off the disk yet: {error}", file=sys.stderr)
 
 
 class NotesStore:
@@ -77,6 +109,7 @@ class NotesStore:
         self.connection = sqlite3.connect(self.path)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys=ON")
+        self.connection.execute("PRAGMA secure_delete=ON")      # what is edited or deleted is overwritten, not only let go
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=FULL")
         self._create_schema()
@@ -133,6 +166,8 @@ class NotesStore:
                     parent_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
                     CHECK(child_id != parent_id)
                 );
+                -- A page that goes is looked up here as a parent.
+                CREATE INDEX IF NOT EXISTS note_hierarchy_parent ON note_hierarchy(parent_id);
                 """
             )
 
@@ -584,7 +619,6 @@ class NotesStore:
         perhaps (connect_notes_clearing). ``by_person``: Delete Now, with the person told that the page goes from the
         other devices too; they follow it at once."""
         gone, files = [], set()
-        self.connection.execute("PRAGMA secure_delete=ON")      # the text is overwritten, not only let go
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             for note_id, stamp in pages.items():
@@ -593,9 +627,7 @@ class NotesStore:
                     continue
                 files |= _run_files(row["runs_json"])
                 record = self._cleared_record(_note(row), by_person)
-                self.connection.execute("DELETE FROM notes WHERE id=?", (note_id,))      # its document and place go along
-                self.connection.executemany("DELETE FROM metadata WHERE key=?", [
-                    (key + note_id,) for key in ("mark:note:", "deleted-since:", NOTICE_KEY, "sync-version:")])
+                _erase_pages(self.connection, [note_id])
                 self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                                         (CLEARED_KEY + note_id, json.dumps(record, sort_keys=True)))
                 gone.append(note_id)
@@ -603,28 +635,81 @@ class NotesStore:
                 files |= set(self._cleared_files())
                 self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                                         (CLEARED_FILES_KEY, json.dumps(sorted(files))))
+            if gone and self.copies():
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (
+                    CLEARED_COPIES_KEY, json.dumps(sorted({*gone, *self._names(CLEARED_COPIES_KEY)}))))
         self.remove_cleared_files()
         if gone:
-            try:
-                self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()   # nor does it stay in the journal
-            except sqlite3.Error:
-                pass    # another process reads; SQLite does it later
+            self.tidy()
         return gone
+
+    #: A window tidies in a thread: a file is written anew once, which takes half a second for 10,000 pages.
+    tidies_aside = False
+
+    def tidy(self) -> None:
+        """What was cleared leaves the disk: its files, the copies of the library, remnants and the journal. What
+        cannot be done now (another process is in the library, no room) is done at the next look."""
+        if self.tidies_aside:
+            Thread(target=_tidy, args=(self.path,)).start()
+            return
+        self.remove_cleared_files()
+        self._clear_copies()
+        try:
+            _scrub(self.connection)
+            self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.Error as error:
+            print(f"luma-notes: remnants in the library stay until the next look: {error}", file=sys.stderr)
+
+    def copies(self) -> list[str]:
+        """The safety copies beside the library (_backup_before_v70_write)."""
+        return sorted(path.name for path in self.path.parent.glob(self.path.name + ".before-*")
+                      if not path.name.endswith("-journal"))
+
+    def remove_copies(self, names) -> None:
+        for name in names:
+            (self.path.parent / name).unlink(missing_ok=True)
+
+    def _clear_copies(self) -> None:
+        """Take cleared pages out of the copies of the library too. The list is written with the clearing."""
+        pages, left = self._names(CLEARED_COPIES_KEY), False
+        if not pages:
+            return
+        for name in self.copies():
+            try:
+                copy = sqlite3.connect(f"{(self.path.parent / name).absolute().as_uri()}?mode=rw", uri=True)
+                try:
+                    copy.execute("PRAGMA foreign_keys=ON")
+                    copy.execute("PRAGMA secure_delete=ON")
+                    with copy:
+                        _erase_pages(copy, pages)
+                    _scrub(copy)
+                finally:
+                    copy.close()
+            except sqlite3.Error as error:
+                left = True
+                print(f"luma-notes: cleared pages are still in {name}: {error}", file=sys.stderr)
+        if not left:
+            with self.connection:       # unless another process cleared more meanwhile
+                self.connection.execute("DELETE FROM metadata WHERE key=? AND value=?",
+                                        (CLEARED_COPIES_KEY, json.dumps(pages)))
 
     def _cleared_record(self, note: Note, everywhere: bool) -> dict:
         """What sync needs to tell this very page from one written in since, without its text."""
         from .connect_notes import local_etag
         from .notes_sync_metadata import digest
+        return {"at": note.deleted_at, "folder": note.folder_id, "favorite": note.favorite, "now": bool(everywhere),
+                "etag": local_etag(note), "runs": digest({"runs": list(note.runs)}), "synced": self.last_synced(note.id)}
+
+    def last_synced(self, note_id: str) -> dict:
+        """{"etag", "meta", "lossy"}: the version of a page last synced, {} when none is known."""
         row = self.connection.execute(
-            "SELECT value FROM metadata WHERE key IN (?,?)", ("sync-version:" + note.id, "cloud-ack:" + note.id)).fetchone()
+            "SELECT value FROM metadata WHERE key IN (?,?)", ("sync-version:" + note_id, "cloud-ack:" + note_id)).fetchone()
         try:
             known = json.loads(row[0]) if row else {}
-            synced = {"etag": known.get("etag"), "meta": known.get("meta") or known.get("meta_etag"),
-                      "lossy": bool(known.get("lossy"))}
+            return {"etag": known.get("etag"), "meta": known.get("meta") or known.get("meta_etag"),
+                    "lossy": bool(known.get("lossy"))}
         except (ValueError, AttributeError):
-            synced = {}
-        return {"at": note.deleted_at, "folder": note.folder_id, "favorite": note.favorite, "now": bool(everywhere),
-                "etag": local_etag(note), "runs": digest({"runs": list(note.runs)}), "synced": synced}
+            return {}
 
     def cleared_everywhere(self, note_ids) -> None:
         """The account was told that these went by Delete Now."""
@@ -639,7 +724,10 @@ class NotesStore:
             self.connection.executemany("DELETE FROM metadata WHERE key=?", [(CLEARED_KEY + i,) for i in note_ids])
 
     def _cleared_files(self) -> list[str]:
-        row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (CLEARED_FILES_KEY,)).fetchone()
+        return self._names(CLEARED_FILES_KEY)
+
+    def _names(self, key: str) -> list[str]:
+        row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
         return [name for name in json.loads(row[0]) if isinstance(name, str)] if row else []
 
     def remove_cleared_files(self) -> None:

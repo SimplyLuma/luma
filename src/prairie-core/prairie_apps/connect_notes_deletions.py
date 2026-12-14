@@ -177,7 +177,8 @@ def _changes(sync, since: int) -> list[dict] | None:
     return None if reply is None else reply["items"]
 
 
-def _answer(sync, since: int) -> dict | None:
+def _answer(sync, since: int, *, whole: bool = True) -> dict | None:
+    """The host's records after ``since``; None where it has no such answer, or, when ``whole``, has too many."""
     from .connect_sync import ConnectError, HubResponseError
     try:
         reply = sync.http.get_json(f"{sync.address}/api/hub/sync/notes?since={since}", token=sync.token)
@@ -190,7 +191,7 @@ def _answer(sync, since: int) -> dict | None:
         _log(f"notes: the host could not say which pages were deleted ({error}); asking again later")
         raise _Later from None
     items = reply.get("items") if isinstance(reply, dict) else None
-    if not isinstance(items, list) or reply.get("complete") is not True:
+    if not isinstance(items, list) or whole and reply.get("complete") is not True:
         return None
     return {**reply, "items": [item for item in items if isinstance(item, dict)]}
 

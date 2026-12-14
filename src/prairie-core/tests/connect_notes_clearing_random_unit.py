@@ -87,8 +87,9 @@ class Histories(Devices):
             pages = gone if every else [rng.choice(gone)]
             if not self.clearing or d == self.older:
                 return "not here"
+            stamps = store.deleted_stamps()
             with mock.patch.dict(os.environ, env, clear=True):
-                told = by_person and notes_clearing.reaches_every_device(store)
+                told = by_person and notes_clearing.reaches_every_device(store, {p.id: stamps[p.id] for p in pages})
             clear(store, *(page.id for page in pages), everywhere=told)
         self.cleared |= self.tokens(" ".join(page.body for page in pages))
         if told:

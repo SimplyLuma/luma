@@ -252,7 +252,7 @@ class NotesDeleted:
     def _ask_for_good(self, where, title, action, ids) -> None:
         """Ask; what is deleted is what was there when asked, so a page that came or changed meanwhile stays."""
         stamps = {i: stamp for i, stamp in self.store.deleted_stamps().items() if i in ids}
-        everywhere = notes_clearing.reaches_every_device(self.store)
+        everywhere = notes_clearing.reaches_every_device(self.store, stamps)
         DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(ids), everywhere), action=action,
                               on_confirm=lambda _checked: self._delete_for_good(stamps, everywhere))
 
@@ -297,6 +297,7 @@ class NotesDeleted:
 
     def _watch_store(self) -> None:
         super()._watch_store()
+        self.store.tidies_aside = True
         self._clear_soon()
         self.connect('notify::is-active', lambda *_: self._clear_soon()
                      if self.is_active() and self._deleted_date != datetime.now().date() else None)

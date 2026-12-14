@@ -49,7 +49,7 @@ class Clearing:
     def says(self, env=None) -> bool:
         """What the question of Delete Now says: from all your devices."""
         with mock.patch.dict(os.environ, env or self.env, clear=True):
-            return notes_clearing.reaches_every_device(self.store(env))
+            return notes_clearing.reaches_every_device(self.store(env), self.store(env).deleted_stamps())
 
     def delete_now(self, *ids, env=None, says=None):
         told = self.says(env)

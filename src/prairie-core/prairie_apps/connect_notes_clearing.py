@@ -11,6 +11,8 @@ by that record, never by an empty page:
   told once which deletion it was, by its revision, and which version this device last had in common with it. What the
   host refuses is let go: the page was restored or deleted again meanwhile, or holds text, formatting or handwriting of
   another device that never came here. Delete Now removes only what this device knew, so that page keeps its own 30 days everywhere else.
+- The host names at most 5,000 changes in one answer. Where more came since the last look, the newest it can name are
+  followed, and the others keep their own 30 days here.
 - Here, a page another device cleared by Delete Now is cleared only while it lies in Recently Deleted from that very
   deletion, with nothing in it the account never had. Any other page keeps its own 30 days.
 """
@@ -19,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import notes_clearing
-from .connect_notes_deletions import _answer, _Later, followed
+from .connect_notes_deletions import _answer, _Later, _log, followed
 from .notes_backend import NotesStore
 from .notes_sync_metadata import digest
 
@@ -62,7 +64,9 @@ def deletion_stands(sync, store: NotesStore, page: Cleared, item: dict, revision
 
 
 def pass_on(sync, store: NotesStore) -> None:
-    """Tell the account which deletions the person made final with Delete Now."""
+    """Tell the account which deletions the person made final with Delete Now. A request the host does not take is
+    made again at the next pass, after the others."""
+    from .connect_sync import HubResponseError
     entries = {}
     for page in cleared_pages(store).values():
         memory = page.everywhere and followed(sync, store, page.id, any_sign_in=True)
@@ -72,14 +76,38 @@ def pass_on(sync, store: NotesStore) -> None:
                                 **({"meta_etag": memory["synced_meta"]} if memory.get("synced_meta") else {})}
     wanted = sorted(entries)
     for start in range(0, len(wanted), MOST):
-        reply = sync.http.post_json(f"{sync.address}/api/hub/sync/notes/changes", {
-            "device_id": sync.device_id, "observed_at": sync.observed_at, "upserts": [], "deletes": [],
-            "cleared": [entries[note_id] for note_id in wanted[start:start + MOST]]},
-            token=sync.token)
+        part = [entries[note_id] for note_id in wanted[start:start + MOST]]
+        try:
+            reply = sync.http.post_json(f"{sync.address}/api/hub/sync/notes/changes", {
+                "device_id": sync.device_id, "observed_at": sync.observed_at, "upserts": [], "deletes": [],
+                "cleared": part}, token=sync.token)
+        except HubResponseError as error:
+            if error.status in (401, 429):
+                raise
+            _log(f"notes: the host did not take {len(part)} cleared page(s): {error}")
+            continue
         if isinstance(reply.get("revision"), int):
             sync.record["sent_revision"] = reply["revision"]
         store.cleared_everywhere({row.get("id") for key in ("cleared", "not_cleared")
                                   for row in reply.get(key) or () if isinstance(row, dict)} & entries.keys())
+
+
+def _newest(sync, since: int) -> dict | None:
+    """The records after ``since``, or as many of the newest as the host names at once."""
+    reply = _answer(sync, since, whole=False)
+    if reply is None or reply.get("complete") is True or type(reply.get("revision")) is not int:
+        return reply
+    found, below, at = {**reply, "items": []}, since, reply["revision"]
+    while at - below > 1:
+        middle = (below + at) // 2
+        reply = _answer(sync, middle, whole=False)
+        if reply is None:
+            return None
+        if reply.get("complete") is True:
+            found, at = reply, middle
+        else:
+            below = middle
+    return found
 
 
 def follow(sync, store: NotesStore, revision: int | None = None) -> bool:
@@ -102,7 +130,7 @@ def follow(sync, store: NotesStore, revision: int | None = None) -> bool:
         return False
     since = min([*new, *([looked["revision"]] if looked else [])])
     try:
-        reply = _answer(sync, since)
+        reply = _newest(sync, since)
     except _Later:
         return True
     if reply is None or type(reply.get("revision")) is not int:
