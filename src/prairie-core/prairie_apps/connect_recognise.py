@@ -128,10 +128,10 @@ def _notes(libraries, _service) -> dict:
                 _need(not item["order"] or key in layout and _in_order(item["order"], layout[key]["order"]))
             else:
                 _need(layout.get(key) == item)
+        store.forget_layout()
         with store.connection:
             # Of documents and folders at another sign-in. Only what is here: a folder the account has besides is new.
             store.connection.execute("DELETE FROM note_crdt")
-            store.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart')")
             if folders:
                 store.connection.execute("INSERT INTO metadata(key,value) VALUES('cloud-layout',?)", (json.dumps(mine),))
             for note in undeleted:

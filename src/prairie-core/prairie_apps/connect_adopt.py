@@ -159,8 +159,8 @@ def _forget(libraries, service: str) -> None:
             try:
                 with store.connection:
                     store.connection.execute("DELETE FROM note_crdt")       # of documents at the other account
-                    store.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart')")
                 withheld.update({**notes_versions.apart(store), **withheld})
+                store.forget_layout()
                 store.forget_versions()
             finally:
                 store.close()

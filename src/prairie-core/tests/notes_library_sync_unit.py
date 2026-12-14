@@ -284,6 +284,31 @@ class DeletionTests(unittest.TestCase):
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
         self.assertEqual(a.get_note(ids[0]).body,'text and more')
+    def test_nothing_to_do_writes_nothing(self):
+        folder=self.stores['a'].create_folder('place').id
+        self.stores['a'].create_note(title='Page',body='text',folder_id=folder)
+        self.stores['a'].soft_delete_note(self.stores['a'].create_note(title='Page',body='text').id)
+        self.round('abab')
+        seen=lambda:[store.connection.execute('PRAGMA data_version').fetchone()[0] for store in self.stores.values()]
+        before=seen()
+        self.round('abab')
+        self.assertEqual(seen(),before)
+    def test_undone_after_the_answer_to_the_deletion_was_lost(self):
+        a,b=self.stores['a'],self.stores['b']
+        for reached in (True,False):
+            page=a.create_note(title='Page',body='text').id
+            self.round()
+            a.soft_delete_note(page)
+            if reached:self.hub.lose_answer=True
+            else:self.hub.fail={'notes/changes':ConnectError('no way out')}
+            with self.assertRaises(ConnectError):self.syncs['a'].run()
+            self.hub.fail={}
+            a.restore_note(page)
+            self.round()
+            self.assertIn(page,self.live('a')&self.live('b'),reached)
+            b.soft_delete_note(page)
+            self.round('baba')
+            self.assertNotIn(page,self.live('a')|self.live('b'),reached)
     def test_a_page_only_moved_here_takes_the_newer_text(self):
         a,b=self.stores['a'],self.stores['b']
         moved,marked=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
