@@ -67,9 +67,9 @@ class BigFileTests(test_sync.Base):
         self.put(self.a, "data/list", b"22")
         self.sync(self.a, self.b, self.a, self.b)
         self.assertEqual(theirs.read_bytes(), b"y" * 5000)
-        self.assertTrue(disk.exists())
+        self.assertFalse(disk.exists(), "the state has the file by name only; the copy from before isn't part of it")
 
-        self.assertEqual(disk.read_bytes(), b"small")                  # what the account had stays for the others
+        self.assertEqual((self.a.target(APP).folder / "data/list").read_bytes(), b"22")
 
     def ready(self) -> Path:
         """Both have the app; the next update from A is ready for B. Returns B's folder."""
@@ -180,8 +180,8 @@ class BigFileTests(test_sync.Base):
         os.chmod(folder / "data/sub", 0)
         try:
             self.sync(self.a)
-            with self.assertRaises(appdata.SnapshotAborted):
-                self.sync(self.b)
+            self.sync(self.b)
+            self.assertEqual([self.b.appdata.info(APP)[key] for key in ("state", "reason")], ["held", "unreadable"])
         finally:
             os.chmod(folder / "data/sub", 0o700)
         self.assertEqual((folder / "data/sub/one").read_bytes(), b"one")
@@ -259,6 +259,7 @@ class BigFileTests(test_sync.Base):
 
     def test_a_large_file_deleted_by_the_person(self) -> None:
         disk = self.put(self.a, "data/disk", b"small")
+        self.put(self.a, "data/list", b"1")
         self.sync(self.a, self.b)
         disk.unlink()
         self.sync(self.a, self.b)
