@@ -314,6 +314,20 @@ class Apart(Devices):
         self.act("sync", 0); self.act("sync", 1)
         self.assertEqual([self.live(0), self.live(1)], [["one", "two"]] * 2)
 
+    def test_written_for_another_account_on_a_page_deleted_and_brought_back_here(self):
+        """The account's page comes back; the other account's text stays beside it, on this device."""
+        self.act("join", 0, "A"); self.act("join", 1, "A")
+        page = self.page(0, "one")
+        self.act("sync", 0); self.act("sync", 1)
+        self.open(1).soft_delete_note(page); self.act("sync", 1)
+        self.act("join", 0, "B"); self.act("sync", 0)
+        self.open(0).update_note(page, title="Page", body="for B", runs=())
+        self.act("join", 0, "A"); self.act("sync", 0)
+        self.open(1).restore_note(page); self.act("sync", 1)
+        for _ in range(2):
+            self.act("sync", 0); self.act("sync", 1)
+        self.assertEqual([self.live(0), self.live(1)], [["for B", "one"], ["one"]])
+
     def test_own_deletion_restored_while_signed_out(self):
         self.act("join", 0, "A"); one, _two = self.page(0, "one"), self.page(0, "two")
         self.act("sync", 0); self.open(0).soft_delete_note(one); self.act("sync", 0)
