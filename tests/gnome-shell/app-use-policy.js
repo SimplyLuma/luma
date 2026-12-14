@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// lumaAppUseModel.js: which app counts as used. Runs in gjs (%check) and node.
-const {AppUse, ENTER_GRACE_MS, QUIET_MS, RETURN_GRACE_MS} = await import(
-    globalThis.process?.env.APP_USE_MODEL ?? 'resource:///org/gnome/shell/ui/lumaAppUseModel.js');
+// Which app counts as used (0439, lumaAppUseModel.js).
+// Run: gjs -m app-use-policy.js js/ui/lumaAppUseModel.js (node too)
+const gjs = typeof globalThis.ARGV !== 'undefined';
+const [file] = gjs ? globalThis.ARGV : process.argv.slice(2);
+const path = file.startsWith('/') ? file
+    : `${gjs ? (await import('gi://GLib')).default.get_current_dir() : process.cwd()}/${file}`;
+const {AppUse, ENTER_GRACE_MS, QUIET_MS, RETURN_GRACE_MS} = await import(`file://${path}`);
 
 let failed = 0;
 function check(what, got, wanted) {

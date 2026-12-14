@@ -1409,6 +1409,13 @@ native and is still reported as not installed. Continue is not affected.
 Settings shows the choice under "Reopen windows after restart"
 (gnome-control-center 0132).
 
+`0439-which-app-was-used-last.patch`: `org.projectluma.Session1.GetAppUse`
+says which app was in front with input, and when (monotonic and boot time);
+`AppUseChanged` says there is something to ask for. Connect Sync takes an
+app's state from the device where the app was used last. One idle watch and a
+one-shot active watch, nothing per event and nothing polled
+(`lumaAppUse.js`, `lumaAppUseModel.js`, `tests/gnome-shell/app-use-policy.js`).
+
 `0429-brightness-ignore-own-write-echo.patch`: with Automatic Screen
 Brightness on, dragging the brightness slider made the backlight jump between
 the slider position and a brighter level. mutter re-reads the sysfs backlight
