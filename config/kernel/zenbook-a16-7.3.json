@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-10.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-12.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -171,12 +171,8 @@
         "sha256": "7b4787408dacb715f1981dfa5a774796902e3e712cab5c1488fc0812fa6386de"
       },
       {
-        "path": "0035-PCI-host-common-Respect-no_d3cold-and-d3cold_allowed.patch",
-        "sha256": "acb5ae739e979e9f3ea485ea15c765868fb877d67f15a601a2017c285eed5da3"
-      },
-      {
-        "path": "0036-wifi-ath12k-Disable-D3cold-for-QCC2072.patch",
-        "sha256": "a0c714c405d7e7755a761d2330d092ea119cc967c3acfa8057a19889713982ff"
+        "path": "0035-PCI-host-common-Ignore-bridges-when-looking-for-wake.patch",
+        "sha256": "62ff7905778677f43fd568307d4141dc26fed61ab0f3677e7033b3a59ba44afd"
       },
       {
         "path": "0037-ASoC-qcom-q6apm-dai-allow-up-to-8-capture-channels.patch",
@@ -191,7 +187,7 @@
         "sha256": "048bfdfaf82eb5669fc90552bf910a4f84035a740f7e203fdafb43d350e440e4"
       }
     ],
-    "result_tree": "20e6305b970830311af47632158f432330cf0eaa"
+    "result_tree": "83af4e8ca22dc9d06e5512b55ead16ab8280e3c2"
   },
   "base_config": {
     "source": "a16",

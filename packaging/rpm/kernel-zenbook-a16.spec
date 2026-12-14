@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-10.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-12.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 10.luma.zenbooka16%{?dist}
+Release: 12.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -141,6 +141,9 @@ PY
 /usr/lib/modprobe.d/luma-ux3607oa-usb4.conf
 
 %changelog
+* Mon Dec 14 2026 Project Luma <builder@simplyluma.com> - 7.3.6-12.luma.zenbooka16
+- PCIe: a Root Port with a WAKE# line no longer keeps the Wi-Fi chip powered while its link is down in suspend; replaces patches 0035-0036 of 7.3.6-8
+
 * Fri Dec 11 2026 Project Luma <builder@simplyluma.com> - 7.3.6-10.luma.zenbooka16
 - qcom_battmgr: the USB supply has one online state, ending a uevent and glink interrupt storm while charging (patch 0039)
 - schedutil is the default cpufreq governor, so energy-aware scheduling runs
