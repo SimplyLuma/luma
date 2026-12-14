@@ -62,6 +62,8 @@ def edit(content: Content, what: str, name: int, n: int) -> Content:
     elif what == "del-big" and "data/disc.iso" in out:
         del out["data/disc.iso"]
         out[f"data/trash{n}.txt"] = value
+    elif what == "clear":                       # the person deletes everything inside the app, one by one
+        out = {}
     elif what == "first":                       # the app is opened for the first time: an empty library, nothing else
         if DB not in out:
             out[DB] = as_db({**rows_of({}), "starts": n})
