@@ -198,6 +198,12 @@ class Found(unittest.TestCase):
         self.good('[["edit", "Desk", "set", 1, 1], ["sync", "Desk"], ["edit", "Desk", "doc", 1, 4], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 10], ["edit", "Lap", "set", 2, 13]]',
                   "again", "docs")
 
+    def test_a_version_that_differs_only_by_the_apps_own_writes_is_chosen(self) -> None:
+        """7, 45 i: the version chosen goes out. It held the library before the app wrote to it by itself (an automatic one),
+        so it was "unchanged" against the account's, and the choice was dropped while the device said it was synced (person, 76)."""
+        self.good('[["edit", "Desk", "play", 3, 2], ["sync", "Desk"], ["sync", "Tab"], ["edit", "Tab", "start", 2, 3], ["sync", "Tab"], ["pick", "Desk", 2]]',
+                  "person", "both", 3)
+
     def test_an_empty_library_reset_twice(self) -> None:
         """35: also between two empty libraries the account's stays (again with many resets, 168); since 45 c and k the second
         new start goes out over it, and it is an automatic version."""
