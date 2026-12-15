@@ -87,6 +87,24 @@ class OneStateTests(big.test_sync.Base):
                 self.assertEqual({p.relative_to(kept).as_posix(): p.read_bytes() for p in kept.rglob("*") if p.is_file()}, theirs if want is mine else mine)
                 self.assertTrue(row["seen"], "45 l: seen at the moment of the choice")
 
+    def test_a_chosen_automatic_version_is_the_persons(self) -> None:
+        """45 d: a version the person chose is never swept. Use This Version on an automatic one makes it the person's, as
+        fetching it does (45 i); it stayed automatic and was swept 30 days later (gate: power 19, settings 35)."""
+        self.two_libraries()
+        target = self.a.target(APP)
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            auto = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"])
+            self.a.appdata.use_version(target, auto)
+            self.sync(self.a, self.b, self.a)
+            self.library(self.b, "after"), self.used(self.b)
+            self.sync(self.b, self.a, self.b)
+            for device in (self.a, self.b):
+                with mock.patch.object(device.appdata, "now", lambda: int(time.time()) + 40 * 86400):
+                    device.appdata.prune_versions()
+                    rows = {row["id"]: row for row in device.appdata.versions(device.target(APP))}
+                self.assertIn(auto, rows, "a chosen version was swept")
+                self.assertFalse(rows[auto]["automatic"])
+
     def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
         self.two_libraries()
         target = self.a.target(APP)
