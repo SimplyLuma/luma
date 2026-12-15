@@ -1,0 +1,252 @@
+# Strings in gnome-shell left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+ in time
+%s, new activity
+A device was removed from Sync, so your recovery key was replaced. Write down the new words.
+Activate
+Active
+Add a panel
+After the restart
+Allow
+Allow %s to add a panel to the desktop?
+Allow %s to display over games and full-screen apps?
+Allow %s to draw the desktop background?
+Allow %s to take the keyboard?
+Alt
+An unknown error occurred
+Answer
+Approve
+Apps
+Apr
+Aug
+Back
+Bringing it up to date
+Calendar
+Call
+Call bubble
+Cancel
+Capture
+Change
+Changed
+Changed on two devices
+Chat
+Closed
+Computer
+Connect
+Continue
+Crossed
+Ctrl
+Dec
+Decline
+Depot
+Desktop
+Desktop background
+Didn’t open in time
+Discovering
+Display over other apps
+Done
+Down
+Email
+End
+Ended
+Escape
+Extend
+Failed to match fingerprint
+Feb
+Filer
+Files
+Finished
+Game stats
+Get
+Handheld
+Home
+Identify
+If this wasn’t you, remove it now.
+Incoming call
+Inhibit
+Installing · opens when it’s ready
+It was me
+Jan
+Jul
+Jun
+Left
+Levels
+Luma Connect
+Luma screenshot shortcuts: every shortcut is already the image default or a personal choice
+Luma surface ink ledger
+Luma surface treatment policy
+Mail
+Manage storage
+Maps
+Mar
+May
+Menu
+Messages
+Meta
+Mirror
+Music
+New changes stay on this device until there’s room.
+New recovery key
+Not available on this device
+Not me
+Not now
+Nov
+Oct
+Off
+Offline
+On a metered connection
+One app
+Only the current Android broker may manage its application.
+Only the current Android broker may restore its application.
+Only the focused app can label the keyboard
+Only the focused app can open the quick panel
+Only the focused app or an installed app is allowed to show a system access dialog
+Opens beside what’s here.
+Opens on a new desktop. What’s open here stays.
+Other
+Overlay
+Passive
+Pause
+Paused
+Peers
+People
+Phone call
+Photography
+Photos
+Places
+Playing
+Print
+Progress
+Refused
+Removed from Sync
+Remove…
+Reply
+Response
+Restoring…
+Resume
+Return
+Review
+Right
+Sans
+Saving the open windows
+Select
+Sep
+Session
+Sessions
+Settings
+Shift
+Show
+Show new key…
+Show versions
+Sign in again
+Sim
+Stage
+Start over
+State
+Stop
+Storage full
+Super
+Surfaces
+Sync now
+Sync settings
+Synced just now
+Syncing
+Take the keyboard
+The Android broker changed during admission.
+The Android window request failed.
+This app cannot be named
+This device no longer syncs. Everything on it stays. Sign in to Luma Connect again to rejoin.
+Unknown caller
+Up to date
+Update
+Values
+Verification timed out
+Voice overlay
+Waiting for its code
+Wants to mirror its screen.
+Wants to play a video.
+Wants to present.
+Wants to show one app.
+Wants to use this screen as a second screen.
+Your old words stopped working
+[Desktop Entry]
+[gnome-shell] additional notification timeout
+[gnome-shell] lumaLiveExtensionTooltip
+after a rejected password
+answerQuery message queue
+app waits
+apps wait
+attached above %s
+attached below %s
+attached to the left of %s
+attached to the right of %s
+bottom edge
+bottom end
+carries white ink on both smoked veils
+controls missing
+copy file
+drag end
+flatpak scope
+free position
+honors the active opaque contrast theme
+identity insensitive
+just now
+keeps body text at or above AA in every state over both extremes
+keeps glass a light material
+keeps the accent glyph at or above the large-text minimum
+left corner
+left edge
+lets clearly more wallpaper through glass than frost
+login-dialog-message prairie-login-error
+luma-bm-ban-button luma-bm-round-stop
+luma-cast-dialog luma-cast-app-picker
+luma-cast-dialog luma-cast-code-dialog
+luma-cast-placeholder-chip luma-cast-placeholder-chip-quiet
+luma-continue-progress luma-continue-progress-small
+luma-dockf-glyph luma-dockf-glyph-folder
+luma-ov-cell luma-ov-cell-tv
+luma-status-slot luma-sync-cell
+luma-sync-appr-from-icon luma-bm-appr-from-icon
+luma-sync-cell luma-sync-cell-tv
+makes Frost the smoked glass with light ink
+makes frost and glass one light material, never a dark smoke
+menu closed
+menu opened
+mid grey
+move to trash
+moved to trash
+needs no text shadow on any mode
+new artwork
+not authorized
+not dragging
+not level
+offers every role for every appearance mode
+password beside the reader
+plain black
+plain white
+preserves all four supported treatments on accelerated rendering
+prompt-dialog luma-airplay-password-dialog
+reader again after a timeout
+refuses white ink where the veil cannot carry it
+rename failed
+restore failed
+restored from trash
+right corner
+right edge
+search-display vfade
+shadows the translucent modes and only those
+show in filer
+system-status-icon luma-sync-glyph
+systemd unit
+the portal backend left the bus
+the portal backend restarted
+too few samples
+top edge
+top end
+track change
+trash failed
+trash info
+user-icon poster-avatar
+user-icon prairie-login-avatar
+uses an opaque light fallback for translucent inaccessible paths
+your other device

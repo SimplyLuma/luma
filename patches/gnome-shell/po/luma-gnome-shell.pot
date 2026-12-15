@@ -1,0 +1,3070 @@
+# Strings Luma's patches add to GNOME Shell that upstream catalogs don't have.
+# Regenerate with tools/i18n/supplemental_pot.py (see docs/translation.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: gnome-shell (Luma additions)\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: js/gdm/authPrompt.js:259
+msgid "Or touch the fingerprint sensor"
+msgstr ""
+
+#: js/gdm/authPrompt.js:406
+msgid "Log In"
+msgstr ""
+
+#: js/gdm/authPrompt.js:852 js/ui/lumaPresentation/tv.js:845
+#, javascript-format
+msgid "Good morning, %s"
+msgstr ""
+
+#: js/gdm/authPrompt.js:853 js/ui/lumaPresentation/tv.js:845
+#, javascript-format
+msgid "Good afternoon, %s"
+msgstr ""
+
+#: js/gdm/authPrompt.js:854 js/ui/lumaPresentation/tv.js:846
+#, javascript-format
+msgid "Good evening, %s"
+msgstr ""
+
+#: js/misc/systemActions.js:490
+msgid "The system did not allow it."
+msgstr ""
+
+#: js/misc/systemActions.js:506
+msgid "Couldn’t power off"
+msgstr ""
+
+#: js/misc/systemActions.js:513
+msgid "Couldn’t restart"
+msgstr ""
+
+#: js/misc/systemActions.js:520
+msgid "Couldn’t sleep"
+msgstr ""
+
+#: js/ui/appMenu.js:30
+msgid "Run in the Background"
+msgstr ""
+
+#: js/ui/appMenu.js:64
+msgid "Always Allowed"
+msgstr ""
+
+#: js/ui/appMenu.js:209
+msgid "Open at Login"
+msgstr ""
+
+#: js/ui/appMenu.js:344
+msgid "Starts in the background"
+msgstr ""
+
+#: js/ui/appMenu.js:514
+msgid "Pin to Dock"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:78
+msgid "Could Not Add Application to Desktop"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:191
+msgid "PERSONALIZE"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:192
+msgid "Change wallpaper…"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:193
+msgid "Display settings"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:195
+msgid "SYSTEM"
+msgstr ""
+
+#: js/ui/backgroundMenu.js:196
+msgid "Desktop settings…"
+msgstr ""
+
+#: js/ui/calendar.js:534
+msgid "Show this month"
+msgstr ""
+
+#: js/ui/calendar.js:729
+msgid "today"
+msgstr ""
+
+#: js/ui/calendar.js:731
+#, javascript-format
+msgid "%d event"
+msgid_plural "%d events"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/calendar.js:732
+msgid "nothing planned"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:316 js/ui/components/polkitAgent.js:322
+msgid "Show password"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:322
+msgid "Hide password"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:338 js/ui/components/polkitAgent.js:711
+msgid "Fingerprint reader is listening"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:353 js/ui/components/polkitAgent.js:354
+msgid "Administrator password"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:365
+#, javascript-format
+msgid "Password for %s"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:432 js/ui/components/polkitAgent.js:440
+msgid "Details"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:665
+msgid "Or touch the fingerprint reader."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:679
+msgid "Caps Lock is on."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:712
+msgid "Fingerprint reader"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:713 js/ui/components/polkitAgent.js:715
+msgid "Fingerprint not recognized"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:714
+msgid "Fingerprint recognized"
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:767
+msgid "Lift your finger, then touch the reader again."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:772
+msgid "Fingerprint not recognized."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:781
+msgid "Fingerprint not recognized. Use your password."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:785
+msgid "Fingerprint is unavailable. Use your password."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:806
+msgid "That password is not right."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:806
+msgid "Too many tries. Try again later."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:825
+msgid "Fingerprint recognized."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:825
+msgid "Password accepted."
+msgstr ""
+
+#: js/ui/components/polkitAgent.js:835
+msgid "Authentication is not available right now."
+msgstr ""
+
+#. Translators: a dock item's name for screen readers, e.g. "Messages, 3 unread"
+#: js/ui/dash.js:64
+#, javascript-format
+msgid "%s, %d unread"
+msgstr ""
+
+#. Translators: a dock item's name when its app has something new, e.g. "Calendar, new activity"
+#: js/ui/dash.js:66
+#, javascript-format
+msgid "%s, new activity"
+msgstr ""
+
+#: js/ui/dash.js:441
+msgid "Remove from Dash"
+msgstr ""
+
+#: js/ui/dateMenu.js:195
+msgid "Open Calendar"
+msgstr ""
+
+#. Translators: Shown in calendar event list for all day events
+#. * Keep it short, best if you can use less then 10 characters
+#.
+#: js/ui/dateMenu.js:247
+msgctxt "event list time"
+msgid "All day"
+msgstr ""
+
+#. Translators: An event that started on an earlier day, e.g. "Until 3:00 PM"
+#: js/ui/dateMenu.js:251
+#, javascript-format
+msgid "Until %s"
+msgstr ""
+
+#: js/ui/dateMenu.js:337
+msgid "Nothing coming up."
+msgstr ""
+
+#. Translators: Heading for a day of upcoming events, e.g. "Sun, Nov 8"
+#: js/ui/dateMenu.js:346 js/ui/dateMenu.js:1246 js/ui/dateMenu.js:1253
+msgid "%a, %b %-d"
+msgstr ""
+
+#: js/ui/dateMenu.js:359
+#, javascript-format
+msgid "%d more this week"
+msgid_plural "%d more this week"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/dateMenu.js:360
+#, javascript-format
+msgid "%d more coming up"
+msgid_plural "%d more coming up"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/dateMenu.js:372
+msgid "Nothing today."
+msgstr ""
+
+#: js/ui/dateMenu.js:374
+msgid "Nothing tomorrow."
+msgstr ""
+
+#. Translators: No events on a weekday, e.g. "Nothing on Thursday."
+#: js/ui/dateMenu.js:377
+#, javascript-format
+msgid "Nothing on %s."
+msgstr ""
+
+#. Translators: Heading for the chosen day's events, e.g. "Thursday, November 12"
+#: js/ui/dateMenu.js:382 js/ui/prairieLogin.js:135
+msgid "%A, %B %-d"
+msgstr ""
+
+#. Translators: e.g. "2 more on Thursday"
+#: js/ui/dateMenu.js:389
+#, javascript-format
+msgid "%d more on %s"
+msgid_plural "%d more on %s"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/dateMenu.js:965
+msgid "Notification"
+msgstr ""
+
+#: js/ui/dateMenu.js:968
+#, javascript-format
+msgid "%s and %d more"
+msgstr ""
+
+#: js/ui/dateMenu.js:971
+#, javascript-format
+msgid "%d notifications waiting. Newest: %s from %s."
+msgstr ""
+
+#: js/ui/dateMenu.js:973
+#, javascript-format
+msgid "One notification waiting: %s from %s."
+msgstr ""
+
+#: js/ui/dateMenu.js:1234
+msgid "%H:%M:%S"
+msgstr ""
+
+#: js/ui/dateMenu.js:1236
+msgid "%l:%M:%S %p"
+msgstr ""
+
+#: js/ui/dateMenu.js:1248
+msgid "%a"
+msgstr ""
+
+#: js/ui/dateMenu.js:1250
+#, javascript-format
+msgid "%b %-d"
+msgstr ""
+
+#: js/ui/keyboard.js:62
+msgid "Key preview"
+msgstr ""
+
+#: js/ui/keyboard.js:63
+msgid "Haptics"
+msgstr ""
+
+#: js/ui/keyboard.js:64 js/ui/lumaBeamPanel.js:315 js/ui/status/volume.js:1119
+#: js/ui/status/volume.js:1281
+msgid "Sound"
+msgstr ""
+
+#: js/ui/keyboard.js:65
+msgid "Auto-capitalise"
+msgstr ""
+
+#: js/ui/keyboard.js:66
+msgid "Double-space period"
+msgstr ""
+
+#: js/ui/keyboard.js:67
+msgid "Suggestions"
+msgstr ""
+
+#: js/ui/keyboard.js:68
+msgid "Autocorrect"
+msgstr ""
+
+#: js/ui/keyboard.js:3156
+msgid "Key press"
+msgstr ""
+
+#: js/ui/keyboard.js:3380
+msgid "Emoji"
+msgstr ""
+
+#: js/ui/keyboard.js:3381 js/ui/screenshot.js:3090
+msgid "Clipboard"
+msgstr ""
+
+#: js/ui/keyboard.js:3382
+msgid "Cursor keys"
+msgstr ""
+
+#: js/ui/keyboard.js:3383 js/ui/keyboard.js:3418
+msgid "Keyboard settings"
+msgstr ""
+
+#: js/ui/keyboard.js:3384 js/ui/keyboard.js:3420
+msgid "Hide keyboard"
+msgstr ""
+
+#: js/ui/keyboard.js:3388
+msgid "Enter"
+msgstr ""
+
+#: js/ui/keyboard.js:3526
+msgid "Copied text shows up here."
+msgstr ""
+
+#: js/ui/keyboard.js:3592
+msgid "Pin"
+msgstr ""
+
+#: js/ui/keyboard.js:3596
+msgid "Delete"
+msgstr ""
+
+#: js/ui/keyboard.js:3650
+msgid "Left"
+msgstr ""
+
+#: js/ui/keyboard.js:3651
+msgid "Up"
+msgstr ""
+
+#: js/ui/keyboard.js:3652
+msgid "Down"
+msgstr ""
+
+#: js/ui/keyboard.js:3653
+msgid "Right"
+msgstr ""
+
+#: js/ui/keyboard.js:3656
+msgid "Select all"
+msgstr ""
+
+#: js/ui/keyboard.js:3659
+msgid "Cut"
+msgstr ""
+
+#: js/ui/keyboard.js:4545
+msgid "Go"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:86 js/ui/lumaBeamPanel.js:701
+#: js/ui/lumaBeamPanel.js:719 js/ui/lumaBeamPanel.js:791
+#: js/ui/lumaBeamPanel.js:829 js/ui/lumaBeamPanel.js:831
+#: js/ui/lumaBeamPanel.js:928
+msgid "Beam"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:94 js/ui/lumaBeamApproval.js:432
+msgid "A device"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:95
+#, javascript-format
+msgid "Beam from %s?"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:104
+#, javascript-format
+msgid "%s · verified"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:104
+msgid "Not verified"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:104 js/ui/lumaNearby.js:202
+msgid "Verified"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+msgid "Accept"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:112 js/ui/lumaNearby.js:672
+msgid "Decline"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:197 js/ui/lumaBeamApproval.js:219
+#, javascript-format
+msgid "Beam to %s"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:203
+msgid "Type this code on your device"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:274 js/ui/lumaBeamApproval.js:275
+#: js/ui/lumaBeamApproval.js:323 js/ui/lumaBeamApproval.js:324
+#: js/ui/lumaBeamPanel.js:328 js/ui/lumaBeamPanel.js:913
+#: js/ui/lumaBeamPanel.js:1007 js/ui/lumaCapture.js:1134
+#: js/ui/lumaGlide.js:1179 js/ui/lumaGlide.js:1194 js/ui/lumaGlide.js:1226
+#: js/ui/lumaHop.js:492 js/ui/lumaHop.js:588
+#: js/ui/lumaLayerShellIndicator.js:202 js/ui/lumaShare.js:1517
+msgid "Stop"
+msgstr ""
+
+#: js/ui/lumaBeamApproval.js:432
+#, javascript-format
+msgid "%s is beaming"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:80 js/ui/lumaBeamPanel.js:649
+msgid "Media only"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:87 js/ui/lumaPresentation/soundPage.js:273
+msgid "Paused"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:90
+msgid "Extending"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:92
+#, javascript-format
+msgid "Sharing %s"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:92
+msgid "Sharing one app"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:94
+msgid "Presenting"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:96 js/ui/lumaPresentation/soundPage.js:68
+msgid "Playing"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:98
+msgid "Mirroring"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:104 js/ui/lumaCast.js:55
+msgid "The screen"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:107
+#, javascript-format
+msgid "%s ended Beam"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:109 js/ui/lumaCast.js:94
+#, javascript-format
+msgid "%s declined"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:111 js/ui/lumaCast.js:59
+#, javascript-format
+msgid "%s didn’t answer"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:114
+#, javascript-format
+msgid "%s doesn’t take Beam from this device"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:116
+#, javascript-format
+msgid "The code for %s was wrong"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:119 js/ui/lumaCast.js:79
+#, javascript-format
+msgid "Lost the connection to %s"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:121
+msgid "Beam stopped when this device locked"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:123
+msgid "Beam stopped: what was shared closed"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:125 js/ui/lumaCast.js:99
+#, javascript-format
+msgid "%s is showing something else"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:127 js/ui/lumaCast.js:89
+#, javascript-format
+msgid "%s can’t show that"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:129
+#, javascript-format
+msgid "Beam to %s stopped"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:228
+msgid "Start it from an app’s Beam button."
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:238
+#, javascript-format
+msgid "Wrong code. Type the code on %s again"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:239
+#, javascript-format
+msgid "Type the code on <b>%s</b>"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:261
+msgid "No windows are open."
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:319
+msgid "On the TV"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:319
+msgid "On the screen"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:320
+msgid "Here"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:364
+msgid "Now"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:375 js/ui/lumaHop.js:838
+msgid "Your devices"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:381 js/ui/lumaHop.js:121 js/ui/lumaNearby.js:522
+#: js/ui/lumaNearby.js:543 js/ui/lumaNearby.js:630 js/ui/lumaNearby.js:884
+#: js/ui/lumaNearby.js:891 js/ui/lumaNearby.js:892 js/ui/lumaNearby.js:983
+#: js/ui/status/bluetooth.js:517
+msgid "Nearby"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:387 js/ui/status/bluetooth.js:566
+msgid "Looking"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:394
+msgid "No screens nearby yet."
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:397
+msgid "Beam settings"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:648 js/ui/lumaGlide.js:1069
+#: js/ui/status/bluetooth.js:415 js/ui/status/network.js:367
+#: js/ui/status/network.js:1055 js/ui/status/volume.js:141
+#: js/ui/status/volume.js:426
+msgid "Connecting…"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:704
+msgid "Choose a screen"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:831 js/ui/lumaBeamPanel.js:981
+#: js/ui/lumaBeamPanel.js:1001 js/ui/lumaBeamPanel.js:1017
+#, javascript-format
+msgid "Beaming to %s"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:906 js/ui/lumaBeamPanel.js:976
+#: js/ui/lumaBeamPanel.js:1006 js/ui/lumaPresentation/mediaRow.js:162
+msgid "Pause"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:976 js/ui/lumaBeamPanel.js:1006
+msgid "Resume"
+msgstr ""
+
+#: js/ui/lumaBeamPanel.js:1001
+#, javascript-format
+msgid "Paused · %s"
+msgstr ""
+
+#: js/ui/lumaCapture.js:329
+msgid "Copied to the clipboard"
+msgstr ""
+
+#: js/ui/lumaCapture.js:331
+msgid "Saved to Desktop"
+msgstr ""
+
+#: js/ui/lumaCapture.js:333
+#, javascript-format
+msgid "Saved to %s"
+msgstr ""
+
+#: js/ui/lumaCapture.js:334
+msgid "Saved to Pictures"
+msgstr ""
+
+#: js/ui/lumaCapture.js:334
+msgid "Saved to Videos"
+msgstr ""
+
+#: js/ui/lumaCapture.js:341
+msgid "Screenshot copied to the clipboard"
+msgstr ""
+
+#: js/ui/lumaCapture.js:344 js/ui/lumaPresentation/presentation.js:611
+#: js/ui/screenshot.js:3087
+msgid "Desktop"
+msgstr ""
+
+#: js/ui/lumaCapture.js:348 js/ui/screenshot.js:3086
+msgid "Pictures"
+msgstr ""
+
+#: js/ui/lumaCapture.js:348 js/ui/screenshot.js:3086
+msgid "Videos"
+msgstr ""
+
+#: js/ui/lumaCapture.js:350
+#, javascript-format
+msgid "Recording saved to %s"
+msgstr ""
+
+#: js/ui/lumaCapture.js:351
+#, javascript-format
+msgid "Screenshot saved to %s"
+msgstr ""
+
+#. Translators: file name of a screen recording; the first placeholder
+#. is the date (2026-09-16), the second the time (10.22.03).
+#: js/ui/lumaCapture.js:361
+#, javascript-format
+msgid "Recording %s at %s"
+msgstr ""
+
+#. Translators: file name of a screenshot; the first placeholder is
+#. the date (2026-09-16), the second the time (10.22.03).
+#: js/ui/lumaCapture.js:364
+#, javascript-format
+msgid "Screenshot %s at %s"
+msgstr ""
+
+#: js/ui/lumaCapture.js:413
+msgid "Choose where captures are saved"
+msgstr ""
+
+#: js/ui/lumaCapture.js:417
+msgid "Choose"
+msgstr ""
+
+#: js/ui/lumaCapture.js:587
+msgid "Capture entire screen"
+msgstr ""
+
+#: js/ui/lumaCapture.js:588
+msgid "Capture a window"
+msgstr ""
+
+#: js/ui/lumaCapture.js:589
+msgid "Capture selection"
+msgstr ""
+
+#: js/ui/lumaCapture.js:590
+msgid "Record entire screen"
+msgstr ""
+
+#: js/ui/lumaCapture.js:591
+msgid "Record selection"
+msgstr ""
+
+#: js/ui/lumaCapture.js:716 js/ui/lumaCapture.js:1647
+msgid "Screenshot"
+msgstr ""
+
+#: js/ui/lumaCapture.js:718 js/ui/lumaCapture.js:1113 js/ui/panel.js:546
+msgid "Recording"
+msgstr ""
+
+#: js/ui/lumaCapture.js:724 js/ui/lumaCapture.js:736 js/ui/screenshot.js:3112
+msgid "Options"
+msgstr ""
+
+#. Translators: the button that starts a screen recording.
+#: js/ui/lumaCapture.js:831
+msgid "Record"
+msgstr ""
+
+#. Translators: a timer before the capture, in seconds ("5s").
+#: js/ui/lumaCapture.js:836
+#, javascript-format
+msgid "%ds"
+msgstr ""
+
+#: js/ui/lumaCapture.js:838
+#, javascript-format
+msgid "%s in %d seconds"
+msgstr ""
+
+#: js/ui/lumaCapture.js:893
+msgid "Capture options"
+msgstr ""
+
+#: js/ui/lumaCapture.js:1136
+msgid "Stop recording"
+msgstr ""
+
+#: js/ui/lumaCapture.js:1602 js/ui/lumaCapture.js:2224
+#: js/ui/lumaCapture.js:2226 js/ui/lumaCapture.js:2227
+msgid "Moved to Trash"
+msgstr ""
+
+#: js/ui/lumaCapture.js:1990 js/ui/lumaDockFolders.js:2065
+#: js/ui/lumaPresentation/launcherFolders.js:171
+#: js/ui/lumaPresentation/tvAppSwitcher.js:188 js/ui/panel.js:879
+#: js/ui/status/network.js:1059
+msgid "Open"
+msgstr ""
+
+#: js/ui/lumaCapture.js:1992
+msgid "Open With"
+msgstr ""
+
+#: js/ui/lumaCapture.js:1996
+msgid "Other Application…"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2001
+msgid "Copy File"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2002 js/ui/search.js:297
+msgid "Show in Filer"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2003
+msgid "Rename…"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2005 js/ui/lumaDockFolders.js:2096
+msgid "Move to Trash"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2080 js/ui/lumaCapture.js:2089
+msgid "Copied"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2216
+msgid "Could not move to Trash"
+msgstr ""
+
+#: js/ui/lumaCapture.js:2246
+msgid "Could not restore"
+msgstr ""
+
+#: js/ui/lumaCast.js:60
+msgid "Make sure it’s on and connected to the same network as this computer."
+msgstr ""
+
+#: js/ui/lumaCast.js:64
+msgid "That code didn’t match"
+msgstr ""
+
+#: js/ui/lumaCast.js:65
+#, javascript-format
+msgid "Check the code shown on %s and try again."
+msgstr ""
+
+#: js/ui/lumaCast.js:69
+msgid "Wi-Fi Direct isn’t available right now"
+msgstr ""
+
+#: js/ui/lumaCast.js:70
+msgid "It can’t be used while this network is in use. Luma will reconnect when you stop casting."
+msgstr ""
+
+#: js/ui/lumaCast.js:74
+#, javascript-format
+msgid "%s connects directly"
+msgstr ""
+
+#: js/ui/lumaCast.js:75
+msgid "Casting to screens that need Wi-Fi Direct is turned off in Settings."
+msgstr ""
+
+#: js/ui/lumaCast.js:80
+msgid "Casting stopped because the screen stopped responding."
+msgstr ""
+
+#: js/ui/lumaCast.js:84
+msgid "Casting stopped when the screen locked"
+msgstr ""
+
+#: js/ui/lumaCast.js:85
+msgid "Nothing was shared while this computer was locked."
+msgstr ""
+
+#: js/ui/lumaCast.js:90
+msgid "Try sharing the entire screen instead."
+msgstr ""
+
+#: js/ui/lumaCast.js:95
+msgid "Accept the request on the screen, then try again."
+msgstr ""
+
+#: js/ui/lumaCast.js:100
+msgid "Stop it there, then try again."
+msgstr ""
+
+#: js/ui/lumaCast.js:104
+msgid "The app you were sharing closed"
+msgstr ""
+
+#: js/ui/lumaCast.js:105
+#, javascript-format
+msgid "Casting to %s stopped with it."
+msgstr ""
+
+#: js/ui/lumaCast.js:109
+#, javascript-format
+msgid "Casting to %s stopped unexpectedly"
+msgstr ""
+
+#: js/ui/lumaCast.js:110 js/ui/lumaCast.js:116
+msgid "Try again, or choose another screen."
+msgstr ""
+
+#: js/ui/lumaCast.js:115
+#, javascript-format
+msgid "Couldn’t cast to %s"
+msgstr ""
+
+#: js/ui/lumaCast.js:147
+msgid "Unnamed screen"
+msgstr ""
+
+#: js/ui/lumaCast.js:189 js/ui/lumaCast.js:214
+msgid "Built-in display"
+msgstr ""
+
+#: js/ui/lumaCast.js:214 js/ui/lumaShare.js:923
+#, javascript-format
+msgid "Display %d"
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:42
+#, javascript-format
+msgid "Enter the code shown on %s"
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:43
+#, javascript-format
+msgid "Enter this code on %s"
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:44
+#, javascript-format
+msgid "Accept on %s"
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:47
+msgid "The screen is showing a code to make sure you’re casting to the right place."
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:48
+msgid "Type these numbers using the screen’s remote."
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:49
+msgid "Choose Allow on the screen to start casting."
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:113
+#, javascript-format
+msgid "Waiting for %s…"
+msgstr ""
+
+#: js/ui/lumaCastDialogs.js:120
+msgid "That code didn’t match. Try again."
+msgstr ""
+
+#: js/ui/lumaConnectSync.js:708
+msgid "Not you? Remove it from the quick panel."
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:190 js/ui/lumaPresentation/tabletTasks.js:854
+#: js/ui/overview.js:535 js/ui/overview.js:669
+msgid "Applications"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:381 js/ui/lumaDockFolders.js:771
+#: js/ui/lumaPresentation/launcherFolders.js:302
+#: js/ui/lumaPresentation/launcherFolders.js:377
+#, javascript-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/lumaDockFolders.js:561
+#, javascript-format
+msgid "%s, %d item"
+msgid_plural "%s, %d items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/lumaDockFolders.js:649
+msgid "Arrangement"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:652 js/ui/lumaDockFolders.js:1881
+msgid "Stack"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:653 js/ui/lumaDockFolders.js:1881
+#: js/ui/lumaGrid.js:510
+msgid "Grid"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:668 js/ui/lumaDockFolders.js:1896
+msgid "Put back in the dock"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:669 js/ui/lumaDockFolders.js:1904
+#: js/ui/lumaPresentation/launcherFolders.js:175
+msgid "Open in Filer"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:680
+msgid "Search applications"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:703
+msgid "Let go to break out of the dock"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:773 js/ui/lumaPresentation/launcherFolders.js:304
+#, javascript-format
+msgid "%d new"
+msgid_plural "%d new"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/lumaDockFolders.js:910
+msgid "Dock folders"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:1290
+#, javascript-format
+msgid "%d application"
+msgid_plural "%d applications"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/lumaDockFolders.js:1291
+msgid "No applications installed"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:1291
+msgid "No applications match your search"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:1898
+msgid "Break out of the dock"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:1908
+msgid "Remove from the dock"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:2076
+msgid "Open with"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:2086
+msgid "Reveal in Filer"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:2093 js/ui/lumaFileSearch.js:149
+msgid "Could not show the item in Filer"
+msgstr ""
+
+#: js/ui/lumaDockFolders.js:2101
+msgid "Could not move the item to the trash"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:234
+#, javascript-format
+msgid "%d windows, %d minimized"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:235 js/ui/lumaWorkspaceOverview.js:293
+#, javascript-format
+msgid "%d windows"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:235 js/ui/lumaWorkspaceOverview.js:293
+msgid "1 window"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:538 js/ui/lumaGrid.js:328
+msgid "Minimized"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:548
+#, javascript-format
+msgid "Close %s"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:608
+#, javascript-format
+msgid "%s windows"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:1052
+msgid "On other displays"
+msgstr ""
+
+#: js/ui/lumaDockWindows.js:1053
+msgid "On other workspaces"
+msgstr ""
+
+#: js/ui/lumaFileIndex.js:433 js/ui/lumaPresentation/presentation.js:208
+#: js/ui/lumaPresentation/tabletTasks.js:61 js/ui/lumaPresentation/tv.js:415
+msgid "Home"
+msgstr ""
+
+#: js/ui/lumaFileSearch.js:122 js/ui/search.js:43 js/ui/search.js:67
+msgid "File"
+msgstr ""
+
+#: js/ui/lumaFileSearch.js:122 js/ui/lumaPresentation/launcherFolders.js:377
+msgid "Folder"
+msgstr ""
+
+#: js/ui/lumaGlide.js:650 js/ui/lumaGlide.js:689 js/ui/lumaGlide.js:774
+#: js/ui/lumaGlide.js:811
+msgid "What are we connecting to?"
+msgstr ""
+
+#: js/ui/lumaGlide.js:1164
+#, javascript-format
+msgid "%s is controlling this"
+msgstr ""
+
+#: js/ui/lumaGlide.js:1165
+#, javascript-format
+msgid "Using %s"
+msgstr ""
+
+#: js/ui/lumaGlide.js:1179
+#, javascript-format
+msgid "Stop %s controlling this"
+msgstr ""
+
+#: js/ui/lumaGlide.js:1180
+#, javascript-format
+msgid "Stop using %s"
+msgstr ""
+
+#: js/ui/lumaGrid.js:263 js/ui/lumaWorkspaceOverview.js:287
+msgid "Current"
+msgstr ""
+
+#: js/ui/lumaGrid.js:264
+#, javascript-format
+msgid "%d min ago"
+msgstr ""
+
+#: js/ui/lumaGrid.js:267
+msgid "Close window"
+msgstr ""
+
+#: js/ui/lumaGrid.js:433
+#, javascript-format
+msgid "%s, from %s"
+msgstr ""
+
+#: js/ui/lumaHop.js:110
+msgid "seen today"
+msgstr ""
+
+#: js/ui/lumaHop.js:112
+msgid "seen yesterday"
+msgstr ""
+
+#: js/ui/lumaHop.js:114 js/ui/lumaHop.js:115
+#, javascript-format
+msgid "seen %s"
+msgstr ""
+
+#: js/ui/lumaHop.js:115
+#, javascript-format
+msgid "%-d %b"
+msgstr ""
+
+#: js/ui/lumaHop.js:125
+msgid "Over the internet"
+msgstr ""
+
+#: js/ui/lumaHop.js:130
+msgid "Not on this network"
+msgstr ""
+
+#: js/ui/lumaHop.js:131 js/ui/lumaHop.js:225
+msgid "Offline"
+msgstr ""
+
+#: js/ui/lumaHop.js:149
+msgid "Beam to"
+msgstr ""
+
+#: js/ui/lumaHop.js:149
+msgid "Glide"
+msgstr ""
+
+#: js/ui/lumaHop.js:149 js/ui/lumaHop.js:954
+msgid "Hop in"
+msgstr ""
+
+#: js/ui/lumaHop.js:435
+msgid "Hop"
+msgstr ""
+
+#: js/ui/lumaHop.js:486 js/ui/lumaPresentation/presentation.js:612
+msgid "TV"
+msgstr ""
+
+#: js/ui/lumaHop.js:486
+msgid "computer"
+msgstr ""
+
+#: js/ui/lumaHop.js:486
+msgid "phone"
+msgstr ""
+
+#: js/ui/lumaHop.js:486
+msgid "tablet"
+msgstr ""
+
+#: js/ui/lumaHop.js:488
+#, javascript-format
+msgid "%s is viewing this screen"
+msgstr ""
+
+#: js/ui/lumaHop.js:489
+#, javascript-format
+msgid "It can see and use this %s. Started %s."
+msgstr ""
+
+#: js/ui/lumaHop.js:503
+msgid "Another of your devices"
+msgstr ""
+
+#: js/ui/lumaHop.js:505
+#, javascript-format
+msgid "%s wants to Hop in"
+msgstr ""
+
+#: js/ui/lumaHop.js:506
+msgid "It will see and use this screen until you stop it."
+msgstr ""
+
+#: js/ui/lumaHop.js:546
+#, javascript-format
+msgid "Being viewed from %d devices"
+msgstr ""
+
+#: js/ui/lumaHop.js:547
+#, javascript-format
+msgid "Being viewed from %s"
+msgstr ""
+
+#: js/ui/lumaHop.js:589
+#, javascript-format
+msgid "Stop %s viewing this"
+msgstr ""
+
+#: js/ui/lumaHop.js:750 js/ui/lumaHop.js:760 js/ui/lumaHop.js:761
+msgid "Devices"
+msgstr ""
+
+#: js/ui/lumaHop.js:753
+msgid "Open Devices"
+msgstr ""
+
+#: js/ui/lumaHop.js:779
+msgid "Device settings"
+msgstr ""
+
+#: js/ui/lumaHop.js:889
+#, javascript-format
+msgid "%d nearby"
+msgstr ""
+
+#: js/ui/lumaHop.js:889
+#, javascript-format
+msgid "%d online"
+msgstr ""
+
+#: js/ui/lumaHop.js:957 js/ui/lumaSealCopy.js:298
+msgid "Device"
+msgstr ""
+
+#: js/ui/lumaHop.js:958
+#, javascript-format
+msgid "Hop into %s"
+msgstr ""
+
+#: js/ui/lumaLayerShellIndicator.js:182
+msgid "Over other apps"
+msgstr ""
+
+#: js/ui/lumaLayerShellIndicator.js:203
+#, javascript-format
+msgid "Stop %s"
+msgstr ""
+
+#: js/ui/lumaLayerShellIndicator.js:210
+msgid "Overlay settings"
+msgstr ""
+
+#: js/ui/lumaLayerShellIndicator.js:487 js/ui/lumaPermissionOffer.js:74
+#: js/ui/lumaPresentation/tvQuickPanel.js:656 js/ui/messageList.js:418
+msgid "now"
+msgstr ""
+
+#: js/ui/lumaLayerShellIndicator.js:502 js/ui/lumaLayerShellIndicator.js:568
+#: js/ui/lumaPermissionOffer.js:114
+msgid "Not now"
+msgstr ""
+
+#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
+msgid "Contacts"
+msgstr ""
+
+#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
+msgid "My devices"
+msgstr ""
+
+#: js/ui/lumaNearby.js:82 js/ui/lumaNearby.js:92
+msgid "Nobody"
+msgstr ""
+
+#: js/ui/lumaNearby.js:83
+msgid "Everyone for 10 minutes"
+msgstr ""
+
+#: js/ui/lumaNearby.js:86
+msgid "This device can’t be seen"
+msgstr ""
+
+#: js/ui/lumaNearby.js:87
+msgid "Only devices signed in to your Luma account"
+msgstr ""
+
+#: js/ui/lumaNearby.js:88
+msgid "People in your contacts, and your devices"
+msgstr ""
+
+#: js/ui/lumaNearby.js:89
+msgid "Anyone nearby can ask to send you something"
+msgstr ""
+
+#: js/ui/lumaNearby.js:93
+msgid "Everyone"
+msgstr ""
+
+#: js/ui/lumaNearby.js:141
+#, javascript-format
+msgid "%d photos"
+msgstr ""
+
+#: js/ui/lumaNearby.js:141
+msgid "a photo"
+msgstr ""
+
+#: js/ui/lumaNearby.js:143
+#, javascript-format
+msgid "%d videos"
+msgstr ""
+
+#: js/ui/lumaNearby.js:143
+msgid "a video"
+msgstr ""
+
+#: js/ui/lumaNearby.js:145
+msgid "a link"
+msgstr ""
+
+#: js/ui/lumaNearby.js:147
+msgid "some text"
+msgstr ""
+
+#: js/ui/lumaNearby.js:148
+#, javascript-format
+msgid "%d files"
+msgstr ""
+
+#: js/ui/lumaNearby.js:148
+msgid "a file"
+msgstr ""
+
+#: js/ui/lumaNearby.js:153 js/ui/lumaNearby.js:561 js/ui/lumaNearby.js:651
+msgid "Someone"
+msgstr ""
+
+#: js/ui/lumaNearby.js:197
+msgid "Not verified · the name is the one it gives itself"
+msgstr ""
+
+#: js/ui/lumaNearby.js:199
+msgid "In your contacts"
+msgstr ""
+
+#: js/ui/lumaNearby.js:199
+#, javascript-format
+msgid "In your contacts · %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:201
+msgid "One of your devices"
+msgstr ""
+
+#: js/ui/lumaNearby.js:216
+#, javascript-format
+msgid "%d s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:219 js/ui/lumaPresentation/tvQuickPanel.js:656
+#, javascript-format
+msgid "%d min"
+msgstr ""
+
+#: js/ui/lumaNearby.js:220
+#, javascript-format
+msgid "%d h %d min"
+msgstr ""
+
+#: js/ui/lumaNearby.js:231
+msgid "Saved in Photos › Received."
+msgstr ""
+
+#: js/ui/lumaNearby.js:232
+msgid "Saved in Downloads."
+msgstr ""
+
+#: js/ui/lumaNearby.js:239
+#, javascript-format
+msgid "Saved in %s."
+msgstr ""
+
+#: js/ui/lumaNearby.js:470
+#, javascript-format
+msgid "Receiving %s from %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:561
+#, javascript-format
+msgid "%s from %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:566
+msgid "Show"
+msgstr ""
+
+#: js/ui/lumaNearby.js:574
+#, javascript-format
+msgid "Couldn’t receive %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:575
+#, javascript-format
+msgid "%s stopped sending."
+msgstr ""
+
+#: js/ui/lumaNearby.js:575
+msgid "The other device"
+msgstr ""
+
+#: js/ui/lumaNearby.js:651
+#, javascript-format
+msgid "%s wants to send %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:682
+msgid "this device"
+msgstr ""
+
+#: js/ui/lumaNearby.js:683 js/ui/lumaNearby.js:685
+#, javascript-format
+msgid "Block %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:887
+msgid "Open Nearby"
+msgstr ""
+
+#: js/ui/lumaNearby.js:900
+msgid "Who can see this device"
+msgstr ""
+
+#: js/ui/lumaNearby.js:913
+msgid "Ask before receiving"
+msgstr ""
+
+#: js/ui/lumaNearby.js:931
+msgid "Use a code"
+msgstr ""
+
+#: js/ui/lumaNearby.js:932 js/ui/lumaNearby.js:1004
+msgid "For a device that can’t see this one"
+msgstr ""
+
+#: js/ui/lumaNearby.js:938
+msgid "Nearby settings"
+msgstr ""
+
+#: js/ui/lumaNearby.js:985
+#, javascript-format
+msgid "Nearby: everyone, %s left"
+msgstr ""
+
+#: js/ui/lumaNearby.js:986
+#, javascript-format
+msgid "Nearby: %s"
+msgstr ""
+
+#: js/ui/lumaNearby.js:990
+#, javascript-format
+msgid "%s left · then back to Contacts"
+msgstr ""
+
+#: js/ui/lumaNearby.js:999
+msgid "Always on for everyone"
+msgstr ""
+
+#: js/ui/lumaNearby.js:999
+msgid "From contacts"
+msgstr ""
+
+#: js/ui/lumaNearby.js:1003
+#, javascript-format
+msgid "%s · type it on the other device"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:81 js/ui/lumaNotificationBeacon.js:477
+#: js/ui/lumaNotificationBeacon.js:755
+#: js/ui/lumaPresentation/tvQuickPanel.js:525 js/ui/shelf.js:124
+#: js/ui/shelfArrange.js:148
+msgid "Notifications"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:279
+msgid "New notification"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:449
+#, javascript-format
+msgid "and %d more"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:477
+#, javascript-format
+msgid "%d notifications"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:760
+#: js/ui/lumaPresentation/tvQuickPanel.js:543
+msgid "Clear all"
+msgstr ""
+
+#: js/ui/lumaNotificationBeacon.js:770
+msgid "You're all caught up."
+msgstr ""
+
+#: js/ui/lumaPlacesSearch.js:96 js/ui/search.js:50 js/ui/search.js:66
+msgid "Place"
+msgstr ""
+
+#: js/ui/lumaPresentation/appDrawer.js:30
+#: js/ui/lumaPresentation/launcherFolders.js:132
+msgid "All apps"
+msgstr ""
+
+#: js/ui/lumaPresentation/appDrawer.js:163
+#, javascript-format
+msgid "Search %d apps"
+msgstr ""
+
+#: js/ui/lumaPresentation/appDrawer.js:195
+#, javascript-format
+msgid "No app called “%s”"
+msgstr ""
+
+#: js/ui/lumaPresentation/appDrawer.js:195
+msgid "No applications available"
+msgstr ""
+
+#: js/ui/lumaPresentation/appDrawer.js:203
+#, javascript-format
+msgid "Page %d"
+msgstr ""
+
+#: js/ui/lumaPresentation/homeEditor.js:17
+msgid "Finish rearranging Home"
+msgstr ""
+
+#: js/ui/lumaPresentation/homeEditor.js:188
+msgid "Drag to resize. Arrow keys change width and height; Escape cancels."
+msgstr ""
+
+#: js/ui/lumaPresentation/homeEditor.js:210
+#, javascript-format
+msgid "Resize %s widget"
+msgstr ""
+
+#: js/ui/lumaPresentation/homeEditor.js:346
+msgid "Unable to resize widget"
+msgstr ""
+
+#: js/ui/lumaPresentation/homeEditor.js:445
+msgid "Unable to move Home item"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:145
+msgid "Order files"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:147
+#: js/ui/lumaPresentation/launcherFolders.js:159
+#: js/ui/lumaPresentation/launcherFolders.js:320
+msgid "Newest"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:160
+#: js/ui/lumaPresentation/launcherFolders.js:320
+msgid "Kind"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:178 js/ui/quickSettings.js:1365
+msgid "Back"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:187
+msgid "Earlier files"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:187
+msgid "More files"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:305
+msgid "Reading folder…"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:337
+msgid "Loading files…"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:337
+msgid "No files yet"
+msgstr ""
+
+#: js/ui/lumaPresentation/launcherFolders.js:339
+msgid "Files added to this folder will appear here."
+msgstr ""
+
+#: js/ui/lumaPresentation/mediaRow.js:162
+msgid "Play"
+msgstr ""
+
+#: js/ui/lumaPresentation/optionsSurface.js:122 js/ui/status/system.js:364
+#: js/ui/status/system.js:481
+msgid "Power settings"
+msgstr ""
+
+#: js/ui/lumaPresentation/optionsSurface.js:159
+msgid "Cast Screen"
+msgstr ""
+
+#: js/ui/lumaPresentation/optionsSurface.js:164 js/ui/status/network.js:1827
+#: js/ui/status/network.js:1853
+msgid "Hotspot"
+msgstr ""
+
+#: js/ui/lumaPresentation/optionsSurface.js:180
+#: js/ui/lumaPresentation/presentation.js:504
+#: js/ui/lumaPresentation/presentation.js:607
+#: js/ui/lumaPresentation/presentation.js:608
+msgid "Experience"
+msgstr ""
+
+#: js/ui/lumaPresentation/optionsSurface.js:345 js/ui/quickSettings.js:1451
+msgid "Window layouts"
+msgstr ""
+
+#: js/ui/lumaPresentation/powerButton.js:324
+msgid "Power off"
+msgstr ""
+
+#: js/ui/lumaPresentation/powerButton.js:326 js/ui/prairieLogin.js:239
+msgid "Restart"
+msgstr ""
+
+#: js/ui/lumaPresentation/powerButton.js:327
+#: js/ui/lumaPresentation/tvQuickPanel.js:547 js/ui/prairieLogin.js:237
+#: js/ui/status/system.js:342
+msgid "Sleep"
+msgstr ""
+
+#: js/ui/lumaPresentation/powerButton.js:329
+msgid "Lock"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:176 js/ui/search.js:46
+#: js/ui/search.js:62 js/ui/shelf.js:2613
+msgid "Calendar"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:601
+msgid "Mode"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:603
+msgid "Choose experience"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:611
+msgid "Automatic"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:612
+msgid "Tablet"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:1436
+#: js/ui/lumaPresentation/tabletTasks.js:587
+msgid "Unable to open application"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:1618
+#, javascript-format
+msgid "Home page %d of %d"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:1638
+msgid "Home layout service is unavailable"
+msgstr ""
+
+#: js/ui/lumaPresentation/presentation.js:1642
+msgid "Unable to save Home layout"
+msgstr ""
+
+#: js/ui/lumaPresentation/soundPage.js:76
+msgid "Nothing playing"
+msgstr ""
+
+#: js/ui/lumaPresentation/soundPage.js:87
+msgid "Volume mixer"
+msgstr ""
+
+#: js/ui/lumaPresentation/soundPage.js:273 js/ui/panel.js:473
+msgid "Muted"
+msgstr ""
+
+#. Translators: where an app plays, after its name: "on WH-1000XM5"
+#: js/ui/lumaPresentation/soundPage.js:275
+#, javascript-format
+msgid "on %s"
+msgstr ""
+
+#. Translators: in the Sound page's header, apps that are not paused
+#: js/ui/lumaPresentation/soundPage.js:299
+#, javascript-format
+msgid "%d playing"
+msgid_plural "%d playing"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/lumaPresentation/soundPage.js:345
+msgid "More…"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:56
+msgid "Resize app pair"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:71
+msgid "Open beside"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:380
+#: js/ui/lumaPresentation/tabletTasks.js:569
+msgid "An app requires more space than half of this display."
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:380
+#: js/ui/lumaPresentation/tabletTasks.js:569
+msgid "Cannot show these apps side by side"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:570
+msgid "Application did not open"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:570
+msgid "Try opening it again."
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:855
+#: js/ui/lumaPresentation/tabletTasks.js:856 js/ui/lumaPresentation/tv.js:471
+msgid "Search apps"
+msgstr ""
+
+#: js/ui/lumaPresentation/tabletTasks.js:874
+msgid "No matching apps"
+msgstr ""
+
+#: js/ui/lumaPresentation/tv.js:391
+msgid "TV home"
+msgstr ""
+
+#: js/ui/lumaPresentation/tv.js:461
+msgid "No TV apps yet"
+msgstr ""
+
+#: js/ui/lumaPresentation/tv.js:462
+msgid "Apps that work on a TV appear here."
+msgstr ""
+
+#: js/ui/lumaPresentation/tv.js:820
+#, javascript-format
+msgid "Nothing installed matches “%s”"
+msgstr ""
+
+#: js/ui/lumaPresentation/tv.js:1448
+msgid "Sign In"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:190
+msgid "Force Close"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:394
+msgid "Open apps"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:405
+msgid "No apps open"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:527
+msgid "Closing…"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:527
+msgid "Not responding"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvAppSwitcher.js:610
+#, javascript-format
+msgid "%s is not responding"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:41 js/ui/quickSettings.js:1532
+msgid "Wi-Fi"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:379
+msgid "Quick panel"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:544
+msgid "Leave TV Mode"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:546
+msgid "All Settings"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:549 js/ui/quickSettings.js:1595
+msgid "Power"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:598 js/ui/panel.js:1916
+msgid "On"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:656
+#, javascript-format
+msgid "%d d"
+msgstr ""
+
+#: js/ui/lumaPresentation/tvQuickPanel.js:656
+#, javascript-format
+msgid "%d h"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:258
+#, javascript-format
+msgid "%s wants %s"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:259
+#, javascript-format
+msgid "An app wants %s"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:276
+msgid "Unknown"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:277
+msgid "Action"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:280
+msgid "Requested by"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:297
+msgid "drive"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:297
+msgid "partition"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:301
+#, javascript-format
+msgid "to write to “%s”"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:303
+#, javascript-format
+msgid "Everything on this %s %s will be erased and replaced."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:304
+#, javascript-format
+msgid "Everything on this %s will be erased and replaced."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:305
+msgid "Writing to a disk needs an administrator."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:309
+#, javascript-format
+msgid "to read everything on “%s”"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:311
+#, javascript-format
+msgid "It will be able to read all data on this %s %s."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:312
+#, javascript-format
+msgid "It will be able to read all data on this %s."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:313
+msgid "Reading a disk directly needs an administrator."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:320
+msgid "to install an app for everyone on this computer"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:321
+msgid "The app and its updates will be available to every account. Installing for everyone needs an administrator."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:324
+msgid "to change the date and time"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:325
+msgid "The clock affects every account, and the certificates apps use to connect securely."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:331
+msgid "to run a command as administrator"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:332
+msgid "The command below will have full control of this computer while it runs."
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:333
+msgid "Command"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:338
+msgid "administrator access"
+msgstr ""
+
+#: js/ui/lumaSealCopy.js:339
+msgid "This needs an administrator."
+msgstr ""
+
+#: js/ui/lumaSearch.js:45 js/ui/lumaSearch.js:102 js/ui/lumaSearch.js:103
+#: js/ui/lumaSearch.js:252
+msgid "Search this machine"
+msgstr ""
+
+#: js/ui/lumaSearch.js:116
+msgid "esc"
+msgstr ""
+
+#: js/ui/lumaSearch.js:117
+msgid "Close Search"
+msgstr ""
+
+#: js/ui/lumaSearch.js:132 js/ui/lumaSearch.js:253
+msgid "Everything on this machine, in one place."
+msgstr ""
+
+#: js/ui/lumaSearch.js:138
+msgid "Applications and settings first, then your files, mail, people, days and music."
+msgstr ""
+
+#: js/ui/lumaSearch.js:150
+msgid "Files"
+msgstr ""
+
+#: js/ui/lumaSearch.js:246
+msgid "Search this phone"
+msgstr ""
+
+#: js/ui/lumaSearch.js:247
+msgid "Everything on this phone, in one place."
+msgstr ""
+
+#: js/ui/lumaSearch.js:249
+msgid "Search this tablet"
+msgstr ""
+
+#: js/ui/lumaSearch.js:250
+msgid "Everything on this tablet, in one place."
+msgstr ""
+
+#: js/ui/lumaSettingsSearch.js:111 js/ui/search.js:73
+msgid "App"
+msgstr ""
+
+#: js/ui/lumaSettingsSearch.js:111 js/ui/search.js:42
+msgid "Setting"
+msgstr ""
+
+#: js/ui/lumaShare.js:284 js/ui/lumaShare.js:348
+msgid "Hidden from screen sharing"
+msgstr ""
+
+#. Translators: %s is an application name.
+#: js/ui/lumaShare.js:766
+#, javascript-format
+msgid "%s wants to share your screen"
+msgstr ""
+
+#: js/ui/lumaShare.js:795
+msgid "Screens"
+msgstr ""
+
+#: js/ui/lumaShare.js:825
+msgid "No windows are open. Share a screen instead."
+msgstr ""
+
+#: js/ui/lumaShare.js:842
+msgid "Show pointer"
+msgstr ""
+
+#: js/ui/lumaShare.js:843
+msgid "Your pointer appears in what they see."
+msgstr ""
+
+#: js/ui/lumaShare.js:847
+msgid "Hide notifications while sharing"
+msgstr ""
+
+#: js/ui/lumaShare.js:848
+msgid "Banners wait until you stop."
+msgstr ""
+
+#. Translators: %s is an application name.
+#: js/ui/lumaShare.js:854
+#, javascript-format
+msgid "Let %s control this computer"
+msgstr ""
+
+#: js/ui/lumaShare.js:855
+msgid "It can move the pointer and type while you share."
+msgstr ""
+
+#: js/ui/lumaShare.js:883
+msgid "Share"
+msgstr ""
+
+#: js/ui/lumaShare.js:1497
+msgid "Sharing your screen"
+msgstr ""
+
+#: js/ui/lumaShare.js:1519
+msgid "Stop sharing your screen"
+msgstr ""
+
+#: js/ui/lumaShare.js:1526 js/ui/messageList.js:794
+msgid "Dismiss"
+msgstr ""
+
+#: js/ui/lumaShare.js:1528
+msgid "Hide this, keep sharing"
+msgstr ""
+
+#: js/ui/lumaShare.js:1768 js/ui/lumaShare.js:1858
+msgid "An app"
+msgstr ""
+
+#. Translators: the first %s is a window or screen, the
+#. second is who will see it.
+#: js/ui/lumaShare.js:1878
+#, javascript-format
+msgid "Choose a window or a whole screen. %s will see it until you stop sharing."
+msgstr ""
+
+#. Translators: the first %s is what is shared, the second is who sees it.
+#: js/ui/lumaShare.js:1949
+#, javascript-format
+msgid "Sharing %s with %s"
+msgstr ""
+
+#. Translators: %s is who sees the screen.
+#: js/ui/lumaShare.js:1952
+#, javascript-format
+msgid "Sharing your screen with %s"
+msgstr ""
+
+#: js/ui/lumaStickyDock.js:116
+msgid "New note"
+msgstr ""
+
+#: js/ui/lumaWell.js:203
+msgid "Application"
+msgstr ""
+
+#: js/ui/lumaWell.js:322
+msgid "In the Bar"
+msgstr ""
+
+#: js/ui/lumaWell.js:326
+msgid "Keep in the bar"
+msgstr ""
+
+#: js/ui/lumaWell.js:331
+msgid "Hide when idle"
+msgstr ""
+
+#: js/ui/lumaWell.js:433
+msgid "recording"
+msgstr ""
+
+#: js/ui/lumaWell.js:536
+msgid "Status bar apps"
+msgstr ""
+
+#: js/ui/lumaWell.js:882
+msgid "1 more app in the background"
+msgstr ""
+
+#: js/ui/lumaWell.js:883
+#, javascript-format
+msgid "%d more apps in the background"
+msgstr ""
+
+#: js/ui/lumaWell.js:1008
+msgid "Background apps"
+msgstr ""
+
+#: js/ui/lumaWell.js:1017
+msgid "Drag an app to the bar to keep it visible"
+msgstr ""
+
+#: js/ui/lumaWorkspaceOverview.js:284
+#, javascript-format
+msgid "Desktop %d"
+msgstr ""
+
+#: js/ui/lumaWorkspaceOverview.js:284
+msgid "New Desktop"
+msgstr ""
+
+#: js/ui/lumaWorkspaceOverview.js:291
+msgid "Empty"
+msgstr ""
+
+#: js/ui/lumaWorkspaceOverview.js:368
+msgid "Desktops"
+msgstr ""
+
+#: js/ui/messageList.js:409
+msgid "ringing"
+msgstr ""
+
+#: js/ui/messageList.js:418
+#, javascript-format
+msgid "%dh"
+msgstr ""
+
+#: js/ui/messageList.js:418
+#, javascript-format
+msgid "%dm"
+msgstr ""
+
+#: js/ui/messageList.js:1290
+msgid "Reply"
+msgstr ""
+
+#: js/ui/messageList.js:1294 js/ui/messageList.js:1317
+#, javascript-format
+msgid "Reply to %s"
+msgstr ""
+
+#: js/ui/messageList.js:1298
+msgid "Send"
+msgstr ""
+
+#: js/ui/messageList.js:1301
+msgid "Send reply"
+msgstr ""
+
+#: js/ui/messageList.js:1344
+msgid "Enter a reply"
+msgstr ""
+
+#: js/ui/messageList.js:1344
+msgid "Reply is too long"
+msgstr ""
+
+#: js/ui/messageList.js:1368
+msgid "Sent"
+msgstr ""
+
+#: js/ui/messageList.js:1384
+msgid "App is not ready; try again"
+msgstr ""
+
+#: js/ui/messageList.js:1387 js/ui/messageList.js:1388
+msgid "Try again"
+msgstr ""
+
+#: js/ui/messageList.js:1411
+msgid "Delivery uncertain"
+msgstr ""
+
+#: js/ui/messageList.js:1412
+msgid "Open app"
+msgstr ""
+
+#: js/ui/messageList.js:1414
+msgid "Open app to check delivery"
+msgstr ""
+
+#: js/ui/osdWindow.js:72
+#, javascript-format
+msgid "Volume %d percent"
+msgstr ""
+
+#: js/ui/osdWindow.js:72
+msgid "Volume muted"
+msgstr ""
+
+#: js/ui/osdWindow.js:75
+#, javascript-format
+msgid "Brightness %d percent"
+msgstr ""
+
+#: js/ui/osdWindow.js:78
+#, javascript-format
+msgid "Keyboard brightness %d percent"
+msgstr ""
+
+#: js/ui/osdWindow.js:81
+#, javascript-format
+msgid "Microphone %d percent"
+msgstr ""
+
+#: js/ui/osdWindow.js:84 js/ui/osdWindow.js:85
+#, javascript-format
+msgid "%d percent"
+msgstr ""
+
+#. Translators: This is the main view to select
+#. activities. See also note for "Activities" string.
+#: js/ui/overview.js:34 js/ui/overview.js:536
+msgid "Window View"
+msgstr ""
+
+#: js/ui/panel.js:101
+msgid "Ongoing activity"
+msgstr ""
+
+#: js/ui/panel.js:205
+msgid "Call"
+msgstr ""
+
+#: js/ui/panel.js:472
+msgid "Deafened"
+msgstr ""
+
+#: js/ui/panel.js:596
+#, javascript-format
+msgid "%b"
+msgstr ""
+
+#: js/ui/panel.js:1465
+msgid "%a %-d"
+msgstr ""
+
+#: js/ui/panel.js:1481
+msgid "%a %b %-d"
+msgstr ""
+
+#: js/ui/panel.js:1682
+#, javascript-format
+msgid "%d more indicators"
+msgstr ""
+
+#: js/ui/panel.js:1919
+msgid "Camera in use"
+msgstr ""
+
+#: js/ui/panel.js:1920
+msgid "Location in use"
+msgstr ""
+
+#: js/ui/panel.js:1920 js/ui/quickSettings.js:1581
+msgid "Microphone in use"
+msgstr ""
+
+#: js/ui/panel.js:1921
+msgid "Screen sharing"
+msgstr ""
+
+#: js/ui/panel.js:1925
+msgid "Battery"
+msgstr ""
+
+#: js/ui/panel.js:1929
+msgid "Quick options"
+msgstr ""
+
+#: js/ui/panel.js:1929
+msgid "System status"
+msgstr ""
+
+#: js/ui/prairieLogin.js:54
+msgid "%l:%M"
+msgstr ""
+
+#: js/ui/prairieLogin.js:57
+msgid "%p"
+msgstr ""
+
+#: js/ui/prairieLogin.js:60 js/ui/quickSettings.js:1738
+msgid "%A"
+msgstr ""
+
+#: js/ui/prairieLogin.js:62 js/ui/quickSettings.js:1739
+msgid "%B %-d"
+msgstr ""
+
+#: js/ui/prairieLogin.js:217
+msgid "Power Menu"
+msgstr ""
+
+#: js/ui/prairieLogin.js:238
+msgid "Sleeping…"
+msgstr ""
+
+#: js/ui/prairieLogin.js:240
+msgid "Restarting…"
+msgstr ""
+
+#: js/ui/prairieLogin.js:241
+msgid "Shut down"
+msgstr ""
+
+#: js/ui/prairieLogin.js:242
+msgid "Shutting down…"
+msgstr ""
+
+#: js/ui/quickSettings.js:1500 js/ui/status/volume.js:1281
+msgid "Sound output"
+msgstr ""
+
+#: js/ui/quickSettings.js:1513
+msgid "Auto"
+msgstr ""
+
+#: js/ui/quickSettings.js:1514
+msgid "Automatic brightness"
+msgstr ""
+
+#: js/ui/quickSettings.js:1581
+msgid "Microphone muted"
+msgstr ""
+
+#: js/ui/quickSettings.js:1601 js/ui/status/rfkill.js:101
+msgid "Airplane mode"
+msgstr ""
+
+#: js/ui/quickSettings.js:1609
+msgid "Share this connection"
+msgstr ""
+
+#: js/ui/quickSettings.js:1609
+msgid "Sharing this connection"
+msgstr ""
+
+#. Translators: notification title when a screenshot could not be saved.
+#: js/ui/screenshot.js:2575
+msgid "Screenshot failed"
+msgstr ""
+
+#: js/ui/screenshot.js:3023
+msgid "Click anywhere to start recording"
+msgstr ""
+
+#: js/ui/screenshot.js:3024
+msgid "Click anywhere to capture the screen"
+msgstr ""
+
+#: js/ui/screenshot.js:3030
+msgid "Drag to choose what to record"
+msgstr ""
+
+#: js/ui/screenshot.js:3031
+msgid "Drag to select an area"
+msgstr ""
+
+#: js/ui/screenshot.js:3098
+msgid "Other Location…"
+msgstr ""
+
+#: js/ui/screenshot.js:3101
+msgid "Save to"
+msgstr ""
+
+#: js/ui/screenshot.js:3104
+msgid "Timer"
+msgstr ""
+
+#: js/ui/screenshot.js:3108
+#, javascript-format
+msgid "%d seconds"
+msgstr ""
+
+#: js/ui/screenshot.js:3114
+msgid "Show Floating Thumbnail"
+msgstr ""
+
+#: js/ui/screenshot.js:3115
+msgid "Remember Last Selection"
+msgstr ""
+
+#: js/ui/search.js:44 js/ui/search.js:60
+msgid "Mail"
+msgstr ""
+
+#: js/ui/search.js:45 js/ui/search.js:61
+msgid "Contact"
+msgstr ""
+
+#: js/ui/search.js:47 js/ui/search.js:63
+msgid "Message"
+msgstr ""
+
+#: js/ui/search.js:48 js/ui/search.js:64
+msgid "Photo"
+msgstr ""
+
+#: js/ui/search.js:49 js/ui/search.js:65
+msgid "Music"
+msgstr ""
+
+#: js/ui/search.js:1329
+#, javascript-format
+msgid "No results for “%s”"
+msgstr ""
+
+#: js/ui/shelf.js:122
+msgid "Live extensions"
+msgstr ""
+
+#: js/ui/shelf.js:123
+msgid "Live extensions: where live activities appear"
+msgstr ""
+
+#: js/ui/shelf.js:125
+msgid "Notifications: where new notifications appear"
+msgstr ""
+
+#: js/ui/shelf.js:126
+msgid "System tray"
+msgstr ""
+
+#: js/ui/shelf.js:128
+msgid "System tray: where app and system icons appear"
+msgstr ""
+
+#: js/ui/shelf.js:130 js/ui/shelfArrange.js:150
+msgid "Folders"
+msgstr ""
+
+#: js/ui/shelf.js:132
+msgid "Folders: where the folders pinned to the Dock appear"
+msgstr ""
+
+#: js/ui/shelf.js:1165
+msgid "Your screen is being recorded"
+msgstr ""
+
+#: js/ui/shelfArrange.js:145
+msgid "Dock"
+msgstr ""
+
+#: js/ui/shelfArrange.js:146
+msgid "Live activity"
+msgstr ""
+
+#: js/ui/shelfArrange.js:147
+msgid "Media"
+msgstr ""
+
+#: js/ui/shelfArrange.js:149
+msgid "Status icons"
+msgstr ""
+
+#: js/ui/shelfArrange.js:151
+msgid "Quick Options"
+msgstr ""
+
+#: js/ui/shelfArrange.js:152
+msgid "Clock"
+msgstr ""
+
+#: js/ui/shelfArrange.js:156
+msgid "bottom edge"
+msgstr ""
+
+#: js/ui/shelfArrange.js:156
+msgid "left edge"
+msgstr ""
+
+#: js/ui/shelfArrange.js:156
+msgid "right edge"
+msgstr ""
+
+#: js/ui/shelfArrange.js:156
+msgid "top edge"
+msgstr ""
+
+#: js/ui/shelfArrange.js:161
+msgid "Nothing can be placed on an edge shared with another display"
+msgstr ""
+
+#: js/ui/shelfArrange.js:165
+msgid "centre"
+msgstr ""
+
+#: js/ui/shelfArrange.js:166
+msgid "bottom end"
+msgstr ""
+
+#: js/ui/shelfArrange.js:166
+msgid "top end"
+msgstr ""
+
+#: js/ui/shelfArrange.js:167
+msgid "left corner"
+msgstr ""
+
+#: js/ui/shelfArrange.js:167
+msgid "right corner"
+msgstr ""
+
+#: js/ui/shelfArrange.js:174
+#, javascript-format
+msgid "New island above %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:174
+#, javascript-format
+msgid "New island below %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:175
+#, javascript-format
+msgid "New island after %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:175
+#, javascript-format
+msgid "New island before %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:177
+#, javascript-format
+msgid "Join above %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:177
+#, javascript-format
+msgid "Join below %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:178
+#, javascript-format
+msgid "Join after %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:178
+#, javascript-format
+msgid "Join before %s"
+msgstr ""
+
+#: js/ui/shelfArrange.js:183
+msgid "free position"
+msgstr ""
+
+#: js/ui/shelfArrange.js:525
+msgid "Arrange Islands…"
+msgstr ""
+
+#: js/ui/shelfArrange.js:535
+msgid "Reset Island Layout"
+msgstr ""
+
+#: js/ui/shelfArrange.js:538
+msgid "Dash Settings…"
+msgstr ""
+
+#: js/ui/shelfArrange.js:571
+msgid "Islands reset to the default layout"
+msgstr ""
+
+#: js/ui/shelfArrange.js:608
+msgid "Arrange islands. Drag an island, or press Control Alt and an arrow key to move the selected island. Escape to finish."
+msgstr ""
+
+#: js/ui/shelfArrange.js:641
+msgid "Islands arranged"
+msgstr ""
+
+#: js/ui/shelfArrange.js:656
+msgid "Arrange islands"
+msgstr ""
+
+#: js/ui/shelfArrange.js:799
+#, javascript-format
+msgid "Move the %s group"
+msgstr ""
+
+#: js/ui/shelfArrange.js:827
+msgid "Drag to move the whole group"
+msgstr ""
+
+#: js/ui/shelfArrange.js:1472
+msgid "Move cancelled"
+msgstr ""
+
+#: js/ui/shelfArrange.js:1541
+msgid "Move undone"
+msgstr ""
+
+#: js/ui/shelfArrange.js:1582
+msgid "No place further in that direction"
+msgstr ""
+
+#: js/ui/shelfMedia.js:147
+msgid "Media player"
+msgstr ""
+
+#: js/ui/shelfMedia.js:175
+#, javascript-format
+msgid "Now playing: %s by %s, in %s"
+msgstr ""
+
+#: js/ui/shelfMedia.js:179
+#, javascript-format
+msgid "Pause %s"
+msgstr ""
+
+#: js/ui/shelfMedia.js:179
+#, javascript-format
+msgid "Play %s"
+msgstr ""
+
+#: js/ui/shelfMedia.js:180
+msgid "Previous track"
+msgstr ""
+
+#: js/ui/shelfMedia.js:181
+msgid "Next track"
+msgstr ""
+
+#: js/ui/status/backlight.js:166
+msgid "Keyboard backlight"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:67
+msgid "Pairing failed. Try again."
+msgstr ""
+
+#: js/ui/status/bluetooth.js:116
+#, javascript-format
+msgid "Does this code match the one on %s?"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:117
+#, javascript-format
+msgid "Type this on %s, then press Enter."
+msgstr ""
+
+#: js/ui/status/bluetooth.js:132
+#, javascript-format
+msgid "Pair with %s?"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:135
+msgid "Pair"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:165
+msgid "Passkey"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:415 js/ui/status/network.js:369
+msgid "Disconnecting…"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:417 js/ui/status/network.js:371
+msgid "Not connected"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:422
+msgid "Playing sound"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:422
+#, javascript-format
+msgid "Playing sound · %d%%"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:424 js/ui/status/network.js:371
+#: js/ui/status/network.js:1057
+msgid "Connected"
+msgstr ""
+
+#. Translators: a connected Bluetooth device and its battery level
+#: js/ui/status/bluetooth.js:426
+#, javascript-format
+msgid "Connected · %d%%"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:455
+msgid "Bluetooth devices"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:478 js/ui/status/network.js:2018
+msgid "Bluetooth settings"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:520
+msgid "Look again"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:529
+msgid "Nothing new nearby. Put a device in pairing mode."
+msgstr ""
+
+#: js/ui/status/bluetooth.js:597
+msgid "Pairing…"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:597
+msgid "Tap to pair"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:610
+msgid "Bluetooth is off"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:610
+msgid "No saved devices"
+msgstr ""
+
+#: js/ui/status/bluetooth.js:697
+msgid "No devices"
+msgstr ""
+
+#. Translators: the number of paired Bluetooth devices listed
+#: js/ui/status/bluetooth.js:704
+#, javascript-format
+msgid "%d device"
+msgid_plural "%d devices"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/status/doNotDisturb.js:9
+msgid "Top center"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:10
+msgid "Bottom right"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:11
+msgid "Bottom left"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:12
+msgid "Top right"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:13
+msgid "Top left"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:23
+msgid "Choose notification corner"
+msgstr ""
+
+#: js/ui/status/doNotDisturb.js:36
+msgid "Notification corner"
+msgstr ""
+
+#: js/ui/status/mobileMode.js:27
+msgid "Mobile Data"
+msgstr ""
+
+#: js/ui/status/mobileMode.js:62
+msgid "Switching…"
+msgstr ""
+
+#: js/ui/status/mobileMode.js:64
+msgid "Calls and texts off"
+msgstr ""
+
+#: js/ui/status/network.js:1059
+msgid "Secured"
+msgstr ""
+
+#: js/ui/status/network.js:1557
+msgid "VPN settings"
+msgstr ""
+
+#: js/ui/status/network.js:1818
+msgid "Wi-Fi networks"
+msgstr ""
+
+#: js/ui/status/network.js:1819
+msgid "Open Wi-Fi menu"
+msgstr ""
+
+#: js/ui/status/network.js:1821
+msgid "Wi-Fi settings"
+msgstr ""
+
+#: js/ui/status/network.js:1832
+msgid "Wi-Fi is off"
+msgstr ""
+
+#: js/ui/status/network.js:1866 js/ui/status/network.js:1876
+#: js/ui/status/network.js:1878
+msgid "Luma Hotspot"
+msgstr ""
+
+#: js/ui/status/network.js:1889
+msgid "Hotspot unavailable. Check Wi-Fi settings."
+msgstr ""
+
+#. Translators: the number of Wi-Fi networks listed
+#. Translators: the number of sound outputs or inputs listed
+#: js/ui/status/network.js:1901 js/ui/status/volume.js:1001
+#, javascript-format
+msgid "%d available"
+msgid_plural "%d available"
+msgstr[0] ""
+msgstr[1] ""
+
+#: js/ui/status/network.js:2000
+msgid "Wired connections"
+msgstr ""
+
+#: js/ui/status/network.js:2002
+msgid "Wired settings"
+msgstr ""
+
+#: js/ui/status/network.js:2016
+msgid "Bluetooth tethers"
+msgstr ""
+
+#: js/ui/status/network.js:2037
+msgid "Mobile connections"
+msgstr ""
+
+#: js/ui/status/network.js:2040
+msgid "Mobile broadband settings"
+msgstr ""
+
+#: js/ui/status/nightLight.js:19
+msgid "Warm light"
+msgstr ""
+
+#: js/ui/status/powerProfiles.js:45
+msgid "Battery Saver"
+msgstr ""
+
+#: js/ui/status/rfkill.js:99
+msgid "Airplane"
+msgstr ""
+
+#: js/ui/status/system.js:28 js/ui/status/system.js:30
+msgid "Fully charged"
+msgstr ""
+
+#: js/ui/status/system.js:30
+msgid "Charging"
+msgstr ""
+
+#: js/ui/status/system.js:32
+msgid "Plugged in"
+msgstr ""
+
+#: js/ui/status/system.js:41
+msgid "Less than a minute left"
+msgstr ""
+
+#: js/ui/status/system.js:44
+#, javascript-format
+msgid "%d h %d min left"
+msgstr ""
+
+#: js/ui/status/system.js:45
+#, javascript-format
+msgid "%d min left"
+msgstr ""
+
+#: js/ui/status/system.js:198
+msgid "Standard"
+msgstr ""
+
+#: js/ui/status/system.js:199
+msgid "Account"
+msgstr ""
+
+#: js/ui/status/system.js:217
+msgid "About This Computer"
+msgstr ""
+
+#: js/ui/status/system.js:334
+msgctxt "title"
+msgid "Power off"
+msgstr ""
+
+#: js/ui/status/system.js:352
+msgid "Power off…"
+msgstr ""
+
+#: js/ui/status/system.js:359
+msgid "Sign out…"
+msgstr ""
+
+#: js/ui/status/torch.js:66 js/ui/status/torch.js:83
+msgid "Torch"
+msgstr ""
+
+#: js/ui/status/torch.js:70 js/ui/status/torch.js:85
+msgid "Torch brightness"
+msgstr ""
+
+#: js/ui/status/volume.js:143
+msgid "Not Nearby"
+msgstr ""
+
+#: js/ui/status/volume.js:146 js/ui/status/volume.js:157
+msgid "Not Supported"
+msgstr ""
+
+#: js/ui/status/volume.js:152
+msgid "Owner Only"
+msgstr ""
+
+#: js/ui/status/volume.js:155
+msgid "Not Responding"
+msgstr ""
+
+#: js/ui/status/volume.js:171
+msgid "AirPlay Password"
+msgstr ""
+
+#: js/ui/status/volume.js:172
+#, javascript-format
+msgid "Enter the password for “%s”."
+msgstr ""
+
+#: js/ui/status/volume.js:253
+msgid "AirPlay speakers"
+msgstr ""
+
+#: js/ui/status/volume.js:409
+msgid "AirPlay isn’t available on this network"
+msgstr ""
+
+#: js/ui/status/volume.js:413
+msgid "No AirPlay speakers found"
+msgstr ""
+
+#: js/ui/status/volume.js:415
+msgid "Looking for AirPlay speakers…"
+msgstr ""
+
+#: js/ui/status/volume.js:679
+msgid "System sounds"
+msgstr ""
+
+#: js/ui/status/volume.js:891
+msgid "Sound settings"
+msgstr ""
+
+#: js/ui/status/volume.js:950 js/ui/status/volume.js:979
+msgid "Available"
+msgstr ""
+
+#: js/ui/status/volume.js:1120
+msgid "Open sound menu"
+msgstr ""
+
+#: js/ui/unlockDialog.js:34
+msgid "While you were away"
+msgstr ""
+
+#: js/ui/unlockDialog.js:133
+msgid "1 new message"
+msgstr ""
+
+#: js/ui/unlockDialog.js:134
+#, javascript-format
+msgid "%d new messages"
+msgstr ""
+
+#: js/ui/windowMenu.js:105
+msgid "Always on Visible Desktop"
+msgstr ""
+
+#: js/ui/windowMenu.js:119
+msgid "Move to Desktop Left"
+msgstr ""
+
+#: js/ui/windowMenu.js:125
+msgid "Move to Desktop Right"
+msgstr ""
+
+#: js/ui/windowMenu.js:131
+msgid "Move to Desktop Up"
+msgstr ""
+
+#: js/ui/windowMenu.js:137
+msgid "Move to Desktop Down"
+msgstr ""
+
+#: js/ui/xdndHandler.js:327
+msgid "Only folders can be pinned to the dock"
+msgstr ""
+
+#: js/ui/xdndHandler.js:328
+msgid "Drop a folder here, or drop a file on an application to open it."
+msgstr ""
+
+#: js/ui/xdndHandler.js:379
+#, javascript-format
+msgid "Could not move %s"
+msgstr ""
+
+#: js/ui/xdndHandler.js:380
+#, javascript-format
+msgid "Could not copy %s"
+msgstr ""
+
+#: js/ui/xdndHandler.js:414
+msgid "Unable to pin to the dock"
+msgstr ""
+
+#: js/ui/xdndHandler.js:463
+msgid "Unable to open dropped files"
+msgstr ""

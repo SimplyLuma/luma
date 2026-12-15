@@ -1,9 +1,16 @@
 {
   "components": {
+    "gnome-shell": {
+      "domain": "gnome-shell",
+      "sources": ["patches/gnome-shell/0*.patch", "src/luma-shell-presentation/*.js"],
+      "catalogs": ["patches/gnome-shell/po/*.po"],
+      "baseline": "patches/gnome-shell/po/unmarked.txt"
+    },
     "luma-setup": {
       "domain": "luma-setup",
       "sources": ["src/luma-setup/luma_setup/*.py"],
       "potfiles": "src/luma-setup/po/POTFILES.in",
+      "catalogs": ["src/luma-setup/po/*.po"],
       "baseline": "src/luma-setup/po/unmarked.txt"
     }
   }

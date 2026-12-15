@@ -27,6 +27,19 @@ def page(ssid):
     return {"Title key": 1}, _("Password for {network}").format(network=ssid)
 '''
 
+PATCH = """--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -1,3 +1,5 @@
+ const keep = 'Context line';
++const label = new St.Label({text: _('Quick Options')});
++button.set_label('Open Depot');
++log('Panel rebuilt');
+--- a/src/shell-app.c
++++ b/src/shell-app.c
+@@ -1 +1,2 @@
++g_message ("Not JavaScript");
+"""
+
 
 class CheckStrings(unittest.TestCase):
     def test_human_text(self):
@@ -44,6 +57,18 @@ class CheckStrings(unittest.TestCase):
         marked = sorted(text for _line, text, marked in found if marked)
         self.assertEqual(unmarked, ["Choose a photo", "Done"])
         self.assertEqual(marked, ["Password for {network}", "Set up this Luma", "Time zone"])
+
+    def test_patch_added_js_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "0001-x.patch"
+            path.write_text(PATCH, encoding="utf-8")
+            found = check.patch_strings(path)
+        self.assertEqual(sorted((text, marked) for _line, text, marked in found),
+                         [("Open Depot", False), ("Quick Options", True)])
+
+    def test_code_between_literals_is_not_text(self):
+        for text in ("), position: 0.5, islands: [", " ? weather.value : ", ").filter(Boolean).pop() ?? "):
+            self.assertFalse(check.looks_human(text), text)
 
     def test_listed_components_pass(self):
         self.assertEqual(check.main([]), 0)
