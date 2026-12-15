@@ -659,3 +659,16 @@ overlay scroll bars are hidden at rest. A Bluetooth headset listed below the
 first few nearby devices was never seen. While the page can scroll down, its
 foot now fades darker (GTK's own `undershoot` indicator, styled in
 `luma-settings.css`); the fade goes at the end of the page. Phone width only.
+`0134-lumaui-users-fingerprint-enrollment.patch`: the live Users page grows a
+Fingerprint row under Password. The live users adapter owns one
+CcFingerprintManager and publishes its state as `me.fp`; the row stays hidden
+without a reader and shows On/Off otherwise, and Set up…/Manage…
+presents the stock enrollment dialog (CcFingerprintDialog) through the
+`luma-settings-native.fingerprint` action, the same pattern Password uses for
+CcPasswordDialog. The dialog refreshes the manager after every enrollment or
+removal, so the row follows along. The dialog blends with LumaUI: its buttons
+carry the Luma text-button classes and the Users stylesheet dresses the sheet
+surface (dialog.cf-fp-sheet) with the Settings sheet vocabulary (cs-sheet):
+opaque sheet token, hairline, soft shadow, 22 px radius and cs-h2 title
+metrics, in both bottom-drawer and floating presentations. The fixture page
+keeps its mockup switch.
