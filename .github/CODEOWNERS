@@ -21,3 +21,12 @@
 /devices/raspberrypi/rpi5/ @nmcmil
 /socs/google/zuma/       @Joshndroid
 /devices/google/husky/   @Joshndroid
+
+# SM7250 (Google Pixel 5a)
+/socs/qcom/sm7250/        @Gibbz
+/devices/google/barbet/   @Gibbz
+/config/mobile/barbet-initramfs/ @Gibbz
+/config/mobile/barbet-initramfs.manifest @Gibbz
+/scripts/mobile/barbet/   @Gibbz
+/scripts/mobile/build-barbet-boot-image.sh @Gibbz
+/scripts/mobile/build-barbet-install.sh @Gibbz
