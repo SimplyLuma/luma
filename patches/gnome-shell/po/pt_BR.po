@@ -1,0 +1,33 @@
+# Brazilian Portuguese additions for Luma's GNOME Shell strings, merged into
+# gnome-shell's po/pt_BR.po at build time (upstream entries win).
+# DRAFT: written without review by a native speaker. See docs/translation.md.
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: gnome-shell (Luma additions)\n"
+"Language-Team: Brazilian Portuguese (draft, unreviewed)\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#. Translators: weekday and day of month on the status bar's date line
+msgid "%a %-d"
+msgstr "%a, %-d"
+
+#. Translators: weekday, month and day on the status bar's date line
+msgid "%a %b %-d"
+msgstr "%a, %-d de %b"
+
+#. Translators: month and day in Quick Options and on the login screen
+msgid "%B %-d"
+msgstr "%-d de %B"
+
+#. Translators: weekday, month and day on the lock screen
+msgid "%A, %B %-d"
+msgstr "%A, %-d de %B"
+
+#. Translators: day and month a device was last seen
+msgid "%-d %b"
+msgstr "%-d de %b"
