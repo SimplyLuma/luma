@@ -2,7 +2,7 @@
 
 Name:           luma-setup
 Version:        0.2.0
-Release:        1.luma.10%{?dist}
+Release:        1.luma.11%{?dist}
 Summary:        Set up this Luma: language, network, your account and the device's name
 License:        Apache-2.0
 URL:            https://projectluma.org/setup
@@ -117,7 +117,7 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/applications/org.projectluma.Setup.desktop
 
 %changelog
-* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.11
 - Setup's text is translatable (gettext domain luma-setup) and switches
   to the language picked on the first page; Brazilian Portuguese draft.
 
