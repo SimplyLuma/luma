@@ -40,6 +40,33 @@ def row_set(data: bytes) -> set:
             return set()
 
 
+def content(files: dict[str, bytes]) -> tuple | None:
+    """What the library holds, read with its -wal: its tables' definitions and rows; None if SQLite can't read it."""
+    if not files.get(rig.DB):
+        return None
+    with tempfile.TemporaryDirectory() as place:
+        for end in ("", "-wal"):
+            if rig.DB + end in files:
+                (Path(place) / f"one.db{end}").write_bytes(files[rig.DB + end])
+        try:
+            with contextlib.closing(sqlite3.connect(Path(place) / "one.db")) as db:
+                tables = db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY 1, 2").fetchall()
+                return frozenset(tables), frozenset((name, tuple(row)) for _t, name, sql in tables if _t == "table" and "VIRTUAL" not in (sql or "").upper()
+                                                   for row in db.execute(f'SELECT * FROM "{name}"').fetchall())
+        except sqlite3.Error:
+            return None
+
+
+def synced(here: dict[str, bytes], there: dict[str, bytes], ids: tuple) -> bool:
+    """Decision 20, 45 n: the same files, or a library whose bytes differ with the same tables and rows on both and the
+    same state id: equal by content is synced (35 is for contents that differ)."""
+    if here == there:
+        return True
+    family = {rig.DB, rig.DB + "-wal", rig.DB + "-shm"}
+    return ({k: v for k, v in here.items() if k not in family} == {k: v for k, v in there.items() if k not in family}
+            and len(set(ids)) == 1 and None not in ids and (one := content(here)) is not None and one == content(there))
+
+
 def rows(path: Path) -> int:
     with contextlib.closing(sqlite3.connect(path)) as db:
         return sum(db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0] for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
@@ -101,7 +128,8 @@ class World(rig.BeganAnew):
             self.sync(self.b)
             now, theirs, after = self.files(here), [self.files(one) for one in others], notices()
             gained = len({row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))} - kept)
-            if any(one != now for one in theirs):
+            ids = tuple(device.appdata.info(rig.APP).get("base") for device in devices.values())
+            if any(not synced(now, one, ids) for one in theirs):
                 faults.append(f"{step} apart")
             what = "taken back" if now == before and mine != before else "goes out" if now == mine else "mixed"
             count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after}"] += 1
