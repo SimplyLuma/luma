@@ -236,7 +236,8 @@ class BigFileTests(test_sync.Base):
         self.sync(self.a, self.b, self.a)
         # Both changed it: one device's whole, never the log of one beside the database of the other; B's is kept.
         self.assertEqual((base.read_bytes(), (base.parent / "big.sqlite3-wal").read_bytes()), (b"d", b"w"))
-        version, = self.b.appdata.versions(self.b.target(APP))
+        # 45 a, f: the database beside a new log is other content, so the state before is an automatic version too; B's is the person's
+        version, = [row for row in self.b.appdata.versions(self.b.target(APP)) if not row["automatic"]]
         self.assertEqual((self.b.appdata.open_version(self.b.target(APP), version["id"]) / "data/big.sqlite3").read_bytes(), b"d" * 5000)
         self.assertEqual((self.a.target(APP).folder / "data/big.sqlite3-wal").read_bytes(), b"w")
 

@@ -377,23 +377,29 @@ def _held(manifest: dict | None):
     by where it points, each part of the settings by its text. Wherever it lies."""
     for rows in ((manifest or {}).get("files") or {}, *((manifest or {}).get("arch_files") or {}).values()):
         for rel, entry in rows.items():
-            if entry["t"] == "d" or unit_of(rel) != rel and (rows.get(unit_of(rel)) or {}).get("c"):
-                continue
+            if entry["t"] == "d" or unit_of(rel) != rel and (rows.get(unit_of(rel)) or {}).get("t") == "f":
+                continue                # a log is part of its database: the two together are what it holds
             if entry["t"] == "l":
                 yield "l:" + entry["to"], ()
             elif entry.get("c"):
-                yield entry["c"], tuple(rows[one]["h"] for one in (rel, rel + "-wal", rel + "-journal") if (rows.get(one) or {}).get("t") == "f")
+                yield entry["c"], (_unit(rows, rel),)
             else:
-                yield entry["h"], ()
+                yield _unit(rows, rel), ()
+
     for path, dump in ((manifest or {}).get("dconf") or {}).items():
         if dump.strip():
             yield f"dconf:{path}:{hashlib.sha256(dump.encode()).hexdigest()}", ()
 
 
+def _unit(rows: dict, rel: str) -> str:
+    """The bytes of a file with its log: the same file beside another log is other content (45 a)."""
+    return "+".join((rows.get(one) or {}).get("h", "") if (rows.get(one) or {}).get("t") == "f" else "" for one in (rel, rel + "-wal", rel + "-journal"))
+
+
 def lacks(before: dict | None, after: dict | None) -> bool:
     """Whether ``after`` lacks any content of ``before``: then ``before`` is kept when ``after`` takes its place in the account."""
     have = {one for content, members in _held(after) for one in (content, *members)}
-    have |= {entry["h"] for rows in ((after or {}).get("files") or {}, *((after or {}).get("arch_files") or {}).values()) for entry in rows.values() if entry["t"] == "f"}
+    have |= {_unit(rows, rel) for rows in ((after or {}).get("files") or {}, *((after or {}).get("arch_files") or {}).values()) for rel, entry in rows.items() if entry["t"] == "f"}
     return any(content not in have and not (members and set(members) <= have) for content, members in _held(before))
 
 
