@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
+from ._weakly import weakly
 from .widgets import Island, motion_duration, install_appkit
 from .content_controls import TextButton
 
@@ -35,7 +36,7 @@ class TransactionCard(Island):
         self.stage = Gtk.Overlay(halign=Gtk.Align.CENTER)
         self.stage.set_size_request(180, 180)
         self.ring = Gtk.DrawingArea(content_width=180, content_height=180)
-        self.ring.set_draw_func(self._draw_ring)
+        self.ring.set_draw_func(weakly(self._draw_ring))
         self.ring.set_can_target(False)
         self.stage.set_child(self.ring)
         self.icon = Gtk.Picture(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,

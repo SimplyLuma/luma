@@ -25,6 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
+from ._weakly import kept, weakly
 from . import icons  # noqa: E402
 from .commands import Command, CommandRegistry  # noqa: E402
 
@@ -208,7 +209,7 @@ class Menu(Gtk.PopoverMenu):
         # first and print a shortcut as one label unless GTK itself is patched.
         model = command_menu(registry, custom=self._custom, decorations=decorations, own_rows=True)
         super().__init__(menu_model=model, flags=Gtk.PopoverMenuFlags.NESTED)
-        self._actions = command_actions(registry, before_invoke=self._close_then)
+        self._actions = command_actions(registry, before_invoke=weakly(self._close_then))
         # Below the point it opens from, whichever way a caller pops it up.
         self.set_position(Gtk.PositionType.BOTTOM)
         self._action_commands = tuple(_all_commands(registry))
@@ -517,6 +518,7 @@ def attach_context_menu(widget: Gtk.Widget, registry: CommandRegistry, *,
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         command_popover(registry, variant=variant).present_at_pointer(widget, x, y)
 
+    pressed = kept(widget, pressed)
     gesture.connect("pressed", pressed)
     widget.add_controller(gesture)
     long_press = Gtk.GestureLongPress(touch_only=True)
@@ -531,7 +533,7 @@ def attach_context_menu(widget: Gtk.Widget, registry: CommandRegistry, *,
             return True
         return False
 
-    keys.connect("key-pressed", key_pressed)
+    keys.connect("key-pressed", kept(widget, key_pressed))
     widget.add_controller(keys)
 
 

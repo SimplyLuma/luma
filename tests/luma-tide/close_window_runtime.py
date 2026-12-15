@@ -2,11 +2,12 @@
 """Closing Tide's window while a song plays ends playback and the process.
 
 The parent generates a 30 s test tone and starts the real TideApplication in
-a child process with private XDG roots. The child plays the tone through the
+a child process with private XDG roots. The child scans a folder and plays the tone through the
 production PlaybackController and GStreamerEngine (playbin3, with a clocked
 fakesink in place of the audio device), closes the window the way the window
 manager does, and reports the pipeline state. The parent asserts the audio
-stopped at close, the pipeline reached NULL and the process exited.
+stopped at close, the pipeline reached NULL, the process exited and nothing
+ran against the closed library.
 """
 import json
 import os
@@ -46,6 +47,9 @@ def child(tone: Path) -> int:
     from luma_tide.playback import GStreamerEngine, PlaybackState
 
     engines = []
+    failures = []
+    original = sys.excepthook
+    sys.excepthook = lambda kind, value, trace: (failures.append(repr(value)), original(kind, value, trace))
 
     def clocked_engine():
         engine = GStreamerEngine(audio_sink='fakesink')
@@ -61,11 +65,11 @@ def child(tone: Path) -> int:
     def pipeline_state(timeout=0):
         # A pending state change settles within the timeout; a pipeline left
         # playing answers at once.
-        return engines[0]._pipeline.get_state(timeout)[1].value_nick
+        return phase['pipeline'].get_state(timeout)[1].value_nick
 
     # The production identity; the private session bus keeps it isolated.
     app = application.TideApplication()
-    phase = {'queued': False}
+    phase = {'queued': False, 'pipeline': None}
 
     def step():
         window = app.window
@@ -82,7 +86,11 @@ def child(tone: Path) -> int:
             return True
         if app.controller.snapshot.state is not PlaybackState.PLAYING or engines[0].position() <= 0:
             return True
+        # The engine lets go of its pipeline when it closes; this one must stop.
+        phase['pipeline'] = engines[0]._pipeline
         report('playing', pid=os.getpid(), pipeline=pipeline_state(), position=engines[0].position())
+        # A scan still running as the window closes ends while Tide shuts down.
+        app.scan_source(app.store.sources()[0], force=True)
         # Gtk.Window.close() emits close-request, as the window manager's close does.
         window.close()
         report('closed', pipeline=pipeline_state(2 * Gst.SECOND), window_visible=window.get_visible())
@@ -96,7 +104,11 @@ def child(tone: Path) -> int:
     GLib.timeout_add(50, step)
     GLib.timeout_add_seconds(20, give_up)
     status = app.run([sys.argv[0]])
-    report('exited', status=status, pipeline=pipeline_state())
+    # It is taken down on a thread of its own (GStreamerEngine._retire).
+    deadline = time.monotonic() + 5
+    while pipeline_state() != 'null' and time.monotonic() < deadline:
+        time.sleep(0.01)
+    report('exited', status=status, pipeline=pipeline_state(), failures=failures)
     return status
 
 
@@ -152,6 +164,7 @@ def parent() -> None:
                 process.wait()
         assert status == 0, f'Tide exited with {status}'
         assert events.get('exited', {}).get('pipeline') == 'null', f'pipeline not released: {events}'
+        assert not events['exited']['failures'], f'callbacks failed at close: {events}'
         print(f"PASS closing the window stopped playback (pipeline {closed['pipeline']}) "
               f"and Tide exited with the pipeline at NULL")
 

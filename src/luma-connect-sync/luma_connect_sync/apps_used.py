@@ -220,6 +220,22 @@ def _appimages() -> list[dict]:
     return out
 
 
+def install_times() -> dict[str, int]:
+    """When Valet installed each Android app and AppImage here, from its own records (apps.valet_installed). Layered
+    packages and Android apps only Waydroid lists carry no install time that outlives an update: left out."""
+    out: dict[str, int] = {}
+    for record in _valet_records():
+        at, name = apps.valet_installed(record), ""
+        if record.get("format") == "android" and ANDROID_PACKAGE.fullmatch(str(record.get("package") or "")):
+            name = f"{PREFIX}android:{record['package']}"
+        elif record.get("format") == "appimage" and record.get("name"):
+            slug = re.sub(r"[^a-z0-9]+", "-", str(record["name"])[:120].casefold()).strip("-")
+            name = f"{PREFIX}appimage:{slug}" if slug else ""
+        if at and name:
+            out[name] = min(at, out.get(name, at))      # the first of them
+    return out
+
+
 def local_records(device: str, device_class: str) -> dict[str, dict]:
     """This device's apps you use, name -> record value. Apps the image ships never travel."""
     shipped = {app.casefold() for app in apps.image_apps()}

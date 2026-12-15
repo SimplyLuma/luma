@@ -1,0 +1,412 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 14 Dec 2026 16:00:00 +1000
+Subject: [PATCH] Windows: carry a held window to another desktop
+
+A window being dragged now goes along to another desktop: with a
+three-finger swipe (touchpad, or three more fingers on a touch screen),
+with the shortcuts that switch desktops, or by pushing on against the
+outer edge of the screen. It stays under the pointer while the desktops
+slide behind it and drops where it is let go. A minimized window opens
+on the desktop in use instead of switching to the one it was left on.
+
+Mutter's window drag holds an input grab, so the stage never sees these
+events. windowCarry.js reads them with a Clutter event filter that exists
+only during a drag, and measures the push past the edge with pointer
+barriers. No Mutter change is needed: activating a workspace with a window
+already carries the grabbed window, its parents and its dialogs.
+
+The switch takes no modal grab while a window is held, which would have
+swallowed the button release.
+
+The window menu's move entries say Desktop, and Luma's presentation
+sources (windowCarry.js, windowCarryModel.js) come from
+src/luma-shell-presentation.
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -180,6 +180,8 @@
+     <file>ui/lumaPresentation/safeAreas.js</file>
+     <file>ui/lumaPresentation/powerButton.js</file>
+     <file>ui/lumaPresentation/powerButtonModel.js</file>
++    <file>ui/lumaPresentation/windowCarry.js</file>
++    <file>ui/lumaPresentation/windowCarryModel.js</file>
+     <file>ui/lumaPresentation/incomingCall.js</file>
+     <file>ui/lumaPresentation/grid.js</file>
+     <file>ui/lumaPresentation/homeEditor.js</file>
+diff --git a/js/ui/altTab.js b/js/ui/altTab.js
+index 1a6c705..0314035 100644
+--- a/js/ui/altTab.js
++++ b/js/ui/altTab.js
+@@ -9,6 +9,7 @@ import Shell from 'gi://Shell';
+ 
+ import * as Main from './main.js';
+ import * as SwitcherPopup from './switcherPopup.js';
++import {bringHere} from './lumaPresentation/windowCarry.js';
+ 
+ const APP_ICON_HOVER_TIMEOUT = 200; // milliseconds
+ 
+@@ -512,6 +513,7 @@ const CyclerPopup = GObject.registerClass({
+ 
+     _finish() {
+         const window = this._items[this._selectedIndex];
++        bringHere(window);
+         const ws = window.get_workspace();
+         const workspaceManager = global.workspace_manager;
+         const activeWs = workspaceManager.get_active_workspace();
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 4056721..622c52c 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -27,6 +27,7 @@ import * as PadOsd from './padOsd.js';
+ import * as Panel from './panel.js';
+ import * as Shelf from './shelf.js';
+ import * as Presentation from './lumaPresentation/presentation.js';
++import {bringHere} from './lumaPresentation/windowCarry.js';
+ import {PowerButton} from './lumaPresentation/powerButton.js';
+ import {TvGreeter} from './lumaPresentation/tv.js';
+ import * as LumaStickyDock from './lumaStickyDock.js';
+@@ -1042,6 +1043,10 @@ export function openWelcomeDialog() {
+  * and switching out of the overview if it's currently active
+  */
+ export function activateWindow(window, time, workspaceNum) {
++    // Luma: a minimized window comes back on the desktop the person is on.
++    if (workspaceNum === undefined)
++        bringHere(window);
++
+     const workspaceManager = global.workspace_manager;
+     const activeWorkspaceNum = workspaceManager.get_active_workspace_index();
+     const windowWorkspaceNum = workspaceNum !== undefined ? workspaceNum : window.get_workspace().index();
+diff --git a/js/ui/swipeTracker.js b/js/ui/swipeTracker.js
+index 6e6f63f..cc360f4 100644
+--- a/js/ui/swipeTracker.js
++++ b/js/ui/swipeTracker.js
+@@ -123,7 +123,7 @@ const TouchpadSwipeGesture = GObject.registerClass({
+             'event::touchpad', this._handleEvent.bind(this), this);
+     }
+ 
+-    _handleEvent(actor, event) {
++    _handleEvent(actor, event, anyCount = false) {
+         if (event.type() !== Clutter.EventType.TOUCHPAD_SWIPE)
+             return Clutter.EVENT_PROPAGATE;
+ 
+@@ -131,7 +131,9 @@ const TouchpadSwipeGesture = GObject.registerClass({
+             this._state = TouchpadState.NONE;
+ 
+         const fingers = event.get_touchpad_gesture_finger_count();
+-        if (this._exactFingerCount
++        if (anyCount
++            ? fingers < GESTURE_FINGER_COUNT
++            : this._exactFingerCount
+             ? fingers !== this._fingerCount
+             : fingers < this._fingerCount)
+             return Clutter.EVENT_PROPAGATE;
+@@ -458,6 +460,36 @@ export const SwipeTracker = GObject.registerClass({
+         return this._scrollGesture.canHandleEvent(scrollEvent);
+     }
+ 
++    // Luma: a window drag holds a grab that keeps swipes from the stage. Whoever holds the window
++    // (lumaPresentation/windowCarry.js) hands them on, with three fingers or more.
++    feedTouchpad(event) {
++        this._touchpadGesture._handleEvent(null, event, true);
++    }
++
++    // Luma: the same for fingers on the screen beside the one that holds the window.
++    feedTouch({type, x, y, dx, dy}, time) {
++        const delta = this._getGestureDirFactor() *
++            (this.orientation === Clutter.Orientation.HORIZONTAL ? dx : dy);
++
++        switch (type) {
++        case 'begin':
++            if (!this.enabled || (this._allowedModes & Main.actionMode) === 0)
++                return;
++            this._history.reset();
++            this._history.append(time, 0);
++            this._beginGesture(x, y);
++            break;
++        case 'update':
++            this._history.append(time, delta);
++            this._updateGesture(delta, this._distance);
++            break;
++        case 'end':
++            this._history.trim(time);
++            this._endGesture(this._history.calculateVelocity(), this._distance, false);
++            break;
++        }
++    }
++
+     get enabled() {
+         return this._enabled;
+     }
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index 8777ce2..738f7bf 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -26,6 +26,7 @@ import * as LumaAppSwitch from './lumaAppSwitch.js';
+ import * as Main from './main.js';
+ import * as LumaGrid from './lumaGrid.js';
+ import * as LumaWorkspaceOverview from './lumaWorkspaceOverview.js';
++import * as WindowCarry from './lumaPresentation/windowCarry.js';
+ import * as LumaWindowMotion from './lumaWindowMotion.js';
+ 
+ export const SHELL_KEYBINDINGS_SCHEMA = 'org.gnome.shell.keybindings';
+@@ -986,6 +987,8 @@ export class WindowManager {
+ 
+         this._workspaceAnimation =
+             new WorkspaceAnimation.WorkspaceAnimationController();
++        this.windowCarry = new WindowCarry.WindowCarry(this, this._workspaceAnimation);
++        WindowCarry.watchMinimized();
+         // Luma: three fingers sideways switches app.
+         this._lumaAppSwitch = new LumaAppSwitch.LumaAppSwitchGesture(lumaGestureSettings());
+ 
+diff --git a/js/ui/windowMenu.js b/js/ui/windowMenu.js
+index f92ebc0..35b1cd3 100644
+--- a/js/ui/windowMenu.js
++++ b/js/ui/windowMenu.js
+@@ -102,7 +102,7 @@ export class WindowMenu extends PopupMenu.PopupMenu {
+              window.is_on_primary_monitor())) {
+             const isSticky = window.is_on_all_workspaces();
+ 
+-            item = this.addAction(_('Always on Visible Workspace'), () => {
++            item = this.addAction(_('Always on Visible Desktop'), () => {
+                 if (isSticky)
+                     window.unstick();
+                 else
+@@ -116,25 +116,25 @@ export class WindowMenu extends PopupMenu.PopupMenu {
+             if (!isSticky) {
+                 const workspace = window.get_workspace();
+                 if (workspace !== workspace.get_neighbor(Meta.MotionDirection.LEFT)) {
+-                    this.addAction(_('Move to Workspace Left'), () => {
++                    this.addAction(_('Move to Desktop Left'), () => {
+                         const dir = Meta.MotionDirection.LEFT;
+                         window.change_workspace(workspace.get_neighbor(dir));
+                     });
+                 }
+                 if (workspace !== workspace.get_neighbor(Meta.MotionDirection.RIGHT)) {
+-                    this.addAction(_('Move to Workspace Right'), () => {
++                    this.addAction(_('Move to Desktop Right'), () => {
+                         const dir = Meta.MotionDirection.RIGHT;
+                         window.change_workspace(workspace.get_neighbor(dir));
+                     });
+                 }
+                 if (workspace !== workspace.get_neighbor(Meta.MotionDirection.UP)) {
+-                    this.addAction(_('Move to Workspace Up'), () => {
++                    this.addAction(_('Move to Desktop Up'), () => {
+                         const dir = Meta.MotionDirection.UP;
+                         window.change_workspace(workspace.get_neighbor(dir));
+                     });
+                 }
+                 if (workspace !== workspace.get_neighbor(Meta.MotionDirection.DOWN)) {
+-                    this.addAction(_('Move to Workspace Down'), () => {
++                    this.addAction(_('Move to Desktop Down'), () => {
+                         const dir = Meta.MotionDirection.DOWN;
+                         window.change_workspace(workspace.get_neighbor(dir));
+                     });
+diff --git a/js/ui/workspaceAnimation.js b/js/ui/workspaceAnimation.js
+index 01faee2..70e4ced 100644
+--- a/js/ui/workspaceAnimation.js
++++ b/js/ui/workspaceAnimation.js
+@@ -15,6 +15,16 @@ import * as Main from './main.js';
+ export const WINDOW_ANIMATION_TIME = 250;
+ export const WORKSPACE_SPACING = 100;
+ 
++// Luma: a window that goes along takes its dialogs, and a dialog the window it belongs to.
++function goesAlong(window, movingWindow) {
++    const root = w => {
++        while (w.get_transient_for())
++            w = w.get_transient_for();
++        return w;
++    };
++    return movingWindow !== null && root(window) === root(movingWindow);
++}
++
+ export const BaseWorkspaceGroup = GObject.registerClass(
+ class BaseWorkspaceGroup extends Clutter.Actor {
+     constructor(workspace, monitor, movingWindow) {
+@@ -77,6 +87,13 @@ class BaseWorkspaceGroup extends Clutter.Actor {
+             this._windowRecords.splice(this._windowRecords.indexOf(record), 1);
+         }, this);
+ 
++        // Luma: a held window keeps following the pointer while the desktops move.
++        if (goesAlong(windowActor.meta_window, this._movingWindow)) {
++            windowActor.connectObject('notify::position', () => {
++                clone.set_position(windowActor.x - this._monitor.x, windowActor.y - this._monitor.y);
++            }, this);
++        }
++
+         this._windowRecords.push(record);
+         return clone;
+     }
+@@ -113,7 +130,7 @@ class WorkspaceGroup extends BaseWorkspaceGroup {
+             return false;
+ 
+         const isSticky =
+-            window.is_on_all_workspaces() || window === this._movingWindow;
++            window.is_on_all_workspaces() || goesAlong(window, this._movingWindow);
+ 
+         // No workspace means we should show windows that are on all workspaces
+         if (!this._workspace)
+@@ -132,6 +149,8 @@ class WorkspaceGroup extends BaseWorkspaceGroup {
+ 
+         for (const windowActor of windowActors) {
+             const record = this._windowRecords.find(r => r.windowActor === windowActor);
++            if (!record)
++                continue;
+ 
+             this.set_child_above_sibling(record.clone,
+                 lastRecord ? lastRecord.clone : bottomActor);
+@@ -359,10 +378,12 @@ export class WorkspaceAnimationController {
+     constructor() {
+         this._movingWindow = null;
+         this._switchData = null;
++        // Luma: the window the person holds, see lumaPresentation/windowCarry.js.
++        this.heldWindow = null;
+ 
+         Main.overview.connect('showing', () => {
+             if (this._switchData) {
+-                if (this._switchData.gestureActivated)
++                if (this._switchData.gestureActivated || this._switchData.peeking)
+                     this._finishWorkspaceSwitch(this._switchData);
+                 this._swipeTracker.enabled = false;
+             }
+@@ -406,6 +427,10 @@ export class WorkspaceAnimationController {
+ 
+         switchData.gestureActivated = false;
+         switchData.inProgress = false;
++        switchData.peeking = false;
++        switchData.held = this.heldWindow;
++        if (switchData.held)
++            this.movingWindow = switchData.held;
+ 
+         if (!workspaceIndices)
+             workspaceIndices = [...Array(nWorkspaces).keys()];
+@@ -427,9 +452,13 @@ export class WorkspaceAnimationController {
+ 
+         Main.wm.blockWorkspaceUpdates();
+         global.compositor.disable_unredirect();
+-        this._grab = Main.pushModal(global.stage, {
+-            actionMode: Shell.ActionMode.NORMAL,
+-        });
++        // Luma: a grab here would take the pointer from the window it holds, and with it the moment
++        // the window is let go. The window drag has a grab of its own.
++        if (!global.display.is_grabbed()) {
++            this._grab = Main.pushModal(global.stage, {
++                actionMode: Shell.ActionMode.NORMAL,
++            });
++        }
+     }
+ 
+     _finishWorkspaceSwitch(switchData) {
+@@ -448,7 +477,62 @@ export class WorkspaceAnimationController {
+         this.movingWindow = null;
+     }
+ 
++    // Luma: hand on a swipe the stage cannot see while a window is held.
++    feedTouchpadSwipe(event) {
++        this._swipeTracker.feedTouchpad(event);
++    }
++
++    feedTouchSwipe(step, time) {
++        this._swipeTracker.feedTouch(step, time);
++    }
++
++    get gap() {
++        return WORKSPACE_SPACING * St.ThemeContext.get_for_stage(global.stage).scale_factor;
++    }
++
++    get peeking() {
++        return this._switchData?.peeking ?? false;
++    }
++
++    get busy() {
++        return this._switchData !== null && !this._switchData.peeking;
++    }
++
++    // Luma: let the desktop on that side come in by some pixels, under the held window.
++    peek(direction, distance) {
++        if (this.busy || !this._swipeTracker.enabled)
++            return false;
++        const active = global.workspace_manager.get_active_workspace();
++        const next = active.get_neighbor(direction);
++        if (!this._switchData) {
++            this._prepareWorkspaceSwitch();
++            this._switchData.peeking = true;
++        }
++        for (const group of this._switchData.monitors) {
++            const from = group.getWorkspaceProgress(active);
++            group.progress = from +
++                Math.sign(group.getWorkspaceProgress(next) - from) * distance / group.baseDistance;
++        }
++        return true;
++    }
++
++    endPeek() {
++        if (this.peeking)
++            this._finishWorkspaceSwitch(this._switchData);
++    }
++
++    // Luma: the held window goes to that desktop, from wherever a peek left the desktops.
++    carryOver(window, workspace) {
++        if (!this.peeking) {
++            Main.wm.actionMoveWindow(window, workspace);
++            return;
++        }
++        this._switchData.peeking = false;
++        this._settle(workspace, WINDOW_ANIMATION_TIME);
++    }
++
+     animateSwitch(from, to, direction, onComplete) {
++        this.endPeek();
+         this._swipeTracker.enabled = false;
+ 
+         let workspaceIndices = [];
+@@ -514,6 +598,14 @@ export class WorkspaceAnimationController {
+             monitor !== Main.layoutManager.primaryIndex)
+             return;
+ 
++        if (!this.heldWindow)
++            Main.wm.windowCarry.takeHold();
++        // Luma: a swipe goes on from a peek, but not from a slide with another window in hand.
++        if (this._switchData && this._switchData.held !== this.heldWindow)
++            this._finishWorkspaceSwitch(this._switchData);
++        if (this._switchData)
++            this._switchData.peeking = false;
++
+         const workspaceManager = global.workspace_manager;
+         const horiz = workspaceManager.layout_rows !== -1;
+         tracker.orientation = horiz
+@@ -526,6 +618,8 @@ export class WorkspaceAnimationController {
+         } else {
+             this._prepareWorkspaceSwitch();
+         }
++        if (!global.display.is_grabbed())
++            this.heldWindow = null;
+ 
+         const monitorGroup = this._findMonitorGroup(monitor);
+         const baseDistance = monitorGroup.baseDistance;
+@@ -552,12 +646,23 @@ export class WorkspaceAnimationController {
+         if (!this._switchData)
+             return;
+ 
++        this._settle(this._switchData.baseMonitorGroup.findClosestWorkspace(endProgress), duration);
++    }
++
++    _settle(newWs, duration) {
+         const switchData = this._switchData;
+         switchData.gestureActivated = true;
+ 
+-        const newWs = switchData.baseMonitorGroup.findClosestWorkspace(endProgress);
+         const endTime = Clutter.get_current_event_time();
+ 
++        // Luma: a window that goes along is on the new desktop as soon as that is decided, so letting it
++        // go during the rest of the slide leaves it there.
++        const {held} = switchData;
++        if (held?.get_compositor_private() && !held.is_on_all_workspaces() && !newWs.active) {
++            held.change_workspace(newWs);
++            newWs.activate_with_focus(held, global.display.get_current_time_roundtrip());
++        }
++
+         for (const monitorGroup of this._switchData.monitors) {
+             const progress = monitorGroup.getWorkspaceProgress(newWs);
+ 

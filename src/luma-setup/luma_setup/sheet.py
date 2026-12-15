@@ -1201,7 +1201,7 @@ class SetupWindow(Gtk.ApplicationWindow):
 
         name = Field("Full name", value=s.name, purpose=Gtk.InputPurpose.NAME, name="su-name",
                      on_changed=self._typed_name)
-        user = Field("nick", value=s.username, prefix="Username", trail="pencil", name="su-uname",
+        user = Field("sam", value=s.username, prefix="Username", trail="pencil", name="su-uname",
                      on_changed=self._typed_username)
         user.add_css_class("su-un")
         password = Field("Password", value=s.password, password=True, name="su-pw",

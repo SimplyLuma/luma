@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from gi.repository import Gio, GLib
+
 from luma_installer import app_media_ask, app_permissions, app_sound, package_access, session_boundary
 
 DATA = Path(__file__).resolve().parents[1] / "data/pipewire"
@@ -116,7 +118,7 @@ class Script(unittest.TestCase):
     def test_recordings_are_held_and_withdrawals_end_them(self):
         script = code("application-sound.lua")
         self.assertIn('pps:call ("lookup", "devices", "microphone")', script)
-        self.assertIn('before = "linking/find-defined-target"', script)
+        self.assertIn('before = { "linking/find-defined-target", "luma/app-audio/portal-remote-targets" }', script)
         self.assertIn('client:send_error (node ["bound-id"], -13', script)
         self.assertIn("node:request_destroy ()", script)
         self.assertIn('before = "client/find-config-access"', script)
@@ -135,6 +137,68 @@ class Script(unittest.TestCase):
         self.assertIn("Core.timeout_add (ASK_WAIT", script)
         self.assertIn('"the microphone permission could not be asked"', script)
         self.assertIn("held [node [\"bound-id\"]] == nil", script)  # a held recording is not withdrawn
+
+
+@unittest.skipUnless(shutil.which("rpmlua"), "no Lua (rpmlua) in this environment")
+class Connections(unittest.TestCase):
+    """The stored microphone answer on every way an application reaches PipeWire, for both WirePlumbers."""
+
+    def world(self, version, *answers):
+        done = subprocess.run(["rpmlua", str(Path(__file__).with_name("application_sound_world.lua")),
+                               str(DATA / "application-sound.lua"), version, *answers],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        facts = dict(line.split("\t") for line in done.stdout.splitlines())
+        self.assertIn("sees.portal.microphone", facts, done.stderr)
+        return facts
+
+    def each(self, *answers):
+        return [self.world(version, *answers) for version in ("0.5.18", "0.5.14")]
+
+    def test_off_holds_on_every_connection(self):
+        for facts in self.each("no"):
+            for client in ("portal", "share", "unnamed", "flatpak", "manager"):
+                self.assertEqual(facts[f"sees.{client}.microphone"], "-", client)
+                self.assertEqual(facts[f"sees.{client}.links"], "-", client)
+                self.assertEqual(facts[f"links.{client}"], "false", client)
+                self.assertEqual(facts[f"open.{client}-own-link"], "false", client)
+                self.assertEqual(facts[f"open.{client}-own-sound"], "true", client)
+            # It cannot give itself another view.
+            self.assertEqual(facts["sees.flatpak.itself"], "rx")
+            self.assertEqual(facts["sees.manager.itself"], "rx")
+
+    def test_switching_off_ends_what_is_open(self):
+        for facts in self.each("yes", "no"):
+            for client in ("portal", "flatpak", "manager"):
+                self.assertEqual(facts[f"open.{client}"], "false", client)
+                self.assertEqual(facts[f"open.{client}-own-link"], "false", client)
+                self.assertEqual(facts[f"open.{client}-own-sound"], "true", client)
+                self.assertEqual(facts[f"sees.{client}.microphone"], "-", client)
+
+    def test_switching_on_again_gives_everything_back(self):
+        for facts in self.each("no", "yes"):
+            for client, given in (("flatpak", "rx"), ("manager", "all")):
+                self.assertEqual(facts[f"sees.{client}.microphone"], given, client)
+                self.assertEqual(facts[f"sees.{client}.links"], given, client)
+                self.assertEqual(facts[f"links.{client}"], "true", client)
+
+    def test_cameras_playback_and_shared_sound_stay(self):
+        for answers in (("no",), ("yes",), ("yes", "no"), ("-",)):
+            for facts in self.each(*answers):
+                self.assertEqual(facts["sees.portal.camera"], "all")
+                self.assertEqual(facts["links.video"], "true")
+                self.assertEqual(facts["open.shared"], "true")
+                self.assertEqual(facts["links.shared"], "true")
+                self.assertEqual(facts["sees.flatpak.output"], "rx")
+                self.assertEqual(facts["sees.flatpak.streams"], "rx")
+
+    def test_outside_a_sandbox_nothing_changes(self):
+        for facts in self.each("yes", "no"):
+            for client in ("person", "host"):
+                self.assertEqual(facts[f"open.{client}"], "true", client)
+                self.assertEqual(facts[f"open.{client}-own-link"], "true", client)
+                self.assertEqual(facts[f"links.{client}"], "true", client)
+            self.assertEqual(facts["sees.person.microphone"], "all")
 
 
 class Ask(unittest.TestCase):
@@ -361,6 +425,47 @@ class Migration(unittest.TestCase):
             self.assertEqual((Path(folder) / app_sound.MIGRATED_RECORDERS).read_text().split(), sorted(allowed, key=allowed.index))
             self.assertEqual(app_sound.migrate(model, records=records, flatpaks=flatpaks, recorded=lambda: {"Editor"},
                                                names=lambda app, _record: names.get(app, [])), [])
+
+    def test_a_store_that_does_not_answer_changes_nothing(self):
+        for failing in (("devices", "microphone"), (app_permissions.TABLE, "uses"), (app_permissions.TABLE, "used")):
+            for first_ran in (False, True):
+                if first_ran and failing[1] == "uses":
+                    continue  # only the first pass reads it
+                with self.subTest(failing=failing, first_ran=first_ran), tempfile.TemporaryDirectory() as folder, \
+                        patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+                    (Path(folder) / "luma").mkdir()
+                    if first_ran:
+                        (Path(folder) / app_sound.MIGRATED).write_text("")
+                    store = app_permissions.PortalStore(bus=mock.Mock())
+                    saved = {("devices", "microphone"): {"org.example.Said.No": ["no"]}}
+                    answers = {"fail": True}
+
+                    def call(method, arguments, _reply):
+                        key = tuple(arguments.unpack())[:2]
+                        if method == "SetPermission":
+                            _table, _create, entry, app, values = arguments.unpack()
+                            saved.setdefault((_table, entry), {})[app] = values
+                            return None
+                        if answers["fail"] and key == failing:
+                            raise GLib.Error.new_literal(Gio.io_error_quark(), "Timeout was reached", Gio.IOErrorEnum.TIMED_OUT)
+                        if key not in saved:
+                            raise Gio.DBusError.new_for_dbus_error("org.freedesktop.portal.Error.NotFound", "No entry")
+                        return GLib.Variant("(a{sas}v)", (saved[key], GLib.Variant("y", 0)))
+
+                    store._call = call
+                    model = app_permissions.Permissions(store)
+                    flatpaks = {"org.example.Said.No": {"format": "flatpak"}, "org.example.Recorder": {"format": "flatpak"}}
+                    run = lambda: app_sound.migrate(model, records={}, flatpaks=flatpaks,  # noqa: E731
+                                                    metadata=lambda _app: (["pulseaudio"], []),
+                                                    recorded=lambda: set(flatpaks), names=lambda *_: [])
+                    run()
+                    self.assertEqual(saved[("devices", "microphone")]["org.example.Said.No"], ["no"])
+                    self.assertFalse((Path(folder) / app_sound.MIGRATED_RECORDERS).exists())
+                    answers["fail"] = False  # the next sign-in
+                    run()
+                    self.assertEqual(saved[("devices", "microphone")], {"org.example.Said.No": ["no"],
+                                                                         "org.example.Recorder": ["yes"]})
+                    self.assertTrue((Path(folder) / app_sound.MIGRATED_RECORDERS).exists())
 
     def test_names_come_from_the_launcher_not_the_capsule_launcher(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_DATA_HOME": folder}):

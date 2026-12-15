@@ -97,6 +97,21 @@ class MinuteRefreshTests(unittest.TestCase):
         self.assertEqual(window.snapshots[place.uid], 'new')
 
 
+class UnseenWindowTests(unittest.TestCase):
+    def test_forecast_rests_while_nobody_sees_the_window(self):
+        window = SimpleNamespace(closed=False, _refresh_source=0, _refresh_minute=Mock(), get_mapped=lambda: False,
+                                 places=(), _cache_changed_uids=set())
+        with patch('prairie_apps.weather.GLib') as glib:
+            glib.timeout_add_seconds.return_value = 5
+            WeatherWindow._shown(window)
+            WeatherWindow._shown(window)
+            glib.timeout_add_seconds.assert_called_once()
+            window._refresh_minute.assert_called_once()   # catches up at once
+            WeatherWindow._hidden(window)
+            glib.source_remove.assert_called_once_with(5)
+        self.assertEqual(window._refresh_source, 0)
+
+
 class ForecastProgressTests(unittest.TestCase):
     def test_forecast_is_published_before_slow_optional_observation(self):
         place = Place('city', 'Test City')

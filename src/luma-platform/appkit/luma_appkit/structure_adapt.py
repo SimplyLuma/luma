@@ -328,7 +328,8 @@ def arrow_keys(box: Gtk.Widget, *, orientation: Gtk.Orientation = Gtk.Orientatio
     forward = (Gdk.KEY_Right,) if orientation == Gtk.Orientation.HORIZONTAL else (Gdk.KEY_Down,)
     backward = (Gdk.KEY_Left,) if orientation == Gtk.Orientation.HORIZONTAL else (Gdk.KEY_Up,)
 
-    def pressed(_c, keyval: int, _code: int, _state) -> bool:
+    def pressed(controller, keyval: int, _code: int, _state) -> bool:
+        box = controller.get_widget()
         if keyval not in forward + backward:
             return False
         items = [c for c in _children(box) if c.get_visible() and c.is_sensitive() and c.get_focusable()]

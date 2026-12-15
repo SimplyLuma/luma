@@ -60,7 +60,7 @@ new Function('global', `const live = window => Boolean(window?.get_compositor_pr
 this.Tasks = class {
 ${between(tasks, '    groupFor(window) {', '    _minimumFrameWidth(window) {')}
 ${between(tasks, '    fill(window) {', '\n    focus(window) {')}
-${between(tasks, '    layout(split) {', '        const minimum')}
+${between(tasks, '    layout(split) {', '        const seam')}
     }
 }`).call(scope, {get_current_time: () => 0});
 const window = (name, fits = true) => ({name, fits, minimized: false, fullscreen: false, alive: true,
@@ -96,4 +96,117 @@ const setup = () => {
     assert.ok(left.fullscreen && right.minimized && right.alive && t.groups.length === 0,
         'Fill keeps one app and dissolves the pair');
 }
+// The second app of a pair: its window exists seconds before its first frame.
+// Until then the half keeps what it shows (the half Home, or the app the new
+// one opens beside); the pair forms when the window maps, never earlier, so
+// no bare wallpaper is left behind the clock and no grid over the app.
+const opening = {};
+new Function('GLib', 'live', `this.Tasks = class {
+${between(tasks, '    // A window is managed as soon as', '    unmanaged(window) {')}
+}`).call(opening, {source_remove() {}}, window => Boolean(window?.get_compositor_private()));
+const open = () => {
+    const placed = [], halves = [];
+    const base = {...window('base'), actor: {visible: true}}, second = {...window('second'), actor: {visible: false}};
+    for (const w of [base, second]) Object.assign(w, {get_compositor_private() { return w.actor; },
+        get_transient_for: () => w.parent ?? null, connect: () => 1, disconnect() {}});
+    const t = Object.assign(new opening.Tasks(), {
+        enabled: true, monitor: {width: 1280, height: 800}, _mapped: new WeakSet(),
+        _appId: w => w.name, canFit: w => w.fits, groupFor: () => undefined, layout() {},
+        _seamFor: () => 640, _placeHalf: (w, side, seam) => halves.push([w.name, side, seam]),
+        place: (w, side, from) => placed.push([w.name, side, from?.name]),
+        _choosingBeside: () => t.beside ?? null, pickerSide: 'right',
+        _expect(id, side, from) { this.pending = {id, side, base: from}; },
+        pending: {id: 'second', side: 'right', base}});
+    return {t, base, second, placed, halves};
+};
+{
+    const {t, second, placed, halves} = open();
+    assert.equal(t.manage(second), true, 'a window without a frame is the pair\'s, not placed over the whole screen');
+    assert.deepEqual(placed, [], 'the pair does not form before the first frame');
+    assert.deepEqual(halves, [['second', 'right', 640]], 'its first frame is already drawn for its half');
+    assert.ok(t.pending, 'the intent is kept until the window maps');
+    t.mapped(second);
+    t.manage(second);
+    assert.deepEqual(placed, [['second', 'right', 'base']], 'the pair forms with the first frame');
+    assert.equal(t.pending, null, 'and nothing stays pending');
+}
+{
+    const {t, second, placed} = open();
+    t.manage(second);
+    second.fits = false;
+    t.mapped(second);
+    t.manage(second);
+    assert.deepEqual(placed, [], 'a first frame that does not fit waits for the client');
+    assert.equal(t.pending.window, second, 'and its size is watched');
+    second.fits = true;
+    t.manage(second);
+    assert.deepEqual(placed, [['second', 'right', 'base']], 'then joins the pair');
+}
+{
+    // Opened from search or a notification while the picker waits: same half.
+    const {t, base, second, placed} = open();
+    t.pending = null; t.beside = base;
+    second.parent = base;
+    assert.equal(t.manage(second), false, 'a dialog is nobody\'s second app');
+    second.parent = null;
+    assert.equal(t.manage(second), true, 'a window opened beside the picker is meant for the empty half');
+    second.name = 'renamed';
+    t.mapped(second);
+    t.manage(second);
+    assert.deepEqual(placed, [['renamed', 'right', 'base']], 'it joins as the window it is, whatever its id became');
+}
+
+// A half-empty pair lasts while its second app is chosen, no longer.
+const choice = {};
+new Function('live', `this.Tasks = class {
+${between(tasks, '    groupFor(window) {', '    _minimumFrameWidth(window) {')}
+${between(tasks, '    _endChoice(next = null) {', '    activate(group) {')}
+${between(tasks, '    focus(window) {', '    // A window is managed as soon as')}
+}`).call(choice, window => Boolean(window?.get_compositor_private()));
+const choosing = () => {
+    const a = {...window('a'), get_transient_for: () => null, raise() {}};
+    const b = {...window('b'), get_transient_for: () => null, raise() {}};
+    const t = Object.assign(new choice.Tasks(), {enabled: true, pickerSide: 'right', joined: [],
+        home: {_windows: new Map([[a, {}], [b, {}]]), _home: {hide() {}}, _placeHandheldWindow(w) { w.whole = true; }},
+        canFit: w => w.fits, _drawn: () => true, layout() {}, sync() {}, _showPicker() {}, _trackPlacement() {},
+        place(w, side, base) { this.joined.push([w.name, side, base.name]); }});
+    t.groups = [{left: a, right: null}];
+    t.active = t.groups[0];
+    return {t, a, b};
+};
+{
+    const {t, a} = choosing();
+    t._endChoice();
+    assert.ok(a.whole && t.groups.length === 0 && t.active === null && t.pickerSide === null,
+        'Home ends the choice: the app has the whole screen the next time it is opened');
+    t.focus(a);
+    assert.equal(t.active, null, 'and the half Home picker does not come back over it');
+}
+{
+    const {t, b} = choosing();
+    t._drawn = () => false;
+    t.focus(b);
+    assert.ok(t.joined.length === 0 && t.pickerSide === 'right', 'focus before the first frame leaves the picker in place');
+    t._drawn = () => true;
+    t.focus(b);
+    assert.deepEqual(t.joined, [['b', 'right', 'a']], 'an open app picked from search or the switcher takes the empty half');
+}
+{
+    const {t, a, b} = choosing();
+    b.fits = false;
+    t.focus(b);
+    assert.ok(t.joined.length === 0 && a.whole && t.groups.length === 0, 'one that needs more room has the screen and ends the choice');
+}
+{
+    const {t, a, b} = choosing();
+    t.groups = [{left: a, right: b}]; t.active = t.groups[0]; t.pickerSide = null;
+    t._endChoice();
+    assert.equal(t.groups.length, 1, 'a full pair comes back from Home as one');
+}
+assert.ok(between(tasks, '    beforeHome() {', '\n').includes('this._endChoice()'), 'Home ends the choice');
+const launch = between(tasks, '    launchAt(info, side', '    launchFromHome(info) {');
+assert.ok(launch.includes('existing && this._drawn(existing)'), 'a second tap during startup does not place an empty half');
+const map = between(presentation, "global.window_manager, 'map'", '_setStatusWindow(actor.meta_window)');
+assert.ok(map.indexOf('this._tasks.mapped(') >= 0 && map.indexOf('this._tasks.mapped(') < map.indexOf('this._manage('),
+    'map marks the first frame before the window is managed');
 (globalThis.print ?? console.log)('tablet-split-chrome: ok');

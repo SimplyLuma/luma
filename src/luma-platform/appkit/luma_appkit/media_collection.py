@@ -8,6 +8,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Graphene, Gsk, Gtk
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens
 from . import media_style as style
 from .media_grid import MediaTile
@@ -63,8 +64,8 @@ class MediaCollectionCard(Gtk.Button):
         self.picture = _CollectionPicture(picture, aspect)
         motion = Gtk.EventControllerMotion()
         hover_target = (C["hover_scale"] - 1) / (tokens.MEDIA["tile"]["hover_scale"] - 1)
-        motion.connect("enter", lambda *_: self.picture._hover_to(hover_target))
-        motion.connect("leave", lambda *_: self.picture._hover_to(0))
+        motion.connect("enter", weakly(self, lambda self, *_: self.picture._hover_to(hover_target)))
+        motion.connect("leave", weakly(self, lambda self, *_: self.picture._hover_to(0)))
         self.add_controller(motion)
         overlay = Gtk.Overlay(child=self.picture)
         self.title = TypeLabel(title, role="media_collection_title")

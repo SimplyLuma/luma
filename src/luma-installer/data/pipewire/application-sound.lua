@@ -6,7 +6,7 @@
 -- Installed as /usr/share/wireplumber/scripts/luma/application-sound.lua by
 -- luma-application-installer and loaded by 70-luma-application-access.conf.
 --
--- An application reaches PipeWire in one of three ways, and each is told
+-- An application reaches PipeWire in one of four ways, and each is told
 -- apart by what the server records, never by what the application says:
 --
 -- * its own PulseAudio server (luma-application-sound@.service), which
@@ -17,7 +17,18 @@
 -- * the native socket for applications, pipewire-0-application
 --   (60-luma-application-socket.conf): play only, no ID;
 -- * a Flatpak on the session's sockets, which PipeWire and pipewire-pulse
---   mark with the access "flatpak" and its Flatpak ID.
+--   mark with the access "flatpak" and its Flatpak ID;
+-- * a connection opened by the portal (camera, screen or sound sharing), with
+--   the access "portal" and the application's ID, both set by the portal.
+--
+-- The microphone permission holds on all four. Linking is refused below, but
+-- a client that sees a source and the link factory needs nobody to link it,
+-- so an application without the microphone sees neither:
+--
+-- * a portal connection sees what the portal gave it and the cameras its
+--   application may use, as the portal asks for;
+-- * a Flatpak switched off is read-only and sees no source, and of the
+--   factories only the one that makes a stream.
 --
 -- The permission is the portal's own: the permission store's devices /
 -- microphone row, ["yes"] for the application's ID. A change applies at
@@ -43,6 +54,7 @@
 -- WirePlumber 0.5.18 (the desktop's) applies the view with a permission
 -- manager chosen in the select-access event; 0.5.14 (phones) has none, and
 -- the permissions are set on each client as its own access-portal.lua does.
+-- That script opens nothing but cameras to a portal connection.
 
 lutils = require ("linking-utils")
 log = Log.open_topic ("s-luma-application")
@@ -50,6 +62,9 @@ log = Log.open_topic ("s-luma-application")
 NATIVE_SOCKET = "pipewire-0-application"
 PULSE_SOCKET = "pipewire-0-application-pulse"
 ACCESS = "luma-application"
+-- A sound the person chose to share, made for one application by
+-- luma-audio-devices (app-audio.lua); the choice is its permission.
+SHARED_SOUND = "Audio/Source/Virtual/Capture"
 SOURCES = {
   ["Audio/Source"] = true,
   ["Audio/Source/Virtual"] = true,
@@ -72,9 +87,16 @@ function identity (properties)
     local app = properties ["pipewire.access.portal.app_id"]
     return "pulse", (app ~= nil and app ~= "") and app or nil
   end
-  if (access == "flatpak" or properties ["pipewire.sec.flatpak"] == "true")
-      and properties ["media.category"] ~= "Manager" then
-    -- A Flatpak with every device can open the sound card itself.
+  if access == "portal" then
+    local app = properties ["pipewire.access.portal.app_id"]
+    -- The portal's own connection, and an application outside any sandbox.
+    if app == "" or (app == nil and properties ["pipewire.access.portal.is_portal"] ~= nil) then
+      return nil
+    end
+    return "portal", app
+  end
+  if access == "flatpak" or properties ["pipewire.sec.flatpak"] == "true" then
+    -- media.category is not looked at: the application writes it itself.
     local app = properties ["pipewire.access.portal.app_id"]
     return "flatpak", (app ~= nil and app ~= "") and app or nil
   end
@@ -123,6 +145,22 @@ function allowed (app)
   return answer (app) == "yes"
 end
 
+-- devices / camera, the same way. The portal stores "yes" before it connects
+-- an application, so one without a row has not come through it.
+camera = nil
+
+function films_allowed (app)
+  if camera == nil and pps ~= nil then
+    camera = pps:call ("lookup", "devices", "camera")
+  end
+  for _, value in pairs (camera and app and camera [app] or {}) do
+    if value == "yes" then
+      return true
+    end
+  end
+  return false
+end
+
 -- Microphones are listed to an application that may record or may be asked.
 function listed (app)
   return answer (app) ~= "no"
@@ -133,12 +171,18 @@ streams_om = ObjectManager {
   Interest { type = "node", Constraint { "media.class", "=", "Stream/Input/Audio" } },
 }
 
--- An application client of its own server or of the application socket
--- (a Flatpak's view is WirePlumber's own; only its recordings are held to
--- the permission, below).
+links_om = ObjectManager { Interest { type = "link" } }
+
+-- An application client of its own server or of the application socket. A
+-- Flatpak's view and a portal connection's are further down.
 function viewed (client)
   local kind, app = identity (client.properties)
-  return kind ~= nil and kind ~= "flatpak", kind, app
+  return kind == "native" or kind == "pulse", kind, app
+end
+
+-- A Flatpak the person switched the microphone off for.
+function closed (app)
+  return answer (app) == "no"
 end
 
 -- Its own streams, their ports and the links WirePlumber made for them:
@@ -235,8 +279,96 @@ if PermissionManager ~= nil then
     end
   end)
 
+  -- A portal connection. The portal hides everything but what it gives the
+  -- application (a shared screen or sound) and leaves the cameras to the
+  -- session manager; nothing is opened here besides them. Objects this
+  -- manager does not name keep what the portal gave.
+  portal_pm = PermissionManager ()
+  portal_pm:set_default_permissions (Perm.NONE)
+  portal_pm:add_interest_match (function (_, client, _)
+    local properties = client.properties
+    local roles = properties ["pipewire.access.portal.media_roles"]
+    return roles ~= nil and roles:find ("Camera", 1, true) ~= nil
+        and films_allowed (properties ["pipewire.access.portal.app_id"]) and Perm.ALL or Perm.NONE
+  end, Interest {
+    type = "node",
+    Constraint { "media.role", "=", "Camera" },
+    Constraint { "media.class", "=", "Video/Source" },
+  })
+  -- PipeWire holds such a connection back until it has its permissions.
+  portal_pm:connect ("client-properties-changed", function (_, client)
+    if client:get_property ("pipewire.access.portal.gated") == "true" then
+      client:update_permissions { [0] = "all" }
+    end
+  end)
+
+  -- A Flatpak on the session's socket: WirePlumber's own two views
+  -- (find-flatpak-access.lua), and the one it has while the microphone is
+  -- off. All name the same objects, so that going from one to the other
+  -- leaves nothing behind.
+  function flatpak_manager (default, hidden)
+    local manager = PermissionManager ()
+    manager:set_default_permissions (default)
+    manager:add_interest_match_simple (hidden, Interest {
+      type = "node", Constraint { "media.class", "c", "Audio/Source", "Audio/Source/Virtual", "Audio/Duplex" } })
+    manager:add_interest_match_simple (hidden, Interest {
+      type = "factory", Constraint { "factory.name", "!", "client-node" } })
+    return manager
+  end
+  flatpak_pm = flatpak_manager (Perm.RX, Perm.RX)
+  flatpak_all_pm = flatpak_manager (Perm.ALL, Perm.ALL)
+  flatpak_closed_pm = flatpak_manager (Perm.RX, Perm.NONE)
+
+  function flatpak_view (client, app)
+    if closed (app) then
+      return flatpak_closed_pm
+    end
+    return client.properties ["media.category"] == "Manager" and flatpak_all_pm or flatpak_pm
+  end
+
+  SimpleEventHook {
+    name = "luma/application-sound/other-access",
+    before = { "client/find-flatpak-access", "client/find-portal-access", "client/find-default-access" },
+    after = "client/find-config-access",
+    interests = {
+      EventInterest {
+        Constraint { "event.type", "=", "select-access" },
+      },
+    },
+    execute = function (event)
+      if event:get_data ("permission-manager") ~= nil then
+        return
+      end
+      local client = event:get_subject ()
+      local kind, app = identity (client.properties)
+      if kind == "portal" then
+        event:set_data ("permission-manager", portal_pm)
+      elseif kind == "flatpak" then
+        event:set_data ("permission-manager", flatpak_view (client, app))
+      end
+    end
+  }:register ()
+
+  for _, manager in ipairs { portal_pm, flatpak_pm, flatpak_all_pm, flatpak_closed_pm } do
+    manager:activate (Features.ALL, function (_, e)
+      if e then
+        log:warning ("failed to activate a permission manager: " .. tostring (e))
+      end
+    end)
+  end
+
   function reapply ()
     application_pm:update_permissions ()
+    for client in clients_om:iterate () do
+      local kind, app = identity (client.properties)
+      if kind == "flatpak" then
+        client:attach_permission_manager (flatpak_view (client, app))
+      end
+    end
+  end
+
+  function reapply_cameras ()
+    portal_pm:update_permissions ()
   end
 else
   objects_om = ObjectManager {
@@ -272,8 +404,45 @@ else
     return nil
   end
 
+  -- What a Flatpak switched off loses, object by object: access-default.lua
+  -- sets the rest ("rx", or everything for one that calls itself a manager).
+  function flatpak_permissions (object, client, off)
+    local properties = object.properties or {}
+    local given = client.properties ["media.category"] == "Manager" and "all" or "rx"
+    if SOURCES [properties ["media.class"]] then
+      return off and "-" or given
+    elseif properties ["metadata.name"] ~= nil then
+      return off and "r" or given
+    elseif properties ["factory.name"] ~= nil and properties ["node.name"] == nil then
+      return (off and properties ["factory.name"] ~= "client-node") and "-" or given
+    end
+    return nil
+  end
+
+  function apply_flatpak (client, off)
+    local permissions = { [client ["bound-id"]] = "rx" }
+    for object in objects_om:iterate () do
+      local value = flatpak_permissions (object, client, off)
+      if value ~= nil then
+        permissions [object ["bound-id"]] = value
+      end
+    end
+    client:update_permissions (permissions)
+  end
+
+  -- Flatpaks whose view was narrowed, by client id: the others are left alone.
+  narrowed = {}
+
   function apply (client)
     local application, kind, app = viewed (client)
+    if kind == "flatpak" then
+      local off = closed (app)
+      if off or narrowed [client ["bound-id"]] then
+        narrowed [client ["bound-id"]] = off or nil
+        apply_flatpak (client, off)
+      end
+      return
+    end
     if not application then
       return
     end
@@ -293,14 +462,21 @@ else
     apply (client)
   end)
 
+  clients_om:connect ("object-removed", function (_, client)
+    narrowed [client ["bound-id"]] = nil
+  end)
+
   objects_om:connect ("object-added", function (_, object)
     for client in clients_om:iterate () do
       local application, _, app = viewed (client)
+      local value = nil
       if application then
-        local value = object_permissions (object, app, client)
-        if value ~= nil then
-          client:update_permissions { [object ["bound-id"]] = value }
-        end
+        value = object_permissions (object, app, client)
+      elseif narrowed [client ["bound-id"]] then
+        value = flatpak_permissions (object, client, true)
+      end
+      if value ~= nil then
+        client:update_permissions { [object ["bound-id"]] = value }
       end
     end
   end)
@@ -309,6 +485,10 @@ else
     for client in clients_om:iterate () do
       apply (client)
     end
+  end
+
+  -- access-portal.lua keeps the cameras.
+  function reapply_cameras ()
   end
 
   objects_om:activate ()
@@ -426,6 +606,43 @@ streams_om:connect ("object-removed", function (_, node)
   held [node ["bound-id"]] = nil
 end)
 
+-- A recording of the sound the person chose to share with this application.
+function shared_sound (node, app)
+  local target = node.properties ["target.object"] or node.properties ["node.target"]
+  if app == nil or target == nil then
+    return false
+  end
+  for source in nodes_om:iterate () do
+    local properties = source.properties
+    if properties ["media.class"] == SHARED_SOUND and properties ["luma.audio-capture.app-id"] == app
+        and (target == properties ["object.serial"] or target == properties ["node.name"]
+          or target == tostring (source ["bound-id"])) then
+      return true
+    end
+  end
+  return false
+end
+
+-- A link an application made itself feeds it whatever its node is called. One
+-- that is switched off keeps only those from its own streams; a new one can
+-- only come from the moment before its view was narrowed.
+function cut (link)
+  local client = client_of (link)
+  if client == nil then
+    return
+  end
+  local kind, app = identity (client.properties)
+  if (kind == "flatpak" or kind == "portal") and closed (app)
+      and not owns (client, link.properties ["link.output.node"]) then
+    log:info (client, string.format ("link ended (%s, %s): permission withdrawn", kind, tostring (app)))
+    link:request_destroy ()
+  end
+end
+
+links_om:connect ("object-added", function (_, link)
+  cut (link)
+end)
+
 -- A withdrawn grant ends the recordings already open. The stream node is
 -- destroyed, not sent an error: pipewire-pulse tells its client a destroyed
 -- stream was killed, and drops an errored one without a word.
@@ -434,17 +651,28 @@ function withdraw ()
     local client = client_of (node)
     if client ~= nil then
       local kind, app = identity (client.properties)
-      if kind ~= nil and not allowed (app) and held [node ["bound-id"]] == nil then
+      if kind ~= nil and not allowed (app) and held [node ["bound-id"]] == nil
+          and not (kind == "portal" and shared_sound (node, app)) then
         log:info (client, string.format ("recording ended (%s, %s): permission withdrawn", kind, tostring (app)))
         node:request_destroy ()
       end
     end
   end
+  for link in links_om:iterate () do
+    cut (link)
+  end
 end
 
 if pps ~= nil then
   pps:connect ("changed", function (_, table, id, deleted, permissions)
-    if table ~= "devices" or id ~= "microphone" then
+    if table ~= "devices" then
+      return
+    end
+    if id == "camera" then
+      camera = (not deleted and permissions) or {}
+      reapply_cameras ()
+    end
+    if id ~= "microphone" then
       return
     end
     microphone = (not deleted and permissions) or {}
@@ -462,7 +690,7 @@ end
 -- the same permission.
 SimpleEventHook {
   name = "luma/application-sound/capture",
-  before = "linking/find-defined-target",
+  before = { "linking/find-defined-target", "luma/app-audio/portal-remote-targets" },
   interests = {
     EventInterest {
       Constraint { "event.type", "=", "select-target" },
@@ -470,7 +698,8 @@ SimpleEventHook {
   },
   execute = function (event)
     local _, _, si, si_props = lutils:unwrap_select_target_event (event)
-    if si_props ["item.node.direction"] ~= "input" then
+    -- The session item's type, which decides what it can be linked to.
+    if si_props ["item.node.direction"] ~= "input" or si_props ["media.type"] == "Video" then
       return
     end
     local node = si:get_associated_proxy ("node")
@@ -487,8 +716,14 @@ SimpleEventHook {
       end
       return
     end
+    if kind == "portal" and shared_sound (node, app) then
+      return
+    end
     event:set_data ("target", nil)
-    if app ~= nil and answer (app) == nil then
+    -- A portal connection is not where the microphone is: it is never asked for there.
+    if kind == "portal" and not closed (app) then
+      refuse (client, node, kind, nil, tostring (app))
+    elseif app ~= nil and answer (app) == nil then
       hold (client, node, kind, app)
     else
       held [id] = nil
@@ -499,5 +734,6 @@ SimpleEventHook {
 }:register ()
 
 nodes_om:activate ()
+links_om:activate ()
 clients_om:activate ()
 streams_om:activate ()
