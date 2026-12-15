@@ -207,6 +207,16 @@ wait "$viola_pid" 2>/dev/null
 if [ -n "$rendered" ]; then emit viola-renders-headless pass "an unprivileged account's Viola rendered a page (DevTools port $port)"
 else emit viola-renders-headless fail "no rendered page within 60s: $(grep -v -e dbus -e gcm "$work/viola-headless.log" | tail -n 4)"; fi
 
+# 5. Clicks, touch, pen and keys reach frames from other sites (sign-in,
+#    payment, maps) at every display scale. The first-boot machine runs the
+#    same engine, so the fresh stage proves it once.
+if [ ! -e /run/luma-gate-first-boot-setup ]; then
+  install -m 0644 "$(dirname "$0")/viola-frame-input.py" "$work/viola-frame-input.py"
+  if ! as_session "$user" timeout 900 python3 "$work/viola-frame-input.py" --engine /opt/viola/browser/chrome; then
+    failed=1
+  fi
+fi
+
 # Signed desktop launch needs a real session bus, compositor and window. A
 # Flatpak launcher connecting to a synthetic socket cannot qualify a browser.
 if [ "$browser_role" = signed ]; then
@@ -214,7 +224,7 @@ if [ "$browser_role" = signed ]; then
     failed=1
   fi
 else
-# 5. xdg-open of an https URL launches Viola. Headless-safe: the session's
+# 6. xdg-open of an https URL launches Viola. Headless-safe: the session's
 #    display sockets are a listener that accepts and never answers, so the
 #    launched browser blocks connecting to its display; the listener records
 #    the process that connected (kernel peer credentials) and it is killed.
@@ -290,7 +300,7 @@ else emit xdg-open-https-launches-viola fail "xdg-open exit $open_code; ${verdic
 
 fi
 
-# 6. A person's own choice wins over the image default.
+# 7. A person's own choice wins over the image default.
 useradd -m "$chooser" || emit personal-choice-kept fail "useradd $chooser failed"
 chooser_home=$(getent passwd "$chooser" | cut -d: -f6)
 install -d -o "$chooser" -g "$chooser" "$chooser_home/.config" "$chooser_home/.local/share/applications"

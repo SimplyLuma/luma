@@ -36,8 +36,16 @@ def command():
     return local if os.access(local, os.X_OK) else None
 
 
-def device_name(*, machine_info='/etc/machine-info', dmi='/sys/devices/virtual/dmi/id', hostname=None):
+REVISION = re.compile(r'^(v|ver\.?|version|rev\.?)?\s*\d+(\.\d+)*[a-z]?$', re.IGNORECASE)
+
+
+def device_name(*, machine_info='/etc/machine-info', dmi='/sys/devices/virtual/dmi/id',
+                tree='/sys/firmware/devicetree/base/model', hostname=None):
     """Suggest the computer's chosen name, then a usable firmware model.
+
+    The model is the DMI product name (Lenovo keeps it in product_version), then
+    the family, then the device tree's model. A bare revision such as "1.0" is
+    not a name.
 
     Reading persisted hostnamed state keeps opening a dialog independent of
     a synchronous system-bus round trip. This is only an editable suggestion;
@@ -70,10 +78,14 @@ def device_name(*, machine_info='/etc/machine-info', dmi='/sys/devices/virtual/d
     placeholders = {'none', 'unknown', 'invalid', 'notapplicable', 'notspecified',
                     'notdefined', 'defaultstring', 'tobefilledbyoem', 'systemproductname',
                     'systemversion', 'systemfamily', 'type1productconfigid'}
-    for field in ('product_version', 'product_name', 'product_family'):
-        product = clean(read(os.path.join(dmi, field)))
+    fields = ['product_name', 'product_family', 'product_version']
+    if read(os.path.join(dmi, 'sys_vendor')).casefold().startswith('lenovo'):
+        fields.insert(0, fields.pop())
+    candidates = [clean(read(os.path.join(dmi, field))) for field in fields]
+    candidates.append(clean(re.sub(r'\s+Rev\s+[\w.]+$', '', read(tree).replace('\x00', ''))))
+    for product in candidates:
         key = re.sub(r'[^a-z0-9]', '', product.casefold())
-        if key and key not in placeholders:
+        if key and key not in placeholders and not REVISION.match(product):
             return product
     return 'This computer'
 
@@ -125,6 +137,9 @@ class CloudSync:
         try:
             if arguments == ['status', '--json']: request = {'operation':'status','values':{}}
             elif arguments == ['push']: request = {'operation':'sync','values':{}}
+            elif len(arguments) == 7 and arguments[0] in {'adopt', 'keep'}:
+                request = {'operation':'library','values':{'choice':arguments[0],'account':arguments[2],'device':arguments[4],
+                                                           'services':arguments[6].split(',')}}
             elif arguments == ['invite']: request = {'operation':'invite','values':{}}
             elif len(arguments) == 3 and arguments[0] == 'service':
                 request = {'operation':'service','values':{'id':arguments[1],'enabled':arguments[2]=='on'}}
@@ -180,6 +195,11 @@ class CloudSync:
     def sign_out(self, device, callback):
         arguments = ['sign-out'] + (['--device', device] if device else [])
         self._run(arguments, 120, lambda code, problem, out: (callback(problem, out), False)[1])
+
+    def answer(self, choice, shown, services, callback):
+        """The answer to "Sync what’s on this computer?": "adopt" or "keep", for what was shown. callback(problem)."""
+        self._run([choice, '--account', shown['account'], '--device', shown['device'], '--services', ','.join(services)], 300,
+                  lambda code, problem, _out: (callback(problem), False)[1])
 
     def sync_now(self, callback):
         self._run(['push'], 300, lambda code, problem, _out: (callback(problem), False)[1])

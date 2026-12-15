@@ -160,6 +160,9 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - `depot-your-apps`: the sidebar's foot holds "Your apps" (the developer portal, code-xml) for everyone; the mockup predates it and has no foot.
 - `connect-whole-pixel-rows`: Connect's cards, as Connect Sync's: 53.7 px rows in the mockup, 54 in GTK; at most 4.5 px at the foot of a long group (group "row groups", `#cn-page .cfgrp`).
 - `connect-switch-accent`: Connect's switches are LumaUI's own Switch, filled when on with `@luma_well_on`; v73's mockup page fills `.cfsw.on` with its accent oklch, about ΔE 4 away. Surface colour of a switch only.
+- `connect-tv-island-rows`: Connect on a TV (`connect-app-tv`, `apps/connect/tv.html`): the mockup's island rows are plain divs; LumaUI's island rows are NavigationRows, one control each, as the other TV mockups mark theirs. Extra-control reports in the island only.
+- `connect-tv-island-hairline`: the island's 1.5-unit section hairline is laid out on whole pixels, so the device rows under it sit up to 2 px higher. Island names and glyphs, position only.
+- `connect-tv-cloud-alert-geometry`: the Design Center's cloud-alert is lucide-static 0.460; Prairie's lumaui-cloud-alert-symbolic is the later Lucide drawing, one unit taller, so at TV sizes its ink is up to 1.6 px taller. Ink size of that glyph only.
 - `depot-identity-chevron`: the mockup's Depot and Connect title rows drop the app menu's chevron; the kit's identity keeps the app menu every window has (apps: depot-redesign, connect-app).
 - `depot-identity-sidebar-button`: the same row, so the sidebar button sits after the chevron, up to 23 px further right.
 - `depot-95-tahoma`: the 95 theme's specimen asks for Tahoma, then MS Sans Serif; neither is installed, so both sides draw the sans-serif fallback and the spec reports the family it asked for.

@@ -95,6 +95,7 @@ PRESENTATIONS = ("desktop", "tablet", "mobile")
 DEFAULT_PRESENTATIONS = ("desktop", "tablet")
 #: A turned-off desktop's image that a loop device still backed, kept until nothing does (free_parked).
 PARKED = Path(os.environ.get("LUMA_MODS_PARKED", "/var/lib/luma/mods/freeing"))
+FREE_TIMER = "luma-mod-free.timer"
 #: Services whose idle worker processes load code from /usr on demand and outlive a merge (restart_worker_pools).
 WORKER_POOLS = ("systemd-userdbd.service", "systemd-nsresourced.service")
 #: A desktop Mod: a session the person picks at sign-in. Switched on and off, never "uninstalled".
@@ -460,6 +461,7 @@ def listing(desktops: bool = False) -> dict:
     value = {"schema": DESKTOPS_SCHEMA if desktops else SCHEMA, "mods": mods, "transaction": public(current())}
     if desktops:
         value["presentation"] = presentation
+        value["use"] = True  # this service has UseDesktop: the Mods app offers Use now
     return value
 
 
@@ -819,6 +821,7 @@ def refresh(remerge: bool = True) -> dict:
                                        stale=unmerged_default_icon_themes)
     if remerge:
         restart_worker_pools()
+        restart_polkit()
     return record
 
 
@@ -830,6 +833,28 @@ def restart_worker_pools() -> None:
     until the worker exits, and an idle pool keeps its workers. Both services are socket-activated and
     hold no state, so a restart after every merge change moves their workers onto the /usr merged now."""
     run("systemctl", "try-restart", *WORKER_POOLS, check=False, timeout=120)
+
+
+def polkit_files(root: Path) -> set[tuple[str, str]]:
+    found = set()
+    for folder in ("actions", "rules.d"):
+        try:
+            found.update((folder, entry.name) for entry in (root / "usr/share/polkit-1" / folder).iterdir())
+        except OSError:
+            pass
+    return found
+
+
+def restart_polkit(root: Path = Path("/"), proc: Path = Path("/proc")) -> bool:
+    """polkitd has a mount namespace of its own (ProtectSystem=strict), where the /usr of its start stays on top
+    of every later merge: the actions a Mod brings don't exist for it, and KDE's power helpers then never answer.
+    A reload reads the same old /usr. Restarted only when its files differ from the merged ones; the sessions'
+    agents register again by themselves."""
+    pid = (run("systemctl", "show", "polkit.service", "-p", "MainPID", "--value", check=False).stdout or "").strip()
+    if not pid.isdigit() or pid == "0" or polkit_files(proc / pid / "root") == polkit_files(root):
+        return False
+    run("systemctl", "try-restart", "polkit.service", check=False, timeout=60)
+    return True
 
 
 def image_loops(path: Path) -> list[str]:
@@ -885,6 +910,20 @@ def park_image(path: Path, name: str) -> Path | None:
         target = PARKED / f"{name}.{serial}.raw"
     os.rename(path, target)
     return target
+
+
+def forget_pause(name: str) -> None:
+    (PAUSED / f"{name}.json").unlink(missing_ok=True)
+    try:
+        PAUSED.rmdir()
+    except OSError:
+        pass  # missing, or another Mod is paused
+
+
+def watch_parked() -> None:
+    """Free a parked image once its last holder is gone (luma-mod-free.timer looks every few minutes and
+    ends with the last image), not only at the next change or boot."""
+    run("systemctl", "start", "--no-block", FREE_TIMER, check=False)
 
 
 def free_parked() -> list[str]:
@@ -1472,13 +1511,14 @@ def finish(journal: Journal, manifest: dict) -> None:
                 if held:
                     record["image_held"] = {"loops": held, "processes": detached_processes()}
                     record["image_parked"] = str(park_image(image, name))
+                    watch_parked()
                 drop_download(name)
         if manifest.get("data") or record.get("delete_data"):
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
         if record.get("delete_data"):
             delete_user_data(manifest, name)
     if record["action"] == "reinstall" and is_desktop(manifest) and not record.get("drill"):
-        (PAUSED / f"{name}.json").unlink(missing_ok=True)
+        forget_pause(name)
         from . import session_trial
         session_trial.arm(name)
     elif record["action"] == "remove" and is_desktop(manifest) and not record.get("pause") and not record.get("drill"):
@@ -1596,7 +1636,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
                 # A paused desktop is off already: turning it off drops its download.
                 if mod_refs.offer(name) or mod_refs.fetched(name):
                     drop_download(name)
-                (PAUSED / f"{name}.json").unlink(missing_ok=True)
+                forget_pause(name)
                 from . import session_trial
                 session_trial.disarm(name)
                 record.update(result="done", step="Done", progress=1.0, phase="done", finished=_now())
@@ -1691,7 +1731,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="luma-mod-builtin")
     parser.add_argument("command", choices=("list", "desktops", "run", "remove", "reinstall", "on", "off", "recover",
-                                            "recover-early", "drill", "health", "refresh", "caches"))
+                                            "recover-early", "free", "drill", "health", "refresh", "caches"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
@@ -1722,6 +1762,13 @@ def main(argv: list[str] | None = None) -> int:
             with open(LOCK, "a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 print(recover())
+        elif args.command == "free":
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                freed = free_parked()
+                if not PARKED.is_dir():
+                    run("systemctl", "stop", "--no-block", FREE_TIMER, check=False)
+            print(json.dumps(freed))
         elif args.command in {"refresh", "caches"}:
             # refresh: merge what /etc/extensions enables now, rebuild the
             # caches and reload every manager and bus (for a layer linked or

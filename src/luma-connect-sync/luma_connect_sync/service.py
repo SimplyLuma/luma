@@ -332,7 +332,7 @@ class Service(OverviewMethods, RecordsMethods):
                         self.wake.set()
                 if self.sync.hub_refuses():
                     timeout = 0                         # answered at once when the Hub takes this device again
-                started = time.monotonic()
+                started = poll.clock()
                 answer = self.sync.hub.get(f"wait?{query}&timeout={timeout}", timeout=timeout + 30)
                 seq = int(answer["seq"])
                 attempt = 0
@@ -642,6 +642,18 @@ class Service(OverviewMethods, RecordsMethods):
         self.sync.set_join_choice(choice)
         self.wake.set()
         return None
+
+    def m_ClaimDeviceData(self, sender, kind):
+        self._require(sender, MANAGE_ACTION)
+        done = self.sync.claim_device_data(kind)
+        self.wake.set()
+        return self._json(done)
+
+    def m_AnswerDeviceData(self, sender, answer, kinds, device):
+        self._require(sender, MANAGE_ACTION)
+        done = self.sync.answer_device_data(answer, kinds, device)
+        self.wake.set()
+        return self._json(done)
 
     def m_UndoSettings(self, _sender, pass_id, keep_here):
         return GLib.Variant("(u)", (self.sync.undo_settings(pass_id, keep_here=keep_here),))

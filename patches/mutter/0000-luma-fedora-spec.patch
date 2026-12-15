@@ -1,17 +1,18 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,68 @@
+@@ -29,7 +29,7 @@
  
  Name:          mutter
- Version:       50.4
+ Version:       50.6
 -Release:       %autorelease
-+Release:       1.luma.39%{?dist}
++Release:       1.luma.41%{?dist}
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
- License:       GPL-2.0-or-later
+@@ -37,6 +37,64 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
+ Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
 +Source1:       ext-background-effect-v1.xml
 +Source2:       default-monitor-scale.py
 +Source3:       luma-window-shape-v1.xml
@@ -48,7 +49,6 @@
 +Patch1028:     0029-stage-impl-Clip-compact-damage-with-the-scissor-alone.patch
 +Patch1029:     0030-backends-native-Probe-input-again-when-a-session-starts-inactive.patch
 +Patch1030:     0031-wayland-Let-the-compositor-drag-data-to-clients.patch
-+Patch1031:     0032-wayland-Send-a-configure-without-resizing-when-a-resize-ends.patch
 +Patch1032:     0033-wayland-Let-a-client-keep-its-window-at-an-aspect-ratio.patch
 +Patch1033:     0034-screen-cast-Crop-window-streams-to-the-window-frame.patch
 +Patch1034:     0035-screen-cast-Pause-screen-casts-while-the-session-is-locked.patch
@@ -66,11 +66,15 @@
 +Patch1056:     0057-screen-cast-Keep-windows-hidden-from-capture-out-of-virtual-streams.patch
 +Patch1057:     0058-wayland-Name-a-client-in-a-user-service-by-its-unit.patch
 +Patch1058:     0059-clutter-paint-context-Let-introspection-read-the-paint-flags.patch
++Patch1059:     0060-backends-Double-tap-to-wake-the-screens.patch
++Patch1060:     0061-backends-Draw-no-cursor-for-a-tool-on-a-display-tablet.patch
 +Patch1061:     0062-backends-Show-the-pointer-before-routing-a-click-or-a-touchpad-gesture.patch
++Patch1062:     0063-backends-monitor-Let-the-scale-of-a-display-follow-the-display.patch
++Patch1063:     0064-monitor-manager-Save-a-configuration-that-is-already-in-use-right-away.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +224,14 @@
+@@ -170,6 +228,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -85,7 +89,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +242,32 @@
+@@ -180,6 +246,42 @@
  
  %find_lang %{name}
  
@@ -107,18 +111,28 @@
 +./key-handover-test | tee key-handover-test.log
 +passed=$(grep -c "^ok " key-handover-test.log)
 +test "$passed" -eq 11 || { echo "key-handover-test: $passed of 11 passed"; exit 1; }
++# Luma: double tap to wake (0060). Every test must report ok.
++gcc -o wake-gesture-test -I%{_vpath_builddir} -Isrc \
++  src/tests/wake-gesture-test.c src/backends/meta-wake-gesture.c \
++  $(pkg-config --cflags --libs glib-2.0) -lm
++./wake-gesture-test --tap | tee wake-gesture-test.log
++passed=$(grep -c "^ok " wake-gesture-test.log)
++test "$passed" -eq 10 || { echo "wake-gesture-test: $passed of 10 passed"; exit 1; }
 +# Luma: frames that paint nothing are dispatched at the refresh rate, not at
 +# main-loop speed (0024; the unpresented-rate case spins without it).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:frame-clock
 +# Luma: a click or a touchpad gesture after touching the screen reaches the
 +# window under the hidden pointer (0062).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:hidden-pointer
++# Luma: the scale of a display follows the display, and a preview that is kept
++# is saved (0063, 0064).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-display-settings-tests
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 +
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +289,7 @@
+@@ -201,6 +303,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

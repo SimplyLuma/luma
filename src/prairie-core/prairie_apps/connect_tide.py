@@ -436,6 +436,8 @@ def library_collection(database: Path, code: str | FlatpakRuntime) -> Collection
 def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
               environment: dict[str, str] | None, remote_changed: bool) -> str:
     from .connect_collections import sync_collection
+    from .connect_adopt import adopting, keep_secret
+    from .connect_library import returning
     from .connect_sync import HubResponseError
 
     from .app_installs import NONE, TIDE, resolve
@@ -504,6 +506,18 @@ def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
             continue
         secret = local_secrets[uid]
         ref = secret_ref(uid)
+        if secret and ref in remote and adopting(state, scope, "tide-sources") and uid not in digests:
+            if (fresh := fetch_secret(uid)) and fresh != secret:
+                keep_secret(auth, data["name"], secret, code)
+                keyring_store(auth, f"Tide: {data['name']}", fresh, code)
+                secret = fresh
+            digests[uid] = digest(secret)
+        if secret and returning(state, scope, "tide-sources") and uid not in digests:
+            # A sign-in changed here while another account was signed in is not sent; the account's is taken.
+            digests[uid] = digest(secret)
+            if ref in remote and (fresh := fetch_secret(uid)):
+                keyring_store(auth, f"Tide: {data['name']}", fresh, code)
+                secret, digests[uid] = fresh, digest(fresh)
         if secret and digest(secret) != digests.get(uid):
             http_put = getattr(http, "put_json", None)
             if http_put is None:

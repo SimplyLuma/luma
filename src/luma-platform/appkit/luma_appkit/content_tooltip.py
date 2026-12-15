@@ -11,8 +11,9 @@ its accessible label, so a screen reader and a keyboard user hear the same.
     Tooltip.attach(share_button, "Share")
     Tooltip.attach(update_button, "1.0.158 → 1.0.159 · 96 MB")   # a key's detail
 
-Focus shows it too, so the name is reachable without a pointer. A finger has no
-hover: touch crossings (a scroll passing under the finger) never show it.
+Keyboard focus shows it too, so the name is reachable without a pointer; focus
+that only moved because a page was drawn anew doesn't. A finger has no hover:
+touch crossings (a scroll passing under the finger) never show it.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import lumaui  # noqa: E402
+from ._popovers import lets_go  # noqa: E402
 
 __all__ = ["Tooltip"]
 
@@ -31,6 +33,12 @@ def _touch(controller: Gtk.EventController) -> bool:
     """Whether the event being handled comes from a touchscreen (GTK synthesizes crossings for it)."""
     device = controller.get_current_event_device()
     return device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN
+
+
+def _by_keyboard(widget: Gtk.Widget) -> bool:
+    """Whether the window shows where the focus is: the person moves it with keys."""
+    root = widget.get_root()
+    return isinstance(root, Gtk.Window) and root.get_focus_visible()
 
 
 class Tooltip(Gtk.Popover):
@@ -65,15 +73,13 @@ class Tooltip(Gtk.Popover):
         motion.connect("leave", lambda *_a: tip.hide_now())
         widget.add_controller(motion)
         focus = Gtk.EventControllerFocus()
-        focus.connect("enter", lambda *_a: tip.later())
+        focus.connect("enter", lambda controller, *_a: tip.later() if _by_keyboard(controller.get_widget()) else None)
         focus.connect("leave", lambda *_a: tip.hide_now())
         widget.add_controller(focus)
         click = Gtk.GestureClick()
         click.connect("pressed", lambda *_a: tip.hide_now())
         widget.add_controller(click)
-        # The popover is the widget's child: let go of it while the widget is disposed, or it
-        # outlives its parent ("Finalizing ... still has children left") holding a stale parent.
-        widget.connect("destroy", lambda *_a: tip.detach())
+        lets_go(widget)
         widget.connect("unrealize", lambda *_a: tip.hide_now())
         return tip
 

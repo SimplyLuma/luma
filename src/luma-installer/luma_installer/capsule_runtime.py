@@ -185,11 +185,13 @@ def own_bus_names(record: dict[str, object]) -> list[str]:
     recorded = record.get("bus_names")
     if isinstance(recorded, list):
         candidates.extend(name for name in recorded if isinstance(name, str))
-    return _bus_names.select(candidates)
+    opens = record.get("mime_types")
+    fetched = [name for kind, names in _bus_names.FETCHED.items() if isinstance(opens, list) and kind in opens for name in names]
+    return _bus_names.select(fetched, candidates)
 
 
 def own_bus_arguments(record: dict[str, object]) -> list[str]:
-    return _bus_names.proxy_arguments(own_bus_names(record))
+    return [*_bus_names.session_arguments(), *_bus_names.proxy_arguments(own_bus_names(record))]
 
 HANDOFF_UNSAFE_COUNTS = frozenset((9, 10, 11, 12, 13, 32))
 HANDOFF_PADDING = "--luma-handoff"

@@ -63,6 +63,17 @@ class HubError(Exception):
         self.status, self.code, self.body, self.retry_after = status, code, body or {}, retry_after
 
 
+def whole_writes(page: dict) -> tuple[list[dict], int]:
+    """A page of a zone's changes without a write that it cuts, and where to go on. The records of one write have the same
+    number, and the Hub goes on after it: what didn't fit was never sent. A write has at most 200 records, so a page
+    of 200 or more has the whole of the first."""
+    rows = page["records"]
+    if page.get("more") and rows[0]["seq"] != rows[-1]["seq"]:
+        rows = [row for row in rows if row["seq"] != rows[-1]["seq"]]
+        return rows, rows[-1]["seq"]
+    return rows, page["seq"]
+
+
 class Offline(HubError):
     def __init__(self, message: str) -> None:
         super().__init__(0, message, "offline")

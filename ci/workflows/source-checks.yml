@@ -50,10 +50,14 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/mobile-work-area.js
       - name: Tablet pairs start under the status bar and dissolve cleanly
         run: gjs -m tests/gnome-shell/presentation/tablet-split-chrome.js
+      - name: Only Mobile lends the status bar an app's colour
+        run: gjs -m tests/gnome-shell/presentation/status-ink-capture.js
       - name: Quick Options' Experience picker stays footer text
         run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
       - name: Quick Options' round menu toggles open their menus
         run: gjs -m tests/gnome-shell/presentation/options-menu-toggles.js
+      - name: A held window goes to another desktop only when pushed, not thrown
+        run: gjs -m tests/gnome-shell/window-carry.js src/luma-shell-presentation/windowCarryModel.js
   public-source-contracts:
     strategy:
       fail-fast: false
@@ -93,6 +97,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
           python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
+      # The OS gate reads every unit that did not come up, in every boot.
+      - name: Check the gate's failed-units reader
+        run: python3 -B -m unittest discover -s tests/os -p test_failed_units.py
       # The interim forge's branch lock ends with its job, whatever the job leaves running.
       - name: Check the interim merge lock
         run: python3 -B -m unittest discover -s tests/interim -p "test_*.py"
@@ -172,6 +179,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Desktop Mod sources and the layer check
         run: /usr/bin/python3 -B -m unittest discover -s tests/mods -p 'test_*.py'
+
+  # Real OSTree repositories, signatures and checkouts, as root: the first-boot
+  # app bundles from the build to a computer's first boot.
+  first-boot-apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install OSTree
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ostree gir1.2-ostree-1.0 python3-gi gnupg flatpak
+      - name: The signed app bundles beside the OS commit and the first boot
+        run: |
+          root=$([ "$(id -u)" = 0 ] || echo sudo)
+          $root install -d -m 0755 "$PWD/build/first-boot-apps"
+          $root env LUMA_BASELINE_TEST_DIR="$PWD/build/first-boot-apps" /usr/bin/python3 -B tests/os/test_app_baseline_ref.py
+          $root install -d -m 0755 /run/luma-handoff-test
+          $root env PYTHONPATH=src/luma-installer /usr/bin/python3 -B tests/os/test_app_baseline_handoff.py /run/luma-handoff-test
 
   touch-lab:
     runs-on: ubuntu-24.04

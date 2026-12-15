@@ -90,6 +90,16 @@ class PhoneAppKitContractTests(unittest.TestCase):
         for patch in ("0000-luma-fedora-spec.patch", "0292-display-exclusions-and-notification-touch.patch"):
             self.assertIn("incomingCall.js", (ROOT / "patches/gnome-shell" / patch).read_text(encoding="utf-8"))
 
+    def test_takeover_buttons_act_on_the_call_shown_now(self):
+        takeover = (ROOT / "src/luma-shell-presentation/incomingCall.js").read_text(encoding="utf-8")
+        show = takeover[takeover.index("    _show(notification) {"):takeover.index("    _syncClock(")]
+        # Buttons survive from one ringing call to the next (same actions, same
+        # key); bound to the notification they were built for, a second call's
+        # Answer and Decline went to the first, already closed, notification.
+        self.assertIn("this._shown = notification;", show)
+        self.assertIn("action(this._shown, id)?.activate()", show)
+        self.assertNotIn("action(notification, id)", show)
+
     def test_daemon_logs_every_call_across_modem_restarts(self):
         daemon = DAEMON.read_text(encoding="utf-8")
         # Modem call ids restart with ModemManager; the log key carries the start.

@@ -95,6 +95,7 @@ def paper_look(colour: str | None) -> tuple[str, bool, str, str] | None:
     return colour.lower(), False, "rgba(0,0,0,0.13)", "rgba(0,0,0,0.15)"
 
 PAGE_GAP = 32.0
+DARK_SHEET = "rgba(200,185,245,0.055)"          # over the dark page's surface: #2e3038
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # least room to pan past the content on every side (sheet units)
 # The Canvas has no edge (Freeform): the scrollable room is the content and the view, with ROOM_VIEWS
@@ -344,8 +345,22 @@ def _frame_class():
         def pitch(self) -> float:
             return PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])[1] + PAGE_GAP
 
+        _kept = None                            # (where the frame sat, scroll moved): scrolled, not laid out yet
+
+        def _sits(self, scroller):
+            found = self.translate_coordinates(scroller, 0, 0)
+            return tuple(found[-2:])
+
         def to_sheet(self, x: float, y: float) -> tuple[float, float]:
             x, y = x + self.lag[0], y + self.lag[1]
+            if self._kept is not None:
+                # The scroll has what `lag` held back, but the frame moves with it only at the next layout:
+                # until then its pixels, and what is on screen, are still the ones before.
+                scroller = self._scroller()
+                if scroller is not None and self._sits(scroller) == self._kept[0]:
+                    x, y = x + self._kept[1][0], y + self._kept[1][1]
+                else:
+                    self._kept = None
             return (x - self.origin[0]) / self.scale, (y - self.origin[1]) / self.scale
 
         def text_top(self) -> float:
@@ -506,11 +521,12 @@ def _frame_class():
             return (origin[0] + (x0 + ox) * scale, origin[1] + (y0 + oy) * scale,
                     origin[0] + (x1 + ox) * scale, origin[1] + (y1 + oy) * scale)
 
-        RESCUE_PX = 48.0
+        RESCUE_PART = 0.1                       # of the window's width or height
+        RESCUE_MS = 400
 
         def rescue(self) -> bool:
-            """After a gesture: if less than RESCUE_PX of the board shows on an axis, glide the least way
-            that brings that much back (the one thing that moves the view on its own)."""
+            """After a gesture: if less than RESCUE_PART of the window shows board on an axis, glide the
+            least way that brings that much back (the one thing that moves the view on its own)."""
             scroller = self._scroller()
             if self.layout != "canvas" or scroller is None or self.pinch_from is not None or self.focus is not None:
                 return False
@@ -518,10 +534,9 @@ def _frame_class():
             if view is None:
                 return False
             bx0, by0, bx1, by1 = self.board()
-            need = self.RESCUE_PX / self.scale
             move = []
             for lo, hi, v0, v1 in ((bx0, bx1, view[0], view[2]), (by0, by1, view[1], view[3])):
-                want = min(need, hi - lo)
+                want = min(self.RESCUE_PART * (v1 - v0), hi - lo)
                 if min(hi, v1) - max(lo, v0) >= want - 1e-6:
                     move.append(0.0)
                 elif v0 > hi - want:
@@ -550,7 +565,28 @@ def _frame_class():
                 return
             self._watched = scroller
             for adj in (scroller.get_hadjustment(), scroller.get_vadjustment()):
-                adj.connect("value-changed", lambda *_: self._near_edge())
+                adj.connect("value-changed", lambda *_: (self._near_edge(), self._settle()))
+
+        _settling = 0
+        _moved_at = 0
+
+        def _settle(self) -> None:
+            """The scroll moved (a finger, a trackpad, the wheel): once it has lain still, _rescue. A finger that
+            catches a glide, or a trackpad, ends no pan of the touch router's: the board stayed out of sight."""
+            from gi.repository import GLib
+            self._moved_at = GLib.get_monotonic_time()
+            if self._settling or self.layout != "canvas":
+                return
+
+            def still():
+                touch = self.ink.touch
+                if (GLib.get_monotonic_time() - self._moved_at < self.RESCUE_MS * 1000
+                        or (touch is not None and touch.fingers) or self.ink.over.busy):
+                    return True
+                self._settling = 0
+                self.rescue()
+                return False
+            self._settling = GLib.timeout_add(self.RESCUE_MS // 2, still)
 
         def _near_edge(self) -> None:
             """Panned to within a window of the room's edge: lay out again, which makes more room."""
@@ -611,8 +647,12 @@ def _frame_class():
             def keep():
                 self._keeping = False
                 lag, self.lag = self.lag, (0.0, 0.0)
+                h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
+                before, sat = (h.get_value(), v.get_value()), self._sits(scroller)
                 for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
                     adj.set_value(adj.get_value() + d)
+                went = (h.get_value() - before[0], v.get_value() - before[1])
+                self._kept = (sat, went) if any(went) else None
                 if self.ink.touch is not None:
                     self.ink.touch.rebase(*lag)          # a pan under way goes on from the moved scroll
                 self.queue_draw()
@@ -902,7 +942,9 @@ def _frame_class():
             page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
             x, top = origin
             tint = paper_look(self.paper_colour)
-            paper = self._rgba(tint[0] if tint else "#2e3038" if self.dark else "#ffffff")
+            # A sheet without a colour of its own is the page's surface (on dark a little lighter), see-through:
+            # the page's light lies under it and shows on it.
+            paper = self._rgba(tint[0]) if tint else self._rgba(DARK_SHEET) if self.dark else None
             edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
             shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
             for k in range(self.pages):
@@ -912,7 +954,8 @@ def _frame_class():
                 rounded.init_from_rect(rect, 6 * s)
                 snapshot.append_outset_shadow(rounded, shade, 0, 2, 0, 14)
                 snapshot.push_rounded_clip(rounded)
-                snapshot.append_color(paper, rect)
+                if paper is not None:
+                    snapshot.append_color(paper, rect)
                 if self.paper != "plain":
                     margin = 28 * s
                     self._rule(snapshot, s, origin, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,
@@ -1066,12 +1109,6 @@ class NoteInk:
         from .notes_picture_edit import PictureEdit
         self.pictures = PictureEdit(self)        # choose, resize, move, turn, crop pictures by hand
         self._pinch_from = None
-        self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
-        pointer = Gtk.EventControllerMotion()
-        pointer.connect("motion", self._pointer_moved)
-        pointer.connect("enter", self._pointer_moved)
-        pointer.connect("leave", lambda *_: setattr(self, "_pointer", None))
-        self.widget.add_controller(pointer)
         zoom_keys = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         zoom_keys.connect("scroll", self._ctrl_scroll)
         self.widget.add_controller(zoom_keys)
@@ -1204,9 +1241,15 @@ class NoteInk:
         self._target()
         self._tools(self.drawing or self.pen_mode)
 
+    @property
+    def read_only(self) -> bool:
+        """The page takes no input (a deleted page, a page shared to read): no pen, no finger, no handles."""
+        return not self.view.get_editable()
+
     def set_markup(self, on: bool) -> None:
         """The note's Draw toggle: on draws with any pointer (pen, finger, mouse); off is typing, and a
         pen that woke the tools steps back too until it comes near again."""
+        on = on and not self.read_only
         if not on:
             self.pen_mode = False
         else:
@@ -1311,12 +1354,12 @@ class NoteInk:
         host.add_controller(self._pen_hover_ctl)
 
     def _pen_hover(self, controller, _x, _y) -> None:
-        Gdk = _gtk()[0]
-        device = controller.get_current_event_device()
-        if device is not None and device.get_source() == Gdk.InputSource.PEN:
+        if by_pen(controller.get_current_event()):
             self._pen(True)
 
     def _pen(self, near: bool) -> None:
+        if self.read_only:
+            return
         self._last_pen = time.monotonic()
         if near and not self.pen_mode:
             self.pen_mode = True
@@ -1328,12 +1371,12 @@ class NoteInk:
 
     def _pen_watch_down(self, gesture, x, y) -> None:
         # A pen with no hover touches down on the text: that first stroke is ink, not a caret move.
-        if self.over.get_can_target():
+        if self.read_only or self.over.get_can_target():
             return
         self._forward(gesture, x, y)
 
     def _pen_late_down(self, gesture, x, y) -> None:
-        if not self.over.get_can_target() or self._forwarding:
+        if self.read_only or not self.over.get_can_target() or self._forwarding:
             return                                 # (tools away: the watch above has it)
         self._forward(gesture, x, y)
 
@@ -1421,7 +1464,7 @@ class NoteInk:
 
     def _key(self, _controller, keyval, _code, state) -> bool:
         Gdk = _gtk()[0]
-        if keyval == Gdk.KEY_Escape and not self.over.has_selection:
+        if keyval == Gdk.KEY_Escape and not self.over.has_selection and not self.read_only:
             return self.leave_text()
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
@@ -2451,7 +2494,7 @@ class NoteInk:
         self._edge, self._carry = None, None
         vx, vy = self._view_point(x, y)
         device = gesture.get_device() if hasattr(gesture, "get_device") else None
-        pen = device is not None and device.get_source() == _gtk()[0].InputSource.PEN   # GTK 4: the eraser end is a tool of the pen device
+        pen = by_pen(gesture.get_current_event()) if hasattr(gesture, "get_current_event") else False
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
         if not touch and self.fold_details():
             # The tools' details were open: this press (pen or mouse) only folds them; it never draws.
@@ -2468,7 +2511,7 @@ class NoteInk:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             return
         hit = None
-        if not pen and not self.tools_shown() and gesture.get_current_button() in (0, 1):
+        if not pen and not self.read_only and not self.tools_shown() and gesture.get_current_button() in (0, 1):
             hit = self.pictures.hit(vx, vy, touch=touch)      # the pen never picks a picture: it writes
         if self.pictures.crop is not None:
             if hit is None or hit[1] == "crop-out":
@@ -2488,14 +2531,14 @@ class NoteInk:
         if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
-        found = self.block_edge(vx, vy)
+        found = self.block_edge(vx, vy) if not self.read_only else None
         if found is not None:
             self._edge = ("edge", found)
         else:
             boxes = self.block_boxes()
             hit = self._hit(vx, vy, boxes)
             right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
-            if hit is None and -GRID_X * 4 <= vx <= right and vy >= 0:
+            if hit is None and not self.read_only and -GRID_X * 4 <= vx <= right and vy >= 0:
                 # Typing: a tap on empty space ends it (caret and keyboard go away); otherwise it starts a block.
                 self._edge = ("leave" if self.view.has_focus() else "tap", (vx, vy))
             elif hit is not None and hit[1]:
@@ -2575,6 +2618,8 @@ class NoteInk:
         device = _motion.get_current_event_device() if _motion is not None else None
         if device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN:
             return                                 # a finger does not hover: nothing to work out per move
+        if self.read_only:
+            x = -1e9
         if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
             vx, vy = self._view_point(x, y)
             picture = self.pictures.hit(vx, vy)
@@ -2944,11 +2989,23 @@ class NoteInk:
         state = controller.get_current_event_state()
         if not state & _gtk()[0].ModifierType.CONTROL_MASK:
             return False
-        self.set_zoom(self.frame.zoom * (1.1 ** -dy), at=self._pointer)
+        self.set_zoom(self.frame.zoom * (1.1 ** -dy), at=self._pointer_now())
         return True
 
-    def _pointer_moved(self, _motion, x, y) -> None:
-        self._pointer = (x, y)
+    def _pointer_now(self) -> tuple[float, float] | None:
+        """The pointer over the note now, in frame pixels. Asked of the surface at each step, not kept from
+        the last motion: a zoom step moves the note under a still pointer and no motion follows it."""
+        native = self.frame.get_native()
+        # The seat's pointer: asking for the event's own (physical) device crashes in GTK's Wayland code.
+        device = native.get_display().get_default_seat().get_pointer() if native is not None else None
+        if device is None:
+            return None
+        ok, x, y, _state = native.get_surface().get_device_position(device)
+        if not ok:
+            return None
+        tx, ty = native.get_surface_transform()
+        found = native.translate_coordinates(self.frame, x - tx, y - ty)
+        return (found[1], found[2]) if len(found) == 3 else found
 
     # ── touch (notes_touch.TouchRouter owns every finger on the note) ──
     def own_touch(self, scroller):
@@ -3013,6 +3070,8 @@ class NoteInk:
         if ids:
             self.open_full_size(ids)                   # a drawing shrunk to fit opens full size
             return "drawing"
+        if self.read_only:
+            return "none"
         vx, vy = self._view_point(x, y)
         found = self._picture_at(vx, vy)
         if found is not None:
@@ -3131,6 +3190,12 @@ class NoteInk:
         low, high = self.zoom_range()
         zoom = min(high, max(low, zoom))
         return 1.0 if abs(zoom - 1.0) < ZOOM_SNAP else zoom
+
+
+def by_pen(event) -> bool:
+    """Whether a pen made this event. Asked of its tool: on Wayland GTK gives a pen's events a pointer device
+    whose source says "mouse"."""
+    return event is not None and event.get_device_tool() is not None
 
 
 class _NoGesture:

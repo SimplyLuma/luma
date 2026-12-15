@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_installer import flatpak_guard, flatpak_permissions, permission_views
+from luma_installer import app_permissions, flatpak_guard, flatpak_permissions, flatpak_places, flatpak_told, permission_views
+from luma_installer.app_permissions import MemoryStore, Permissions
 
 LINUX = sys.platform.startswith("linux")
 APP = "org.projectluma.Installed.deb-player-0123456789ab"
@@ -1186,28 +1187,12 @@ class ReadOnlySocket(unittest.TestCase):
 
 
 class Authority(FakeFlatpak, unittest.TestCase):
-    """Luma's record only ever narrows an override; it never widens one by itself."""
-
-    def test_narrowed_never_widens(self):
-        current = ("[Context]\nfilesystems=xdg-documents;host;xdg-music:ro;!xdg-download;\nshared=network;ipc;\n\n"
-                   "[Session Bus Policy]\norg.example.Talk=own\norg.freedesktop.Flatpak=talk\n")
-        expected = ("[Context]\nfilesystems=xdg-documents:ro;xdg-music;xdg-pictures;!~/.ssh;\nshared=ipc;\n\n"
-                    "[Session Bus Policy]\norg.example.Talk=talk\norg.example.Other=talk\n")
-        out = flatpak_permissions._sections(flatpak_permissions.narrowed(current, expected))
-        files = out["Context"]["filesystems"].split(";")
-        self.assertIn("xdg-documents:ro", files)        # the narrower mode
-        self.assertIn("xdg-music:ro", files)
-        self.assertNotIn("host", files)                 # wider than the record: gone
-        self.assertNotIn("xdg-pictures", files)         # the record is wider: not added
-        self.assertIn("!xdg-download", files)
-        self.assertIn("!~/.ssh", files)
-        self.assertEqual(out["Context"]["shared"], "ipc;")
-        self.assertEqual(out["Session Bus Policy"], {"org.example.Talk": "talk"})
+    """What Luma writes into an override, and what is left when an application goes."""
 
     def test_compose_writes_luma_s_lines_and_the_guard_together(self):
-        text = flatpak_permissions.compose("[Context]\nfilesystems=xdg-documents;!xdg-music;\n",
+        text = flatpak_permissions.compose("[Context]\nfilesystems=xdg-documents;!xdg-music;!xdg-run/luma-sound;\n",
                                            ["--nofilesystem=~/.ssh", "--filesystem=xdg-music", "--filesystem=home"],
-                                           ["xdg-data/luma/x"], ["org.freedesktop.impl.portal.*"], ["xdg-run/luma-sound"])
+                                           ["xdg-data/luma/x"], ["org.freedesktop.impl.portal.*"])
         out = flatpak_permissions._sections(text)
         files = out["Context"]["filesystems"].split(";")
         for item in ("xdg-documents", "xdg-music", "home", "!~/.ssh", "!xdg-data/luma/x", "!xdg-run/luma-sound"):
@@ -1242,18 +1227,20 @@ class Authority(FakeFlatpak, unittest.TestCase):
                 self.assertEqual(self.leftovers(data, app), [])
                 flatpak_permissions.forget(app, installed=False)  # twice is fine
 
-    def test_forget_with_a_copy_still_installed_restores_only_the_narrowed_original(self):
+    def test_forget_with_a_copy_still_installed_keeps_what_it_was_given_without_the_closed_list(self):
         with Session() as session:
             data = session.home / ".local/share"
             app = "org.example.Kept"
-            self.seed(data, app, "[Context]\nfilesystems=xdg-music;host;\n")
+            self.seed(data, app, None)
+            (data / "flatpak/overrides" / app).write_text("[Context]\nfilesystems=/run/media/me/Games;~/.ssh;\n")
             metadata = "[Application]\nname=org.example.Kept\n\n[Context]\nfilesystems=xdg-music;\n"
             runner = lambda command, **_: subprocess.CompletedProcess(command, 0, metadata, "")  # noqa: E731
             with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
                 flatpak_permissions.forget(app, installed=True, runner=runner)
-            restored = (data / "flatpak/overrides" / app).read_text()
-            self.assertIn("xdg-music", restored)
-            self.assertNotIn("host", restored)
+            kept = flatpak_guard.current(data / "flatpak/overrides" / app)
+            self.assertIn("/run/media/me/Games", kept)
+            self.assertIn("!~/.ssh", kept)
+            self.assertNotIn("~/.ssh", kept)
             # The guard's record stays with the copy, so its next run can still withdraw its own lines.
             self.assertEqual(self.leftovers(data, app), [data / "flatpak/overrides" / app,
                                                          data / "luma/installer/flatpak-guard/locked" / f"{app}.json"])
@@ -1361,48 +1348,402 @@ class Authority(FakeFlatpak, unittest.TestCase):
             self.assertIn("xdg-data/luma/installer/permission-backups", shown)
 
 
-class RestoredOverride(unittest.TestCase):
-    """A backup an application might have written can only take away."""
+class Table:
+    """/proc/self/mountinfo and /etc/fstab of a machine made up for the test."""
 
-    METADATA = ("[Application]\nname=org.example.Notes\n\n[Context]\nfilesystems=xdg-documents;xdg-music:ro;\n"
-                "shared=ipc;\nsockets=wayland;\n\n[Session Bus Policy]\norg.freedesktop.Notifications=talk\n")
+    def __init__(self, session, mounts=(), fstab=""):
+        root = Path(session.directory.name)
+        (root / "mountinfo").write_text("".join(
+            f"{number} 1 {device} {where} {point} rw - ext4 {source} rw\n"
+            for number, (device, where, point, source) in enumerate(mounts, 20)))
+        (root / "fstab").write_text(fstab)
+        self.patches = [mock.patch.object(flatpak_places, "MOUNTINFO", root / "mountinfo"),
+                        mock.patch.object(flatpak_places, "FSTAB", root / "fstab")]
 
-    def test_host_home_and_undeclared_names_are_dropped(self):
-        original = ("[Context]\nfilesystems=host;home;xdg-documents;xdg-music;!xdg-download;xdg-data/luma;\n"
-                    "shared=network;ipc;\nsockets=session-bus;wayland;!x11;\ndevices=all;\n\n"
-                    "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\norg.freedesktop.Notifications=see\n"
-                    "org.freedesktop.secrets=none\n\n[Environment]\nGTK_THEME=Adwaita\n\n[USB Devices]\nenumerable=all\n")
-        narrowed = flatpak_permissions._keyfile(flatpak_permissions.narrow_override(original, self.METADATA))
-        self.assertEqual(narrowed.get("Context", "filesystems"), "xdg-documents;!xdg-download;")
-        self.assertEqual(narrowed.get("Context", "shared"), "ipc;")
-        self.assertEqual(narrowed.get("Context", "sockets"), "wayland;!x11;")
-        self.assertFalse(narrowed.has_option("Context", "devices"))
-        self.assertEqual(dict(narrowed.items("Session Bus Policy")),
-                         {"org.freedesktop.Notifications": "see", "org.freedesktop.secrets": "none"})
-        self.assertEqual(narrowed.get("Environment", "GTK_THEME"), "Adwaita")
-        self.assertFalse(narrowed.has_section("USB Devices"))
-        self.assertIsNone(flatpak_permissions.narrow_override(None, self.METADATA))
+    def __enter__(self):
+        for patch in self.patches:
+            patch.start()
 
-    def test_apply_restores_only_the_narrowed_backup(self):
-        with Session() as session:
-            data = session.home / ".local/share"
-            app = "org.example.Notes"
-            backups = data / "luma/installer/permission-backups"
-            backups.mkdir(parents=True, mode=0o700)
-            # Written by the application, as if it had been the person's.
-            (backups / f"{app}.json").write_text(json.dumps({"flatpak_id": app, "original_override":
-                                                             "[Context]\nfilesystems=host;xdg-documents;\n"}))
-            os.chmod(backups / f"{app}.json", 0o600)
-            calls = []
+    def __exit__(self, *_):
+        for patch in self.patches:
+            patch.stop()
 
-            def runner(command, **_keywords):
-                calls.append(command)
-                return subprocess.CompletedProcess(command, 0, self.METADATA if "--show-metadata" in command else "", "")
-            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
-                flatpak_permissions.apply(app, "folders", ["Documents"], runner=runner)
-            restored = (data / "flatpak/overrides" / app).read_text()
-            self.assertNotIn("host", restored)
-            self.assertIn("xdg-documents", restored)
+
+class Machine(FakeFlatpak):
+    """One Flatpak, Luma's record about it, and a person writing the override."""
+
+    APP = "com.example.Games"
+
+    def machine(self, session, declared="/run/media;/mnt;xdg-music:ro;", extra="", level="folders", folders=("Music",),
+                mounts=(), fstab=""):
+        self.data, self.system = session.home / ".local/share", session.home / "system"
+        self.install(self.data / "flatpak", self.APP, declared, extra=extra)
+        self.runner, self.calls = self.fake_flatpak(self.data, self.system)
+        self.store = Permissions(MemoryStore(), home=session.home)
+        if level:
+            self.store.store.set("luma", "files", self.APP, [level])
+            self.store.store.set("luma", "folders", self.APP, list(folders))
+        self.override = self.data / "flatpak/overrides" / self.APP
+        self.said = []
+        table = Table(session, mounts, fstab)
+        table.__enter__()
+        self.addCleanup(table.__exit__)
+        os.environ["XDG_DATA_HOME"] = str(self.data)  # the session puts the whole environment back
+        patch = mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", self.system)
+        patch.start()
+        self.addCleanup(patch.stop)
+        if level:
+            flatpak_permissions.apply(self.APP, level, list(folders), runner=self.runner)
+        self.guard()
+
+    def guard(self):
+        flatpak_guard.assert_applications(runner=self.runner, data_home=self.data, store=self.store)
+        flatpak_told.deliver(lambda title, body, app: self.said.append((title, body, app)) or True)
+
+    def give(self, *items, drop=()):
+        """What flatpak override and Flatseal both do: the same file, written whole."""
+        bases = {flatpak_guard._base(item.lstrip("!")) for item in items}
+        kept = [item for item in flatpak_guard.current(self.override)
+                if flatpak_guard._base(item.lstrip("!")) not in bases and item not in drop]
+        self.override.write_text(flatpak_permissions._with(self.override.read_text(), [*kept, *items]))
+
+    def now(self):
+        return flatpak_guard.current(self.override)
+
+
+class OwnWidening(Machine, unittest.TestCase):
+    """A person gives a Flatpak more (flatpak override, Flatseal, Settings): it stays, all but the
+    closed list, and Luma's record follows."""
+
+    def test_the_systems_disk_mounted_again_is_closed_until_it_goes(self):
+        with Session("Music", "Games") as session:
+            mine = ("8:3", "/", "/", "/dev/sda3")
+            self.machine(session, mounts=[mine])
+            before = self.now()
+            table = flatpak_places.MOUNTINFO
+            alone = table.read_text()
+            for change in (lambda: None, lambda: self.give("~/Games")):  # also when the person changes something meanwhile
+                table.write_text(alone + "21 1 8:3 / /run/media/sam/sys rw - ext4 /dev/sda3 rw\n")
+                change()
+                for _run in range(2):
+                    self.guard()
+                    self.assertIn("!/run/media/sam/sys", self.now())
+                table.write_text(alone)
+                for _run in range(2):
+                    self.guard()
+                    self.assertNotIn("!/run/media/sam/sys", self.now())
+            self.assertEqual(set(self.now()) - {"~/Games"}, set(before))
+
+    def test_a_drive_stays_across_runs_updates_and_settings(self):
+        with Session("Music", "Games") as session:
+            self.machine(session)
+            self.give("/var/games2", "~/Games")
+            for _run in range(3):
+                self.guard()
+            self.assertIn("/var/games2", self.now())
+            self.assertIn("~/Games", self.now())
+            self.assertEqual(self.said, [])
+            self.assertEqual(self.store.named_folders(self.APP), ["Music", "Games"])  # Settings shows it
+            # The application's next version declares something else.
+            (self.data / "flatpak/app" / self.APP / "current/active/metadata").write_text(
+                f"[Application]\nname={self.APP}\n\n[Context]\nfilesystems=/run/media;xdg-videos;\n")
+            self.guard()
+            self.assertIn("/var/games2", self.now())
+            # A change in Settings replaces Luma's own line and nothing else.
+            flatpak_permissions.apply(self.APP, "folders", ["Games"], runner=self.runner)
+            self.guard()
+            self.assertIn("/var/games2", self.now())
+            self.assertIn("~/Games", self.now())
+            self.assertNotIn("xdg-music", self.now())
+            # What Settings takes away goes, whoever gave it.
+            flatpak_permissions.apply(self.APP, "chooser", [], runner=self.runner)
+            self.assertNotIn("~/Games", self.now())
+
+    def test_devices_names_and_network_a_person_gave_stay(self):
+        with Session("Music") as session:
+            self.machine(session)
+            self.override.write_text(self.override.read_text().replace("[Context]\n", "[Context]\ndevices=all;\nshared=network;\n")
+                                     .replace("[Session Bus Policy]\n", "[Session Bus Policy]\norg.example.Music=talk\n"))
+            self.guard()
+            kept = flatpak_permissions._sections(self.override.read_text())
+            self.assertEqual((kept["Context"]["devices"], kept["Context"]["shared"]), ("all;", "network;"))
+            self.assertEqual(kept["Session Bus Policy"]["org.example.Music"], "talk")
+
+    def test_the_closed_list_goes_again_and_is_said_once(self):
+        with Session("Music") as session:
+            self.machine(session)
+            (session.home / ".ssh").mkdir()
+            (session.home / "shortcut").symlink_to(session.home / ".ssh")
+            for item in ("~/.ssh", "~/shortcut", "~/.var/app/org.other.App", "xdg-data/flatpak/overrides",
+                         "~/.config/google-chrome/Default", "xdg-config/autostart"):
+                with self.subTest(item):
+                    self.said.clear()
+                    self.give(item, "/var/games2")
+                    self.guard()
+                    self.guard()
+                    self.assertNotIn(item, self.now())
+                    self.assertIn(f"!{item}", self.now())
+                    self.assertIn("/var/games2", self.now())
+                    self.assertEqual(len(self.said), 1, self.said)
+                    self.assertIn("Everything else you gave Games still works.", self.said[0][1])
+            self.assertIn("what runs when you sign in", self.said[0][1])
+            # Its own data folder is its own.
+            self.give(f"~/.var/app/{self.APP}/data")
+            self.said.clear()
+            self.guard()
+            self.assertEqual(self.said, [])
+
+    def test_home_and_host_become_the_home_folder_and_drives(self):
+        for item, mode in (("host", ""), ("home", ""), ("host:ro", ":ro"), ("/home", "")):
+            with self.subTest(item), Session("Music") as session:
+                if item == "/home":
+                    item = str(session.home.parent)
+                self.machine(session, declared="xdg-music;")
+                self.give(item)
+                self.guard()
+                self.guard()
+                now = self.now()
+                for wanted in ("home", "/run/media", "/mnt", "/media"):
+                    self.assertIn(wanted + mode, now)
+                self.assertNotIn("!home", now)
+                for closed in ("!~/.ssh", "!~/.local/share/keyrings", "!~/.config/google-chrome", "!~/.local/share/flatpak"):
+                    self.assertIn(closed, now)
+                if item != "home":
+                    self.assertNotIn(item, now)
+                self.assertEqual(self.store.level(self.APP), "all")
+                self.assertEqual(len(self.said), 1, self.said)
+                self.doCleanups()
+
+    def test_what_a_person_takes_away_stays_away(self):
+        with Session("Music", "Documents") as session:
+            self.machine(session, declared="xdg-videos;", folders=("Music", "Documents"))
+            self.give(drop=("xdg-music",))
+            self.guard()
+            self.assertEqual(self.store.named_folders(self.APP), ["Documents"])
+            flatpak_permissions.apply(self.APP, self.store.level(self.APP), ["Documents", "Games"], runner=self.runner)
+            self.assertNotIn("xdg-music", self.now())
+            self.assertIn("~/Games", self.now())
+
+    def test_a_folder_inside_one_it_has_is_never_covered(self):
+        with Session("Music", "Documents") as session:
+            (session.home / "Documents/Saves").mkdir()
+            self.machine(session, declared="xdg-documents;", folders=("Documents",))
+            self.give("~/Documents/Saves")
+            self.guard()
+            self.assertNotIn("!~/Documents/Saves", self.now())  # an empty folder over the real one
+            self.assertNotIn("~/Documents/Saves", self.now())   # a link planted there would be followed
+            self.assertEqual(self.said, [])
+
+    def test_a_bundle_s_own_place_survives_being_given_more(self):
+        with Session("Music") as session:
+            self.machine(session, declared="~/.ssh;")
+            self.give("home")
+            self.guard()
+            self.assertNotIn("!~/.ssh", self.now())
+            self.assertIn("!~/.gnupg", self.now())
+
+    def test_an_application_without_a_record_keeps_it_too(self):
+        with Session("Music") as session:
+            self.machine(session, level="")
+            self.override.parent.mkdir(parents=True, exist_ok=True)
+            self.give("/var/games2")
+            self.guard()
+            self.assertIn("/var/games2", self.now())
+
+    def test_a_change_made_while_the_guard_writes_is_kept(self):
+        with Session("Music") as session:
+            self.machine(session)
+            self.give("~/.ssh")
+            real, done = flatpak_permissions.settle, []
+
+            def settle(*arguments, **keywords):
+                result = real(*arguments, **keywords)
+                if not done:
+                    done.append(True)
+                    self.give("/var/games2")
+                return result
+            with mock.patch.object(flatpak_permissions, "settle", settle):
+                self.guard()
+            self.assertIn("/var/games2", self.now())
+            self.assertNotIn("~/.ssh", self.now())
+
+    def test_a_path_with_a_colon_or_semicolon_is_written_as_flatpak_reads_it(self):
+        with Session("Music") as session:
+            self.machine(session, declared="xdg-videos;")
+            flatpak_permissions.apply(self.APP, "folders", ["/run/media/me/A:B;C"], runner=self.runner)
+            line = next(item for item in self.now() if "me/A" in item)
+            self.assertEqual(line, "/run/media/me/A\\\\:B\\;C")
+            self.assertEqual(flatpak_permissions._real(line), os.path.realpath("/run/media/me/A:B;C"))
+
+
+class Appctl(Machine, unittest.TestCase):
+    """luma-appctl give, take and access for a Flatpak."""
+
+    def appctl(self, *arguments):
+        import contextlib
+        import io
+        from luma_installer import manager
+        out, err = io.StringIO(), io.StringIO()
+
+        def answer(command, **keywords):
+            if "--show-metadata" in command:
+                text = (self.data / "flatpak/app" / self.APP / "current/active/metadata").read_text()
+                return subprocess.CompletedProcess(command, 0, text, "")
+            return self.runner(command, **keywords)
+        with mock.patch.object(subprocess, "run", answer), mock.patch.object(flatpak_guard, "refresh", self.guard), \
+                mock.patch.object(flatpak_permissions.give, "__kwdefaults__", {"read_only": False, "runner": answer}), \
+                mock.patch.object(flatpak_permissions.take, "__kwdefaults__", {"runner": answer}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = manager.main(list(arguments))
+        return code, out.getvalue() + err.getvalue()
+
+    def test_give_and_take_a_folder_on_a_drive(self):
+        with Session("Music") as session:
+            drive = Path(session.directory.name).resolve() / "drive/My: Games"
+            drive.mkdir(parents=True)
+            (session.home / ".ssh").mkdir()
+            self.machine(session)
+            code, text = self.appctl("give", self.APP, str(drive))
+            self.assertEqual((code, text), (0, f"{self.APP} can use {drive} the next time it starts.\n"))
+            self.assertIn(str(drive), [flatpak_permissions._real(item.replace("\\:", "\\\\:")) for item in self.now()])
+            for place, words in (("~/.ssh", "your keys"), ("~", "whole home folder"), ("~/Nowhere", "no folder")):
+                code, text = self.appctl("give", self.APP, place)
+                self.assertEqual(code, 1)
+                self.assertIn(words, text)
+            self.assertEqual(self.said, [])
+            (session.home / "Games").mkdir()
+            self.assertEqual(self.appctl("give", self.APP, "~/Games")[0], 0)
+            self.assertIn("Games", self.store.named_folders(self.APP))
+            self.assertEqual(self.appctl("take", self.APP, "~/Games")[0], 0)
+            self.assertNotIn("Games", self.store.named_folders(self.APP))
+
+
+    def settings(self):
+        """Luma's permission service as Settings uses it, with this machine's override."""
+        store = app_permissions.Permissions(app_permissions.MemoryStore(), home=Path(os.path.expanduser("~")))
+        store.choose = flatpak_permissions.choose
+        store.apply = lambda app: flatpak_permissions.apply(app, store.level(app), store.named_folders(app), runner=self.runner)
+        return store
+
+    def shown(self, store):
+        values = store.summary(self.APP)
+        app_permissions._with_own(self.APP, values)
+        return values["level"], values["folders"]
+
+    def test_a_folder_its_own_package_names_can_be_taken_away_and_given_again(self):
+        with Session("Music", "Videos", "Pictures") as session:
+            (session.home / "Pictures/Shots").mkdir()
+            self.machine(session, declared="xdg-music:ro;~/Pictures/Shots;xdg-videos;")
+            self.assertEqual(sorted(flatpak_permissions.own_folders(self.APP)), ["Music", "Videos"])
+            self.assertEqual(self.appctl("take", self.APP, "~/Pictures")[0], 0)
+            self.assertIn("!~/Pictures/Shots", self.now())
+            self.assertEqual(self.appctl("take", self.APP, "~/Music"),
+                             (0, f"{self.APP} can’t use ~/Music the next time it starts.\n"))
+            self.assertIn("!xdg-music", self.now())
+            self.assertEqual(flatpak_permissions.own_folders(self.APP), ["Videos"])
+            self.assertEqual(self.appctl("give", self.APP, "~/Music")[0], 0)
+            store = self.settings()
+            self.assertEqual(self.shown(store), ("folders", ["Music", "Videos"]))
+            store.set_folder(self.APP, "Videos", False)
+            self.assertIn("!xdg-videos", self.now())
+            self.assertEqual(self.shown(store), ("folders", ["Music"]))
+            store.set_folder(self.APP, "Videos", True)
+            self.assertNotIn("!xdg-videos", self.now())
+            self.assertIn("xdg-videos", self.now())
+            self.assertEqual(sorted(self.shown(store)[1]), ["Music", "Videos"])
+
+    def test_one_folder_of_the_whole_home_folder_is_left_out(self):
+        with Session("Music", "Videos") as session:
+            (session.home / ".ssh").mkdir()
+            self.machine(session, declared="home;")
+            self.assertEqual(self.appctl("take", self.APP, "~/Music")[0], 0)
+            self.assertIn("!~/Music", self.now())
+            code, text = self.appctl("take", self.APP, "~")
+            self.assertEqual(code, 1)
+            self.assertIn("whole home folder", text)
+            store = self.settings()
+            store.set_level(self.APP, "all")
+            self.assertIn("!~/Music", self.now())
+            closed = {item for item in self.now() if ".ssh" in item}
+            store.set_folder(self.APP, "Music", True)
+            self.assertNotIn("!~/Music", self.now())
+            self.assertEqual({item for item in self.now() if ".ssh" in item}, closed)
+            store.set_folder(self.APP, "Videos", False)
+            self.assertIn("!~/Videos", self.now())
+            self.assertNotIn("Videos", self.shown(store)[1])
+
+
+class Drives(Machine, unittest.TestCase):
+    """An application that may use drives may use them wherever fstab mounts them."""
+
+    FSTAB = ("UUID=1 / btrfs subvol=root 0 0\nUUID=1 /home btrfs subvol=home 0 0\nUUID=2 /boot ext4 defaults 1 2\n"
+             "UUID=3 /var/games2 ext4 defaults 0 0\nUUID=4 /mnt/third ext4 defaults 0 0\nUUID=5 none swap sw 0 0\n"
+             "UUID=6 /var/lib/stuff ext4 defaults 0 0\n# UUID=7 /srv/old ext4\ntmpfs /srv/ram tmpfs size=1G 0 0\n"
+             "UUID=8 /var/home/someone/Data ext4 defaults 0 0\n//nas/media /srv/nas cifs guest 0 0\n"
+             "/var/lib/containers /srv/bound none bind 0 0\n")
+
+    def test_every_drive_and_nothing_of_the_system(self):
+        with Session("Music") as session:
+            home = session.home
+            fstab = self.FSTAB + (f"UUID=9 {home}/Games ext4 defaults 0 0\nUUID=10 {home}/.local/share/Steam ext4 defaults 0 0\n"
+                                  "UUID=11 /srv/system ext4 subvolid=5 0 0\n")
+            disk = ("8:1", "/", str(home.parent), "/dev/sda1")
+            with Table(session, [disk, ("8:1", "/", "/srv/system", "/dev/sda1"), ("8:2", "/", "/var/games2", "/dev/sdb1")], fstab):
+                self.assertEqual(flatpak_places.fstab_drives(), ["/var/games2", "/srv/nas", f"{home}/Games"])
+                self.assertEqual(flatpak_places.closed("/srv/system"), flatpak_places.SYSTEM)
+
+    def test_given_where_the_bundle_may_use_drives_and_the_person_decides(self):
+        with Session("Music") as session:
+            self.machine(session, fstab=self.FSTAB)
+            self.assertIn("/var/games2", self.now())
+            self.assertIn("/srv/nas", self.now())
+            self.assertNotIn("/var/lib/stuff", self.now())
+            self.assertEqual(self.store.named_folders(self.APP), ["Music"])  # Luma's line, not a folder they picked
+            self.give(drop=("/var/games2",))  # they take one away: it stays away
+            self.guard()
+            self.guard()
+            self.assertNotIn("/var/games2", self.now())
+            self.assertIn("/srv/nas", self.now())
+            flatpak_places.FSTAB.write_text("")  # the drive left
+            self.guard()
+            self.assertNotIn("/srv/nas", self.now())
+            self.assertEqual(self.said, [])
+
+    def test_read_only_stays_read_only_and_others_get_none(self):
+        with Session("Music") as session:
+            self.machine(session, declared="/run/media:ro;", fstab=self.FSTAB)
+            self.assertIn("/var/games2:ro", self.now())
+        self.doCleanups()
+        with Session("Music") as session:
+            self.machine(session, declared="xdg-documents;", fstab=self.FSTAB)
+            self.assertFalse([item for item in self.now() if "games2" in item])
+
+
+class SelfWidening(Machine, unittest.TestCase):
+    """No application can write an override, its own or another's."""
+
+    def test_the_folders_above_the_cover_are_held_in_place(self):
+        for declared in ("home;", "~/.local;", "host;"):
+            with self.subTest(declared), Session("Music") as session:
+                (session.home / ".config").mkdir()
+                self.machine(session, declared=declared, level="")
+                self.assertIn("!xdg-data/flatpak", self.now())
+                self.assertTrue((session.home / ".config/autostart").is_dir())  # flatpak covers only what exists
+                self.assertIn("~/.local/share", self.now())
+                if declared != "~/.local;":
+                    self.assertIn("~/.local", self.now())
+                    self.assertIn("~/.config", self.now())
+                self.doCleanups()
+        with Session("Music") as session:
+            self.machine(session, declared="xdg-documents;home:ro;", level="")
+            self.assertNotIn("~/.local/share", self.now())
+
+    def test_the_home_folder_seen_through_another_mount_is_covered(self):
+        with Session("Music") as session:
+            disk = ("8:1", "/", str(session.home.parent), "/dev/sda1")
+            self.machine(session, mounts=[disk, ("8:1", "/", "/mnt/system", "/dev/sda1"), ("8:1", "/games", "/mnt/games", "/dev/sda1")])
+            self.assertIn("!/mnt/system", self.now())
+            self.assertNotIn("!/mnt/games", self.now())  # a subvolume of the same disk that holds no home folder
 
 
 def record(session, app, instance, state):
@@ -1490,7 +1831,10 @@ class Links(unittest.TestCase):
 
     def sync(self, entries):
         binds = []
-        with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
+        with mock.patch.object(permission_views, "separate"), mock.patch.object(
+                permission_views, "graft", side_effect=lambda source, target: binds.append(
+                    tuple(os.readlink(f"/proc/self/fd/{item}") for item in (source, target)))), \
+                mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
                 mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(

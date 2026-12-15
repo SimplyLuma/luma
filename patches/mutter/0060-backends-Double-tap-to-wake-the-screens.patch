@@ -1,0 +1,1019 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 10 Dec 2026 15:00:00 -0500
+Subject: [PATCH] backends: Double tap to wake the screens
+
+While the screens are powered off, touches and pen contacts on a
+touchscreen or pen digitizer mapped to a screen are taken before clients
+and the idle monitor see them. Two taps lifted within 250 ms each, the
+second touching down 40-300 ms after the first lifted and within 12 mm
+of it, with no other contact, drag or cancelled (palm) contact in
+between, reset the idle time, so whatever turned the screens off for
+inactivity turns them back on. A closed lid never wakes. Contacts that
+began before the screens turned off end for their clients without
+counting as activity, and the rest of a contact taken while dark stays
+taken after the screens wake. A pen coming into or going out of range is
+never taken, only not counted: a client, and the Wayland tablet tool, must
+see both or neither.
+
+The input mapper leaves the built-in touchscreen enabled while the
+screens are off, so the gesture can be seen. Separate drawing tablets
+and every other device wake the screens as before.
+
+org.projectluma.peripherals.touchscreen double-tap-to-wake (default
+true) turns it off; off, upstream's behaviour is unchanged.
+---
+ data/org.projectluma.peripherals.gschema.xml |  13 ++
+ src/backends/meta-backend-private.h          |   2 +
+ src/backends/meta-backend-types.h            |   1 +
+ src/backends/meta-backend.c                  |  13 ++
+ src/backends/meta-input-mapper.c             |   9 +-
+ src/backends/meta-screen-wake.c              | 393 +++++++++++++++++++++++++++++++++++++++++++++++
+ src/backends/meta-screen-wake.h              |  36 +++++
+ src/backends/meta-wake-gesture.c             | 109 +++++++++++++
+ src/backends/meta-wake-gesture.h             |  60 ++++++++
+ src/core/events.c                            |  12 +-
+ src/meson.build                              |   4 +
+ src/tests/wake-gesture-test.c                | 157 +++++++++++++++++++
+ 12 files changed, 807 insertions(+), 2 deletions(-)
+
+diff --git a/data/org.projectluma.peripherals.gschema.xml b/data/org.projectluma.peripherals.gschema.xml
+index 6d49f2c..472f5ea 100644
+--- a/data/org.projectluma.peripherals.gschema.xml
++++ b/data/org.projectluma.peripherals.gschema.xml
+@@ -24,4 +24,17 @@
+       </description>
+     </key>
+   </schema>
++  <schema id="org.projectluma.peripherals.touchscreen"
++          path="/org/projectluma/peripherals/touchscreen/">
++    <key name="double-tap-to-wake" type="b">
++      <default>true</default>
++      <summary>Double tap to wake</summary>
++      <description>
++        Two quick taps in the same place on a screen that has turned off,
++        with a finger or the pen, turn it back on. While the screen is off,
++        other touches and the pen do not turn it on. Off: touching the screen
++        works as it does without this setting.
++      </description>
++    </key>
++  </schema>
+ </schemalist>
+diff --git a/src/backends/meta-backend-private.h b/src/backends/meta-backend-private.h
+index e95e985..5120e7c 100644
+--- a/src/backends/meta-backend-private.h
++++ b/src/backends/meta-backend-private.h
+@@ -187,6 +187,8 @@ void meta_backend_monitors_changed (MetaBackend *backend);
+ gboolean meta_backend_is_stage_views_scaled (MetaBackend *backend);
+ 
+ MetaInputMapper *meta_backend_get_input_mapper (MetaBackend *backend);
++
++MetaScreenWake *meta_backend_get_screen_wake (MetaBackend *backend);
+ MetaInputSettings *meta_backend_get_input_settings (MetaBackend *backend);
+ 
+ void meta_backend_notify_keymap_changed (MetaBackend *backend);
+diff --git a/src/backends/meta-backend-types.h b/src/backends/meta-backend-types.h
+index 351fc50..15f090e 100644
+--- a/src/backends/meta-backend-types.h
++++ b/src/backends/meta-backend-types.h
+@@ -75,6 +75,7 @@ typedef struct _MetaBarrier MetaBarrier;
+ typedef struct _MetaBarrierImpl MetaBarrierImpl;
+ 
+ typedef struct _MetaIdleManager MetaIdleManager;
++typedef struct _MetaScreenWake MetaScreenWake;
+ 
+ typedef struct _MetaDbusSession MetaDbusSession;
+ typedef struct _MetaDbusSessionManager MetaDbusSessionManager;
+diff --git a/src/backends/meta-backend.c b/src/backends/meta-backend.c
+index 90bcc8e..2782afb 100644
+--- a/src/backends/meta-backend.c
++++ b/src/backends/meta-backend.c
+@@ -63,6 +63,7 @@
+ #include "backends/meta-idle-monitor-private.h"
+ #include "backends/meta-input-capture.h"
+ #include "backends/meta-input-mapper-private.h"
++#include "backends/meta-screen-wake.h"
+ #include "backends/meta-input-settings-private.h"
+ #include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-remote-access-controller-private.h"
+@@ -151,6 +152,7 @@ struct _MetaBackendPrivate
+   MetaCursorTracker *cursor_tracker;
+   MetaInputMapper *input_mapper;
+   MetaIdleManager *idle_manager;
++  MetaScreenWake *screen_wake;
+   MetaRenderer *renderer;
+   MetaColorManager *color_manager;
+ #ifdef HAVE_LOGIND
+@@ -256,6 +258,7 @@ meta_backend_dispose (GObject *object)
+   g_clear_pointer (&priv->default_seat, clutter_seat_destroy);
+   g_clear_pointer (&priv->stage, clutter_actor_destroy);
+   g_clear_pointer (&priv->idle_manager, meta_idle_manager_free);
++  g_clear_pointer (&priv->screen_wake, meta_screen_wake_free);
+   if (priv->renderer)
+     g_object_run_dispose (G_OBJECT (priv->renderer));
+   g_clear_pointer (&priv->clutter_context, clutter_context_destroy);
+@@ -1370,6 +1373,8 @@ meta_backend_initable_init (GInitable     *initable,
+ 
+   priv->idle_manager = meta_idle_manager_new (backend);
+ 
++  priv->screen_wake = meta_screen_wake_new (backend);
++
+   priv->input_mapper = meta_backend_create_input_mapper (backend);
+ 
+   if (META_BACKEND_GET_CLASS (backend)->init_render &&
+@@ -1901,6 +1906,14 @@ meta_backend_get_input_mapper (MetaBackend *backend)
+   return priv->input_mapper;
+ }
+ 
++MetaScreenWake *
++meta_backend_get_screen_wake (MetaBackend *backend)
++{
++  MetaBackendPrivate *priv = meta_backend_get_instance_private (backend);
++
++  return priv->screen_wake;
++}
++
+ MetaInputSettings *
+ meta_backend_get_input_settings (MetaBackend *backend)
+ {
+diff --git a/src/backends/meta-input-mapper.c b/src/backends/meta-input-mapper.c
+index 5936d27..9b55d7c 100644
+--- a/src/backends/meta-input-mapper.c
++++ b/src/backends/meta-input-mapper.c
+@@ -22,6 +22,7 @@
+ 
+ #include "backends/meta-input-device-private.h"
+ #include "backends/meta-input-mapper-private.h"
++#include "backends/meta-screen-wake.h"
+ #include "backends/meta-monitor-manager-private.h"
+ #include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-backend-private.h"
+@@ -729,6 +730,11 @@ input_mapper_power_save_mode_changed_cb (MetaMonitorManager        *monitor_mana
+   if (!on && !clutter_seat_get_touch_mode (seat))
+     return;
+ 
++  /* Double tap to wake listens to the touchscreen while the screen is off. */
++  if (!on &&
++      meta_screen_wake_is_enabled (meta_backend_get_screen_wake (mapper->backend)))
++    return;
++
+   g_signal_emit (mapper, signals[DEVICE_ENABLED], 0, device, on);
+ }
+ 
+@@ -1019,7 +1025,8 @@ meta_input_mapper_add_device (MetaInputMapper    *mapper,
+     {
+       power_save_mode =
+         meta_monitor_manager_get_power_save_mode (mapper->monitor_manager);
+-      on = power_save_mode == META_POWER_SAVE_ON;
++      on = power_save_mode == META_POWER_SAVE_ON ||
++           meta_screen_wake_is_enabled (meta_backend_get_screen_wake (mapper->backend));
+       g_signal_emit (mapper, signals[DEVICE_ENABLED], 0, device, on);
+     }
+ }
+diff --git a/src/backends/meta-screen-wake.c b/src/backends/meta-screen-wake.c
+new file mode 100644
+index 0000000..fb101c9
+--- /dev/null
++++ b/src/backends/meta-screen-wake.c
+@@ -0,0 +1,393 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "config.h"
++
++#include "backends/meta-screen-wake.h"
++
++#include <gio/gio.h>
++#include <math.h>
++
++#include "backends/meta-backend-private.h"
++#include "backends/meta-idle-manager.h"
++#include "backends/meta-input-mapper-private.h"
++#include "backends/meta-logical-monitor-private.h"
++#include "backends/meta-monitor-manager-private.h"
++#include "backends/meta-monitor-private.h"
++#include "backends/meta-wake-gesture.h"
++#include "meta/util.h"
++
++#define TOUCHSCREEN_SCHEMA "org.projectluma.peripherals.touchscreen"
++#define DOUBLE_TAP_TO_WAKE_KEY "double-tap-to-wake"
++
++/* A logical pixel when the monitor does not say how big it is. */
++#define FALLBACK_MM_PER_PX (25.4 / 96.0)
++
++struct _MetaScreenWake
++{
++  MetaBackend *backend;
++  GSettings *settings;
++  gboolean enabled;
++
++  MetaWakeGesture gesture;
++  gboolean was_dark;
++
++  /* Touch points that began on a dark screen: the rest of each one is taken
++   * too, also once the screens are back on, so no client sees half of it. */
++  GHashTable *taken_sequences;
++  /* Likewise the pen tip, from touching a dark screen until it lifts. */
++  gboolean pen_tip_taken;
++  /* The pen tip is on the glass, wherever it touched down. */
++  gboolean pen_tip_down;
++};
++
++static void
++on_settings_changed (GSettings      *settings,
++                     const char     *key,
++                     MetaScreenWake *screen_wake)
++{
++  if (g_strcmp0 (key, DOUBLE_TAP_TO_WAKE_KEY) != 0)
++    return;
++
++  screen_wake->enabled = g_settings_get_boolean (settings, key);
++  meta_wake_gesture_reset (&screen_wake->gesture);
++}
++
++MetaScreenWake *
++meta_screen_wake_new (MetaBackend *backend)
++{
++  MetaScreenWake *screen_wake;
++  GSettingsSchemaSource *source;
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  screen_wake = g_new0 (MetaScreenWake, 1);
++  screen_wake->backend = backend;
++  screen_wake->taken_sequences = g_hash_table_new (NULL, NULL);
++
++  /* Without the schema (a test build without Luma's data) the screens
++   * wake as upstream's do. */
++  source = g_settings_schema_source_get_default ();
++  if (source)
++    schema = g_settings_schema_source_lookup (source, TOUCHSCREEN_SCHEMA, TRUE);
++
++  if (schema && g_settings_schema_has_key (schema, DOUBLE_TAP_TO_WAKE_KEY))
++    {
++      screen_wake->settings = g_settings_new (TOUCHSCREEN_SCHEMA);
++      g_signal_connect (screen_wake->settings, "changed",
++                        G_CALLBACK (on_settings_changed), screen_wake);
++      screen_wake->enabled =
++        g_settings_get_boolean (screen_wake->settings, DOUBLE_TAP_TO_WAKE_KEY);
++    }
++
++  return screen_wake;
++}
++
++void
++meta_screen_wake_free (MetaScreenWake *screen_wake)
++{
++  if (screen_wake->settings)
++    g_signal_handlers_disconnect_by_data (screen_wake->settings, screen_wake);
++  g_clear_object (&screen_wake->settings);
++  g_hash_table_unref (screen_wake->taken_sequences);
++  g_free (screen_wake);
++}
++
++gboolean
++meta_screen_wake_is_enabled (MetaScreenWake *screen_wake)
++{
++  return screen_wake && screen_wake->enabled;
++}
++
++static gboolean
++screens_are_dark (MetaScreenWake *screen_wake)
++{
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (screen_wake->backend);
++
++  return monitor_manager &&
++         meta_monitor_manager_get_power_save_mode (monitor_manager) >
++         META_POWER_SAVE_ON;
++}
++
++/* A touchscreen, or a pen digitizer, mapped to a screen: the input that is
++ * on the dark glass. Separate drawing tablets wake the screens as a mouse
++ * does. */
++static gboolean
++is_on_a_screen (MetaScreenWake     *screen_wake,
++                ClutterInputDevice *device,
++                double             *mm_per_px)
++{
++  MetaInputMapper *mapper;
++  MetaLogicalMonitor *logical_monitor;
++  GList *monitors;
++  MtkRectangle layout;
++  int width_mm = 0;
++  int height_mm = 0;
++
++  if (!device)
++    return FALSE;
++
++  switch (clutter_input_device_get_device_type (device))
++    {
++    case CLUTTER_TOUCHSCREEN_DEVICE:
++    case CLUTTER_TABLET_DEVICE:
++    case CLUTTER_PEN_DEVICE:
++    case CLUTTER_ERASER_DEVICE:
++      break;
++    default:
++      return FALSE;
++    }
++
++  mapper = meta_backend_get_input_mapper (screen_wake->backend);
++  if (!mapper)
++    return FALSE;
++
++  logical_monitor = meta_input_mapper_get_device_logical_monitor (mapper,
++                                                                 device);
++  if (!logical_monitor)
++    return FALSE;
++
++  *mm_per_px = FALLBACK_MM_PER_PX;
++
++  monitors = meta_logical_monitor_get_monitors (logical_monitor);
++  layout = meta_logical_monitor_get_layout (logical_monitor);
++  if (monitors)
++    meta_monitor_get_physical_dimensions (monitors->data, &width_mm, &height_mm);
++
++  /* Area over area, so a rotated screen measures the same. */
++  if (width_mm > 0 && height_mm > 0 && layout.width > 0 && layout.height > 0)
++    *mm_per_px = sqrt (((double) width_mm * height_mm) /
++                       ((double) layout.width * layout.height));
++
++  return TRUE;
++}
++
++static void
++wake_up (MetaScreenWake *screen_wake)
++{
++  g_message ("Double tap on a dark screen: the screens wake up");
++
++  /* The same as any other activity: whatever turned the screens off for
++   * inactivity (gsd-power) turns them on, and the lock screen shows. */
++  meta_idle_manager_reset_idle_time (
++    meta_backend_get_idle_manager (screen_wake->backend));
++}
++
++typedef enum
++{
++  CONTACT_DOWN,
++  CONTACT_MOTION,
++  CONTACT_UP,
++  CONTACT_CANCEL,
++} ContactStage;
++
++static void
++feed (MetaScreenWake     *screen_wake,
++      const ClutterEvent *event,
++      ContactStage        stage,
++      double              mm_per_px)
++{
++  MetaWakeGesture *gesture = &screen_wake->gesture;
++  float x = 0, y = 0;
++
++  /* A closed lid has the screen against the keyboard: nothing wakes it. */
++  if (!screen_wake->enabled ||
++      meta_backend_is_lid_closed (screen_wake->backend))
++    {
++      meta_wake_gesture_reset (gesture);
++      return;
++    }
++
++  clutter_event_get_coords (event, &x, &y);
++
++  switch (stage)
++    {
++    case CONTACT_DOWN:
++      meta_wake_gesture_down (gesture, clutter_event_get_time_us (event),
++                              x * mm_per_px, y * mm_per_px);
++      break;
++    case CONTACT_MOTION:
++      meta_wake_gesture_motion (gesture, x * mm_per_px, y * mm_per_px);
++      break;
++    case CONTACT_UP:
++      if (meta_wake_gesture_up (gesture, clutter_event_get_time_us (event)))
++        wake_up (screen_wake);
++      break;
++    case CONTACT_CANCEL:
++      meta_wake_gesture_cancel (gesture);
++      break;
++    }
++}
++
++static MetaScreenWakeFilter
++filter_touch (MetaScreenWake     *screen_wake,
++              const ClutterEvent *event,
++              gboolean            dark)
++{
++  ClutterEventType type = clutter_event_type (event);
++  ClutterEventSequence *sequence = clutter_event_get_event_sequence (event);
++  ClutterInputDevice *device = clutter_event_get_source_device (event);
++  double mm_per_px = FALLBACK_MM_PER_PX;
++  gboolean on_screen;
++
++  on_screen = is_on_a_screen (screen_wake, device, &mm_per_px);
++
++  if (type != CLUTTER_TOUCH_BEGIN &&
++      g_hash_table_contains (screen_wake->taken_sequences, sequence))
++    {
++      if (type == CLUTTER_TOUCH_END || type == CLUTTER_TOUCH_CANCEL)
++        g_hash_table_remove (screen_wake->taken_sequences, sequence);
++
++      if (dark)
++        {
++          feed (screen_wake, event,
++                type == CLUTTER_TOUCH_END ? CONTACT_UP :
++                type == CLUTTER_TOUCH_CANCEL ? CONTACT_CANCEL :
++                CONTACT_MOTION,
++                mm_per_px);
++        }
++
++      return META_SCREEN_WAKE_TAKE;
++    }
++
++  if (!dark || !screen_wake->enabled || !on_screen)
++    return META_SCREEN_WAKE_PASS;
++
++  /* A finger that was resting on the screen when it turned off: its client
++   * sees it lift, and lifting it does not wake the screens. */
++  if (type != CLUTTER_TOUCH_BEGIN)
++    return META_SCREEN_WAKE_PASS_QUIETLY;
++
++  g_hash_table_add (screen_wake->taken_sequences, sequence);
++  feed (screen_wake, event, CONTACT_DOWN, mm_per_px);
++
++  return META_SCREEN_WAKE_TAKE;
++}
++
++static MetaScreenWakeFilter
++filter_pen (MetaScreenWake     *screen_wake,
++            const ClutterEvent *event,
++            gboolean            dark)
++{
++  ClutterEventType type = clutter_event_type (event);
++  ClutterInputDevice *device = clutter_event_get_source_device (event);
++  double mm_per_px = FALLBACK_MM_PER_PX;
++  gboolean is_tip;
++
++  is_tip = (type == CLUTTER_BUTTON_PRESS || type == CLUTTER_BUTTON_RELEASE) &&
++           clutter_event_get_button (event) == CLUTTER_BUTTON_PRIMARY;
++
++  if (!is_on_a_screen (screen_wake, device, &mm_per_px))
++    return META_SCREEN_WAKE_PASS;
++
++  /* Coming into and going out of range are never taken, or the screens turn
++   * on in between and clients, and meta-wayland-tablet-tool.c, see one
++   * without the other. On a dark screen neither counts as activity. */
++  if (type == CLUTTER_PROXIMITY_IN || type == CLUTTER_PROXIMITY_OUT)
++    {
++      if (type == CLUTTER_PROXIMITY_OUT && screen_wake->pen_tip_taken)
++        {
++          screen_wake->pen_tip_taken = FALSE;
++          meta_wake_gesture_reset (&screen_wake->gesture);
++        }
++
++      return dark && screen_wake->enabled ? META_SCREEN_WAKE_PASS_QUIETLY
++                                          : META_SCREEN_WAKE_PASS;
++    }
++
++  if (screen_wake->pen_tip_taken)
++    {
++      if (is_tip && type == CLUTTER_BUTTON_RELEASE)
++        {
++          screen_wake->pen_tip_taken = FALSE;
++          if (dark)
++            feed (screen_wake, event, CONTACT_UP, mm_per_px);
++        }
++      else if (type == CLUTTER_MOTION && dark)
++        {
++          feed (screen_wake, event, CONTACT_MOTION, mm_per_px);
++        }
++
++      return META_SCREEN_WAKE_TAKE;
++    }
++
++  if (!dark || !screen_wake->enabled)
++    return META_SCREEN_WAKE_PASS;
++
++  /* The pen was on the glass when the screens turned off: its client sees
++   * the stroke end, and that does not wake the screens. */
++  if (screen_wake->pen_tip_down && !(is_tip && type == CLUTTER_BUTTON_PRESS))
++    return META_SCREEN_WAKE_PASS_QUIETLY;
++
++  if (is_tip && type == CLUTTER_BUTTON_PRESS)
++    {
++      screen_wake->pen_tip_taken = TRUE;
++      feed (screen_wake, event, CONTACT_DOWN, mm_per_px);
++    }
++
++  /* Hovering and the barrel buttons are taken too: a pen near a dark screen
++   * does not wake it. */
++  return META_SCREEN_WAKE_TAKE;
++}
++
++MetaScreenWakeFilter
++meta_screen_wake_filter_event (MetaScreenWake     *screen_wake,
++                               const ClutterEvent *event)
++{
++  ClutterEventType type = clutter_event_type (event);
++  MetaScreenWakeFilter filter;
++  gboolean is_pen;
++  gboolean dark;
++
++  switch (type)
++    {
++    case CLUTTER_TOUCH_BEGIN:
++    case CLUTTER_TOUCH_UPDATE:
++    case CLUTTER_TOUCH_END:
++    case CLUTTER_TOUCH_CANCEL:
++      break;
++    case CLUTTER_BUTTON_PRESS:
++    case CLUTTER_BUTTON_RELEASE:
++    case CLUTTER_MOTION:
++    case CLUTTER_PROXIMITY_IN:
++    case CLUTTER_PROXIMITY_OUT:
++      if (!clutter_event_get_device_tool (event))
++        return META_SCREEN_WAKE_PASS;
++      break;
++    default:
++      return META_SCREEN_WAKE_PASS;
++    }
++
++  if (clutter_event_get_flags (event) & CLUTTER_EVENT_FLAG_SYNTHETIC)
++    return META_SCREEN_WAKE_PASS;
++
++  is_pen = clutter_event_get_device_tool (event) != NULL;
++  dark = screens_are_dark (screen_wake);
++
++  /* Whatever was half done when the screens turned on does not carry over
++   * to the next time they are off. */
++  if (dark != screen_wake->was_dark)
++    meta_wake_gesture_reset (&screen_wake->gesture);
++  screen_wake->was_dark = dark;
++
++  if (!dark && !screen_wake->pen_tip_taken &&
++      g_hash_table_size (screen_wake->taken_sequences) == 0)
++    filter = META_SCREEN_WAKE_PASS;
++  else if (is_pen)
++    filter = filter_pen (screen_wake, event, dark);
++  else
++    filter = filter_touch (screen_wake, event, dark);
++
++  /* Where the pen tip is, as far as clients know. */
++  if (is_pen && filter != META_SCREEN_WAKE_TAKE)
++    {
++      if ((type == CLUTTER_BUTTON_PRESS || type == CLUTTER_BUTTON_RELEASE) &&
++          clutter_event_get_button (event) == CLUTTER_BUTTON_PRIMARY)
++        screen_wake->pen_tip_down = type == CLUTTER_BUTTON_PRESS;
++      else if (type == CLUTTER_PROXIMITY_OUT)
++        screen_wake->pen_tip_down = FALSE;
++    }
++
++  return filter;
++}
+diff --git a/src/backends/meta-screen-wake.h b/src/backends/meta-screen-wake.h
+new file mode 100644
+index 0000000..19396a5
+--- /dev/null
++++ b/src/backends/meta-screen-wake.h
+@@ -0,0 +1,36 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Double tap to wake. While the screens are powered off, touches and pen
++ * contacts on a screen's own touchscreen or pen digitizer are kept from
++ * clients and do not count as activity; a double tap counts as activity, so
++ * whatever turned the screens off for inactivity turns them back on.
++ */
++
++#pragma once
++
++#include "backends/meta-backend-types.h"
++#include "clutter/clutter.h"
++#include "meta/meta-backend.h"
++
++MetaScreenWake * meta_screen_wake_new (MetaBackend *backend);
++
++void meta_screen_wake_free (MetaScreenWake *screen_wake);
++
++/* Whether "double-tap-to-wake" is on. The input mapper then leaves the
++ * built-in touchscreen enabled when the screens turn off. */
++gboolean meta_screen_wake_is_enabled (MetaScreenWake *screen_wake);
++
++typedef enum
++{
++  /* Not ours: handle it as usual. */
++  META_SCREEN_WAKE_PASS,
++  /* The end of a contact that began before the screens turned off: clients
++   * get it, the idle monitor does not. */
++  META_SCREEN_WAKE_PASS_QUIETLY,
++  /* Taken: it goes no further, not even to the idle monitor. */
++  META_SCREEN_WAKE_TAKE,
++} MetaScreenWakeFilter;
++
++MetaScreenWakeFilter meta_screen_wake_filter_event (MetaScreenWake     *screen_wake,
++                                                    const ClutterEvent *event);
+diff --git a/src/backends/meta-wake-gesture.c b/src/backends/meta-wake-gesture.c
+new file mode 100644
+index 0000000..b5401da
+--- /dev/null
++++ b/src/backends/meta-wake-gesture.c
+@@ -0,0 +1,109 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "config.h"
++
++#include "backends/meta-wake-gesture.h"
++
++#include <math.h>
++
++void
++meta_wake_gesture_reset (MetaWakeGesture *gesture)
++{
++  *gesture = (MetaWakeGesture) { 0 };
++}
++
++void
++meta_wake_gesture_down (MetaWakeGesture *gesture,
++                        int64_t          time_us,
++                        double           x_mm,
++                        double           y_mm)
++{
++  gesture->n_contacts++;
++
++  if (gesture->n_contacts > 1)
++    {
++      gesture->spoiled = TRUE;
++      gesture->have_first = FALSE;
++      return;
++    }
++
++  /* Every contact had lifted: start clean. */
++  gesture->spoiled = FALSE;
++  gesture->moved = FALSE;
++  gesture->down_us = time_us;
++  gesture->down_x = x_mm;
++  gesture->down_y = y_mm;
++
++  if (gesture->have_first &&
++      time_us - gesture->first_up_us > META_WAKE_GESTURE_GAP_MAX_US)
++    gesture->have_first = FALSE;
++}
++
++void
++meta_wake_gesture_motion (MetaWakeGesture *gesture,
++                          double           x_mm,
++                          double           y_mm)
++{
++  if (gesture->n_contacts != 1 || gesture->moved)
++    return;
++
++  if (hypot (x_mm - gesture->down_x, y_mm - gesture->down_y) >
++      META_WAKE_GESTURE_TAP_SLOP_MM)
++    gesture->moved = TRUE;
++}
++
++void
++meta_wake_gesture_cancel (MetaWakeGesture *gesture)
++{
++  if (gesture->n_contacts > 0)
++    gesture->n_contacts--;
++
++  gesture->spoiled = TRUE;
++  gesture->have_first = FALSE;
++}
++
++gboolean
++meta_wake_gesture_up (MetaWakeGesture *gesture,
++                      int64_t          time_us)
++{
++  int64_t gap_us;
++
++  if (gesture->n_contacts == 0)
++    return FALSE;
++
++  gesture->n_contacts--;
++
++  if (gesture->spoiled)
++    return FALSE;
++
++  if (gesture->moved ||
++      time_us - gesture->down_us > META_WAKE_GESTURE_TAP_MAX_US)
++    {
++      gesture->have_first = FALSE;
++      return FALSE;
++    }
++
++  if (gesture->have_first)
++    {
++      gap_us = gesture->down_us - gesture->first_up_us;
++
++      if (gap_us >= META_WAKE_GESTURE_GAP_MIN_US &&
++          gap_us <= META_WAKE_GESTURE_GAP_MAX_US &&
++          hypot (gesture->down_x - gesture->first_x,
++                 gesture->down_y - gesture->first_y) <=
++          META_WAKE_GESTURE_SPOT_MM)
++        {
++          meta_wake_gesture_reset (gesture);
++          return TRUE;
++        }
++    }
++
++  gesture->have_first = TRUE;
++  gesture->first_up_us = time_us;
++  gesture->first_x = gesture->down_x;
++  gesture->first_y = gesture->down_y;
++
++  return FALSE;
++}
+diff --git a/src/backends/meta-wake-gesture.h b/src/backends/meta-wake-gesture.h
+new file mode 100644
+index 0000000..d1040e1
+--- /dev/null
++++ b/src/backends/meta-wake-gesture.h
+@@ -0,0 +1,60 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Double tap to wake: the gesture itself, kept free of any backend state so
++ * it can be tested on its own. Positions are in millimetres on the screen,
++ * times in microseconds.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <stdint.h>
++
++/* A tap is a single contact lifted within this time... */
++#define META_WAKE_GESTURE_TAP_MAX_US (250 * 1000)
++/* ...that moved no further than this from where it touched down. */
++#define META_WAKE_GESTURE_TAP_SLOP_MM 4.0
++/* The second tap touches down within this time of the first one lifting, */
++#define META_WAKE_GESTURE_GAP_MAX_US (300 * 1000)
++/* but not sooner than this (contact chatter is not a second tap), */
++#define META_WAKE_GESTURE_GAP_MIN_US (40 * 1000)
++/* and within this distance of where the first one touched down. */
++#define META_WAKE_GESTURE_SPOT_MM 12.0
++
++typedef struct _MetaWakeGesture
++{
++  int n_contacts;
++
++  /* Two contacts at once, a cancelled contact (libinput's palm rejection)
++   * or a drag: nothing counts until every contact has lifted. */
++  gboolean spoiled;
++
++  int64_t down_us;
++  double down_x;
++  double down_y;
++  gboolean moved;
++
++  gboolean have_first;
++  int64_t first_up_us;
++  double first_x;
++  double first_y;
++} MetaWakeGesture;
++
++void meta_wake_gesture_reset (MetaWakeGesture *gesture);
++
++void meta_wake_gesture_down (MetaWakeGesture *gesture,
++                             int64_t          time_us,
++                             double           x_mm,
++                             double           y_mm);
++
++void meta_wake_gesture_motion (MetaWakeGesture *gesture,
++                               double           x_mm,
++                               double           y_mm);
++
++/* A contact went away without lifting (libinput cancels palms). */
++void meta_wake_gesture_cancel (MetaWakeGesture *gesture);
++
++/* TRUE when this lift completes a double tap; the gesture starts over. */
++gboolean meta_wake_gesture_up (MetaWakeGesture *gesture,
++                               int64_t          time_us);
+diff --git a/src/core/events.c b/src/core/events.c
+index 683599a..e5c4a76 100644
+--- a/src/core/events.c
++++ b/src/core/events.c
+@@ -28,6 +28,7 @@
+ #include "backends/meta-cursor-tracker-private.h"
+ #include "backends/meta-dnd-private.h"
+ #include "backends/meta-idle-manager.h"
++#include "backends/meta-screen-wake.h"
+ #include "compositor/compositor-private.h"
+ #include "compositor/meta-window-actor-private.h"
+ #include "core/display-private.h"
+@@ -132,6 +133,7 @@ meta_display_handle_event (MetaDisplay        *display,
+   MetaTabletActionMapper *mapper;
+   MetaWaylandCompositor *wayland_compositor;
+   MetaWaylandTextInput *wayland_text_input = NULL;
++  MetaScreenWakeFilter screen_wake_filter;
+   uint32_t time_ms;
+ 
+   wayland_compositor = meta_context_get_wayland_compositor (context);
+@@ -147,6 +149,13 @@ meta_display_handle_event (MetaDisplay        *display,
+ 
+   event_type = clutter_event_type (event);
+ 
++  /* Touches and pen contacts on a dark screen are double tap to wake's. */
++  screen_wake_filter =
++    meta_screen_wake_filter_event (meta_backend_get_screen_wake (backend),
++                                   event);
++  if (screen_wake_filter == META_SCREEN_WAKE_TAKE)
++    return CLUTTER_EVENT_STOP;
++
+   if (meta_display_process_captured_input (display, event))
+     return CLUTTER_EVENT_STOP;
+ 
+@@ -219,7 +228,8 @@ meta_display_handle_event (MetaDisplay        *display,
+   if (event_type != CLUTTER_DEVICE_ADDED &&
+       event_type != CLUTTER_DEVICE_REMOVED)
+     {
+-      handle_idletime_for_event (display, event);
++      if (screen_wake_filter != META_SCREEN_WAKE_PASS_QUIETLY)
++        handle_idletime_for_event (display, event);
+     }
+   else
+     {
+diff --git a/src/meson.build b/src/meson.build
+index 782d246..e64a2a9 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -222,6 +222,10 @@ mutter_sources = [
+   'backends/meta-input-settings.c',
+   'backends/meta-scroll-scale.c',
+   'backends/meta-scroll-scale.h',
++  'backends/meta-screen-wake.c',
++  'backends/meta-screen-wake.h',
++  'backends/meta-wake-gesture.c',
++  'backends/meta-wake-gesture.h',
+   'backends/meta-input-settings-private.h',
+   'backends/meta-keymap-description.c',
+   'backends/meta-keymap-description-private.h',
+diff --git a/src/tests/wake-gesture-test.c b/src/tests/wake-gesture-test.c
+new file mode 100644
+index 0000000..f66193f
+--- /dev/null
++++ b/src/tests/wake-gesture-test.c
+@@ -0,0 +1,157 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Double tap to wake. Built and run by the package's %check, which requires
++ * every test below to report ok.
++ */
++
++#include "config.h"
++
++#include "backends/meta-wake-gesture.h"
++
++#define MS(ms) ((int64_t) (ms) * 1000)
++
++/* One clean tap at (x, y) from @down_ms to @up_ms. */
++static gboolean
++tap (MetaWakeGesture *gesture,
++     int64_t          down_ms,
++     int64_t          up_ms,
++     double           x,
++     double           y)
++{
++  meta_wake_gesture_down (gesture, MS (down_ms), x, y);
++  meta_wake_gesture_motion (gesture, x + 0.5, y - 0.5);
++  return meta_wake_gesture_up (gesture, MS (up_ms));
++}
++
++static void
++test_double_tap_wakes (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_true (tap (&gesture, 1250, 1320, 104, 63));
++
++  /* It starts over: a third tap is a first tap again. */
++  g_assert_false (tap (&gesture, 1500, 1560, 104, 63));
++}
++
++static void
++test_single_tap_does_nothing (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_false (tap (&gesture, 5000, 5080, 100, 60));
++}
++
++static void
++test_slow_second_tap_starts_over (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  /* 301 ms after the first lift: a new first tap... */
++  g_assert_false (tap (&gesture, 1381, 1440, 100, 60));
++  /* ...which the next quick tap completes. */
++  g_assert_true (tap (&gesture, 1600, 1650, 100, 60));
++}
++
++static void
++test_chatter_is_not_a_second_tap (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_false (tap (&gesture, 1100, 1130, 100, 60));
++}
++
++static void
++test_far_apart_taps_do_nothing (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_false (tap (&gesture, 1200, 1280, 113, 60));
++}
++
++static void
++test_long_press_does_nothing (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_false (tap (&gesture, 1200, 1460, 100, 60));
++  g_assert_false (tap (&gesture, 1600, 1650, 100, 60));
++}
++
++static void
++test_drag_does_nothing (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  meta_wake_gesture_down (&gesture, MS (1200), 100, 60);
++  meta_wake_gesture_motion (&gesture, 105, 60);
++  g_assert_false (meta_wake_gesture_up (&gesture, MS (1260)));
++}
++
++/* A palm or a bag: several contacts at once never wake, and the taps that
++ * follow have to start from scratch once everything lifted. */
++static void
++test_second_contact_spoils (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  meta_wake_gesture_down (&gesture, MS (1200), 100, 60);
++  meta_wake_gesture_down (&gesture, MS (1210), 140, 90);
++  g_assert_false (meta_wake_gesture_up (&gesture, MS (1250)));
++  g_assert_false (meta_wake_gesture_up (&gesture, MS (1260)));
++  g_assert_false (tap (&gesture, 1400, 1450, 100, 60));
++  g_assert_true (tap (&gesture, 1600, 1650, 100, 60));
++}
++
++static void
++test_cancelled_contact_spoils (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  meta_wake_gesture_down (&gesture, MS (1200), 100, 60);
++  meta_wake_gesture_cancel (&gesture);
++  g_assert_cmpint (gesture.n_contacts, ==, 0);
++  g_assert_false (tap (&gesture, 1300, 1350, 100, 60));
++  g_assert_true (tap (&gesture, 1500, 1550, 100, 60));
++}
++
++static void
++test_unmatched_lift_is_ignored (void)
++{
++  MetaWakeGesture gesture = { 0 };
++
++  /* A contact that began before the screen went dark lifts. */
++  g_assert_false (meta_wake_gesture_up (&gesture, MS (900)));
++  g_assert_false (tap (&gesture, 1000, 1080, 100, 60));
++  g_assert_true (tap (&gesture, 1200, 1280, 100, 60));
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/wake-gesture/double-tap", test_double_tap_wakes);
++  g_test_add_func ("/wake-gesture/single-tap", test_single_tap_does_nothing);
++  g_test_add_func ("/wake-gesture/slow-second-tap", test_slow_second_tap_starts_over);
++  g_test_add_func ("/wake-gesture/chatter", test_chatter_is_not_a_second_tap);
++  g_test_add_func ("/wake-gesture/far-apart", test_far_apart_taps_do_nothing);
++  g_test_add_func ("/wake-gesture/long-press", test_long_press_does_nothing);
++  g_test_add_func ("/wake-gesture/drag", test_drag_does_nothing);
++  g_test_add_func ("/wake-gesture/second-contact", test_second_contact_spoils);
++  g_test_add_func ("/wake-gesture/cancelled-contact", test_cancelled_contact_spoils);
++  g_test_add_func ("/wake-gesture/unmatched-lift", test_unmatched_lift_is_ignored);
++
++  return g_test_run ();
++}
+-- 
+2.47.0
+

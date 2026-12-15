@@ -43,6 +43,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from .structure_adapt import arrow_keys, children  # noqa: E402
 
@@ -202,7 +203,7 @@ class TableHeader(Gtk.Box):
             cell.set_child(line)
             cell.update_property([Gtk.AccessibleProperty.LABEL], [column.label])
             cell.update_property([Gtk.AccessibleProperty.SORT], [_sort_value(None)])
-            cell.connect("clicked", lambda _b, k=column.key: self.activate_column(k))
+            cell.connect("clicked", weakly(self, lambda self, _b, k=column.key: self.activate_column(k)))
         if column.end:
             cell.add_css_class("end")
         cell.set_hexpand(column.expand)

@@ -47,10 +47,11 @@ except ImportError:  # an older kit: links open in the browser, and parts are no
     def set_code_field(_field,**_kw):pass
 from .phone_contract import BUS,PATH
 from .connect_pages import OverviewMixin,style as overview_style
+from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
-from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
-    format_phone as connect_format_phone,
+from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,profile_subtitles,provider_name,
+    format_phone as connect_format_phone,not_synced_text,paused_question,secrets_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
 APP_ID='org.projectluma.Connect'
@@ -571,25 +572,27 @@ STYLE='''
 '''
 
 
-class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
+class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
     def __init__(self,application):
         handheld=AppContext.from_environment().presentation is PresentationMode.FULLSCREEN
         super().__init__(application=application,app_id=APP_ID,title='Luma Connect',
             icon_name=APP_ID,commands=CommandRegistry(()),
             default_width=940,default_height=660,minimum_width=360 if handheld else 560,minimum_height=440)
-        self.state=None;self.proxy=None;self.closed=False;self.handheld=handheld;self.compact=handheld
+        self.state=None;self.proxy=None;self.closed=False;self.missed=False;self.handheld=handheld;self.compact=handheld
         self.panel=self.recall('panel','account')
         if self.panel not in {key for key,*_ in PANELS}:self.panel='account'
         if self.panel in {'sync','devices'}:self.panel='home'
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
+        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
         self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
         self.set_body(self.toasts)
         self.connect('close-request',self._close)
         # Copy and the phone actions follow the posture (TV or not) live.
-        self.connect('notify::tv-posture',lambda *_:self.shape is not None and (setattr(self,'shape',None),self._update()))
+        self.connect('notify::tv-posture',lambda *_:self.shape is not None and not (self.shape=='account' and getattr(self,'built_tv',None)==self.ov_tv())
+                     and (setattr(self,'shape',None),self._update()))
         self.breakpoint=Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 639px'))
         self.breakpoint.connect('apply',lambda *_:self._layout_changed(True))
         self.breakpoint.connect('unapply',lambda *_:self._layout_changed(False))
@@ -606,13 +609,26 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION,Gio.DBusProxyFlags.NONE,None,
             BUS,PATH,BUS,None,self._connected)
         self._refresh_cloud()
-        self.cloud_timer=GLib.timeout_add_seconds(CLOUD_REFRESH_SECONDS,self._cloud_tick)
+        self.cloud_timer=0
         self._ov_start()
+        # A window nobody sees (kept ready for a quick launch, or not shown yet) loads once, then
+        # leaves what changes alone until it is shown.
+        self.connect('map',self._shown);self.connect('unmap',self._hidden)
 
     def _close(self,*_):
-        self.closed=True
-        if self.cloud_timer:GLib.source_remove(self.cloud_timer);self.cloud_timer=0
+        self.closed=True;self._hidden()
         return False
+    def _shown(self,*_):
+        if self.closed:return
+        if not self.cloud_timer:self.cloud_timer=GLib.timeout_add_seconds(CLOUD_REFRESH_SECONDS,self._cloud_tick)
+        if self.missed:self.missed=False;self._refresh();self._refresh_cloud();self._ov_refresh()
+    def _hidden(self,*_):
+        if self.cloud_timer:GLib.source_remove(self.cloud_timer);self.cloud_timer=0
+        self.missed=True
+    def _unseen(self):
+        """Nobody sees the window: what changed is read when it is shown."""
+        if self.get_mapped():return False
+        self.missed=True;return True
 
     def _loading(self):
         if self.shape is None and not self.closed:
@@ -652,7 +668,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if not self.proxy.get_name_owner():self._unavailable()
         else:self._refresh()
     def _refresh(self):
-        if not self.proxy or self.closed:return
+        if not self.proxy or self.closed or (self.state is not None and self._unseen()):return
         self.request_serial=getattr(self,'request_serial',0)+1;serial=self.request_serial
         def received(proxy,result):
             if self.closed or serial!=self.request_serial:return
@@ -674,7 +690,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
     # ── Luma Connect ───────────────────────────────────────────────────────
     def _cloud_tick(self):
         if self.closed:return GLib.SOURCE_REMOVE
-        if self.is_visible() and not self.cloud_busy:self._refresh_cloud()
+        if not self.cloud_busy:self._refresh_cloud()
         return GLib.SOURCE_CONTINUE
     def _refresh_cloud(self):
         if self.closed or self.cloud_loading:return
@@ -687,6 +703,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             if report is not None:self.cloud=report
             self.cloud_problem=problem or ((report or {}).get('problem') or '')
             self._update()
+            self._offer_paused()
         self.cloud_sync.status(received)
     def _cloud_connected(self):
         return bool(self.cloud and self.cloud.get('signed_in'))
@@ -717,12 +734,26 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if shape!=self.shape:
             self.shape=shape;self.page_key=None
             {'account':self._build_account_shell,'phones-only':self._build_phones_only,'welcome':self._build_welcome}[shape]()
+            self._open_paused()
             return
         if shape=='account':
-            self._sync_sidebar();self._render_page()
+            self._sync_sidebar()
+            if self.ov and self.panel in {'sync','devices'}:self.select_panel('home')   # the plain places, until the Overview came
+            self._render_page();self._open_paused()
             if getattr(self,'relay_refresh',None):self.relay_refresh()
         elif shape=='phones-only':
             self._render_page()
+
+    def show_paused(self):
+        """The rows of what isn't syncing because of its account, for a click on their notification: on the Overview,
+        or on the Syncing page of an account without it. As soon as it's known which of the two this account has."""
+        self.paused_wanted=True;self._open_paused()
+
+    def _open_paused(self):
+        if not self.paused_wanted or self.shape!='account' or not (self.ov or self.cloud):return
+        self.paused_wanted=False
+        if self.ov:self.select_panel('home')
+        elif self._cloud_connected():self.select_panel('sync')
 
     def _render(self):
         """Kept for callers and fixtures that set state directly."""
@@ -849,7 +880,10 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         a page under Overview."""
         from luma_appkit import ActionCenter,SidebarToggle,ToastHost,TextButton
         self.title_bar.set_visible(not self.handheld)
-        self.sidebar=NavigationSidebar(variant='places');self.sidebar.set_name('cn-sidebar');self.sidebar.add_css_class('cn-side')
+        tv=self.built_tv=self.ov_tv();self.tv_style()
+        # On a TV the kit's frame lifts the sidebar into the floating island: plain destinations, a section a hairline.
+        self.sidebar=NavigationSidebar() if tv else NavigationSidebar(variant='places')
+        self.sidebar.set_name('cn-sidebar');self.sidebar.add_css_class('cn-side')
         self.rows={}
         self.account_card=Gtk.Button();self.account_card.add_css_class('cn-me')
         self.account_card.connect('clicked',lambda *_:self.ov_go('account') if self.ov else self.select_panel('account'))
@@ -868,23 +902,34 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.places_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Places')
         self.places_button.add_css_class('cn-float');self.places_button.add_css_class('places')
         self.places_button.update_property([Gtk.AccessibleProperty.LABEL],['Places'])
-        self.places_button.connect('clicked',lambda *_:self.sidebar_toggle.toggle())
+        self.places_button.connect('clicked',lambda *_:self.sidebar_toggle is not None and self.sidebar_toggle.toggle())
         overlay.add_overlay(self.places_button)
         self.back_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Back')
         self.back_button.add_css_class('cn-float')
         self.back_button.set_child(Gtk.Image(icon_name='lumaui-chevron-left-symbolic'))
         self.back_button.connect('clicked',lambda *_:self.ov_go('home') if self.ov else self.select_panel('account'))
         overlay.add_overlay(self.back_button)
-        island.append(overlay)
-        self.host=ToastHost(island)
-        self.ov_center=ActionCenter().attach(self.host);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
-        body=Gtk.Box();body.append(self.sidebar);body.append(self.host)
+        if tv:
+            # The TV frame takes the island beside the sidebar; toasts centre on the page. No standing bar on a TV
+            # (Sync now is the hero's): tv.html.
+            self.host=ToastHost(overlay);island.append(self.host);self.ov_center=None
+            body=Gtk.Box();body.append(self.sidebar);body.append(island)
+        else:
+            island.append(overlay)
+            self.host=ToastHost(island)
+            self.ov_center=ActionCenter().attach(self.host);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
+            body=Gtk.Box();body.append(self.sidebar);body.append(self.host)
         self.toasts.set_child(body)
-        self.sidebar_toggle=SidebarToggle(self.sidebar,drawer_below=640)
-        self.sidebar_toggle.set_control_visible(False)
-        self.title_bar.pack_start(self.sidebar_toggle)
+        old_toggle=getattr(self,'sidebar_toggle',None)
+        if old_toggle is not None and old_toggle.get_parent() is not None:self.title_bar.remove(old_toggle)
+        if tv:self.sidebar_toggle=None  # the TV frame's island stands beside the page (a drawer's revealer would hide it from the frame)
+        else:
+            self.sidebar_toggle=SidebarToggle(self.sidebar,drawer_below=640)
+            self.sidebar_toggle.set_control_visible(False)
+            self.title_bar.pack_start(self.sidebar_toggle)
         self._sync_sidebar()
         self._place_chrome()
+        if tv and 'home' in self.rows:self.select_panel('home');return  # a TV opens on Overview (tv.html)
         self.select_panel(self.panel if (self.panel in self.rows or self.panel=='account') else ('home' if 'home' in self.rows else 'account'))
 
     def _place_chrome(self):
@@ -899,18 +944,25 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
 
     def _panels(self):
         if self.ov:return [(key,label,icon,'',trailing) for key,label,icon,trailing in self.ov_rows()]
-        glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone'}
-        return [(key,label,glyphs.get(key,'circle'),'','') for key,label,_icon in PANELS if key!='account']
+        glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone','account':'user'}
+        found=len(self._held_rows()) if self._cloud_connected() else 0
+        # On a TV the account card steps aside with the sidebar's header: the account is the island's first row.
+        return [(key,label,glyphs.get(key,'circle'),'',('count',found) if key=='sync' else '') for key,label,_icon in PANELS if key!='account' or self.ov_tv()]
 
     def _fill_sidebar(self):
-        from luma_appkit import SidebarRow,RowLead
+        from luma_appkit import SidebarRow,RowLead,NavigationRow
         self.sidebar.clear();self.rows={};self.sidebar_shape=self._sidebar_shape()
+        tv=self.ov_tv()
         for key,label,icon,_subtitle,trailing in self._panels():
             if key.startswith('dev:') and not any(k.startswith('dev:') for k in self.rows):self.sidebar.append_section('Devices')
             glyph=icon.removeprefix('luma-connect-').removesuffix('-symbolic') if icon else 'circle'
-            row=SidebarRow(label,lead=RowLead.icon(glyph))
-            trail=self._row_trail(trailing)
-            if trail is not None:row.set_trail(trail)
+            if tv:
+                # The island's rows carry destinations only: the lead and the name (tv.html .tv-island .row).
+                row=NavigationRow(label,icon_name=f'lumaui-{glyph}-symbolic')
+            else:
+                row=SidebarRow(label,lead=RowLead.icon(glyph))
+                trail=self._row_trail(trailing)
+                if trail is not None:row.set_trail(trail)
             row.panel=key;self.sidebar.append_row(row);self.rows[key]=row
         self._fill_account_card()
 
@@ -926,7 +978,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         return None
 
     def _sidebar_shape(self):
-        return [(p[0],p[1],p[4]) for p in self._panels()]+[self._account_name(),json.dumps((self.ov or {}).get('storage'),sort_keys=True)]
+        return [(p[0],p[1],p[4]) for p in self._panels()]+[self._account_name(),json.dumps((self.ov or {}).get('storage'),sort_keys=True),self.ov_tv()]
 
     def _fill_account_card(self):
         line=Gtk.Box()
@@ -959,7 +1011,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if self.ov:text=''
         elif self._cloud_connected():
             last=self._last_sync()
-            text=when_text(last,prefix='Synced ') if last else 'Waiting for the first sync'
+            text=when_text(last,prefix='Synced ') if last else not_synced_text((self.cloud or {}).get('services'))
             if not (self.cloud or {}).get('reachable',True):text='Offline · '+text.lower() if last else 'Offline'
         elif self._relay_signed_in():text='Luma Connect isn’t connected'
         else:text=''
@@ -982,7 +1034,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.panel=panel;self.ov_place=panel;self.ov_selected=None
         if not panel.startswith('dev:'):self.remember('panel',panel)
         self._mark_place()
-        if self.compact and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
+        if self.compact and self.sidebar_toggle is not None and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
         self.page_key=None;self._place_chrome();self._render_page()
 
     def _selected(self,_list,row):
@@ -1005,6 +1057,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.page_key=key
         page={'account':self._account_page,'sync':self._sync_page,'devices':self._devices_page,'phones':self._phones_page}[panel]()
         page.panel=panel
+        if self.compact and self.shape=='account' and panel!='account':page.box.set_margin_top(102)   # under the floating Back, as box.cn-pagebox
         self.content_bin.set_child(page)
         if scroll:GLib.idle_add(lambda:(page.get_vadjustment().set_value(scroll),False)[1])
 
@@ -1075,7 +1128,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         services=[item for item in (self.cloud or {}).get('services',[])]
         on=sum(1 for item in services if item.get('enabled'))
         if self._cloud_connected():
-            self._link_row(overview,'Syncing',f'{on} of {len(services)} on' if services else 'Nothing to sync yet','luma-connect-sync-symbolic',lambda:self.select_panel('sync'))
+            paused=len(paused_services(services))
+            self._link_row(overview,'Syncing',f'{on} of {len(services)} on'+(f' · {paused} paused' if paused else '') if services else 'Nothing to sync yet','luma-connect-sync-symbolic',lambda:self.select_panel('sync'))
             count=len(self._cloud_devices())
             self._link_row(overview,'Devices','1 device' if count==1 else f'{count} devices','luma-connect-laptop-symbolic',lambda:self.select_panel('devices'))
         phones=(self.state or {}).get('companion_devices') or []
@@ -1225,6 +1279,55 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                 self.cloud_sync.sign_out('',done)
         dialog.connect('response',answered);dialog.present(self)
 
+    def _offer_paused(self):
+        """Opens a question by itself, once, while it has no answer: passwords and the like after the rest."""
+        cloud=self.cloud or {}
+        groups=[(secrets,answerable(self._ov_held(),unanswered=True,secrets=secrets)) for secrets in (False,True)]
+        secrets,items=next(((secrets,items) for secrets,items in groups if held_things(items)[0]),(False,[]))
+        key=((cloud.get('library_question') or {}).get('account'),((self.ov or {}).get('state') or {}).get('this_device'),
+            tuple(sorted(item['id'] for item in items)))
+        if items and key!=self.paused_offered and not self.cloud_busy and self.is_visible():
+            self.paused_offered=key
+            self._ask_paused(secrets)
+
+    def _ask_paused(self,secrets=False):
+        """Whose are these? Nothing is sent, received or deleted before an answer; closing keeps them here."""
+        cloud=self.cloud or {}
+        shown=cloud.get('library_question') or {}
+        # What luma-connect-syncd holds itself (apps, their files, settings) is in the same question; its part of the answer
+        # goes there, for the sign-in it was shown for. ``secrets``: the other question, about passwords, Wi-Fi networks and
+        # app sign-ins. "Sync Them" in the first one never gives those to an account.
+        state=(self.ov or {}).get('state') or {}
+        types={item['id'] for item in held_types(state)}
+        question=(secrets_question if secrets else paused_question)([item for item in self._ov_held() if item.get('id') in types or shown.get('account')],(cloud.get('account') or {}).get('name'),
+            device_noun() if device_noun else here(),later=True)
+        if question is None or self.paused_dialog is not None:return None
+        dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])
+        dialog.add_response('sync',question['sync']);dialog.add_response('keep',question['keep'])
+        dialog.set_response_appearance('keep',Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('keep');dialog.set_close_response('keep')
+        def answered(_dialog,response):
+            self.paused_dialog=None
+            choice='adopt' if response=='sync' else 'keep'
+            theirs=[item for item in question['services'] if item not in types]
+            mine=[item for item in question['services'] if item in types]
+            waiting,problems=[part for part in (theirs,mine) if part],[]
+            def done(problem):
+                waiting.pop()
+                if problem and problem not in problems:problems.append(problem)
+                if waiting:return
+                self.cloud_busy.discard('paused')
+                if self.closed:return
+                if problems:self._say(' '.join(problems))
+                self.paused_offered=None
+                self._refresh_cloud()
+            self.cloud_busy.add('paused')
+            if theirs:self.cloud_sync.answer(choice,shown,theirs,done)
+            if mine:self._ov_answer(choice,mine,state.get('this_device') or '',done)
+        dialog.connect('response',answered);self.paused_dialog=dialog
+        dialog.present(self)
+        return dialog
+
     # Syncing ──────────────────────────────────────────────────────────────
     def _sync_page(self):
         refresh=None
@@ -1244,7 +1347,14 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             if self.cloud_problem:
                 notice=Adw.PreferencesGroup();page.add(notice)
                 self._row(notice,'Needs attention',self.cloud_problem,'dialog-warning-symbolic')
+            found=self._held_rows()
+            if found:
+                look=Adw.PreferencesGroup(title='Needs a look');page.add(look)
+                for issue in found:
+                    row=self._row(look,issue['title'],issue['detail'],f"lumaui-{issue['icon']}-symbolic")
+                    if issue['action']:row.add_suffix(self._suffix_button(issue['action'],lambda do=issue['do']:self._ov_do(do)))
             group=Adw.PreferencesGroup();page.add(group)
+            asked={item['id'] for item in answerable(self.cloud.get('services'))}
             for item in self.cloud.get('services',[]):
                 row=Adw.ActionRow(title=item['name'],subtitle=service_subtitle(item),use_markup=False)
                 row.add_prefix(self._app_icon(SERVICE_APPS.get(item['id'],''),'luma-connect-cloud-symbolic'))
@@ -1254,7 +1364,10 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     switch=Gtk.Switch(active=bool(item.get('enabled')),valign=Gtk.Align.CENTER)
                     switch.update_property([Gtk.AccessibleProperty.LABEL],[item['name']])
                     switch.connect('notify::active',self._service_toggled,item)
-                    row.add_suffix(switch);row.set_activatable_widget(switch)
+                    row.add_suffix(switch)
+                    if item['id'] in asked:     # as ov_select: paused until that is answered, or answered with Keep and asked again
+                        row.set_activatable(True);row.connect('activated',lambda *_:self._ask_paused())
+                    else:row.set_activatable_widget(switch)
                 group.add(row)
         # Settings the relay account carries, when it has any this computer can use.
         state=self.state or {}
@@ -1272,7 +1385,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.syncing_now=True;self._render_page()
         def done(problem):
             self.syncing_now=False
-            self._say(f'Sync didn’t finish: {problem}' if problem else 'Everything is in step.')
+            self._say(f'Sync didn’t finish: {problem}' if problem else 'Everything that isn’t paused is in step.'
+                if paused_services((self.cloud or {}).get('services')) else 'Everything is in step.')
             self._refresh_cloud();self._render_page()
         self.cloud_sync.sync_now(done)
 
@@ -1615,8 +1729,13 @@ class ConnectApplication(Adw.Application):
             if os.path.isdir(here):Gtk.IconTheme.get_for_display(display).add_search_path(here)
             # The kit owns this sheet, so it follows the surface treatment.
             install_style()
-    def do_activate(self):
-        window=self.props.active_window or ConnectWindow(self);window.present()
+        # What a click on the notification of prairie_apps/connect_notice.py asks for, also of a Connect that isn't
+        # running: D-Bus starts it as a service (data/org.projectluma.Connect.service), without an activation.
+        paused=Gio.SimpleAction.new('paused',None)
+        paused.connect('activate',lambda *_:self.open_window().show_paused());self.add_action(paused)
+    def open_window(self):
+        window=self.props.active_window or ConnectWindow(self);window.present();return window
+    def do_activate(self):self.open_window()
 
 def main():
     import sys

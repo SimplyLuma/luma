@@ -5,7 +5,7 @@
 
 Name:           luma-nearbyd
 Version:        0.1.0
-Release:        1.luma.12%{?dist}
+Release:        1.luma.14%{?dist}
 Summary:        Nearby trust, discovery and sessions for Nearby sharing and Beam
 # luma-nearbyd: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki and untrusted ISC;
@@ -13,7 +13,7 @@ Summary:        Nearby trust, discovery and sessions for Nearby sharing and Beam
 # Unicode-3.0; memchr Unlicense OR MIT; rustix and linux-raw-sys with
 # LLVM-exception; zerocopy BSD-2-Clause OR Apache-2.0 OR MIT.
 License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Apache-2.0 OR ISC OR MIT) AND (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-nearbyd-source.sh: the crate with every dependency
 # vendored against Cargo.lock, so the build needs no network.

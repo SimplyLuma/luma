@@ -14,6 +14,7 @@ is read only when there is no DMI (phones), so a Surface whose device tree says
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 DEVICE_CLASSES = ("computer", "handheld", "tv")
@@ -60,6 +61,21 @@ def device_class(environment: dict[str, str] | None = None, *, root: Path = Path
     if chassis == "tv":
         return "tv"
     return "computer"
+
+
+def device_word(environment: dict[str, str] | None = None, *, root: Path = Path("/")) -> str:
+    """What a person calls it: computer, phone, tablet or TV."""
+    klass = device_class(environment, root=root)
+    if klass != "handheld":
+        return "TV" if klass == "tv" else "computer"
+    said = ""
+    for name in (*DECLARED, "etc/machine-info", "sys/firmware/devicetree/base/chassis-type", "sys/class/dmi/id/chassis_type"):
+        try:
+            said += " " + (root / name).read_bytes().replace(b"\0", b" ").decode("ascii", "replace").lower()
+        except OSError:
+            pass
+    words = re.split(r"[\s=\"']+", said)
+    return "tablet" if "tablet" in words or words[-2:-1] == ["30"] else "phone"
 
 
 def is_tv(environment: dict[str, str] | None = None) -> bool:

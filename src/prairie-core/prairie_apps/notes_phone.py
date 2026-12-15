@@ -55,6 +55,12 @@ def _when(raw_at, modified_at):
     return edited.strftime('%b %-d')
 
 
+def own_name() -> str:
+    """The name of whoever is signed in to this device; "You" where the system has none."""
+    name = GLib.get_real_name()
+    return name if name and name != 'Unknown' else GLib.get_user_name() or 'You'
+
+
 class NotesPhone:
     """Mixed into NotesLumaWindow: the phone shape, and redrawing when a window crosses 560."""
 
@@ -66,8 +72,9 @@ class NotesPhone:
         self.phone_folder = None
         self.phone_query = ''
         self._build_phone_list()
-        self.lists.append(self.phone_list_host)
-        self.phone_list_host.set_visible(False)
+        self.phone_lists = self._build_deleted_phone()
+        self.lists.append(self.phone_lists)
+        self.phone_lists.set_visible(False)
         self.phone_island = TitleIsland('Notes', '', lead='back', lead_label='All notes',
                                         on_lead=self._phone_back, grow=self._phone_details, grows='details')
         self.phone_island.set_name('nt-title-island')
@@ -285,6 +292,7 @@ class NotesPhone:
                 tree(folder.id, depth + 1)
         tree(None, 0)
         rows.append(PanelRow('New folder', icon='folder-plus', on_activate=self._new_folder_form))
+        rows.extend(self._deleted_phone_rows())
         self.phone_list_bar.grow('folders', panel_list(rows, label='Folders'), anchor=self.phone_folder_button)
 
     def _phone_pick_folder(self, folder_id):
@@ -367,7 +375,7 @@ class NotesPhone:
         for key in ['me'] + shares:
             person = people.get(key)
             name = 'You' if key == 'me' else (person.name if person else key)
-            face = PersonAvatar(person.name if person else 'Nick', 34,
+            face = PersonAvatar(person.name if person else own_name() if key == 'me' else key, 34,
                                 picture=getattr(person, 'picture', None), hue=getattr(person, 'hue', None))
             rows.append(PanelRow(name, lead=face, closes=False, appearance='person', live=raw.get('live') == key,
                                  subtitle='Owner' if key == 'me' else 'Here now' if raw.get('live') == key else 'Can edit'))
@@ -452,14 +460,7 @@ class NotesPhone:
         panel.set_name('nt-format-panel')
         panel.add_css_class('nt-format-panel')
         block = self.page.block_of_line(self.page.cursor_line())
-        current = 'heading' if 'heading' in block else 'quote' if 'quote' in block else 'text'
-        from luma_appkit import PanelChoices
-        styles = PanelChoices([('heading', 'Heading'), ('text', 'Text'), ('quote', 'Quote')],
-                              selected=current, on_choose=self._set_block_style, document_style=True)
-        styles.set_name('nt-format-styles')
-        for style, chip in styles.buttons.items():
-            chip.set_name('nt-format-' + style)
-        panel.append(styles)
+        panel.append(self._style_choices('nt-format-'))
         inline = self.page.inline_state()
         grid = Gtk.Grid(column_homogeneous=True, row_spacing=10)
         grid.add_css_class('nt-format-grid')
@@ -487,6 +488,7 @@ class NotesPhone:
 
     def _show_phone_page(self):
         listing = self.phone and self.phone_page == 'list'
+        self.phone_lists.set_visible(self.phone)
         self.phone_list_host.set_visible(self.phone)
         # On a phone the list is v71's #n-side; the folder tree steps aside under another name.
         self.sidebar.set_name('nt-tree' if self.phone else 'nt-sidebar')

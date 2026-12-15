@@ -15,10 +15,10 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 
 from ..providers import App, Catalogue, InstalledApp, Result
-from .store import Done, Store
+from .store import Done, Store, Work
 from .world import FORMS, CategoryInfo, Device, Done as DoneRow, Item, PendingUpdate, Story, SystemUpdate, World
 
 __all__ = ["LiveStore", "device_name", "world_from"]
@@ -204,10 +204,11 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
             runs = (*runs, "tv")
         apps.append(replace(app, category_key=_category(app), package_kind=_package_kind(app),
                             size_label=app.size_label or _size(app.download_bytes), runs=runs))
+    known = {a.app_id for a in apps}  # an update is drawn, and started, by its app's item
     pending = tuple(PendingUpdate(app_id, ("here",), record.version, update_label(record.version, record.update_version),
                                   _size(record.update_bytes),
                                   (record.update_summary,) if record.update_summary else ())
-                    for app_id, record in installed.items() if record.has_update)
+                    for app_id, record in installed.items() if record.has_update and app_id in known)
     store = tuple(a.app_id for a in apps if a.app_id in store_ids)
     popular, measured = _popular([a for a in apps if a.app_id in store_ids],
                                  tuple(seen.get(i, i) for i in curated), catalogue)
@@ -228,15 +229,33 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
 class LiveStore(Store):
     """Loads the real world and acts on it; `on_world(world)` runs whenever it changes."""
 
-    def __init__(self, on_world: Callable[[World], None]) -> None:
+    @classmethod
+    def of(cls, application, on_world: Callable[[World], None]) -> "LiveStore":
+        """The application's one store. It outlives the window: the application service stops what a
+        closed Depot had running, so Depot stays (without a window) until its work is done, and a
+        window opened meanwhile shows that work."""
+        store = getattr(application, "live_store", None)
+        if store is None:
+            store = application.live_store = cls(on_world, application)
+            run = getattr(application, "app_updates", None)
+            if run is not None:
+                run.tell()  # a background run that began before any window did
+        else:
+            store.on_world = on_world
+            store.reload()
+        return store
+
+    def __init__(self, on_world: Callable[[World], None], application=None) -> None:
         from ..native import providers
         self.on_world = on_world
+        self.application = application
+        self._held = False
+        self._cancellables: dict[str, Gio.Cancellable] = {}
+        self._followers: dict[str, list] = {}
         self.catalogue_provider, self.installer, self.host_client = providers()
         self.catalogue: Catalogue | None = None
         self.installed: dict[str, InstalledApp] = {}
-        self.busy: set[str] = set()
-        self.progress: dict[str, float] = {}
-        self.on_progress = None
+        self.work: dict[str, Work] = {}
         self.listings = None
         self.curated: tuple[str, ...] = ()
         from .catalogue_v1 import MediaCache
@@ -244,7 +263,8 @@ class LiveStore(Store):
         self._load_listings()
         try:
             from ..system_updates import SystemUpdates
-            self.system = SystemUpdates(self.rebuild)
+            self._system_seen = None
+            self.system = SystemUpdates(self._system_changed)
         except Exception:  # noqa: BLE001 - a missing agent leaves Luma's card out, nothing more
             self.system = None
         super().__init__(world_from(None, {}))
@@ -254,7 +274,7 @@ class LiveStore(Store):
 
     def reload(self) -> None:
         self.catalogue_provider.load_catalogue(self._catalogue)
-        self.installer.installed(self._installed)
+        self.check_installed()
 
     def _catalogue(self, result: Result) -> None:
         if result.ok:
@@ -264,7 +284,22 @@ class LiveStore(Store):
     def _installed(self, result: Result) -> None:
         if result.ok:
             self.installed = {record.app_id: record for record in result.value}
+            for app_id, work in tuple(self.work.items()):
+                record = self.installed.get(app_id)
+                if work.failed and (record is not None if work.kind == "install" else
+                                    record is None or (work.kind == "update" and not record.has_update)):
+                    self._set_work(app_id, None)  # it got there another way
             self.rebuild()
+
+    def check_installed(self) -> None:
+        """Read what is installed. When the remotes were to be asked and could not be reached, what is
+        installed here is still read, so an app updated meanwhile never stays in the list."""
+        def read(result: Result) -> None:
+            if not result.ok:
+                self.installer.installed(self._installed)
+            elif self.installed != {record.app_id: record for record in result.value}:
+                self._installed(result)  # asked often: the page is drawn again only for a change
+        self.installer.installed(read)
 
     def _load_listings(self) -> None:
         """The signed v1 catalogue in the background; without it the AppStream data stands alone."""
@@ -301,33 +336,141 @@ class LiveStore(Store):
         record = self.installed.get(app_id)
         return tuple(record.permission_changes) if record is not None else ()
 
-    def _finished(self, done: Done, words: str, item: Item | None = None, failed: str = "", event: str = ""):
-        def finished(result: Result) -> None:
-            if item is not None:
-                self.busy.discard(item.id)
+    # ── work: one state per item, whoever draws it ────────────────────────
+
+    def follow(self, item_id: str, moved: Callable[[Work], None]) -> Callable[[], None]:
+        self._followers.setdefault(item_id, []).append(moved)
+
+        def stop() -> None:
+            followers = self._followers.get(item_id, [])
+            if moved in followers:
+                followers.remove(moved)
+            if not followers:
+                self._followers.pop(item_id, None)
+        return stop
+
+    def _set_work(self, item_id: str, work: Work | None) -> None:
+        if work is None:
+            self.work.pop(item_id, None)
+        else:
+            self.work[item_id] = work
+        if self.application is not None and bool(self.busy) != self._held:
+            self._held = not self._held
+            (self.application.hold if self._held else self.application.release)()
+
+    def _begin(self, item: Item, kind: str) -> tuple[Callable, Gio.Cancellable]:
+        self._set_work(item.id, Work(kind))
+        cancellable = self._cancellables[item.id] = Gio.Cancellable()
+
+        def moved(progress) -> None:
+            if self._cancellables.get(item.id) is not cancellable:
+                return  # a late word from work that has ended
+            waited = self.work[item.id].waiting
+            work = self.work[item.id].moved(progress)
+            self._set_work(item.id, work)
+            if waited != work.waiting:
+                self.on_world(self.world)
+            for follower in tuple(self._followers.get(item.id, ())):
+                follower(work)
+        return moved, cancellable
+
+    def outside(self, app_id: str, work: Work) -> None:
+        """Work on an app that this store did not start (the background update run)."""
+        if app_id in self._cancellables:
+            return
+        known = self.work.get(app_id)
+        self._set_work(app_id, work)
+        if known is None or known.failed:
+            self.on_world(self.world)  # its button changes
+        for follower in tuple(self._followers.get(app_id, ())):
+            follower(work)
+
+    def outside_ended(self, app_id: str) -> None:
+        if app_id in self._cancellables:
+            return
+
+        def read(result: Result) -> None:
+            self._set_work(app_id, None)
             if result.ok:
-                self.installer.installed(lambda r: (self._installed(r), done(self.world, words)))
-                from .events import send
-                if item is not None and event:
-                    send(item, event)
+                self._installed(result)
             else:
-                done(self.world, failed or "That didn't work. Try again")
+                self.on_world(self.world)
+        self.installer.installed(read)
+
+    def can_cancel(self, item_id: str) -> bool:
+        cancellable = self._cancellables.get(item_id)
+        return cancellable is not None and not cancellable.is_cancelled() and self.work[item_id].kind != "uninstall"
+
+    def cancel(self, item_id: str) -> None:
+        cancellable = self._cancellables.get(item_id)
+        if cancellable is not None:
+            cancellable.cancel()
+
+    def _finished(self, done: Done, words: str, item: Item, failed: str, event: str = ""):
+        def finished(result: Result) -> None:
+            kind = self.work[item.id].kind if item.id in self.work else ""
+            cancelled = self._cancellables.pop(item.id, None)
+            if result.ok:
+                def read(records: Result) -> None:
+                    # Still shown as running until what is installed has been read: the button goes
+                    # from Installing… to Open, never back to Install in between.
+                    self._set_work(item.id, None)
+                    self._installed(records)
+                    done(self.world, words)
+                self.installer.installed(read)
+                from .events import send
+                if event:
+                    send(item, event)
+            elif cancelled is not None and cancelled.is_cancelled():
+                self._set_work(item.id, None)
+                done(self.world, "")
+            else:
+                why = getattr(result.error, "hint", "") or str(result.error or "") or f"{failed}."
+                if why.startswith(f"{item.name} "):  # it stands under the name
+                    why = why[len(item.name) + 1:]
+                    why = why[:1].upper() + why[1:]
+
+                def settle(records: Result | None = None) -> None:
+                    self._set_work(item.id, Work(kind, failed=why))
+                    if records is not None and records.ok:
+                        self._installed(records)  # forgets the failure of an update something else made
+                    done(self.world, f"{failed}. Try again" if item.id in self.work else "")
+                if kind == "update":
+                    self.installer.installed(settle)
+                else:
+                    settle()
+        finished._deliver_cancelled = True
         return finished
 
     def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None) -> None:
-        if item.app is None:
+        if item.app is None or item.id in self.busy:
             return
-        self.busy.add(item.id)
+        moved, cancellable = self._begin(item, "install")
         done(self.world, "")  # the key reads Installing… while it runs (17.2)
-        self.installer.install(item.app, lambda _p: None,
+        self.installer.install(item.app, moved,
                                self._finished(done, f"{item.name} was installed on {self.world.this_device.name}", item,
-                                              f"Couldn't install {item.name}. Try again", "install"))
+                                              f"Couldn't install {item.name}", "install"), cancellable)
+
+    def open(self, item: Item, failed: Callable[[str], None]) -> None:
+        """The installer opens it: Depot's sandbox sees no launcher of another app."""
+        words = f"Couldn't open {item.name}"
+        if hasattr(self.installer, "open"):
+            self.installer.open(item.id, lambda result: None if result.ok else failed(words))
+            return
+        from gi.repository import Gio
+        try:
+            self.installer.launch(item.id, Gio.AppLaunchContext())
+        except Exception:  # noqa: BLE001 - gone, or its launcher is broken: say so
+            failed(words)
 
     def uninstall(self, item: Item, device: str, done: Done) -> None:
-        self.busy.add(item.id)
+        if item.id in self.busy:
+            return
+        _moved, _cancellable = self._begin(item, "uninstall")
+        done(self.world, "")
         self.installer.remove(item.id, keep_data=True, callback=self._finished(
             done, f"{item.name} was uninstalled from {self.world.this_device.name}", item,
-            f"Couldn't uninstall {item.name}. Try again", "uninstall"))
+            f"Couldn't uninstall {item.name}", "uninstall"))
 
     # An update that asks for more (a permission added or widened) is held until the person approves it
     # on the app's page, under the changes it lists. Bulk, retry and background updates never approve
@@ -353,6 +496,8 @@ class LiveStore(Store):
 
     def update(self, item: Item, devices: tuple[str, ...], done: Done, *, approve: bool = False) -> None:
         from luma_installer import depot_autoupdate
+        if item.id in self.busy:
+            return
         record = self.installed.get(item.id)
         if record is None or not record.has_update or not record.update_commit or not record.commit:
             done(self.world, f"{item.name} changed. Check again before updating")
@@ -372,32 +517,20 @@ class LiveStore(Store):
             elif self.held(item.id):
                 done(self.world, f"{item.name} asks for more. Review it on its page")
                 return
-        self.busy.add(item.id)
-        self.progress[item.id] = 0.0
+        moved, cancellable = self._begin(item, "update")
         finished = self._finished(done, f"{item.name} was updated on {self.world.this_device.name}", item,
-                                  f"Couldn't update {item.name}. Try again", "update")
-
-        def moved(progress) -> None:
-            self.progress[item.id] = progress.fraction
-            if self.on_progress is not None:
-                self.on_progress(item.id, progress.fraction)
-
-        def ended(result) -> None:
-            self.progress.pop(item.id, None)
-            finished(result)
-
+                                  f"Couldn't update {item.name}", "update")
         done(self.world, "")  # the card reads Updating… with its progress while it runs
-        self.installer.update(item.id, moved, ended,
-                              None, expected_commit=record.update_commit, expected_installed_commit=record.commit,
+        self.installer.update(item.id, moved, finished,
+                              cancellable, expected_commit=record.update_commit, expected_installed_commit=record.commit,
                               **extra)
 
     def update_all(self, done: Done) -> None:
-        ready = [entry for entry in self.world.pending if not self.held(entry.app)]
+        ready, held = self.waiting(), sum(1 for entry in self.world.pending if self.held(entry.app))
         for entry in ready:
             item = self.world.item("app", entry.app)
             if item is not None:
                 self.update(item, entry.devices, lambda world, _w: self.on_world(world))
-        held = len(self.world.pending) - len(ready)
         words = f"Updating {len(ready)} app{'s' if len(ready) != 1 else ''}"
         if held:
             words += f". {held} ask{'s' if held == 1 else ''} for more; review on {'its' if held == 1 else 'their'} page"
@@ -409,6 +542,24 @@ class LiveStore(Store):
         self.reload()
 
     # ── Luma itself ───────────────────────────────────────────────────────
+
+    def _system_changed(self) -> None:
+        """The update service said something. Its progress alone moves the bar, not the page."""
+        state = self.system.state if getattr(self, "system", None) else None
+        seen = (replace(state, progress=0.0) if state is not None else None, getattr(self, "system", None)
+                and self.system.busy)
+        if seen == self._system_seen:
+            work = Work("update", state.progress if state is not None else 0.0, "Installing")
+            for follower in tuple(self._followers.get("luma", ())):
+                follower(work)
+            return
+        self._system_seen = seen
+        self.rebuild()
+
+    @property
+    def system_progress(self) -> float:
+        state = self.system.state if self.system else None
+        return state.progress if state is not None else 0.0
 
     @property
     def system_phase(self) -> str:

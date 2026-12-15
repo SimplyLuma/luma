@@ -1,0 +1,1747 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 13 Dec 2026 12:00:00 -0600
+Subject: [PATCH] backends/monitor: Let the scale of a display follow the
+ display
+
+A configuration for a combination of monitors that was never saved was
+made from preferred modes and default scales. The scale a monitor was
+using was only known to its MetaMonitor, for as long as that object
+lived and only for the exact mode it was set with, and wasn't recorded at
+all for the configuration a session starts with. So a panel used at 150%
+went back to the default next to a display it hadn't met: when the
+session started with it, when the panel's refresh rate wasn't the
+preferred one, and whenever the display itself had been away.
+
+Make such a configuration from how each display was last used: as it is
+now, or else as it was last saved, with whatever other displays. This
+covers the scale and the rotation, and the mode of a built-in panel. An
+external display starts with its preferred mode, as before: next to other
+displays, or through another dock or cable, the mode it last used may not
+work and leave it black. A configuration saved for the same monitors still
+decides everything, the mode included.
+
+A display is recognized by vendor, product and serial, so it may be on
+another connector, unless another connected display is the one that was
+there. Without an EDID only the connector identifies it. A scale the mode
+doesn't support becomes the closest one, for another resolution the one
+that keeps the same size of things. Positions follow from the resulting
+sizes. Built-in panels that follow the accelerometer keep their own
+rotation.
+
+A display has one scale: when a change of it is saved, the other saved
+configurations with the display in the same resolution get it too, and
+the displays next to it move along, unless that leaves them overlapping
+or apart. Saving anything else doesn't touch a scale that differs there.
+
+monitors.xml keeps its format; its configurations are now written in the
+order they were saved, the last one at the end. Copying a configuration
+also keeps its RGB range and color mode.
+
+/backends/monitor/display-settings covers new combinations, other
+connectors, chosen refresh rates, changes in either direction, identical
+displays, missing modes, the lid and mirroring.
+---
+ src/backends/meta-monitor-config-manager.c  | 431 +++++++++++-
+ src/backends/meta-monitor-config-store.c    | 171 +++--
+ src/backends/meta-monitor-config-store.h    |   7 +
+ src/backends/meta-monitor-config-utils.c    |   4 +-
+ src/backends/meta-monitor-manager-private.h |   2 +
+ src/backends/meta-monitor-manager.c         |  47 +-
+ src/tests/meson.build                       |  11 +
+ src/tests/monitor-display-settings-tests.c  | 695 ++++++++++++++++++++
+ 8 files changed, 1274 insertions(+), 94 deletions(-)
+ create mode 100644 src/tests/monitor-display-settings-tests.c
+
+diff --git a/src/backends/meta-monitor-config-manager.c b/src/backends/meta-monitor-config-manager.c
+index d9f5085..ad1bbe4 100644
+--- a/src/backends/meta-monitor-config-manager.c
++++ b/src/backends/meta-monitor-config-manager.c
+@@ -727,28 +727,25 @@ scale_logical_monitor_width (MetaLogicalMonitorLayoutMode  layout_mode,
+ }
+ 
+ static MetaLogicalMonitorConfig *
+-create_preferred_logical_monitor_config (MetaMonitorManager           *monitor_manager,
+-                                         MetaMonitor                  *monitor,
+-                                         int                           x,
+-                                         int                           y,
+-                                         float                         scale,
+-                                         MetaColorMode                 color_mode,
+-                                         MetaLogicalMonitorLayoutMode  layout_mode)
+-{
+-  MetaMonitorMode *mode;
++create_logical_monitor_config (MetaMonitor                  *monitor,
++                               MetaMonitorMode              *mode,
++                               MtkMonitorTransform           transform,
++                               int                           x,
++                               int                           y,
++                               float                         scale,
++                               MetaColorMode                 color_mode,
++                               MetaLogicalMonitorLayoutMode  layout_mode)
++{
+   int width, height;
+-  MtkMonitorTransform transform;
+   MetaMonitorConfig *monitor_config;
+   MetaLogicalMonitorConfig *logical_monitor_config;
+ 
+-  mode = meta_monitor_get_preferred_mode (monitor);
+   meta_monitor_mode_get_resolution (mode, &width, &height);
+   scale_logical_monitor_width (layout_mode, scale,
+                                width, height, &width, &height);
+ 
+   monitor_config = create_monitor_config (monitor, mode, color_mode);
+ 
+-  transform = get_monitor_transform (monitor_manager, monitor);
+   if (mtk_monitor_transform_is_rotated (transform))
+     {
+       int temp = width;
+@@ -812,23 +809,231 @@ get_relevant_configs (MetaMonitorConfigManager *config_manager)
+   return configs;
+ }
+ 
++static gboolean
++is_same_display (const MetaMonitorSpec *monitor_spec,
++                 const MetaMonitorSpec *other_monitor_spec)
++{
++  if (meta_monitor_spec_equals (monitor_spec, other_monitor_spec))
++    return TRUE;
++
++  /* Without an EDID, the connector is all there is to tell displays apart. A
++   * display without a serial number is the same as others of its model. */
++  if (g_str_equal (monitor_spec->vendor, "unknown") ||
++      g_str_equal (monitor_spec->product, "unknown"))
++    return FALSE;
++
++  return (g_str_equal (monitor_spec->vendor, other_monitor_spec->vendor) &&
++          g_str_equal (monitor_spec->product, other_monitor_spec->product) &&
++          g_str_equal (monitor_spec->serial, other_monitor_spec->serial));
++}
++
++/* Finds how a display is configured when it isn't mirroring another one. The
++ * display may have been connected some other way at the time. */
++static MetaLogicalMonitorConfig *
++find_own_logical_monitor_config (MetaMonitorConfigManager *config_manager,
++                                 MetaMonitorsConfig       *config,
++                                 MetaMonitorSpec          *monitor_spec)
++{
++  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
++  MetaLogicalMonitorConfig *found_logical_monitor_config = NULL;
++  GList *l;
++
++  for (l = config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
++
++      if (logical_monitor_config->monitor_configs->next)
++        continue;
++
++      if (meta_monitor_spec_equals (monitor_config->monitor_spec, monitor_spec))
++        return logical_monitor_config;
++
++      /* Leave alone what belongs to another connected display that happens to
++       * have the same identity. */
++      if (!found_logical_monitor_config &&
++          is_same_display (monitor_config->monitor_spec, monitor_spec) &&
++          !meta_monitor_manager_get_monitor_from_spec (monitor_manager,
++                                                       monitor_config->monitor_spec))
++        found_logical_monitor_config = logical_monitor_config;
++    }
++
++  return found_logical_monitor_config;
++}
++
++static MetaLogicalMonitorConfig *
++find_stored_logical_monitor_config (MetaMonitorConfigManager *config_manager,
++                                    MetaMonitorSpec          *monitor_spec)
++{
++  GList *l;
++
++  l = meta_monitor_config_store_get_recent_configs (config_manager->config_store);
++  for (; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config;
++
++      logical_monitor_config =
++        find_own_logical_monitor_config (config_manager, l->data, monitor_spec);
++      if (logical_monitor_config)
++        return logical_monitor_config;
++    }
++
++  return NULL;
++}
++
++/* How a display was last used, whatever other displays there were: as it is
++ * now, or else as it was last saved. */
++static MetaLogicalMonitorConfig *
++find_last_logical_monitor_config (MetaMonitorConfigManager *config_manager,
++                                  MetaMonitor              *monitor)
++{
++  MetaMonitorSpec *monitor_spec = meta_monitor_get_spec (monitor);
++
++  if (config_manager->current_config)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config;
++
++      logical_monitor_config =
++        find_own_logical_monitor_config (config_manager,
++                                         config_manager->current_config,
++                                         monitor_spec);
++      if (logical_monitor_config)
++        return logical_monitor_config;
++    }
++
++  return find_stored_logical_monitor_config (config_manager, monitor_spec);
++}
++
++static MetaMonitorMode *
++get_initial_mode_for_monitor (MetaMonitorConfigManager *config_manager,
++                              MetaMonitor              *monitor)
++{
++  MetaLogicalMonitorConfig *logical_monitor_config;
++  MetaMonitorMode *mode = NULL;
++
++  /* An external display may now be on a dock or a cable, or share bandwidth
++   * with displays, that can't drive the mode it last used. It would stay black,
++   * so only a configuration saved for these monitors chooses another mode than
++   * the preferred one. */
++  if (!meta_monitor_is_builtin (monitor))
++    return meta_monitor_get_preferred_mode (monitor);
++
++  logical_monitor_config =
++    find_last_logical_monitor_config (config_manager, monitor);
++  if (logical_monitor_config)
++    {
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
++
++      mode = meta_monitor_get_mode_from_spec (monitor,
++                                              monitor_config->mode_spec);
++    }
++
++  return mode ? mode : meta_monitor_get_preferred_mode (monitor);
++}
++
++static MtkMonitorTransform
++get_last_transform_for_monitor (MetaMonitorConfigManager *config_manager,
++                                MetaMonitor              *monitor)
++{
++  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
++  MetaLogicalMonitorConfig *logical_monitor_config;
++
++  if (meta_monitor_is_builtin (monitor))
++    {
++      if (meta_monitor_manager_get_panel_orientation_managed (monitor_manager))
++        return get_monitor_transform (monitor_manager, monitor);
++
++      /* The panel may still be turned the way the device was last held. */
++      logical_monitor_config =
++        find_stored_logical_monitor_config (config_manager,
++                                            meta_monitor_get_spec (monitor));
++    }
++  else
++    {
++      logical_monitor_config =
++        find_last_logical_monitor_config (config_manager, monitor);
++    }
++
++  if (logical_monitor_config)
++    return logical_monitor_config->transform;
++
++  return MTK_MONITOR_TRANSFORM_NORMAL;
++}
++
++/* Returns the supported scale closest to the one the display last used. With
++ * another resolution, that is the one that keeps things the same size on it.
++ */
++static float
++adapt_scale_to_mode (MetaMonitorConfigManager *config_manager,
++                     MetaLogicalMonitorConfig *logical_monitor_config,
++                     MetaMonitor              *monitor,
++                     MetaMonitorMode          *mode)
++{
++  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
++  MetaMonitorConfig *monitor_config =
++    logical_monitor_config->monitor_configs->data;
++  MetaLogicalMonitorLayoutMode layout_mode;
++  g_autofree float *supported_scales = NULL;
++  int n_supported_scales;
++  float scale = logical_monitor_config->scale;
++  float closest_scale;
++  int i;
++
++  if (!meta_monitor_manager_has_hotplug_mode_update (monitor_manager) &&
++      !meta_monitor_is_virtual (monitor))
++    {
++      int width, height;
++
++      meta_monitor_mode_get_resolution (mode, &width, &height);
++      scale *= (float) width / monitor_config->mode_spec->width;
++    }
++
++  layout_mode = meta_monitor_manager_get_default_layout_mode (monitor_manager);
++  supported_scales =
++    meta_monitor_manager_calculate_supported_scales (monitor_manager,
++                                                     layout_mode,
++                                                     monitor, mode,
++                                                     &n_supported_scales);
++
++  closest_scale = supported_scales[0];
++  for (i = 1; i < n_supported_scales; i++)
++    {
++      if (fabsf (supported_scales[i] - scale) < fabsf (closest_scale - scale))
++        closest_scale = supported_scales[i];
++    }
++
++  return closest_scale;
++}
++
+ static float
+ compute_scale_for_monitor (MetaMonitorConfigManager *config_manager,
+                            MetaMonitor              *monitor,
++                           MetaMonitorMode          *monitor_mode,
+                            MetaMonitor              *primary_monitor)
+ {
+   MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
+   MetaMonitor *target_monitor = monitor;
+   MetaLogicalMonitorLayoutMode layout_mode;
+-  MetaMonitorMode *monitor_mode;
++  MetaLogicalMonitorConfig *logical_monitor_config;
+ 
+   if ((meta_monitor_manager_get_capabilities (monitor_manager) &
+        META_MONITOR_MANAGER_CAPABILITY_GLOBAL_SCALE_REQUIRED) &&
+-      primary_monitor)
+-    target_monitor = primary_monitor;
++      primary_monitor &&
++      primary_monitor != monitor)
++    {
++      target_monitor = primary_monitor;
++      monitor_mode = get_initial_mode_for_monitor (config_manager, target_monitor);
++    }
++
++  logical_monitor_config =
++    find_last_logical_monitor_config (config_manager, target_monitor);
++  if (logical_monitor_config)
++    return adapt_scale_to_mode (config_manager, logical_monitor_config,
++                                target_monitor, monitor_mode);
+ 
+   layout_mode = meta_monitor_manager_get_default_layout_mode (monitor_manager);
+-  monitor_mode = meta_monitor_get_preferred_mode (target_monitor);
+ 
+   return meta_monitor_manager_calculate_monitor_mode_scale (monitor_manager,
+                                                             layout_mode,
+@@ -944,6 +1149,8 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
+     {
+       MetaMonitor *monitor = l->data;
+       MetaLogicalMonitorConfig *logical_monitor_config;
++      MetaMonitorMode *mode;
++      MtkMonitorTransform transform;
+ #ifndef G_DISABLE_ASSERT
+       gboolean has_suggested_position;
+ #endif
+@@ -962,18 +1169,19 @@ create_monitors_config (MetaMonitorConfigManager *config_manager,
+           break;
+         }
+ 
+-      scale = compute_scale_for_monitor (config_manager, monitor,
++      mode = get_initial_mode_for_monitor (config_manager, monitor);
++      transform = get_last_transform_for_monitor (config_manager, monitor);
++      scale = compute_scale_for_monitor (config_manager, monitor, mode,
+                                          primary_monitor);
+       if (!get_last_color_mode_for_monitor (config_manager, monitor,
+                                             &color_mode))
+         color_mode = META_COLOR_MODE_DEFAULT;
+ 
+       logical_monitor_config =
+-        create_preferred_logical_monitor_config (monitor_manager,
+-                                                 monitor,
+-                                                 x, y, scale,
+-                                                 color_mode,
+-                                                 layout_mode);
++        create_logical_monitor_config (monitor, mode, transform,
++                                       x, y, scale,
++                                       color_mode,
++                                       layout_mode);
+       logical_monitor_config->is_primary = (monitor == primary_monitor);
+       logical_monitor_configs = g_list_append (logical_monitor_configs,
+                                                logical_monitor_config);
+@@ -1284,7 +1492,7 @@ create_for_switch_config_all_mirror (MetaMonitorConfigManager *config_manager)
+       if (!mode)
+         continue;
+ 
+-      scale = compute_scale_for_monitor (config_manager, other_monitor,
++      scale = compute_scale_for_monitor (config_manager, other_monitor, mode,
+                                          primary_monitor);
+       best_scale = MAX (best_scale, scale);
+ 
+@@ -1418,11 +1626,188 @@ meta_monitor_config_manager_set_current (MetaMonitorConfigManager *config_manage
+   g_set_object (&config_manager->current_config, config);
+ }
+ 
++static int
++move_edge (int edge,
++           int start,
++           int old_size,
++           int new_size)
++{
++  if (edge <= start)
++    return edge;
++
++  if (edge >= start + old_size)
++    return edge + new_size - old_size;
++
++  return start + (int) roundf ((float) (edge - start) * new_size / old_size);
++}
++
++/* Returns a copy of a configuration with another scale for one display, or NULL
++ * if the configuration already has it or can't. The other displays stay where
++ * they are in relation to it. */
++static MetaMonitorsConfig *
++create_config_with_scale (MetaMonitorConfigManager *config_manager,
++                          MetaMonitorsConfig       *config,
++                          MetaMonitorConfig        *monitor_config,
++                          float                     scale)
++{
++  MetaLogicalMonitorConfig *logical_monitor_config;
++  MetaMonitorConfig *old_monitor_config;
++  g_autoptr (MetaMonitorsConfig) new_config = NULL;
++  g_autoptr (GError) error = NULL;
++  MtkRectangle old_layout;
++  MtkRectangle new_layout;
++  GList *l;
++
++  logical_monitor_config =
++    find_own_logical_monitor_config (config_manager, config,
++                                     monitor_config->monitor_spec);
++  if (!logical_monitor_config ||
++      G_APPROX_VALUE (logical_monitor_config->scale, scale, FLT_EPSILON))
++    return NULL;
++
++  old_monitor_config = logical_monitor_config->monitor_configs->data;
++  if (old_monitor_config->mode_spec->width != monitor_config->mode_spec->width ||
++      old_monitor_config->mode_spec->height != monitor_config->mode_spec->height)
++    return NULL;
++
++  new_config = meta_monitors_config_copy (config);
++  logical_monitor_config =
++    g_list_nth_data (new_config->logical_monitor_configs,
++                     g_list_index (config->logical_monitor_configs,
++                                   logical_monitor_config));
++  logical_monitor_config->scale = scale;
++
++  old_layout = logical_monitor_config->layout;
++  new_layout = old_layout;
++  scale_logical_monitor_width (config->layout_mode, scale,
++                               monitor_config->mode_spec->width,
++                               monitor_config->mode_spec->height,
++                               &new_layout.width, &new_layout.height);
++  if (mtk_monitor_transform_is_rotated (logical_monitor_config->transform))
++    {
++      int temp = new_layout.width;
++
++      new_layout.width = new_layout.height;
++      new_layout.height = temp;
++    }
++
++  for (l = new_config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *other_logical_monitor_config = l->data;
++      MtkRectangle *layout = &other_logical_monitor_config->layout;
++
++      if (other_logical_monitor_config == logical_monitor_config)
++        continue;
++
++      layout->x = move_edge (layout->x, old_layout.x,
++                             old_layout.width, new_layout.width);
++      layout->y = move_edge (layout->y, old_layout.y,
++                             old_layout.height, new_layout.height);
++    }
++  logical_monitor_config->layout = new_layout;
++
++  if (!meta_verify_monitors_config (new_config,
++                                    config_manager->monitor_manager,
++                                    &error))
++    {
++      meta_topic (META_DEBUG_BACKEND,
++                  "Not changing the scale in another monitor configuration: %s",
++                  error->message);
++      return NULL;
++    }
++
++  return g_steal_pointer (&new_config);
++}
++
++/* A display has one scale, whichever displays it is used with: when the scale
++ * of a display was changed, change it in the other configurations as well. */
++static void
++propagate_scales (MetaMonitorConfigManager *config_manager)
++{
++  MetaMonitorConfigStore *config_store = config_manager->config_store;
++  MetaMonitorsConfig *current_config = config_manager->current_config;
++  MetaMonitorsConfig *replaced_config;
++  GList *l;
++
++  replaced_config = meta_monitor_config_store_lookup (config_store,
++                                                      current_config->key);
++
++  for (l = current_config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++      MetaLogicalMonitorConfig *old_logical_monitor_config = NULL;
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
++      float scale = logical_monitor_config->scale;
++      g_autoptr (GList) configs = NULL;
++      GList *l_config;
++
++      if (logical_monitor_config->monitor_configs->next)
++        continue;
++
++      for (l_config = config_manager->config_history.head;
++           l_config;
++           l_config = l_config->next)
++        {
++          MetaMonitorsConfig *config = l_config->data;
++          MetaMonitorsConfig *new_config;
++
++          if (config->layout_mode != current_config->layout_mode)
++            continue;
++
++          new_config = create_config_with_scale (config_manager, config,
++                                                 monitor_config, scale);
++          if (new_config)
++            {
++              l_config->data = new_config;
++              g_object_unref (config);
++            }
++        }
++
++      if (replaced_config)
++        {
++          old_logical_monitor_config =
++            find_own_logical_monitor_config (config_manager, replaced_config,
++                                             monitor_config->monitor_spec);
++        }
++      if (!old_logical_monitor_config)
++        {
++          old_logical_monitor_config =
++            find_stored_logical_monitor_config (config_manager,
++                                                monitor_config->monitor_spec);
++        }
++
++      /* Leave configurations that differ on purpose alone. */
++      if (!old_logical_monitor_config ||
++          G_APPROX_VALUE (old_logical_monitor_config->scale, scale, FLT_EPSILON))
++        continue;
++
++      configs =
++        g_list_copy (meta_monitor_config_store_get_recent_configs (config_store));
++      for (l_config = configs; l_config; l_config = l_config->next)
++        {
++          MetaMonitorsConfig *config = l_config->data;
++          g_autoptr (MetaMonitorsConfig) new_config = NULL;
++
++          if (config == replaced_config ||
++              config->layout_mode != current_config->layout_mode ||
++              config->flags & META_MONITORS_CONFIG_FLAG_SYSTEM_CONFIG)
++            continue;
++
++          new_config = create_config_with_scale (config_manager, config,
++                                                 monitor_config, scale);
++          if (new_config)
++            meta_monitor_config_store_amend (config_store, config, new_config);
++        }
++    }
++}
++
+ void
+ meta_monitor_config_manager_save_current (MetaMonitorConfigManager *config_manager)
+ {
+   g_return_if_fail (config_manager->current_config);
+ 
++  propagate_scales (config_manager);
+   meta_monitor_config_store_add (config_manager->config_store,
+                                  config_manager->current_config);
+ }
+diff --git a/src/backends/meta-monitor-config-store.c b/src/backends/meta-monitor-config-store.c
+index 8abb7d9..cc6edb0 100644
+--- a/src/backends/meta-monitor-config-store.c
++++ b/src/backends/meta-monitor-config-store.c
+@@ -121,6 +121,9 @@ struct _MetaMonitorConfigStore
+ 
+   GHashTable *configs;
+ 
++  /* The same configurations, the most recently saved first. */
++  GList *recent_configs;
++
+   GCancellable *save_cancellable;
+ 
+   GFile *user_file;
+@@ -180,7 +183,8 @@ typedef struct
+   MetaMonitorConfigStore *config_store;
+   GFile *file;
+ 
+-  GHashTable *pending_configs;
++  /* In file order. */
++  GPtrArray *pending_configs;
+ 
+   ParserState monitor_spec_parent_state;
+ 
+@@ -1520,7 +1524,6 @@ handle_end_element (GMarkupParseContext  *context,
+       {
+         MetaMonitorConfigStore *store = parser->config_store;
+         g_autoptr (MetaMonitorsConfig) config = NULL;
+-        MetaMonitorsConfigKey *config_key;
+         MetaLogicalMonitorLayoutMode layout_mode = parser->current_layout_mode;
+         MetaMonitorsConfigFlag config_flags = META_MONITORS_CONFIG_FLAG_NONE;
+ 
+@@ -1554,10 +1557,6 @@ handle_end_element (GMarkupParseContext  *context,
+ 
+             if (physical_layout_mode_config)
+               {
+-                g_hash_table_replace (parser->pending_configs,
+-                                      physical_layout_mode_config->key,
+-                                      physical_layout_mode_config);
+-
+                 /* If the config only works with PHYSICAL layout mode, we'll attempt to
+                  * convert the PHYSICAL config to LOGICAL. This will fail for
+                  * more complex configurations though.
+@@ -1575,9 +1574,14 @@ handle_end_element (GMarkupParseContext  *context,
+ 
+             if (logical_layout_mode_config)
+               {
+-                g_hash_table_replace (parser->pending_configs,
+-                                      logical_layout_mode_config->key,
+-                                      logical_layout_mode_config);
++                g_ptr_array_add (parser->pending_configs,
++                                 logical_layout_mode_config);
++              }
++
++            if (physical_layout_mode_config)
++              {
++                g_ptr_array_add (parser->pending_configs,
++                                 physical_layout_mode_config);
+               }
+ 
+             parser->should_update_file = TRUE;
+@@ -1602,9 +1606,8 @@ handle_end_element (GMarkupParseContext  *context,
+                                               error))
+               return;
+ 
+-            config_key = config->key;
+-            g_hash_table_replace (parser->pending_configs,
+-                                  config_key, g_steal_pointer (&config));
++            g_ptr_array_add (parser->pending_configs,
++                             g_steal_pointer (&config));
+           }
+ 
+         parser->state = STATE_MONITORS;
+@@ -2141,7 +2144,7 @@ static gboolean
+ read_config_file (MetaMonitorConfigStore  *config_store,
+                   GFile                   *file,
+                   MetaMonitorsConfigFlag   extra_config_flags,
+-                  GHashTable             **out_configs,
++                  GPtrArray              **out_configs,
+                   gboolean                *should_update_file,
+                   GError                 **error)
+ {
+@@ -2157,10 +2160,7 @@ read_config_file (MetaMonitorConfigStore  *config_store,
+     .state = STATE_INITIAL,
+     .file = file,
+     .config_store = config_store,
+-    .pending_configs = g_hash_table_new_full (meta_monitors_config_key_hash,
+-                                              meta_monitors_config_key_equal,
+-                                              NULL,
+-                                              g_object_unref),
++    .pending_configs = g_ptr_array_new_with_free_func (g_object_unref),
+     .extra_config_flags = extra_config_flags,
+     .unknown_state_root = -1,
+     .pending_store = -1,
+@@ -2183,7 +2183,7 @@ read_config_file (MetaMonitorConfigStore  *config_store,
+       g_clear_pointer (&parser.current_logical_monitor_config,
+                        meta_logical_monitor_config_free);
+       g_list_free (parser.stores);
+-      g_hash_table_unref (parser.pending_configs);
++      g_ptr_array_unref (parser.pending_configs);
+       return FALSE;
+     }
+ 
+@@ -2201,6 +2201,18 @@ meta_monitor_config_store_lookup (MetaMonitorConfigStore *config_store,
+                                                     key));
+ }
+ 
++/**
++ * meta_monitor_config_store_get_recent_configs:
++ *
++ * Returns: (transfer none) (element-type MetaMonitorsConfig): every stored
++ * configuration, the most recently saved first
++ */
++GList *
++meta_monitor_config_store_get_recent_configs (MetaMonitorConfigStore *config_store)
++{
++  return config_store->recent_configs;
++}
++
+ static void
+ append_monitor_spec (GString         *buffer,
+                      MetaMonitorSpec *monitor_spec,
+@@ -2410,16 +2422,19 @@ static GString *
+ generate_config_xml (MetaMonitorConfigStore *config_store)
+ {
+   GString *buffer;
+-  GHashTableIter iter;
+-  MetaMonitorsConfig *config;
++  GList *l_config;
+ 
+   buffer = g_string_new ("");
+   g_string_append_printf (buffer, "<monitors version=\"%d\">\n",
+                           MONITORS_CONFIG_XML_FORMAT_VERSION);
+ 
+-  g_hash_table_iter_init (&iter, config_store->configs);
+-  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &config))
++  /* The most recently saved configuration goes last, so that reading the file
++   * again restores the order. */
++  for (l_config = g_list_last (config_store->recent_configs);
++       l_config;
++       l_config = l_config->prev)
+     {
++      MetaMonitorsConfig *config = l_config->data;
+       GList *l;
+ 
+       if (config->flags & META_MONITORS_CONFIG_FLAG_SYSTEM_CONFIG)
+@@ -2606,12 +2621,62 @@ is_system_config (MetaMonitorsConfig *config)
+   return !!(config->flags & META_MONITORS_CONFIG_FLAG_SYSTEM_CONFIG);
+ }
+ 
++static void
++forget_config (MetaMonitorConfigStore *config_store,
++               MetaMonitorsConfigKey  *key)
++{
++  MetaMonitorsConfig *config;
++
++  config = g_hash_table_lookup (config_store->configs, key);
++  if (!config)
++    return;
++
++  config_store->recent_configs = g_list_remove (config_store->recent_configs,
++                                                config);
++  g_hash_table_remove (config_store->configs, key);
++}
++
++static void
++take_config (MetaMonitorConfigStore *config_store,
++             MetaMonitorsConfig     *config)
++{
++  forget_config (config_store, config->key);
++
++  g_hash_table_insert (config_store->configs, config->key, config);
++  config_store->recent_configs = g_list_prepend (config_store->recent_configs,
++                                                 config);
++}
++
++/**
++ * meta_monitor_config_store_amend:
++ *
++ * Replaces a stored configuration with another one for the same monitors,
++ * without making it the most recent one. The next
++ * meta_monitor_config_store_add() saves it.
++ */
++void
++meta_monitor_config_store_amend (MetaMonitorConfigStore *config_store,
++                                 MetaMonitorsConfig     *config,
++                                 MetaMonitorsConfig     *amended_config)
++{
++  GList *l;
++
++  g_return_if_fail (meta_monitors_config_key_equal (config->key,
++                                                    amended_config->key));
++
++  l = g_list_find (config_store->recent_configs, config);
++  g_return_if_fail (l);
++
++  l->data = amended_config;
++  g_hash_table_replace (config_store->configs,
++                        amended_config->key, g_object_ref (amended_config));
++}
++
+ void
+ meta_monitor_config_store_add (MetaMonitorConfigStore *config_store,
+                                MetaMonitorsConfig     *config)
+ {
+-  g_hash_table_replace (config_store->configs,
+-                        config->key, g_object_ref (config));
++  take_config (config_store, g_object_ref (config));
+ 
+   if (!is_system_config (config))
+     maybe_save_configs (config_store);
+@@ -2621,12 +2686,29 @@ void
+ meta_monitor_config_store_remove (MetaMonitorConfigStore *config_store,
+                                   MetaMonitorsConfig     *config)
+ {
+-  g_hash_table_remove (config_store->configs, config->key);
++  forget_config (config_store, config->key);
+ 
+   if (!is_system_config (config))
+     maybe_save_configs (config_store);
+ }
+ 
++static void
++forget_all_configs (MetaMonitorConfigStore *config_store)
++{
++  g_clear_pointer (&config_store->recent_configs, g_list_free);
++  g_hash_table_remove_all (config_store->configs);
++}
++
++static void
++take_configs (MetaMonitorConfigStore *config_store,
++              GPtrArray              *configs)
++{
++  unsigned int i;
++
++  for (i = 0; i < configs->len; i++)
++    take_config (config_store, g_object_ref (g_ptr_array_index (configs, i)));
++}
++
+ gboolean
+ meta_monitor_config_store_set_custom (MetaMonitorConfigStore  *config_store,
+                                       const char              *read_path,
+@@ -2634,7 +2716,7 @@ meta_monitor_config_store_set_custom (MetaMonitorConfigStore  *config_store,
+                                       MetaMonitorsConfigFlag   config_flags,
+                                       GError                 **error)
+ {
+-  GHashTable *new_configs = NULL;
++  g_autoptr (GPtrArray) new_configs = NULL;
+   gboolean should_save_configs = FALSE;
+ 
+   g_clear_object (&config_store->custom_read_file);
+@@ -2657,8 +2739,8 @@ meta_monitor_config_store_set_custom (MetaMonitorConfigStore  *config_store,
+                          error))
+     return FALSE;
+ 
+-  g_clear_pointer (&config_store->configs, g_hash_table_unref);
+-  config_store->configs = g_steal_pointer (&new_configs);
++  forget_all_configs (config_store);
++  take_configs (config_store, new_configs);
+ 
+   if (should_save_configs)
+     maybe_save_configs (config_store);
+@@ -2715,6 +2797,7 @@ meta_monitor_config_store_dispose (GObject *object)
+       meta_monitor_config_store_save_sync (config_store);
+     }
+ 
++  g_clear_pointer (&config_store->recent_configs, g_list_free);
+   g_clear_pointer (&config_store->configs, g_hash_table_destroy);
+ 
+   g_clear_object (&config_store->user_file);
+@@ -2791,29 +2874,11 @@ meta_monitor_config_store_class_init (MetaMonitorConfigStoreClass *klass)
+   g_object_class_install_properties (object_class, PROP_LAST, obj_props);
+ }
+ 
+-static void
+-replace_configs (MetaMonitorConfigStore *config_store,
+-                 GHashTable             *configs)
+-{
+-  GHashTableIter iter;
+-  MetaMonitorsConfigKey *key;
+-  MetaMonitorsConfig *config;
+-
+-  g_hash_table_iter_init (&iter, configs);
+-  while (g_hash_table_iter_next (&iter,
+-                                 (gpointer *) &key,
+-                                 (gpointer *) &config))
+-    {
+-      g_hash_table_iter_steal (&iter);
+-      g_hash_table_replace (config_store->configs, key, config);
+-    }
+-}
+-
+ void
+ meta_monitor_config_store_reset (MetaMonitorConfigStore *config_store)
+ {
+-  g_autoptr (GHashTable) system_configs = NULL;
+-  g_autoptr (GHashTable) user_configs = NULL;
++  g_autoptr (GPtrArray) system_configs = NULL;
++  g_autoptr (GPtrArray) user_configs = NULL;
+   const char * const *system_dirs;
+   char *user_file_path;
+   GError *error = NULL;
+@@ -2822,7 +2887,7 @@ meta_monitor_config_store_reset (MetaMonitorConfigStore *config_store)
+   g_clear_object (&config_store->user_file);
+   g_clear_object (&config_store->custom_read_file);
+   g_clear_object (&config_store->custom_write_file);
+-  g_hash_table_remove_all (config_store->configs);
++  forget_all_configs (config_store);
+ 
+   g_clear_pointer (&config_store->stores_policy, g_list_free);
+   config_store->has_stores_policy = FALSE;
+@@ -2896,20 +2961,20 @@ meta_monitor_config_store_reset (MetaMonitorConfigStore *config_store)
+             {
+             case META_CONFIG_STORE_SYSTEM:
+               if (system_configs)
+-                replace_configs (config_store, system_configs);
++                take_configs (config_store, system_configs);
+               break;
+             case META_CONFIG_STORE_USER:
+               if (user_configs)
+-                replace_configs (config_store, user_configs);
++                take_configs (config_store, user_configs);
+             }
+         }
+     }
+   else
+     {
+       if (system_configs)
+-        replace_configs (config_store, system_configs);
++        take_configs (config_store, system_configs);
+       if (user_configs)
+-        replace_configs (config_store, user_configs);
++        take_configs (config_store, user_configs);
+     }
+ 
+   if (should_save_configs)
+diff --git a/src/backends/meta-monitor-config-store.h b/src/backends/meta-monitor-config-store.h
+index 01f956a..fb66ec1 100644
+--- a/src/backends/meta-monitor-config-store.h
++++ b/src/backends/meta-monitor-config-store.h
+@@ -45,6 +45,13 @@ META_EXPORT_TEST
+ MetaMonitorsConfig * meta_monitor_config_store_lookup (MetaMonitorConfigStore *config_store,
+                                                        MetaMonitorsConfigKey  *key);
+ 
++META_EXPORT_TEST
++GList * meta_monitor_config_store_get_recent_configs (MetaMonitorConfigStore *config_store);
++
++void meta_monitor_config_store_amend (MetaMonitorConfigStore *config_store,
++                                      MetaMonitorsConfig     *config,
++                                      MetaMonitorsConfig     *amended_config);
++
+ META_EXPORT_TEST
+ void meta_monitor_config_store_add (MetaMonitorConfigStore *config_store,
+                                     MetaMonitorsConfig     *config);
+diff --git a/src/backends/meta-monitor-config-utils.c b/src/backends/meta-monitor-config-utils.c
+index c9c0b7e..b24c5f9 100644
+--- a/src/backends/meta-monitor-config-utils.c
++++ b/src/backends/meta-monitor-config-utils.c
+@@ -38,7 +38,9 @@ meta_monitor_config_copy (MetaMonitorConfig *monitor_config)
+                             sizeof (MetaMonitorModeSpec)),
+     .enable_underscanning = monitor_config->enable_underscanning,
+     .has_max_bpc = monitor_config->has_max_bpc,
+-    .max_bpc = monitor_config->max_bpc
++    .max_bpc = monitor_config->max_bpc,
++    .rgb_range = monitor_config->rgb_range,
++    .color_mode = monitor_config->color_mode,
+   };
+ 
+   return new_monitor_config;
+diff --git a/src/backends/meta-monitor-manager-private.h b/src/backends/meta-monitor-manager-private.h
+index cfce38d..be08820 100644
+--- a/src/backends/meta-monitor-manager-private.h
++++ b/src/backends/meta-monitor-manager-private.h
+@@ -375,6 +375,8 @@ MetaMonitorConfigManager *
+ 
+ void meta_monitor_manager_rotate_monitor (MetaMonitorManager *manager);
+ 
++gboolean meta_monitor_manager_has_hotplug_mode_update (MetaMonitorManager *manager);
++
+ gboolean meta_monitor_has_aspect_as_size (MetaMonitor *monitor);
+ 
+ static inline MetaOutputAssignment *
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index 79afd25..fab1f79 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -541,20 +541,37 @@ meta_monitor_manager_ensure_initial_config (MetaMonitorManager *manager)
+ }
+ 
+ static void
+-update_current_monitor_mode_scale (MetaMonitor *monitor)
++update_monitor_mode_scales (MetaMonitorManager *manager,
++                            MetaMonitorsConfig *config)
+ {
+-  MetaMonitorMode *monitor_mode;
+-  MetaLogicalMonitor *logical_monitor;
+-  float scale;
++  GList *l;
+ 
+-  monitor_mode = meta_monitor_get_current_mode (monitor);
+-  if (!monitor_mode)
+-    return;
++  for (l = config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++      MetaMonitorConfig *monitor_config;
++      MetaMonitor *monitor;
++      MetaMonitorMode *monitor_mode;
+ 
+-  logical_monitor = meta_monitor_get_logical_monitor (monitor);
+-  scale = meta_logical_monitor_get_scale (logical_monitor);
++      /* Mirrored monitors share a scale that isn't their own. */
++      if (logical_monitor_config->monitor_configs->next)
++        continue;
++
++      monitor_config = logical_monitor_config->monitor_configs->data;
++      monitor =
++        meta_monitor_manager_get_monitor_from_spec (manager,
++                                                    monitor_config->monitor_spec);
++      if (!monitor)
++        continue;
++
++      monitor_mode = meta_monitor_get_mode_from_spec (monitor,
++                                                      monitor_config->mode_spec);
++      if (!monitor_mode)
++        continue;
+ 
+-  meta_monitor_set_default_scale (monitor, monitor_mode, scale);
++      meta_monitor_set_default_scale (monitor, monitor_mode,
++                                      logical_monitor_config->scale);
++    }
+ }
+ 
+ gboolean
+@@ -572,12 +589,8 @@ meta_monitor_manager_apply_monitors_config (MetaMonitorManager      *manager,
+   g_list_foreach (manager->monitors,
+                   (GFunc) meta_monitor_update_current_mode,
+                   NULL);
+-  if (!manager->in_init)
+-    {
+-      g_list_foreach (manager->monitors,
+-                      (GFunc) update_current_monitor_mode_scale,
+-                      NULL);
+-    }
++  if (config && method != META_MONITORS_CONFIG_METHOD_VERIFY)
++    update_monitor_mode_scales (manager, config);
+ 
+   switch (method)
+     {
+@@ -592,7 +605,7 @@ meta_monitor_manager_apply_monitors_config (MetaMonitorManager      *manager,
+   return TRUE;
+ }
+ 
+-static gboolean
++gboolean
+ meta_monitor_manager_has_hotplug_mode_update (MetaMonitorManager *manager)
+ {
+   GList *gpus;
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index b214838..90d235d 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -369,6 +369,17 @@ test_cases += [
+       monitor_tests_common_deps,
+     ],
+   },
++  {
++    'name': 'monitor-display-settings-tests',
++    'suite': 'backend',
++    'sources': [
++      'monitor-display-settings-tests.c',
++      monitor_tests_common,
++    ],
++    'depends': [
++      monitor_tests_common_deps,
++    ],
++  },
+   {
+     'name': 'monitor-scale-tests',
+     'suite': 'backend',
+diff --git a/src/tests/monitor-display-settings-tests.c b/src/tests/monitor-display-settings-tests.c
+new file mode 100644
+index 0000000..b1b6c3f
+--- /dev/null
++++ b/src/tests/monitor-display-settings-tests.c
+@@ -0,0 +1,695 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * How a display is set up follows the display, not the set of displays it
++ * happens to be used with.
++ */
++
++#include "config.h"
++
++#include <glib/gstdio.h>
++
++#include "backends/meta-backend-private.h"
++#include "backends/meta-logical-monitor-private.h"
++#include "backends/meta-monitor-config-manager.h"
++#include "backends/meta-monitor-config-store.h"
++#include "backends/meta-monitor-config-utils.h"
++#include "backends/meta-monitor-manager-private.h"
++#include "backends/meta-monitor-private.h"
++#include "tests/meta-backend-test.h"
++#include "tests/meta-monitor-test-utils.h"
++#include "tests/monitor-tests-common.h"
++
++#define NO_SERIAL "0x00000000"
++
++enum
++{
++  MODE_2880X1800_60,
++  MODE_2880X1800_120,
++  MODE_3840X2160_60,
++  MODE_3840X2160_144,
++  MODE_1920X1080_60,
++};
++
++typedef struct _TestDisplay
++{
++  const char *connector;
++  MetaConnectorType connector_type;
++  int connector_number;
++  const char *serial;
++  int modes[3];
++  int n_modes;
++} TestDisplay;
++
++static const TestDisplay laptop = {
++  .connector = "eDP-1",
++  .connector_type = META_CONNECTOR_TYPE_eDP,
++  .connector_number = 1,
++  .serial = "laptop",
++  .modes = { MODE_2880X1800_60, MODE_2880X1800_120, MODE_1920X1080_60 },
++  .n_modes = 3,
++};
++
++static const TestDisplay desk = {
++  .connector = "DP-1",
++  .connector_type = META_CONNECTOR_TYPE_DisplayPort,
++  .connector_number = 1,
++  .serial = "desk",
++  .modes = { MODE_3840X2160_60, MODE_3840X2160_144, MODE_1920X1080_60 },
++  .n_modes = 3,
++};
++
++static const TestDisplay projector = {
++  .connector = "HDMI-1",
++  .connector_type = META_CONNECTOR_TYPE_HDMIA,
++  .connector_number = 1,
++  .serial = "projector",
++  .modes = { MODE_1920X1080_60 },
++  .n_modes = 1,
++};
++
++static MetaMonitorManager *
++get_monitor_manager (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++
++  return meta_backend_get_monitor_manager (backend);
++}
++
++static MetaMonitorConfigManager *
++get_config_manager (void)
++{
++  return meta_monitor_manager_get_config_manager (get_monitor_manager ());
++}
++
++static void
++connect_displays (const TestDisplay *first_display,
++                  ...)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MonitorTestCaseSetup setup = {
++    .modes = {
++      [MODE_2880X1800_60] = { .width = 2880, .height = 1800, .refresh_rate = 60.0 },
++      [MODE_2880X1800_120] = { .width = 2880, .height = 1800, .refresh_rate = 120.0 },
++      [MODE_3840X2160_60] = { .width = 3840, .height = 2160, .refresh_rate = 60.0 },
++      [MODE_3840X2160_144] = { .width = 3840, .height = 2160, .refresh_rate = 144.0 },
++      [MODE_1920X1080_60] = { .width = 1920, .height = 1080, .refresh_rate = 60.0 },
++    },
++    .n_modes = 5,
++    .crtcs = {
++      { .current_mode = -1 }, { .current_mode = -1 }, { .current_mode = -1 },
++    },
++    .n_crtcs = 3,
++  };
++  const TestDisplay *display;
++  MetaMonitorTestSetup *test_setup;
++  va_list args;
++
++  va_start (args, first_display);
++  for (display = first_display; display; display = va_arg (args, const TestDisplay *))
++    {
++      MonitorTestCaseOutput *output = &setup.outputs[setup.n_outputs++];
++
++      *output = (MonitorTestCaseOutput) {
++        .crtc = -1,
++        .n_modes = display->n_modes,
++        .preferred_mode = display->modes[0],
++        .possible_crtcs = { 0, 1, 2 },
++        .n_possible_crtcs = 3,
++        .width_mm = 300,
++        .height_mm = 190,
++        .serial = display->serial,
++        .connector_type = display->connector_type,
++        .connector_number = display->connector_number,
++        .dynamic_scale = TRUE,
++      };
++      memcpy (output->modes, display->modes, sizeof (display->modes));
++    }
++  va_end (args);
++
++  test_setup = meta_create_monitor_test_setup (backend, &setup,
++                                               MONITOR_TEST_FLAG_NONE);
++  meta_emulate_hotplug (test_setup);
++}
++
++/* Only what was saved survives. */
++static void
++start_new_session (void)
++{
++  connect_displays (NULL);
++  meta_monitor_config_manager_set_current (get_config_manager (), NULL);
++  meta_monitor_config_manager_clear_history (get_config_manager ());
++}
++
++static void
++load_configs (const char *configs,
++              const char *write_path)
++{
++  g_autofree char *path = NULL;
++  g_autofree char *xml = NULL;
++  g_autoptr (GError) error = NULL;
++  int fd;
++
++  fd = g_file_open_tmp ("monitors-XXXXXX.xml", &path, &error);
++  g_assert_no_error (error);
++  g_close (fd, NULL);
++
++  xml = g_strdup_printf ("<monitors version=\"2\">%s</monitors>", configs);
++  g_file_set_contents (path, xml, -1, &error);
++  g_assert_no_error (error);
++
++  meta_monitor_config_store_set_custom (meta_monitor_config_manager_get_store (get_config_manager ()),
++                                        path, write_path,
++                                        META_MONITORS_CONFIG_FLAG_NONE,
++                                        &error);
++  g_assert_no_error (error);
++  g_unlink (path);
++
++  start_new_session ();
++}
++
++static MetaLogicalMonitorConfig *
++find_logical_monitor_config (MetaMonitorsConfig *config,
++                             const TestDisplay  *display)
++{
++  GList *l;
++
++  for (l = config->logical_monitor_configs; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++      MetaMonitorConfig *monitor_config =
++        logical_monitor_config->monitor_configs->data;
++
++      if (g_str_equal (monitor_config->monitor_spec->connector,
++                       display->connector))
++        return logical_monitor_config;
++    }
++
++  g_assert_not_reached ();
++}
++
++static void
++set_up_display (MetaLogicalMonitorConfig *logical_monitor_config,
++                int                       x,
++                int                       y,
++                float                     scale,
++                MtkMonitorTransform       transform,
++                float                     refresh_rate)
++{
++  MetaMonitorConfig *monitor_config =
++    logical_monitor_config->monitor_configs->data;
++  int width = (int) roundf (monitor_config->mode_spec->width / scale);
++  int height = (int) roundf (monitor_config->mode_spec->height / scale);
++
++  monitor_config->mode_spec->refresh_rate = refresh_rate;
++  logical_monitor_config->scale = scale;
++  logical_monitor_config->transform = transform;
++  logical_monitor_config->layout = mtk_monitor_transform_is_rotated (transform)
++    ? MTK_RECTANGLE_INIT (x, y, height, width)
++    : MTK_RECTANGLE_INIT (x, y, width, height);
++}
++
++static MetaMonitorsConfig *
++copy_current_config (void)
++{
++  return meta_monitors_config_copy (
++    meta_monitor_config_manager_get_current (get_config_manager ()));
++}
++
++static void
++keep_config (MetaMonitorsConfig *config)
++{
++  g_autoptr (GError) error = NULL;
++
++  meta_verify_monitors_config (config, get_monitor_manager (), &error);
++  g_assert_no_error (error);
++  meta_monitor_manager_apply_monitors_config (get_monitor_manager (), config,
++                                              META_MONITORS_CONFIG_METHOD_PERSISTENT,
++                                              &error);
++  g_assert_no_error (error);
++  meta_monitor_config_manager_save_current (get_config_manager ());
++}
++
++static void
++keep_laptop_scale (float scale)
++{
++  g_autoptr (MetaMonitorsConfig) config = copy_current_config ();
++
++  set_up_display (find_logical_monitor_config (config, &laptop), 0, 0, scale,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 60.0f);
++  keep_config (config);
++}
++
++static MetaMonitor *
++get_display_monitor (const TestDisplay *display)
++{
++  GList *l;
++
++  for (l = meta_monitor_manager_get_monitors (get_monitor_manager ()); l; l = l->next)
++    {
++      if (g_str_equal (meta_monitor_get_connector (l->data), display->connector))
++        return l->data;
++    }
++
++  g_assert_not_reached ();
++}
++
++#define assert_display(display, x_, y_, width_, height_, scale_) \
++  G_STMT_START \
++    { \
++      MetaLogicalMonitor *logical_monitor = \
++        meta_monitor_get_logical_monitor (get_display_monitor (display)); \
++      MtkRectangle layout; \
++      g_assert_nonnull (logical_monitor); \
++      layout = meta_logical_monitor_get_layout (logical_monitor); \
++      g_assert_cmpfloat_with_epsilon (meta_logical_monitor_get_scale (logical_monitor), \
++                                      scale_, 0.001); \
++      g_assert_cmpint (layout.x, ==, x_); \
++      g_assert_cmpint (layout.y, ==, y_); \
++      g_assert_cmpint (layout.width, ==, width_); \
++      g_assert_cmpint (layout.height, ==, height_); \
++    } \
++  G_STMT_END
++
++#define assert_refresh_rate(display, refresh_rate) \
++  g_assert_cmpfloat_with_epsilon ( \
++    meta_monitor_mode_get_refresh_rate ( \
++      meta_monitor_get_current_mode (get_display_monitor (display))), \
++    refresh_rate, 0.001)
++
++static void
++meta_test_new_combination (void)
++{
++  load_configs ("", NULL);
++
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 2880, 1800, 1.0);
++  keep_laptop_scale (1.5);
++
++  /* Plugging in a display nobody has seen before. */
++  connect_displays (&laptop, &projector, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_display (&projector, 1920, 0, 1920, 1080, 1.0);
++
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  /* The same, with the display there from the start. */
++  start_new_session ();
++  connect_displays (&laptop, &projector, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_display (&projector, 1920, 0, 1920, 1080, 1.0);
++
++  /* Or with the laptop display last. */
++  start_new_session ();
++  connect_displays (&projector, NULL);
++  assert_display (&projector, 0, 0, 1920, 1080, 1.0);
++  connect_displays (&laptop, &projector, &desk, NULL);
++  g_assert_cmpfloat_with_epsilon (
++    meta_logical_monitor_get_scale (
++      meta_monitor_get_logical_monitor (get_display_monitor (&laptop))),
++    1.5, 0.001);
++}
++
++static void
++meta_test_chosen_refresh_rate (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++
++  load_configs ("", NULL);
++
++  /* Not the mode the display prefers. */
++  connect_displays (&laptop, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &laptop), 0, 0, 1.5,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 120.0);
++  keep_config (config);
++
++  connect_displays (&laptop, &projector, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_refresh_rate (&laptop, 120.0);
++  assert_display (&projector, 1920, 0, 1920, 1080, 1.0);
++}
++
++static void
++meta_test_external_refresh_rate (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++
++  load_configs ("", NULL);
++
++  /* An external display that was at its preferred 60 Hz first. */
++  connect_displays (&desk, NULL);
++  assert_refresh_rate (&desk, 60.0);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &desk), 0, 0, 2.0,
++                  MTK_MONITOR_TRANSFORM_90, 144.0);
++  keep_config (config);
++
++  /* 144 Hz may not work next to another display; the scale and the rotation
++   * do. */
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&laptop, 0, 0, 2880, 1800, 1.0);
++  assert_display (&desk, 2880, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 60.0);
++
++  start_new_session ();
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&desk, 2880, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 60.0);
++
++  /* What was saved for these displays stays as it is. */
++  connect_displays (&desk, NULL);
++  assert_display (&desk, 0, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&desk, 144.0);
++}
++
++static void
++meta_test_other_connector (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  TestDisplay docked_desk = desk;
++  TestDisplay other_desk = desk;
++
++  load_configs ("", NULL);
++
++  /* The external display at 144 Hz, in portrait, to the right. */
++  connect_displays (&laptop, &desk, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &laptop),
++                  0, 0, 1.5, MTK_MONITOR_TRANSFORM_NORMAL, 120.0);
++  set_up_display (find_logical_monitor_config (config, &desk),
++                  1920, 0, 2.0, MTK_MONITOR_TRANSFORM_90, 144.0);
++  keep_config (config);
++
++  /* Through a dock, where the connector is another one. */
++  docked_desk.connector = "DP-7";
++  docked_desk.connector_number = 7;
++  start_new_session ();
++  connect_displays (&laptop, &docked_desk, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_refresh_rate (&laptop, 120.0);
++  assert_display (&docked_desk, 1920, 0, 1080, 1920, 2.0);
++  assert_refresh_rate (&docked_desk, 60.0);
++
++  /* Another display of the same model isn't the same display. */
++  other_desk.serial = "other desk";
++  connect_displays (&laptop, &other_desk, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  assert_display (&other_desk, 1920, 0, 3840, 2160, 1.0);
++  assert_refresh_rate (&other_desk, 60.0);
++}
++
++static void
++meta_test_change_everywhere (void)
++{
++  struct {
++    int x, y; /* of the external display, the laptop at 1.0 */
++    int laptop_x, laptop_y;
++    int expected_x, expected_y; /* the laptop at 1.5 */
++    int expected_laptop_x, expected_laptop_y;
++  } arrangements[] = {
++    /* Right of, right of but lower, below, left of and above the laptop. */
++    { 2880, 0, 0, 0, 1920, 0, 0, 0 },
++    { 2880, 1500, 0, 0, 1920, 1000, 0, 0 },
++    { 300, 1800, 0, 0, 200, 1200, 0, 0 },
++    { 0, 0, 1920, 600, 0, 0, 1920, 600 },
++    { 0, 0, 300, 1080, 0, 0, 300, 1080 },
++  };
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (arrangements); i++)
++    {
++      g_autoptr (MetaMonitorsConfig) config = NULL;
++
++      load_configs ("", NULL);
++
++      connect_displays (&laptop, &projector, NULL);
++      config = copy_current_config ();
++      set_up_display (find_logical_monitor_config (config, &laptop),
++                      arrangements[i].laptop_x, arrangements[i].laptop_y, 1.0,
++                      MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++      set_up_display (find_logical_monitor_config (config, &projector),
++                      arrangements[i].x, arrangements[i].y, 1.0,
++                      MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++      keep_config (config);
++
++      connect_displays (&laptop, NULL);
++      keep_laptop_scale (1.5);
++
++      connect_displays (&laptop, &projector, NULL);
++      assert_display (&laptop,
++                      arrangements[i].expected_laptop_x,
++                      arrangements[i].expected_laptop_y,
++                      1920, 1200, 1.5);
++      assert_display (&projector,
++                      arrangements[i].expected_x, arrangements[i].expected_y,
++                      1920, 1080, 1.0);
++    }
++
++  /* A scale changed next to another display stays when that one leaves, also
++   * when the display on its own was never saved. */
++  load_configs ("", NULL);
++  connect_displays (&laptop, NULL);
++  connect_displays (&laptop, &projector, NULL);
++  {
++    g_autoptr (MetaMonitorsConfig) config = copy_current_config ();
++
++    set_up_display (find_logical_monitor_config (config, &laptop), 0, 0, 2.0,
++                    MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++    set_up_display (find_logical_monitor_config (config, &projector), 1440, 0,
++                    1.0, MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++    keep_config (config);
++  }
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1440, 900, 2.0);
++}
++
++#define LAPTOP_XML(x, scale, primary) \
++  "<logicalmonitor><x>" x "</x><y>0</y><scale>" scale "</scale>" primary \
++  "<monitor><monitorspec><connector>eDP-1</connector>" \
++  "<vendor>MetaProduct&apos;s Inc.</vendor><product>MetaMonitor</product>" \
++  "<serial>laptop</serial></monitorspec><mode><width>2880</width>" \
++  "<height>1800</height><rate>60</rate></mode></monitor></logicalmonitor>"
++#define PROJECTOR_XML(x, primary) \
++  "<logicalmonitor><x>" x "</x><y>0</y><scale>1</scale>" primary \
++  "<monitor><monitorspec><connector>HDMI-1</connector>" \
++  "<vendor>MetaProduct&apos;s Inc.</vendor><product>MetaMonitor</product>" \
++  "<serial>projector</serial></monitorspec><mode><width>1920</width>" \
++  "<height>1080</height><rate>60</rate></mode></monitor></logicalmonitor>"
++#define PRIMARY "<primary>yes</primary>"
++#define CONFIGURATION(...) \
++  "<configuration><layoutmode>logical</layoutmode>" __VA_ARGS__ "</configuration>"
++
++static void
++meta_test_saved_order (void)
++{
++  g_autofree char *path = NULL;
++  g_autofree char *saved = NULL;
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  g_autoptr (GError) error = NULL;
++  const char *alone;
++  const char *together;
++  int fd;
++
++  fd = g_file_open_tmp ("monitors-XXXXXX.xml", &path, &error);
++  g_assert_no_error (error);
++  g_close (fd, NULL);
++  g_unlink (path);
++
++  /* The last one in the file is the one saved last. */
++  load_configs (CONFIGURATION (LAPTOP_XML ("0", "1.5", PRIMARY))
++                CONFIGURATION (LAPTOP_XML ("0", "2", PRIMARY)
++                               PROJECTOR_XML ("1440", "")),
++                path);
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&laptop, 0, 0, 1440, 900, 2.0);
++
++  /* What is on the screen goes before that. */
++  start_new_session ();
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++  connect_displays (&laptop, &desk, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  /* Keeping another change doesn't touch a scale that differed already. */
++  connect_displays (&laptop, &projector, NULL);
++  assert_display (&laptop, 0, 0, 1440, 900, 2.0);
++  config = copy_current_config ();
++  find_logical_monitor_config (config, &projector)->layout.y = 100;
++  keep_config (config);
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  /* Saving one makes it the last one. */
++  keep_laptop_scale (1.5);
++  while (!g_file_get_contents (path, &saved, NULL, NULL) ||
++         !strstr (saved, "</monitors>"))
++    {
++      g_clear_pointer (&saved, g_free);
++      g_main_context_iteration (NULL, FALSE);
++    }
++  while (g_main_context_iteration (NULL, FALSE));
++  g_clear_pointer (&saved, g_free);
++  g_assert_true (g_file_get_contents (path, &saved, NULL, NULL));
++  together = strstr (saved, "<scale>2</scale>");
++  alone = strstr (saved, "<scale>1.5</scale>");
++  g_assert_nonnull (together);
++  g_assert_nonnull (alone);
++  g_assert_true (together < alone);
++
++  g_unlink (path);
++}
++
++static void
++meta_test_identical_displays (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  TestDisplay left = desk;
++  TestDisplay right = desk;
++  TestDisplay moved = desk;
++
++  left.serial = right.serial = moved.serial = NO_SERIAL;
++  right.connector = "DP-2";
++  right.connector_number = 2;
++  moved.connector = "DP-3";
++  moved.connector_number = 3;
++
++  load_configs ("", NULL);
++
++  connect_displays (&left, &right, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &left), 0, 0, 2.0,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++  set_up_display (find_logical_monitor_config (config, &right), 1920, 0, 1.5,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++  keep_config (config);
++
++  /* Each keeps its own scale. */
++  start_new_session ();
++  connect_displays (&laptop, &left, &right, NULL);
++  assert_display (&laptop, 0, 0, 2880, 1800, 1.0);
++  assert_display (&left, 2880, 0, 1920, 1080, 2.0);
++  assert_display (&right, 4800, 0, 2560, 1440, 1.5);
++
++  /* On another connector, it is known by its model. */
++  start_new_session ();
++  connect_displays (&laptop, &moved, NULL);
++  assert_display (&moved, 2880, 0, 1920, 1080, 2.0);
++}
++
++static void
++meta_test_other_mode (void)
++{
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  TestDisplay limited_desk = desk;
++
++  load_configs ("", NULL);
++
++  connect_displays (&desk, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &desk), 0, 0, 2.5,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 60.0);
++  keep_config (config);
++
++  /* Through a cable that only does 1920x1080, things stay about as large. */
++  limited_desk.modes[0] = MODE_1920X1080_60;
++  limited_desk.n_modes = 1;
++  start_new_session ();
++  connect_displays (&limited_desk, &laptop, NULL);
++  assert_display (&limited_desk, 2880, 0, 1536, 864, 1.25);
++}
++
++static void
++meta_test_lid (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++
++  load_configs ("", NULL);
++
++  connect_displays (&laptop, NULL);
++  keep_laptop_scale (1.5);
++
++  connect_displays (&desk, NULL);
++  config = copy_current_config ();
++  set_up_display (find_logical_monitor_config (config, &desk), 0, 0, 2.0,
++                  MTK_MONITOR_TRANSFORM_NORMAL, 144.0);
++  keep_config (config);
++
++  start_new_session ();
++  meta_backend_test_set_is_lid_closed (META_BACKEND_TEST (backend), TRUE);
++  connect_displays (&laptop, &desk, NULL);
++  g_assert_null (meta_monitor_get_logical_monitor (get_display_monitor (&laptop)));
++  assert_display (&desk, 0, 0, 1920, 1080, 2.0);
++  assert_refresh_rate (&desk, 144.0);
++
++  meta_backend_test_set_is_lid_closed (META_BACKEND_TEST (backend), FALSE);
++  meta_monitor_manager_lid_is_closed_changed (get_monitor_manager ());
++  while (g_main_context_iteration (NULL, FALSE));
++  g_assert_cmpfloat_with_epsilon (
++    meta_logical_monitor_get_scale (
++      meta_monitor_get_logical_monitor (get_display_monitor (&laptop))),
++    1.5, 0.001);
++  g_assert_cmpfloat_with_epsilon (
++    meta_logical_monitor_get_scale (
++      meta_monitor_get_logical_monitor (get_display_monitor (&desk))),
++    2.0, 0.001);
++  assert_refresh_rate (&desk, 60.0);
++}
++
++static void
++meta_test_mirrored (void)
++{
++  load_configs ("", NULL);
++
++  connect_displays (&laptop, NULL);
++  keep_laptop_scale (1.5);
++
++  /* Mirrored at 1920x1080, where the laptop's own size of things is 1.0. */
++  connect_displays (&laptop, &desk, NULL);
++  meta_monitor_manager_switch_config (get_monitor_manager (),
++                                      META_MONITOR_SWITCH_CONFIG_ALL_MIRROR);
++  while (g_main_context_iteration (NULL, FALSE));
++  assert_display (&laptop, 0, 0, 1920, 1080, 1.0);
++  assert_display (&desk, 0, 0, 1920, 1080, 1.0);
++  meta_monitor_config_manager_save_current (get_config_manager ());
++
++  connect_displays (&laptop, &desk, &projector, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++
++  connect_displays (&laptop, NULL);
++  assert_display (&laptop, 0, 0, 1920, 1200, 1.5);
++}
++
++static void
++init_display_settings_tests (void)
++{
++  meta_add_monitor_test ("/backends/monitor/display-settings/new-combination",
++                         meta_test_new_combination);
++  meta_add_monitor_test ("/backends/monitor/display-settings/chosen-refresh-rate",
++                         meta_test_chosen_refresh_rate);
++  meta_add_monitor_test ("/backends/monitor/display-settings/external-refresh-rate",
++                         meta_test_external_refresh_rate);
++  meta_add_monitor_test ("/backends/monitor/display-settings/other-connector",
++                         meta_test_other_connector);
++  meta_add_monitor_test ("/backends/monitor/display-settings/change-everywhere",
++                         meta_test_change_everywhere);
++  meta_add_monitor_test ("/backends/monitor/display-settings/saved-order",
++                         meta_test_saved_order);
++  meta_add_monitor_test ("/backends/monitor/display-settings/identical-displays",
++                         meta_test_identical_displays);
++  meta_add_monitor_test ("/backends/monitor/display-settings/other-mode",
++                         meta_test_other_mode);
++  meta_add_monitor_test ("/backends/monitor/display-settings/lid",
++                         meta_test_lid);
++  meta_add_monitor_test ("/backends/monitor/display-settings/mirrored",
++                         meta_test_mirrored);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  return meta_monitor_test_main (argc, argv, init_display_settings_tests);
++}

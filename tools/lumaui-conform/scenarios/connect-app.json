@@ -36,6 +36,22 @@
    "GSETTINGS_BACKEND": "memory"
   }
  },
+ "text_aliases": {
+  "Apps follow me": "Apps installed",
+  "Dell XPS 14": "Work laptop",
+  "Surface Pro 11": "Studio tablet",
+  "Tablet · Snapdragon X Elite · ARM": "Tablet · Snapdragon X · ARM",
+  "Sync on Dell XPS 14": "Sync on Work laptop",
+  "Pixel 9 Pro Fold": "Phone",
+  "Intel Core Ultra 7 155H": "Intel Core 5",
+  "Snapdragon X Elite": "Snapdragon X",
+  "Tensor G4": "Snapdragon 8",
+  "Raspberry Pi 5": "Arm",
+  "Nick": "Alex",
+  "N": "A",
+  "nick@example.com": "alex@example.com",
+  "Changed on Surface Pro 11 and Dell XPS 14 before they synced. Both copies are kept.": "Changed on Studio tablet and Work laptop before they synced. Both copies are kept."
+ },
  "states": [
   {
    "name": "home",

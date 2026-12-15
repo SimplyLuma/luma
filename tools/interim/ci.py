@@ -64,7 +64,7 @@ DNF_CACHE = WORK / 'dnf-seed'
 DNF_KEEP_DAYS = 30
 DNF_PACKAGES_CAP = 10 << 30
 HERE = Path(__file__).resolve().parent
-CHECK_IMAGE = 'localhost/luma-interim-ci:2'
+CHECK_IMAGE = 'localhost/luma-interim-ci:3'
 NCPUS = os.environ.get('LUMA_INTERIM_NCPUS', '8')
 TOOLS = 'git podman cpio curl patch rpm-build rpmdevtools dnf5-plugins python3 findutils glibc-langpack-en'
 

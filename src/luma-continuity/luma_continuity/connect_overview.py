@@ -16,13 +16,13 @@ NOUN = {"desktop": "computer", "laptop": "computer", "tablet": "tablet", "phone"
 ICON = {"desktop": "monitor", "laptop": "laptop", "tablet": "tablet", "phone": "smartphone", "tv": "tv", "handheld": "gamepad-2"}
 ARCH = {"x86_64": "x86-64", "aarch64": "ARM", "arm64": "ARM", "armv7l": "ARM", "riscv64": "RISC-V"}
 MARK = {"ok": "Synced", "wait": "Waiting", "bad": "Needs a look", "own": "Keeps its own", "soon": "Not syncing yet",
-        "na": "Doesn’t apply", "paused": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
+        "na": "Doesn’t apply", "paused": "Paused", "held": "Paused", "new": "Not synced yet", None: "Hasn’t said yet"}
 LEGEND = (("ok", "Synced"), ("wait", "Waiting"), ("bad", "Needs a look"), ("own", "Keeps its own"), ("soon", "Not yet"))
 ITEMS = {"notes": "notes", "photos": "photos", "contacts": "contacts", "calendar": "events", "clocks": "cities",
          "weather": "places", "books": "books", "music": "sources", "apps": "apps", "app_data": "apps"}
 CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-window", "settings": "sliders-horizontal", "appearance": "palette",
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
-                 "tasks": "list-checks"}
+                 "tasks": "list-checks", "dock": "panel-bottom"}
 ONLINE_SECONDS = 15 * 60
 
 
@@ -95,6 +95,12 @@ def device_header(device: dict, now: float | None = None) -> dict:
     return {"name": device["name"], "icon": icon(device), "me": bool(device.get("this_device")), "lines": [first, second]}
 
 
+def tv_device_line(device: dict, here: str = "this TV", now: float | None = None) -> str:
+    """A device page's one line on a TV: kind · CPU · arch · seen (or "this TV" for the TV itself)."""
+    when = here if device.get("this_device") else seen(device, now).lower()
+    return " · ".join(x for x in (kind(device), device.get("cpu") or device.get("model"), arch(device), when) if x)
+
+
 def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dict]:
     """Needs a look, most important first: plain words and one action each (k: bad | warn | wait)."""
     names = {d["device"]: d["name"] for d in devices}
@@ -160,7 +166,8 @@ def category_line(row: dict, devices: list[dict], now: float | None = None) -> t
     """(words, tone) under a category on the Overview: its problem, else its last sync and count, and who keeps
     their own. tone: '' | wait | bad."""
     if row.get("problem"):
-        return row["problem"].get("detail") or "Needs a look", "bad"
+        held = row["problem"].get("reason") in {"owner-unknown", "other-account", "checking"}      # paused, nothing went wrong
+        return row["problem"].get("detail") or "Needs a look", "wait" if held else "bad"
     if row["state"] == "soon":
         return "Not syncing yet", ""
     parts = []
@@ -195,7 +202,7 @@ def groups(categories: list[dict]) -> list[tuple[str, list[dict]]]:
 
 def marks(row: dict, devices: list[dict]) -> list[str | None]:
     """One mark per device, in the device list's order."""
-    return [row["devices"].get(d["device"]) for d in devices]
+    return ["wait" if (mark := row["devices"].get(d["device"])) == "held" else mark for d in devices]
 
 
 def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str | None, str] | None:
@@ -206,9 +213,33 @@ def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str 
     if mark == "ok":
         when = ago(row.get("last_success_at"), now) if device.get("this_device") else ago(device.get("last_seen"), now)
         return mark, f"Synced {when}" if when else "Synced"
-    if mark == "bad" and row.get("problem"):
-        return mark, row["problem"].get("detail") or MARK[mark]
+    problem = row.get("problem") if device.get("this_device") else None        # it is this device's
+    if mark in {"bad", "held", "wait"} and problem:
+        return "wait" if mark == "held" else mark, problem.get("detail") or MARK[mark]
+    if mark == "held":
+        return "wait", MARK[mark]
     return mark, MARK.get(mark, MARK[None])
+
+
+GROUP_PLURAL = {"computer": "computers", "phone": "phones", "tablet": "tablets", "tv": "TVs"}
+
+
+def dock_switch(row: dict, devices: list[dict]) -> tuple[str, str]:
+    """(title, words) for this device's dock switch: "Use the same dock as your other computers", and with whom."""
+    title = row.get("label") or "Use the same dock as your other devices"
+    me = next((d for d in devices if d.get("this_device")), {})
+    if row["state"] == "own":
+        return title, f"This {noun(me)} keeps its own dock"
+    same = [d["name"] for d in devices if not d.get("this_device") and row["devices"].get(d["device"]) not in {"na", None}]
+    if not same:
+        return title, "Its apps, position and look follow your other devices of this kind"
+    return title, "Same apps, position and look as " + (" and ".join([", ".join(same[:-1]), same[-1]]) if len(same) > 1 else same[0])
+
+
+def dock_question(ask: dict) -> str:
+    """The line over the bar while turning the dock switch back on: the docks differ, which one stays."""
+    many = GROUP_PLURAL.get(ask.get("group", ""), "devices")
+    return f"Your other {many} have a different dock"
 
 
 def keep_own_label(device: dict) -> str:

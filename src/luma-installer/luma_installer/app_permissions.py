@@ -12,7 +12,8 @@ for Flatpaks. Portal tables keep their own meaning:
 table / id                 value per application
 =========================  ================================================
 luma / files               ["chooser"] | ["folders"] | ["all"]
-luma / folders             folder names it may use ("Music", ...)
+luma / folders             folder names it may use ("Music", ...), and drives or folders
+                           on one by path ("/run/media/sam/Films")
 luma / folder-history      "+Music@T@install", "-Pictures@T@settings",
                            "?Documents@T@refused" (offered), "!Documents@T@notnow"
 luma / network             ["on"] | ["off"]
@@ -22,6 +23,7 @@ luma / device-requests     what its package's udev rules ask for
 luma / uses                what the package asks for (shown on the sheet)
 luma / used                "Music@T", "camera@T": last use of each
 luma / suggested           ["folders", "Music"]: what Luma chose from its kind
+luma / blocked-told        "camera@T": last told that an earlier "no" stops it (app_blocked)
 luma / review              ["pending"] after a command-line install
 luma / display-over-apps   the Shell's layer-shell rows (Shell 0380, #525)
 background / background    ["yes"] | ["no"] (xdg-desktop-portal)
@@ -47,7 +49,7 @@ import time
 from pathlib import Path
 from typing import Iterable
 
-from . import app_identity
+from . import app_identity, drives
 
 TABLE = "luma"
 LEVELS = ("chooser", "folders", "all")
@@ -63,12 +65,15 @@ LOCATION_GRANTED = ("EXACT", "0")
 LOCATION_REFUSED = ("NONE", "0")
 DEVICE_KINDS = ("camera", "microphone", "location", "screen", "usb", "controller", "serial", "hid", "lighting")
 #: The person's usual folders, in the order the install sheet names them. A desktop
-#: application Luma runs itself (store tree, capsule, AppImage) may use them from
-#: the start, as a desktop application can anywhere else; the rest of the home
-#: folder answers with the quiet offer, and hidden folders are never there.
+#: application Luma runs itself (store tree, capsule, AppImage) may use every visible
+#: folder and every drive from the start (ADR-052, Amendment 3); these are the folders
+#: it keeps when a person narrows it to named ones. Hidden folders are never there.
 STANDARD_FOLDERS = ("Documents", "Downloads", "Desktop", "Pictures", "Music", "Videos", "Public", "Templates")
 USES = ("network", "camera", "microphone", "location", "screen", "notifications", "background", "autostart")
 RECENT = 5
+#: suggest()'s reason -> the one folder it gave before Amendment 2.
+_KIND_FOLDERS = {"music": "Music", "video": "Videos", "pictures": "Pictures", "office": "Documents",
+                 "downloads": "Downloads", "browser": "Downloads"}
 
 
 def portal_value(kind: str, allowed: bool) -> list[str]:
@@ -121,6 +126,8 @@ class MemoryStore:
     def lookup(self, table: str, entry: str) -> dict[str, list[str]]:
         return {app: list(values) for app, values in self.tables.get(table, {}).get(entry, {}).items()}
 
+    rows = lookup
+
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
         self.tables.setdefault(table, {}).setdefault(entry, {})[app] = list(values)
         self._save()
@@ -138,11 +145,16 @@ class MemoryStore:
             self.path.write_text(json.dumps(self.tables))
 
 
+class StoreUnavailable(Exception):
+    """The permission store did not answer: what it holds is not known."""
+
+
 class PortalStore:
     """``org.freedesktop.impl.portal.PermissionStore`` on the session bus."""
 
     NAME = "org.freedesktop.impl.portal.PermissionStore"
     PATH = "/org/freedesktop/impl/portal/PermissionStore"
+    NOT_FOUND = "org.freedesktop.portal.Error.NotFound"
 
     def __init__(self, bus=None) -> None:
         from gi.repository import Gio
@@ -156,11 +168,23 @@ class PortalStore:
                                   self.Gio.DBusCallFlags.NONE, 10000, None)
 
     def lookup(self, table: str, entry: str) -> dict[str, list[str]]:
+        try:
+            return self.rows(table, entry)
+        except StoreUnavailable:
+            return {}
+
+    def rows(self, table: str, entry: str) -> dict[str, list[str]]:
+        """``lookup`` for a caller that writes what it finds missing: raises when the store did not answer.
+
+        The store answers NotFound for an entry nobody wrote yet; that one is empty.
+        """
         from gi.repository import GLib
         try:
             result = self._call("Lookup", GLib.Variant("(ss)", (table, entry)), "(a{sas}v)")
-        except GLib.Error:
-            return {}
+        except GLib.Error as error:
+            if self.Gio.DBusError.get_remote_error(error) == self.NOT_FOUND:
+                return {}
+            raise StoreUnavailable(error.message) from error
         return {app: list(values) for app, values in result.unpack()[0].items()}
 
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
@@ -209,7 +233,9 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
     package declares (Flatpak ``filesystems``). File managers and sync or
     backup clients get all files. ``desktop_app``: a package Luma runs itself
     (deb, rpm, AppImage, store tree), written for a desktop where it can use
-    the person's folders: it gets the usual folders (``STANDARD_FOLDERS``).
+    the person's folders: it gets all files, which is every visible folder of
+    the home folder and every drive, never a hidden one. ``folders`` are then
+    the ones it keeps if the person narrows it.
     Otherwise (a Flatpak, built for portals) a music player gets Music, a
     photo editor Pictures, an office suite Documents, anything else the file
     picker.
@@ -245,8 +271,9 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
         folders.append("Downloads"); reason = reason or ("downloads" if "P2P" in categories else "browser")
     if desktop_app:
         folders = [*folders, *STANDARD_FOLDERS]
-        reason = "desktop-app"
     folders = list(dict.fromkeys(_xdg_folder(folder) for folder in folders))
+    if desktop_app:
+        return {"level": "all", "folders": folders, "reason": "desktop-app", "suggested": True}
     if folders:
         return {"level": "folders", "folders": folders, "reason": reason or "declared", "suggested": True}
     return {"level": "chooser", "folders": [], "reason": "default", "suggested": True}
@@ -281,6 +308,24 @@ def _token_time(token: str) -> int:
         return 0
 
 
+def _without(named: list[str], folder: str, home: str) -> list[str]:
+    """``named`` without one folder or drive. Where it was given with a whole place (``/run/media``),
+    the place's other drives stay, by name."""
+    kept = [name for name in named if not drives.within(name, folder)]
+    wider = [name for name in kept if drives.within(folder, name)]
+    if wider:
+        table = drives.mounts()
+        points = sorted({mount.point for mount in table if drives.drive_kind(mount.kind)
+                         and any(drives.within(mount.point, name) for name in wider) and not drives.closed(mount, table, home)})
+        if any(folder != point and drives.within(folder, point) for point in points) or \
+                not any(drives.within(point, folder) for point in points):
+            raise ValueError(f"{folder!r} is part of {wider[0]!r}, which the application may use")
+        kept = [name for name in kept if name not in wider]
+        kept += [point for point in points if not drives.within(point, folder) and drives.valid(point)
+                 and not any(drives.within(point, name) for name in kept)]
+    return kept
+
+
 class Permissions:
     """Reads and changes grants. ``apply`` makes a change real for a running application."""
 
@@ -288,6 +333,7 @@ class Permissions:
         self.store = store if store is not None else MemoryStore()
         self.home = home or Path.home().resolve()
         self.apply = apply  # callable(app) -> None, after a folder or file-level change
+        self.choose = None  # callable(app, folder, allowed) -> None, before that, for a Flatpak's own "no"
         self.lock = threading.RLock()
 
     # one value
@@ -314,16 +360,31 @@ class Permissions:
         return value[0] if value and value[0] in LEVELS else "chooser"
 
     def named_folders(self, app: str) -> list[str]:
-        return [folder for folder in self._get("folders", app) if _plain(folder)]
+        """Folders of the home folder by name, and drives or folders on one by path."""
+        luma = app.startswith(app_identity.PREFIX)
+        # A Flatpak's rows follow its override (flatpak_permissions): any path a person wrote there stays.
+        return [folder for folder in self._get("folders", app)
+                if _plain(folder) or drives.valid(folder) or not luma and folder.startswith("/")]
 
     def visible_folders(self) -> list[str]:
         from .permission_views import folders
         return folders(self.home)
 
+    def places(self) -> list[str]:
+        return drives.places(str(self.home))
+
+    def _wide_places(self, app: str) -> list[str]:
+        """Where an application with all files finds drives. Flatpak's are links' real paths too:
+        ``/mnt`` is a link here, and what it names is compared by where it lands."""
+        if app.startswith(app_identity.PREFIX):
+            return self.places()
+        from . import flatpak_places
+        return list(dict.fromkeys(os.path.realpath(path) for path in flatpak_places.REMOVABLE if os.path.isdir(path)))
+
     def granted_folders(self, app: str) -> set[str]:
         level = self.level(app)
         if level == "all":
-            return set(self.visible_folders())
+            return {*self.visible_folders(), *self.places()}
         if level == "folders":
             return set(self.named_folders(app))
         return set()
@@ -486,13 +547,17 @@ class Permissions:
         self._applied(app)
 
     def set_folder(self, app: str, folder: str, allowed: bool, *, by: str = "settings") -> None:
-        if not _plain(folder):
+        folder = self._drive(app, folder, allowed) if folder.startswith("/") else folder
+        if not _plain(folder) and not drives.valid(folder):
             raise ValueError(f"{folder!r} cannot be given to an application")
+        if self.choose is not None and not app.startswith(app_identity.PREFIX):
+            self.choose(app, folder, allowed)
         with self.lock:
             level = self.level(app)
             named = self.named_folders(app)
             if allowed:
-                if level == "all":
+                if level == "all" and (app.startswith(app_identity.PREFIX) or _plain(folder)
+                                       or any(drives.within(folder, place) for place in self._wide_places(app))):
                     return
                 if folder not in named:
                     named.append(folder)
@@ -502,12 +567,30 @@ class Permissions:
                 self._history(app, "+", folder, by)
             else:
                 if level == "all":
-                    named = [name for name in self.visible_folders() if name != folder]
+                    # Everything but this one: the other folders and drives stay.
+                    named = [*self.visible_folders(), *self._wide_places(app), *(name for name in named if name.startswith("/"))]
+                named = _without(list(dict.fromkeys(named)), folder, str(self.home))
+                if level == "all":
                     self._set("files", app, ["folders"])
-                named = [name for name in named if name != folder]
                 self._set("folders", app, named)
                 self._history(app, "-", folder, by)
         self._applied(app)
+
+    def _drive(self, app: str, path: str, allowed: bool) -> str:
+        """The real path of a drive or a folder on one, or ValueError. Taking one away works
+        while the drive is not there."""
+        if not allowed and path in self.named_folders(app):
+            return path
+        real = os.path.realpath(path)
+        if app.startswith(app_identity.PREFIX):
+            can = drives.allowed(real, str(self.home))
+        else:
+            from . import flatpak_places
+            can = flatpak_places.on_drive(real) and not flatpak_places.closed(real, app) \
+                and (not allowed or os.path.isdir(real))
+        if not can:
+            raise ValueError(f"{path!r} is not a drive that can be given to an application")
+        return real
 
     def refused(self, app: str, folder: str) -> bool:
         """A refusal was seen. True exactly once per application and folder: offer it then."""
@@ -563,41 +646,56 @@ class Permissions:
         self.store.delete(TABLE, "review", app)
 
     def widen_old_default(self) -> list[str]:
-        """Desktop applications recorded with the old default get the usual folders.
+        """Desktop applications still on a default Luma gave earlier get today's.
 
-        Until 2026-12 a deb, rpm, AppImage or store tree whose kind suggested no
-        folder was recorded with the file picker only, so an application that
-        keeps its files in ~/Documents failed with a permission error. Rows that
-        are still exactly that default, and that the person never changed (a
-        level picked in Settings, a folder taken away, an offer declined), get
-        ``STANDARD_FOLDERS``. Flatpaks keep what they declare.
+        Until 2026-12 a deb, rpm, AppImage or store tree was recorded with the file
+        picker only, or the folder of its kind; then with the usual folders
+        (Amendment 2). Today's default is every visible folder and every drive
+        (Amendment 3). Only a record that is exactly such a default moves: a level
+        or folder picked in Settings, an offer answered, or another choice on the
+        install sheet keeps it as it is. Flatpaks keep what they declare.
         """
         widened = []
         with self.lock:
             levels = self.store.lookup(TABLE, "files")
             for app, value in sorted(levels.items()):
-                if not app.startswith(app_identity.PREFIX) or value != ["chooser"]:
-                    continue
-                if self._get("suggested", app)[:1] not in ([], ["chooser"]) or self._get("reason", app) not in ([], ["default"]):
-                    continue
-                if any(token[:1] in "=-!" for token in self._get("folder-history", app)):
+                if not app.startswith(app_identity.PREFIX) or not self._old_default(app, value):
                     continue
                 files = suggest(desktop_app=True)
-                self._set("files", app, ["folders"])
+                self._set("files", app, [str(files["level"])])
                 self._set("folders", app, list(files["folders"]))
-                self._set("suggested", app, ["folders", *files["folders"]])
+                self._set("suggested", app, [str(files["level"]), *files["folders"]])
                 self._set("reason", app, [str(files["reason"])])
-                for folder in files["folders"]:
-                    self._history(app, "+", str(folder), "default")
                 widened.append(app)
         for app in widened:
             self._applied(app)
         return widened
 
+    def _old_default(self, app: str, value: list[str]) -> bool:
+        suggested, reason = self._get("suggested", app), (self._get("reason", app) or [""])[0]
+        given_by = set()
+        for token in self._get("folder-history", app):
+            if token[:1] in "=-!":
+                return False
+            if token[:1] == "+":
+                given_by.add(token.split("@")[-1])
+        if not given_by <= {"install", "default", "earlier"}:
+            return False
+        if value == ["chooser"]:
+            return suggested[:1] in ([], ["chooser"]) and reason in ("", "default")
+        if value != ["folders"] or suggested[:1] != ["folders"]:
+            return False
+        named = set(self._get("folders", app))
+        if given_by == {"earlier"}:
+            return True  # written when it first started under permissions, never shown to anyone
+        if reason in _KIND_FOLDERS and named == {_xdg_folder(_KIND_FOLDERS[reason])}:
+            return True
+        return reason == "desktop-app" and named >= {_xdg_folder(folder) for folder in STANDARD_FOLDERS}
+
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
         for entry in ("files", "folders", "folder-history", "network", "autostart", "devices", "device-requests",
-                      "uses", "used", "suggested", "review", "reason", "full-control"):
+                      "uses", "used", "suggested", "review", "reason", "full-control", "blocked-told"):
             self.store.delete(TABLE, entry, app)
         self.store.delete("background", "background", app)
         for table, entry in PORTAL_DEVICES.values():
@@ -662,14 +760,8 @@ def flatpak_apps() -> dict[str, dict[str, object]]:
 def declared_level(app: str) -> str:
     """A Flatpak's own file level from its deployed metadata (no subprocess); "" if not a Flatpak."""
     from . import flatpak_permissions
-    for root in (Path.home() / ".local/share/flatpak", Path("/var/lib/flatpak")):
-        metadata = root / "app" / app / "current/active/metadata"
-        try:
-            text = metadata.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        return flatpak_permissions.level(flatpak_permissions.filesystems_from_metadata(text))[0]
-    return ""
+    declared = flatpak_permissions.deployed_filesystems(app)
+    return "" if declared is None else flatpak_permissions.level(declared)[0]
 
 
 def origin(record: dict[str, object]) -> tuple[str, str]:
@@ -780,6 +872,71 @@ def applier(model: "Permissions"):
     return apply
 
 
+def follow_drives(model: "Permissions", seen: list | None = None) -> list | None:
+    """Bring the running applications in line after a drive came or went.
+
+    The kernel carries mounts below a place into every sandbox by itself. This closes a
+    mount of the system's own files that turned up there, lets go of a drive that was
+    unmounted from a place of its own, and gives a named drive that came back."""
+    from . import permission_views, sandbox_permissions
+    now = sorted((mount.point, mount.device, mount.root) for mount in drives.mounts() if drives.drive_kind(mount.kind))
+    if now == seen:
+        return seen
+    guard_flatpaks(seen)
+    for app in permission_views.running_apps():
+        permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
+    return now
+
+
+_home_again: list | None = None
+
+
+def guard_flatpaks(seen: list | None, runner=subprocess.run) -> bool:
+    """Run the Flatpak guard when the disk Luma runs from was mounted a second time, or that mount
+    went: a Flatpak given the drives would find its own overrides there. The guard leaves the
+    mount out of every later start. One that is running keeps the view it started with."""
+    global _home_again
+    from . import flatpak_places
+    before, _home_again = _home_again, sorted(flatpak_places.home_again())
+    if seen is None or before is None or before == _home_again:
+        return False
+    unit = "luma-flatpak-guard.service"
+
+    def run() -> None:
+        try:
+            # A run that has begun may have read the mounts before this change: after it, another.
+            state = runner(["systemctl", "--user", "show", "-P", "ActiveState", unit], capture_output=True, text=True, timeout=10)
+            for _ in range(2 if state.stdout.strip() == "activating" else 1):
+                runner(["systemctl", "--user", "start", unit], capture_output=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"luma-app-permissions: the Flatpak guard did not run: {error}", file=sys.stderr)
+
+    thread = threading.Thread(target=run, name="flatpak-guard", daemon=True)
+    thread.start()
+    return True
+
+
+def watch_drives(model: "Permissions") -> threading.Thread:
+    """``follow_drives`` at every change of the mount table (the kernel reports it with POLLPRI)."""
+    import select
+
+    def serve() -> None:
+        seen = None
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as table:
+            poll = select.poll()
+            poll.register(table, select.POLLERR | select.POLLPRI)
+            while True:
+                try:
+                    seen = follow_drives(model, seen)
+                except Exception as error:  # noqa: BLE001 - the next change is followed again
+                    print(f"luma-app-permissions: drives not followed: {error}", file=sys.stderr)
+                poll.poll()
+
+    thread = threading.Thread(target=serve, name="drives", daemon=True)
+    thread.start()
+    return thread
+
+
 # -- changes a running app takes only at its next start --------------------------------
 
 def flatpak_instances(app: str, runner=subprocess.run) -> frozenset[str]:
@@ -853,6 +1010,10 @@ INTERFACE_XML = """
     <method name="SetFileLevel"><arg type="s" name="app" direction="in"/><arg type="s" name="level" direction="in"/></method>
     <method name="SetFolder"><arg type="s" name="app" direction="in"/><arg type="s" name="folder" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="AnswerOffer"><arg type="s" name="app" direction="in"/><arg type="s" name="folder" direction="in"/><arg type="b" name="allow" direction="in"/></method>
+    <method name="AnswerBlocked"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/><arg type="b" name="allow" direction="in"/></method>
+    <method name="BlockedShown"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/></method>
+    <method name="ReportBlocked"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/></method>
+    <method name="AppOpened"><arg type="s" name="app" direction="in"/></method>
     <method name="SetNetwork"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="SetBackground"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="SetAutostart"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
@@ -867,6 +1028,7 @@ INTERFACE_XML = """
     <method name="Identify"><arg type="u" name="pid" direction="in"/><arg type="s" name="app" direction="out"/><arg type="s" name="kind" direction="out"/></method>
     <signal name="Changed"><arg type="s" name="app"/></signal>
     <signal name="Refused"><arg type="s" name="app"/><arg type="s" name="folder"/></signal>
+    <signal name="Blocked"><arg type="s" name="app"/><arg type="s" name="kind"/></signal>
     <signal name="Used"><arg type="s" name="app"/><arg type="s" name="what"/></signal>
     <signal name="ReviewRequested"><arg type="s" name="app"/><arg type="s" name="name"/></signal>
     <signal name="RestartRequested"><arg type="s" name="app"/></signal>
@@ -875,8 +1037,9 @@ INTERFACE_XML = """
 """
 
 # Changes that reach a running Flatpak only at its next start.
-_WAITING = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart"}
-_CHANGES = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart", "SetDevice",
+_WAITING = {"SetFileLevel", "SetFolder", "AnswerOffer", "AnswerBlocked", "SetNetwork", "SetBackground", "SetAutostart"}
+_CHANGES = {"SetFileLevel", "SetFolder", "AnswerOffer", "AnswerBlocked", "SetNetwork", "SetBackground", "SetAutostart",
+            "SetDevice",
             "SetDeviceRequests", "FinishReview", "RequestReview", "MoveStrayDocuments", "RecordUse",
             "RestartApp"}
 
@@ -901,6 +1064,15 @@ def _variant_dict(values: dict[str, object]):
     return {str(key): wrap(value) for key, value in values.items()}
 
 
+def _with_own(app: str, shown: dict[str, object]) -> None:
+    """Settings never shows a folder as off that the Flatpak still reads: its package's own count."""
+    from . import flatpak_permissions
+    folders = list(shown.get("folders") or [])  # type: ignore[call-overload]
+    more = [name for name in flatpak_permissions.own_folders(app) if name not in folders]
+    if more and shown.get("level") != "all":
+        shown["level"], shown["folders"] = "folders", [*folders, *more]
+
+
 class AppPermissionsService:
     """``org.projectluma.AppPermissions1`` on the session bus."""
 
@@ -912,6 +1084,7 @@ class AppPermissionsService:
         self.registration = connection.register_object(OBJECT_PATH, self.interface, self._call, self._property, None)
         self.pending = PendingRestart(self._state, flatpak_instances, self._live)
         self._pending_watch = 0
+        self.blocked = None  # app_blocked.Blocked, once main() started it
 
     def _live(self, app: str) -> bool:
         """Whether a change reaches the running app at once (everything Luma launches itself)."""
@@ -920,7 +1093,9 @@ class AppPermissionsService:
                     or record is None and not app.startswith(app_identity.PREFIX))
 
     def _state(self, app: str):
-        return (self.model.level(app), tuple(self.model.named_folders(app)), self.model.network(app),
+        from . import flatpak_permissions
+        own = () if app.startswith(app_identity.PREFIX) else tuple(flatpak_permissions.own_folders(app))
+        return (self.model.level(app), (*self.model.named_folders(app), *own), self.model.network(app),
                 self.model.background(app), self.model.autostart(app))
 
     def _watch_pending(self) -> None:
@@ -951,6 +1126,8 @@ class AppPermissionsService:
                 if declared:
                     summary["level"] = declared
                     summary["reason"] = summary["reason"] or "declared"
+            if kind == "flatpak":
+                _with_own(app, summary)
             listed[app] = {"name": str(record.get("name") or app), "format": kind, "origin": source,
                            "icon": str(record.get("icon") or ""),
                            "application_id": str(record.get("application_id") or record.get("_id") or ""),
@@ -970,7 +1147,10 @@ class AppPermissionsService:
             from . import flatpak_permissions
             declared = flatpak_permissions.level(flatpak_permissions.declared_filesystems(app))[0]
         strays = stray_documents(data)
-        return {**self.apps().get(app, {"name": app}), **self.model.detail(app), "format": kind, "origin": source,
+        shown = {**self.apps().get(app, {"name": app}), **self.model.detail(app)}
+        if kind == "flatpak":
+            _with_own(app, shown)
+        return {**shown, "format": kind, "origin": source,
                 # A Flatpak cannot be narrowed below what its package declares (flatpak_permissions).
                 "declared_level": declared,
                 "version": str(record.get("version") or ""), "data_folder": str(data or ""),
@@ -1027,6 +1207,19 @@ class AppPermissionsService:
                 self.model.set_folder(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerOffer":
                 self.model.answer_offer(app, arguments[1], bool(arguments[2]))
+            elif method == "AnswerBlocked":
+                self._blocked_for(sender).answer(app, arguments[1], bool(arguments[2]))
+                if arguments[2]:
+                    self._allow_blocked(app, arguments[1])
+            elif method == "BlockedShown":
+                self._blocked_for(sender).shown(app, arguments[1])
+            elif method == "AppOpened":
+                self._blocked_for(sender).opened(app)
+            elif method == "ReportBlocked":
+                from . import app_blocked
+                if arguments[1] not in app_blocked.FROM_PORTAL:
+                    raise ValueError(f"the portal does not refuse the {arguments[1]}")
+                self._blocked_for(sender, app_blocked.PORTAL_NAME).refused(app, arguments[1])
             elif method == "SetNetwork":
                 self.model.set_network(app, bool(arguments[1]))
                 self._flatpak_network(app, bool(arguments[1]))
@@ -1083,10 +1276,35 @@ class AppPermissionsService:
         device_access(self.model)
 
     def _flatpak_network(self, app: str, allowed: bool) -> None:
-        record = installed_records().get(app)
-        if record and record.get("format") == "flatpak":
-            from .valet_permissions import apply_flatpak_choices
-            apply_flatpak_choices(record, {"network": allowed})
+        from . import app_blocked
+        if app.startswith(app_identity.PREFIX) or app_blocked.flatpak_declares_network(app) is False:
+            return  # Luma's launcher reads the row; a Flatpak that never asked has nothing to switch
+        from .errors import InstallerError
+        from .valet_permissions import apply_flatpak_choices
+        try:
+            # The person's own override, wherever the Flatpak is installed and whoever installed it.
+            apply_flatpak_choices({"format": "flatpak", "flatpak_id": app, "installation": "user"},
+                                  {"network": allowed})
+        except InstallerError as error:
+            raise ValueError(str(error)) from error
+
+    def _blocked_for(self, sender: str, name: str = "org.gnome.Shell"):
+        """``app_blocked.Blocked``, for the one program that may speak to it."""
+        from . import app_blocked
+        if self.blocked is None or not app_blocked.owns(self.connection, sender, name):
+            raise ValueError(f"only {name} may say so")
+        return self.blocked
+
+    def _allow_blocked(self, app: str, kind: str) -> None:
+        """The person's click on the Shell's card."""
+        from gi.repository import GLib
+        if kind != "network":
+            self.model.set_device(app, kind, True)
+            return
+        self._flatpak_network(app, True)
+        self.model.set_network(app, True)
+        # An application has the network, or not, from its start; the card said it restarts.
+        self.emit("RestartRequested", GLib.Variant("(s)", (app,)))
 
     def emit(self, signal: str, parameters) -> None:
         self.connection.emit_signal(None, OBJECT_PATH, BUS_NAME, signal, parameters)
@@ -1201,6 +1419,8 @@ def main(argv: list[str] | None = None) -> int:
     def acquired(connection, _name):
         model = Permissions(PortalStore(connection))
         model.apply = applier(model)
+        from . import flatpak_permissions
+        model.choose = flatpak_permissions.choose
         service = AppPermissionsService(model, connection)
         state["service"] = service
         try:
@@ -1212,11 +1432,17 @@ def main(argv: list[str] | None = None) -> int:
             listen_for_refusals(service)
         except OSError as error:
             print(f"luma-app-permissions: refusals are not reported: {error}", file=sys.stderr)
+        watch_drives(model)
         try:
             from . import app_media_ask
             state["asker"] = app_media_ask.start(model, connection)
         except Exception as error:  # noqa: BLE001 - recordings are then refused, not held for ever
             print(f"luma-app-permissions: recordings are not asked about: {error}", file=sys.stderr)
+        try:
+            from . import app_blocked
+            service.blocked = app_blocked.start(service)
+        except Exception as error:  # noqa: BLE001 - an earlier "no" then stays silent, as before
+            print(f"luma-app-permissions: earlier answers are not offered again: {error}", file=sys.stderr)
         try:
             from . import native_messaging
             state["broker"] = native_messaging.Broker(model)

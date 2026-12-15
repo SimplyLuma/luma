@@ -411,6 +411,15 @@ def main(argv: list[str] | None = None) -> int:
                        ("release", "let this application's capsule be updated again"),
                        ("rollback", "go back to the capsule this application had before its last update")):
         subparsers.add_parser(name, help=text).add_argument("application_id")
+    access = subparsers.add_parser("access", help="which folders and drives an application may use")
+    access.add_argument("application_id")
+    giving = subparsers.add_parser("give", help="let an application use a folder or a drive")
+    giving.add_argument("application_id")
+    giving.add_argument("folder")
+    giving.add_argument("--read-only", action="store_true", help="it can open what is there and change nothing")
+    taking = subparsers.add_parser("take", help="stop an application using a folder or a drive you gave it")
+    taking.add_argument("application_id")
+    taking.add_argument("folder")
     status = subparsers.add_parser("updates", help="what has been updated, held or rolled back")
     status.add_argument("application_id", nargs="?")
     values = parser.parse_args(argv)
@@ -419,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
             capsule_refresh.hold(str(_record(values.application_id)["application_id"]), values.action == "hold")
             print("Updates are held." if values.action == "hold" else "Updates are released.")
             return 0
+        if values.action in {"access", "give", "take"}:
+            return _access(values)
         if values.action == "rollback":
             capsule_refresh.rollback(str(_record(values.application_id)["application_id"]), "Rolled back on request.")
             print("Rolled back to the previous version.")
@@ -466,6 +477,69 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 2
+
+
+def _access(values) -> int:
+    """luma-appctl access, give, take: the folders and drives of one application, any format."""
+    from . import flatpak_guard, flatpak_permissions
+    from .package_access import key_for_record
+    app = values.application_id
+    if app not in flatpak_guard.installed():
+        record = _record(app)
+        if record.get("format") != "flatpak":
+            return _sandbox_access(values, key_for_record(str(record["application_id"]), record))
+        app = str(record.get("flatpak_id"))
+    if values.action == "give":
+        folder = flatpak_permissions.give(app, values.folder, read_only=values.read_only)
+        flatpak_guard.refresh()
+        print(f"{app} can use {folder} the next time it starts.")
+        return 0
+    if values.action == "take":
+        gone = flatpak_permissions.take(app, values.folder)
+        flatpak_guard.refresh()
+        print(f"{app} can’t use {values.folder} the next time it starts." if gone else
+              f"{app} still reaches {values.folder}: its own package gives it your whole home folder. "
+              "Take one folder at a time.")
+        return 0 if gone else 1
+    entries, _shared = flatpak_guard.installations_of(app)
+    shown = []
+    for ref, installation in entries:
+        shown += flatpak_guard.merged_filesystems(ref, installation)
+    held = flatpak_guard.given_places(app)
+    for item in dict.fromkeys(shown):
+        if item not in held or not item.startswith("~/."):  # (the guard's anchors are not a choice)
+            print(item)
+    return 0
+
+
+def _sandbox_access(values, app: str) -> int:
+    """An application Luma runs itself: Luma's permission service decides and applies it at once."""
+    from . import app_permissions, flatpak_places
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def call(method, arguments):
+        try:
+            return bus.call_sync(app_permissions.BUS_NAME, app_permissions.OBJECT_PATH, app_permissions.BUS_NAME, method,
+                                 arguments, None, Gio.DBusCallFlags.NONE, 30000, None).unpack()
+        except GLib.Error as error:
+            raise InstallerError(Gio.DBusError.get_remote_error(error) and error.message.split(": ", 1)[-1]
+                                 or error.message) from error
+    if values.action == "access":
+        detail = call("GetApp", GLib.Variant("(s)", (app,)))[0]
+        print({"all": "every folder and drive", "chooser": "only what you open with it"}.get(
+            detail.get("level"), "\n".join(detail.get("folders") or [])))
+        return 0
+    if values.action == "give" and values.read_only:
+        raise InstallerError("--read-only is for Flatpaks.")
+    folder = os.path.realpath(os.path.expanduser(values.folder))
+    inside = os.path.relpath(folder, flatpak_places.home())
+    name = inside if flatpak_places.within(folder, flatpak_places.home()) else folder
+    call("SetFolder", GLib.Variant("(ssb)", (app, name, values.action == "give")))
+    print(f"{app} can{'' if values.action == 'give' else '’t'} use {folder}.")
+    return 0
 
 
 def _answer_placement(report, as_kind, *, interactive=None, read=input):

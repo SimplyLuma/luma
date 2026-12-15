@@ -10,14 +10,44 @@ they report.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+import re
 from typing import Callable
 
 from .world import Item, World
 
-__all__ = ["SampleStore", "Store"]
+__all__ = ["SampleStore", "Store", "Work"]
 
 Done = Callable[[World, str], None]
+
+
+@dataclass(frozen=True)
+class Work:
+    """An install, update or removal of one item: running, waiting its turn, or failed (until tried again)."""
+
+    kind: str  # install · update · uninstall
+    fraction: float = 0.0
+    stage: str = ""  # the provider's words ("Queued", "Installing"), "" before it says anything
+    failed: str = ""
+    got: int = 0  # bytes so far, all parts together
+    parts: tuple = ()  # ((part, bytes), …) from a service that reports each part by itself
+
+    def moved(self, progress) -> "Work":
+        """This work after a word from the provider; nothing it shows ever falls back.
+
+        An application service older than this Depot counts each part alone ("Installing (2 of 7)")
+        and does not say how large the rest is. Then there is no share to show, only what has come."""
+        one = re.search(r" \((\d+) of \d+\)$", progress.stage)
+        parts = dict(self.parts)
+        if one:
+            parts[one[1]] = max(parts.get(one[1], 0), progress.transferred_bytes)
+        return replace(self, stage=progress.stage, parts=tuple(parts.items()),
+                       fraction=0.0 if parts else max(self.fraction, progress.fraction),
+                       got=max(self.got, sum(parts.values()) if parts else progress.transferred_bytes))
+
+    @property
+    def waiting(self) -> bool:
+        return self.stage == "Queued"
 
 
 class Store:
@@ -35,11 +65,26 @@ class Store:
     def update(self, item: Item, devices: tuple[str, ...], done: Done, *, approve: bool = False) -> None:
         raise NotImplementedError
 
-    #: Items with an install, removal or update running (the key reads Installing…).
-    busy: set = set()
-    #: How far each running update is (0–1), and who wants to hear as it moves: (app id, fraction).
-    progress: dict = {}
-    on_progress: Callable[[str, float], None] | None = None
+    def open(self, item: Item, failed: Callable[[str], None]) -> None:
+        """Open an installed app; `failed(words)` when it could not be."""
+
+    #: What runs, waits or failed, by item id. Every page draws its buttons and lines from this.
+    work: dict = {}
+
+    @property
+    def busy(self) -> set:
+        """Items with an install, removal or update running or waiting (the key reads Installing…)."""
+        return {key for key, work in self.work.items() if not work.failed}
+
+    def follow(self, item_id: str, moved: Callable[[Work], None]) -> Callable[[], None]:
+        """Run `moved(work)` as that item's work goes on; returns what stops it."""
+        return lambda: None
+
+    def can_cancel(self, item_id: str) -> bool:
+        return False
+
+    def cancel(self, item_id: str) -> None:
+        """Stop an install or update that runs or waits. What is already committed stays."""
 
     def held(self, app_id: str) -> bool:
         """Whether an update waits for the person to approve what it asks for more."""
@@ -51,6 +96,10 @@ class Store:
     def permission_changes(self, app_id: str) -> tuple:
         """What a waiting update adds, widens, narrows or removes (Permission rows with `change`)."""
         return ()
+
+    def waiting(self) -> list:
+        """The app updates Update all would start: not running already, not held for approval."""
+        return [p for p in self.world.pending if not self.held(p.app) and p.app not in self.busy]
 
     def update_all(self, done: Done) -> None:
         raise NotImplementedError
@@ -86,6 +135,11 @@ class Store:
     @property
     def channel(self) -> str:
         return (self.world.system.channel if self.world.system else "").lower() or "stable"
+
+    @property
+    def system_progress(self) -> float:
+        """How far Luma's own update is while it downloads (0 to 1); `follow("luma", …)` hears it move."""
+        return 0.42
 
     @property
     def system_phase(self) -> str:

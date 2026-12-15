@@ -37,6 +37,20 @@ def rules():
     return allows, ranges
 
 
+class OwnSandbox(unittest.TestCase):
+    def test_a_program_can_replace_and_watch_files_in_its_own_private_root(self):
+        # Steam's runtime renames its new ld.so.conf over the old one there.
+        allows, _ = rules()
+        self.assertLessEqual({"create", "write", "rename", "unlink"}, allows[("allow", "tmpfs_t", "file")])
+        self.assertIn("watch", allows[("allow", "tmpfs_t", "dir")])
+
+    def test_a_controller_plugged_in_later_is_noticed(self):
+        # SDL and Steam watch /dev/input; the policy of each device stays the only way to open one.
+        allows, _ = rules()
+        self.assertEqual(allows[("allow", "device_t", "dir")], {"watch"})
+        self.assertNotIn(("allow", "device_t", "chr_file"), allows)
+
+
 class PersonFolders(unittest.TestCase):
     def test_every_folder_type_has_the_same_rights(self):
         allows, ranges = rules()

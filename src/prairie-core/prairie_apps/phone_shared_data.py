@@ -21,6 +21,9 @@ def directory(family, environment=None, *, check_mounts=True):
             fields = line.split()
             if len(fields) >= 5:
                 mounted.add(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4]))
-        if str(target) not in mounted:
+        # Flatpak reports the mount under the resolved path: on ostree systems
+        # /home is a link to /var/home, so /home/<user>/... appears as
+        # /var/home/<user>/... in mountinfo.
+        if not {str(target), os.path.realpath(target)} & mounted:
             raise PermissionError('Phone requires its shared call-history and policy folders.')
     return target

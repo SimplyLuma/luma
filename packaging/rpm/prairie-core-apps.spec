@@ -2,7 +2,7 @@
 
 Name:           prairie-core-apps
 Version:        0.1.0
-Release:        1.luma.147%{?dist}
+Release:        1.luma.149%{?dist}
 Summary:        Project Luma responsive core applications
 License:        Apache-2.0 AND CC-BY-SA-4.0
 URL:            https://project-luma.local/apps
@@ -328,7 +328,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session
 rm -rf "$username_root"
 # Luma Hub sync engine: exporter, shared lists/photos, Tide sources, messages/calls logs,
 # and which install (system package or Flatpak) of each synced app it targets.
-for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit notes_layout_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
+for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_tide_reconnect_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_notes_deletions_unit connect_notes_older_library_unit connect_notes_accounts_versions_unit connect_notes_apart_unit notes_deleted_unit notes_deleted_elsewhere_unit connect_watch_unit connect_library_unit connect_notice_unit connect_library_return_unit connect_library_cutoff_unit connect_library_put_back_unit connect_adopt_unit connect_adopt_cutoff_unit connect_adopt_random_unit connect_adopt_photos_unit connect_proof_unit connect_library_review3_unit connect_library_random_unit connect_recognise_unit connect_sources_unit notes_model_unit notes_layout_sync_unit notes_library_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.
@@ -567,6 +567,40 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/notes_live_reload_runtime.py
 
+# Notes' Recently Deleted: its row, its list, a page read only, Restore, the notice that leads there, and what
+# sync does meanwhile; at window and phone width.
+dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+  env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+    LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit-tokens.css \
+    LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit.css \
+    PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_deleted_runtime.py
+# The light at the top of a note lies under its title, text, pictures and ink.
+for appearance in light dark; do
+  scheme=""
+  [ "$appearance" = dark ] && scheme="-dark"
+  dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+    env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+      NOTES_TEST_APPEARANCE=$appearance \
+      LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit$scheme-tokens.css \
+      LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit$scheme.css \
+      PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+      LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+      PYTHONPATH=%{buildroot}%{python3_sitelib} \
+    python3 tests/notes_light_runtime.py
+done
+# Undo in an open note ends at the note as it was opened.
+dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+  env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+    LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit-tokens.css \
+    LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit.css \
+    PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_undo_runtime.py
+
 for fixture in empty_states_runtime_smoke rest_empty_states_runtime_smoke; do
   dbus-run-session -- xvfb-run -a --server-args="-screen 0 1920x1200x24" \
     env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled \
@@ -713,6 +747,15 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-1.luma.148
+- Phone: on phones without the IMS service, calls through ModemManager ring,
+  show the call surface, can be answered, and can be placed from Phone; a
+  declined call appears once in Recents.
+
+* Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-1.luma.148
+- Phone: the shared call-history and policy folders are found when /home is a
+  link to /var/home, as on every ostree phone, so Phone opens there.
+
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.140
 - Connect: an empty or recreated store never deletes the account's copy.
   Messages, calls, Notes and Contacts snapshots and Photos refuse a push that

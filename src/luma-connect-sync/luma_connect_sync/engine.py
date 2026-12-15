@@ -23,7 +23,8 @@ from pathlib import Path
 
 from . import crypto
 from .crypto import CryptoError, b64, unb64
-from .hub import Hub, HubError
+from .device_data import Held
+from .hub import Hub, HubError, whole_writes
 
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
 MAX_RECORD_PLAIN = 4 * 1024 * 1024  # a record's inflated size; more is refused (review L2)
@@ -33,6 +34,15 @@ BLOB_ID = re.compile(r"[0-9a-f]{64}")
 def state_directory(device: str) -> Path:
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     return base / "luma" / "connect-sync" / device
+
+
+MAX_MISSING_KEYS = 1000     # of one zone; more is nobody's real count
+
+LONG_ZONE = 150         # fewer records than a page of changes has: LocalState.read_whole
+
+
+class KeyComes(CryptoError):
+    """A zone key is sealed with an account key this device hasn't taken yet. What it seals is read later."""
 
 
 class LocalState:
@@ -72,6 +82,8 @@ class LocalState:
 
     def set_token(self, zone: str, seq: int) -> None:
         with self.lock:
+            if self.get(f"read_whole:{zone}") == self.token(zone) != seq:
+                self.put(f"read_whole:{zone}", seq)
             self.db.execute("INSERT INTO tokens VALUES(?,?) ON CONFLICT(zone) DO UPDATE SET seq=excluded.seq", (zone, seq))
 
     def mirror(self, zone: str, name: str) -> tuple[int, object | None]:
@@ -92,6 +104,14 @@ class LocalState:
                             "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at",
                             (zone, name, version, 1 if value is None else 0, None if value is None else json.dumps(value), writer, updated))
 
+    def read_whole(self, zone: str) -> bool:
+        """Whether nothing of the zone was missed: earlier versions lost records of a write that a page of 200 changes cut.
+        Noted with the read position it is true for: an earlier version, run since, only moves the position. A zone with
+        few records here never had such a page."""
+        with self.lock:
+            return self.get(f"read_whole:{zone}") == self.token(zone) or \
+                self.db.execute("SELECT COUNT(*) FROM mirror WHERE zone=?", (zone,)).fetchone()[0] < LONG_ZONE
+
     def forget_zone(self, zone: str) -> None:
         with self.lock:
             self.db.execute("DELETE FROM mirror WHERE zone=?", (zone,))
@@ -104,13 +124,17 @@ class Engine:
         self.account = account
         self.local = local
         self._zones: dict[str, dict] = {}
-        self._keys: dict[tuple[str, int, int], bytes] = {}
+        self._keys: dict[tuple[str, int, int], tuple[str, bytes]] = {}      # with the envelope each was opened from
         self.listing_fresh = False          # set by a cycle that listed the zones at its start, for its length
         # The service's long-poll keeps the listing current between cycles: hub_seq is the newest account sequence
         # it heard of, listed_for the sequence the zones were last listed for (Sync.list_zones, Sync.cycle).
         self.hub_seq: int | None = None
         self.listed_for: int | None = None
         self._seq_lock = threading.Lock()
+        # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
+        self.refuses = lambda label, name="": ""
+        # An item of this device's that stays on it (device_data.kept_apart), asked with the value before every write.
+        self.kept_apart = lambda label, name, value: ""
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -119,19 +143,51 @@ class Engine:
             raise HubError(403, "This device has not joined Sync.", "not_member")
         return bundle
 
+    def _allow(self, label: str, name: str = "", value=None) -> None:
+        reason = self.refuses(label, name) or self.kept_apart(label, name, value)
+        if reason:
+            raise Held(reason)
+
     def zone_id(self, label: str) -> str:
         return self.bundle().zone_id(label)
 
     def refresh_zones(self) -> dict[str, dict]:
         zones = self._zones = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
+        # A zone deleted and made again has other keys under the same generations. An envelope of another account key
+        # says nothing about it: every one is sealed again at an account key change, with the same key inside.
+        listed = {(zone, entry.get("generation")): (entry.get("epoch"), entry.get("envelope")) for zone, info in zones.items()
+                  for entry in info.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)}
+        for known, (envelope, _key) in list(self._keys.items()):
+            epoch, now = listed.get(known[:2], (known[2], None))
+            if epoch == known[2] and now != envelope:
+                self._keys.pop(known, None)
         # Every zone's generation is remembered, not only those this device wrote, so the floor set at the next
         # account key change covers them all (review S3).
         seen = self.local.get("zone_generations", {})
-        grown = {zone: info["generation"] for zone, info in zones.items()
-                 if isinstance(info.get("generation"), int) and info["generation"] > seen.get(zone, 0)}
+        # Only generations whose key this device's account key opens: a listing read before a new account key is taken
+        # already has the new generations, and the floor (Account._keep) adds one for each change to what was seen here.
+        grown = {}
+        for zone, info in zones.items():
+            if isinstance(info.get("generation"), int) and info["generation"] > seen.get(zone, 0):
+                opened = self._newest_opened(zone, info, seen.get(zone, 0))
+                if opened:
+                    grown[zone] = opened
         if grown:
             self.local.put("zone_generations", {**seen, **grown})
         return zones
+
+    def _newest_opened(self, zone: str, info: dict, above: int) -> int:
+        bundle = self.account.bundle()
+        keys = [entry for entry in info.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)] if bundle else []
+        for entry in sorted(keys, key=lambda entry: -entry["generation"]):
+            if entry["generation"] <= above:
+                break
+            try:
+                self._open_key(bundle, zone, entry)
+            except (CryptoError, KeyError, TypeError, ValueError, OverflowError):      # not for this key, or malformed
+                continue
+            return entry["generation"]
+        return 0
 
     def listing_current(self) -> bool:
         """The zones were listed for the newest sequence the long-poll heard of: a zone whose listed sequence this
@@ -170,6 +226,10 @@ class Engine:
         return self._zones.get(self.zone_id(label))
 
     def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
+        if create:
+            self._allow(label)
+        elif self.refuses(label):
+            return None         # another account's data is on this device: as if the zone weren't there
         zone = self.zone_id(label)
         if zone not in self._zones and not create and self.listing_current():
             return None         # not in a current listing: there is no such zone yet (no request to find that out again)
@@ -192,33 +252,71 @@ class Engine:
         bundle = self.bundle()
         cached = self._keys.get((zone, generation, bundle.epoch))
         if cached:
-            return cached
+            return cached[1]
         info = self._zones.get(zone) or self.refresh_zones().get(zone)
         entry = next((k for k in (info or {}).get("keys", []) if k["generation"] == generation), None)
-        if entry is None or entry["epoch"] != bundle.epoch:
+        if entry is None or entry["epoch"] < bundle.epoch:
             info = self.refresh_zones().get(zone)
             entry = next((k for k in (info or {}).get("keys", []) if k["generation"] == generation), None)
         if entry is None:
             raise CryptoError("a zone key is missing")
-        key = bundle.unwrap_zone_key(zone, generation, unb64(entry["envelope"]))
-        self._keys[(zone, generation, bundle.epoch)] = key
+        if entry["epoch"] > bundle.epoch:
+            raise KeyComes("a zone key comes with the next account key")
+        return self._open_key(bundle, zone, entry)
+
+    def _open_key(self, bundle, zone: str, entry: dict) -> bytes:
+        key = bundle.unwrap_zone_key(zone, entry["generation"], unb64(entry["envelope"]))
+        self._keys[(zone, entry["generation"], bundle.epoch)] = (entry["envelope"], key)
         return key
+
+    def _sealed_later(self, zone: str, generation: int, epoch: int) -> bool:
+        """Whether the generation is listed with its key sealed for an account key newer than ``epoch``."""
+        return any(entry["generation"] == generation and entry["epoch"] > epoch for entry in (self._zones.get(zone) or {}).get("keys", []))
+
+    def _make_generations(self, zone: str, needed: int) -> int:
+        """The zone's newest key is older than this device accepts: the zone was deleted and made again, or the Hub holds
+        a newer one back. This device makes the missing keys itself. Only the account's members can open those, so it
+        never waits for good and never writes with a key a removed device may hold."""
+        generation = (self._zones.get(zone) or {}).get("generation", 0)
+        if needed - generation > MAX_MISSING_KEYS:
+            raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
+        while 0 < generation < needed:
+            bundle = self.bundle()
+            try:
+                self.hub.put(f"zones/{zone}", {"generation": generation + 1, "epoch": bundle.epoch,
+                                               "envelope": b64(bundle.wrap_zone_key(zone, generation + 1, secrets.token_bytes(32)))})
+                generation += 1
+            except HubError as error:
+                if error.code not in ("zone_exists", "epoch_conflict", "rekey_pending"):
+                    raise
+                listed = (self.refresh_zones().get(zone) or {}).get("generation", 0) if error.code == "zone_exists" else 0
+                if listed <= generation:
+                    raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation") from error
+                generation = listed             # another device was faster
+        listed = (self.refresh_zones().get(zone) or {}).get("generation", 0)
+        if listed < needed:
+            raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
+        return listed
 
     def current(self, zone: str) -> tuple[int, bytes]:
         """The generation new writes use. Never one older than this device has seen or than the floor set at the last
         account key change: the Hub reports generations, devices decide which they accept (review H2.4)."""
         generation = (self._zones.get(zone) or self.refresh_zones()[zone])["generation"]
         seen = self.local.get("zone_generations", {})
-        floor = self.local.get("zone_floor", {}).get(zone, 0)
+        floor = self.account.zone_floor().get(zone, 0)
         if generation < max(seen.get(zone, 0), floor):
             generation = (self.refresh_zones().get(zone) or {}).get("generation", 0)
             if generation < max(seen.get(zone, 0), floor):
-                raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
+                generation = self._make_generations(zone, max(seen.get(zone, 0), floor))
+        if self._sealed_later(zone, generation, self.bundle().epoch):
+            raise KeyComes("a zone key comes with the next account key")        # even with one remembered: the zone may be another
+        key = self.key(zone, generation)        # opened first: a generation of an account key not taken yet wasn't seen
         if generation > seen.get(zone, 0):
-            self.local.put("zone_generations", {**seen, zone: generation})
-        return generation, self.key(zone, generation)
+            self.local.put("zone_generations", {**self.local.get("zone_generations", {}), zone: generation})
+        return generation, key
 
     def delete_zone(self, label: str) -> None:
+        self._allow(label)
         zone = self.zone_id(label)
         try:
             self.hub.delete(f"zones/{zone}")
@@ -233,9 +331,15 @@ class Engine:
         """(name, value, deleted, writer) from a row; a deletion is a sealed tombstone too (review M2)."""
         if not row.get("ciphertext"):
             raise CryptoError("a record has no sealed body")
+        epoch = self.bundle().epoch
         key = self.key(zone, row["generation"])
-        plain = crypto.open_sealed(key, unb64(row["ciphertext"]),
-                                   crypto.record_ad(self.bundle().account, zone, row["name"], row["generation"], row["version"]))
+        try:
+            plain = crypto.open_sealed(key, unb64(row["ciphertext"]),
+                                       crypto.record_ad(self.bundle().account, zone, row["name"], row["generation"], row["version"]))
+        except CryptoError as error:
+            if self._sealed_later(zone, row["generation"], epoch):      # the key remembered is the one of the zone before
+                raise KeyComes("a zone key comes with the next account key") from error
+            raise
         inflater = zlib.decompressobj()
         text = inflater.decompress(plain, MAX_RECORD_PLAIN)
         if inflater.unconsumed_tail:
@@ -255,32 +359,51 @@ class Engine:
             return []
         zone = info["zone"]
         changed = []
-        after = self.local.token(zone)
-        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
+        before = after = self.local.token(zone)
+        whole = not before or self.local.read_whole(zone)
+        again = not whole
+        if again:
+            after = 0           # once: what is known here is passed over, so nothing but a missed change comes of it
+        elif (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
             return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
+        read = None             # how far to remember, when a record's key comes with the next account key
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
-            for row in page["records"]:
+            rows, upto = whole_writes(page)
+            for row in rows:
                 try:
                     name, value, _deleted, writer = self._open(zone, row)
+                except KeyComes:
+                    read = after if read is None else read      # this page is read again once the key is here
+                    continue
                 except (CryptoError, ValueError, KeyError):
                     continue        # unreadable or forged: ignored, never applied
+                if again and row["seq"] <= before and row["version"] <= self.local.mirror(zone, name)[0]:
+                    continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
-            after = page["seq"]
+            after = upto
             if not page["more"]:
                 break
-        self.local.set_token(zone, after)
+        upto = max(before, after if read is None else read)
+        self.local.set_token(zone, upto)
+        if (whole or read is None) and self.local.get(f"read_whole:{zone}") != upto:
+            self.local.put(f"read_whole:{zone}", upto)
         return changed
 
     def get(self, label: str, name: str) -> tuple[int, object | None]:
+        if self.refuses(label, name):
+            return 0, None
         return self.local.mirror(self.zone_id(label), name)
 
     def all(self, label: str) -> dict[str, tuple[int, object, str]]:
+        if self.refuses(label):
+            return {}
         return self.local.mirror_all(self.zone_id(label))
 
     def save(self, label: str, name: str, value, *, owner: str | None = None) -> tuple[bool, object | None]:
         """Write one record on top of the version this device last saw. (False, current) on a conflict."""
+        self._allow(label, name, value)
         info = self.zone(label, owner=owner)
         zone = info["zone"]  # type: ignore[index]
         base, _ = self.local.mirror(zone, name)
@@ -319,6 +442,8 @@ class Engine:
         if current.get("ciphertext"):
             try:
                 _, now, _deleted, writer = self._open(zone, current)
+            except KeyComes:
+                raise           # there is a value, only not readable yet: never "deleted"
             except (CryptoError, ValueError, KeyError):
                 now = None
         return False, current["version"], now, writer, current.get("updated_at", 0)
@@ -339,19 +464,25 @@ class Engine:
     def changes_page(self, zone: str, after: int, limit: int = 200) -> tuple[list[tuple[str, object | None, int, str, int]], int, bool]:
         """One page of a zone's (by id) change feed after a sequence number, without touching the mirror:
         ([(name, value or None, version, writer, updated_at)], the sequence to ask from next, whether more follow).
-        Unreadable or forged rows are skipped, never returned."""
+        Unreadable or forged rows are skipped, never returned. A record whose key this device is still to get ends the
+        page, to be asked for again."""
         page = self.hub.get(f"zones/{zone}/changes?after={int(after)}&limit={int(limit)}")
         rows = []
-        for row in page["records"]:
+        records, upto = whole_writes(page)
+        for row in records:
             try:
                 name, value, _deleted, writer = self._open(zone, row)
+            except KeyComes:
+                return rows, int(after), False
             except (CryptoError, ValueError, KeyError):
                 continue
             rows.append((name, value, row["version"], writer, row.get("updated_at", 0)))
-        return rows, page["seq"], bool(page["more"])
+        return rows, upto, bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
+        for name in values:
+            self._allow(label, name, values[name])
         info = self.zone(label)
         zone = info["zone"]  # type: ignore[index]
         out: dict[str, tuple[bool, object | None]] = {}
@@ -396,7 +527,6 @@ class Engine:
                 entries.append(entry)
                 by_hash[hashed] = name
             answer = self.hub.post(f"zones/{zone}/records", {"records": entries})
-            self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], mirrored)
             for row in answer.get("saved", []):
                 name = by_hash.get(row.get("name"))
                 if name is not None:
@@ -409,9 +539,12 @@ class Engine:
                 if current.get("ciphertext"):
                     try:
                         _, now, _deleted, writer = self._open(zone, current)
+                    except KeyComes:
+                        raise
                     except (CryptoError, ValueError, KeyError):
                         now = None
                 conflicts[name] = (current["version"], now, writer, current.get("updated_at", 0))
+            self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], mirrored)
         return saved, conflicts
 
     # ------------------------------------------------------------ blobs (one ciphertext each, the same from any source)

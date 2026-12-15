@@ -46,5 +46,8 @@
       <arg name="allow_user_interaction" type="b" direction="in"/>
       <arg name="transaction_id" type="s" direction="out"/>
     </method>
+    <method name="UseDesktop">
+      <arg name="name" type="s" direction="in"/>
+    </method>
   </interface>
 </node>

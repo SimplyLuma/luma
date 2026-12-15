@@ -28,6 +28,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["SyncKey", "OverrideDot", "ToggleChip"]
@@ -56,10 +57,10 @@ class SyncKey(Gtk.Box):
         self.words.add_css_class("lumaui-sync-key-words")
         line.append(self.words)
         self.row.set_child(line)
-        self.row.connect("clicked", lambda _b: self._unsync())
+        self.row.connect("clicked", weakly(self, lambda self, _b: self._unsync()))
         self.append(self.row)
         from .content_controls import TextButton
-        self.action = TextButton(f"Sync with {source}", size="small", on_click=self._sync)
+        self.action = TextButton(f"Sync with {source}", size="small", on_click=weakly(self._sync))
         self.action.add_css_class("lumaui-sync-key-action")
         self.append(self.action)
         self._show()

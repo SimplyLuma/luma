@@ -57,6 +57,7 @@ class FakeNetworkManager:
         return self.running
 
     def connections(self) -> list[dict]:
+        self.whole = not self.unreadable
         if self.unreadable:
             return []
         return [{"path": path, "uuid": v["settings"]["connection"]["uuid"], "settings": copy.deepcopy(v["settings"]),

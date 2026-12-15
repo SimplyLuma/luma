@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.121%{?dist}
+Release:        1.luma.124%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -250,6 +250,9 @@ install -D -m 0755 bin/luma-app-permissions %{buildroot}%{_libexecdir}/luma-app-
 install -D -m 0755 bin/luma-refusal-watch %{buildroot}%{_libexecdir}/luma-refusal-watch
 install -D -m 0755 bin/luma-native-messaging %{buildroot}%{_bindir}/luma-native-messaging
 install -D -m 0644 data/luma-app-permissions.service %{buildroot}%{_userunitdir}/luma-app-permissions.service
+# From sign-in, not from its first caller: it hears of refusals and held recordings.
+ln -s ../luma-app-permissions.service \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-app-permissions.service
 install -D -m 0644 data/luma-app-views.service %{buildroot}%{_userunitdir}/luma-app-views.service
 install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
 install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
@@ -257,6 +260,9 @@ ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wa
 install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
 # The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
 install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
+# Devices the person plugs in, for every application (device_requests.everyday_nodes).
+install -D -m 0644 data/container-manager %{buildroot}%{_datadir}/luma-installer/container-manager
+install -D -m 0644 data/70-luma-usb-serial.rules %{buildroot}%{_prefix}/lib/udev/rules.d/70-luma-usb-serial.rules
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -322,6 +328,8 @@ grep -qx 'X-GNOME-UsesNotifications=true' \
 python3 -m py_compile %{buildroot}%{python3_sitelib}/luma_installer/*.py
 PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies python3 tests/smoke.py
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 30s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/valet_android_preview.py
+# The discovery above has no display and skips what needs one.
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth
 # Real widgets must retain scrolling while installation progress arrives.
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies LUMA_DEPOT_STYLE_PATH=%{buildroot}%{_datadir}/luma-depot/depot.css GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/native_depot_preview.py
 grep -qx 'NoDisplay=true' %{buildroot}%{_datadir}/applications/org.projectluma.SoftwareUpdate.desktop
@@ -414,6 +422,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 %{_bindir}/luma-native-messaging
 %{_userunitdir}/luma-app-permissions.service
+%{_userunitdir}/graphical-session.target.wants/luma-app-permissions.service
 %{_userunitdir}/luma-app-views.service
 %{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
 %{_unitdir}/luma-refusal-watch.service
@@ -421,6 +430,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
 %{_datadir}/luma-installer/icons/
 %{_datadir}/luma-installer/flatpak-narrow-grants.json
+%{_datadir}/luma-installer/container-manager
+%{_prefix}/lib/udev/rules.d/70-luma-usb-serial.rules
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service

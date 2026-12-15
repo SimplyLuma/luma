@@ -95,15 +95,6 @@ def _accessible(widget: Gtk.Widget, label: str) -> Gtk.Widget:
     return widget
 
 
-def _on_main(future: concurrent.futures.Future, callback: Callable[[concurrent.futures.Future], None]) -> None:
-    """Deliver a worker's result to the GTK main context."""
-    def deliver() -> bool:
-        callback(future)
-        return GLib.SOURCE_REMOVE
-
-    future.add_done_callback(lambda _future: GLib.idle_add(deliver))
-
-
 _ = gettext.gettext
 ngettext = gettext.ngettext
 
@@ -198,6 +189,26 @@ class TideApplication(Adw.Application):
         self._network_handler = 0
         self._volume_monitor: Gio.VolumeMonitor | None = None
         self._mount_handlers: list[int] = []
+        self._shut = False
+
+    def _later(self, callback: Callable[..., bool | None], *arguments) -> None:
+        """Call back on the main loop, from any thread, unless Tide shut down meanwhile.
+
+        GApplication serves what is still queued once more after do_shutdown,
+        when the library is closed: a scan ending as the window closes would
+        read it then.
+        """
+        def deliver() -> bool:
+            if not self._shut:
+                callback(*arguments)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(deliver)
+
+    def _on_main(self, future: concurrent.futures.Future,
+                 callback: Callable[[concurrent.futures.Future], None]) -> None:
+        """Deliver a worker's result to the main loop."""
+        future.add_done_callback(lambda done: self._later(callback, done))
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
@@ -225,6 +236,8 @@ class TideApplication(Adw.Application):
             # True once for a library whose tracks predate multi-artist
             # credits: every source is read again, even if unchanged.
             reindex = self.store.consume_pending_artist_reindex()
+            # And once for local songs scanned before this build read tags.
+            untagged = self.store.consume_untagged_scan(self.indexer.reads_tags)
             if not self.store.sources():
                 music = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or Path.home() / "Music")
                 self.store.add_source("This device", "local-folder", music, local=True)
@@ -239,7 +252,7 @@ class TideApplication(Adw.Application):
                             self.store.set_sync_marker(source.id, None)
                     self.scan_source(source, quiet=True)
                 elif source.local:
-                    self.scan_source(source, quiet=True, force=reindex)
+                    self.scan_source(source, quiet=True, force=reindex or untagged)
             self._rebuild_monitors()
         except Exception:
             log.exception("Tide startup failed while preparing the library's sources")
@@ -463,12 +476,12 @@ class TideApplication(Adw.Application):
 
         def progress(done: int, total: int) -> None:
             if not quiet:
-                GLib.idle_add(self._scan_progress, source.name, done, total)
+                self._later(self._scan_progress, source.name, done, total)
 
         future = self.indexer.scan_async(
             source.id, progress, refresh_paths=refresh_paths or (), force=force
         )
-        future.add_done_callback(lambda result: GLib.idle_add(self._scan_finished, source, result))
+        self._on_main(future, lambda done: self._scan_finished(source, done))
 
     def _scan_progress(self, name: str, done: int, total: int) -> bool:
         if self.window:
@@ -542,10 +555,10 @@ class TideApplication(Adw.Application):
             self.window._populate_sources()
 
         def progress(phase: str, done: int, total: int) -> None:
-            GLib.idle_add(self._sync_progress, source.name, phase, done, total)
+            self._later(self._sync_progress, source.name, phase, done, total)
 
-        _on_main(self.remote.sync(source.id, progress, interactive=not quiet),
-                 lambda future: self._sync_finished(source, future, quiet))
+        self._on_main(self.remote.sync(source.id, progress, interactive=not quiet),
+                      lambda future: self._sync_finished(source, future, quiet))
 
     def _sync_progress(self, name: str, phase: str, done: int, total: int) -> bool:
         # Real work only: a server with nothing new never reports progress, so no toast shows.
@@ -646,7 +659,7 @@ class TideApplication(Adw.Application):
                 if self.window:
                     self.window.refresh_library()
 
-            GLib.idle_add(lambda: _on_main(self.remote.connect(copy.source_id), checked) or GLib.SOURCE_REMOVE)
+            self._later(lambda: self._on_main(self.remote.connect(copy.source_id), checked))
 
     def can_make_offline(self, track_ids: list[str]) -> bool:
         return bool(self.store.offline_candidates(track_ids))
@@ -737,10 +750,10 @@ class TideApplication(Adw.Application):
             if self.window:
                 self.window.refresh_library()
 
-        _on_main(self.remote.remove_source(source.id), removed)
+        self._on_main(self.remote.remove_source(source.id), removed)
 
     def _downloads_changed(self) -> None:
-        GLib.idle_add(self._schedule_download_refresh)
+        self._later(self._schedule_download_refresh)
 
     def _schedule_download_refresh(self) -> bool:
         if not self._download_refresh:
@@ -808,6 +821,7 @@ class TideApplication(Adw.Application):
         self.quit()
 
     def do_shutdown(self) -> None:
+        self._shut = True
         if getattr(self, 'media_library', None):
             self.media_library.close()
         if self.window:

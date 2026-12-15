@@ -1,0 +1,563 @@
+#!/luma/bin/busybox sh
+# Luma husky (Pixel 8 Pro) initramfs: boot the OSTree deployment on userdata.
+#
+# userdata holds Luma's generic phone image (scripts/mobile/build-phone-userdata.sh):
+# a GPT with 4096-byte sectors, LumaBoot (FAT32, 1 MiB + 480 MiB) and LumaRoot
+# (ext4, UUID 03797c05-..., from 481 MiB to the end).  The kernel does not scan
+# a partition table nested inside a partition, so LumaRoot is reached through a
+# loop device at its offset.
+#
+# The deployment is chosen by Luma's shared resolver (/luma/lib/ostree-boot.sh)
+# and mounted by that deployment's own ostree-prepare-root, run through its own
+# dynamic loader (kernel command line: ostree=aboot androidboot.slot_suffix=_a).
+#
+# The firmware Google does not let Luma redistribute is in /lib/firmware here,
+# put in by the boot image build from Google's factory image
+# (scripts/mobile/husky/firmware.py); this script keeps a copy for the booted
+# system. On any failure it shows the reason on the screen and powers off.
+
+/luma/bin/busybox --install -s /luma/bin
+export PATH=/luma/bin
+
+mkdir -p /proc /sys /dev /tmp /run /sysroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+mkdir -p /run/luma
+
+say() {
+	echo "luma-boot: $*" > /dev/kmsg
+	echo "luma-boot: $*" > /dev/tty0 2>/dev/null
+}
+
+fallback() {
+	say "FAILED: $*"
+	say "Luma cannot start. Hold Power and Volume Down for the Fastboot screen."
+	umount -R /sysroot 2>/dev/null
+	sync
+	sleep 300
+	poweroff -f
+}
+
+# The command line names the generic phone userdata image's root filesystem
+# (pmos_root_uuid), as on every Luma phone.
+root_uuid=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^pmos_root_uuid=//p' | tail -n 1)
+root_offset=$((481 * 1024 * 1024))
+
+say "starting (kernel $(uname -r))"
+[ -n "$root_uuid" ] || fallback "no pmos_root_uuid on the kernel command line"
+
+# --- 1. userdata ------------------------------------------------------------
+userdata=""
+for i in $(seq 1 50); do
+	for u in /sys/class/block/sd*/uevent; do
+		grep -qx 'PARTNAME=userdata' "$u" 2>/dev/null || continue
+		userdata=/dev/$(sed -n 's/^DEVNAME=//p' "$u")
+		break
+	done
+	[ -n "$userdata" ] && [ -b "$userdata" ] && break
+	sleep 0.1
+done
+[ -b "$userdata" ] || fallback "no userdata partition"
+say "userdata is $userdata"
+
+# --- 1b. everything but userdata stays read-only -----------------------------
+# Luma writes only userdata. The rest of the phone's storage is Google's and
+# exists once per phone: the modem's NV and identity data (efs, efs_backup,
+# modem_userdata), its signed images (modem_a/_b), the factory calibration in
+# persist, devinfo and mfg_data, the bootloaders on their own disks, and the
+# boot, vbmeta and super partitions the factory image restores. Mark all of
+# it read-only at the block layer before anything else runs: the kernel then
+# refuses every write (EPERM) and every read-write mount, from any program.
+# A whole disk without userdata on it is marked as one (its partitions follow
+# it); on userdata's own disk each other partition is. Only the phone's UFS is
+# touched, never a disk attached later. Luma reads the factory data through
+# read-only loop devices (6b).
+userdata_disk=$(basename "$(readlink -f "/sys/class/block/${userdata#/dev/}/..")")
+ufs_ro() {
+	[ -b "/dev/$1" ] && blockdev --setro "/dev/$1" && [ "$(blockdev --getro "/dev/$1")" = 1 ]
+}
+for b in /sys/block/sd*; do
+	case "$(readlink -f "$b")" in */*.ufs/*) ;; *) continue ;; esac
+	disk=${b##*/}
+	if [ "$disk" != "$userdata_disk" ]; then
+		ufs_ro "$disk" || say "WARNING: could not make $disk read-only"
+		continue
+	fi
+	for p in "$b/$disk"[0-9]*; do
+		[ -e "$p" ] && [ "/dev/${p##*/}" != "$userdata" ] || continue
+		ufs_ro "${p##*/}" || say "WARNING: could not make ${p##*/} read-only"
+	done
+done
+# The partitions that must never change, checked by name. A missing one is
+# reported, never fatal.
+for name in persist efs efs_backup modem_userdata modem_a modem_b devinfo mfg_data; do
+	dev=""
+	for u in /sys/class/block/sd*/uevent; do
+		grep -qx "PARTNAME=$name" "$u" 2>/dev/null || continue
+		dev=/dev/$(sed -n 's/^DEVNAME=//p' "$u")
+		break
+	done
+	if [ -b "$dev" ] && [ "$(blockdev --getro "$dev")" = 1 ]; then
+		say "$name ($dev) is read-only"
+	else
+		say "WARNING: $name is not read-only"
+	fi
+done
+[ "$(blockdev --getro "$userdata")" = 0 ] || fallback "userdata is read-only"
+# Files and Disks never offer the phone's own storage: udisks ignores it.
+mkdir -p /run/udev/rules.d
+cat > /run/udev/rules.d/81-luma-husky-ufs-hidden.rules <<'EOF'
+SUBSYSTEM=="block", ENV{ID_PATH}=="platform-*.ufs-*", ENV{UDISKS_IGNORE}="1"
+EOF
+
+# --- 2. LumaRoot --------------------------------------------------------------
+loop=$(losetup -f) || fallback "no free loop device"
+losetup -o "$root_offset" "$loop" "$userdata" || fallback "losetup $userdata"
+uuid=$(blkid "$loop" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+[ "$uuid" = "$root_uuid" ] || fallback "LumaRoot not found at 481 MiB (UUID '$uuid')"
+mount -t ext4 -o rw,noatime "$loop" /sysroot || fallback "mount LumaRoot"
+say "LumaRoot mounted from $loop"
+
+# --- 3. choose the deployment ---------------------------------------------------
+. /luma/lib/ostree-boot.sh
+cmdline=$(cat /proc/cmdline)
+luma_ostree_resolve /sysroot || fallback "no usable OSTree deployment"
+luma_ostree_apply /sysroot "$cmdline" || fallback "cannot point root.a at $LUMA_OSTREE_DEPLOY"
+deploy=/sysroot/ostree/$LUMA_OSTREE_DEPLOY
+say "deployment $LUMA_OSTREE_DEPLOY ($LUMA_OSTREE_REASON)"
+# greenboot keeps its boot counter in /boot/grub2/grubenv, which the resolver
+# above reads (as the shared hooks-extra/50-luma-ostree-default.sh prepares
+# it on the Fairphone). There is no GRUB, so nothing else creates it, and
+# grub2-editenv refuses a missing directory. Create both while LumaRoot is
+# writable here (/boot is read-only later) with the label policy gives them.
+grubenv=/sysroot/boot/grub2/grubenv
+if [ ! -f "$grubenv" ]; then
+	if mkdir -p -m 0700 "${grubenv%/*}" && luma_grubenv_set "$grubenv" &&
+		setfattr -n security.selinux -v system_u:object_r:boot_t:s0 \
+			"${grubenv%/*}" "$grubenv"; then
+		say "created $grubenv"
+	else
+		say "WARNING: cannot create $grubenv"
+	fi
+fi
+
+# --- 4. ostree-prepare-root, from the deployment ---------------------------------
+# Its configuration is read from the initramfs, so take the deployment's.
+mkdir -p /usr/lib/ostree /etc/ostree
+[ -f "$deploy/usr/lib/ostree/prepare-root.conf" ] &&
+	cp "$deploy/usr/lib/ostree/prepare-root.conf" /usr/lib/ostree/
+[ -f "$deploy/etc/ostree/prepare-root.conf" ] &&
+	cp "$deploy/etc/ostree/prepare-root.conf" /etc/ostree/
+# The loader and its symlinks live inside the deployment; an absolute link
+# target is relative to the deployment, not to this initramfs.
+in_deploy() {
+	local p=$1 l n=0
+	while [ -L "$p" ] && [ $n -lt 8 ]; do
+		l=$(readlink "$p")
+		case "$l" in
+			/*) p=$deploy$l ;;
+			*) p=${p%/*}/$l ;;
+		esac
+		n=$((n + 1))
+	done
+	echo "$p"
+}
+loader=$(in_deploy "$deploy/usr/lib/ld-linux-aarch64.so.1")
+[ -e "$loader" ] || loader=$(in_deploy "$deploy/usr/lib64/ld-linux-aarch64.so.1")
+[ -e "$loader" ] || fallback "no dynamic loader in the deployment"
+prepare=$deploy/usr/lib/ostree/ostree-prepare-root
+[ -x "$prepare" ] || fallback "no ostree-prepare-root in the deployment"
+in_deploy_run() {
+	"$loader" --library-path "$deploy/usr/lib64:$deploy/usr/lib" "$@"
+}
+
+# --- 3b. grow LumaRoot to the end of userdata (first boot) -------------------------
+# The image's GPT covers only its own ~12 GB. Move the backup GPT to the end of
+# userdata, extend LumaRoot to the last usable sector and grow ext4 online to
+# exactly that size (the loop device also covers the backup GPT). Uses the
+# deployment's sfdisk and resize2fs. A failure is logged and the boot goes on.
+grow_root() {
+	local sfdisk resize2fs dump sectors last line start size want
+	sfdisk=$(in_deploy "$deploy/usr/bin/sfdisk")
+	resize2fs=$(in_deploy "$deploy/usr/bin/resize2fs")
+	[ -e "$sfdisk" ] && [ -e "$resize2fs" ] || { say "grow: no sfdisk/resize2fs"; return 1; }
+	sectors=$(( $(cat "/sys/class/block/${userdata#/dev/}/size") / 8 ))
+	dump=$(in_deploy_run "$sfdisk" -d "$userdata" 2>/dev/null) || return 1
+	last=$(echo "$dump" | sed -n 's/^last-lba: *//p')
+	if [ "$last" -lt $((sectors - 5)) ]; then
+		in_deploy_run "$sfdisk" --no-reread --no-tell-kernel --relocate gpt-bak-std \
+			"$userdata" > /dev/kmsg 2>&1 || return 1
+		dump=$(in_deploy_run "$sfdisk" -d "$userdata" 2>/dev/null) || return 1
+		last=$(echo "$dump" | sed -n 's/^last-lba: *//p')
+	fi
+	line=$(echo "$dump" | grep 'name="LumaRoot"') || return 1
+	start=$(echo "$line" | sed -n 's/.*start= *\([0-9]*\),.*/\1/p')
+	size=$(echo "$line" | sed -n 's/.*size= *\([0-9]*\),.*/\1/p')
+	want=$((last - start + 1))
+	if [ "$size" -lt "$want" ]; then
+		say "grow: LumaRoot $size -> $want sectors"
+		echo "$dump" | sed "/name=\"LumaRoot\"/s/size= *$size,/size=$want,/" |
+			in_deploy_run "$sfdisk" --no-reread --no-tell-kernel "$userdata" \
+			> /dev/kmsg 2>&1 || return 1
+	fi
+	# ext4 blocks are 4 KiB, the same as the GPT's sectors; a no-op when grown.
+	in_deploy_run "$resize2fs" "$loop" "$want" > /dev/kmsg 2>&1
+}
+grow_root || say "grow: LumaRoot not grown (continuing)"
+"$loader" --library-path "$deploy/usr/lib64:$deploy/usr/lib" "$prepare" /sysroot \
+	> /run/luma/prepare-root.log 2>&1 || {
+	cat /run/luma/prepare-root.log > /dev/kmsg
+	fallback "ostree-prepare-root"
+}
+cat /run/luma/prepare-root.log > /dev/kmsg
+[ -x /sysroot/usr/lib/systemd/systemd ] || fallback "no systemd in the prepared root"
+
+# --- 5. handheld defaults ------------------------------------------------------
+# Until husky has a device package (as luma-fp6-platform is for the Fairphone),
+# apply Luma's shared handheld defaults: the power key blanks and wakes the
+# screen instead of suspending, and logind leaves a short press to the Shell.
+# logind and the session environment read them from /run (this boot only);
+# dconf reads only /etc, so the profile goes where the Fairphone package puts
+# it and is compiled before the display manager starts.
+mkdir -p /run/systemd/system/multi-user.target.wants /run/systemd/logind.conf.d \
+	/run/environment.d /run/systemd/sleep.conf.d /run/systemd/user-environment-generators
+cp /luma/handheld/logind-handheld.conf /run/systemd/logind.conf.d/50-luma-handheld.conf
+# Suspend to idle (s2idle) resumes: on the RTC alarm and on the power key,
+# with Wi-Fi, Bluetooth, audio, the sensors and the USB gadget all back.
+# Deep sleep is not proven, so pin suspend to s2idle, and allow nothing that
+# writes a hibernation image.
+cat > /run/systemd/sleep.conf.d/50-luma-husky-sleep.conf <<'EOF'
+[Sleep]
+AllowSuspend=yes
+MemorySleepMode=s2idle
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no
+EOF
+# The login screen runs its own settings daemon on GDM's dconf profile: it
+# gets Luma's shared handheld login-screen defaults, where the Fairphone
+# package installs them.
+greeter_dst=/sysroot/etc/dconf/db/gdm.d/10-luma-handheld
+mkdir -p /sysroot/etc/dconf/db/gdm.d
+cmp -s /luma/handheld/luma-greeter-handheld.dconf "$greeter_dst" ||
+	cp /luma/handheld/luma-greeter-handheld.dconf "$greeter_dst" ||
+	say "could not install the login screen's handheld defaults"
+echo LUMA_DEVICE_CLASS=handheld > /run/environment.d/90-luma-handheld.conf
+# Panel outline (rounded corners, camera) for the Shell. A device package
+# would ship it as /usr/share/luma/display-geometry.json; until there is one
+# it goes where the owner override lives.
+mkdir -p /sysroot/etc/luma
+cmp -s /luma/handheld/display-geometry.json /sysroot/etc/luma/display-geometry.json ||
+	cp /luma/handheld/display-geometry.json /sysroot/etc/luma/display-geometry.json ||
+	say "could not install the display geometry"
+# fwupd's scsi plugin offers the phone's UFS (its controller firmware) as
+# updatable. Google ships that firmware with the bootloader it was qualified
+# with, so Luma never flashes it: add scsi to fwupd's DisabledPlugins, keeping
+# whatever else the file says. Rewritten in place, so the file keeps its
+# SELinux label.
+fwupd_conf=/sysroot/etc/fwupd/fwupd.conf
+if [ -f "$fwupd_conf" ]; then
+	awk '
+		/^\[/ { if (main && !done) { print "DisabledPlugins=scsi"; done = 1 }
+			main = ($0 == "[fwupd]"); seen = seen || main; print; next }
+		main && /^DisabledPlugins=/ && !done {
+			v = substr($0, 17); done = 1
+			if (v == "") { print "DisabledPlugins=scsi"; next }
+			n = split(v, p, ";"); for (i = 1; i <= n; i++) if (p[i] == "scsi") { print; next }
+			print $0 ";scsi"; next }
+		{ print }
+		END { if (main && !done) print "DisabledPlugins=scsi"
+			else if (!seen) { print "[fwupd]"; print "DisabledPlugins=scsi" } }
+	' "$fwupd_conf" > /run/luma/fwupd.conf &&
+		{ cmp -s /run/luma/fwupd.conf "$fwupd_conf" ||
+			cat /run/luma/fwupd.conf > "$fwupd_conf"; } ||
+		say "could not keep fwupd off the phone's storage"
+	rm -f /run/luma/fwupd.conf
+else
+	say "WARNING: no $fwupd_conf; fwupd may offer the phone's storage firmware"
+fi
+dconf_dst=/sysroot/etc/dconf/db/luma.d/10-luma-handheld
+mkdir -p /sysroot/etc/dconf/db/luma.d
+cmp -s /luma/handheld/luma-shell-handheld.dconf "$dconf_dst" ||
+	cp /luma/handheld/luma-shell-handheld.dconf "$dconf_dst" ||
+	say "could not install the handheld dconf defaults"
+# Husky's own power defaults on top, for the session and the login screen:
+# on battery, suspend to idle after two minutes without input.
+for db in luma gdm; do
+	power_dst=/sysroot/etc/dconf/db/$db.d/20-luma-husky-power
+	cmp -s /luma/handheld/luma-husky-power.dconf "$power_dst" ||
+		cp /luma/handheld/luma-husky-power.dconf "$power_dst" ||
+		say "could not install husky's power defaults ($db)"
+done
+cat > /run/systemd/system/luma-husky-dconf-update.service <<'EOF'
+[Unit]
+Description=Luma husky: compile the dconf system databases
+DefaultDependencies=no
+After=local-fs.target
+Before=display-manager.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/dconf update
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf ../luma-husky-dconf-update.service /run/systemd/system/multi-user.target.wants/
+# GPU: Fedora 44's Mesa 26.2 has no Mali-G715. When the private Mesa 26.3 from
+# scripts/mobile/husky/mesa is installed, user sessions use it.
+install -m 0755 /luma/mesa/90-luma-husky-gpu /run/systemd/user-environment-generators/
+# Flatpak apps: the same Mesa as a GL extension, refreshed before any session.
+mkdir -p /run/luma-husky-mesa
+install -m 0755 /luma/mesa/flatpak-gl-extension /run/luma-husky-mesa/
+cat > /run/systemd/system/luma-husky-flatpak-gl.service <<'EOF'
+[Unit]
+Description=Luma husky: offer the private Mesa to Flatpak apps
+Before=systemd-user-sessions.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/run/luma-husky-mesa/flatpak-gl-extension
+EOF
+ln -sf ../luma-husky-flatpak-gl.service /run/systemd/system/multi-user.target.wants/
+# Haptics: feedbackd only drives vibra devices its udev rules name, and its
+# list lacks the CS40L26 (input name cs40l26_input). Numbered before
+# 73-seat-late so the uaccess tag becomes a seat ACL.
+mkdir -p /run/udev/rules.d
+cat > /run/udev/rules.d/72-luma-husky-haptics.rules <<'EOF'
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="cs40l26_input", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
+EOF
+# The modem's device nodes carry its identity and traffic: AT/SIT/OEM ports
+# (can read the IMEI), the GNSS ports and the RFS file channel (NV data).
+# The kernel already creates them root-only (0600). Pin that, := so no later
+# rule can widen it, and drop any uaccess tag before 73-seat-late turns it
+# into a seat ACL. A service that needs one gets its own rule deliberately.
+cat > /run/udev/rules.d/72-luma-husky-modem-private.rules <<'EOF'
+SUBSYSTEM=="wwan", KERNEL=="wwan*", ENV{DEVNAME}!="", TAG-="uaccess", OWNER:="root", GROUP:="root", MODE:="0600"
+SUBSYSTEM=="gnss", SUBSYSTEMS=="wwan", TAG-="uaccess", OWNER:="root", GROUP:="root", MODE:="0600"
+SUBSYSTEM=="misc", KERNEL=="s5xxx-rfs-*", TAG-="uaccess", OWNER:="root", GROUP:="root", MODE:="0600"
+EOF
+# husky has no device kit yet (devices/README.md: boot image only), and
+# LumaRoot is a loop device over userdata, so LumaBoot never shows up as a
+# block device. luma-device-layer would wait 30 s for it on every boot,
+# holding back the display manager. Skip it until husky has a kit.
+ln -sf /dev/null /run/systemd/system/luma-device-layer.service
+# A phone has no EFI system partition for bootupd to update. Images from
+# build-phone-userdata.sh mask it in /etc (since 2026-11-10); this covers
+# installs made before that.
+ln -sf /dev/null /run/systemd/system/bootloader-update.service
+# FUSE is built in, and husky has no userspace I2C device consumer. Mask only
+# the Fedora package defaults that would ask kmod for absent modules.
+mkdir -p /run/modules-load.d
+for name in fuse-overlayfs open-vm-tools fwupd-i2c i2c-tools; do
+	ln -sf /dev/null "/run/modules-load.d/$name.conf"
+done
+
+# --- 6. firmware and modules ----------------------------------------------------
+# Drivers load firmware again after switch_root (Wi-Fi when wlan0 comes up, the
+# AoC and amplifiers when their modules load), where the initramfs is gone.
+# Keep a copy in /run, moved into the system below, and point the loader at it.
+mkdir -p /run/luma-husky-firmware /run/luma-husky-modules
+# Files in /run are var_run_t, which SELinux will not load modules from: the
+# units that insmod from here relabel the copies modules_object_t first.
+cp -r /lib/firmware/. /run/luma-husky-firmware/
+echo -n /run/luma-husky-firmware > /sys/module/firmware_class/parameters/path
+cp /luma/modules/*.ko /run/luma-husky-modules/ 2>/dev/null
+# With kernel-modules-luma-husky installed, udev may autoload these modules from
+# /lib/modules before their units run: the units accept a module that is already
+# loaded, and an autoloaded touch boost takes its floors from here.
+mkdir -p /run/modprobe.d
+echo 'options cpufreq_touch_boost freqs=1704000,0,0,0,1572000,0,0,0,1885000 hold_ms=3000' \
+	> /run/modprobe.d/luma-husky.conf
+
+# --- 6b. modem image, read-only and root-only ----------------------------------
+# As stock mounts the booted slot's modem partition read-only
+# (/mnt/vendor/modem_img), Luma mounts it read-only (read-only loop, ext4
+# noload) where the modem driver's firmware-name points, inside a ramfs
+# (RAM only, never swapped) of mode 0700 root: the firmware loader reads it
+# with kernel credentials and no user can list or open it. Nothing else is
+# staged at boot: as on stock, the modem's NV (efs), CP signature (persist)
+# and replay data (modem_userdata) are read only by whatever starts the modem,
+# when it starts it, and are never copied ahead of time. The two slots can
+# carry different builds; the slot comes from androidboot.slot_suffix.
+modem_fw=/run/luma-husky-firmware/google/s5300
+partdev() {
+	for u in /sys/class/block/sd*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" 2>/dev/null || continue
+		echo "/dev/$(sed -n 's/^DEVNAME=//p' "$u")"
+		return
+	done
+}
+mkdir -p "$modem_fw"
+if mount -t ramfs -o mode=0700,nodev,nosuid,noexec ramfs "$modem_fw"; then
+	slot=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.slot_suffix=//p' | tail -n 1)
+	mpart=modem${slot:-_a} mdev=$(partdev "$mpart") mloop=""
+	if [ -b "$mdev" ] && mloop=$(losetup -f) && losetup -r "$mloop" "$mdev" &&
+		mkdir -p "$modem_fw/modem" &&
+		mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$mloop" "$modem_fw/modem"; then
+		say "$mpart mounted read-only for the modem"
+	else
+		[ -n "$mloop" ] && losetup -d "$mloop" 2>/dev/null
+		say "WARNING: $mpart not mounted; no modem image"
+	fi
+else
+	say "WARNING: no private modem directory; modem image not mounted"
+fi
+
+# --- 7. AoC: sensors, audio and Bluetooth ----------------------------------------
+# Audio: the calibration step and speaker-ready check, and the card's UCM
+# profile in a /run tree that PipeWire's alsa-lib reads (ALSA_CONFIG_UCM2; the
+# card is the only ALSA device, so the tree needs only ucm.conf and lib/).
+mkdir -p /run/luma-husky-audio /run/luma-husky-ucm2/conf.d/aoc-audio /run/luma-husky-ucm2/aoc-audio
+cp /luma/audio/speaker-calibrate /luma/audio/speaker-ready /run/luma-husky-audio/
+cp /luma/audio/aoc-audio.conf /run/luma-husky-ucm2/conf.d/aoc-audio/
+cp /luma/audio/HiFi.conf /run/luma-husky-ucm2/aoc-audio/
+cp /sysroot/usr/share/alsa/ucm2/ucm.conf /run/luma-husky-ucm2/ 2>/dev/null
+cp -r /sysroot/usr/share/alsa/ucm2/lib /run/luma-husky-ucm2/ 2>/dev/null  # ucm.conf includes lib/generic.conf
+printf '#!/bin/sh\necho ALSA_CONFIG_UCM2=/run/luma-husky-ucm2\n' \
+	> /run/systemd/user-environment-generators/91-luma-husky-audio
+chmod 0755 /run/systemd/user-environment-generators/91-luma-husky-audio
+# WirePlumber's rule for the card (playback headroom), from a /run
+# configuration directory searched before /etc/xdg by WirePlumber alone.
+mkdir -p /run/luma-husky-xdg/wireplumber/wireplumber.conf.d /run/systemd/user/wireplumber.service.d
+cp /luma/audio/wireplumber-aoc.conf \
+	/run/luma-husky-xdg/wireplumber/wireplumber.conf.d/51-luma-husky-aoc.conf
+printf '[Service]\nEnvironment=XDG_CONFIG_DIRS=/run/luma-husky-xdg:/etc/xdg\n' \
+	> /run/systemd/user/wireplumber.service.d/51-luma-husky-audio.conf
+# No ALSA state save/restore: alsactl restore runs when the card appears and
+# would put back whatever the amps had at the last shutdown, volumes included,
+# before speaker-calibrate has armed protection, and it races the calibration
+# itself. Only the unit below and the UCM route set amplifier controls.
+ln -sf /dev/null /run/systemd/system/alsa-restore.service
+ln -sf /dev/null /run/systemd/system/alsa-state.service
+cat > /run/systemd/system/luma-husky-aoc.service <<'EOF'
+[Unit]
+Description=Luma husky: AoC firmware, sensor hub, Bluetooth and audio drivers
+ConditionPathExists=/run/luma-husky-firmware/google/zuma/aoc.bin
+ConditionPathExists=!/var/lib/luma-husky/aoc-off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in aoc aoc-channel aoc-usf aoc-usf-iio; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done'
+# Bluetooth over the AoC (hci_aoc). A failure here must not stop audio.
+ExecStart=-/usr/sbin/insmod /run/luma-husky-modules/hci_aoc.ko
+# Tap to wake: the Touch Bus Negotiator hands the touch bus to the AoC while
+# the panel is off, and aoc-gesture-wake arms the AoC's touch gesture sensor.
+# Touch works without either.
+ExecStart=-/usr/sbin/insmod /run/luma-husky-modules/touch_bus_negotiator.ko
+ExecStart=-/usr/sbin/insmod /run/luma-husky-modules/aoc-gesture-wake.ko
+# Speaker amplifiers (CS35L41 on spi_19) and the AoC sound card; off with
+# /var/lib/luma-husky/audio-off. Both amplifiers are muted as soon as the
+# card exists, before speaker protection is armed: their power-on default is
+# 0 dB.
+ExecStart=/bin/sh -c '[ -e /var/lib/luma-husky/audio-off ] && exit 0; cd /run/luma-husky-modules && for m in cs_dsp snd-soc-wm-adsp snd-soc-cs35l41-lib snd-soc-cs35l41 snd-soc-cs35l41-spi snd-soc-google-aoc; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done; for c in "Digital PCM Volume" "R Digital PCM Volume"; do /usr/bin/amixer -q -c aocaudio cset name="$c" 0 || exit 1; done'
+# Arm the amplifiers' speaker protection with this phone's factory
+# calibration (persist, read-only); leaves them muted, and the UCM route
+# checks its report before it unmutes.
+ExecStart=/bin/sh -c '[ -e /var/lib/luma-husky/audio-off ] && exit 0; [ -e /run/luma-husky-firmware/cirrus/cs35l41-dsp1-spk-prot-husky.wmfw ] || exit 0; exec /usr/bin/python3 /run/luma-husky-audio/speaker-calibrate'
+EOF
+ln -sf ../luma-husky-aoc.service /run/systemd/system/multi-user.target.wants/
+
+# --- 8. USB-C and charging -------------------------------------------------------
+# The MAX77759 port controller (sink-only, device-only, PD off in the DT) and
+# the mainline charger, which follows what the port controller reports and
+# keeps the bootloader's charge limits. Off with /var/lib/luma-husky/usbc-off,
+# in which case charging stays as the bootloader set it.
+cat > /run/systemd/system/luma-husky-usbc.service <<'EOF'
+[Unit]
+Description=Luma husky: USB-C port controller and charger
+ConditionPathExists=!/var/lib/luma-husky/usbc-off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in tcpci_maxim max77759_charger; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$m ] || exit 1; done'
+EOF
+ln -sf ../luma-husky-usbc.service /run/systemd/system/multi-user.target.wants/
+
+# --- 8b. Touch boost ------------------------------------------------------------
+# Applications draw on the Cortex-A520 cluster, where schedutil lags the
+# short per-frame bursts of a scroll, and an app opened by a tap does its
+# start-up on the A715s and the X3. While the touchscreen is in use, and for
+# 3 s after (a fling keeps scrolling), the floors are 1704 MHz on the A520s
+# (their top step), 1572 MHz on the A715s and 1885 MHz on the X3 (a Flatpak
+# app's first frame 1.6 -> 1.3 s). freqs is indexed by CPU; 0 leaves a
+# cluster alone. Off with /var/lib/luma-husky/touch-boost-off.
+cat > /run/systemd/system/luma-husky-touch-boost.service <<'EOF'
+[Unit]
+Description=Luma husky: raise the CPU frequency floors while touching
+ConditionPathExists=!/var/lib/luma-husky/touch-boost-off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
+ExecStart=/bin/sh -c '/usr/sbin/insmod /run/luma-husky-modules/cpufreq-touch-boost.ko freqs=1704000,0,0,0,1572000,0,0,0,1885000 hold_ms=3000 || [ -d /sys/module/cpufreq_touch_boost ]'
+EOF
+ln -sf ../luma-husky-touch-boost.service /run/systemd/system/multi-user.target.wants/
+
+# --- 8c. NFC ----------------------------------------------------------------------
+# The ST54L NFC controller (reader, NCI over I2C). Loading the driver only
+# registers nfc0, powered off; the RF field comes on only when something asks
+# it to poll. Off with /var/lib/luma-husky/nfc-off.
+cat > /run/systemd/system/luma-husky-nfc.service <<'EOF'
+[Unit]
+Description=Luma husky: NFC controller
+ConditionPathExists=!/var/lib/luma-husky/nfc-off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in nfc nci st-nci st-nci_i2c; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done'
+EOF
+ln -sf ../luma-husky-nfc.service /run/systemd/system/multi-user.target.wants/
+
+# --- 8d. GNSS -----------------------------------------------------------------------
+# The BCM47765 receiver (bcm47765, loaded from the modules package) feeds
+# GeoClue: luma-husky-gnssd powers it up only while GeoClue is connected, that
+# is while an app has asked for an exact location, and serves the receiver's
+# own fixes as NMEA on a socket only the geoclue user can open. Needs the
+# receiver patch and setup from the firmware set. Off with
+# /var/lib/luma-husky/gnss-off.
+mkdir -p /run/luma-husky-gnss /sysroot/etc/geoclue/conf.d
+cp /luma/gnss/luma-husky-gnssd /luma/gnss/transport.py /luma/gnss/meif.py /run/luma-husky-gnss/
+cmp -s /luma/gnss/geoclue-husky-gnss.conf /sysroot/etc/geoclue/conf.d/90-luma-husky-gnss.conf ||
+	cp /luma/gnss/geoclue-husky-gnss.conf /sysroot/etc/geoclue/conf.d/90-luma-husky-gnss.conf ||
+	say "could not install the GeoClue GNSS source"
+cat > /run/systemd/system/luma-husky-gnss.service <<'EOF'
+[Unit]
+Description=Luma husky: GNSS receiver for GeoClue
+ConditionPathExists=/run/luma-husky-firmware/brcm/gnss/SensorHub.patch
+ConditionPathExists=/run/luma-husky-firmware/brcm/gnss/onchip-setup.txt
+ConditionPathExists=!/var/lib/luma-husky/gnss-off
+Before=geoclue.service
+
+[Service]
+ExecStart=/usr/bin/python3 /run/luma-husky-gnss/luma-husky-gnssd /run/luma-husky-firmware/brcm/gnss/SensorHub.patch /run/luma-husky-firmware/brcm/gnss/onchip-setup.txt
+RuntimeDirectory=luma-gnss
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=10
+EOF
+ln -sf ../luma-husky-gnss.service /run/systemd/system/multi-user.target.wants/
+
+# --- 9. Wi-Fi ----------------------------------------------------------------------
+# bcmdhd also registers wlan1 (a second interface for Android's concurrency
+# HAL) and aware_nmi0 (Wi-Fi Aware); NetworkManager would list them as extra
+# Wi-Fi adapters. Only wlan0 is for users.
+mkdir -p /run/NetworkManager/conf.d
+printf '[keyfile]\nunmanaged-devices=interface-name:wlan1;interface-name:aware_nmi0\n' \
+	> /run/NetworkManager/conf.d/91-luma-husky-wifi.conf
+
+say "switching to systemd"
+for m in /dev /run /proc /sys; do
+	mount --move "$m" "/sysroot$m" || fallback "move $m"
+done
+exec switch_root /sysroot /usr/lib/systemd/systemd

@@ -2,7 +2,8 @@
 """Private Xvfb pointer input shared by creator interaction gates."""
 import ctypes
 
-def outside_click(window, x, y):
+def outside_click(window, x, y, drag=0):
+    """Press and release at x, y; with drag, release that many pixels to the right."""
     import gi
     gi.require_version('GdkX11', '4.0')
     from gi.repository import GdkX11
@@ -27,6 +28,8 @@ def outside_click(window, x, y):
         xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         xtst.XTestFakeMotionEvent(display, -1, rx.value, ry.value, 0)
         xtst.XTestFakeButtonEvent(display, 1, 1, 0)
+        for step in (1, 2, 3, 4) if drag else ():
+            xtst.XTestFakeMotionEvent(display, -1, rx.value + drag * step // 4, ry.value, 30)
         xtst.XTestFakeButtonEvent(display, 1, 0, 0)
         x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         x11.XSync(display, 0)

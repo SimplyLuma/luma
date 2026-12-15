@@ -26,6 +26,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["Disclosure", "DISCLOSURE_FORMS"]
@@ -66,7 +67,7 @@ class Disclosure(Gtk.Box):
         line.append(self.chevron)
         self.summary.set_child(line)
         self.summary.update_property([Gtk.AccessibleProperty.LABEL], [label])
-        self.summary.connect("clicked", lambda _b: self.set_expanded(not self.expanded))
+        self.summary.connect("clicked", weakly(self, lambda self, _b: self.set_expanded(not self.expanded)))
         self.append(self.summary)
 
         self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,

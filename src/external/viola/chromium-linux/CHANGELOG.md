@@ -1,5 +1,23 @@
 # Viola Linux changes
 
+## 2026-12-14
+
+- A frame from another site (a sign-in check, a payment field, a player, a
+  map) gets mouse, touch, pen, wheel and drag input at every display scale.
+  Before, a tap in such a frame never clicked, and at any scale but 100 % the
+  outer page got the mouse too. A dropped file lands at the pointer and a
+  list in such a frame opens at its field at those scales. Engine patch 0014,
+  engines native60 (x86) and native61 (ARM); the host is unchanged. The release gate runs
+  `tests/os/gate/viola-frame-input.py`.
+
+## 2026-12-13
+
+- A page's own fullscreen (the Fullscreen API: a video, a game) fills the
+  window and the chrome steps aside; Esc or leaving fullscreen brings it back.
+- The page has an input method, and with it the on-screen keyboard, only while
+  it edits text, also in a frame from another site. Host release native58;
+  engines unchanged.
+
 ## 2026-12-11
 
 - On Snapdragon X laptops (Adreno, msm) pages reach the window as DMA-BUF

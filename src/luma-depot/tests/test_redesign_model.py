@@ -143,6 +143,9 @@ class Updates(unittest.TestCase):
         self.assertEqual(rules.updates_lead(self.world, system_waiting=True, checked="6 hours ago"),
                          "5 updates · 1.0 GB · checked 6 hours ago")
         empty = replace(self.world, pending=())
+        unsized = replace(empty, system=replace(empty.system, size=""))
+        self.assertEqual(rules.updates_lead(unsized, system_waiting=True, checked="just now"),
+                         "1 update · checked just now")
         self.assertEqual(rules.updates_lead(empty, system_waiting=False, checked="just now"),
                          "Everything is up to date · checked just now")
 

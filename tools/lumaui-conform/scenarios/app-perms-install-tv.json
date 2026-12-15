@@ -1,7 +1,7 @@
 {
  "app": "app-perms-install-tv",
  "title": "App permissions: the install sheet on a TV",
- "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html?posture=tv. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. TV: Valet's phone column in TV posture (LUMA_POSTURE=tv), remote focus on the chosen level. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
+ "about": "The install sheet (Valet, luma-application-installer) against design-center 7fe715e mockups/app-perms/install.html?posture=tv. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. TV: Valet's phone column in TV posture (LUMA_POSTURE=tv), remote focus on the chosen level. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/install.html?app=polychrome&posture=tv",
@@ -35,7 +35,7 @@
  "groups": [
   {
    "name": "fills",
-   "spec": "#stage .ap-opt, #stage .ap-tick, #stage .ap-sug, #stage .vtcan, #stage .ap-req, #stage .ap-cli, #stage .vlhero .vlic, #stage .vlp-list, #stage .cfsw, #stage .cfrd"
+   "spec": "#stage .ap-opt, #stage .ap-tick, #stage .ap-sug, #stage .ap-cli, #stage .vlhero .vlic, #stage .vlp-list, #stage .cfrd"
   },
   {
    "name": "content",
@@ -43,7 +43,7 @@
   },
   {
    "name": "body",
-   "spec": "#stage .ap-sec > h6, #stage .ap-opt, #stage .vtcan, #stage .ap-req, #stage .ap-cli, #stage .ap-never, #stage .vlp-facts > div, #stage .vlp-h, #stage .vlp-list, #stage .vlp-hd"
+   "spec": "#stage .ap-sec > h6, #stage .ap-opt, #stage .ap-cli, #stage .ap-never, #stage .vlp-facts > div, #stage .vlp-h, #stage .vlp-list, #stage .vlp-hd"
   },
   {
    "name": "art",
@@ -51,7 +51,7 @@
   },
   {
    "name": "controls",
-   "spec": "#stage .cfsw, #stage .cfrd, #stage .vtcan, #stage .bt"
+   "spec": "#stage .cfsw, #stage .cfrd, #stage .bt"
   }
  ],
  "pairs": [],

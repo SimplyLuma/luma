@@ -1353,3 +1353,98 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0435-power-button-every-session-mode.patch`: one power button for every
+presentation and session mode, built by main.js outside the Presentation (the
+greeter-only button of 0337 and the Presentation's handheld one are gone). A
+short press sleeps: a laptop or desktop suspends through logind
+(`Suspend(false)` after `CanSuspend` is `yes` and no `sleep` block inhibitor
+is held), else it locks and turns the screen off; a tablet or phone
+(`/etc/luma-device-class`, hostnamed's tablet/handset chassis, or the tablet
+and phone presentations) locks and turns the screen off at once, so
+double-tap-to-wake keeps working and the idle policy decides on suspend. A
+press while the screen is off wakes it; presses during and 1.5 s after a
+resume are ignored. The grab carries `TRIGGER_RELEASE`, so Mutter reports the
+release (`accelerator-deactivated`): held for 1 s the key opens the power menu
+(Power off, Restart, Sleep, Lock; Lock not on the lock or login screen; Cancel
+has the focus). Power off and restart go through `SystemActions`, so
+gnome-session's end-session dialog still shows its countdown and any
+application holding the session up (gnome-session 50 has no dialog-free
+request).
+`power-button-action` is read on each press: `suspend` (Sleep, the default) as
+above, `interactive` the power off dialog (screen off on the lock screen),
+`hibernate`, `nothing`. gsd-media-keys no longer takes the key
+(`power-static=@as []` in the luma and gdm dconf databases) but keeps logind's
+power-key handling inhibited. Where `luma-power-key-broker` reads the PMIC key
+it owns `org.project_luma.PowerKeyBroker` and the Shell leaves the key alone.
+Decisions are in `powerButtonModel.js`, tested by `power-button-policy.js` in
+`%check`; the packaged verification checks main.js and the model.
+
+`0436-handheld-full-screen-window-square-corners.patch`: on a handheld in
+portrait, a window covering the whole work area is the screen and keeps square
+corners (`fillsHandheldScreen()`, used by the mask and `windowCornerRadius()`).
+The status bar above it takes the app's top colour
+(`src/luma-shell-presentation/presentation.js`: `_tintsStatus()` and
+`_tintFrom()`, read in the same `pick_colors` capture as the ink, from the
+app's top row just under the bar); rounded corners would cut notches of
+wallpaper into that seam. Android task windows, a client fullscreen and Home
+are unchanged. Tested by `tests/gnome-shell/presentation/status-ink-capture.js`
+and `tests/gnome-shell/window-corners/first-commit.js`.
+
+`0437-osk-before-input-sources.patch`: the on-screen keyboard is built even
+when there is no current input source yet. The sources load asynchronously,
+and the greeter enables the keyboard on its first touch; if that came first,
+`KeyboardController.getCurrentGroup()` read `id` of null, the keyboard was
+never created and every later touch failed the same way. It uses the `us`
+group and plain text until `current-source-changed` brings the real source.
+
+`0438-session-reopen-apps-choice.patch`: `org.projectluma.session`
+`reopen-apps` chooses which apps the login restore (0392) reopens: `all` (the
+default, as before), `native` (everything except Android apps) or `android`.
+`reopen-windows` stays the switch for the whole restore. The windows of the
+apps not chosen are left out before the restore starts, so they are neither
+launched nor reported as missing or late. An Android app is one whose desktop
+entry has `X-Luma-Android=true`; an app that is no longer installed counts as
+native and is still reported as not installed. Continue is not affected.
+Settings shows the choice under "Reopen windows after restart"
+(gnome-control-center 0132).
+
+`0440-move-windows-between-desktops.patch`: a held window goes along to another
+desktop. `windowCarry.js` (from `src/luma-shell-presentation`) reads touchpad
+swipes, extra touches and the desktop shortcuts with a Clutter event filter that
+exists only while a window is dragged, because Mutter's drag keeps them from the
+stage, and feeds them to the desktops' own swipe. The held window stays above the
+sliding desktops under the pointer. Pushing on against the outer edge, measured
+with pointer barriers, shows the next desktop and then goes there once; a finger
+rests there instead. `windowCarryModel.js` holds the thresholds, set so that a
+throw to the edge (which tiles) never goes. A swipe also carries a window whose
+title row is pressed but not moved yet, and one whose tap-and-drag the swiping
+fingers just ended. Minimized windows open on the desktop in use, with their
+dialogs; visible ones are gone to as before. The switch takes no modal grab while
+a window is held, or it would swallow the release. Desktop mode only. Not
+possible: a click with the finger above the three that swipe, since libinput then
+reports pointer motion and no gesture. Tested by `tests/gnome-shell/window-carry.js`.
+
+`0429-brightness-ignore-own-write-echo.patch`: with Automatic Screen
+Brightness on, dragging the brightness slider made the backlight jump between
+the slider position and a brighter level. mutter re-reads the sysfs backlight
+after each write and reports the value as the new target, also while a later
+write is in flight; the shell took it for a change made by the system, copied
+it into the slider and applied the auto brightness bias a second time. The
+shell now remembers the values it wrote in the last second and ignores a
+read-back of one of them; other values still reach the slider. Applies after
+0278. Upstream: gnome-shell issue 9463 (open; merge request 4467 depends on an
+unmerged rewrite).
+Test: none in %check; tried on a POCO X3 NFC with and without it (64 versus 5
+direction reversals over six slider drags).
+
+`0430-keyboard-open-without-rest.patch`: the on-screen keyboard waited 300 ms
+after a text field took the focus before it showed, on the phone's own screen
+only. The focus and input-panel handlers call open(Main.layoutManager.focusIndex),
+but Keyboard.open() takes a boolean "immediate" (since GNOME Shell commit
+c62177e66, 2021), so monitor 0 passed false and started the rest timer while
+monitors 1 and up opened at once. The handlers now pass true. close() keeps its
+rest time. Upstream: merge request proposed to GNOME Shell.
+Test: none in %check; tried on a POCO X3 NFC with and without the focus-path
+line (702 to 734 ms to the last frame, with a 275 to 300 ms freeze, versus 409
+to 420 ms).

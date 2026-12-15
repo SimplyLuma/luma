@@ -42,6 +42,8 @@ from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk  # noqa: E402
 # a named colour for drawing; the warning is silenced for this module only.
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=__name__)
 
+from ._weakly import method_ref, ref
+
 def colour(widget: Gtk.Widget, role: str, alpha: float | None = None) -> Gdk.RGBA:
     """An `@luma_*` colour role for drawing; the widget's ink when the role is missing."""
     found, value = False, None
@@ -310,7 +312,7 @@ class TextureLoader:
         self._active: set[tuple] = set()
         self._next_ident = 0
         self._closed = False
-        self._available: dict[int, weakref.WeakMethod] = {}
+        self._available: dict[int, Callable] = {}
         self._available_idle = 0
 
     @classmethod
@@ -405,7 +407,7 @@ class TextureLoader:
                 return None
             self._next_ident += 1
             ident = self._next_ident
-            self._available[ident] = weakref.WeakMethod(callback)
+            self._available[ident] = method_ref(callback)
             return ident
 
     def unwatch_available(self, ident: int | None) -> None:
@@ -541,8 +543,8 @@ class _WidgetTexture:
     """
 
     def __init__(self, widget: Gtk.Widget, callback: Callable) -> None:
-        self._widget = weakref.ref(widget)
-        self._callback = weakref.WeakMethod(callback)
+        self._widget = ref(widget)
+        self._callback = method_ref(callback)
         self._source = None
         self._side = 0
         self._wanted = None

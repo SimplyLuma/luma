@@ -32,12 +32,12 @@ PORTAL_FOLDERS = (Path("/etc/xdg-desktop-portal"), Path("/usr/share/xdg-desktop-
 KINDS = {"microphone": ("use the microphone", "record sound", "audio-input-microphone-symbolic")}
 
 
-def asks_in(batch) -> list[tuple[str, str]]:
-    """The asks in one ``pw-dump`` batch: (application, kind) for each key of the asks metadata."""
+def entries_in(batch, name: str) -> list[tuple[str, dict]]:
+    """(application, value) for each application's key of the metadata ``name`` in one ``pw-dump`` batch."""
     from . import app_sound
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, dict]] = []
     for item in batch if isinstance(batch, list) else []:
-        if not isinstance(item, dict) or (item.get("props") or {}).get("metadata.name") != METADATA:
+        if not isinstance(item, dict) or (item.get("props") or {}).get("metadata.name") != name:
             continue
         for entry in item.get("metadata") or []:
             if not isinstance(entry, dict) or entry.get("subject") != 0 or not app_sound.valid(str(entry.get("key"))):
@@ -48,10 +48,15 @@ def asks_in(batch) -> list[tuple[str, str]]:
                     value = json.loads(value)
                 except ValueError:
                     continue
-            what = str(value.get("what") or "") if isinstance(value, dict) else ""
-            if what in KINDS:
-                found.append((entry["key"], what))
+            if isinstance(value, dict):
+                found.append((entry["key"], value))
     return found
+
+
+def asks_in(batch) -> list[tuple[str, str]]:
+    """The asks in one ``pw-dump`` batch: (application, kind) for each key of the asks metadata."""
+    return [(app, str(value.get("what") or "")) for app, value in entries_in(batch, METADATA)
+            if str(value.get("what") or "") in KINDS]
 
 
 def backends(folders=PORTAL_FOLDERS, desktops: str | None = None) -> list[str]:
@@ -176,8 +181,9 @@ def withdraw_ask(app: str, runner=subprocess.run) -> None:
         pass
 
 
-def watch(asker: Asker, *, command=("pw-dump", "-m", "-N", METADATA), idle=None) -> threading.Thread:
-    """Follow the metadata for the session's lifetime.
+def watch(asker: Asker | None, *, command=("pw-dump", "-m", "-N", METADATA), idle=None,
+          read=asks_in) -> threading.Thread:
+    """Follow the metadata for the session's lifetime; ``read`` finds what is new in a batch.
 
     ``pw-dump -m`` follows the metadata object by name, so it finds the new one
     when WirePlumber restarts (``pw-metadata -m`` stays bound to the removed
@@ -209,7 +215,7 @@ def watch(asker: Asker, *, command=("pw-dump", "-m", "-N", METADATA), idle=None)
                 except ValueError:
                     batch = None
                 lines = []
-                for found in asks_in(batch):
+                for found in read(batch):
                     idle(*found)
             process.wait()
             pause = 2 if time.monotonic() - started > 60 else min(pause * 2, 60)

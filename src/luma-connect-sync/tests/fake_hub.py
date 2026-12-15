@@ -159,6 +159,11 @@ class FakeHub:
                 left = self.paused.get(device, 0) - time.time()
                 if left > 0:
                     raise Refused(429, "rate_limited", "Sync is busy on this device. It will try again shortly.", retry_after=int(left) + 1)
+            if path == "/api/hub/sync/account" and method == "GET":      # Connect's own view: the account's name and its registrations
+                if getattr(self, "nameless", False):
+                    raise Refused(503, "unavailable")
+                return 200, {"dav_username": f"u-{who['account']}",
+                             "overview": {"devices": [{"id": t["device"]} for t in self.tokens.values() if t["account"] == who["account"]]}}
             revoke = path.startswith("/api/hub/sync/devices/") and path.endswith("/revoke")
             if revoke:
                 target = path.split("/")[5]
@@ -257,6 +262,8 @@ class FakeHub:
                 for zone_key in data.get("zone_keys", []):
                     zone = a["zones"].get(zone_key["zone"])
                     if zone is None:
+                        raise Refused(400, "fields")
+                    if not 1 <= zone_key["generation"] <= zone["generation"] + 1:
                         raise Refused(400, "fields")
                     zone["keys"][zone_key["generation"]] = {"generation": zone_key["generation"], "epoch": data["epoch"], "envelope": zone_key["envelope"]}
                     zone["generation"] = max(zone["generation"], zone_key["generation"])
@@ -369,7 +376,15 @@ class FakeHub:
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
                 if zone_id in a["zones"]:
-                    raise Refused(409, "zone_exists")
+                    zone = a["zones"][zone_id]
+                    if data["epoch"] != a["epoch"]:
+                        raise Refused(409, "epoch_conflict")
+                    if data["generation"] != zone["generation"] + 1:
+                        raise Refused(409, "zone_exists")
+                    zone["generation"] = data["generation"]
+                    zone["keys"][data["generation"]] = {"generation": data["generation"], "epoch": data["epoch"], "envelope": data["envelope"]}
+                    zone["seq"] = self.bump(a)
+                    return 201, {"zone": zone_id}
                 tag = data.get("owner")
                 if isinstance(tag, str) and APP_TAG.fullmatch(tag):
                     tags = {z["owner"] for z in a["zones"].values() if isinstance(z.get("owner"), str) and APP_TAG.fullmatch(z["owner"])}
@@ -398,7 +413,7 @@ class FakeHub:
             if sub == "records":
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
-                saved, conflicts = [], []
+                saved, conflicts, seq = [], [], None
                 tag = zone.get("owner") if isinstance(zone.get("owner"), str) and APP_TAG.fullmatch(zone.get("owner") or "") else None
                 for record in data["records"]:
                     current = zone["records"].get(record["name"])
@@ -414,7 +429,8 @@ class FakeHub:
                     if (current["version"] if current else 0) != record["base"] or (not current and record.get("deleted")):
                         conflicts.append(current or {"name": record["name"], "version": 0, "deleted": True})
                         continue
-                    row = {"name": record["name"], "version": record["base"] + 1, "seq": self.bump(a), "generation": record["generation"],
+                    seq = seq or self.bump(a)               # as the Hub does: one number for a whole write
+                    row = {"name": record["name"], "version": record["base"] + 1, "seq": seq, "generation": record["generation"],
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
                            "writer": device, "updated_at": int(time.time() * 1000) + self.ahead}
                     zone["records"][record["name"]] = row

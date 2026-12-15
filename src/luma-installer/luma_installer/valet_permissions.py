@@ -1,7 +1,7 @@
-"""Apply a reviewed Flatpak network choice without changing other overrides.
+"""Apply a Flatpak network choice without changing other overrides.
 
-The package's declared permissions remain the starting point. Only an
-explicit choice from Valet reaches this module. Flatpak owns the policy file;
+The package's declared permissions remain the starting point. Only the
+network switch in Settings reaches this module (AppPermissions1 SetNetwork). Flatpak owns the policy file;
 its override command makes the field change, after Valet backs up the prior
 user override. No fixture code imports or calls this module.
 """

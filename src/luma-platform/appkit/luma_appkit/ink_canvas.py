@@ -38,6 +38,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
+from ._weakly import ref, weakly
 from .ink import (TOOL_OPACITY, InkHistory, InkLayer, StrokeBuilder, affine, encircled, erase_partial, inside, hits,
                   snap)
 
@@ -47,6 +48,12 @@ HOLD_REACH = 3.0   # points of drift that still count as holding still
 HANDLE = 12.0      # the lasso selection's resize handle
 _SELECT = '#3d8bff'
 _PALM_MS = 500
+
+
+def from_pen(event) -> bool:
+    """Whether a pen made this event. Asked of its tool: on Wayland GTK hands a pen's events over with a
+    pointer device whose source says "mouse", so a pen taken by its source counts as the mouse."""
+    return event is not None and event.get_device_tool() is not None
 
 
 class InkCanvas(Gtk.Widget):
@@ -467,11 +474,10 @@ class InkCanvas(Gtk.Widget):
         return min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)
 
     def _watch(self, scroller) -> None:
-        import weakref
         if self._watched is not None:
             for adj, handler in self._watched[1]:
                 adj.disconnect(handler)
-        me = weakref.ref(self)
+        me = ref(self)
 
         def moved(_adj):
             canvas = me()
@@ -568,20 +574,20 @@ class InkCanvas(Gtk.Widget):
     def _attach_input(self) -> None:
         stylus = Gtk.GestureStylus(stylus_only=True)
         stylus.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        stylus.connect('proximity', self._on_proximity)
-        stylus.connect('down', self._on_pen_down)
-        stylus.connect('motion', self._on_pen_motion)
-        stylus.connect('up', self._on_pen_up)
+        stylus.connect('proximity', weakly(self._on_proximity))
+        stylus.connect('down', weakly(self._on_pen_down))
+        stylus.connect('motion', weakly(self._on_pen_motion))
+        stylus.connect('up', weakly(self._on_pen_up))
         self.add_controller(stylus)
         drag = Gtk.GestureDrag(button=0)
-        drag.connect('drag-begin', self._on_drag_begin)
-        drag.connect('drag-update', self._on_drag_update)
-        drag.connect('drag-end', self._on_drag_end)
-        drag.connect('cancel', lambda *_: self.cancel())
+        drag.connect('drag-begin', weakly(self._on_drag_begin))
+        drag.connect('drag-update', weakly(self._on_drag_update))
+        drag.connect('drag-end', weakly(self._on_drag_end))
+        drag.connect('cancel', weakly(self, lambda self, *_: self.cancel()))
         self.add_controller(drag)
         motion = Gtk.EventControllerMotion()
-        motion.connect('motion', self._on_pointer_motion)
-        motion.connect('leave', self._on_leave)
+        motion.connect('motion', weakly(self._on_pointer_motion))
+        motion.connect('leave', weakly(self._on_leave))
         self.add_controller(motion)
 
     def _now(self) -> int:
@@ -617,7 +623,8 @@ class InkCanvas(Gtk.Widget):
 
     def _on_pointer_motion(self, motion, _x, _y) -> None:
         device = motion.get_current_event_device()
-        if device is not None and device.get_source() not in (Gdk.InputSource.PEN, Gdk.InputSource.TOUCHSCREEN):
+        if (device is not None and not from_pen(motion.get_current_event())
+                and device.get_source() != Gdk.InputSource.TOUCHSCREEN):
             self._pen_cursor(False)   # the mouse or touchpad is back: its cursor shows again
 
     def _on_leave(self, *_args) -> None:
@@ -656,7 +663,7 @@ class InkCanvas(Gtk.Widget):
     def _on_drag_begin(self, gesture, x, y) -> None:
         device = gesture.get_current_event_device()
         source = device.get_source() if device is not None else None
-        if source == Gdk.InputSource.PEN or source == Gdk.InputSource.TABLET_PAD:
+        if from_pen(gesture.get_current_event()) or source == Gdk.InputSource.TABLET_PAD:
             gesture.set_state(Gtk.EventSequenceState.DENIED)  # the stylus gesture has it
             return
         touch = source == Gdk.InputSource.TOUCHSCREEN

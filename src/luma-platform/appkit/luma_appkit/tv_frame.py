@@ -18,7 +18,6 @@ exactly where they were when it ends. A window whose TV posture shows its own TV
 
 from __future__ import annotations
 
-import weakref
 
 import gi
 
@@ -26,6 +25,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("LumaUI", "1")
 from gi.repository import Adw, GLib, Gtk, LumaUI  # noqa: E402
+
+from ._weakly import ref
 
 __all__ = ["schedule", "sidebar_classes_changed", "supported"]
 
@@ -42,7 +43,7 @@ def schedule(widget: Gtk.Widget) -> None:
         return
     if getattr(window, "_tv_frame_idle", 0):
         return
-    window._tv_frame_idle = GLib.idle_add(_sync, weakref.ref(window))
+    window._tv_frame_idle = GLib.idle_add(_sync, ref(window))
 
 
 # ── what the window shows ──────────────────────────────────────────────────
@@ -231,7 +232,9 @@ def _sync(ref) -> bool:
     current: _Frame | None = getattr(window, "_tv_frame", None)
     body = getattr(window, "body", None)
     want = None
-    if window.tv_posture and supported() and body is not None and _find(body, css="lumaui-tv-stage") is None:
+    # Immersive full screen (a video, a game) is the whole screen on TV too: no frame, no safe area.
+    if window.tv_posture and supported() and body is not None and _find(body, css="lumaui-tv-stage") is None and \
+            not window.has_css_class("lumaui-immersive"):
         from .widgets import NavigationSidebar
         found = _find(body, NavigationSidebar)
         if current is not None and current.standing(window) and (current.sidebar() is not None or found is None):

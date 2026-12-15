@@ -37,6 +37,42 @@ class FirstCheckAfterBoot(unittest.TestCase):
         self.assertEqual(check.call_count, 2)
 
 
+class AnUnreachableRemote(unittest.TestCase):
+    """No answer is not "every app is up to date"."""
+    KNOWN = {'io.luma.Monitor': {'version': '2', 'installed_commit': 'a' * 64}}
+
+    def check(self, *, network=True, commit='a' * 64, answers=False, withdrawn=False):
+        def fetch(*_args):
+            if withdrawn:
+                import gi
+                gi.require_version('Flatpak', '1.0')
+                from gi.repository import Flatpak
+                raise native.GLib.Error.new_literal(Flatpak.Error.quark(), 'no such ref', Flatpak.Error.REF_NOT_FOUND)
+            if not answers:
+                raise native.GLib.Error('unreachable')
+        ref = SimpleNamespace(get_commit=lambda: commit, get_origin=lambda: 'luma', get_kind=lambda: 0,
+                              get_arch=lambda: 'x86_64', get_branch=lambda: 'beta')
+        installation = native.NativeInstallation()
+        installation._updates = dict(self.KNOWN)
+        with (patch.object(native.Gio.NetworkMonitor, 'get_default',
+                           lambda: SimpleNamespace(get_network_available=lambda: network)),
+              patch('luma_installer.depot_flatpak.pending_updates', return_value=[]),
+              patch.object(native, '_installations', return_value=()),
+              patch.object(native, 'installed_flatpak_refs', return_value={
+                  'io.luma.Monitor': (SimpleNamespace(fetch_remote_ref_sync=fetch), ref)})):
+            return installation._pending_updates(force=True)
+
+    def test_offline_is_a_failed_check(self):
+        with self.assertRaises(native.ProviderError):
+            self.check(network=False)
+
+    def test_a_known_update_stands_until_its_remote_answers(self):
+        self.assertEqual(self.check(), self.KNOWN)
+        self.assertEqual(self.check(answers=True), {})
+        self.assertEqual(self.check(commit='b' * 64), {})  # updated meanwhile
+        self.assertEqual(self.check(withdrawn=True), {})
+
+
 class Window:
     def __init__(self):
         self.jobs, self.install_listeners, self.started = {}, [], []

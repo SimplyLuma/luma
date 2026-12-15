@@ -5,12 +5,20 @@
 Normal Flatpak transactions keep app state outside the OSTree OS deployment.
 The durable completion marker prevents reseeding a user's later uninstall or
 replacing an independently updated app when the OS updates or rolls back.
+
+The OS carries the baseline's inventory only. The bundles are a signed data
+commit that luma-app-baseline-bundles checks out into BUNDLES; an image that
+still has them in BASELINE is used as it is.
 """
 from pathlib import Path
-import hashlib,json,os,platform,re,stat,subprocess,tempfile
+import hashlib,json,os,platform,re,stat,subprocess,tempfile,time
 
 BASELINE=Path('/usr/share/luma/app-baseline')
 STATE=Path('/var/lib/luma/app-baseline')
+BUNDLES=STATE/'bundles'
+BUNDLE_REFS=(Path('/ostree/repo/refs'),'**/mods/*/*/app-baseline/*')
+PREPARE,FETCH,CLEANUP=(f'luma-app-baseline-{name}.service' for name in ('bundles','fetch','cleanup'))
+RETRY=30
 OPTIONAL={'org.projectluma.Write','org.projectluma.Grid','org.projectluma.Stage','org.projectluma.Session','org.projectluma.Reel','org.projectluma.Darkroom'}
 RETIRED={'org.projectluma.Displays'}
 RUNTIMES={'org.projectluma.Platform','org.projectluma.Platform.GL.default','org.projectluma.Platform.Locale'}
@@ -42,7 +50,13 @@ def document(path):
     return json.loads(path.read_text(),object_pairs_hook=unique)
 
 
-def validate(root,architecture,*,hash_bundles=True,historical=False):
+def carries_bundles(root):
+    return any(root.glob('*.flatpak'))
+
+
+def validate(root,architecture,*,hash_bundles=True,historical=False,inventory_only=False):
+    """INVENTORY_ONLY is for the folder in the OS: every contract but the
+    bundles, which must not be there. It never admits an installation."""
     st=root.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022:
         raise ValueError('Baseline directory is not a protected plain directory.')
@@ -71,8 +85,10 @@ def validate(root,architecture,*,hash_bundles=True,historical=False):
     files={'manifest.json','shipping.json','roles.json','luma-depot.gpg'}
     for row in rows:
         if not HEX.fullmatch(row.get('commit','')) or not HEX.fullmatch(row.get('sha256','')) or row.get('file')!=row['sha256']+'.flatpak':raise ValueError('Malformed immutable bundle identity.')
+        if type(row.get('bytes')) is not int or row['bytes']<=0:raise ValueError('Malformed bundle size.')
+        if inventory_only:continue
         path=plain_file(root/row['file']);files.add(row['file'])
-        if type(row.get('bytes')) is not int or row['bytes']<=0 or path.stat().st_size!=row['bytes']:raise ValueError('Bundle size changed.')
+        if path.stat().st_size!=row['bytes']:raise ValueError('Bundle size changed.')
         if hash_bundles and digest(path)!=row['sha256']:raise ValueError('Bundle bytes changed.')
     if {path.name for path in root.iterdir()}!=files:raise ValueError('Unexpected baseline inputs.')
     return manifest
@@ -91,7 +107,7 @@ def finish(state,manifest,commits):
     finally:os.unlink(name)
 
 
-def handoff(root,state,architecture,installation,verify,install,progress=lambda ready,total:None):
+def handoff(root,state,architecture,installation,verify,install,progress=lambda ready,total:None,historical=False):
     # A marker belongs to mutable machine state, never to an OS commit.
     if state.exists():
         st=state.lstat()
@@ -111,9 +127,11 @@ def handoff(root,state,architecture,installation,verify,install,progress=lambda 
         done=document(marker)
         if done.get('schema')!='org.projectluma.app-baseline-completion/v1' or not HEX.fullmatch(done.get('baseline_manifest_sha256','')) or not isinstance(done.get('installed_or_preserved'),dict):raise ValueError('Malformed baseline completion marker.')
         return 'already-handed-off'
-    manifest=validate(root,architecture)
+    manifest=validate(root,architecture,historical=historical)
     commits={}
-    rows=sorted(manifest['bundles'],key=lambda row:(not row['ref'].startswith('runtime/'),row['ref']))
+    # An older release's set may still carry an application retired since.
+    rows=sorted((row for row in manifest['bundles'] if row['ref'].split('/')[1] not in RETIRED),
+                key=lambda row:(not row['ref'].startswith('runtime/'),row['ref']))
     # Refuse conflicting existing deployments before any initial transaction.
     existing_refs=installation()
     for row in rows:
@@ -143,6 +161,32 @@ def trust_remote(key,run=subprocess.run):
     run(['flatpak','remote-modify','--system','--gpg-import='+str(key),'luma'],check=True)
 
 
+def start_unit(unit,*options):
+    """This unit has no network and no access to the OS repository; the
+    image's own units have one task each."""
+    return subprocess.run(['systemctl','start',*options,unit]).returncode==0
+
+
+def bundle_source(downloading=lambda:None,start=start_unit,wait=time.sleep):
+    """The folder with the complete set: the OS's own, or the checked-out data
+    commit. Waits for a network when this computer has no complete set."""
+    if carries_bundles(BASELINE):return BASELINE
+    def ready(unit):return start(unit) and (BUNDLES/'manifest.json').is_file()
+    while not ready(PREPARE):
+        # A download takes as long as it takes: the login screen comes first.
+        downloading()
+        if ready(FETCH):break
+        print(f'No complete app baseline on this computer; trying again in {RETRY} s.',flush=True)
+        wait(RETRY)
+    return BUNDLES
+
+
+def release_bundles(start=start_unit):
+    """The set is read once. Its checkout and data commit go when the apps are in."""
+    root,pattern=BUNDLE_REFS
+    if BUNDLES.exists() or any(root.glob(pattern)):start(CLEANUP,'--no-block')
+
+
 def main():
     if os.geteuid()!=0:raise PermissionError('The OS baseline handoff requires root.')
     from luma_installer.app_baseline_progress import Progress
@@ -162,15 +206,17 @@ def run(progress):
     reconcile_current(system=True)
     if (STATE/'installed-v1.json').exists() or (STATE/'installed-v1.json').is_symlink():
         # The handoff function validates the marker before skipping transactions.
-        return handoff(BASELINE,STATE,platform.machine(),lambda:{},lambda *a:None,lambda *a:None)
+        result=handoff(BASELINE,STATE,platform.machine(),lambda:{},lambda *a:None,lambda *a:None)
+        release_bundles();return result
     progress.begin()
-    validate(BASELINE,platform.machine())
+    source=bundle_source(lambda:progress.release(background=True));historical=source!=BASELINE
+    validate(source,platform.machine(),historical=historical)
     import gi
     gi.require_version('Flatpak','1.0')
     from gi.repository import Flatpak,Gio
     from luma_installer.native_app_roles import verify_deployed_commit
     from luma_installer.depot_flatpak import validate_remote
-    key=BASELINE/'luma-depot.gpg'
+    key=source/'luma-depot.gpg'
     trust_remote(key)
     instance=Flatpak.Installation.new_system(None)
     validate_remote(instance.get_remote_by_name('luma',None),'luma')
@@ -202,7 +248,8 @@ def run(progress):
         return instance.get_installed_ref(
             Flatpak.RefKind.APP if kind=='app' else Flatpak.RefKind.RUNTIME,
             name,arch,branch,None)
-    return handoff(BASELINE,STATE,platform.machine(),installed,verify,install,progress.step)
+    result=handoff(source,STATE,platform.machine(),installed,verify,install,progress.step,historical)
+    release_bundles();return result
 
 
 if __name__=='__main__':main()

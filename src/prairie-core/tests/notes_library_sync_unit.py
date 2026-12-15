@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import threading
 from prairie_apps.connect_sync import ConnectError, HubResponseError
-from prairie_apps.notes_account import NotesSession
+from prairie_apps.notes_account import NotesHubClient, NotesSession
 from prairie_apps.notes_backend import NotesStore
 from prairie_apps.notes_library_sync import NotesLibrarySync
 from prairie_apps.notes_sync_metadata import payload, version
@@ -40,6 +40,7 @@ class HubFake:
                 self.layout={'items':list(items.values()),'revision':self.layout['revision']+1}
             return self.layout
         if path.endswith('/notes') and method=='GET':return {'items':self.client.items}
+        if '/notes?since=' in path:return {'items':[],'complete':True,'revision':0}
         if path.endswith('/notes/changes'):
             from prairie_apps.connect_notes import note_etag
             from prairie_apps.notes_sync_metadata import blob_references, digest
@@ -229,6 +230,194 @@ class HandwritingTests(unittest.TestCase):
         finally:
             store.close()
         self.assertNotIn(sent['id'],[c['id'] for change in self.hub.changes[before:] for c in change['upserts']])
+
+
+class DeletionTests(unittest.TestCase):
+    """Two devices with the app and the client it ships with, and the Hub of connect_notes_deletions_unit."""
+    def setUp(self):
+        from connect_notes_deletions_unit import HttpHub,Hub
+        self.temp=TemporaryDirectory()
+        self.hub=Hub(refuses=True)
+        self.server=HttpHub(self.answer,self.answer)
+        self.stores={}
+        self.syncs={name:self.device(name,number) for number,name in enumerate('ab',1)}
+    def tearDown(self):
+        for store in self.stores.values():store.close()
+        self.server.close()
+        self.temp.cleanup()
+    def device(self,name,number):
+        directory=Path(self.temp.name)/name
+        directory.mkdir()
+        self.stores[name]=NotesStore(directory/'notes.sqlite3')
+        client=NotesHubClient(self.server.address)
+        session=NotesSession(f'00000000-0000-0000-0000-00000000000{number}','synthetic-notes-token','a'*64,'Notes fixture',client.origin)
+        return NotesLibrarySync(session,client,directory)
+    def answer(self,path,payload=None):
+        from prairie_apps.notes_sync_metadata import digest
+        url=path
+        if path.endswith('/capabilities'):return {'notes_delta':1,'notes_meta':2,'notes_files':1,'notes_layout':2,'notes_deletions':1}
+        if payload is None:
+            reply=self.hub.get_json(url)
+            if '/sync/notes' in path:
+                reply['items']=[item if item.get('deleted') else dict(item,meta_etag=digest(item['meta'])) for item in reply['items']]
+            return reply
+        reply=self.hub.post_json(url,payload)
+        for row in reply.get('accepted',[]):row['meta_etag']=digest(self.hub.rows[row['id']]['meta'])
+        return reply
+    def round(self,names='abab'):
+        for name in names:self.assertEqual(self.syncs[name].run(),'Notes synced')
+    def live(self,name):return {note.id for note in self.stores[name].list_notes()}
+    def test_deleted_on_one_is_deleted_on_the_other_with_what_was_written_there(self):
+        from prairie_apps.connect_notes_deletions import deletion_notice
+        a,b=self.stores['a'],self.stores['b']
+        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(30)]
+        self.round()
+        for note_id in ids[:28]:a.soft_delete_note(note_id)
+        self.round('a')
+        b.update_note(ids[0],title='Page 0',body='text and more')
+        b.set_mark('note',ids[1],{'kind':'dot','hue':220})
+        self.round('ba')
+        for name in 'ab':self.assertEqual(self.live(name),set(ids[28:]),name)
+        self.assertEqual(b.get_note(ids[0]).body,'text and more')
+        self.assertEqual(deletion_notice(b)[0],'28 pages were deleted on another device. Your changes are in Recently Deleted.')
+        b.restore_note(ids[0])
+        self.round('ba')
+        for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
+        self.assertEqual(a.get_note(ids[0]).body,'text and more')
+    def test_nothing_to_do_writes_nothing(self):
+        folder=self.stores['a'].create_folder('place').id
+        self.stores['a'].create_note(title='Page',body='text',folder_id=folder)
+        self.stores['a'].soft_delete_note(self.stores['a'].create_note(title='Page',body='text').id)
+        self.round('abab')
+        seen=lambda:[store.connection.execute('PRAGMA data_version').fetchone()[0] for store in self.stores.values()]
+        before=seen()
+        self.round('abab')
+        self.assertEqual(seen(),before)
+    def test_undone_after_the_answer_to_the_deletion_was_lost(self):
+        a,b=self.stores['a'],self.stores['b']
+        for reached in (True,False):
+            page=a.create_note(title='Page',body='text').id
+            self.round()
+            a.soft_delete_note(page)
+            if reached:self.hub.lose_answer=True
+            else:self.hub.fail={'notes/changes':ConnectError('no way out')}
+            with self.assertRaises(ConnectError):self.syncs['a'].run()
+            self.hub.fail={}
+            a.restore_note(page)
+            self.round()
+            self.assertIn(page,self.live('a')&self.live('b'),reached)
+            b.soft_delete_note(page)
+            self.round('baba')
+            self.assertNotIn(page,self.live('a')|self.live('b'),reached)
+    def test_a_page_only_moved_here_takes_the_newer_text(self):
+        a,b=self.stores['a'],self.stores['b']
+        moved,marked=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        folder=b.create_folder('place').id
+        b.move_note(moved,folder)
+        b.set_mark('note',marked,{'kind':'dot','hue':220})
+        for note_id in (moved,marked):a.update_note(note_id,title='Page',body='newer')
+        self.round('aba')
+        for name in 'ab':
+            store=self.stores[name]
+            self.assertEqual({note.id:note.body for note in store.list_notes()},{moved:'newer',marked:'newer'},name)
+            self.assertEqual(store.get_note(moved).folder_id,folder,name)
+            self.assertEqual(store.get_mark('note',marked),{'kind':'dot','hue':220},name)
+        sent=len(self.hub.sent)
+        self.round()
+        self.assertEqual(len(self.hub.sent),sent)
+    def test_a_page_inside_one_that_moved_away_does_not_stop_the_sync(self):
+        a,b=self.stores['a'],self.stores['b']
+        parent,child=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        a.move_note(child,None,parent_id=parent)
+        b.move_note(parent,b.create_folder('place').id)
+        self.round('abab')
+        for name in 'ab':self.assertEqual(self.live(name),{parent,child},name)
+        self.assertEqual(a.get_note(parent).folder_id,b.get_note(parent).folder_id)
+        self.assertEqual(a.parent_of(child),b.parent_of(child))
+    def test_the_client_takes_the_one_question_with_a_query(self):
+        client=NotesHubClient(self.server.address)
+        self.assertEqual(client.request('GET','/api/hub/sync/notes?since=0',token='t')['items'],[])
+        for method,path in (('GET','notes?since=-1'),('GET','notes?since='),('GET','notes?since=1&x=2'),('GET','notes?since=1#x'),
+                            ('GET','notes?since=1\n'),('GET','notes?since=\u0661'),('GET','notes?x=1'),('GET','events?since=1'),('POST','notes?since=1')):
+            with self.subTest(path=path),self.assertRaisesRegex(ConnectError,'Unsupported'):
+                client.request(method,'/api/hub/sync/'+path,token='t')
+    def test_a_page_brought_back_elsewhere_is_not_deleted_by_one_that_was_stopped(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        rows=b.connection.execute("SELECT key,value FROM metadata WHERE key LIKE 'cloud-ack:%'").fetchall()
+        a.soft_delete_note(page)
+        self.round('ab')
+        with b.connection:     # It ended before its acknowledgements were written.
+            b.connection.executemany('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',rows)
+        a.restore_note(page)
+        self.round('ab')
+        for name in 'ab':self.assertEqual(self.live(name),{page,other},name)
+    def test_pages_the_hub_lost_go_up_again(self):
+        a=self.stores['a']
+        ids={a.create_note(title=f'Page {index}',body='text').id for index in range(4)}
+        self.round()
+        self.hub.rows.clear()
+        self.round('ba')
+        self.assertEqual((self.live('a'),self.live('b'),self.hub.live()),(ids,ids,ids))
+    def test_while_the_hub_cannot_answer_new_pages_still_go_up(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        a.soft_delete_note(page)
+        self.round('a')
+        new=b.create_note(title='New',body='written here').id
+        self.hub.fail['?since=']=HubResponseError(503,'busy')
+        self.assertEqual(self.syncs['b'].run(),'Notes synced. Some pages are waiting for an answer from Luma Hub.')
+        self.assertEqual((self.live('b'),self.hub.live()),({page,other,new},{other,new}))
+        self.hub.fail.clear()
+        self.round('ba')
+        self.assertEqual(self.live('b'),{other,new})
+    def test_deleted_here_comes_back_for_other_text_only(self):
+        a,b=self.stores['a'],self.stores['b']
+        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(4)]
+        self.round()
+        b.update_note(ids[0],title='Page 0',body='from b')
+        b.set_mark('note',ids[1],{'kind':'dot','hue':220})
+        b.move_note(ids[2],b.create_folder('Trips').id)
+        self.round('b')
+        for note_id in ids[:3]:a.soft_delete_note(note_id)
+        self.round('abab')
+        for name in 'ab':self.assertEqual(self.live(name),{ids[0],ids[3]},name)
+        self.assertEqual(a.get_note(ids[0]).body,'from b')
+        self.assertEqual(len(a.list_notes(deleted=True)),2,'and no other copy')
+
+    def sign_in_anew(self,name):
+        from uuid import uuid4
+        old=self.syncs[name]
+        session=NotesSession(str(uuid4()),'synthetic-notes-token','a'*64,'Notes fixture',old.session.hub)
+        self.syncs[name]=NotesLibrarySync(session,NotesHubClient(self.server.address),old.directory)
+    def restored_on_b(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        self.hub.revision+=500                          # an account with some history
+        a.soft_delete_note(page);self.round();b.restore_note(page)
+        return page,other
+    def test_restored_then_signed_in_anew_before_it_was_sent(self):
+        page,other=self.restored_on_b()
+        self.sign_in_anew('b');self.round('baba')
+        self.assertEqual((self.live('a'),self.live('b')),({page,other},)*2)
+        self.stores['a'].soft_delete_note(page);self.round()
+        self.assertEqual((self.live('a'),self.live('b')),({other},)*2)
+    def test_a_deletion_counts_after_the_host_started_over(self):
+        for anew in (False,True):
+            with self.subTest(signed_in_anew=anew):
+                page,other=self.restored_on_b();self.round('baba')
+                self.hub.rows.clear();self.hub.revision=0   # its revisions start from 1 again
+                if anew:self.sign_in_anew('a');self.sign_in_anew('b')
+                self.round()
+                self.assertLessEqual({page,other},self.hub.live())
+                self.stores['a'].soft_delete_note(page);self.round()
+                self.assertNotIn(page,self.live('a')|self.live('b'))
+                self.assertEqual(self.live('a'),self.live('b'))
 
 
 if __name__=='__main__':unittest.main()

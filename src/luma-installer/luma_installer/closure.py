@@ -187,6 +187,7 @@ class PackageFacts:
     architecture: str
     depends: tuple[str, ...]
     sha256: str = ""
+    recommends: tuple[str, ...] = ()
 
 
 def _run(arguments: list[str], *, timeout: int = 120, check: bool = True, **options) -> subprocess.CompletedProcess[str]:
@@ -218,11 +219,11 @@ def read_package(path: Path) -> PackageFacts:
     suffix = path.suffix.lower()
     if suffix == ".deb":
         fields = {}
-        for name in ("Package", "Version", "Architecture", "Pre-Depends", "Depends"):
+        for name in ("Package", "Version", "Architecture", "Pre-Depends", "Depends", "Recommends"):
             fields[name] = _run(["dpkg-deb", "-f", str(path), name]).stdout.strip()
         return PackageFacts("deb", fields["Package"], fields["Version"], fields["Architecture"],
                             split_dependencies(fields["Pre-Depends"]) + split_dependencies(fields["Depends"]),
-                            file_sha256(path))
+                            file_sha256(path), split_dependencies(fields["Recommends"]))
     if suffix == ".rpm":
         head = _run(["rpm", "-qp", "--nosignature", "--qf", "%{NAME}\n%{EVR}\n%{ARCH}\n", str(path)]).stdout.split("\n")
         requires = _run(["rpm", "-qp", "--nosignature", "--requires", str(path)]).stdout.splitlines()
@@ -238,6 +239,79 @@ _RPM_GLIBC = re.compile(r"GLIBC_(\d+)\.(\d+)")
 # Library package names that exist only from the 64-bit time_t transition on
 # (Debian 13, Ubuntu 24.04), and ones that were dropped by then.
 _T64 = re.compile(r"^lib[a-z0-9.+-]+t64(\s|$|:)")
+
+
+_FOREIGN_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9+.-]*[:-](i386|armhf)(?=\s|$)")
+_FOREIGN_OF = {"amd64": "i386", "arm64": "armhf"}
+
+
+def foreign_packages(facts: PackageFacts) -> tuple[str, tuple[str, ...]]:
+    """The 32-bit architecture a 64-bit .deb asks for, and the packages of it.
+
+    Steam's launcher is 64-bit, the client it starts is not: it recommends
+    `steam-libs-i386`. Without that architecture and those libraries in the
+    tree the client ends before its window.
+    """
+    wanted = _FOREIGN_OF.get(facts.architecture, "") if facts.kind == "deb" else ""
+    names = []
+    for dependency in (*facts.depends, *facts.recommends):
+        match = _FOREIGN_PACKAGE.match(dependency)
+        if match and match.group(1) == wanted:
+            names.append(match.group(0))
+    return (wanted, tuple(dict.fromkeys(names))) if names else ("", ())
+
+
+# Raised when the builder settles something in a tree that it left out before (`behind` says
+# what). An application whose last check was made by an older builder is checked at once.
+BUILDER = 2
+
+
+def _described_in_tree(root: Path, package: str) -> PackageFacts | None:
+    """What the dpkg in a tree says about an installed package; its .deb may no longer be kept."""
+    name, _, architecture = package.partition(":")
+    try:
+        paragraphs = (root / "var/lib/dpkg/status").read_text(errors="replace").split("\n\n")
+    except OSError:
+        return None
+    for paragraph in paragraphs:
+        fields = dict(line.split(": ", 1) for line in paragraph.splitlines() if line[:1].isalpha() and ": " in line)
+        if fields.get("Package") == name and architecture in {"", fields.get("Architecture")}:
+            return PackageFacts("deb", name, fields.get("Version", ""), fields.get("Architecture", ""),
+                                split_dependencies(fields.get("Pre-Depends", "")) + split_dependencies(fields.get("Depends", "")),
+                                "", split_dependencies(fields.get("Recommends", "")))
+    return None
+
+
+def behind(record: dict[str, object], root: Path) -> list[str]:
+    """What today's builder settles in a tree and the one that built this tree left out.
+
+    ``root`` is a copy of the tree. Empty once it was built again, also where a wanted package does not exist."""
+    if USERLANDS[str(record["userland"])].family != "deb":
+        present = {row[0] for row in record.get("packages") or []}  # type: ignore[union-attr]
+        return [f"program {name}" for name in RPM_BASE if name not in present]
+    facts = _described_in_tree(root, str(dict(record["origin"])["package"]))  # type: ignore[arg-type]
+    asked = record.get("foreign_packages") or []
+    missing = [f"32-bit {name}" for name in (foreign_packages(facts)[1] if facts else ()) if name not in asked]  # type: ignore[operator]
+    for helper in DEB_PACKAGE_HELPERS:
+        path = root / helper[1:]
+        if path.is_file() and path.stat().st_mode & 0o111:
+            missing.append(f"helper {helper} set aside")
+    return missing
+
+
+def cannot_open(missing: list[str]) -> bool:
+    """Whether what `behind` found keeps the application from opening: it needs 32-bit packages so much that it
+    brings a program to install them, which can do nothing here. Others recommend some and open without them."""
+    return any(item.startswith("32-bit ") for item in missing) and any(item.startswith("helper ") for item in missing)
+
+
+def settle_like_new(spec: Spec, root: Path) -> None:
+    """Give a spec made from an older tree's record what a new installation of its package would get."""
+    facts = _described_in_tree(root, spec.package) if spec.kind == "deb" else None
+    architecture, packages = foreign_packages(facts) if facts else ("", ())
+    if packages:
+        spec.foreign_architectures = tuple(dict.fromkeys((*spec.foreign_architectures, architecture)))
+        spec.foreign_packages = tuple(dict.fromkeys((*spec.foreign_packages, *packages)))
 
 
 def glibc_floor(facts: PackageFacts) -> tuple[int, int]:
@@ -412,6 +486,14 @@ fi
 apt-get -q -y --no-install-recommends -o Dpkg::Options::=--force-confold install "$@"
 """
 
+# Programs a package brings to install more packages with apt, as root, from a
+# terminal they open. An application has no root and its tree changes only when
+# it is built again, so the terminal would come back at every start. Steam's
+# launcher does without its own when it cannot be executed.
+DEB_PACKAGE_HELPERS = ("/usr/bin/steamdeps",)
+
+_NOT_FETCHED = re.compile(r"Failed to fetch|Unable to fetch|Some index files failed|No space left|not enough free space")
+
 # One package per line, tab separated; the lockfile.
 DEB_LOCK = ["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"]
 
@@ -501,9 +583,12 @@ skip_if_unavailable=False
 
 # RPM dependencies are complete, so there is no "required" set to start from: the
 # release's identity, a shell and the text tools package scripts and the
-# library check below take for granted.
+# library check below take for granted, and the programs every Fedora desktop
+# has, which launchers run without a dependency (Steam: getopt, without which
+# its client ends at once). Debian's are Essential, so a .deb has them.
 RPM_BASE = ("filesystem", "setup", "fedora-release", "fedora-repos", "glibc-minimal-langpack", "bash", "coreutils",
-            "grep", "gawk", "sed", "findutils")
+            "grep", "gawk", "sed", "findutils", "util-linux", "which", "tar", "gzip", "xz", "diffutils", "file",
+            "hostname", "procps-ng")
 
 RPM_LOCK = ["rpm", "--root", "/target", "-qa", "--qf", "%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\n"]
 
@@ -535,6 +620,7 @@ class Spec:
     architecture: str = field(default_factory=host_architecture)
     foreign_architectures: tuple[str, ...] = ()
     extra_packages: tuple[str, ...] = ()
+    foreign_packages: tuple[str, ...] = ()  # deb: 32-bit packages it recommends; built without one that is missing
     language: str = ""
     stamp: str = ""                # deb: build as of this archive snapshot
     updates: bool = True           # rpm: include the updates repository
@@ -781,6 +867,20 @@ def _archives_bind(cache: Path, userland: Userland) -> tuple[str, str, bool]:
     return (str(archives), "/var/cache/apt/archives", True)
 
 
+def _settle_deb(root: Path, spec: Spec, binds: list[tuple[str, str, bool]], log: BuildLog) -> None:
+    """What a .deb's author leaves to the person's system: its 32-bit libraries, and no program that asks for them."""
+    for name in spec.foreign_packages:
+        done = log.run(f"32-bit libraries {name}",
+                       sandbox_in_tree(root, ["sh", "-c", DEB_INSTALL_SCRIPT, "sh", name], binds=binds), check=False)
+        output = done.stderr + done.stdout
+        if done.returncode and _NOT_FETCHED.search(output):
+            # Not a package that does not exist: the tree would be recorded as complete without it.
+            raise InstallerError(f"{name} could not be fetched: {output.strip()[-1800:]}")
+    for helper in DEB_PACKAGE_HELPERS:
+        if os.path.lexists(root / helper[1:]):
+            log.run(f"disable {helper}", sandbox_in_tree(root, ["chmod", "a-x", helper], network=False))
+
+
 def _build_deb(spec: Spec, userland: Userland, work: Path, cache: Path, store, log: BuildLog) -> Built:
     root = work / "root"
     lists, archives = _lists_bind(cache, userland, spec.stamp), _archives_bind(cache, userland)
@@ -816,6 +916,7 @@ def _build_deb(spec: Spec, userland: Userland, work: Path, cache: Path, store, l
     else:
         target = spec.package
     log.run("install", sandbox_in_tree(root, ["sh", "-c", DEB_INSTALL_SCRIPT, "sh", target, *spec.extra_packages], binds=binds))
+    _settle_deb(root, spec, common, log)
     _settle_windowed(root, spec, log)
     baseline: list[str] = []
     recorded = baseline_for(userland.name)
@@ -966,6 +1067,7 @@ def _record(spec: Spec, userland: Userland, lock: list[list[str]], added: list[d
         "repositories": userland.sources_at(spec.stamp) if userland.family == "deb" else
                         ["fedora", *(["updates"] if spec.updates else [])],
         "stamp": spec.stamp, "updates": spec.updates, "extra_packages": list(spec.extra_packages),
+        "foreign_packages": list(spec.foreign_packages),
         "baseline": baseline, "baseline_version": baseline_version, "undeclared": undeclared,
         # What the launcher's program still cannot load, and what its plugins cannot: the first fails the build's check.
         "programs": list(checked.get("programs") or []), "unresolved": list(checked.get("missing") or []),
@@ -988,14 +1090,15 @@ def spec_for_file(path: Path, app_id: str = "", userland: str = "", **options) -
     if not candidates or any(name not in USERLANDS for name in candidates):
         raise InstallerError("No supported userland can hold this package.")
     # A 32-bit package rides in a tree of its 64-bit userland with its architecture added (multiarch).
+    wanted, packages = foreign_packages(facts)
     foreign = tuple(options.pop("foreign_architectures", ())) or (
-        (facts.architecture,) if facts.architecture in {"i386", "armhf"} else ())
+        (facts.architecture,) if facts.architecture in {"i386", "armhf"} else (wanted,) if wanted else ())
     identity = app_id or re.sub(r"[^a-z0-9.+-]+", "-", facts.name.lower()).strip("-")
     if not _SAFE.fullmatch(identity):
         raise InstallerError("The application needs a plain identifier.")
     spec = Spec(app_id=identity, kind=facts.kind, userland=candidates[0], package=facts.name,
                 package_file=str(path.resolve()), sha256=facts.sha256, architecture=architecture,
-                foreign_architectures=foreign, **options)
+                foreign_architectures=foreign, foreign_packages=packages, **options)
     return spec, candidates
 
 
@@ -1020,7 +1123,8 @@ def spec_from_record(record: dict[str, object], package_file: str = "") -> Spec:
                 package=str(origin["package"]), package_file=package_file, sha256=str(origin.get("sha256") or ""),
                 architecture=str(record["architecture"]),
                 foreign_architectures=tuple(record.get("foreign_architectures") or ()),
-                extra_packages=tuple(record.get("extra_packages") or ()), language=str(record.get("language") or ""),
+                extra_packages=tuple(record.get("extra_packages") or ()),
+                foreign_packages=tuple(record.get("foreign_packages") or ()), language=str(record.get("language") or ""),
                 added=added, from_repository=bool(origin.get("from_repository")) or has_source or not origin.get("file"),
                 windowed=bool(record.get("windowed", True)), command=str(record.get("command") or ""),
                 display_name=str(record.get("display_name") or ""))

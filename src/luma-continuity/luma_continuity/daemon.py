@@ -40,6 +40,7 @@ XML=f'''<node><interface name="{BUS}">
   <method name="ConnectCloudRequest"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
   <method name="GetCollaborationContext"><arg type="s" direction="out"/></method>
   <method name="GetCollaborationFavorites"><arg type="s" direction="out"/></method>
+  <method name="GetLibraryNotice"><arg type="s" direction="out"/></method>
   <method name="CollaborationRequest"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
   <method name="SetEnabled"><arg name="enabled" type="b" direction="in"/></method>
   <method name="GetState"><arg name="state" type="s" direction="out"/></method>
@@ -649,7 +650,8 @@ class Daemon:
                 self.connect_ui_broker = ConnectUIBroker()
             self.connect_ui_broker.dispatch(_connection, _sender, parameters.unpack(), invocation, self.GLib)
             return
-        if method in ('GetCollaborationContext', 'GetCollaborationFavorites', 'CollaborationRequest'):
+        if method in ('GetCollaborationContext', 'GetCollaborationFavorites', 'GetLibraryNotice',
+                      'CollaborationRequest'):
             from .collaboration_broker import CollaborationBroker
             if not hasattr(self, 'collaboration_broker'):
                 self.collaboration_broker = CollaborationBroker()

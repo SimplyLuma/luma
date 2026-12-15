@@ -1,0 +1,10 @@
+[Unit]
+Description=Look whether a turned-off Mod's image is still in use
+Documentation=file:///usr/share/doc/luma-mods/README.md
+# Started by the engine when it parks an image and stopped with the last one: not enabled, nothing at boot
+# (luma-mod-builtin-recover.service frees there).
+
+[Timer]
+OnActiveSec=2min
+OnUnitActiveSec=5min
+AccuracySec=1min

@@ -121,6 +121,73 @@ class Devices(unittest.TestCase):
         self.assertEqual(db.fetch(APP, "note-big")[1], big)
 
 
+class Libraries(unittest.TestCase):
+    """Notes of another account are never edited live, whatever Notes asks (an older one doesn't look)."""
+
+    def test_held_notes_and_withheld_pages_are_refused(self):
+        import hashlib
+        import json
+        import os
+        import sqlite3
+        from contextlib import closing
+        from unittest import mock
+        from luma_connect_sync import coedit_service
+        from luma_connect_sync.hub import Registration
+        root = temporary_root()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        connect = root / "luma/connect"
+        connect.mkdir(parents=True)
+        now = Registration("device-2", "t", "https://hub.example", "Fixture")
+        check = lambda reg=now, joining=True, app=APP, doc="page": coedit_service.check_library(app, doc, reg, joining=joining)
+        def record(held=(), account="a", registration="device-2", left=()):
+            (connect / "libraries.json").write_text(json.dumps({
+                "signed_in": {"account": account, "registration": hashlib.sha256(registration.encode()).hexdigest()},
+                "libraries": {"notes": {"left": list(left)}}, "held": dict.fromkeys(held, "other-account")}))
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root)}), \
+                mock.patch.object(coedit_service, "load_registration", return_value=now):
+            check()                                     # prairie-core-apps from before the record
+            record()
+            check()
+            with self.assertRaises(PermissionError):
+                check(Registration("device-1", "t", now.hub, "Fixture"), joining=False)   # a room from before the switch
+            for wrong in ({"held": ("notes",)}, {"account": ""}, {"registration": "device-1"}):
+                record(**wrong)
+                with self.assertRaises(PermissionError, msg=wrong):
+                    check(joining=False)
+                check(app="org.projectluma.Hop")
+            record(left=("page",))
+            with self.assertRaises(PermissionError):
+                check(joining=False)
+            check(joining=False, doc="another")
+            record(held=("photos",))
+            (connect / "sync-state.json").write_text(json.dumps(
+                {"https://hub.example|device-2|notes-delta": {"withheld": {"page": "then"}}, "https://hub.example|device-2|revision": 3}))
+            with self.assertRaises(PermissionError):
+                check()
+            check(doc="another")
+            # A library put back since the last pass: that left a mark in the one it looked at.
+            library = root / "notes ?#1.sqlite3"
+            with closing(sqlite3.connect(library)) as database:
+                database.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)")
+                database.execute("INSERT INTO metadata VALUES('sync-owner', ?)", (json.dumps({"mark": "m2"}),))
+                database.commit()
+            for mark, allowed in (({"mark": "m2"}, True), ({"mark": "m3", "was": "m2"}, True), ({"mark": "m3"}, False),
+                                  ({"mark": "m2", "path": str(root / "gone")}, False)):
+                record()
+                data = json.loads((connect / "libraries.json").read_text())
+                data["libraries"]["notes"]["mark"] = {"path": str(library), **mark}
+                (connect / "libraries.json").write_text(json.dumps(data))
+                with self.subTest(mark=mark):
+                    if allowed:
+                        check(doc="another")
+                    else:
+                        with self.assertRaises(PermissionError):
+                            check(doc="another")
+            (connect / "libraries.json").write_text("{")
+            with self.assertRaises(PermissionError):
+                check(doc="another")
+
+
 class Bookkeeping(unittest.TestCase):
     class FakeBundle:
         account, names = "acct", b"\2" * 32

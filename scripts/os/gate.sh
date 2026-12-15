@@ -158,6 +158,26 @@ release_key_b64=$(base64 -w0 "$LUMA_OS_KEYS/luma-os-release.gpg")
 gate_repo="$vm_dir/repo"
 ostree init --repo="$gate_repo" --mode=archive --collection-id="$LUMA_OS_COLLECTION_ID"
 ostree pull-local --repo="$gate_repo" --untrusted "$candidate_repo" "$candidate" >/dev/null
+# The first-boot apps the candidate's inventory names, as the channel serves them.
+app_ref=$(luma_os_app_baseline_ref "$ref")
+app_commit=$(luma_os_app_baseline_check "$candidate_repo" "$candidate" "$ref")
+if [ "$app_commit" != carried ]; then
+  ostree pull-local --repo="$gate_repo" --untrusted "$candidate_repo" "$app_commit" >/dev/null
+  ostree refs --repo="$gate_repo" --create="$app_ref" --force "$app_commit" >/dev/null
+  # The remove-restore check reinstalls Leaf from its bundle; the installed
+  # system deletes the bundles after its first boot.
+  leaf_bundle=$(ostree cat --repo="$gate_repo" "$app_commit" /usr/share/luma/app-baseline/manifest.json |
+    python3 -c 'import json, sys; print(next(row["file"] for row in json.load(sys.stdin)["bundles"] if row["ref"].startswith("app/org.projectluma.Leaf/")))')
+  ostree cat --repo="$gate_repo" "$app_commit" "/usr/share/luma/app-baseline/$leaf_bundle" >"$vm_dir/leaf.flatpak"
+fi
+# The other data refs of this build (the Android images luma-mod-data fetches on
+# the first boot), as the channel serves them.
+IFS=',' read -r -a mod_data <<<"${LUMA_EXPORT_MOD_DATA:-}"
+for data_ref in "${mod_data[@]}"; do
+  [ "${data_ref%%=*}" != "$app_ref" ] || continue
+  ostree pull-local --repo="$gate_repo" --untrusted "$candidate_repo" "${data_ref#*=}" >/dev/null
+  ostree refs --repo="$gate_repo" --create="${data_ref%%=*}" --force "${data_ref#*=}" >/dev/null
+done
 [ -z "$previous" ] || ostree pull-local --repo="$gate_repo" --untrusted "$LUMA_OS_ROOT/publish/preview-repo" "$previous" >/dev/null 2>&1 ||
   ostree pull-local --repo="$gate_repo" --untrusted "$(luma_os_channel_repo "$channel")" "$previous" >/dev/null
 
@@ -256,7 +276,7 @@ gate_release_check() {
   # Deliver them from the same admitted release tree, never from host drafts.
   if [ "$name" = default-browser ]; then
     local helper
-    for helper in browser-opens.sh browser-opens.js browser-process-proof.py browser-fixture-keyring.py; do
+    for helper in browser-opens.sh browser-opens.js browser-process-proof.py browser-fixture-keyring.py viola-frame-input.py; do
       if [ ! -f "$release_files/tests/os/gate/$helper" ]; then
         record "$stage-$name" fail "tests/os/gate/$helper is not in the release source"
         return 1
@@ -289,6 +309,20 @@ for line in open(sys.argv[1]):
     if d.get("result") == "fail": names.append(d.get("check", "?"))
 print(", ".join(names) or "script error")' "$log") (see $stage-$name.jsonl)"
   return 1
+}
+
+# gate_units DOMAIN STAGE BOOTS: every system unit came up, in every one of BOOTS
+# (failed-units.py: failed, failed by a dependency, or waiting for a restart).
+gate_units() {
+  local domain=$1 stage=$2 boots=$3 output
+  output=$gate_dir/$stage-units.log
+  if guest_copy "$domain" "$release_files/tests/os/gate/failed-units.py" /var/tmp/luma-failed-units.py &&
+     guest "$domain" "python3 -B /var/tmp/luma-failed-units.py --boots $boots --settle 900" >"$output" 2>&1; then
+    record "$stage-units" pass "$(tail -n 1 "$output")"
+  else
+    record "$stage-units" fail "system units that did not come up: $(tr '\n' ';' <"$output" 2>/dev/null)"
+    return 1
+  fi
 }
 
 # gate_admin_prompt DOMAIN STAGE: the administrator prompt (GNOME Shell's
@@ -460,6 +494,7 @@ install_vm() {
       -e "s#@REMOTE@#$LUMA_OS_REMOTE#g" \
       -e "s#@REPO_URL@#$repo_url#g" \
       -e "s#@REF@#$ref#g" \
+      -e "s#@APP_BASELINE_REF@#$app_ref#g" \
       -e "s#@CHANNEL@#$channel#g" \
       -e "s#@ARCH@#$LUMA_OS_ARCH#g" \
       -e "s#@CONSOLE@#$gate_console#g" \
@@ -503,7 +538,7 @@ sudo_probe='set -u; useradd -m -G wheel luma-gate-sudo && printf "luma-gate-sudo
 
 # evaluate DOMAIN STAGE EXPECTED_COMMIT: the checks every evaluated boot gets.
 evaluate() {
-  local domain=$1 stage=$2 expected=$3 verdict failures=0
+  local domain=$1 stage=$2 expected=$3 boots=${4:-all} verdict failures=0
   verdict=$(wait_greenboot "$domain" 900)
   guest "$domain" 'journalctl -b -u greenboot-healthcheck.service --no-pager' >"$gate_dir/$stage-greenboot.log" 2>&1 || true
   guest "$domain" 'rpm-ostree status --json' >"$gate_dir/$stage-rpm-ostree-status.json" 2>/dev/null || true
@@ -542,6 +577,7 @@ evaluate() {
     record "$stage-image-contract" fail "$(grep -c '^FAIL' "$gate_dir/$stage-image-contract.log") failing checks"
     failures=$((failures + 1))
   fi
+  gate_units "$domain" "$stage" "$boots" || failures=$((failures + 1))
   guest_copy "$domain" "$release_files/tests/smoke/desktop.sh" /var/tmp/luma-desktop-smoke.sh
   guest_copy "$domain" "$release_files/config/desktop/inputs.env" /var/tmp/luma-desktop-inputs.env
   if guest "$domain" bash /var/tmp/luma-desktop-smoke.sh >"$gate_dir/$stage-desktop-smoke.log" 2>&1; then
@@ -555,7 +591,12 @@ evaluate() {
   # Restore, retaining all other heads, user data and the durable seed marker.
   if [ "$stage" = fresh ]; then
     guest_copy "$domain" "$release_files/tests/os/gate/app-remove-restore.py" /var/tmp/luma-app-remove-restore.py
-    if guest "$domain" python3 -B /var/tmp/luma-app-remove-restore.py --pre-account >"$gate_dir/$stage-remove-restore.log" 2>&1; then
+    local restore_args=
+    if [ -s "$vm_dir/leaf.flatpak" ]; then
+      guest_copy "$domain" "$vm_dir/leaf.flatpak" /var/tmp/luma-leaf.flatpak
+      restore_args='--bundle /var/tmp/luma-leaf.flatpak'
+    fi
+    if guest "$domain" python3 -B /var/tmp/luma-app-remove-restore.py --pre-account $restore_args >"$gate_dir/$stage-remove-restore.log" 2>&1; then
       record "$stage-remove-restore" pass "$(tail -n 1 "$gate_dir/$stage-remove-restore.log")"
     else
       record "$stage-remove-restore" fail 'signed app removal or authenticated named-source restoration failed (see remove-restore.log)'
@@ -764,13 +805,7 @@ elif install_vm no-account "$candidate" first-boot-setup; then
     record no-account-setup-session fail "expected Luma's setup in the gnome-initial-setup greeter session, found: ${session:-none} (luma-setup.service: ${setup_unit:-unknown})"
     no_account_result=fail
   fi
-  failed_units=$(guest "$na" 'systemctl list-units --state=failed --no-legend --plain' 2>/dev/null || echo 'unknown')
-  if [ -z "$failed_units" ]; then
-    record no-account-units pass 'no failed system units'
-  else
-    record no-account-units fail "failed units: $(tr '\n' ' ' <<<"$failed_units")"
-    no_account_result=fail
-  fi
+  gate_units "$na" no-account all || no_account_result=fail
   # Luma Cast (ADR-034), when the release carries it: not started by the
   # first-boot session, usable there on demand through D-Bus activation, with
   # no SELinux denials and no Shell JavaScript errors from Cast.
@@ -1052,6 +1087,8 @@ print("yes" if newer > 0 or (newer == 0 and m.rpmvercmp(release, "1.luma.4") >= 
     if stage_update "$upd" "$candidate" "$LUMA_OS_VERSION" "$mode"; then
       record update-staged pass "$mode staged $candidate"
       reboot_vm "$upd"
+      # the candidate's first boot; the ones before it ran the previous release
+      first_boot_id=$(guest "$upd" "tr -d '-' </proc/sys/kernel/random/boot_id" 2>/dev/null || true)
       booted_ok=1
       if [ "$mode" = agent ]; then
         [ "$(agent_field "$upd" booted_commit)" = "$candidate" ] &&
@@ -1069,7 +1106,7 @@ print("yes" if newer > 0 or (newer == 0 and m.rpmvercmp(release, "1.luma.4") >= 
       if guest "$upd" 'test -x /usr/libexec/luma-boot-hidden-menu' >/dev/null 2>&1; then
         gate_hidden_menu "$upd" update || overall=fail
       fi
-      if [ "$booted_ok" -eq 1 ] && evaluate "$upd" update "$candidate" &&
+      if [ "$booted_ok" -eq 1 ] && evaluate "$upd" update "$candidate" "${first_boot_id:-unknown}" &&
          guest "$upd" 'sha256sum --check --status /var/home/luma-gate/marker.sha256'; then
         update_result=pass
         record update pass "update through $mode booted healthy with /var data intact"

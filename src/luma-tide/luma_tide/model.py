@@ -478,6 +478,26 @@ class LibraryStore:
             db.execute("UPDATE schema_state SET value='0' WHERE key='pending_artist_reindex'")
         return True
 
+    def consume_untagged_scan(self, reads_tags: bool) -> bool:
+        """True once when songs here were scanned by a Tide that couldn't read
+        tags (no Mutagen): their files haven't changed, so only a full read
+        gives them their names and lengths. Such a scan leaves no sample rate."""
+        with self.transaction() as db:
+            row = db.execute("SELECT value FROM schema_state WHERE key='tags_read'").fetchone()
+            before = row is not None and str(row["value"]) == "1"
+            if before != reads_tags:
+                db.execute(
+                    "INSERT INTO schema_state(key, value) VALUES ('tags_read', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("1" if reads_tags else "0",),
+                )
+            if before or not reads_tags:
+                return False
+            return db.execute(
+                "SELECT 1 FROM copies JOIN sources ON sources.id=copies.source_id "
+                "WHERE sources.local=1 AND copies.sample_rate=0 LIMIT 1"
+            ).fetchone() is not None
+
     def preview_import_done(self) -> bool:
         with self._lock:
             row = self._connection.execute(

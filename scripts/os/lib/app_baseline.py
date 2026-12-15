@@ -16,8 +16,8 @@ baseline = importlib.util.module_from_spec(spec)
 loader.exec_module(baseline)
 
 
-def admit(root, shipping, architecture=None):
-    manifest = baseline.validate(root, architecture or platform.machine())
+def admit(root, shipping, architecture=None, inventory_only=False):
+    manifest = baseline.validate(root, architecture or platform.machine(), inventory_only=inventory_only)
     if baseline.digest(root/'shipping.json') != baseline.digest(shipping):
         raise ValueError('The app baseline does not match this OS source selection.')
     return {'schema':'org.projectluma.os-app-input/v1',
@@ -34,5 +34,7 @@ if __name__ == '__main__':
     parser.add_argument('baseline', type=Path)
     parser.add_argument('--shipping', type=Path, required=True)
     parser.add_argument('--arch', choices=('x86_64', 'aarch64'))
+    parser.add_argument('--inventory-only', action='store_true',
+                        help='the folder in the OS: the inventory without the bundles')
     args = parser.parse_args()
-    print(json.dumps(admit(args.baseline, args.shipping, args.arch), sort_keys=True))
+    print(json.dumps(admit(args.baseline, args.shipping, args.arch, args.inventory_only), sort_keys=True))

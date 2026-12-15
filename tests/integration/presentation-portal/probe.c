@@ -2,14 +2,14 @@
 /* Runs inside a Flatpak with no talk-names: what LumaContext learns about the
  * session, and the decision LumaUI's window makes from it (apply_window_context:
  * lumaui-tablet-mode when the experience is "tablet", whose frame top is
- * --lumaui-tablet-frame-top, 52 px). One JSON line per state. Built twice: from
+ * --lumaui-tablet-frame-top, 44 px). One JSON line per state. Built twice: from
  * the tree under test, and with -DBASELINE from the tree before ADR-058. */
 #include "luma-context.h"
 #include <gio/gio.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#define TABLET_FRAME_TOP 52
+#define TABLET_FRAME_TOP 44
 
 gboolean luma_ui_tv_posture(void) { return FALSE; }
 

@@ -415,7 +415,7 @@ class NotePicture(Gtk.Widget):
         self.status.append(self.status_label)
         self.shrink_button = Gtk.Button(label="Shrink and attach", valign=Gtk.Align.CENTER)
         self.shrink_button.add_css_class("notes-picture-status-button")
-        self.shrink_button.connect("clicked", lambda _button: self.page.shrink(self))
+        self._shrink_clicked = self.shrink_button.connect("clicked", lambda _button: self.page.shrink(self))
         self.status.append(self.shrink_button)
         self.status.set_visible(False)
         self.overlay.add_overlay(self.status)
@@ -431,6 +431,7 @@ class NotePicture(Gtk.Widget):
         # Keep picture selection on the image itself. A click controller on
         # the parent also sees handle presses and steals its drag sequence.
         frame.add_controller(click)
+        self._gestures = [(self, turn), (self.handle, drag), (frame, click)]
         self._start_width = 0
         self.update_property([Gtk.AccessibleProperty.LABEL], ["Picture"])
         self.load()
@@ -537,6 +538,18 @@ class NotePicture(Gtk.Widget):
             if self.page.ink is not None:
                 self.page.ink.frame.queue_draw()
 
+    def close(self) -> None:
+        """Its note is gone from the window: the decoded image goes now. The gestures' handlers hold this
+        widget, which holds the gestures: a ring neither GTK nor Python can see whole, so it is cut here."""
+        self.texture = self._mips = None
+        self.picture.set_paintable(None)
+        for widget, gesture in self._gestures:
+            widget.remove_controller(gesture)
+        self._gestures = []
+        if self._shrink_clicked:
+            self.shrink_button.disconnect(self._shrink_clicked)
+            self._shrink_clicked = 0
+
     def do_dispose(self) -> None:
         overlay = getattr(self, "overlay", None)
         if overlay is not None and overlay.get_parent() is self:
@@ -560,7 +573,7 @@ class NotePicture(Gtk.Widget):
     def _released(self, gesture: Gtk.GestureClick, _count: int, _x: float, _y: float) -> None:
         # A normal click selects the image. Only a secondary click opens its
         # context menu, so a resize release cannot turn into a menu request.
-        if gesture.get_current_button() == Gdk.BUTTON_PRIMARY:
+        if gesture.get_current_button() == Gdk.BUTTON_PRIMARY and self.page.view.get_editable():
             self.page.choose_picture(self, show_bar=False)
 
     def _resize_begins(self, gesture, _x: float, _y: float) -> None:
@@ -1801,6 +1814,8 @@ class RichTextPage:
             files = value.get_files() if hasattr(value, "get_files") else []
             return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
 
+    caret = True                    # False: the page is only looked at, and has none
+
     def choose_picture(self, picture: NotePicture | None, *, show_bar: bool = True) -> None:
         if not show_bar and self.picture_bar is not None:
             self.picture_bar.popdown()
@@ -1808,9 +1823,11 @@ class RichTextPage:
             self.chosen.select(False)
         changed, self.chosen = self.chosen is not picture, picture
         # A chosen picture takes the keys (notes_picture_edit.install_keys): no caret blinks beside it.
-        self.view.set_cursor_visible(picture is None)
+        self.view.set_cursor_visible(picture is None and self.caret)
         if changed:
             self.on_chosen()
+            if self.ink is not None:
+                self.ink.frame.queue_draw()          # the outline and handles are drawn by the note's frame
         if picture is None:
             if self.picture_bar is not None:
                 self.picture_bar.popdown()
@@ -1841,6 +1858,30 @@ class RichTextPage:
             rot = live.get("rot", rot)
         return cx, cy, float(w), float(h), rot
 
+    _placing = 0                    # looking for a parked picture to be put in its place
+
+    def _parked(self, picture: NotePicture) -> bool:
+        """GtkTextView keeps a widget 1000 px left of itself until the line it is in has been laid out."""
+        ok, bounds = picture.compute_bounds(self.view)
+        return ok and bounds.get_x() <= -1000
+
+    def _draw_when_placed(self, host: Gtk.Widget) -> None:
+        """The text view puts a parked picture in its place without another frame for `host`, which paints it:
+        the picture would stay away until something else draws. Looks for a moment, then leaves it."""
+        if self._placing:
+            return
+        waiting, looks = [p for p in self.pictures if self._parked(p)], [40]
+
+        def look() -> bool:
+            looks[0] -= 1
+            if any(p in self.pictures and not self._parked(p) for p in waiting):
+                host.queue_draw()
+            elif looks[0] > 0 and self.pictures:
+                return GLib.SOURCE_CONTINUE
+            self._placing = 0
+            return GLib.SOURCE_REMOVE
+        self._placing = GLib.timeout_add(50, look)
+
     def paint_pictures(self, snapshot, host: Gtk.Widget, front: bool, dy=lambda _picture: 0.0) -> None:
         """Paint the pictures behind the text (front=False) or in front of it, in `host`'s coordinates,
         turned about their middles. `dy(picture)`: how far the picture's block is drawn lower."""
@@ -1858,6 +1899,9 @@ class RichTextPage:
                     or not picture.frame.has_css_class("painted")):
                 continue
             box = self.picture_box(picture, dy(picture))
+            if self._parked(picture):
+                self._draw_when_placed(host)
+                continue
             if box is None:
                 continue
             snapshot.save()
@@ -1956,6 +2000,8 @@ class RichTextPage:
             for tag in self.link_tags:
                 table.remove(tag)
             self.link_tags.clear()
+            for picture in self.pictures:
+                picture.close()
             self.pictures.clear()
             self.files.clear()
         finally:
@@ -1963,9 +2009,11 @@ class RichTextPage:
         self._invalidate()
 
     def load(self, body: str, runs: tuple[dict[str, object], ...]) -> None:
-        """Show a saved note: its text, its pictures, then its formatting."""
+        """Show a saved note: its text, its pictures, then its formatting. Undo ends here: it takes back what
+        is typed from now on, never the note itself."""
         self.clear()
         self.loading = True
+        self.buffer.begin_irreversible_action()
         try:
             pictures = sorted(
                 (run for run in runs if run.get("style") in ('image', 'file')
@@ -2011,6 +2059,7 @@ class RichTextPage:
             if trailing and self._content_is_empty(last):
                 self.set_line_block(last, frozenset(trailing))
         finally:
+            self.buffer.end_irreversible_action()
             self.loading = False
         self.buffer.place_cursor(self.buffer.get_start_iter())
         self._invalidate()

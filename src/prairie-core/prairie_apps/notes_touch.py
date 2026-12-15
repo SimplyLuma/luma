@@ -33,6 +33,7 @@ TAP_MS = 500             # longer than this is not a tap
 PALM_MS = 600            # a finger still down that went down this soon before the pen came is the hand
 PALM_EASE_MS = 160       # how long the note takes to slide back from a pan the hand made
 FLING_DECAY = 0.998      # per ms (UIScrollView "normal" deceleration)
+FLING_REST_MS = 80       # a finger that has not moved for this long lifts without a glide
 FLING_MIN = 0.05         # px/ms below which a glide stops
 
 
@@ -89,6 +90,7 @@ class TouchRouter:
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
             wx, wy = self._window_point(event)
+            self._drop_lost(sequence)
             if not self.fingers:
                 self._stop_glide()
                 x, y = self._frame_point(wx, wy)
@@ -145,6 +147,30 @@ class TouchRouter:
         if not self.fingers:
             self.mode = None if self.mode != "pinch" else self.mode
         return True
+
+    def _drop_lost(self, new=None) -> None:
+        """Forget fingers that are gone. A menu or dialog that opens while one rests here takes its lift, and
+        no event says so; kept, it counts as down for good and one finger never pans again. GTK clears such
+        a touch from its gestures, where every finger held here is claimed or denied. `new`: the touch that
+        begins now; one held under the same sequence is an older one."""
+        from gi.repository import Gtk
+        lost = [s for s in self.fingers
+                if s == new or self.zoom.get_sequence_state(s) == Gtk.EventSequenceState.NONE]
+        if not lost:
+            return
+        _log("lost", len(lost), "of", len(self.fingers), self.mode)
+        for sequence in lost:
+            del self.fingers[sequence]
+        if self.first in lost:
+            self.first = None
+            if self._inking:
+                self._inking = False
+                self.ink.finger_stroke("cancel")
+        if self.mode in ("picture", "twist"):
+            self.ink.touch_picture("cancel", [])
+            self.mode = "picture-done"
+        if not self.fingers:
+            self.mode = None
 
     def _picture_event(self, kind, sequence, event) -> bool:
         """Fingers on the chosen picture: one moves/scales/turns it by its handles, two twist it."""
@@ -216,14 +242,16 @@ class TouchRouter:
         _log("end", mode, ms - self._t0)
         if mode == "press" and ms - self._t0 <= TAP_MS:
             _log("tap", self.ink.touch_tap(*self._start))
-        elif mode == "pan" and not self._fling():
+        elif mode == "pan" and not self._fling(ms):
             self.ink.frame.rescue()                     # let go with the board out of sight
         if self._inking:
             self._inking = False
             self.ink.finger_stroke("end")
 
     # ── the flick ──
-    def _fling(self) -> bool:
+    def _fling(self, ms) -> bool:
+        if ms - self._samples[-1][0] > FLING_REST_MS:
+            return False                                # the finger lay still before it lifted
         old = [s for s in self._samples if self._samples[-1][0] - s[0] <= 100]
         if len(old) < 2 or old[-1][0] <= old[0][0]:
             return False
@@ -255,9 +283,8 @@ class TouchRouter:
 
     @staticmethod
     def _is_pen(event) -> bool:
-        from gi.repository import Gdk
-        device = event.get_device()
-        return device is not None and device.get_source() == Gdk.InputSource.PEN
+        from .notes_ink import by_pen
+        return by_pen(event)
 
     def _pen_near(self, ms: int | None = None) -> None:
         """The pen came to the glass. The touch screen drops fingers resting there (the writing hand)

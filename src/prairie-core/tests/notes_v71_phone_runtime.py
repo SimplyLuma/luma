@@ -95,6 +95,19 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(w.layout.showing, 'list')
         self.assertFalse(w.phone_island.get_visible())
 
+    def test_the_owner_is_whoever_is_signed_in(self):
+        from prairie_apps import notes_phone
+        w = self.window
+        w._phone_open(w.store.get_note('1'))
+        pump()
+        faces, real = [], notes_phone.PersonAvatar
+        with mock.patch.object(w, 'fixture', False), mock.patch.object(GLib, 'get_real_name', lambda: 'Robin Vale'), \
+                mock.patch.object(notes_phone, 'PersonAvatar', side_effect=lambda name, *a, **k: faces.append(name) or real(name, *a, **k)):
+            w._phone_details()
+        self.assertEqual(faces, ['Robin Vale'])
+        with mock.patch.object(GLib, 'get_real_name', lambda: 'Unknown'), mock.patch.object(GLib, 'get_user_name', lambda: ''):
+            self.assertEqual(notes_phone.own_name(), 'You')
+
     def test_move_picker_back_returns_to_note_actions(self):
         if self.width >= 560:
             self.skipTest('Phone action panel')

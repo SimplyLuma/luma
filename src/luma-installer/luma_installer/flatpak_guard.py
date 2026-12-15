@@ -45,10 +45,15 @@ covers, which stop casual access but are best effort for it; the boundary
 for those needs Luma's flatpak (a read-only home with each folder its own
 mount).
 
-Luma's record decides by narrowing only (``flatpak_permissions.reassert``): an
-application's override that gives more than Luma's record, including a
-``flatpak override`` the person ran, is cut back at the next run, with one
-line in the log; access is changed in Settings or with luma-appctl.
+What a person gives an application stays (``flatpak_permissions.reassert``):
+with ``flatpak override``, Flatseal or Settings. Only the closed list is taken
+away again, and they are told once. That is safe because no application can
+write an override: the folder is covered for all of them, and ``anchors`` keeps
+the cover where it is for one that may write the home folder.
+
+Drives. An application that may use ``/run/media``, ``/mnt`` or ``/media``
+also gets the drives ``/etc/fstab`` mounts elsewhere (``drives``), as its own
+removable line in its override; one the person takes away stays away.
 """
 from __future__ import annotations
 
@@ -799,17 +804,103 @@ def full_control(parser: configparser.ConfigParser, app: str = "", *, first_part
         return True
 
 
+def _above(filesystems: list[str], path: str, *, writable: bool = False) -> str:
+    """The widest mode with which a place strictly above ``path`` is given ("" when none is)."""
+    best = ""
+    for key in filesystems:
+        place, mode = _split_mode(key)
+        if writable and mode == "ro":
+            continue
+        root = os.path.realpath(_resolve("~" if place == "home" else _unescape(place), os.getuid()) or "/nonexistent")
+        if root != path and (root == "/" or path.startswith(root + "/")):
+            best = "rw" if mode != "ro" else best or "ro"
+    return best
+
+
+def anchors(filesystems: list[str]) -> list[str]:
+    """The folders between a place an application may write and a cover, as lines of their own.
+
+    A cover stops an application at ``~/.local/share/flatpak``. One that may write the home
+    folder could still move ``~/.local/share`` aside and make a new one, with an override of its
+    own in it: a folder is only held in place (rename and rmdir fail, EBUSY) where it is a mount
+    itself. Given once more by name, with the access it has anyway, each folder on the way is
+    one."""
+    home = Path.home()
+    folders = {os.path.realpath(place) for place in (
+        home / ".local", os.environ.get("XDG_DATA_HOME") or home / ".local/share",
+        os.environ.get("XDG_CONFIG_HOME") or home / ".config")}
+    mine = os.path.realpath(home)
+    found = []
+    for folder in sorted(folders):
+        if folder != mine and folder.startswith(mine + "/") and os.path.isdir(folder) and \
+                _above(filesystems, folder, writable=True):
+            found.append("~/" + os.path.relpath(folder, mine))
+    return found
+
+
+def drives(filesystems: list[str]) -> list[str]:
+    """Drives mounted outside /run/media, /mnt and /media, for an application that may use one of
+    those: what it may do with a drive does not depend on where the drive is mounted."""
+    from . import flatpak_places
+    modes = [_split_mode(key)[1] for key in filesystems if _base(key) in flatpak_places.REMOVABLE]
+    if not modes:
+        return []
+    mode = ":ro" if all(value == "ro" for value in modes) else ""
+    found = []
+    for point in flatpak_places.fstab_drives():
+        real = os.path.realpath(point)
+        have = {os.path.realpath(_resolve(_unescape(_base(key)), os.getuid()) or "/nonexistent") for key in filesystems}
+        if real not in have and not _above(filesystems, real):  # (above: seen already)
+            found.append(point + mode)
+    return found
+
+
+def given_places(app: str, data_home: Path | None = None) -> set[str]:
+    """The lines the guard itself gave this application (``anchors``, ``drives``)."""
+    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return set(_read_added(data_home, app)["given"])
+
+
+def _give(app: str, data_home: Path, wanted: list[str], *, before: dict[str, dict], redundant: list[str] = ()) -> dict[str, dict]:
+    """The guard's own grants as they should be now: {"given": ..., "declined": ...}."""
+    from .flatpak_permissions import _items, _read, _replace, _with
+    override = data_home / "flatpak" / "overrides" / app
+    given, declined = dict(before["given"]), dict(before["declined"])
+    for _attempt in range(5):
+        text = _read(override)
+        items = _items(text, "filesystems")
+        if any(item.startswith("!") for item in items) or "=none" in text:  # (else: the override was reset)
+            declined.update({item: True for item in given if item not in items and not item.startswith("~/.")})
+        declined = {item: True for item in declined if item in wanted}
+        bases = {_base(item.lstrip("!")) for item in items}
+        adding = [item for item in wanted if item not in declined and _base(item) not in bases]
+        stale = {item for item in given if item not in wanted} | set(redundant)
+        left = [item for item in items if item not in stale]
+        if left + adding == items or _replace(override, text, _with(text, left + adding)):
+            given = {item: True for item in wanted if item in adding or (item in given and item in items)}
+            break
+    return {"given": given, "declined": declined}
+
+
 def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str, ...] = (), *,
-                  uid: int | None = None, locks: list[str] | None = None) -> tuple[list[str], list[str]]:
+                  uid: int | None = None, locks: list[str] | None = None, mine: set[str] = frozenset(),
+                  redundant: list[str] | None = None) -> tuple[list[str], list[str]]:
     """(places, bus names) to take away from this application, by flatpak's own spelling.
 
     Places: inside a guarded place; for home or host, the guarded places
     themselves; and any declared place whose folder above lies inside another
     place it may write, inside its own ~/.var/app/ID or a persist folder there:
-    the only places it could plant a link that a later start would follow."""
+    the only places it could plant a link that a later start would follow. One
+    the person gave it (``mine``) inside a place it has anyway is
+    ``redundant``: it goes without a cover, which would show them an empty
+    folder. And the system's own disk mounted below a place it was given."""
+    from . import flatpak_places
     uid = os.getuid() if uid is None else uid
     filesystems = _list(parser, "filesystems")
     places = [key for key in declared_exclusions(filesystems, uid=uid, unescape=True) if key not in shared]
+    for point, _place in flatpak_places.home_again():
+        if any(_base(key) == "host" for key in filesystems) or _above(filesystems, point):
+            places.append(point)
     control = escapes(parser)
     if control or any(_base(key) in PARENTS for key in filesystems):
         places += [key for key in CORE if key not in places]
@@ -841,8 +932,12 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
         if not path:
             continue
         parent = os.path.dirname(os.path.normpath(path))
-        if any(parent == root or parent.startswith(root.rstrip("/") + "/") for root in writable):
-            places.append(place)
+        if any((parent == root or parent.startswith(root.rstrip("/") + "/"))
+               and flatpak_places.plantable(root, parent) for root in writable):
+            if redundant is not None and key in mine and not key.endswith(":ro"):
+                redundant.append(key)
+            else:
+                places.append(place)
     if locks is not None and not escapes(parser):
         # user-dirs.dirs decides where xdg-download and the others land: an application that can
         # write it (by its own name or under a place it may write) gets it read-only; while it could
@@ -960,6 +1055,8 @@ def _read_added(data_home: Path, app: str) -> dict[str, dict]:
         if isinstance(value, list):
             value = {item: (None if key == "names" else []) for item in value if isinstance(item, str)}
         added[key] = value if isinstance(value, dict) else {}
+    for key in ("given", "declined"):
+        added[key] = record[key] if isinstance(record.get(key), dict) else {}
     return added
 
 
@@ -979,7 +1076,8 @@ def _held(added: dict[str, dict], override: Path) -> dict[str, dict]:
     policy = _bus_policy(override)
     return {"places": {k: v for k, v in added["places"].items() if f"!{k}" in present},
             "ro": {k: v for k, v in added["ro"].items() if k in present},
-            "names": {k: v for k, v in added["names"].items() if policy.get(k) == "none"}}
+            "names": {k: v for k, v in added["names"].items() if policy.get(k) == "none"},
+            "given": added["given"], "declined": added["declined"]}
 
 
 def _restored(parser: configparser.ConfigParser, held: dict[str, dict]) -> configparser.ConfigParser:
@@ -1034,7 +1132,8 @@ def _withdraw(app: str, data_home: Path, held: dict[str, dict], keep: set[str]) 
             _write_atomically(override, stream.getvalue())
     return {"places": {k: v for k, v in held["places"].items() if k in keep},
             "ro": {k: v for k, v in held["ro"].items() if k in keep},
-            "names": {k: v for k, v in held["names"].items() if k in keep}}
+            "names": {k: v for k, v in held["names"].items() if k in keep},
+            "given": held["given"], "declined": held["declined"]}
 
 
 def _record(added: dict[str, dict], written: list[str], names: list[str], before: list[str],
@@ -1080,7 +1179,8 @@ def _bus_policy(path: Path) -> dict[str, str]:
 
 
 def guard_application(app: str, installations: list, shared: tuple[str, ...] = (), *,
-                      runner=subprocess.run, data_home: Path | None = None, store=None) -> list[str]:
+                      runner=subprocess.run, data_home: Path | None = None, store=None,
+                      declared: list[str] = ()) -> list[str]:
     """Take away, in the application's own override, what flatpak would give it that it may not have.
 
     ``installations``: its refs as (ref, installation), or plain installation
@@ -1100,6 +1200,13 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     squats: list[str] = []  # reserved names it may not own or Luma services it may not reach
     override = data_home / "flatpak" / "overrides" / app
     held = _held(_read_added(data_home, app), override)
+    own = {_base(item) for item in declared}
+    # What the person gave it themselves: told when it stays closed, never covered by an empty folder.
+    mine = {item for item in current(override) if not item.startswith("!") and _base(item) not in own
+            and item not in held["given"]}
+    spoken = {name for name, value in _bus_policy(override).items() if value.strip() != "none"}
+    redundant: list[str] = []
+    effective: list[str] = []
     seen: list[str] = []  # what the guard's lines may hide, recorded with them
     values: dict[str, str] = {}
     for entry in installations:
@@ -1112,6 +1219,10 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         # Judged without the guard's own earlier lines: what made it write one may no longer hold
         # (a same-named copy for the person removed, a declaration dropped).
         parser = _restored(parser, held)
+        listed = [item for item in _list(parser, "filesystems") if item not in held["given"]]
+        if parser.has_section("Context"):
+            parser.set("Context", "filesystems", ";".join(listed) + ";")
+        effective += listed
         seen += _list(parser, "filesystems")
         if parser.has_section("Session Bus Policy"):
             values.update({name: value for name, value in parser.items("Session Bus Policy")
@@ -1123,7 +1234,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         # taken name is not one: the full guard applies).
         control = control or full_control(parser, app, first_party=first)
         parser = without(parser, taken)
-        found_places, found_names = cancellations(app, parser, shared, locks=locks)
+        found_places, found_names = cancellations(app, parser, shared, locks=locks, mine=mine, redundant=redundant)
         places += found_places
         names += found_names
         from .first_party import APPS
@@ -1153,16 +1264,38 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     kept = _withdraw(app, data_home, held, {*places, *names, *[f"{name}:ro" for name in locks]})
     before, policy = current(override), _bus_policy(override)
     written = _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)
-    _write_added(data_home, app, _record(kept, written, names, before, policy, seen, values))
+    added = _record(kept, written, names, before, policy, seen, values)
+    from .flatpak_places import home_again
+    for point, _place in home_again():
+        if point in places:  # also one written with the person's own change (_planned_override): gone with its mount
+            added["places"].setdefault(point, [])
+    added.update(_give(app, data_home, list(dict.fromkeys([*anchors(effective), *drives(effective)])),
+                       before=held, redundant=redundant))
+    _write_added(data_home, app, added)
+    _tell_closed(app, {place for place in written if any(_base(item) == place for item in mine)},
+                 bool(spoken & set(written)))
     return written
+
+
+def _tell_closed(app: str, places: set[str], names: bool) -> None:
+    """The person gave it these and the guard took them away again."""
+    from . import flatpak_places, flatpak_told
+    words = []
+    for place in sorted(places):
+        path = _resolve(_unescape(place), os.getuid())
+        words.append(flatpak_places.closed(os.path.realpath(path), app) if path else "")
+    words = [word or flatpak_places.RECORDS for word in words] + ([flatpak_places.RECORDS] if names else [])
+    if words:
+        flatpak_told.add(app, words)
 
 
 def assert_applications(*, runner=subprocess.run, data_home: Path | None = None, store=None) -> dict[str, list[str]]:
     """Every installed Flatpak, every branch and installation: Luma's recorded access first (an
     override wider than it is narrowed back: ``flatpak_permissions.reassert``), then the guard.
     An application that fails is reported and the others are still guarded."""
-    from .flatpak_permissions import _APP_ID, reassert
+    from .flatpak_permissions import _APP_ID, filesystems_from_metadata, reassert
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    ensure_covers()
     ensure_user_dirs()
     ensure_default_apps()
     known = installed(data_home)
@@ -1189,9 +1322,11 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
         if not _APP_ID.fullmatch(app):
             continue
         try:
-            reassert(app, store=store, runner=runner)
+            declared = list(dict.fromkeys(item for text in known.get(app, ([],))[0]
+                                          for item in filesystems_from_metadata(text)))
+            reassert(app, store=store, runner=runner, declared=declared or None)
             names = guard_application(app, entries, shared_of.get(app, ()), runner=runner, data_home=data_home,
-                                      store=store)
+                                      store=store, declared=declared)
             if names:
                 added[app] = names
         except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -1226,6 +1361,19 @@ XDG_MUSIC_DIR="$HOME/Music"
 XDG_PICTURES_DIR="$HOME/Pictures"
 XDG_VIDEOS_DIR="$HOME/Videos"
 """
+
+
+def ensure_covers() -> None:
+    """The folders Flatpak and the session read at sign-in exist: flatpak covers only what is
+    there, and an application that may write above a missing one could make it."""
+    roots = [(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share", DATA),
+             (os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config", CONFIG)]
+    for root, names in roots:
+        for name in names:
+            try:
+                (Path(root) / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+            except OSError:
+                pass
 
 
 def ensure_user_dirs() -> None:
@@ -1287,8 +1435,8 @@ def current(path: Path) -> list[str]:
         parser.read_string(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, configparser.Error):
         return []
-    value = parser.get("Context", "filesystems", fallback="")
-    return [item.strip() for item in value.split(";") if item.strip()]
+    from .flatpak_permissions import split
+    return split(parser.get("Context", "filesystems", fallback=""))
 
 
 def missing(path: Path | None = None) -> list[str]:
@@ -1355,11 +1503,13 @@ def _store():
 
 def refresh() -> None:
     """After Luma installs or updates a Flatpak: the guard, before it can start. Never raises."""
+    from . import flatpak_told
     try:
         assert_global()
         assert_applications(store=_store())
     except (OSError, subprocess.SubprocessError, ImportError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
+    flatpak_told.deliver()
     from .first_party import grant_installed
     grant_installed()
 
@@ -1379,6 +1529,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.SubprocessError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
         code = 1
+    from . import flatpak_told
+    flatpak_told.deliver()
     # Luma's own apps are never asked: their grants are written before they can start.
     from .first_party import grant_installed
     for table, entry, app in grant_installed():

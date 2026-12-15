@@ -153,3 +153,8 @@ selection and span start. The stage handlers a drag connects are released
 when it ends (upstream leaked two per drag and monitor, each running on every
 input event), and a drag starts from the real pointer rather than the last
 touch seen before it. Tested by `tests/tiling-shell/cross-monitor/run.sh`.
+`0023-a-carried-window-is-not-tiled-where-it-lands.patch`: a window that just went
+along to another desktop (gnome-shell 0440) is put down where it is let go. Its
+pointer is often still at the edge it was pushed against, which would tile it at
+once. Layouts and previews stay closed until the pointer has moved on
+(`Main.wm.windowCarry.restsTiling`); then it tiles as usual.

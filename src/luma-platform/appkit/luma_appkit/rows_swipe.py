@@ -40,6 +40,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Graphene, Gsk, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["SWIPE_COLORS", "SwipeAction", "SwipeRow"]
@@ -113,10 +114,10 @@ class SwipeRow(Gtk.Widget):
 
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
         drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drag.connect("drag-begin", self._begin)
-        drag.connect("drag-update", lambda g, x, y: self.drag_to(x, y, g))
-        drag.connect("drag-end", lambda _g, _x, _y: self.release())
-        drag.connect("cancel", lambda *_a: self.release(cancelled=True))
+        drag.connect("drag-begin", weakly(self._begin))
+        drag.connect("drag-update", weakly(self, lambda self, g, x, y: self.drag_to(x, y, g)))
+        drag.connect("drag-end", weakly(self, lambda self, _g, _x, _y: self.release()))
+        drag.connect("cancel", weakly(self, lambda self, *_a: self.release(cancelled=True)))
         self.add_controller(drag)
         self._gesture = drag
 

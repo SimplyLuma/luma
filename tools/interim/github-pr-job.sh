@@ -19,7 +19,7 @@ if [ "$mode" = result ]; then
   elif [ -e "$D/github-prs/$pr-$sha" ]; then
     # A check refused before its first job (merge conflict, release rules) writes no ci.json; its log says so.
     log=$(grep -oE '/[^ ]+\.log' "$D/github-prs/$pr-$sha" | tail -1 || true)
-    if [ -n "$log" ] && grep -qE '^[0-9T:-]+Z REFUSED: ' "$log" 2>/dev/null; then echo fail; else echo running; fi
+    if [ -n "$log" ] && grep -qE '^[0-9T:-]+Z REFUSED: |^Failed to start transient scope unit: ' "$log" 2>/dev/null; then echo fail; else echo running; fi
   else echo none; fi
   exit 0
 fi

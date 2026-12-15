@@ -24,6 +24,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
+from ._weakly import kept
 from .tv_frame import set_part  # noqa: E402
 
 __all__ = ["set_ways", "set_link", "set_code_field", "set_busy"]
@@ -46,10 +47,10 @@ def _follow_posture(widget: Gtk.Widget, apply) -> None:
             if state["window"] is not None and state["handler"]:
                 state["window"].disconnect(state["handler"])
             state["window"] = window
-            state["handler"] = window.connect("notify::tv-posture", changed) if hasattr(window, "tv_posture") else 0
+            state["handler"] = window.connect("notify::tv-posture", kept(widget, changed)) if hasattr(window, "tv_posture") else 0
         changed()
 
-    widget.connect("map", mapped)
+    widget.connect("map", kept(widget, mapped))
     if widget.get_mapped():
         mapped()
 

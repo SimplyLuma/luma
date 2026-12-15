@@ -20,14 +20,29 @@ fn clean(v: &str) -> String { v.chars().filter(|c| !c.is_control()).take(128).co
 
 fn wipe(b: &mut [u8]) { for x in b.iter_mut() { unsafe { std::ptr::write_volatile(x, 0) } } }
 
-fn exchange(packet: &mut Vec<u8>) -> io::Result<Reply> {
+/// Dropped before the answer is there: the request is withdrawn. luma-hop-auth looks whether its caller is still on the
+/// line right before it unlocks, and ends what it can't report back.
+#[derive(Default)]
+struct Line { fd: Option<std::os::fd::RawFd>, withdrawn: bool }
+struct Withdraw(std::sync::Arc<std::sync::Mutex<Line>>);
+impl Drop for Withdraw {
+    fn drop(&mut self) {
+        let mut l = self.0.lock().unwrap();
+        l.withdrawn = true;
+        // SAFETY: the fd is open as long as it is in `Line` (exchange takes it out, under the lock, before closing it).
+        if let Some(fd) = l.fd { unsafe { libc::shutdown(fd, libc::SHUT_RDWR); } }
+    }
+}
+
+fn exchange(packet: &mut Vec<u8>, line: &std::sync::Mutex<Line>) -> io::Result<Reply> {
     use std::os::unix::ffi::OsStrExt;
     let path = socket_path();
     // SAFETY: plain libc socket calls on a fd this function owns and closes.
     unsafe {
         let fd = libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0);
         if fd < 0 { return Err(io::Error::last_os_error()); }
-        let close = |e: io::Error| { libc::close(fd); e };
+        let hang_up = || { line.lock().unwrap().fd = None; libc::close(fd); };
+        let close = |e: io::Error| { hang_up(); e };
         let tv = libc::timeval { tv_sec: TIMEOUT.as_secs() as _, tv_usec: 0 };
         for opt in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
             libc::setsockopt(fd, libc::SOL_SOCKET, opt, &tv as *const _ as *const libc::c_void, std::mem::size_of::<libc::timeval>() as _);
@@ -40,19 +55,25 @@ fn exchange(packet: &mut Vec<u8>) -> io::Result<Reply> {
         if libc::connect(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_un>() as _) != 0 {
             return Err(close(io::Error::last_os_error()));
         }
+        {
+            let mut l = line.lock().unwrap();
+            if l.withdrawn { wipe(packet); libc::close(fd); return Err(io::Error::from(io::ErrorKind::Interrupted)); }
+            l.fd = Some(fd);
+        }
         let sent = libc::send(fd, packet.as_ptr() as *const libc::c_void, packet.len(), libc::MSG_NOSIGNAL);
         wipe(packet);
         if sent < 0 { return Err(close(io::Error::last_os_error())); }
         let mut buf = [0u8; MAX_PACKET];
         let n = libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0);
-        libc::close(fd);
-        if n <= 0 { return Err(if n == 0 { io::Error::from(io::ErrorKind::UnexpectedEof) } else { io::Error::last_os_error() }); }
+        let e = io::Error::last_os_error();
+        hang_up();
+        if n <= 0 { return Err(if n == 0 { io::Error::from(io::ErrorKind::UnexpectedEof) } else { e }); }
         let text = String::from_utf8_lossy(&buf[..n as usize]);
         Ok(text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect())
     }
 }
 
-/// Send one request; `secret` follows the header and is wiped from every buffer here.
+/// Send one request; `secret` follows the header and is wiped from every buffer here. Dropping this withdraws it.
 pub async fn request(header: &[(&str, &str)], secret: Option<String>) -> io::Result<Reply> {
     let mut packet = Vec::with_capacity(MAX_PACKET);
     for (k, v) in header { packet.extend_from_slice(format!("{k}={}\n", clean(v)).as_bytes()); }
@@ -63,7 +84,9 @@ pub async fn request(header: &[(&str, &str)], secret: Option<String>) -> io::Res
         wipe(&mut s);
     }
     if packet.len() > MAX_PACKET { wipe(&mut packet); return Err(io::Error::other("request too large")); }
-    tokio::task::spawn_blocking(move || exchange(&mut packet)).await.map_err(io::Error::other)?
+    let line = std::sync::Arc::new(std::sync::Mutex::new(Line::default()));
+    let _withdraw = Withdraw(line.clone());
+    tokio::task::spawn_blocking(move || exchange(&mut packet, &line)).await.map_err(io::Error::other)?
 }
 
 /// `peer`: `member` when the viewer's key came from the account's member bundle (Connect Sync), else `listed`.
@@ -76,7 +99,8 @@ pub async fn verify(ids: &Ids<'_>, password: String) -> io::Result<Reply> {
             Some(password)).await
 }
 
-/// `op=end`: the session is over (luma-hop-auth relocks a target it unlocked or signed in, S-3).
+/// `op=end`: the session is over, or its password check was withdrawn (luma-hop-auth relocks a target it unlocked or
+/// signed in, S-3).
 pub async fn end(connection: &str) { let _ = request(&[("op", "end"), ("connection", connection)], None).await; }
 
 /// `op=audit`: a host event for the audit log (best effort; also on stderr for the journal).

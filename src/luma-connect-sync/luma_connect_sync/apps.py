@@ -27,6 +27,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -258,6 +259,62 @@ def local_records(device: str, device_class: str = "computer") -> dict[str, dict
                                         "sha256": record["sha256"], "package": record["package"], "userland": record["userland"],
                                         "vendor_hosts": record["vendor_hosts"], "needs_vendor_repository": record["needs_vendor_repository"],
                                         "hold": record["hold"], "class": device_class, "from": device}
+    return out
+
+
+_STATX_BTIME = 0x800
+
+
+def born(path: Path) -> float | None:
+    """When a file or folder was made, as the file system keeps it (statx's birth time); None where it keeps none."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return None
+    at = getattr(info, "st_birthtime", None)
+    if at:
+        return float(at)
+    try:
+        import ctypes
+        statx = ctypes.CDLL(None, use_errno=True).statx
+    except (OSError, AttributeError):
+        return None
+    out = ctypes.create_string_buffer(256)          # struct statx: stx_mask at 0, stx_btime at 80 (tv_sec, tv_nsec)
+    if statx(-100, os.fsencode(path), 0x100, _STATX_BTIME, out) != 0:       # AT_FDCWD, AT_SYMLINK_NOFOLLOW
+        return None
+    mask, = struct.unpack_from("=I", out.raw, 0)
+    seconds, nanoseconds = struct.unpack_from("=qI", out.raw, 80)
+    return seconds + nanoseconds / 1e9 if mask & _STATX_BTIME and seconds > 0 else None
+
+
+def valet_installed(record: dict) -> int | None:
+    """When Valet installed an app, from its own record (``installed_unix``, kept through its updates)."""
+    meta = record.get("store") if isinstance(record.get("store"), dict) else {}
+    for at in (record.get("installed_unix"), meta.get("installed_unix")):
+        if isinstance(at, int) and not isinstance(at, bool) and at > 0:
+            return at
+    return None
+
+
+def install_times() -> dict[str, float]:
+    """When each Flatpak and store app here was installed, where the device keeps it: a Flatpak's
+    ``app/<id>/<arch>/<branch>`` folder is made by its first install and kept through updates (an update adds a commit
+    folder inside it); a store app's Valet record says it. Apps without such a time are left out."""
+    out: dict[str, float] = {}
+    for app in installed_flatpaks().values():
+        base = {"user": USER_FLATPAK, "system": SYSTEM_FLATPAK}.get(app["installation"])
+        at = born(base / "app" / app["id"] / app["arch"] / app["branch"]) if base else None
+        if at:
+            out[f"flatpak:{app['id']}"] = at
+    try:
+        from luma_installer.desktop import iter_records
+        records = list(iter_records())
+    except Exception:  # noqa: BLE001 - no records read: no times
+        records = []
+    for record in records:
+        meta = record.get("store")
+        if isinstance(meta, dict) and meta.get("id") and (at := valet_installed(record)):
+            out[f"store:{meta['id']}"] = at
     return out
 
 

@@ -83,6 +83,8 @@ The OS pipeline requires a dedicated Fedora build environment with Podman, RPM t
 
 The current image builder requires a signed offline application baseline using `--app-baseline`. Its contract is `config/os/first-party-app-baseline.json`; `scripts/os/lib/app_baseline.py` verifies the supplied input. `scripts/os/collect-packages.sh` admits package drops matching `config/desktop/packages.txt`. Missing baseline bundles or package artifacts are explicit prerequisites, not files recreated by a plain Git checkout.
 
+The image keeps only that baseline's inventory (`/usr/share/luma/app-baseline`). `scripts/os/export-ostree.sh` writes the bundles as one signed data commit, `luma/mods/<major>/<arch>/app-baseline/<channel>`, from the same folder, so the folder must still exist when the build is exported. Installer media, the Raspberry Pi image, the phone userdata image and the Titan card are built from a repository with both refs and stop when the data commit is missing, unsigned or not the one the OS commit names (`scripts/os/lib/app_baseline_ref.py`). `/usr/libexec/luma-app-baseline` installs the apps at the first boot and then deletes the data commit; installed systems never download it with an update.
+
 Example image invocation, after those inputs have been prepared:
 
 ```sh

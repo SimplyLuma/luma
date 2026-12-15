@@ -468,7 +468,7 @@ class ModTransactionService:
 
 
 BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin", "ListDesktops",
-                   "SetDesktop"}
+                   "SetDesktop", "UseDesktop"}
 BUILTIN_RUNNER = "luma-mod-builtin.service"
 
 
@@ -486,6 +486,9 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     if method_name == "GetBuiltinTransaction":
         value = engine.public(engine.current())
         invocation.return_value(GLib.Variant("(s)", (json.dumps(value, sort_keys=True),)))
+        return
+    if method_name == "UseDesktop":
+        self._use_desktop(sender, parameters.unpack()[0], invocation)
         return
     if method_name == "SetDesktop":
         # A desktop Mod on or off: one plain switch, no password (org.projectluma.mods.switch-desktop is
@@ -526,7 +529,31 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     invocation.return_value(GLib.Variant("(s)", (pending["id"],)))
 
 
+def _use_desktop(self, sender, name, invocation) -> None:
+    """Use now and Use Prairie: the caller's next sign-in is NAME ("prairie" or a turned-on desktop Mod), and
+    the session they are in ends. Their own session only: the person is the caller's uid, as the bus knows it.
+    The Mods app can't do it from its sandbox."""
+    from . import builtin_engine as engine, sessions
+    if name != "prairie" and not engine.valid_name(name):
+        raise TransactionError("That Mod is not part of this version of Luma")
+    current = engine.read_journal()
+    if (current and current.get("result") == "running") or engine.REQUEST.exists():
+        raise TransactionError("Another Mod change is still running")
+    self._authority.check(sender, "org.projectluma.mods.switch-desktop", False)
+    uid = self._connection.call_sync(
+        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
+        GLib.Variant("(s)", (sender,)), GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    try:
+        sessions.use(name, uid)
+    except sessions.SessionError as error:
+        raise TransactionError(str(error)) from error
+    # Answered before the caller's session goes.
+    invocation.return_value(None)
+    GLib.idle_add(lambda: sessions.end_session(uid) and False)
+
+
 ModTransactionService._builtin = _builtin
+ModTransactionService._use_desktop = _use_desktop
 
 
 def main() -> int:

@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import appdata, crypto
+from . import appdata, crypto, device_data
 from .account import SyncStateError
 from .hub import OFFLINE, HubError, Offline
 from .keystore import KeystoreError
@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "devices", "apps", "restore", "offers", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
+    claim = commands.add_parser("claim", help="data on this device whose account isn't known belongs to the one signed in now")
+    claim.add_argument("type", nargs="?", default="", help="one data type, as status names it under other_account "
+                       "(default: all but passwords, wifi and sign_ins, which have to be named)")
     overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
     overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
     setup = commands.add_parser("setup")
@@ -121,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     app = commands.add_parser("app")
     app.add_argument("action", choices=["on", "off", "delete"])
     app.add_argument("app")
+    earlier = commands.add_parser("earlier", help="earlier states of an app that the account still has; fetch one as a version on this device")
+    earlier.add_argument("app")
+    earlier.add_argument("state", nargs="?", help="as the list names it; the app's data stays as it is until that version is used in Settings")
     wipe = commands.add_parser("delete-account", help="delete everything synced, from the Hub (needs the recovery key)")
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
@@ -200,6 +206,13 @@ def main(argv: list[str] | None = None) -> int:
             _print(sync.offers())
         elif arguments.command == "conflicts":
             _print(sync.local.get("conflicts", []))
+        elif arguments.command == "claim":
+            with sync.exclusive():
+                _print({"claimed": sync.claim_device_data(arguments.type), "other_account": sync.owners.status()})
+                left = [kind for kind in device_data.SECRETS if sync.owners.reason(kind) == device_data.OWNER_UNKNOWN]
+                if left and not arguments.type:
+                    print("Not given to this account, name each one to do that: " + ", ".join(f"luma-sync claim {kind}" for kind in left),
+                          file=sys.stderr)
         elif arguments.command == "requests":
             _print(sync.account.join_requests())
         elif arguments.command == "setup":
@@ -321,6 +334,22 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 sync.appdata.set_info(arguments.app, enabled=arguments.action == "on")
             print("Done.")
+        elif arguments.command == "earlier":
+            from .earlier import Earlier
+            target = appdata.targets(sync.hub.device).get(arguments.app)
+            if target is None:
+                raise SyncStateError("unknown_app", "That app isn't on this device.")
+            names = {row["device"]: row["name"] for row in sync.devices()}
+            with sync.exclusive():
+                account = Earlier(sync.appdata, target)
+                try:
+                    if arguments.state:
+                        print(f"Kept on this device: {account.keep(arguments.state, names)}\n"
+                              f"To use it, close the app and run: gnome-control-center users sync versions {target.app}")
+                    else:
+                        _print({"states": account.rows(names), "too_large_to_list": account.unread})
+                except appdata.SnapshotAborted as error:
+                    raise SyncStateError("no_state", str(error)) from None
         elif arguments.command == "delete-account":
             text = Path(arguments.words_file).read_text() if arguments.words_file else sys.stdin.read()
             with sync.exclusive():

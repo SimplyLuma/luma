@@ -137,6 +137,25 @@ change, so the host exports only after a change. A private window's profile
 has no organization store and answers neither channel.
 `ViolaUIBrowserTest.SidebarBridgeExportsAndAppliesOrganization` covers both.
 
+`0014-emulated-frame-input.patch` applies after `0013`. The native host sizes
+a page with device emulation, whose `scale` is the display scale, and sends
+input through the `Input` domain. Both went wrong in a frame from another site.
+`WebFrameWidgetImpl::GetFrameSinkIdAtPoint` hit tested without undoing the
+emulation scale, so at any scale but 1 the browser's geometry check refused the
+frame and the outer page got the event; it now undoes it as input events do.
+`Input.dispatchTouchEvent` converted points to the frame's coordinates although
+the touch emulator and the event router expect the root view's, so a tap
+missed by the frame's offset at every scale; they stay in the root view's
+coordinates. `LocalFrameView::InputEventsScaleFactor` applies the emulation
+scale to the main frame's widget only, so a frame of the page's site inside
+another site's frame is right too. The browser's geometry check is unchanged.
+`WebFrameWidgetImpl::ViewportToRootFrame` undoes the scale as well, so a drop
+(`Input.dispatchDragEvent`) lands at its point, and
+`RenderFrameHostImpl::ShowPopupMenu` gives the native host a child frame's list
+position without it, as a main frame's already is.
+`tests/os/gate/viola-frame-input.py` covers mouse, touch, pen, wheel, drag, drop
+and keys in nested frames at several scales; the release gate runs it.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 
@@ -239,6 +258,7 @@ git apply --check /path/to/chromium-engine/patches/0007-pulse-stream-app-name.pa
 git apply /path/to/chromium-engine/patches/0007-pulse-stream-app-name.patch
 git apply --check /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
 git apply /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
+# ... and 0009 to 0014 in order, the same way.
 # Set the version environment above; choose an admitted output tree and job count.
 cat /path/to/chromium-engine/profiles/common.gn /path/to/chromium-engine/profiles/arm64.gn > "$ENGINE_OUT/args.gn"
 gn gen "$ENGINE_OUT" --root-target=//chrome:chrome --root-pattern=//chrome:chrome

@@ -16,7 +16,6 @@ gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 from luma_appkit import (AppWindow, Command, CommandGroup, CommandRegistry,
                         Menu, Toast, apply_type, icons)
-from luma_appkit.content_permissions import PERMISSIONS as _PERMISSIONS
 from luma_appkit.lumaui import mobile_form_factor
 from .errors import InstallerError
 from .inspectors import architecture_is_compatible, architecture_mismatch_message, inspect_package
@@ -29,8 +28,6 @@ from .valet_access import Access
 from .valet_ticket import ValetTicket
 from .valet_fixture import ValetFixture
 from .desktop import iter_records
-
-PERMISSION_GLYPHS = {key: (word, glyph) for key, word, glyph in _PERMISSIONS}
 
 
 def human_size(size):
@@ -78,7 +75,6 @@ class InstallerWindow(AppWindow):
         self.runs_on_open = False
         self._advanced_open = False
         self._inspect_generation = 0
-        self.permission_changes: dict[str, bool] = {}
         package_commands = (
             CommandGroup('Package', (
                 Command('package.reveal', 'Reveal in Filer', self.reveal, icon='folder-open-symbolic',
@@ -92,7 +88,7 @@ class InstallerWindow(AppWindow):
         super().__init__(application=application, app_id='io.luma.Valet', title='Valet',
                          icon_name='io.luma.Valet', commands=commands,
                          geometry_scope='removal' if self.removing else 'install',
-                         # The install sheet (Files, Uses, Never) needs the room the removal ticket does not.
+                         # The install sheet (Files, Never) needs the room the removal ticket does not.
                          default_width=820 if self.removing else 1180,
                          default_height=410 if self.removing else 700,
                          minimum_width=340 if mobile_form_factor() else 720,
@@ -219,30 +215,17 @@ class InstallerWindow(AppWindow):
         self.card.set_icon(report.icon)
         self.card.set_lit_name(report.title)
         self.card.advanced_file.set_label(report.path.name if report.path else '')
-        self.permission_changes.clear()
-        declared_network = network_declared(report)
-        self._declared_network = declared_network
-        # The one permission vocabulary Depot uses too (luma_appkit.content_permissions).
-        internet = PERMISSION_GLYPHS['internet']
-        # ADR-052 step 3: the one permission sheet (Files, Uses, Never) for every format
-        # that has a plan (package_access); other formats keep the network chip.
+        # ADR-052 step 3: the one permission sheet (Files, Never) for every format
+        # that has a plan (package_access).
         if report.access and not self.removing:
-            native = (record or {}).get('format', report.kind) not in {'flatpak', 'flatpakref'}
-            access = Access(report.access, native=native, review=bool(self.review_key))
+            access = Access(report.access, review=bool(self.review_key))
             if self.review_key:
                 self.review_plan = access.chosen()
-            if declared_network is not None and 'network' in access.uses and not self.review_key:
-                access.allowed['network'] = bool(declared_network)
-            elif report.kind == 'flatpakref' and 'network' in access.uses:
-                # The remote's metadata shares the network: blocking it is a Flatpak override after install.
-                self._declared_network = True
             access.listeners.append(self._access_changed)
             self.card.set_access(access)
         else:
             self.card.set_access(None)
-            self.card.set_permissions([
-                (internet[0], internet[1], declared_network, True, self._network_changed)
-            ] if declared_network is not None else [])
+            self.card.set_permissions([])
         if self.review_key and record is not None:
             # After a command-line install the facts are the installed app's (its record), as on the sheet.
             from .app_permissions import origin
@@ -320,15 +303,6 @@ class InstallerWindow(AppWindow):
                 self.review_plan = access.chosen()
             except Exception as error:
                 self.card.phase_label.set_label(str(error))
-            return
-        if access is not None and self._declared_network is not None and 'network' in access.uses:
-            self._network_changed(access.allowed.get('network', True))
-
-    def _network_changed(self, allowed):
-        if allowed == self._declared_network:
-            self.permission_changes.pop('network', None)
-        else:
-            self.permission_changes['network'] = allowed
 
     def ready(self, message=''):
         self.busy = self.done = False
@@ -527,7 +501,7 @@ class InstallerWindow(AppWindow):
                 if self.card.access is not None:
                     # What the sheet shows is what is recorded (package_access.record_install).
                     self.report = replace(self.report, access=self.card.access.chosen())
-                result = workflow.install(self.report, dict(self.permission_changes))
+                result = workflow.install(self.report)
             GLib.idle_add(self.completed, result)
         except Cancelled:
             GLib.idle_add(self.ready, 'Cancelled')
@@ -1077,12 +1051,11 @@ class FixtureWindow(AppWindow):
         ticket.set_lit_name(app['n'])
         ticket.name.set_label(app['n'])
         ticket.set_subtitle(app['desc'], app['dev'], verified=app['ok'])
-        editable = app['fmt'] in {'flatpak', 'apk', 'exe'} and not f.done and not f.progress
         if app.get('access'):
             review = self._fixture_state == 'cli'
             key = (app['id'], review)
             if key not in self._access_cache:
-                self._access_cache[key] = Access(app['access'], native=app['fmt'] != 'flatpak', review=review,
+                self._access_cache[key] = Access(app['access'], review=review,
                                                  folders=list(f.folders))
             ticket.set_access(self._access_cache[key])
             ticket.file_label.set_label(app['file'])
@@ -1094,14 +1067,11 @@ class FixtureWindow(AppWindow):
             self._show_advanced(app)
             return
         ticket.set_access(None)
-        ticket.set_permissions([(row[0], row[1], f.permission_allowed(i), editable,
-                                 (lambda _allowed, index=i: f.toggle_permission(index)))
+        ticket.set_permissions([(row[0], row[1], f.permission_allowed(i))
                                 for i, row in enumerate(app['perms'])])
         if app.get('sandbox'):
-            ticket.set_permissions([('Sandboxed' if f.sandbox else 'Not sandboxed', 'shield', f.sandbox,
-                                     not f.done, lambda active: setattr(f, 'sandbox', active)),
-                                    *[(row[0], row[1], f.permission_allowed(i), editable,
-                                       (lambda _allowed, index=i: f.toggle_permission(index)))
+            ticket.set_permissions([('Sandboxed' if f.sandbox else 'Not sandboxed', 'shield', f.sandbox),
+                                    *[(row[0], row[1], f.permission_allowed(i))
                                       for i, row in enumerate(app['perms'])]])
         ticket.file_label.set_label(app['file'])
         ticket.set_stamp('Installed today, 10:40' if f.done else None)

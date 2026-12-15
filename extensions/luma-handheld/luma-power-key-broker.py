@@ -26,6 +26,9 @@ PROPERTIES_INTERFACE = "org.freedesktop.DBus.Properties"
 HANDHELD_BUS = "org.project_luma.Handheld"
 HANDHELD_PATH = "/org/project_luma/Handheld"
 HANDHELD_INTERFACE = "org.project_luma.Handheld1"
+# Owned while the broker reads the key: the Shell's own power button
+# (lumaPresentation/powerButton.js) then leaves every press to the broker.
+BROKER_NAME = "org.project_luma.PowerKeyBroker"
 
 
 def find_power_key():
@@ -136,6 +139,17 @@ def toggle_display(connection):
 
 def main():
     connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    connection.call_sync(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "RequestName",
+        GLib.Variant("(su)", (BROKER_NAME, 4)),  # DO_NOT_QUEUE
+        GLib.VariantType.new("(u)"),
+        Gio.DBusCallFlags.NONE,
+        2000,
+        None,
+    )
     pressed_at = None
     with open(find_power_key(), "rb", buffering=0) as stream:
         while True:

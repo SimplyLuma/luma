@@ -94,7 +94,7 @@ class AndroidListTests(unittest.TestCase):
             for package, name in (("com.whatsapp", "WhatsApp"), ("com.android.settings", "Settings"),
                                   ("com.google.android.gms", "microG"), ("org.lineageos.jelly", "Browser")):
                 (folder / f"waydroid.{package}.desktop").write_text(f"[Desktop Entry]\nName={name}\n")
-            valet = [{"format": "android", "package": "com.openai.chatgpt", "name": "ChatGPT", "source": "/home/nick/Downloads/x.apkm",
+            valet = [{"format": "android", "package": "com.openai.chatgpt", "name": "ChatGPT", "source": "/home/alex/Downloads/x.apkm",
                       "reviewed_details": {"Native processors": "arm64-v8a, x86_64"}}]
             with unittest.mock.patch.dict("os.environ", {"XDG_DATA_HOME": home}), \
                     unittest.mock.patch.object(apps_used, "_valet_records", lambda: valet):

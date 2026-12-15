@@ -32,6 +32,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
@@ -145,7 +146,7 @@ class MessageBubble(Gtk.Box):
     def _watch_width(self, _widget) -> None:
         if self._width_clock is None:
             self._width_clock = self.get_frame_clock()
-            self._width_handler = self._width_clock.connect_after("after-paint", self._sync_width)
+            self._width_handler = self._width_clock.connect_after("after-paint", weakly(self._sync_width))
         self._sync_width()
 
     def _unwatch_width(self, _widget) -> None:
@@ -179,13 +180,12 @@ class MessageBubble(Gtk.Box):
 class _RunLayout(Gtk.BoxLayout):
     """A column, 2 apart; after it places the messages, the run measures them and sets the corners."""
 
-    def __init__(self, run: "MessageRun") -> None:
+    def __init__(self) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self._run = run
 
     def do_allocate(self, widget, width, height, baseline):
         Gtk.BoxLayout.do_allocate(self, widget, width, height, baseline)
-        self._run.shape()
+        widget.shape()
 
 
 class MessageRun(Gtk.Box):
@@ -200,7 +200,7 @@ class MessageRun(Gtk.Box):
         self.mine = mine
         self._shapes: list[Gtk.Widget] = []
         self._last: list[tuple[bool, bool, bool, bool]] = []
-        self.set_layout_manager(_RunLayout(self))
+        self.set_layout_manager(_RunLayout())
         for message in messages:
             self.append(message)
 

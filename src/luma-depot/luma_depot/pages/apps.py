@@ -48,7 +48,7 @@ class AppsPage(Page):
         inset = TwoColumnInset(columns=1 if shell.is_compact() else 2)
         for index, item in enumerate(items, 1):
             inset.append(rank_row(world, item, second(item), rank=index if ranked else None,
-                                  on_open=opener(shell, "app", item.id), on_install=install_here(shell, "app", item.id)))
+                                  on_open=opener(shell, "app", item.id), on_install=install_here(shell, "app", item.id), store=shell.store))
         return inset
 
     def build(self) -> Gtk.Widget:

@@ -512,7 +512,7 @@ expect 'build check: payload signed by another key is refused' "! ostree pull --
 # luma-device-name helper names it in install mode; without the helper the
 # name is left unset (placeholders removed); a name the install was given is
 # kept either way.
-awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; next} on && /^%end/{exit} on' "$ks" > "$t/hostname.sh"
+awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; body=""; next} on && /^%end/{if (body ~ /luma-device-name/) {printf "%s", body; exit}; on=0; next} on {body = body $0 "\n"}' "$ks" > "$t/hostname.sh"
 grep -q 'luma-device-name' "$t/hostname.sh" || { echo 'could not find the hostname %post' >&2; exit 1; }
 ! grep -q 'DEFAULT_HOSTNAME' "$t/hostname.sh" || bad 'hostname: the %post no longer names machines after DEFAULT_HOSTNAME'
 hostname_target() {
@@ -520,7 +520,7 @@ hostname_target() {
     rm -rf /mnt/sysroot && mkdir -p /mnt/sysroot/etc /mnt/sysroot/usr/lib /mnt/sysroot/usr/libexec/luma-os
     [ "$1" = - ] || printf '%s\n' "$1" > /mnt/sysroot/etc/hostname
     echo 'DEFAULT_HOSTNAME=luma' > /mnt/sysroot/usr/lib/os-release
-    printf 'root:x:0:0:root:/root:/bin/bash\nnick:x:1000:1000:Nick McMillan:/home/nick:/bin/bash\n' > /mnt/sysroot/etc/passwd
+    printf 'root:x:0:0:root:/root:/bin/bash\nsam:x:1000:1000:Sam Rivera:/home/sam:/bin/bash\n' > /mnt/sysroot/etc/passwd
     case "$2" in
         fake)
             cat > /mnt/sysroot/usr/libexec/luma-os/luma-device-name <<'FAKE'
@@ -546,19 +546,19 @@ for placeholder in localhost localhost.localdomain localhost-live fedora fedora.
     hostname_target "$placeholder" none
     expect "hostname: without the helper the placeholder $placeholder is removed" "run_hostname && no_hostname"
 done
-hostname_target nicks-thinkpad none
-expect 'hostname: without the helper a name the install was given is kept' "run_hostname && hostname_is nicks-thinkpad"
+hostname_target sams-thinkpad none
+expect 'hostname: without the helper a name the install was given is kept' "run_hostname && hostname_is sams-thinkpad"
 
 # With the image's real helper, when this checkout carries it.
 real_helper="$src/image/luma-desktop/rootfs/usr/libexec/luma-os/luma-device-name"
 if [ -f "$real_helper" ]; then
     hostname_target - real
     expect 'hostname: the helper names the install after its person' \
-        "run_hostname && grep -Eq '^nicks-(computer|desktop|laptop|tablet|[a-z-]+)(-[0-9]+)?\$' /mnt/sysroot/etc/hostname && grep -q \"^PRETTY_HOSTNAME=\\\"Nick’s \" /mnt/sysroot/etc/machine-info"
+        "run_hostname && grep -Eq '^sams-(computer|desktop|laptop|tablet|[a-z-]+)(-[0-9]+)?\$' /mnt/sysroot/etc/hostname && grep -q \"^PRETTY_HOSTNAME=\\\"Sam’s \" /mnt/sysroot/etc/machine-info"
     hostname_target lab-7 real
     expect 'hostname: the helper keeps a name the install was given' "run_hostname && hostname_is lab-7 && [ ! -e /mnt/sysroot/etc/machine-info ]"
     hostname_target localhost-live real
-    sed -i '/^nick:/d' /mnt/sysroot/etc/passwd
+    sed -i '/^sam:/d' /mnt/sysroot/etc/passwd
     expect 'hostname: the helper leaves the name unset with no account' "run_hostname && no_hostname"
 else
     printf 'skip hostname: the image helper is not in this checkout\n'
@@ -601,6 +601,36 @@ expect 'mod data: a commit signed by another key is refused, the install goes on
     "run_mod_data && ! ostree --repo=/mnt/sysroot/ostree/repo rev-parse luma:$data_ref >/dev/null 2>&1 && grep -q 'not copied from the medium' $t/mod-data.out"
 expect 'mod data: nothing temporary is left after a refusal' \
     "[ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo remote list)\" ] && [ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo refs)\" ]"
+
+# 27. The first-boot apps: the installed commit carries only their inventory,
+# so a medium without the matching data ref stops the installation; an online
+# installation goes on (its first boot downloads them).
+awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; body=""; next} on && /^%end/{if (body ~ /app-baseline/) {printf "%s", body; exit}; on=0; next} on {body = body $0 "\n"}' "$ks" > "$t/first-apps.sh"
+grep -q 'app-baseline' "$t/first-apps.sh" || { echo 'could not find the first-boot apps %post' >&2; exit 1; }
+run_first_apps() { ANA_INSTALL_PATH=/mnt/sysroot bash "$t/first-apps.sh" > "$t/first-apps.out" 2>&1; }
+apps_ref=luma/mods/1/x86_64/app-baseline/nightly
+inventory=/mnt/sysroot/usr/share/luma/app-baseline
+apps_on_medium() {
+    ostree commit --repo=/run/install/repo/luma/repo --branch="$apps_ref" --tree=dir="$t/data" --gpg-sign="$key_id" \
+        --add-metadata-string=org.projectluma.app-baseline.manifest-sha256="$1" >/dev/null
+    ostree summary --repo=/run/install/repo/luma/repo --update --gpg-sign="$key_id"
+    mod_data_target
+    mkdir -p "$inventory" && echo '{"bundles": []}' > "$inventory/manifest.json"
+}
+named=$(printf '%s\n' '{"bundles": []}' | sha256sum | cut -d' ' -f1)
+apps_on_medium "$named"
+expect 'first-boot apps: no copy from the medium stops the installation' '! run_first_apps'
+expect 'first-boot apps: copied with the other data refs, the installation goes on' \
+    "run_mod_data; run_first_apps && grep -q 'are in place' $t/first-apps.out"
+apps_on_medium 0000
+expect 'first-boot apps: another set than the installed commit names stops the installation' \
+    'run_mod_data; ! run_first_apps'
+: > "$inventory/x.flatpak"
+expect 'first-boot apps: a release that carries its bundles needs no data ref' 'run_first_apps'
+rm -f "$inventory/x.flatpak"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["source"]="online"; json.dump(d,open(p,"w"))' /run/luma-atlas/payload.json
+expect 'first-boot apps: an online installation goes on without them' \
+    "run_first_apps && grep -q 'first boot downloads them' $t/first-apps.out"
 
 rm -rf "$t"
 printf '\n%d passed, %d failed\n' "$passed" "$failed"

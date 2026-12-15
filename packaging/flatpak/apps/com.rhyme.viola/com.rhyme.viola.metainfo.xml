@@ -15,6 +15,16 @@
   <url type="homepage">https://github.com/nmcmil/Viola</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.10.43" date="2026-12-14">
+      <description>
+        <p>Buttons inside embedded pages, such as CAPTCHAs, sign-in boxes and payment fields, react to clicks and taps at every display size.</p>
+      </description>
+    </release>
+    <release version="0.2.10.42" date="2026-12-13">
+      <description>
+        <p>A video's own fullscreen fills the screen, and on a phone the keyboard opens only for text fields.</p>
+      </description>
+    </release>
     <release version="0.2.10.41" date="2026-12-11">
       <description>
         <p>Pages reach the screen without a copy through the processor on Snapdragon X laptops, so Viola uses less power there.</p>

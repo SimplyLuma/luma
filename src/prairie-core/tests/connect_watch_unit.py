@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import threading
@@ -28,6 +29,7 @@ class WatchTests(unittest.TestCase):
                                             'https://hub.example', 'Fixture', 'now')
         sync.save_identity(self.identity, self.env)
         self.scope = f'{self.identity.hub}|{self.identity.device_id}'
+        sync._save_state({self.scope + '|account-id': 'known'}, self.env)   # asked for in an earlier pass
         self.sleeps, self.events, self.updates = [], [], []
 
     def run_watch(self, http, rounds):
@@ -153,7 +155,7 @@ class WatchTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(sync.ConnectError):
                 sync.push(environment=self.env, observed_revision=value, http=object(),
                           collaboration_only=True, transport=lambda *a, **kw: None)
-        self.assertEqual(sync._load_state(self.env), {})
+        self.assertNotIn(self.scope + '|revision', sync._load_state(self.env))
 
     def test_live_path_rejects_stub_and_dry_run_transports(self):
         with self.assertRaises(sync.ConnectError):
@@ -203,7 +205,7 @@ class SharingAccessTests(unittest.TestCase):
                 if path.endswith('/events'):
                     self.reply(parent.events_status, {'revision': 5})
                 elif path.endswith('/account'):
-                    self.reply(parent.account_status, {'account': {'name': 'Fixture'},
+                    self.reply(parent.account_status, {'account': {'name': 'Fixture'}, 'dav_username': 'u1',
                         'overview': {'devices': []}})
                 elif path.endswith('/collaboration/documents'):
                     self.reply(parent.shared_status, {'error': 'Shared documents unavailable'})
@@ -238,7 +240,7 @@ class SharingAccessTests(unittest.TestCase):
         self.notes_path = self.root/'notes.sqlite3'
         with contextlib.closing(NotesStore(self.notes_path)) as store:
             self.note = store.create_note(title='Owned page', body='Keep this local content')
-        self.notes_bytes = self.notes_path.read_bytes()
+        self.notes_bytes = self.library()
         sync._save_state({self.scope+'|revision': 2, self.scope+'|collaboration-revision': 2}, self.env)
         self.enabled = {'notes': True, 'contacts': True, 'calendar': False, 'photos': False,
             'world-clocks': False, 'weather-places': False, 'messages': False, 'calls': False,
@@ -264,9 +266,14 @@ class SharingAccessTests(unittest.TestCase):
         return sync.push(environment=self.env, notes_path=self.notes_path,
             contacts_loader=lambda: (self.contact,), out=io.StringIO(), **kwargs)
 
+    def library(self):
+        """Everything in it but whose it is, which the pass notes before it asks for anything."""
+        with contextlib.closing(sqlite3.connect(self.notes_path)) as database:
+            return [line for line in database.iterdump() if "'sync-owner'" not in line]
+
     def unchanged_local_data(self):
         self.assertEqual(sync.device_file(self.env).read_bytes(), self.identity_bytes)
-        self.assertEqual(self.notes_path.read_bytes(), self.notes_bytes)
+        self.assertEqual(self.library(), self.notes_bytes)
         self.assertEqual(sync.load_identity(self.env), self.identity)
         self.assertEqual(sync.device_file(self.env).stat().st_mode & 0o777, 0o600)
 
@@ -278,7 +285,7 @@ class SharingAccessTests(unittest.TestCase):
         self.assertIn('Shared Notes', str(caught.exception))
         self.assertIn('still connected', str(caught.exception))
         self.assertNotIn('Re-enrol', str(caught.exception))
-        self.assertEqual(self.requests.count(('GET', '/api/hub/sync/account')), 2)
+        self.assertEqual(self.requests.count(('GET', '/api/hub/sync/account')), 3)  # whose libraries these are, once; then one per refusal
         self.assertEqual(self.requests.count(('GET', '/api/hub/sync/collaboration/documents')), 2)
         self.assertEqual([path for path, _body in self.posts],
             ['/api/hub/sync/contacts', '/api/hub/sync/notes'])
@@ -297,7 +304,7 @@ class SharingAccessTests(unittest.TestCase):
         with self.assertRaises(sync.PartialSyncError) as caught:
             self.push()
         self.assertIn('Shared Tasks', str(caught.exception))
-        self.assertEqual(self.requests.count(('GET', '/api/hub/sync/account')), 1)
+        self.assertEqual(self.requests.count(('GET', '/api/hub/sync/account')), 2)
         self.assertEqual([path for path, _body in self.posts], ['/api/hub/sync/contacts'])
         self.assertEqual(sync._load_state(self.env)[self.scope+'|collaboration-revision'], 2)
         self.unchanged_local_data()
@@ -316,8 +323,8 @@ class SharingAccessTests(unittest.TestCase):
         with self.assertRaises(sync.PartialSyncError):
             self.push(collaboration_only=True, observed_revision=5)
         self.assertEqual(self.posts, [])
-        self.assertEqual(sync._load_state(self.env),
-            {self.scope+'|revision': 2, self.scope+'|collaboration-revision': 2})
+        state = sync._load_state(self.env)
+        self.assertEqual((state[self.scope+'|revision'], state[self.scope+'|collaboration-revision']), (2, 2))
         self.unchanged_local_data()
 
     def test_account_revoked_after_event_still_fails_hard(self):

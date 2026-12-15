@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as directory:
     collection = tide.tide_collection(database, "", fetch_secret=lambda uid: "hunter2", on_pulled=lambda uid, s: pulled.__setitem__(uid, s))
     items, raw = collection.read(database)
     assert items == [], "a local folder never syncs"
-    navidrome = ("abc", {"name": "Navidrome", "kind": "subsonic", "uri": "https://music.example", "account": "nick", "capabilities": ["play", "stream"]})
+    navidrome = ("abc", {"name": "Navidrome", "kind": "subsonic", "uri": "https://music.example", "account": "alex", "capabilities": ["play", "stream"]})
     assert collection.write(database, [navidrome], raw)
     assert keyring == {"secret-service:abc": "hunter2"} and pulled == {"abc": "hunter2"}
     assert model_calls[-1]["op"] == "add" and model_calls[-1]["item"]["auth_ref"] == "secret-service:abc"

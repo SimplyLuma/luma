@@ -20,9 +20,9 @@ class Names(unittest.TestCase):
     def test_an_edited_username_stays(self):
         s = Setup()
         s.set_name("Robin")
-        self.assertEqual(s.set_username("N.Mc-Millan"), "nmcmillan")
+        self.assertEqual(s.set_username("S.Riv-Era"), "srivera")
         s.set_name("Nicholas")
-        self.assertEqual(s.username, "nmcmillan")
+        self.assertEqual(s.username, "srivera")
 
     def test_device_name_and_host(self):
         s = Setup()

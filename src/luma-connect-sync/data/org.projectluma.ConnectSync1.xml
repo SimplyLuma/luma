@@ -39,6 +39,22 @@
          once whether to use the account's look (the default) or keep this device's; settings wait for the answer up
          to 10 minutes, then use the account's. SetJoinChoice answers ("account" or "device"). -->
     <method name="SetJoinChoice"><arg name="choice" type="s" direction="in"/></method>
+    <!-- What is on this device belongs to the account it was synced with. GetState's other_account says what doesn't sync
+         because it is another account's: {type: sentence}; types: apps, app_data, sign_ins, passwords, wifi, settings,
+         continue. held: {type: {held, held_reason: other-account | owner-unknown | checking, local_count?}}. only_here:
+         {type: count} of what was made under another account and stays on this device only. apps_only_here: [{app,
+         offer?}] those apps by record name (flatpak:<id>, store:<id>, used:<source>:<id>); an app is the account's that
+         was signed in when it was installed, and offer ("Sync this app with this account") is set where nobody can tell.
+         ClaimDeviceData(type): it is the signed-in account's, where this device can't tell whose it is (the error
+         OtherAccount when it can). "" is everything but passwords, wifi and sign_ins, which are only given by name.
+         "apps:<app>" is one app with an offer. Returns JSON, the types that changed. Needs the manage action. -->
+    <method name="ClaimDeviceData"><arg name="type" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- The same as an answer to what was shown: "adopt" or "keep" for the types whose held row has answers: true, and
+         the device GetState named as this_device then. The error when either changed since; then nothing is changed. passwords, wifi
+         and sign_ins are adopted in a call of their own, never with other types. After
+         "keep" the row has answer: keep. Returns JSON, the types that changed. Needs the manage action. -->
+    <method name="AnswerDeviceData"><arg name="answer" type="s" direction="in"/><arg name="types" type="as" direction="in"/>
+      <arg name="device" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- A pass that changed something visible here: {id, at, from, from_name, categories, headline, keys}. Also in
          GetState's settings_pass until undone or replaced. The service shows one quiet notification per pass. -->
     <signal name="SettingsApplied"><arg name="json" type="s"/></signal>
@@ -94,7 +110,8 @@
     <!-- outcome: approved | denied | answered (on another device) | expired -->
     <signal name="JoinCleared"><arg name="join" type="s"/><arg name="outcome" type="s"/></signal>
 
-    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed}] -->
+    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed, only_here}];
+         only_here: files in its folder that may be another account's, so they stay on this device. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
     <method name="SetAppEnabled"><arg name="app" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
     <method name="DeleteAppData"><arg name="app" type="s" direction="in"/></method>

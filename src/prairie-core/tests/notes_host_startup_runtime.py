@@ -6,7 +6,9 @@ Connect is replaced at its D-Bus call (collaboration_transport.call) by one
 that answers slowly (COST per call). The window must present without a single
 Connect call on its main thread, then list the shared note and the invitation
 and make the shared note editable once the account is known, read-only until
-then. A Connect state change makes it read-only again until Connect answers.
+then. Whose notes these are is asked the same way: a save doesn't wait for it,
+no page opens live before the answer, and the window says it once it is there.
+A Connect state change makes it read-only again until Connect answers.
 
     COST=0.37 notes_host_startup_runtime.py   # timing on a slow device
 """
@@ -38,9 +40,10 @@ MAIN = threading.main_thread()
 HUB, DEVICE = 'https://hub.invalid', 'notes-startup-device'
 calls = []
 signed_in = [True]
+held = ['']
 
 
-def connect(method, values=()):
+def connect(method, values=(), *, quick=False):
     """Connect's host service, with the real one's cost."""
     start = time.monotonic()
     time.sleep(COST)
@@ -49,6 +52,9 @@ def connect(method, values=()):
         return {'error': {'status': 401, 'detail': 'Signed out', 'code': 'signed_out'}}
     if method == 'GetCollaborationContext':
         return {'device_id': DEVICE, 'hub': HUB, 'name': 'Notes', 'registered_at': '2026-11-13'}
+    if method == 'GetLibraryNotice':
+        assert quick, 'whose notes these are never starts Connect nor waits long'
+        return {'held': held[0]}
     raise AssertionError(f'Notes made a Connect request while opening: {method}')
 
 
@@ -120,6 +126,8 @@ def main():
         settle(lambda: window.editor.get_editable(), 'the shared page becomes editable once Connect answers',
                max(5.0, 40 * COST))
         filled = time.monotonic() - started
+        settle(lambda: 'Shared with me' in list(labels(window.sidebar_list)), 'the sidebar lists what is shared',
+               max(5.0, 40 * COST))
         text = list(labels(window.sidebar_list))
         assert 'Shared with me' in text, f'the shared page is listed as shared: {text}'
         assert named(window.sidebar_list, 'nt-collaboration-invitation'), 'the invitation is listed'
@@ -139,6 +147,17 @@ def main():
         settle(lambda: 'Shared with me' not in list(labels(window.sidebar_list)),
                'signing out lists the shared page as shared no more', max(5.0, 40 * COST))
         assert not window.editor.get_editable(), 'a shared page stays read-only once signed out'
+        # A save with Connect's answer outstanding: done at once, kept here, and the notice follows.
+        held[0] = 'These notes belong to another account.'
+        bus.emit_signal(None, transport.PATH, transport.BUS, 'StateChanged', GLib.Variant('(t)', (3,)))
+        settle(lambda: transport._notice.value is None, 'the change forgets whose notes these are', 5.0)
+        plain = next(note for note in window.store.list_notes() if note.id != shared_id)
+        window._open_note(plain)
+        window.buffer.set_text('Typed while Connect is asked'); before = time.monotonic(); window._flush_save(); took = time.monotonic() - before
+        assert window.store.get_note(plain.id).body == 'Typed while Connect is asked', 'the note is saved here'
+        assert COST < 0.3 or took < COST, f'the save took {took:.2f} s'
+        settle(lambda: window.save_status.held == held[0], 'the notice follows', max(5.0, 40 * COST))
+        assert window.live is None or window.live.page is None, 'a page of another account is not live'
         on_main = [call for call in calls if call[1]]
         assert not on_main, f'Notes asked Connect on its main thread: {on_main}'
         print(f'cost per call {COST:.2f} s; presented after {presented:.2f} s with 0 Connect calls; '

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import classify as c
+from .package_access import LinkedLaunchers
 
 CONSOLE = "console"   # the store: a sandboxed console application
 SYSTEM = "system"     # luma-installer-system: layered into the image, full control
@@ -127,6 +128,13 @@ class _Reader:
         self.autostart: list[tuple[str, str]] = []
         self.session: list[tuple[str, str]] = []
 
+        self.linked = LinkedLaunchers()
+
+    def read_linked(self) -> None:
+        """After the last file: the launchers that are links to a file elsewhere in the package."""
+        for name, text in self.linked.found().items():
+            self.read("/" + name, text)
+
     def read(self, path: str, text: str) -> None:
         if DESKTOP.match(path):
             entry = _desktop(path, text)
@@ -175,8 +183,14 @@ def read_deb(path: Path) -> c.PackageInfo:
                 reader.files.append(name)
                 if member.isfile() and member.mode & 0o6000:
                     reader.setuid.append(name)
-                if member.isfile() and member.size < READ_LIMIT and _wanted(name):
-                    reader.read(name, archive.extractfile(member).read().decode("utf-8", "replace"))
+                if member.issym() and DESKTOP.match(name):
+                    reader.linked.link(name.lstrip("/"), member.linkname)
+                elif member.isfile() and member.size < READ_LIMIT and (_wanted(name) or reader.linked.may_be_one(name)):
+                    text = archive.extractfile(member).read().decode("utf-8", "replace")
+                    reader.linked.text(name, text)
+                    if _wanted(name):
+                        reader.read(name, text)
+            reader.read_linked()
     finally:
         data.stdout.close()
         data.wait()
@@ -200,7 +214,7 @@ def read_deb(path: Path) -> c.PackageInfo:
 
 
 def _cpio_members(stream):
-    """(name, mode, data or None) of a newc cpio stream; data only for wanted small files."""
+    """(name, whether a link, data or None) of a newc cpio stream; data only for wanted small files and links."""
     while True:
         header = stream.read(110)
         if len(header) < 110 or header[:6] not in (b"070701", b"070702"):
@@ -213,7 +227,9 @@ def _cpio_members(stream):
         if name == "TRAILER!!!":
             return
         path = "/" + name.lstrip("./")
-        wanted = (mode & 0o170000) == 0o100000 and size < READ_LIMIT and _wanted(path)
+        link = (mode & 0o170000) == 0o120000
+        wanted = size < READ_LIMIT and (DESKTOP.match(path) if link else (mode & 0o170000) == 0o100000
+                                        and (_wanted(path) or LinkedLaunchers.may_be_one(path)))
         data = stream.read(size) if wanted else None
         if not wanted:
             remaining = size
@@ -223,7 +239,7 @@ def _cpio_members(stream):
                     return
                 remaining -= len(chunk)
         stream.read((4 - size % 4) % 4)
-        yield path, data
+        yield path, link, data
 
 
 def read_rpm(path: Path) -> c.PackageInfo:
@@ -248,9 +264,15 @@ def read_rpm(path: Path) -> c.PackageInfo:
     if any(_wanted(name) for name in reader.files):
         payload = subprocess.Popen(["rpm2cpio", str(path)], stdout=subprocess.PIPE)
         try:
-            for name, data in _cpio_members(io.BufferedReader(payload.stdout)):
-                if data is not None:
-                    reader.read(name, data.decode("utf-8", "replace"))
+            for name, link, data in _cpio_members(io.BufferedReader(payload.stdout)):
+                text = data.decode("utf-8", "replace") if data is not None else ""
+                if link and data is not None:
+                    reader.linked.link(name.lstrip("/"), text)
+                elif data is not None:
+                    reader.linked.text(name, text)
+                    if _wanted(name):
+                        reader.read(name, text)
+            reader.read_linked()
         finally:
             payload.stdout.close()
             payload.wait()

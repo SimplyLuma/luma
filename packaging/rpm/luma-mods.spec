@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.32%{?dist}
+Release:        1.luma.34%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -64,7 +64,8 @@ install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-mod-session-notice.service \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-mod-session-notice.service
 install -D -m 0644 data/90-luma-mods-loop.rules %{buildroot}%{_udevrulesdir}/90-luma-mods-loop.rules
-for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
+for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service \
+            luma-mod-free.service luma-mod-free.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
 done
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
@@ -180,6 +181,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/luma-mod-builtin.service
 %{_unitdir}/luma-mod-builtin-recover.service
 %{_unitdir}/luma-mod-builtin-recover-early.service
+%{_unitdir}/luma-mod-free.service
+%{_unitdir}/luma-mod-free.timer
 %{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
 %{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
 %{_prefix}/lib/luma/mods/drill/
@@ -212,6 +215,20 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.34
+- ModTransactions1.UseDesktop: the person's next session is a turned-on desktop
+  Mod or Prairie, and the current one ends. ListDesktops says "use": true.
+- Session trial: a first start still loading from a slow disk gets up to 240 s;
+  the note about a failed desktop is in /var/lib/luma/mod-notices, where the
+  person's session can read it; the last desktop off drops every trial record.
+- polkit restarts after a merge change when it misses the merged actions.
+- A turned-off desktop's image is freed once its last holder exits
+  (luma-mod-free.timer).
+
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.33
+- Mod data goes to the /var the system runs on, also when /var is a subvolume
+  or a file system of its own; it is copied where it can't be a hard link.
+
 * Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.32
 - Turning a desktop Mod off: a template unit is asked about by its loaded
   instances (the GNOME Mod's shell unit rolled every off back); units and

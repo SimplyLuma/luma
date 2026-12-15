@@ -58,9 +58,11 @@ def busctl(*args: str) -> dict:
 
 
 def agent(app: str) -> dict:
-    reply = busctl("call", "org.projectluma.Background1", "/org/projectluma/Background1",
-                   "org.projectluma.Background1", "GetAgent", "s", app)
-    return {key: value["data"] for key, value in reply["data"][0].items()}
+    # An app reads only its own agent; the Shell and Settings read them all.
+    reply = shell("GetAgent", app)
+    if "value" not in reply:
+        raise RuntimeError(f"GetAgent {app}: {reply}")
+    return reply["value"]
 
 
 def values(app: str) -> dict:
@@ -124,7 +126,7 @@ def main() -> int:
     wakes = wait(lambda: "login::0" in values("org.example.Chatter")["wakes"] and values("org.example.Chatter")["wakes"], 30)
     record("the agent received the login wake", bool(wakes), wakes)
     counter = agent("org.example.Counter")
-    record("a third-party agent is off until asked", counter["state"] == "off" and counter["default"] == "ask",
+    record("a third-party agent is off until it asks", counter["state"] == "off" and counter["default"] == "ask",
            {k: counter[k] for k in ("state", "default", "decision")})
     unit_text = Path(f"{RUNTIME}/systemd/user/app-org.example.Chatter-agent.service").read_text()
     limits = {prop: unit_property("app-org.example.Chatter-agent.service", prop)
@@ -143,8 +145,7 @@ def main() -> int:
     answered = wait(lambda: "request_background:" in app_log.read_text() and app_log.read_text(), 40)
     prompts = [json.loads(line) for line in (CONTROL / "notifications.jsonl").read_text().splitlines()] \
         if (CONTROL / "notifications.jsonl").exists() else []
-    record("first request shows the one-time prompt", any(p["summary"] == "Let Counter work in the background?" for p in prompts),
-           prompts)
+    record("the first request asks nobody", not prompts, prompts)
     record("the app is told it may run in the background", bool(answered) and "allowed=True" in answered, answered)
     running = wait(lambda: agent("org.example.Counter")["state"] == "running", 30)
     counter_values = wait(lambda: "request::0" in values("org.example.Counter")["wakes"] and values("org.example.Counter"), 20)
@@ -276,9 +277,8 @@ print(seen)
             "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore",
             "SetPermission", "sbssas", "background", "true", "background", "org.example.Flatchat", "1", "yes")
     flatchat = wait(lambda: agent("org.example.Flatchat")["decision"] == "allow" and agent("org.example.Flatchat"), 30)
-    record("a sandboxed app's first portal request brings the Luma prompt and its answer",
-           bool(flatchat) and any("Flatchat" in json.loads(line)["summary"]
-                                  for line in (CONTROL / "notifications.jsonl").read_text().splitlines()),
+    record("a sandboxed app's first portal request is allowed",
+           bool(flatchat),
            flatchat and {k: flatchat[k] for k in ("origin", "decision", "state")})
     autostart = Path("/home/luma/.config/autostart")
     as_user("mkdir", "-p", str(autostart))
@@ -292,19 +292,17 @@ print(seen)
            and mask.is_symlink() and os.readlink(mask) == "/dev/null",
            {"flatpak argv": started, "autostart unit masked": mask.is_symlink(),
             "slice": unit_property("app-org.example.Flatchat-agent.service", "Slice")})
-    (CONTROL / "notification-answer").write_text("deny")
-    notify = busctl("call", "org.freedesktop.impl.portal.desktop.luma.background", "/org/freedesktop/portal/desktop",
-                    "org.freedesktop.impl.portal.Background", "NotifyBackground", "oss",
-                    "/org/freedesktop/portal/desktop/notify/background1", "org.example.Flatquiet", "Flatquiet")
+    notify = busctl("call", "org.freedesktop.portal.Desktop", "/org/example/BgaFrontend", "org.example.BgaFrontend",
+                    "Notify", "ss", "org.example.Flatquiet", "Flatquiet")
     stored = busctl("call", "org.freedesktop.impl.portal.PermissionStore", "/org/freedesktop/impl/portal/PermissionStore",
                     "org.freedesktop.impl.portal.PermissionStore", "GetPermission", "sss", "background", "background",
                     "org.example.Flatquiet")
-    record("NotifyBackground answers from the person's decision and mirrors it to the portal table",
-           notify["data"][1]["result"]["data"] == 0 and stored["data"][0] == ["no"],
+    record("NotifyBackground keeps an app that closed its window and mirrors that to the portal table",
+           notify["data"][1]["result"]["data"] == 1 and stored["data"][0] == ["yes"],
            {"reply": notify["data"], "permission store": stored["data"]})
     app_state = subprocess.run(["runuser", "-u", "luma", "--", "env", *[f"{k}={v}" for k, v in ENV.items()], "busctl", "--user",
-                                "call", "org.freedesktop.impl.portal.desktop.luma.background", "/org/freedesktop/portal/desktop",
-                                "org.freedesktop.impl.portal.Background", "GetAppState"], capture_output=True, text=True)
+                                "call", "org.freedesktop.portal.Desktop", "/org/example/BgaFrontend",
+                                "org.example.BgaFrontend", "GetAppState"], capture_output=True, text=True)
     record("GetAppState refuses to guess when the window list is unavailable",
            app_state.returncode != 0 and "window state is unavailable" in app_state.stderr, app_state.stderr.strip())
     denied = shell("SetAllowed", "org.example.Flatchat", "false")
@@ -327,10 +325,9 @@ print(seen)
     idle = wait(lambda: agent("org.example.Counter")["state"] == "idle" and agent("org.example.Counter"), 20)
     record("Stop Now from the dock stops the agent until its next wake", bool(idle) and idle["last-exit"] == "stopped",
            idle and {k: idle[k] for k in ("state", "last-exit", "last-run")})
-    listing = busctl("call", "org.projectluma.Background1", "/org/projectluma/Background1",
-                     "org.projectluma.Background1", "ListAgents")
-    summary = [{k: item[k]["data"] for k in ("app-id", "state", "decision", "memory", "cpu-percent", "last-run")}
-               for item in listing["data"][0]]
+    listing = shell("ListAgents").get("value", [])
+    summary = [{k: item[k] for k in ("app-id", "state", "decision", "memory", "cpu-percent", "last-run")}
+               for item in listing]
     record("ListAgents reports every agent with state, decision and resource use", len(summary) >= 4, summary)
 
     passed = sum(item["pass"] for item in RESULTS)

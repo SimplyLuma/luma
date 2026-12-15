@@ -1,0 +1,249 @@
+#!/usr/bin/python3 -B
+# SPDX-License-Identifier: Apache-2.0
+"""Put the signed first-boot app bundles where luma-app-baseline reads them.
+
+The OS commit carries only the inventory of the offline app baseline. The
+bundles are one data commit, luma/mods/<major>/<arch>/app-baseline/<channel>,
+signed with the OS release key and placed in the system repository by the
+installer or the image builder. An installed system never updates it.
+
+  prepare  no network: check a complete signed set out of the system
+           repository into /var/lib/luma/app-baseline/bundles. Sources: the
+           data commit, then the commit of any deployment on this disk that
+           still carries the bundles.
+  fetch    pull the data commit from the OS remote, then the same.
+  cleanup  after the completion marker: delete the checkout, the data refs
+           and the objects only they used.
+
+A set is used only when its commit is signed by the OS remote's key and the
+whole folder passes luma-app-baseline's own validation. The checkout is hard
+links, so it needs no space; where /var is a subvolume or file system of its
+own it is a copy until the cleanup. Only luma-app-baseline.service starts these.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import shutil
+import sys
+
+from luma_mods.data_refs import (DataError, SYSROOT, booted_origin, commit_metadata, enter_private_namespace,
+                                 ostree, published_ref, run, stateroot_var)
+
+TREE = '/usr/share/luma/app-baseline'
+KIND = 'app-baseline'
+REF_TEMPLATE = 'luma/mods/{major}/{arch}/app-baseline/{channel}'
+VAR = Path('/var')
+STATE = 'lib/luma/app-baseline'
+ROOM = 256 << 20  # what a copy of the bundles leaves free
+NOT_YET = 75  # SuccessExitStatus of the units: no complete set from here
+BASELINE = runpy.run_path(str(Path(__file__).with_name('luma-app-baseline')), run_name='luma_app_baseline')
+
+
+class Unusable(ValueError):
+    """The commit itself is wrong: unsigned, incomplete or changed."""
+
+
+def require_signature(repo, commit, remote):
+    import gi
+    gi.require_version('OSTree', '1.0')
+    from gi.repository import Gio, GLib, OSTree
+    handle = OSTree.Repo.new(Gio.File.new_for_path(str(repo)))
+    handle.open(None)
+    try:
+        valid = handle.verify_commit_for_remote(commit, remote, None).count_valid()
+    except GLib.Error as error:
+        raise Unusable(f'{commit[:12]} has no signature of the {remote} remote\'s key: {error.message}') from None
+    if valid < 1:
+        raise Unusable(f'{commit[:12]} has no valid signature of the {remote} remote\'s key')
+
+
+def data_refs(repo, arch):
+    """(ref, commit) of each data ref in the repository for this architecture."""
+    pattern = re.compile(rf'(?:[^:/]+:)?luma/mods/[^/]+/{re.escape(arch)}/{KIND}/[^/]+')
+    refs = [ref for ref in ostree(repo, 'refs').stdout.split() if pattern.fullmatch(ref)]
+    return [(ref, ostree(repo, 'rev-parse', ref).stdout.strip()) for ref in sorted(refs)]
+
+
+def deployment_commits():
+    """The release commits deployed on this disk (a client-side layer's base)."""
+    status = json.loads(run('rpm-ostree', 'status', '--json').stdout)
+    found = []
+    for item in status.get('deployments', []):
+        commit = item.get('base-checksum') or item.get('checksum')
+        if commit and commit not in found:
+            found.append(commit)
+    return found
+
+
+def carries_bundles(repo, commit):
+    listing = ostree(repo, 'ls', '-R', commit, TREE, check=False)
+    return listing.returncode == 0 and '.flatpak' in listing.stdout
+
+
+def complete(directory, arch):
+    """Every file, size and hash against the folder's own manifest. A set from
+    an older release may still name an application retired since."""
+    try:
+        BASELINE['validate'](directory, arch, historical=True)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
+        raise Unusable(f'{directory}: {error}') from None
+
+
+def checkout_bytes(repo, commit):
+    rows = [line.split(None, 5) for line in ostree(repo, 'ls', '-R', commit, TREE).stdout.splitlines()]
+    return sum(int(row[3]) for row in rows if row[0].startswith('-'))
+
+
+def take(repo, commit, remote, state, arch):
+    """Check COMMIT's bundles out to state/bundles, or leave nothing there."""
+    require_signature(repo, commit, remote)
+    partial, target = state / '.bundles.partial', state / 'bundles'
+    shutil.rmtree(partial, ignore_errors=True)
+    try:
+        try:
+            ostree(repo, 'checkout', '-H', '--require-hardlinks', f'--subpath={TREE}', commit, str(partial))
+        except DataError:
+            # /var is a subvolume or file system of its own: copies.
+            shutil.rmtree(partial, ignore_errors=True)
+            need, free = checkout_bytes(repo, commit), shutil.disk_usage(state).free
+            if free < need + ROOM:
+                raise DataError(f'no room to copy the bundles: {need >> 20} MiB needed, {free >> 20} MiB free') from None
+            ostree(repo, 'checkout', f'--subpath={TREE}', commit, str(partial))
+        complete(partial, arch)
+        shutil.rmtree(target, ignore_errors=True)
+        os.rename(partial, target)
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+
+
+def prepare(repo, state, remote, arch, report=print):
+    """True when state/bundles holds a complete signed set."""
+    if (state / 'bundles').is_dir():
+        # From an interrupted first boot: checked out above, checked again.
+        try:
+            complete(state / 'bundles', arch)
+            return True
+        except Unusable as error:
+            report(f'luma-app-baseline-bundles: {error}')
+            shutil.rmtree(state / 'bundles')
+    pinned = BASELINE['digest'](Path(TREE) / 'manifest.json') if Path(TREE, 'manifest.json').is_file() else ''
+    refs = sorted(data_refs(repo, arch), key=lambda item: commit_metadata(
+        repo, item[1], 'org.projectluma.app-baseline.manifest-sha256') != pinned)
+    sources = [(commit, ref) for ref, commit in refs]
+    try:
+        sources += [(commit, 'an OS commit on this disk') for commit in deployment_commits()
+                    if carries_bundles(repo, commit)]
+    except (DataError, OSError, ValueError) as error:
+        report(f'luma-app-baseline-bundles: deployments not read: {error}')
+    for commit, name in sources:
+        try:
+            take(repo, commit, remote, state, arch)
+        except (Unusable, DataError, OSError) as error:
+            report(f'luma-app-baseline-bundles: {name}: {error}')
+            continue
+        report(f'luma-app-baseline-bundles: ready from {name} ({commit[:12]})')
+        return True
+    return False
+
+
+def online():
+    """A default route, so a computer without a network costs nothing."""
+    for path, default in (('/proc/net/route', '00000000'), ('/proc/net/ipv6_route', '0' * 32)):
+        try:
+            rows = [line.split() for line in Path(path).read_text().splitlines()]
+        except OSError:
+            continue
+        for row in rows:
+            if path.endswith('ipv6_route'):
+                if row[0] == default and row[1] == '00' and row[-1] != 'lo':
+                    return True
+            elif len(row) > 1 and row[1] == default:
+                return True
+    return False
+
+
+def drop_refs(repo, arch, only=None):
+    dropped = False
+    for ref, commit in data_refs(repo, arch):
+        if only is None or commit in only:
+            ostree(repo, 'refs', '--delete', ref)
+            dropped = True
+    return dropped
+
+
+def fetch(repo, state, remote, os_ref, arch, report=print):
+    if not online():
+        report('luma-app-baseline-bundles: no network yet')
+        return False
+    # prepare just refused whatever is here. A damaged data commit would not be
+    # downloaded again while its objects exist.
+    broken = set()
+    for _ref, commit in data_refs(repo, arch):
+        try:
+            take(repo, commit, remote, state, arch)
+            return True
+        except Unusable:
+            broken.add(commit)
+        except (DataError, OSError) as error:
+            report(f'luma-app-baseline-bundles: {error}')
+    if broken and drop_refs(repo, arch, broken):
+        run('ostree', 'admin', 'cleanup', check=False)
+    ref = published_ref(REF_TEMPLATE, os_ref)
+    report(f'luma-app-baseline-bundles: pulling {remote}:{ref}')
+    ostree(repo, 'pull', remote, ref)
+    return prepare(repo, state, remote, arch, report)
+
+
+def cleanup(repo, state, arch):
+    if not (state / 'installed-v1.json').is_file():
+        raise DataError('the first-boot apps are not installed yet; keeping their bundles')
+    for name in ('bundles', '.bundles.partial'):
+        shutil.rmtree(state / name, ignore_errors=True)
+    if drop_refs(repo, arch):
+        run('ostree', 'admin', 'cleanup')
+
+
+def state_directory():
+    """luma-app-baseline's folder in /var. The stateroot's own var reaches it on
+    the mount of the system repository (hard links), unless /var is a subvolume
+    or file system of its own that hides that folder. Compared here, after
+    enter_private_namespace uncovered the stateroot's own folder."""
+    var = stateroot_var()
+    return (var if os.path.samefile(var, VAR) else VAR) / STATE
+
+
+def main(argv):
+    if argv not in (['prepare'], ['fetch'], ['cleanup']):
+        raise SystemExit('usage: luma-app-baseline-bundles prepare|fetch|cleanup')
+    if os.geteuid() != 0:
+        raise PermissionError('The first-boot app bundles require root.')
+    enter_private_namespace()
+    repo, state, arch = SYSROOT / 'ostree/repo', state_directory(), platform.machine()
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # One of these at a time; the system repository has its own locks.
+    with open(state / 'bundles.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if argv == ['cleanup']:
+            cleanup(repo, state, arch)
+            return 0
+        remote, os_ref = 'luma', ''
+        try:
+            origin, os_ref, _ = booted_origin()
+            remote = origin or remote
+        except (DataError, OSError, ValueError) as error:
+            print(f'luma-app-baseline-bundles: origin not read: {error}', file=sys.stderr)
+        if argv == ['prepare']:
+            return 0 if prepare(repo, state, remote, arch) else NOT_YET
+        return 0 if fetch(repo, state, remote, os_ref, arch) else NOT_YET
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except (DataError, Unusable, OSError) as error:
+        print(f'luma-app-baseline-bundles: {error}', file=sys.stderr)
+        raise SystemExit(1) from None

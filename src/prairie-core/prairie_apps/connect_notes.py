@@ -48,10 +48,16 @@ a person's own machine, say) without the device changing how it talks.
   account moved since it last looked; if so it reads the host's pages and
   takes every page added or changed elsewhere, with its pictures. A page
   changed both here and there keeps both versions, once. A page deleted
-  elsewhere goes to Recently Deleted here, unless it was changed here since
-  it was last sent; then this device's version goes up again. A device with
+  elsewhere goes to Recently Deleted here, with any change made here since:
+  the host's record of the deletion is the proof (connect_notes_deletions.py).
+  A page the host has neither in its list nor a record of goes up again. A device with
   a library of its own merges by page id on its first pull: nothing is
   duplicated.
+- The library itself says which version of each page was last synced
+  (notes_versions.py), and that goes before the sync state: an older library
+  put back from a backup takes the host's versions, and sends none of its own.
+  Where nothing says whether a page was written in, the host's version is the
+  page and the one found here is kept beside it.
 
 - A page's details (formatting, icon, place, the page it is inside) travel
   beside its text, as the standalone Notes app sends them, and folders and the
@@ -71,7 +77,12 @@ import sys
 import time
 from typing import Callable
 
+from . import notes_versions
 from .connect_guard import mass_drop
+from .connect_notes_deletions import (
+    _changes, _Later, _looked, brought_back, follow_records, forget_listed, library_changed,
+    move_to_recently_deleted, not_brought_back, still_deleted,
+)
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
     referenced_pictures, store_picture, write_sync_status,
@@ -172,6 +183,42 @@ def held_by_document(store: NotesStore, note_id: str, item: dict) -> bool:
     return bool(origin) and any(isinstance(v, dict) and v.get("device") == origin for v in versions.values())
 
 
+def placed_here(mine: Note, details: dict | None, pictures: list[str], known: dict | None, item: dict, folders,
+                kinds=("ink", "ogg")) -> dict | None:
+    """The text here is the one last synced (``known``: its ``etag`` and ``meta``), so a newer one from the host
+    replaces it, though the page was moved here, or got another icon: what of that is this device's, to be done
+    again on the host's version. None: the text or its formatting was changed here, or the page has blobs of these ``kinds`` that the host's version lacks."""
+    from .notes_sync_metadata import digest
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    theirs = detail_blobs([run for run in meta.get("runs") or [] if isinstance(run, dict)])
+    if not known or any(kind in kinds and sha not in theirs for sha, kind in detail_blobs(mine.runs).items()):
+        return None
+    changed = {}
+    for folder in dict.fromkeys((mine.folder_id, item.get("folder_id"), None, *folders)):
+        favorite = next((value for value in (mine.favorite, not mine.favorite) if known.get("etag") == note_etag(
+            mine.title, mine.body, folder, value, pictures)), None)
+        if favorite is not None:
+            break
+    else:
+        return None
+    if favorite != mine.favorite:
+        changed["favorite"] = mine.favorite
+    if details is None:
+        return changed if folder == mine.folder_id else {**changed, "folder_id": mine.folder_id}
+    for fields in ((), ("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
+                   ("mark", "parent", "order")):
+        if meta and digest({**details, **{key: meta.get(key) for key in fields}}) == known.get("meta"):
+            if folder != mine.folder_id:
+                fields = {*fields, "parent", "order"}
+                changed["folder_id"] = mine.folder_id
+            return {**changed, **{key: details[key] for key in fields}}
+    if meta and known.get("meta"):
+        return None   # The formatting was changed here: a box ticked, a link made.
+    if folder != mine.folder_id:
+        return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"]}
+    return changed
+
+
 def _sent_hash(item: dict) -> str:
     """Everything sent for a note, so a folder rename is sent even though the
     note's version (which does not include the folder's name) is unchanged."""
@@ -184,7 +231,13 @@ class NotesDeltaSync:
 
     def __init__(self, *, address: str, token: str, device_id: str, http, state: dict, scope: str,
                  store_path: Path, observed_at: int, clock: Callable[[], float] = time.time,
-                 attachments: Path | None = None) -> None:
+                 attachments: Path | None = None, away: dict | None = None) -> None:
+        # {before, after, left}: another account was signed in here (Libraries.pages_away). ``left``: the pages
+        # changed here in that time that couldn't be dealt with yet; after the first pass only those are looked at.
+        self.away = away
+        self.left: set[str] = set()
+        self.library_mark: str | None = None       # of the library this pass was allowed to sync (connect_library.py)
+        self._waiting: set[str] = set()
         self.address = address
         self.token = token
         self.device_id = device_id
@@ -196,21 +249,35 @@ class NotesDeltaSync:
         self.clock = clock
         self.attachments = attachments or attachments_directory()
         self.revision: int | None = None
+        # Pages this run neither sends nor removes: what happened to them on the host is not known yet.
+        self.held: set[str] = set()
+        # Pages the host has nothing about, neither the page nor a deletion, though it answered in full.
+        self.unrecorded: set[str] = set()
+        # The library is not of the same time as the state: another one, or an older one, was put in place.
+        self.other_library = False
+        # Pages in Recently Deleted of an older library that were live when last synced.
+        self.revived: set[str] = set()
+        # Pages only the library knows as synced: one the host lacks without a word is not taken as deleted.
+        self.recalled: set[str] = set()
+        self.versions: dict[str, dict] = {}
+        self._written = False
 
     # ------------------------------------------------------------ capability
 
     def supported(self) -> bool:
         """Whether the host speaks this protocol; asked once every few hours."""
-        from .connect_sync import HubResponseError
+        from .connect_sync import ConnectError, HubResponseError
         key = f"{self.scope}|capabilities"
         known = self.state.get(key, {})
-        if known and self.clock() - float(known.get("checked", 0)) < CAPABILITY_TTL_SECONDS:
+        if (known and self.clock() - float(known.get("checked", 0)) < CAPABILITY_TTL_SECONDS
+                and (known.get("notes_delta") or not self._has_spoken_delta())):
             return bool(known.get("notes_delta"))
         try:
             reply = self.http.get_json(f"{self.address}/api/hub/sync/capabilities", token=self.token)
             delta = int(reply.get("notes_delta", 0) or 0) >= 1
             blobs = int(reply.get("notes_blobs", 0) or 0) >= 1
             layout = int(reply.get("notes_layout", 0) or 0)
+            deletions = int(reply.get("notes_deletions", 0) or 0)
             usage = _usage(reply)
         except HubResponseError as error:
             # A host that predates the question answers it however it answers
@@ -220,11 +287,25 @@ class NotesDeltaSync:
             if error.status == 429 or error.status >= 500:
                 raise
             delta = blobs = False
-            layout = 0
+            layout = deletions = 0
             usage = {}
+        if not delta and self._has_spoken_delta():
+            # A whole-library snapshot deletes there what this device lacks. A host that took changes
+            # one by one before is only out of order now: nothing is sent until it answers again.
+            raise ConnectError("The sync host did not answer as before. Notes will sync when it does.")
+        if delta:
+            self.state[f"{self.address}|notes-delta-spoken"] = True
         self.state[key] = {"notes_delta": delta, "notes_blobs": blobs, "notes_layout": layout,
-                           "checked": self.clock(), **usage}
+                           "notes_deletions": deletions, "checked": self.clock(), **usage}
         return delta
+
+    def _has_spoken_delta(self) -> bool:
+        """Whether this host address ever took note changes one by one, for any sign-in on this device."""
+        if self.state.get(f"{self.address}|notes-delta-spoken"):
+            return True
+        return any(isinstance(value, dict) and key.startswith((f"{self.address}|", f"{self.scope}|"))
+                   and (key.endswith("|notes-delta") or (key.endswith("|capabilities") and value.get("notes_delta")))
+                   for key, value in self.state.items())
 
     def _refresh_usage(self) -> None:
         """Ask the host how much picture storage is in use, at most every
@@ -261,6 +342,9 @@ class NotesDeltaSync:
         record.setdefault("on_host", {})
         # Pictures of pages taken without them, the host not having them: {sha256: asked at}.
         record.setdefault("absent", {})
+        # Pages written here while another account was signed in, which stay on this device:
+        # {note id: its modified_at then}. One changed again afterwards goes up like any page.
+        record.setdefault("withheld", {})
         return record
 
     def _bootstrap(self) -> None:
@@ -281,19 +365,28 @@ class NotesDeltaSync:
     def run(self) -> str:
         """Send what changed; keep the host's copy of anything it would not
         take, and then send this device's version of it straight away."""
+        self.held, self.unrecorded = set(), set()
+        new_state = not self.record.get("bootstrapped")
         self._bootstrap()
+        self._compare_library(new_state)
         totals = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0}
         self._referenced: set[str] = set()
         try:
+            aside = self._set_aside() if self.away else 0
             pulled = self._pull()
+            pulled["kept"] += aside
             for _attempt in range(2):
                 counts = self._exchange()
                 if counts is None:
                     break
                 for key in totals:
                     totals[key] += counts[key]
+                pulled["removed"] += counts.get("removed", 0)
                 if not counts["conflicts"]:
                     break
+            self.left = set(self._waiting)
+            self._keep_versions()
+            self._keep_apart()
             self._check_host_pictures()
             totals["uploaded"] += self._upload_pending()
         finally:
@@ -310,24 +403,176 @@ class NotesDeltaSync:
             parts.append(f"deleted {totals['deleted']}")
         if totals["kept"]:
             parts.append(f"kept {totals['kept']} other copy(ies)")
+        if self.record["withheld"]:
+            parts.append(f"{len(self.record['withheld'])} page(s) from another account's time stay on this device")
         if totals["uploaded"]:
             parts.append(f"uploaded {totals['uploaded']} picture(s)")
         return ", ".join(parts)
+
+    def _compare_library(self, new_state: bool) -> None:
+        """Go by what the library says of its own pages where the sync state is about another time."""
+        record = self.record
+        acked, mine = record["notes"], record.get("library")
+        self.revived, self.recalled, self._written = set(), set(), False
+        store = NotesStore(self.store_path)
+        try:
+            self.same_library(store)
+            self.versions, here = notes_versions.rows(store), notes_versions.library(store)
+            when = dict(store.connection.execute("SELECT id,modified_at FROM notes"))
+            for note_id, written in notes_versions.apart(store).items():
+                if when.get(note_id) == written:
+                    # As it was written then, also when it was edited since, and this library then put back.
+                    acked.pop(note_id, None)
+                    record["withheld"][note_id] = written
+                elif note_id not in acked:
+                    record["withheld"].setdefault(note_id, written)
+            self.other_library = here != mine
+            older = bool(mine) and (here is None or here[0] <= mine[0] and here != mine)
+            live = {row[0] for row in store.connection.execute("SELECT id FROM notes WHERE deleted_at IS NULL")}
+            if older or new_state:
+                for note in store.list_notes(deleted=True):
+                    memory = store.account_deletion(note.id)
+                    if memory is not None and memory.get("at") == note.deleted_at:
+                        continue
+                    if new_state:
+                        # What the host lists says nothing of the text that was deleted; the library may.
+                        acked.pop(note.id, None)
+                        if note.id in self.versions:
+                            acked[note.id] = notes_versions.acknowledgement(self.versions[note.id])
+                    elif note.id in acked and not acked[note.id].get("deleting"):
+                        if note.deleted_at <= _looked(self):
+                            self.revived.add(note.id)
+                        elif acked[note.id]["etag"] != local_etag(note):
+                            del acked[note.id]   # Deleted after it was put back: that text, not a newer one.
+            differs = [note_id for note_id in live & (acked.keys() | self.versions.keys())
+                       if notes_versions.acknowledgement(acked.get(note_id, {}))
+                       != notes_versions.acknowledgement(self.versions.get(note_id, {}))]
+            if not differs:
+                return
+            names = {folder.id: folder.name for folder in store.list_folders()}
+            unproven: list[tuple[Note, dict]] = []
+            for note_id in differs:
+                note, known, row = store.get_note(note_id), acked.get(note_id), self.versions.get(note_id)
+                if known and known.get("sent") and known["sent"] == self._sent(store, note, names):
+                    continue
+                if known is None:
+                    self.other_library = True
+                    self.recalled.add(note_id)
+                if row is not None:
+                    acked[note_id] = entry = notes_versions.acknowledgement(row)
+                    sent = self._sent(store, note, names)
+                    if not entry.get("sent") and entry["etag"] == local_etag(note):
+                        entry["sent"] = sent   # Taken from the host, and sync stopped right then.
+                    entry.setdefault("sent", "")
+                    if self.other_library or entry["sent"] == sent:
+                        continue
+                    acked[note_id] = known   # An earlier Notes synced this library since, and kept no record.
+                if known:
+                    unproven.append((note, known))
+            looked = _looked(self)
+            if not (older or new_state
+                    or any(known.get("sent") and known["etag"] != local_etag(note) and note.modified_at <= looked
+                           for note, known in unproven)):
+                return   # Written here since the last look, as ever.
+            for note, known in unproven:
+                if known["etag"] != local_etag(note):
+                    del acked[note.id]
+                elif known.get("sent"):
+                    # The same text; its formatting, icon and place are the host's.
+                    acked[note.id] = {"etag": known["etag"], "sent": self._sent(store, note, names)}
+        finally:
+            store.close()
+
+    def _keep_apart(self, store: NotesStore | None = None) -> None:
+        """The library says which pages are not this account's, too."""
+        library = store or NotesStore(self.store_path)
+        try:
+            notes_versions.put_apart(library, self.record["withheld"])
+        finally:
+            if store is None:
+                library.close()
+
+    def _keep_versions(self, accepted: dict[str, str] | None = None) -> None:
+        """Keep in the library which version of each page the host has too; nothing is written when none changed.
+        ``accepted``: only these pages, as they were sent: {id: when written}."""
+        record = self.record
+        acked = record["notes"]
+        new = {note_id: known for note_id, known in acked.items()
+               if known.get("sent") and not known.get("refused") and (accepted is None or note_id in accepted)
+               and notes_versions.acknowledgement(known)
+               != notes_versions.acknowledgement(self.versions.get(note_id, {}))}
+        settled = accepted is None and not self.held and not self.revived
+        if not new and not self._written and not (settled and self.other_library):
+            return
+        store = NotesStore(self.store_path)
+        try:
+            here, written = notes_versions.library(store), {}
+            names = {folder.id: folder.name for folder in store.list_folders()}
+            for note_id, known in new.items():
+                try:
+                    note = store.get_note(note_id)
+                except KeyError:
+                    continue
+                if accepted is None and (note.deleted_at is not None
+                                         or known["sent"] != self._sent(store, note, names)):
+                    continue
+                before, at = self.versions.get(note_id), (accepted or {}).get(note_id, note.modified_at)
+                written[note_id] = {**notes_versions.acknowledgement(known),
+                                    **notes_versions.following(before, known["etag"], at)}
+            with store.connection:
+                for note_id, row in written.items():
+                    notes_versions.put_row(store.connection, note_id, row)
+                here = notes_versions.renew_library(store.connection, here, record.get("library"))
+            self.versions.update(written)
+            self._written = False
+            if settled or not self.other_library:   # Else they go on to differ: the next pass looks again.
+                record["library"], self.other_library = here, False
+        finally:
+            store.close()
+
+    def _went_back_for(self, item: dict, revision) -> bool | None:
+        """The host's version of this page was written before the one synced here. Either the clocks differ, or
+        the host went back to an earlier copy of its data and was sent this version since: then it is not among
+        what was written after the last look. None: no answer now."""
+        row, since = self.versions.get(item["id"]), self.record.get("pulled_revision")
+        if (not row or str(item.get("modified_at") or "~") >= str(row.get("at")) or self.other_library
+                or type(since) is not int or item["id"] in (self.record.get("waiting") or {}).get("pages", ())):
+            return False
+        if self._since is ...:
+            try:
+                changes = _changes(self, since)
+                self._since = None if changes is None else {change.get("id") for change in changes}
+            except _Later:
+                return None
+        return self._since is not None and item["id"] not in self._since
+
+    def same_library(self, store: NotesStore) -> None:
+        from .connect_sync import ConnectError
+        if self.library_mark and (notes_versions.owner(store) or {}).get("mark") != self.library_mark:
+            raise ConnectError("The Notes library was replaced during this sync. The next sync looks at it first.")
 
     def _exchange(self) -> dict | None:
         from .connect_sync import ConnectError
         acked: dict[str, dict] = self.record["notes"]
         store = NotesStore(self.store_path)
         try:
-            live = store.list_notes()
-            trashed = {note.id: note for note in store.list_notes(deleted=True)}
+            self.same_library(store)
+            withheld = self.record["withheld"]
+            live = [note for note in store.list_notes()
+                    if note.id not in self._waiting and withheld.get(note.id) != note.modified_at]
+            for note in live:
+                withheld.pop(note.id, None)
+            trashed = {note.id: note for note in store.list_notes(deleted=True) if note.id not in self._waiting}
             names = {folder.id: folder.name for folder in store.list_folders()}
             described = {note.id: self._describe(store, note, names) for note in live}
         finally:
             store.close()
         self._referenced = {sha for note in live for sha in note_blobs(note)}
         upserts, pending_sent, bases, pending_meta = [], {}, {}, {}
+        written_at = {note.id: note.modified_at for note in live}
         for note in live:
+            if note.id in self.held:
+                continue
             item = described[note.id]
             sent = _sent_hash(item)
             known = acked.get(note.id)
@@ -342,40 +587,97 @@ class NotesDeltaSync:
         # missing from the library altogether (a replaced or damaged library)
         # is never taken as a deletion.
         deletes = [{"id": note_id, "base_etag": acked[note_id].get("etag")}
-                   for note_id in sorted(acked) if note_id in trashed]
+                   for note_id in sorted(acked) if note_id in trashed and note_id not in self.held]
+        for item in deletes:
+            acked[item["id"]]["deleting"] = True   # If the answer is lost, the host's record is this one.
         bases.update((item["id"], item["base_etag"]) for item in deletes)
         if not upserts and not deletes:
             return None
         counts = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0, "conflicts": 0}
         conflicts: list[dict] = []
+        records: dict[str, int] = {}
+        done: dict[str, dict] = {}
+        capable = self.state.get(f"{self.scope}|capabilities", {}).get("notes_deletions", 0)
         for batch_upserts, batch_deletes in self._batches(upserts, deletes):
+            for item in batch_upserts:
+                if not item["base_etag"]:
+                    # If the answer is lost, the host may have this version, and another device may delete
+                    # it before this one asks again: the repeat then names it, so it is not a new page.
+                    acked[item["id"]] = {"etag": note_etag(item["title"], item["body"], item["folder_id"],
+                                                           item["favorite"], item["attachments"]), "sent": ""}
+            taken: dict[str, str] = {}
             reply = self.http.post_json(
                 f"{self.address}/api/hub/sync/notes/changes",
                 {"device_id": self.device_id, "observed_at": self.observed_at,
-                 "upserts": batch_upserts, "deletes": batch_deletes},
+                 "upserts": batch_upserts, "deletes": batch_deletes, **({"deletions": 1} if capable else {})},
                 token=self.token)
             if not isinstance(reply.get("accepted"), list):
                 raise ConnectError("The sync host's answer to the note changes could not be read.")
             if isinstance(reply.get("revision"), int):
-                self.revision = reply["revision"]
+                self.revision = self.record["sent_revision"] = reply["revision"]
             for accepted in reply.get("accepted", []):
                 note_id = accepted.get("id") if isinstance(accepted, dict) else None
                 if note_id in pending_sent:
                     acked[note_id] = {"etag": str(accepted.get("etag", "")), "sent": pending_sent[note_id],
                                       **_meta_fields(acked.get(note_id), pending_meta.get(note_id))}
+                    taken[note_id] = written_at[note_id]
                     counts["sent"] += 1
+            if taken:
+                self._keep_versions(taken)
             for note_id in reply.get("deleted", []):
                 if acked.pop(note_id, None) is not None:
                     counts["deleted"] += 1
-            conflicts.extend(item for item in reply.get("conflicts", []) if isinstance(item, dict))
+                    if note_id in trashed and isinstance(reply.get("revision"), int):
+                        page = trashed[note_id]
+                        done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
+                                         "etag": local_etag(page),
+                                         "kept": "edited" if bases.get(note_id) != local_etag(page) else ""}
+            for item in reply.get("conflicts", []):
+                note_id = item.get("id") if isinstance(item, dict) else None
+                if note_id in trashed and item.get("etag") != bases.get(note_id):
+                    # Changed there this moment: the next pull brings it back, or deletes that version.
+                    acked.get(note_id, {}).pop("deleting", None)
+                elif item.get("deleted") is True:
+                    # Deleted there since this device last looked: never sent again on top of that.
+                    rev = item.get("rev", reply.get("revision"))
+                    if bases.get(note_id) and type(rev) is int:
+                        records[note_id] = rev
+                        counts["conflicts"] += 1
+                    else:
+                        self.held.add(note_id)
+                else:
+                    conflicts.append(item)
             self._owe(reply.get("missing_blobs", []))
+        if done or records:
+            store = NotesStore(self.store_path)
+            try:
+                store.remember_account_deletions(done)
+                counts["removed"] = move_to_recently_deleted(
+                    self, store, not_brought_back(self, store, records))
+            finally:
+                store.close()
         if conflicts:
             live_by_id = {note.id: note for note in live}
             refused = [item for item in conflicts if self._refused(item, bases, pending_sent, trashed)]
-            conflicts = [item for item in conflicts if item not in refused]
-            counts["conflicts"] = len(conflicts)
+            store = NotesStore(self.store_path)
+            try:
+                # Written there this moment, only moved here: the next pull takes that text, and moves it.
+                moved = [item for item in conflicts if item.get("id") in live_by_id and item["id"] in acked
+                         and not item.get("deleted") and isinstance(item.get("body"), str)
+                         and bases.get(item["id"]) and item not in refused
+                         and self._placed_here(store, live_by_id[item["id"]], acked[item["id"]], item, names) is not None]
+            finally:
+                store.close()
+            conflicts = [item for item in conflicts if item not in refused and item not in moved]
+            counts["conflicts"] += len(conflicts)
             counts["kept"] = self._keep_conflicts(conflicts, live_by_id, trashed, bases)
         return counts
+
+    def account_pages(self) -> tuple[set[str], set[str]]:
+        """After a pass: the pages the account has, and those this device can't say it of now."""
+        record = self.record
+        return (record["notes"].keys() - record["withheld"].keys(),
+                self._waiting | self.held | set((record.get("waiting") or {}).get("pages", ())))
 
     # ------------------------------------------------------------------ pull
 
@@ -401,8 +703,13 @@ class NotesDeltaSync:
             record["pull_migrated"] = True
         reply = self.http.get_json(f"{self.address}/api/hub/sync/events?after=0&wait=0", token=self.token)
         revision = reply.get("revision") if isinstance(reply, dict) else None
-        if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
-                and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS):
+        if (not self.away and isinstance(revision, int) and record.get("pulled_revision") == revision
+                and record.get("details_pulled")
+                and record.get("deletions_read")   # Once after an update: pages an earlier version left here.
+                and not self._waiting_due()
+                and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS
+                and not record.get("unsettled")    # The last look has open questions, at whatever revision.
+                and not self.other_library and not library_changed(self)):
             return counts
         reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
         items = reply.get("items") if isinstance(reply, dict) else None
@@ -411,13 +718,25 @@ class NotesDeltaSync:
         remote = {item["id"]: item for item in items
                   if isinstance(item, dict) and isinstance(item.get("id"), str)
                   and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
-        deferred = 0
+        # The host went back to an earlier copy of its data: another version there may be the older one, so this
+        # device's is not replaced by it. Both stay, as for a page changed on both sides.
+        went_back = isinstance(revision, int) and revision < max(
+            record.get("pulled_revision") or 0, record.get("sent_revision") or 0)
+        self._since: set | None = ...
+        deferred: set[str] = set()     # Pages that could not be taken as they are there.
         store = NotesStore(self.store_path)
         try:
             live = {note.id: note for note in store.list_notes()}
             trashed = {note.id: note for note in store.list_notes(deleted=True)}
             names = {folder.id: folder.name for folder in store.list_folders()}
+            back = brought_back(self, store, trashed, remote, revision)
+            look_again = bool(self.held)
             for note_id, item in remote.items():
+                if note_id in self._waiting:
+                    deferred.add(note_id)
+                    continue
+                if note_id in self.held:
+                    continue
                 etag, known = item["etag"], acked.get(note_id)
                 mine = live.get(note_id)
                 if mine is not None:
@@ -431,24 +750,54 @@ class NotesDeltaSync:
                         if (_details_digest(item) is not None and (not known or unchanged_here)
                                 and (known or {}).get("meta") != _details_digest(item)):
                             if self._fetch_details_blobs(item) == PICTURE_LATER:
-                                deferred += 1
+                                deferred.add(note_id)
                             elif self._take_details(store, item, mine, names):
                                 counts["received"] += 1
                             continue
                         if (_details_digest(item) is not None and (known or {}).get("meta") != _details_digest(item)
                                 and self._merge_host_ink(store, item, mine) is None):
-                            deferred += 1
+                            deferred.add(note_id)
                             continue
                         if not known or known.get("etag") != etag or not known.get("sent"):
                             acked[note_id] = {"etag": etag, "sent": sent, **_meta_fields(known, item.get("meta"))}
                         continue
+                    if notes_versions.is_past(self.versions.get(note_id), item):
+                        # The host is behind this page: it goes up again.
+                        acked[note_id] = {"etag": etag, "sent": ""}
+                        _log(f"notes: the host has an earlier version of page {note_id}; sending the later one")
+                        continue
                     if known and known.get("etag") == etag:
                         continue  # Unchanged there; the change here goes up.
-                    if unchanged_here and not known.get("refused"):
+                    if known is None and not self._holds(store, note_id, etag):
+                        # Nothing says which is the later one: the host's is the page, this one stays beside it.
+                        copy = keep_other_copy(store, mine)
+                        if copy is not None:
+                            counts["kept"] += 1
+                            if record["withheld"].get(note_id) == mine.modified_at:
+                                record["withheld"][copy.id] = copy.modified_at      # written for another account
                         if self._take(store, item, mine):
                             counts["received"] += 1
                         else:
-                            deferred += 1
+                            deferred.add(note_id)
+                            self.held.add(note_id)
+                        continue
+                    placed = {} if unchanged_here else self._placed_here(store, mine, known, item, names)
+                    if placed is not None and not known.get("refused") and not went_back:
+                        earlier = self._went_back_for(item, revision)
+                        if earlier is None:
+                            self.held.add(note_id)
+                            look_again = True
+                            continue
+                        if earlier:
+                            counts["kept"] += self._keep_conflicts([dict(item, deleted=False)], live, trashed)
+                            continue
+                        if self._take(store, item, mine):
+                            counts["received"] += 1
+                            self._place_again(store, item, placed, names)
+                        else:
+                            deferred.add(note_id)
+                            if not unchanged_here:
+                                self.held.add(note_id)
                         continue
                     # Changed here since it was last sent, and changed there:
                     # both versions stay, the host's as one copy.
@@ -456,10 +805,24 @@ class NotesDeltaSync:
                     continue
                 gone = trashed.get(note_id)
                 if gone is not None:
-                    if known and known.get("etag") == etag:
+                    if note_id in self.revived:
+                        if local_etag(gone) not in (etag, self.versions.get(note_id, {}).get("etag")):
+                            copy = keep_other_copy(store, gone)
+                            if copy is not None:
+                                store.soft_delete_note(copy.id)
+                        if self._take(store, item, gone):
+                            self.revived.discard(note_id)
+                            counts["received"] += 1
+                        else:
+                            deferred.add(note_id)
+                            self.held.add(note_id)
+                        continue
+                    if known and known.get("etag") == etag and note_id not in back:
                         continue  # Deleted here; the deletion goes up.
-                    if not known and local_etag(gone) == etag:
-                        # Deleted here after this very version: delete it there.
+                    if went_back:
+                        acked.pop(note_id, None)   # The version deleted here is the newer one: its text is kept.
+                    if still_deleted(self, store, gone, item, revision, back=note_id in back):
+                        # Deleted here after this very text: delete it there.
                         acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
                         continue
                     _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
@@ -467,10 +830,21 @@ class NotesDeltaSync:
                 if self._take(store, item, gone):
                     counts["received"] += 1
                 else:
-                    deferred += 1
+                    deferred.add(note_id)
+            moved, again = follow_records(self, store, remote, revision, cut_short=len(items) >= HOST_LIST_LIMIT)
+            counts["removed"] += moved
+            look_again = look_again or again
             live = {note.id: note for note in store.list_notes()}
             names = {folder.id: folder.name for folder in store.list_folders()}
-            missing = [note_id for note_id in acked if note_id not in remote]
+            forget_listed(store, remote, live)
+            # What is left is gone from the list without a record. Where the host answered in full, it never had
+            # these pages or went back to an earlier copy of its data: they go up again.
+            for note_id in self.unrecorded & acked.keys() & live.keys():
+                acked[note_id] = dict(acked[note_id], sent="")
+                acked[note_id].pop("refused", None)
+                _log(f"notes: the host has neither page {note_id} nor a deletion of it; sending it again")
+            missing = [note_id for note_id in acked if note_id not in remote and note_id not in self.held
+                       and not (note_id in self.unrecorded and note_id in live)]
             if len(items) >= HOST_LIST_LIMIT:
                 missing = []
             elif not remote and sum(1 for note_id in missing if note_id in live) >= MASS_DELETE_FLOOR:
@@ -488,27 +862,242 @@ class NotesDeltaSync:
                          "not removing any here")
                     missing = []
             for note_id in missing:
-                known = acked.pop(note_id)
+                known = acked[note_id]
                 mine = live.get(note_id)
                 if mine is None:
+                    del acked[note_id]
                     continue
                 if (known.get("sent") in (self._sent(store, mine, names), _sent_hash(_item(mine, names)))
-                        and not known.get("refused")):
+                        and not known.get("refused") and note_id not in self.recalled):
                     store.soft_delete_note(note_id)
+                    del acked[note_id]
                     counts["removed"] += 1
                 else:
+                    # It goes up against the version last seen, never as a new page: a host that does have
+                    # a record of its deletion answers with it.
+                    acked[note_id] = dict(known, sent="")
+                    acked[note_id].pop("refused", None)
                     _log(f"notes: page {note_id} was deleted elsewhere but changed here since; "
                          "keeping it and sending it again")
             self._settle_parents(store)
         finally:
             store.close()
-        if not deferred and isinstance(revision, int):
+        self.revived &= self.held
+        # A page that cannot be taken does not keep the rest open: what is settled at this revision stays so.
+        self._wait_for(deferred)
+        if look_again:
+            record["unsettled"] = True
+        else:
+            record.pop("unsettled", None)
+        if not look_again and isinstance(revision, int):
             record["details_pulled"] = True
+            record["deletions_read"] = True
             record["pulled_revision"] = revision
+            record.pop("sent_revision", None)
             record["pulled_at"] = self.clock()
         return counts
 
-    def _take(self, store: NotesStore, item: dict, mine: Note | None) -> bool:
+    def _meanwhile(self, note: Note) -> bool:
+        """Whether this page was changed here while another account was signed in, whatever was done to it since."""
+        before, after = self.away.get("before"), self.away.get("after")
+        if after is not None and note.id not in after:
+            return False    # made since this account is back
+        return before is None or after is None or before.get(note.id) != after[note.id]
+
+    def _unknown_there(self, store: NotesStore, note: Note, item: dict) -> bool:
+        """Whether the page's title or contents here are none the account has or had: not only another icon or
+        place, nor the version last synced, which was replaced there since."""
+        from .connect_library import page_contents
+        known, before = self.record["notes"].get(note.id) or {}, (self.away.get("before") or {}).get(note.id)
+        if before and before[0] == page_contents(note):
+            if known.get("sent") and before[1].partition("|")[0] == known["sent"]:
+                return False
+            places = {(folder, favorite) for folder in (note.folder_id, item.get("folder_id")) for favorite in (False, True)}
+            deleted = store.account_deletion(note.id) or {}    # ``kept``: the text here was never sent.
+            if not detail_blobs(note.runs) and (
+                    placed_here(note, _details(store, note), note_attachments(note), known, item,
+                                [folder.id for folder in store.list_folders()]) is not None
+                    or not deleted.get("kept") and deleted.get("etag") in {
+                        note_etag(note.title, note.body, *place, note_attachments(note)) for place in places}):
+                return False
+        meta = item.get("meta")
+        return (note.title, note.body) != (_clean_note_title(str(item.get("title", ""))), item["body"]) or (
+            not isinstance(meta, dict) or list(meta.get("runs") or []) != list(note.runs))
+
+    def _unsynced(self, store: NotesStore, note_id: str) -> None:
+        """The account does not have this page: neither the state nor the library says it was synced."""
+        self.record["notes"].pop(note_id, None)
+        self.versions.pop(note_id, None)
+        notes_versions.drop_row(store, note_id)
+
+    def _set_aside(self) -> int:
+        """Back on this library's account after another was signed in here: what was done on this device
+        meanwhile is never taken as this account's. Runs before anything is sent.
+
+        - A page deleted here meanwhile: the deletion is not sent; the account's page comes back. Text in it that
+          the account never had stays in Recently Deleted, once, as "… (other copy)".
+        - A page changed here meanwhile: the account's version is the page again, and this device's version
+          is kept next to it as "… (other copy)", also when it was edited in the app.
+        - A change made under this account that was never sent, on a page touched meanwhile: kept the same way.
+        - A page only moved, or given another icon: the account's place and icon, without a copy of the page;
+          this device's are kept in a file (connect_library.keep_here).
+        - Those copies, and pages written here meanwhile, stay on this device until they are edited again.
+        - A page the account no longer has, changed here meanwhile, stays here and is not sent.
+
+        Pages not touched here in that time sync as always. A page whose version on the host can't be taken
+        yet (a picture to fetch) waits, and neither version of it is sent or deleted.
+        """
+        from .connect_sync import ConnectError
+        reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
+        items = reply.get("items") if isinstance(reply, dict) else None
+        if not isinstance(items, list):
+            raise ConnectError("The sync host's list of notes could not be read.")
+        remote = {item["id"]: item for item in items
+                  if isinstance(item, dict) and isinstance(item.get("id"), str)
+                  and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
+        acked, withheld = self.record["notes"], self.record["withheld"]
+        left = self.away.get("left")
+        kept, arranged = 0, False
+        store = NotesStore(self.store_path)
+        try:
+            names = {folder.id: folder.name for folder in store.list_folders()}
+            for gone in store.list_notes(deleted=True):
+                if left is not None and gone.id not in left:
+                    continue
+                known, item = acked.get(gone.id), remote.get(gone.id)
+                if known and not self._meanwhile(gone):
+                    continue    # deleted here under this account, before the other one signed in
+                if item is None:
+                    if len(items) < HOST_LIST_LIMIT:
+                        self._unsynced(store, gone.id)
+                    else:
+                        self._waiting.add(gone.id)
+                else:
+                    store.drop_page_state(gone.id)
+                    copy = keep_other_copy(store, gone) if self._unknown_there(store, gone, item) else None
+                    if copy is not None:
+                        store.soft_delete_note(copy.id)
+                        kept += 1
+                    if not self._take(store, item, gone):
+                        self._waiting.add(gone.id)
+            for mine in store.list_notes():
+                if withheld.get(mine.id) == mine.modified_at or (left is not None and mine.id not in left):
+                    continue
+                known, item = acked.get(mine.id), remote.get(mine.id)
+                sent = self._sent(store, mine, names)
+                if known and known.get("sent") == sent:
+                    continue
+                same = item is not None and local_etag(mine) == item["etag"]
+                # A copy made below by a pass that was cut off before it could note it.
+                cut_off = not known and item is None and mine.title.endswith(CONFLICT_SUFFIX)
+                if not self._meanwhile(mine) and not cut_off and (known or item is None or same):
+                    continue    # changed here under this account, or not at all
+                if item is None:
+                    if known and len(items) >= HOST_LIST_LIMIT:
+                        self._waiting.add(mine.id)
+                        continue
+                    self._unsynced(store, mine.id)
+                    withheld[mine.id] = mine.modified_at
+                    continue
+                # Its live document holds what was written meanwhile too; it goes before the page is the account's.
+                store.drop_page_state(mine.id)
+                theirs = str(item.get("folder_name") or "")
+                if theirs and mine.folder_id and mine.folder_id == item.get("folder_id") and names.get(mine.folder_id) != theirs:
+                    store.rename_folder(mine.folder_id, theirs)     # it is sent with every page in the folder
+                    names[mine.folder_id] = theirs
+                    sent = self._sent(store, mine, names)
+                if same and _details_digest(item) is None:
+                    acked[mine.id] = {"etag": item["etag"], "sent": sent}
+                    continue
+                if same and _details_digest(item) == _details_digest(self._describe(store, mine, names)):
+                    acked[mine.id] = {"etag": item["etag"], "sent": sent, **_meta_fields(known, item.get("meta"))}
+                    continue
+                copy = None
+                if self._unknown_there(store, mine, item):
+                    copy = store.keep_other_copy(
+                        kept_version(mine.id, sent), title=f"{mine.title or 'Untitled page'}{CONFLICT_SUFFIX}",
+                        body=mine.body, runs=mine.runs, folder_id=mine.folder_id)
+                elif not arranged:
+                    arranged = True
+                    self.away["keep"]({note.id: {
+                        "title": note.title, "folder": names.get(note.folder_id or "", ""), "favorite": note.favorite,
+                        "icon": store.get_mark("note", note.id), "order": note.sort_order,
+                        "parent": store.parent_of(note.id)} for note in store.list_notes()})
+                if copy is not None:
+                    withheld[copy.id] = store.get_note(copy.id).modified_at
+                    kept += 1
+                if not self._take(store, item, mine, ink=False):
+                    self._waiting.add(mine.id)
+            self._keep_apart(store)
+        finally:
+            store.close()
+        return kept
+
+    def _wait_for(self, pages: set[str]) -> None:
+        """Pages that could not be taken from the host: the list is read again for them on the next pass, then
+        less and less often, as some never can be (the next change on the host looks at them anyway, and such a
+        look in between leaves the pause as it is)."""
+        due = self._waiting_due()
+        before = self.record.pop("waiting", None) or {}
+        if pages and before and not due and pages <= set(before["pages"]):
+            self.record["waiting"] = dict(before, pages=sorted(pages))
+        elif pages:
+            tries = before.get("tries", 0) + 1 if pages <= set(before.get("pages", ())) else 1
+            self.record["waiting"] = {"pages": sorted(pages), "tries": tries, "at": self.clock()}
+
+    def _waiting_due(self) -> bool:
+        waiting = self.record.get("waiting")
+        if not waiting:
+            return False
+        tries = waiting["tries"]
+        return tries < 2 or not 0 <= self.clock() - waiting["at"] < 30 * 2 ** min(tries, 5)
+
+    @staticmethod
+    def _holds(store: NotesStore, note_id: str, etag: str) -> bool:
+        """Whether this page's document, edited live, has the host's version in it."""
+        page = store.page_state(note_id)
+        entry = page["versions"].get(etag) if page is not None else None
+        try:
+            return isinstance(entry, dict) and _covers(page["sv"], _unb64(str(entry.get("sv", ""))))
+        except ValueError:
+            return False
+
+    @staticmethod
+    def etag_here(note: Note) -> str:
+        return local_etag(note)
+
+    def handwriting_or_voice_changed(self, store: NotesStore, mine: Note, known: dict) -> bool:
+        """For a page whose text is as last synced: whether its ink or recordings may not be. They are in the
+        page's details, and the host's version does not count them, so any other detail changed here on a page
+        that has some counts too: better told once too often than strokes nobody knows went away."""
+        names = {folder.id: folder.name for folder in store.list_folders()}
+        return (bool(detail_blobs(mine.runs))
+                and known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names))))
+
+    @staticmethod
+    def _placed_here(store: NotesStore, mine: Note, known: dict | None, item: dict, names: dict) -> dict | None:
+        """See placed_here. Ink merges into the host's version, so only a recording it lacks keeps both."""
+        return placed_here(mine, _details(store, mine), note_attachments(mine), known, item, names, kinds=("ogg",))
+
+    def _place_again(self, store: NotesStore, item: dict, placed: dict, names: dict) -> None:
+        """What _placed_here found, on the host's version just taken; it goes up."""
+        if not placed:
+            return
+        note = store.get_note(item["id"])
+        folder = placed.get("folder_id", note.folder_id)
+        try:
+            store.put_synced_note(note.id, title=note.title, body=note.body, runs=note.runs, folder_id=folder,
+                                  folder_name=names.get(folder or "", ""), expected=note,
+                                  favorite=placed.get("favorite", note.favorite),
+                                  created_at=note.created_at, modified_at=note.modified_at)
+        except NoteChangedError:
+            return
+        details = {**(_details(store, note) or {}), **(item.get("meta") or {}), **placed}
+        if {"mark", "parent", "order"} <= details.keys():
+            self._apply_details(store, note.id, details)
+        self.record["notes"][note.id]["sent"] = ""
+
+    def _take(self, store: NotesStore, item: dict, mine: Note | None, *, ink: bool = True) -> bool:
         """Write the host's version of a page here, pictures first. False when
         it cannot be written exactly yet (a picture not fetched): it is tried
         again on the next pull and nothing is sent for it meanwhile."""
@@ -538,11 +1127,13 @@ class NotesDeltaSync:
             _log(f"notes: page {note_id} from the host cannot be kept exactly here; left as it is")
             return False
         host_runs = runs
-        if mine is not None:
+        if mine is not None and ink:
             # Handwriting merges (notes_ink): this device's strokes join the host's, never a second page.
             from .notes_ink import merge_ink_runs
             runs = merge_ink_runs(runs, mine.runs, self.attachments)
         now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.clock()))
+        modified = str(item.get("modified_at") or now)
+        version = {"etag": etag, **notes_versions.following(self.versions.get(note_id), etag, modified)}
         try:
             # Only over the page as it was read: one saved in Notes meanwhile
             # is a change here, and the next pass keeps both versions.
@@ -550,10 +1141,11 @@ class NotesDeltaSync:
                 note_id, title=title, body=body, runs=runs, folder_id=folder,
                 folder_name=str(item.get("folder_name", "") or ""), favorite=favorite,
                 created_at=str(item.get("created_at") or (mine.created_at if mine else now)),
-                modified_at=str(item.get("modified_at") or now), expected=mine)
+                modified_at=modified, expected=mine, version=version)
         except NoteChangedError:
             _log(f"notes: page {note_id} was saved here while it was being taken; not overwriting it")
             return False
+        self.versions[note_id], self._written = version, True
         if details:
             self._apply_details(store, note_id, details)
         names = {entry.id: entry.name for entry in store.list_folders()}
@@ -966,11 +1558,6 @@ class NotesDeltaSync:
                     kept_versions.append(version)
                     del kept_versions[:-MAX_KEPT_VERSIONS]
                     kept += 1
-                if note_id in trashed and not conflict.get("deleted"):
-                    # Deleted here, changed there: the change wins the page back
-                    # (as the copy just kept); this device stops deleting it.
-                    acked.pop(note_id, None)
-                    continue
                 if mine is not None and not conflict.get("deleted"):
                     self._merge_host_ink(store, conflict, mine)   # their strokes join ours; no copy for ink
                 # Ours goes up next time on top of the version the host has.
