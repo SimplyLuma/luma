@@ -119,6 +119,21 @@ class HubBackTests(test_sync.Base):
         self.assertEqual(len({self.doc(d) for d in (self.a, self.b, third)}), 1)
         self.assertTrue({"weeks of work", "made after the restore"} <= {self.doc(self.a), *self.kept(self.a)})
 
+    def test_a_version_deleted_here_and_kept_anew_after_the_restore(self) -> None:
+        """A version deleted here after the backup, kept anew by another device after the Hub was put back (its state was the
+        account's again): the deletion isn't sent again over it (45 a, j; gate: hub 102, the newer keep went unkept)."""
+        self.work(self.b, "second")
+        self.sync(self.b)
+        first, = (row["id"] for row in self.b.appdata.versions(self.b.target(APP)) if row["automatic"])
+        self.b.appdata.delete_version(self.b.target(APP), first)
+        self.restore()
+        self.work(self.a, "third")          # a never saw "second": "first" is what "third" replaces, kept by 45 a
+        self.sync(self.a)
+        self.assertIn("first", self.kept(self.a))
+        self.sync(self.b, self.a)
+        for device in (self.a, self.b):
+            self.assertIn("first", self.kept(device), "the state kept after the restore went with a deletion from before it")
+
     def test_a_state_nobody_has_any_more(self) -> None:
         """Seen, never taken, and the device that made it is gone: what is here counts."""
         self.work(self.a, "weeks of work")

@@ -242,7 +242,10 @@ class Versions:
         if not lacks(account, manifest):
             return
         state = account.get("state") or state_of(account, None).id      # type: ignore[union-attr]
-        if state in self._versions(target, own=True) and self._readable(target, state):
+        if (was := self._versions(target, own=True).get(state)) and self._readable(target, state):
+            if was.get("seen") is not None:     # 45 a, g: kept from now on; its time starts again (person 170: chosen, in use 100 days, then gone with its prune)
+                self._keep_state(target, {**account, "_blobs": record["manifest"], "_device_name": record.get("device_name")},
+                                 winner=was.get("winner") or self.device_name, notice=False, label=label, auto=bool(was.get("auto")))
             return
         self._keep_state(target, {**account, "_blobs": record["manifest"], "_device_name": record.get("device_name")}, winner=self.device_name,
                          notice=notice, label=label, auto=not notice)
@@ -464,13 +467,28 @@ class Versions:
             return None
         made.clear()
         if row.get("auto"):                 # 45 d, i: what the person chose is theirs, the sweep leaves it; seen now (45 g, l)
-            self.engine.save(target.zone, f"version:{state}", {**row, "auto": False, "picked": True, "seen": self._moment(), "sure": self._clocks_agree()})
-        self.apply(target, manifest, sent=look, account={**account, "chosen": {key: value for key, value in manifest.items() if not key.startswith("_")}} if manifest["state"] != account.get("state") else account)
+            saved, now = self.engine.save(target.zone, f"version:{state}", {**row, "auto": False, "picked": True, "seen": self._moment(), "sure": self._clocks_agree()})
+            if not saved:                   # deleted or changed on another device since it was read
+                return self._deleted_meanwhile(target, state)
+        try:
+            self.apply(target, manifest, sent=look, account={**account, "chosen": {key: value for key, value in manifest.items() if not key.startswith("_")}} if manifest["state"] != account.get("state") else account)
+        except HubError as error:           # its pieces went: deleted on another device and swept since it was read
+            if error.code != "blob_unknown":
+                raise
+            return self._deleted_meanwhile(target, state)
         self.local.delete(f"merged:{target.app}")                   # the account's list stays: what was turned down isn't offered
         self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
         self.set_info(target.app, given_up=None, **({"emptied": _inode(target.folder)} if manifest.get("emptied") else {}))
         self.changed(target.app)
         return sorted(manifest["files"])
+
+    def _deleted_meanwhile(self, target: Target, state: str) -> None:
+        """Use This Version found the version changed under it: refused if it was deleted, else tried again. The folder is
+        as it was (apply builds beside it)."""
+        self.engine.fetch(target.zone)
+        if state not in self._versions(target):
+            raise SyncStateError("no_version", "That version isn't kept any more.")
+        return None
 
     def delete_version(self, app, state: str) -> None:
         """The person doesn't want it any more: its room in the account is free again."""

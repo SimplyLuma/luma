@@ -107,6 +107,52 @@ class OneStateTests(big.test_sync.Base):
                 self.assertFalse(rows[auto]["automatic"])
                 self.assertGreaterEqual(device.appdata._versions(device.target(APP))[auto]["seen"], int(time.time()) + 99 * 86400, "seen at the choice")
 
+    def test_a_version_deleted_on_another_device_while_it_is_chosen(self) -> None:
+        """A version deleted and swept on another device in the middle of Use This Version: refused, the folder as it was
+        (gate: picks 196, the pieces were fetched after the sweep: blob_unknown)."""
+        self.two_libraries()
+        target, there = self.a.target(APP), self.b.target(APP)
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            for automatic in (True, False):
+                with self.subTest(automatic=automatic):
+                    state = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"] is automatic)
+                    before, steady = self.files(self.a), self.a.appdata._steady
+
+                    def deleted_meanwhile(*args, **kw):
+                        out = steady(*args, **kw)
+                        self.sync(self.b)
+                        self.b.appdata.delete_version(there, state)
+                        return out
+                    with mock.patch.object(self.a.appdata, "_steady", deleted_meanwhile), \
+                            self.assertRaises(appdata.SyncStateError) as refused:
+                        self.a.appdata.use_version(target, state)
+                    self.assertEqual(refused.exception.code, "no_version")
+                    self.assertEqual(self.files(self.a), before)
+                    self.assertNotIn(state, {row["id"] for row in self.a.appdata.versions(target)})
+
+    def test_a_chosen_version_replaced_later_is_kept_from_then(self) -> None:
+        """45 a, g: a version chosen and in use for 100 days, then replaced by a state that lacks some of it, is kept from that
+        moment: its 90 days start again (gate: person 170, the prune took it at the sync that replaced it)."""
+        self.two_libraries()
+        target = self.a.target(APP)
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            auto = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"])
+            self.a.appdata.use_version(target, auto)
+            self.sync(self.a, self.b, self.a)
+            later = int(time.time()) + 100 * 86400
+            with mock.patch.object(self.a.appdata, "now", lambda: later), mock.patch.object(self.a.appdata, "_moment", lambda: later):
+                with sqlite3.connect(self.a.target(APP).folder / "data/library") as db:
+                    db.execute("DELETE FROM games")
+                db.close()
+                self.used(self.a)
+                self.sync(self.a)
+                row, = (row for row in self.a.appdata.versions(target) if row["id"] == auto)
+                # its 90 days start when it is replaced; kept last, it is its device's newest now, which never goes by time (11)
+                self.assertTrue(row["until"] is None or row["until"] >= later + 89 * 86400, row["until"])
+                with mock.patch.object(self.a.appdata, "_aged", lambda: True):
+                    self.a.appdata.prune_versions()
+                self.assertIn(auto, {row["id"] for row in self.a.appdata.versions(target)}, "the state just replaced went")
+
     def test_a_version_chosen_by_a_wrong_clock(self) -> None:
         """37: the moment a version was chosen counts only where the clocks agree (gate: dates 70, a Hub 200 days behind)."""
         self.two_libraries()
