@@ -28,6 +28,16 @@ class ExplicitReconnect(unittest.TestCase):
         self.assertEqual(args[-1],'--force');self.assertEqual(timeout,60);self.assertIsNone(body)
         return enrol(code=args[4],hub=args[2],name=args[6],force=args[-1]=='--force',
             environment=self.environment,transport=transport,out=io.StringIO())
+    def test_an_answer_names_what_it_was_given_for(self):
+        values={'choice':'adopt','account':'a'*64,'device':'00000001-0000-4000-8000-000000000000','services':['notes','contacts']}
+        plan=command_plan({'operation':'library','values':values})
+        self.assertEqual(plan,(['adopt','--account','a'*64,'--device',values['device'],'--services','notes,contacts'],300,None))
+        calls=[];client=CloudSync();client._run=lambda *args,**kwargs:calls.append(args)
+        client.answer('adopt',{'account':values['account'],'device':values['device']},values['services'],lambda _p:None)
+        self.assertEqual(calls[0][0],plan[0],'the sandboxed app and the installed one ask for the same')
+        for wrong in ({'choice':'push'},{'account':'x'},{'device':'--force'},{'services':[]},{'services':['notes','notes']},{'services':['x']}):
+            with self.assertRaises(ValueError):command_plan({'operation':'library','values':{**values,**wrong}})
+
     def test_explicit_code_consumed_even_with_existing_revoked_registration(self):
         before=(self.local.read_bytes(),self.service.read_bytes());calls=[]
         def accept(url,payload,**kwargs):

@@ -1,0 +1,151 @@
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -759,7 +759,7 @@
+ 
+   WebMouseEvent fake_mouse_move(
+       WebInputEvent::Type::kMouseMove,
+-      GetPage()->GetVisualViewport().ViewportToRootFrame(point_in_viewport),
++      ViewportToRootFrame(point_in_viewport),
+       screen_point, WebPointerProperties::Button::kLeft, 0,
+       WebInputEvent::kNoModifiers, base::TimeTicks::Now(),
+       ui::mojom::blink::MenuSourceType::kNone,
+@@ -980,8 +980,11 @@
+ viz::FrameSinkId WebFrameWidgetImpl::GetFrameSinkIdAtPoint(
+     const gfx::PointF& point_in_dips,
+     gfx::PointF* local_point_in_dips) {
+-  HitTestResult result =
+-      CoreHitTestResultAt(widget_base_->DIPsToBlinkSpace(point_in_dips));
++  // Device emulation scales the main frame's content inside its widget. Undo
++  // that scale as input events do, so a child frame is found where it is drawn
++  // and its local point agrees with the browser's own geometry.
++  HitTestResult result = CoreHitTestResultAt(widget_base_->DIPsToBlinkSpace(
++      gfx::ScalePoint(point_in_dips, 1.f / GetEmulatorScale())));
+ 
+   Node* result_node = result.InnerNode();
+   *local_point_in_dips = gfx::PointF(point_in_dips);
+@@ -1681,7 +1684,12 @@
+ 
+ gfx::PointF WebFrameWidgetImpl::ViewportToRootFrame(
+     const gfx::PointF& point_in_viewport) const {
+-  return GetPage()->GetVisualViewport().ViewportToRootFrame(point_in_viewport);
++  // The browser's points include the emulation scale (see
++  // GetFrameSinkIdAtPoint()), so a drop would otherwise land beside its target.
++  const float emulator_scale =
++      device_emulator_ ? device_emulator_->scale() : 1.f;
++  return GetPage()->GetVisualViewport().ViewportToRootFrame(
++      gfx::ScalePoint(point_in_viewport, 1.f / emulator_scale));
+ }
+ 
+ WebViewImpl* WebFrameWidgetImpl::View() const {
+diff --git a/third_party/blink/renderer/core/frame/local_frame_view.cc b/third_party/blink/renderer/core/frame/local_frame_view.cc
+--- a/third_party/blink/renderer/core/frame/local_frame_view.cc
++++ b/third_party/blink/renderer/core/frame/local_frame_view.cc
+@@ -1892,6 +1892,12 @@
+ 
+ float LocalFrameView::InputEventsScaleFactor() const {
+   float page_scale = frame_->GetPage()->GetVisualViewport().Scale();
++  // Emulation scales the main frame's widget only. A subframe's own widget (a
++  // frame of the page's site inside another site's frame) shares the page but
++  // gets its events unscaled.
++  if (!frame_->LocalFrameRoot().IsMainFrame()) {
++    return page_scale;
++  }
+   return page_scale *
+          frame_->GetPage()->GetChromeClient().InputEventsScaleForEmulation();
+ }
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -1786,8 +1786,18 @@
+   RenderWidgetHostImpl* widget_host =
+       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
+ 
+-  gfx::PointF original(events[0].touches[0].PositionInWidget());
+-  gfx::Vector2dF delta = *transformed - original;
++  // The touch emulator's gesture recognizer and the event router both work in
++  // the root view's coordinates and transform to |target| themselves. Points in
++  // |target|'s coordinates would be transformed twice, and a tap would miss.
++  RenderWidgetHostViewBase* root_view = target->GetRootView();
++  auto* session_view = static_cast<RenderWidgetHostViewBase*>(
++      host_ && host_->GetRenderWidgetHost()
++          ? host_->GetRenderWidgetHost()->GetView()
++          : nullptr);
++  if (!root_view || !session_view) {
++    callback->sendFailure(Response::InternalError());
++    return;
++  }
+   for (auto& event : events) {
+     event.dispatch_type =
+         event.GetType() == blink::WebInputEvent::Type::kTouchCancel
+@@ -1796,12 +1806,12 @@
+     event.moved_beyond_slop_region = true;
+     event.unique_touch_event_id = ui::GetNextTouchEventId();
+     for (unsigned j = 0; j < event.touches_length; j++) {
+-      gfx::PointF point = event.touches[j].PositionInWidget();
+-      gfx::PointF position_in_widget(point.x() + delta.x(),
+-                                     point.y() + delta.y());
+-      event.touches[j].SetPositionInWidget(position_in_widget);
++      gfx::PointF position_in_root =
++          session_view->TransformPointToRootCoordSpaceF(
++              event.touches[j].PositionInWidget());
++      event.touches[j].SetPositionInWidget(position_in_root);
+       event.touches[j].SetPositionInScreen(ConvertWidgetPointToScreenPoint(
+-          CHECK_DEREF(target.get()), position_in_widget));
++          CHECK_DEREF(root_view), position_in_root));
+     }
+   }
+   EnsureInjector(widget_host)->InjectTouchEvents(events, std::move(callback));
+diff --git a/components/input/render_widget_host_input_event_router.cc b/components/input/render_widget_host_input_event_router.cc
+--- a/components/input/render_widget_host_input_event_router.cc
++++ b/components/input/render_widget_host_input_event_router.cc
+@@ -2101,12 +2101,13 @@
+   TRACE_EVENT0("input",
+                "RenderWidgetHostInputEventRouter::ForwardEmulatedTouchEvent");
+   // Here we re-use the last root view we saw for a mouse move event, or fall
+-  // back to using |target| as the root_view if we haven't seen a mouse event;
+-  // this latter case only happens for injected touch events.
++  // back to |target|'s root view if we haven't seen a mouse event; this latter
++  // case only happens for injected touch events.
+   // TODO(wjmaclean): Why doesn't this class just track its root view?
+   DCHECK(IsViewInMap(target));
+   last_emulated_event_root_view_ =
+-      last_mouse_move_root_view_ ? last_mouse_move_root_view_.get() : target;
++      last_mouse_move_root_view_ ? last_mouse_move_root_view_.get()
++                                 : target->GetRootView();
+ 
+   if (event.GetType() == blink::WebInputEvent::Type::kTouchStart)
+     active_touches_ += CountChangedTouchPoints(event);
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -89,6 +89,8 @@
+ #include "content/browser/data_url_loader_factory.h"
+ #include "content/browser/declarative_performance_observer/declarative_performance_observer.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
++#include "content/browser/devtools/protocol/emulation_handler.h"
++#include "content/browser/devtools/render_frame_devtools_agent_host.h"
+ #include "content/browser/digital_credentials/digital_identity_request_impl.h"
+ #include "content/browser/dom_storage/dom_storage_context_wrapper.h"
+ #include "content/browser/download/data_url_blob_reader.h"
+@@ -9776,6 +9778,20 @@
+   gfx::Rect transformed_bounds(transformed_point.x(), transformed_point.y(),
+                                bounds.width(), bounds.height());
+ #if BUILDFLAG(IS_LINUX)
++  // The native host places the menu in the page's own pixels. A main frame's
++  // bounds arrive that way; a child frame's now include the emulation scale.
++  DevToolsAgentHostImpl* agent_host = RenderFrameDevToolsAgentHost::GetFor(
++      GetOutermostMainFrame()->frame_tree_node());
++  if (agent_host && GetView() != GetOutermostMainFrame()->GetView()) {
++    for (auto* emulation :
++         protocol::EmulationHandler::ForAgentHost(agent_host)) {
++      if (emulation->device_emulation_enabled()) {
++        transformed_bounds.set_origin(gfx::ScaleToRoundedPoint(
++            transformed_point,
++            1.f / emulation->GetDeviceEmulationParams().scale));
++      }
++    }
++  }
+   GetContentClient()->browser()->ShowNativeSelectMenu(
+       this, std::move(popup_client), transformed_bounds, selected_item,
+       std::move(menu_items), allow_multiple_selection);

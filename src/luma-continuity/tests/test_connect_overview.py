@@ -12,7 +12,7 @@ STATE = {"state": "attention", "member": True, "last_sync": NOW - 120, "recovery
 DEVICES = [
     {"device": OTHER, "name": "laptop-two", "class": "computer", "form": None, "model": None, "cpu": None, "arch": None,
      "os": None, "this_device": False, "last_seen": NOW - 48 * 60, "online": None, "categories": {}},
-    {"device": ME, "name": "laptop-one", "class": "computer", "form": "laptop", "model": "XPS 14 DA14260",
+    {"device": ME, "name": "laptop-one", "class": "computer", "form": "laptop", "model": "Laptop 14 AB1234",
      "cpu": "Intel(R) Core(TM) Ultra X7 358H", "arch": "x86_64", "os": {"name": "Luma", "version": "Prairie, Beta 1.1"},
      "this_device": True, "last_seen": NOW - 60, "online": True, "categories": {}},
 ]
@@ -29,7 +29,7 @@ class OverviewWords(unittest.TestCase):
         other, me = (V.card(d, NOW) for d in DEVICES)
         self.assertEqual((other["name"], other["kind"], other["cpu"], other["model"]), ("laptop-two", "Computer", None, None))
         self.assertEqual(other["seen"], "Seen 48 min ago")
-        self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "XPS 14 DA14260", "This device"))
+        self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "Laptop 14 AB1234", "This device"))
 
     def test_issues_and_hero(self):
         found = V.issues(STATE, [NOTES, WALLPAPER], DEVICES)
@@ -66,6 +66,21 @@ class OverviewWords(unittest.TestCase):
         self.assertEqual(V.tv_device_line(other, "this TV", NOW), "Computer · seen 48 min ago")
         tv = {**other, "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64", "this_device": True}
         self.assertEqual(V.tv_device_line(tv, "this TV", NOW), "TV · Raspberry Pi 5 · ARM · this TV")
+
+
+class HeldTests(unittest.TestCase):
+    """A type that doesn't sync because of whose it is: paused, said once, and only of this device."""
+    row = {"id": "passwords", "state": "held", "problem": {"reason": "owner-unknown", "detail": "These may be another's."},
+           "devices": {"me": "held", "other": "bad", "third": "held"}}
+    me, other, third = {"device": "me", "this_device": True}, {"device": "other"}, {"device": "third"}
+
+    def test_the_overview_and_the_devices_pages(self):
+        self.assertEqual(V.category_line(self.row, []), ("These may be another's.", "wait"))
+        self.assertEqual(V.device_rows(self.row, self.me), ("wait", "These may be another's."))
+        self.assertEqual(V.device_rows(self.row, self.other), ("bad", "Needs a look"))
+        self.assertEqual(V.device_rows(self.row, self.third), ("wait", "Paused"))
+        self.assertEqual(V.device_rows({**self.row, "problem": None}, self.me), ("wait", "Paused"), "kept here")
+        self.assertEqual(V.marks(self.row, [self.me, self.other]), ["wait", "bad"])
 
 
 if __name__ == "__main__":

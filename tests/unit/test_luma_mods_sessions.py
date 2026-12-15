@@ -173,7 +173,7 @@ class Engine(unittest.TestCase):
             result = engine.transact("phosh", "remove")
         self.assertEqual(result["result"], "done")
         drop.assert_called_once_with("phosh")
-        self.assertFalse((root / "paused/phosh.json").exists())
+        self.assertFalse((root / "paused").exists())
         self.assertFalse((root / "trial/untried/phosh").exists())
         self.assertFalse((root / "trial/failures/phosh.json").exists())
 
@@ -247,9 +247,11 @@ class Trial(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        patch = mock.patch.object(session_trial, "STATE", Path(self.directory.name))
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.notices = Path(self.directory.name) / "mod-notices"
+        for patch in (mock.patch.object(session_trial, "STATE", Path(self.directory.name)),
+                      mock.patch.object(session_trial, "NOTICES", self.notices)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.sessions_set: list[tuple[int, str]] = []
         self.paused: list[str] = []
         self.ended: list[str] = []
@@ -263,7 +265,7 @@ class Trial(unittest.TestCase):
             session_trial.arm("phosh")
 
     def notice(self) -> str:
-        return json.loads((Path(self.directory.name) / "notices/1000.json").read_text())["text"]
+        return json.loads((self.notices / "1000.json").read_text())["text"]
 
     def test_turning_it_off_leaves_no_trial_state(self):
         root = Path(self.directory.name)
@@ -271,6 +273,73 @@ class Trial(unittest.TestCase):
         session_trial.disarm("phosh")
         self.assertFalse((root / "untried/phosh").exists())
         self.assertFalse((root / "failures/phosh.json").exists())
+
+    def test_the_last_desktop_off_drops_the_per_person_records(self):
+        root = Path(self.directory.name) / "state"
+        with mock.patch.object(session_trial, "STATE", root), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            session_trial.arm("kde-plasma")
+            (root / "1000.json").write_text('{"last": "phosh"}')
+            (root / "notices").mkdir()  # where they were before, unreadable for the person
+            self.notices.mkdir()
+            (self.notices / "1000.json").write_text('{"mod": "kde-plasma"}')
+            session_trial.disarm("phosh")
+            self.assertTrue((root / "1000.json").exists())
+            self.assertTrue((self.notices / "1000.json").exists())
+            session_trial.disarm("kde-plasma")
+            self.assertFalse(root.exists())
+            self.assertFalse(self.notices.exists())
+
+    def test_the_person_can_read_the_note(self):
+        # /var/lib/luma/mods is for root alone: a note in it never reached anyone.
+        data = Path(session_trial.__file__).parents[1] / "data"
+        self.assertIn("ConditionPathExists=/var/lib/luma/mod-notices/%U.json",
+                      (data / "luma-mod-session-notice.service").read_text())
+        for module in (session_trial, session_scope):
+            self.assertIn('"LUMA_MODS_NOTICES", "/var/lib/luma/mod-notices"', Path(module.__file__).read_text())
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.session_removed("3", 5)
+        self.assertEqual((self.notices / "1000.json").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.notices.stat().st_mode & 0o005, 0o005)
+
+    def test_the_note_is_asked_for_in_words_gdbus_takes_and_kept_until_shown(self):
+        self.notices.mkdir(exist_ok=True)
+        (self.notices / f"{os.getuid()}.json").write_text('{"id": "a1", "mod": "phosh", "text": "-Phosh did not start."}')
+        seen = Path(self.directory.name) / "state"
+        answers = [mock.Mock(returncode=1, stderr="no name")] * 3 + [mock.Mock(returncode=0, stderr="")]
+        with mock.patch.object(session_scope, "NOTICES", self.notices), \
+                mock.patch.object(session_scope, "NOTICE_RETRY", 0), \
+                mock.patch.object(session_scope, "state_root", return_value=seen), \
+                mock.patch.object(session_scope.subprocess, "run", side_effect=answers) as run:
+            self.assertFalse(session_scope.notice())
+            self.assertFalse((seen / "notice-seen").exists())
+            self.assertTrue(session_scope.notice())
+            self.assertFalse(session_scope.notice())  # once
+        words = run.call_args.args[0]
+        words = words[words.index("org.freedesktop.Notifications.Notify") + 1:]
+        self.assertEqual([word for word in words if word.startswith("-")], [])
+
+    def test_a_first_start_still_loading_from_a_slow_disk_gets_more_time(self):
+        self.answers, busy = False, [True]
+        self.trials.loading = lambda: busy[0]
+        self.trials.session_new("4", 1000, "phosh", "phosh", 0)
+        self.trials.tick(95)
+        self.assertEqual(self.ended, [])
+        self.answers = True
+        self.trials.tick(130)
+        self.assertEqual((self.ended, self.sessions_set), ([], []))
+        self.answers = False
+        self.trials.session_new("5", 1001, "phosh", "phosh", 200)
+        self.trials.tick(200 + session_trial.ANSWER_AT_MOST)
+        self.assertEqual(self.ended, ["5"])
+
+    def test_the_disk_is_busy_when_programs_wait_for_it(self):
+        pressure = Path(self.directory.name) / "io"
+        with mock.patch.object(session_trial, "IO_PRESSURE", pressure):
+            self.assertFalse(session_trial.disk_busy())
+            for value, busy in (("78.10", True), ("2.00", False)):
+                pressure.write_text(f"some avg10={value} avg60=1.00 avg300=0.10 total=1\nfull avg10=99.00 avg60=0 avg300=0 total=1\n")
+                self.assertEqual(session_trial.disk_busy(), busy)
 
     def test_a_shell_that_answers_for_a_minute_passes(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
@@ -309,7 +378,7 @@ class Trial(unittest.TestCase):
         for number, mod in enumerate(["phosh", None, "phosh", None, "phosh", "phosh", None, "phosh", "phosh"]):
             self.quick(str(number), mod, number * 20)
         self.assertEqual((self.sessions_set, self.paused), ([], []))
-        self.assertFalse((Path(self.directory.name) / "notices/1000.json").exists())
+        self.assertFalse((self.notices / "1000.json").exists())
         self.assertTrue((Path(self.directory.name) / "untried/phosh").exists())  # still on trial
 
     def test_a_shell_that_comes_up_and_falls_over_each_time_goes_back_to_prairie(self):
@@ -450,6 +519,31 @@ class SessionCommand(unittest.TestCase):
         with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 0):
             with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
                 sessions.session_name("phosh")
+
+    def end(self, gnome: bool):
+        calls = []
+
+        def bridge(*args, **_kwargs):
+            calls.append(args)
+            return mock.Mock(returncode=0 if gnome else 1)
+
+        def host(*args, **_kwargs):
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="42\n")
+
+        with mock.patch.object(engine, "run", bridge), mock.patch.object(sessions, "run", host), \
+                mock.patch.object(sessions.pwd, "getpwuid", lambda uid: mock.Mock(pw_name="ann")):
+            self.assertTrue(sessions.end_session(1000))
+        return calls
+
+    def test_the_service_signs_the_person_out(self):
+        calls = self.end(gnome=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--machine=ann@.host", calls[0])
+        self.assertIn("--auto-start=no", calls[0])
+
+    def test_a_session_without_gnomes_manager_is_ended_by_logind(self):
+        self.assertEqual(self.end(gnome=False)[-1], ("loginctl", "terminate-session", "42"))
 
 
 if __name__ == "__main__":

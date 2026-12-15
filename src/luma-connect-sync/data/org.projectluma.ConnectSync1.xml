@@ -49,6 +49,12 @@
          OtherAccount when it can). "" is everything but passwords, wifi and sign_ins, which are only given by name.
          "apps:<app>" is one app with an offer. Returns JSON, the types that changed. Needs the manage action. -->
     <method name="ClaimDeviceData"><arg name="type" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- The same as an answer to what was shown: "adopt" or "keep" for the types whose held row has answers: true, and
+         the device GetState named as this_device then. The error when either changed since; then nothing is changed. passwords, wifi
+         and sign_ins are adopted in a call of their own, never with other types. After
+         "keep" the row has answer: keep. Returns JSON, the types that changed. Needs the manage action. -->
+    <method name="AnswerDeviceData"><arg name="answer" type="s" direction="in"/><arg name="types" type="as" direction="in"/>
+      <arg name="device" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- A pass that changed something visible here: {id, at, from, from_name, categories, headline, keys}. Also in
          GetState's settings_pass until undone or replaced. The service shows one quiet notification per pass. -->
     <signal name="SettingsApplied"><arg name="json" type="s"/></signal>

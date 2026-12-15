@@ -329,15 +329,20 @@ class Owners:
 
     def rows(self) -> dict[str, dict]:
         """{data type: {held, held_reason, local_count}} of what is here and doesn't sync, as connect_library.held_row says
-        it. A type there is nothing of here is left out. "checking" ends by itself with the next cycle; it is only said
+        it. A type there is nothing of here is left out, unless a question is asked about it: without an answer the
+        account's doesn't come in either. "checking" ends by itself with the next cycle; it is only said
         once the Hub was asked in vain."""
         out, counts = {}, self.local.get("held_counts", {})
         for kind in TYPES:
             reason, count = self.reason(kind), counts.get(kind)
-            if reason and count != 0 and (reason != CHECKING or self.problem):
+            if reason and (count != 0 or reason == OWNER_UNKNOWN) and (reason != CHECKING or self.problem):
                 out[kind] = {"held": sentence(kind, reason), "held_reason": reason}
                 if count is not None:
                     out[kind]["local_count"] = count
+                if reason == OWNER_UNKNOWN:
+                    out[kind]["answers"] = True
+                    if self.kept(kind):
+                        out[kind]["answer"] = "keep"
         return out
 
     def status(self) -> dict[str, str]:
@@ -359,6 +364,23 @@ class Owners:
         for kind in ("passwords", "wifi"):
             count[kind] = sum(bool(row and row.get("foreign")) for row in self.local_rows(TYPES[kind][2][0]).values())
         return {kind: number for kind, number in count.items() if number and not self.reason(kind)}
+
+    def kept(self, kind: str) -> bool:
+        """The person said that it stays here and doesn't sync."""
+        entry = self._data().get("types", {}).get(kind) or {}
+        return "unknown" in entry and entry.get("answer") == "keep"
+
+    def keep(self, kinds: list[str]) -> list[str]:
+        """The person says that these stay here and don't sync. Only where nobody can tell whose they are; claim() still
+        works afterwards. Returns the types that changed."""
+        done = []
+        with self._writing() as data:
+            for kind in kinds:
+                entry = data.get("types", {}).get(kind) or {}
+                if "unknown" in entry and entry.get("answer") != "keep":
+                    entry["answer"] = "keep"
+                    done.append(kind)
+        return done
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:

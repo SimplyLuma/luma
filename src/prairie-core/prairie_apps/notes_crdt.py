@@ -403,13 +403,15 @@ class PageDoc:
             _apply_text_diff(self.title, list(old), list(title), None)
         return True
 
-    def set_content(self, title: str, body: str, runs: Iterable[dict], origin: str = LOCAL) -> bool:
+    def set_content(self, title: str, body: str, runs: Iterable[dict], origin: str = LOCAL,
+                    apart: int = 64) -> bool:
         """Make the document say what the editor says, in as few operations as it takes.
 
         Text changes become inserts and deletes where they happened (so another
         device's typing elsewhere on the page is kept); formatting becomes
-        format operations over just the ranges that changed. Returns whether
-        anything changed.
+        format operations over just the ranges that changed. A changed stretch
+        longer than ``apart`` is looked through for text that stayed. Returns
+        whether anything changed.
         """
         runs = tuple(runs)
         changed = False
@@ -419,7 +421,7 @@ class PageDoc:
             new_tokens = tokens(body, runs)
             wanted = chars_attributes(body, runs)
             if old_tokens != new_tokens:
-                _apply_text_diff(self.body, old_tokens, new_tokens, wanted)
+                _apply_text_diff(self.body, old_tokens, new_tokens, wanted, apart)
                 changed = True
             # Formatting: compare ranges per attribute and value.
             current_tokens, current_attrs = self.body_tokens()
@@ -608,7 +610,7 @@ class _Mirror:
         self.tokens[at:at] = items
 
 
-def _apply_text_diff(text, old: list, new: list, attributes: list[dict] | None) -> None:
+def _apply_text_diff(text, old: list, new: list, attributes: list[dict] | None, apart: int = 64) -> None:
     """Turn ``old`` into ``new`` on a Y.Text with inserts and deletes where they differ."""
     mirror = _Mirror(text, old)
     start = 0
@@ -619,7 +621,7 @@ def _apply_text_diff(text, old: list, new: list, attributes: list[dict] | None) 
     while old_end > start and new_end > start and old[old_end - 1] == new[new_end - 1]:
         old_end -= 1
         new_end -= 1
-    if old_end - start > 64 and new_end - start > 64:
+    if old_end - start > apart and new_end - start > apart:
         # Several separate changes (a replace-all, an import): keep the text in between.
         matcher = difflib.SequenceMatcher(None, old[start:old_end], new[start:new_end], autojunk=False)
         shift = start

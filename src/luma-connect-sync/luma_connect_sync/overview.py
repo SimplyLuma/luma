@@ -100,9 +100,10 @@ class Overview:
             return {}                           # GetState says it
 
     def _held(self, kind: str) -> dict | None:
-        """Why a data type doesn't sync because of whose it is, as a category's problem. Being checked passes by itself."""
+        """Why a data type doesn't sync because of whose it is, as a category's problem. Being checked passes by itself, and
+        what the person keeps here is none."""
         owners = getattr(self.sync, "owners", None)
-        reason = owners.reason(kind) if owners is not None else ""
+        reason = owners.reason(kind) if owners is not None and not owners.kept(kind) else ""
         return {"reason": reason, "detail": owners.held(kind)} if reason and (reason != device_data.CHECKING or owners.problem) else None
 
     # ------------------------------------------------------------ devices
@@ -173,7 +174,8 @@ class Overview:
                 if cid == "continue":
                     row["enabled"] = bool(settings["enabled"])
                     row["problem"] = self._held("continue") if settings["enabled"] else None
-                    row["state"] = "own" if not settings["enabled"] else "held" if row["problem"] else "ok"
+                    owners = getattr(self.sync, "owners", None)
+                    row["state"] = "own" if not settings["enabled"] else "held" if owners is not None and owners.reason("continue") else "ok"
                     for m in members:
                         row["devices"][m["device"]] = row["state"] if m["this_device"] else None
                 else:
@@ -215,7 +217,8 @@ class Overview:
                     if row["state"] == "held":
                         row["problem"] = self._held(cid if cid in device_data.TYPES else "settings")
                     elif cid == "app_data" and row["state"] not in {"soon", "own", "paused"} and not row["problem"] \
-                            and getattr(self.sync, "owners", None) is not None and "sign_ins" in self.sync.owners.rows():
+                            and getattr(self.sync, "owners", None) is not None \
+                            and self.sync.owners.rows().get("sign_ins", {"local_count": 0}).get("local_count") != 0:
                         row["problem"] = self._held("sign_ins")         # they have no category of their own
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet

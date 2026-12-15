@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.72.experiment%{?dist}
+Release:        0.73.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -79,6 +79,8 @@ install -D -m 0755 bin/luma-connect-device %{buildroot}%{_bindir}/luma-connect-d
 install -D -m 0755 bin/luma-connect %{buildroot}%{_bindir}/luma-connect
 install -D -m 0755 bin/luma-connect-daemon %{buildroot}%{_bindir}/luma-connect-daemon
 install -D -m 0644 data/org.projectluma.Connect.desktop %{buildroot}%{_datadir}/applications/org.projectluma.Connect.desktop
+# A click on a notification opens the app through it.
+install -D -m 0644 data/org.projectluma.Connect.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Connect.service
 install -D -m 0644 data/org.projectluma.Connect1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Connect1.service
 install -D -m 0644 data/client.json %{buildroot}%{_sysconfdir}/luma-connect/client.json
 # D-Bus activation runs the daemon under systemd, never beside it.
@@ -105,11 +107,13 @@ glib-compile-schemas native-signin-schemas
 signin_root=$(mktemp -d)
 mkdir -p "$signin_root"/{config,data,cache,state,runtime,captures}
 chmod 0700 "$signin_root/runtime"
+for smoke in native_signin_ui_smoke native_paused_ui_smoke; do
 timeout 120s xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- env \
   HOME="$signin_root" XDG_CONFIG_HOME="$signin_root/config" XDG_DATA_HOME="$signin_root/data" \
   XDG_CACHE_HOME="$signin_root/cache" XDG_STATE_HOME="$signin_root/state" XDG_RUNTIME_DIR="$signin_root/runtime" \
   GSETTINGS_SCHEMA_DIR="$PWD/native-signin-schemas" GSETTINGS_BACKEND=keyfile GSK_RENDERER=cairo PYTHONPATH=. \
-  LUMA_CONNECT_SMOKE_OUTPUT="$signin_root/captures" %{__python3} tests/native_signin_ui_smoke.py
+  LUMA_CONNECT_SMOKE_OUTPUT="$signin_root/captures" %{__python3} tests/$smoke.py
+done
 rm -rf "$signin_root"
 # Connect shows the phone's notifications here, so Settings must list it.
 grep -qx 'X-GNOME-UsesNotifications=true' \
@@ -125,6 +129,7 @@ node shell/test-notification-export.mjs
 %{_bindir}/luma-connect
 %{_bindir}/luma-connect-daemon
 %{_datadir}/applications/org.projectluma.Connect.desktop
+%{_datadir}/dbus-1/services/org.projectluma.Connect.service
 %{_datadir}/dbus-1/services/org.projectluma.Connect1.service
 %dir %{_sysconfdir}/luma-connect
 %config(noreplace) %{_sysconfdir}/luma-connect/client.json
@@ -139,6 +144,10 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
+* Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.73.experiment
+- Luma Connect lists what isn't syncing because of its account; a click on its
+  notification opens the app.
+
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.72.experiment
 - Connect: pages laid out for a TV, a proper name suggested for this computer,
   and nothing read or redrawn while the window is not shown.

@@ -100,7 +100,8 @@ button.nt-phone-card > box { border-spacing: 4px; }
 .notes-picture-style .luma-segment > button { min-height: 28px; padding: 0 12px; font-size: 12px; }
 
 /* Capture view (Take Photo / Scan Documents): a photographic region over the note. */
-.nt-capture { background-color: @luma_island; }
+/* Opaque in every look: the island's own tone is a few percent of white in the dark one. */
+.nt-capture { background-color: @window_bg_color; background-image: linear-gradient(@luma_island, @luma_island); }
 .nt-capture.lumaui-media { background-color: @luma_media_scrim; }
 .nt-capture-top { padding: 10px 12px 6px; }
 .nt-capture-stage { margin: 0 12px; }

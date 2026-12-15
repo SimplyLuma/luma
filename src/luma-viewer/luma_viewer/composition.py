@@ -992,11 +992,25 @@ class ViewerUI:
             span.set_attributes(attrs);self.live_layer.put(span,x,y)
 
     def _connect_detector(self,span,kind,text):
-        click=Gtk.GestureClick(button=1)
-        def tapped(_g,_n,_x,_y):
-            selected,*_bounds=span.get_selection_bounds()
-            if not selected:self._detector_menu(span,kind,text)
-        click.connect('released',tapped);span.add_controller(click)
+        # A selectable label claims the press for its own selection, which
+        # cancels every other click gesture on it. Watch the plain events: a
+        # press and release in one place, with nothing selected, is a click.
+        watch=Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        pressed=[None]
+        def seen(controller,_event):
+            # PyGObject hands the signal's own event over as None.
+            event=controller.get_current_event();at=event.get_event_type()
+            if at in (Gdk.EventType.BUTTON_PRESS,Gdk.EventType.TOUCH_BEGIN):
+                primary=at==Gdk.EventType.TOUCH_BEGIN or event.get_button()==1
+                pressed[0]=event.get_position()[1:] if primary else None
+            elif at==Gdk.EventType.TOUCH_CANCEL:pressed[0]=None
+            elif at in (Gdk.EventType.BUTTON_RELEASE,Gdk.EventType.TOUCH_END) and pressed[0]:
+                start,end=pressed[0],event.get_position()[1:];pressed[0]=None
+                selected,*_bounds=span.get_selection_bounds()
+                if not selected and not span.drag_check_threshold(*map(round,(*start,*end))):
+                    self._detector_menu(span,kind,text)
+            return Gdk.EVENT_PROPAGATE
+        watch.connect('event',seen);span.add_controller(watch)
 
     def _detector_menu(self,anchor,kind,text):
         choices={'date':(('calendar','Add to Calendar','calendar'),),

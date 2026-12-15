@@ -29,6 +29,20 @@ modules:
     subdir: src/luma-tide
     config-opts:
       - --buildtype=release
+    modules:
+      # Tags and lengths of songs on this device (luma_tide/metadata.py).
+      - name: python-mutagen
+        buildsystem: simple
+        build-commands:
+          - install -d /app/lib/python3.14/site-packages
+          - cp -a --no-preserve=ownership mutagen /app/lib/python3.14/site-packages/
+          - python3 -m compileall -q -f -j0 --invalidation-mode checked-hash /app/lib/python3.14/site-packages/mutagen
+          - python3 -c 'import sys; sys.path.insert(0, "/app/lib/python3.14/site-packages"); import mutagen, mutagen.flac, mutagen.id3, mutagen.mp4'
+          - install -Dm644 COPYING /app/share/licenses/org.projectluma.Tide/dependencies/mutagen/COPYING
+        sources:
+          - type: archive
+            url: https://files.pythonhosted.org/packages/df/70/1675da133ea92227da41bf5b24e1c66be597ff736a1533ade41da986852f/mutagen-1.48.1.tar.gz
+            sha256: 8f95637ab9f6f305cec6bd1294e197debe207998e3e068596563c74f86b0a173
     post-install:
       - mv /app/bin/org.projectluma.Tide /app/bin/luma-tide-real
       - printf '#!/bin/sh\nexec python3 -m luma_appkit.migration_startup luma-tide-real "$@"\n' > /app/bin/org.projectluma.Tide

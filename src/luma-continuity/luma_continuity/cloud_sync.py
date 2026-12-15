@@ -137,6 +137,9 @@ class CloudSync:
         try:
             if arguments == ['status', '--json']: request = {'operation':'status','values':{}}
             elif arguments == ['push']: request = {'operation':'sync','values':{}}
+            elif len(arguments) == 7 and arguments[0] in {'adopt', 'keep'}:
+                request = {'operation':'library','values':{'choice':arguments[0],'account':arguments[2],'device':arguments[4],
+                                                           'services':arguments[6].split(',')}}
             elif arguments == ['invite']: request = {'operation':'invite','values':{}}
             elif len(arguments) == 3 and arguments[0] == 'service':
                 request = {'operation':'service','values':{'id':arguments[1],'enabled':arguments[2]=='on'}}
@@ -192,6 +195,11 @@ class CloudSync:
     def sign_out(self, device, callback):
         arguments = ['sign-out'] + (['--device', device] if device else [])
         self._run(arguments, 120, lambda code, problem, out: (callback(problem, out), False)[1])
+
+    def answer(self, choice, shown, services, callback):
+        """The answer to "Sync what’s on this computer?": "adopt" or "keep", for what was shown. callback(problem)."""
+        self._run([choice, '--account', shown['account'], '--device', shown['device'], '--services', ','.join(services)], 300,
+                  lambda code, problem, _out: (callback(problem), False)[1])
 
     def sync_now(self, callback):
         self._run(['push'], 300, lambda code, problem, _out: (callback(problem), False)[1])

@@ -346,6 +346,11 @@ class DepotShell(AppWindow):
 
     def _set_body(self, widget: Gtk.Widget) -> None:
         self._body_waits = False
+        focus = self.get_focus()
+        if focus is not None and focus.is_ancestor(self.frame):
+            # GTK would hand the focus to whatever control is next, such as a row's hidden Uninstall.
+            # The page itself takes it: Tab goes on into the page, the arrow keys scroll it.
+            self.scroller.grab_focus()
         while (child := self.frame.get_first_child()) is not None:
             self.frame.remove(child)
         self.frame.append(widget)

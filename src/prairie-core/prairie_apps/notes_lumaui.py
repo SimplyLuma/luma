@@ -118,7 +118,7 @@ class _KeptToast:
 class _SaveStatusBridge:
     """The existing save controller reports through Notes' visible kit parts."""
     def __init__(self, window):
-        self.window, self.error = window, None
+        self.window, self.error, self.held = window, None, ''
 
     def pending(self):
         if self.window.fixture and self.window.current:
@@ -130,6 +130,22 @@ class _SaveStatusBridge:
 
     def saved(self, *_args):
         self.error = None
+        if self.window.fixture:
+            return
+        from .connect_library import ask_held
+        ask_held('notes', self._held)
+
+    def _held(self, held):
+        """Saved here but not synced: said once, when a page opens or is saved. May come later than the save."""
+        from .connect_library import passing
+        if getattr(self.window, '_closed', False):
+            return
+        if held and held != self.held and not passing('notes', held):
+            Toast.show(self.window.document_host, held, kind='error')
+        self.held = held
+        if held and getattr(self.window, 'live', None) is not None:
+            # A page open in live editing when another account signed in: it goes on as a saved page only.
+            GLib.idle_add(lambda: self.window.live.close_page() and GLib.SOURCE_REMOVE)
 
     def failed(self, message):
         if message != self.error:
@@ -540,13 +556,14 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self.light.set_name("nt-light")
         self.document_layers = Gtk.Overlay(hexpand=True, vexpand=True)
         island.append(self.document_layers)
-        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.document_layers.set_child(document)
-        self.document_layers.add_overlay(self.light)
-        self.document_layers.set_measure_overlay(self.light, False)
+        # An overlay's layers are drawn in the order they are added: the page's light and grain first, so the text,
+        # the pictures and the ink over them keep their own colours. Only the document says how big it must be.
+        self.document_layers.set_child(Gtk.Box())
         self.grain = _NotesGrain()
-        self.document_layers.add_overlay(self.grain)
-        self.document_layers.set_measure_overlay(self.grain, False)
+        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for layer in (self.light, self.grain, document):
+            self.document_layers.add_overlay(layer)
+            self.document_layers.set_measure_overlay(layer, layer is document)
         self.canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
                               margin_top=32, margin_bottom=140, margin_start=40, margin_end=40)
         self.canvas.set_name("nt-page")
@@ -605,6 +622,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             self.page.watch_sync_status()
         self.buffer, self.editor = self.page.buffer, self.page.view
         self.editor.connect('notify::has-focus', self._format_focus)
+        self.editor.connect_after('move-cursor', lambda *_: self._queue_caret_view())
+        self.buffer.connect('end-user-action', lambda *_: self._queue_caret_view())
         self.editor.set_name("nt-doc")
         apply_type(self.editor, "body")
         self.editor.set_vexpand(False)
@@ -652,6 +671,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self._caret_held = self._scrolled_at = 0
         for adjustment in (self.body_scroll.get_hadjustment(), self.body_scroll.get_vadjustment()):
             adjustment.connect("value-changed", self._caret_holds_still)
+        self._page_shown = 0.0
+        self.body_scroll.get_vadjustment().connect("notify::page-size", self._room_changed)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))
@@ -696,6 +717,70 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
         ok, at = view.compute_point(scroller, Graphene.Point().init(x, y))
         return bool(ok) and -rect.height < at.y < scroller.get_height() and -8 < at.x < scroller.get_width()
+
+    # ── the note follows the typing ──
+    CARET_CLEARANCE = 16            # pixels between the caret and the bar or the window's sides
+
+    def _room_changed(self, adjustment, _pspec):
+        """The on-screen keyboard came up (or the window shrank): a caret that was in sight stays in sight."""
+        before, self._page_shown = self._page_shown, adjustment.get_page_size()
+        if self._page_shown < before and self.editor.has_focus():
+            at = self._caret_at()
+            if at is not None and at[1] < before:
+                self._queue_caret_view()
+
+    def _caret_at(self):
+        """The caret over the note's scroller: (x, top, bottom) in its pixels."""
+        view, buffer = self.page.view, self.buffer
+        rect = view.get_iter_location(buffer.get_iter_at_mark(buffer.get_insert()))
+        x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
+        ok, top = view.compute_point(self.body_scroll, Graphene.Point().init(x, y))
+        ok2, low = view.compute_point(self.body_scroll, Graphene.Point().init(x, y + rect.height))
+        return (top.x, top.y, low.y) if ok and ok2 else None
+
+    def _queue_caret_view(self):
+        """After typing or a move of the caret by key: once the note is laid out (two frames on), _caret_view."""
+        scroller = getattr(self, 'body_scroll', None)
+        if scroller is None or not scroller.get_mapped() or not self.editor.has_focus():
+            return
+        waiting, self._caret_wait = getattr(self, '_caret_wait', None), 0
+        if waiting is not None:
+            return
+
+        def tick(_widget, _clock):
+            self._caret_wait += 1
+            if self._caret_wait < 2:
+                return GLib.SOURCE_CONTINUE
+            self._caret_wait = None
+            self._caret_view()
+            return GLib.SOURCE_REMOVE
+        scroller.add_tick_callback(tick)
+
+    def _caret_view(self):
+        """Scroll the least way that shows the caret's line between the pane's top and the bar. The view in
+        the scroller never scrolls itself (it is as tall as its text), so GTK leaves this to the window. Only
+        typing and the keys ask for it: not a zoom, a pan, another device's edit or a tap."""
+        ink, scroller = self.page.ink, self.body_scroll
+        touch = ink.touch
+        if (not self.editor.has_focus() or ink.frame.pinch_from is not None or ink.frame.focus is not None
+                or (touch is not None and touch.fingers)):
+            return
+        at = self._caret_at()
+        if at is None:
+            return
+        x, top, low = at
+        gap, width, height = self.CARET_CLEARANCE, scroller.get_width(), scroller.get_height()
+        bar = self.format_toolbar
+        if bar.get_visible():
+            ok, box = bar.bar.compute_bounds(scroller)
+            if ok and box.get_height() > 0:
+                height = min(height, box.get_y())
+        dy = max(0.0, low - (height - gap))
+        dy = dy or min(0.0, top - gap)
+        dx = max(0.0, x - (width - gap)) or min(0.0, x - gap)
+        for adjustment, d in ((scroller.get_hadjustment(), dx), (scroller.get_vadjustment(), dy)):
+            if abs(d) > 0.5:
+                adjustment.set_value(round(adjustment.get_value() + d))
 
     def _scrolling(self) -> bool:
         return GLib.get_monotonic_time() - getattr(self, "_scrolled_at", 0) < SCROLL_QUIET_MS * 1000
@@ -1107,10 +1192,9 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
                  BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
                  BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                  self.insert_item]
-        if not ink.has_pen():
-            # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
-            after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
-                                        on_activate=lambda: ink.set_markup(False))]
+        # Done is the way back to typing for a finger (a tap on the text is too; a note may have none).
+        after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                    on_activate=lambda: ink.set_markup(False))]
         return before, after
 
     def _sync_lasso_actions(self):
@@ -1214,7 +1298,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             self.page.ink.block_layout = self.document_layout
 
     def _show_tools(self):
-        self.style_picker = BarMenu("Text", self._style_menu, name="Paragraph style")
+        self.style_picker = BarMenu("Text", panel=lambda: self._style_choices('nt-style-', closes=True),
+                                    name="Paragraph style")
         items = [self.style_picker, SEPARATOR]
         for style, icon, label in (("bold", "bold", "Bold"), ("italic", "italic", "Italic"),
                                    ("strike", "strikethrough", "Strikethrough"),
@@ -1377,13 +1462,32 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         menu.popup(anchor)
         href.grab_focus()
 
+    BLOCK_STYLES = (("heading", "Heading"), ("text", "Text"), ("quote", "Quote"))
+
+    def _block_style(self):
+        """The style of the paragraph the caret is in."""
+        block = self.page.block_of_line(self.page.cursor_line())
+        return 'heading' if block & {'heading', 'heading-1'} else 'quote' if 'quote' in block else 'text'
+
+    def _style_choices(self, prefix, **options):
+        """The paragraph styles as chips, the caret's one raised: in the bar, and in the phone's Aa."""
+        from luma_appkit import PanelChoices
+        styles = PanelChoices(self.BLOCK_STYLES, selected=self._block_style(), on_choose=self._set_block_style,
+                              document_style=True, **options)
+        styles.set_name(prefix + 'styles')
+        for style, chip in styles.buttons.items():
+            chip.set_name(prefix + style)
+        return styles
+
     def _style_menu(self, anchor=None):
+        """The same over a selection, where no bar can grow."""
+        now = self._block_style()
         menu = FloatingMenu(["Style"] + [
-            MenuItem(label, on_activate=lambda s=style: self._set_block_style(s))
-            for style, label in (("heading", "Heading"), ("text", "Text"), ("quote", "Quote"))
+            MenuItem(label, selected=style == now, on_activate=lambda s=style: self._set_block_style(s))
+            for style, label in self.BLOCK_STYLES
         ], label="Paragraph style")
         menu.set_name("nt-style-menu")
-        menu.popup(anchor or self.style_picker.widget, align="start")
+        menu.popup(anchor or self.selection_style_picker.widget, align="start")
         self._label_menu_controls({"Heading": "nt-style-heading", "Text": "nt-style-text", "Quote": "nt-style-quote"})
 
     def _set_block_style(self, style):

@@ -15,6 +15,11 @@
   <url type="homepage">https://simplyluma.com/apps/connect</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.68.0" date="2026-12-14">
+      <description>
+        <p>Luma Connect says when something isn’t syncing because of its account, and asks before it adds things from this device.</p>
+      </description>
+    </release>
     <release version="0.67.0" date="2026-12-13"><description><p>Luma Connect is laid out for a TV, suggests a proper name for this computer, and rests while its window is not shown.</p></description></release>
     <release version="0.66.1" date="2026-12-06"><description><p>Fixed Connect closing at start.</p></description></release>
     <release version="0.66.0" date="2026-11-28"><description><p>Redesigned: your account, an overview of what syncs to each device, and a page for every device.</p></description></release>

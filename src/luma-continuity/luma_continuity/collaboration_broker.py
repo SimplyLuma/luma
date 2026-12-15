@@ -13,6 +13,8 @@ import threading
 
 APPS = {'org.projectluma.Notes': {'note'}, 'org.projectluma.Tasks': {'task', 'list'},
         'org.projectluma.Contacts': set()}
+# Whose library an app may ask about (GetLibraryNotice).
+LIBRARIES = {'org.projectluma.Notes': 'notes'}
 PREFIX = '/api/hub/sync/collaboration'
 DOCUMENT = re.compile(r'^/documents/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/(invite|accept|revoke|content|comments|remove|restore|transfer))?$')
 
@@ -84,6 +86,12 @@ class CollaborationBroker:
         return {'handles': sorted({record.handle.casefold() for record in load_contacts()
                                    if record.favourite and record.handle})[:128]}
 
+    @staticmethod
+    def library(app):
+        """Why the app's library isn't syncing, for its window; the record itself stays on the host."""
+        from prairie_apps.connect_library import why_held
+        return {'held': why_held(LIBRARIES[app]) if app in LIBRARIES else ''}
+
     def request(self, app, method, path, body):
         from prairie_apps.connect_sync import HubClient, hub_url
         document = route(app, method, path, body)
@@ -114,7 +122,8 @@ class CollaborationBroker:
             app = self.authenticate(connection, sender)
             context = method == 'GetCollaborationContext'
             favorites = method == 'GetCollaborationFavorites'
-            if context or favorites:
+            library = method == 'GetLibraryNotice'
+            if context or favorites or library:
                 if values: raise Refused('Context has no input.')
             else:
                 if method != 'CollaborationRequest': raise Refused('Unknown operation.')
@@ -129,7 +138,8 @@ class CollaborationBroker:
         def work():
             from prairie_apps.connect_sync import HubResponseError
             try:
-                reply = self.context(app) if context else (self.favorites(app) if favorites else {'result': self.request(app, verb, path, body)})
+                reply = self.library(app) if library else self.context(app) if context else (
+                    self.favorites(app) if favorites else {'result': self.request(app, verb, path, body)})
             except HubResponseError as error:
                 reply = {'error': {'status': error.status, 'detail': error.detail,
                                    'retry_after': error.retry_after, 'code': error.code}}

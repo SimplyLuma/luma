@@ -495,8 +495,26 @@ class DeviceDataTests(AccountsBase):
         rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
         self.assertEqual({row["problem"]["reason"] for row in rows.values() if row["state"] == "held"}, {"owner-unknown"})
         self.assertIn("may belong", rows["passwords"]["problem"]["detail"])     # under its name in Luma Connect
-        for kind in ("", *device_data.SECRETS):
-            self.sync.claim_device_data(kind)
+        device, held = self.sync.state()["this_device"], self.sync.state()["held"]
+        self.assertTrue(held["passwords"]["answers"])
+        for answer, kinds, of in (("adopt", ["passwords"], "another sign-in"), ("keep", ["passwords", "nonsense"], device), ("yes", ["passwords"], device)):
+            with self.assertRaises(SyncStateError):
+                self.sync.answer_device_data(answer, kinds, of)
+        self.assertEqual(self.sync.state()["held"], held)
+        self.assertEqual(self.sync.answer_device_data("keep", ["passwords", "wifi"], device), ["passwords", "wifi"])
+        self.cycles()
+        self.assertEqual({kind for kind, row in self.sync.state()["held"].items() if row.get("answer") == "keep"}, {"passwords", "wifi"})
+        rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
+        self.assertEqual((rows["passwords"]["state"], rows["passwords"]["problem"]), ("held", None))
+        self.assertEqual(held["sign_ins"]["local_count"], 0)        # named too: the account's don't come in either
+        with self.assertRaises(SyncStateError):
+            self.sync.answer_device_data("adopt", sorted(held), device)
+        self.assertEqual({kind for kind in held if self.sync.owners.reason(kind)}, set(held), "nothing, not even the others")
+        others = sorted(set(held) - set(device_data.SECRETS))
+        self.assertEqual(self.sync.answer_device_data("adopt", others, device), others)
+        self.cycles()
+        self.assertEqual(set(self.sync.state()["held"]), set(device_data.SECRETS))
+        self.assertEqual(self.sync.answer_device_data("adopt", sorted(device_data.SECRETS), device), sorted(device_data.SECRETS))   # changed their mind
         self.cycles()
         self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
 

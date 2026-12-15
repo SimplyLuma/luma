@@ -697,6 +697,24 @@ class NotesWindow(AppWindow):
         if getattr(self, "live", None) is not None:
             self.live.close_page()
             self.page.live_caret = None
+        self._drop_history()
+
+    # Undo while the page is not live (notes_live.PageHistory); None: not needed yet, or live.
+    history = None
+
+    def _drop_history(self) -> None:
+        history, self.history = self.history, None
+        if history is not None:
+            history.close()
+
+    def _page_history(self):
+        from . import notes_crdt
+        if self.history is None and self.current is not None and notes_crdt.available():
+            from .notes_live import PageHistory
+            self.history = PageHistory(self)
+            if hasattr(self.buffer, "set_enable_undo"):
+                self.buffer.set_enable_undo(False)
+        return self.history
 
     def _open_note(self, note: Note) -> None:
         self._flush_save()
@@ -1050,6 +1068,9 @@ class NotesWindow(AppWindow):
             self._title_cleared_here = True      # the person emptied the title (not another device)
         if self.live is not None and self.live.page is not None:
             self.live.page.local_changed()
+        if self.live is None or self.live.active() is None:
+            if (history := self._page_history()) is not None:
+                history.changed()
         self.save_status.pending()
         now = GLib.get_monotonic_time()
         if not self._dirty_since:
@@ -1278,6 +1299,7 @@ class NotesWindow(AppWindow):
         """The open page is live: undo goes through its document from here on."""
         if hasattr(self.buffer, "set_enable_undo"):
             self.buffer.set_enable_undo(False)
+        self._drop_history()
         self.page.live_caret = live.caret_moved
         self.live_peers(live)
 
@@ -1460,6 +1482,7 @@ class NotesWindow(AppWindow):
         finally:
             self.loading = False
         self._page_note_id = stored.id
+        self._drop_history()                       # its steps are for the page that was shown before
         self._saved_state = self._page_state()
         self._title_cleared_here = False
         self.save_status.saved(_last_saved_label(stored.modified_at))
@@ -2017,6 +2040,10 @@ class NotesWindow(AppWindow):
             if control and key.lower() == "z" and live is not None:
                 # Undo on a live page undoes what was typed here, never another device's typing.
                 live.undo_step(redo=shift)
+                return True
+            if control and key.lower() == "z" and self.history is not None:
+                self.history.step(redo=shift)
+                self._content_changed()
                 return True
             if control and key.lower() == "z" and hasattr(self.buffer, "undo"):
                 if shift:

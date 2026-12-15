@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import unquote, urlparse
 
-from .metadata import CancelledScan, MetadataReader, default_reader
+from .metadata import CancelledScan, MetadataReader, MutagenMetadataReader, default_reader
 from .model import LibraryStore, SourceState
 
 AUDIO_EXTENSIONS = {
@@ -41,6 +41,7 @@ class LibraryIndexer:
     ) -> None:
         self.store = store
         self.reader = reader or default_reader()
+        self.reads_tags = isinstance(self.reader, MutagenMetadataReader)
         worker_count = workers or min(4, max(1, (os.cpu_count() or 2) // 2))
         self._worker_count = worker_count
         self._workers = concurrent.futures.ThreadPoolExecutor(

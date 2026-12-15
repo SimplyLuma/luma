@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 """Desktop Mods delivered as signed OSTree refs: offers, the build for the running OS, download, removal."""
+import contextlib
+import io
 import hashlib
 import json
 import os
@@ -282,16 +284,26 @@ class Engine(Base):
                 mock.patch.object(engine, "PARKED", parked), \
                 mock.patch.object(engine, "image_loops", lambda path: sorted(loops)), \
                 mock.patch.object(engine, "release_image", lambda path: engine.image_loops(path)), \
+                mock.patch.object(engine, "LOCK", self.root / "lock"), \
+                mock.patch.object(engine, "STATE", self.root / "state"), \
+                mock.patch.object(engine, "run") as run, \
                 mock.patch.object(engine, "detached_processes", lambda: ["42:systemd-userwor:/lib/systemd/systemd-userwork"]):
             engine.finish(journal, record("hyprland", self.delivered, b"layer"))
+            # Looked after from then on: no other change or restart is needed to get the space back.
+            self.assertEqual(run.call_args.args, ("systemctl", "start", "--no-block", "luma-mod-free.timer"))
             self.assertEqual(journal.record["result"], "done")
             self.assertEqual(journal.record["image_held"]["loops"], ["/dev/loop0"])
             self.assertFalse((self.delivered / "hyprland.raw").exists())
             self.assertEqual((parked / "hyprland.raw").read_bytes(), b"layer")
-            self.assertEqual(engine.free_parked(), [])
-            loops.clear()
-            self.assertEqual(engine.free_parked(), ["hyprland.raw"])
+            run.reset_mock()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(engine.main(["free"]), 0)
+                self.assertTrue((parked / "hyprland.raw").exists())
+                run.assert_not_called()
+                loops.clear()
+                self.assertEqual(engine.main(["free"]), 0)
             self.assertFalse(parked.exists())
+            self.assertEqual(run.call_args.args, ("systemctl", "stop", "--no-block", "luma-mod-free.timer"))
 
     def test_image_loops_match_by_losetup_associated(self):
         result = subprocess.CompletedProcess([], 0, stdout="/dev/loop3\n", stderr="")

@@ -2,20 +2,20 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "142deef66d1f180e77c8ecb43a5d23bca632a3a266701acb5bbe64874f88d512"
+      "manifest_sha256": "5eb0bed3fd69a87a5e65bf86b1fd283c2fb0a9f1790990fa127a0f486a52f1d3"
     },
     "x86_64": {
-      "manifest_sha256": "3ecbfa2b616c496e8fee8dd2da22fff8197cbb7c00a78d529d67f64213115c8b"
+      "manifest_sha256": "5280c02bc50f1bd6c344a78feb55df5fb9cf00dd8bec2503aafe558a3b7292c3"
     }
   },
   "applications": {
     "com.rhyme.viola": {
       "commits": {
-        "aarch64": "80dc5b78a557f62d02e3483ad309e2ad7728ac653365852ba0531028ad8548ab",
-        "x86_64": "7e4384ec65aa9a2e384d7a98de97b42663a55d95d78b84126b1ceaf5c48228df"
+        "aarch64": "1e70396ad12c17319e52c3ac6c840f87d2e900d7e88d3ce8c797c7ee38b7d258",
+        "x86_64": "251024c2150fd82fd9a90873dd244532b907614541c7ba1c5aa8008797329810"
       },
-      "source_sha256": "e884032d9702d60396fcb062004b318156f8a2f56cd026be56a210d9d7ce1379",
-      "version": "0.2.10.42"
+      "source_sha256": "effd391bf75caf7a78f0a783c3f36e348a7218c87bafb0570fa268cc6a0f97be",
+      "version": "0.2.10.43"
     },
     "io.luma.Monitor": {
       "commits": {
@@ -43,19 +43,19 @@
     },
     "org.projectluma.Calendar": {
       "commits": {
-        "aarch64": "dac04e1915d60c593de57bd95feca72532be447518dc9befb6431df904c71d03",
-        "x86_64": "f44899c7b993d8d43d8443db9b5bd2a80649d2c314c16fc4db5f52b5e7b99f70"
+        "aarch64": "262a87e20197be1dc8b541102350a4f2c37facb78b3260464bc1db83275d4b18",
+        "x86_64": "b022ee6f975a6b74b8b91b7fda197edc06681fc4ca0fdfff4b9e71cf8153ff24"
       },
-      "source_sha256": "972bd72714de34834c2a8cb6ab6caf828a30f7971b47135e8e37ec75c79f8fc6",
-      "version": "0.1.12"
+      "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
+      "version": "0.1.13"
     },
     "org.projectluma.Camera": {
       "commits": {
-        "aarch64": "5c9dcb4f33b3a33e9ae460e527323cccafe60ae3795f8c3686e29bf6580dae72",
-        "x86_64": "38d49ae34d3a24c0251ff5769624d1b2843c5ddd93a00c4098210d776f9a6dc2"
+        "aarch64": "b21bf49cf80a71bdea3b79b4fdf52298f61e8069f74fff055c9a7ba3ffd7c61f",
+        "x86_64": "2f48684bf2b33ef8daeacc201e0d5b5e401a5f6b82a1eeba3a45da5de63aee0f"
       },
-      "source_sha256": "f4d1c57731e6962be5056aca8186d26765e85a4ce689069c1faaada33171da88",
-      "version": "0.1.12"
+      "source_sha256": "0eab49b23506e570993efc67b3460494070c64bfbfa153f69fb257beb489eaa3",
+      "version": "0.1.13"
     },
     "org.projectluma.Charlie": {
       "commits": {
@@ -67,35 +67,35 @@
     },
     "org.projectluma.Clock": {
       "commits": {
-        "aarch64": "8b97a62f9443d6d01d6ba23d0d11218386b8cfc2ed4b4e15590bfe1f0ed41a5b",
-        "x86_64": "e188305f8d222a9d95d1465bc913dbae5acd249e87e3f0d203850d41f35b4266"
+        "aarch64": "cfa82e9d9f7f0bfe39e049f74dc1902ccaa75096a11ca31bcf401c59b7aa4f32",
+        "x86_64": "b485c1d68b4ad98103aea5d53d037428559910f23000c61f11d5bd8dc051301c"
       },
-      "source_sha256": "f568bc166a575c83cbff873a653fee4f2ca52207ea0cd480c3ee70d1f9118282",
-      "version": "0.1.12"
+      "source_sha256": "3d09f3da9bdc374acc6009bd172961c4c70e1dbec72ba6257d8e2f0a10a7966f",
+      "version": "0.1.13"
     },
     "org.projectluma.Connect": {
       "commits": {
-        "aarch64": "f30e98448518484d1b8b604802ef2ebd92457030c0ca573f64bc5ce666c9bcd5",
-        "x86_64": "d34031150df730602d0ab7386262594d99f06aaeb1d76f18558fe68c614501e7"
+        "aarch64": "a246ce2925012dd353977a7ba777512e82f15a94c097fa7c038d749f316a877c",
+        "x86_64": "643839e262b7fd8b944681bf1a1f1fc25d433a6be0215f6dcfab482a831f8800"
       },
-      "source_sha256": "f10b0c176973a7b9f4ef8c5f1200d0eb6cdee97a6ea7d9b54bb329bea1b518d7",
-      "version": "0.67.0"
+      "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
+      "version": "0.68.0"
     },
     "org.projectluma.Contacts": {
       "commits": {
-        "aarch64": "7eadc7557eff5a5583c0445538b3f6124bb6bfd7da3f9c5698da417fafcaf60e",
-        "x86_64": "8b1d726f64ff90da83bb7eded2648b37d7c89777e2b8f1f8322525103f25c77c"
+        "aarch64": "0ff11602fb318cd81b691df234aec113461477a6bf9ee87015d67eed5a796adb",
+        "x86_64": "5a0c2bb278a45c2146fc8c520afc23ee09cdc94997d0e05b2621d5855750bb31"
       },
-      "source_sha256": "3b34d388a93c7136622733d15df121fa54001cd6af320536b7795bc31c3e98db",
-      "version": "0.1.12"
+      "source_sha256": "48ee23c22c7274b18f51c684537465280411d87c650a621668ace7a00b651492",
+      "version": "0.1.13"
     },
     "org.projectluma.Depot": {
       "commits": {
-        "aarch64": "425cde3d123b4d57a209471ff576026e208dbae130773d93e9f3135345f93304",
-        "x86_64": "39c3abefbb4ac480217cb68bf55d4a4bd05b9f66ab7e1f7c2a802cb489cf0195"
+        "aarch64": "b061442f98576d4a14cf1d904a8e3abfa4c0bc9ba6a62422f498a4552c2f82e6",
+        "x86_64": "8696d294cd2f74493c403752f2b4dc4aeb136f2d51011b308261cbbd7b1e4e26"
       },
-      "source_sha256": "604cea0eb78f77c0d366436f67396437cfd438897dae396153d0f0c575421096",
-      "version": "0.1.22"
+      "source_sha256": "66dbc57ded6ff2dfa9284c063b76bc54b28f5e8e980860901c60a9b75da7e131",
+      "version": "0.1.23"
     },
     "org.projectluma.Imager": {
       "commits": {
@@ -114,83 +114,83 @@
     },
     "org.projectluma.Messages": {
       "commits": {
-        "aarch64": "8d99b5a1df8ec4c780dd4a5c15580c5e3ef316c949ff4e9076f5d90b6f05f06a",
-        "x86_64": "34efc281014253b159d16afd425e8fe9d5b838697b10e353ba5ebd0b076ada10"
+        "aarch64": "14a1856eb9dcd7f0f09917dcaa8c7a066630a4dc794f85000d4c0e779c662c60",
+        "x86_64": "79bad3256529afcb661418ae4e5a3de4e5e95dfdb9bf3328958d8324778ae4af"
       },
-      "source_sha256": "d4de7ceedfdadfe1f92de4da4278391c6f2eb039dcece6ac1897c24a0935220b",
-      "version": "0.1.14"
+      "source_sha256": "7e773f7bbc65d96ba71a22b44cec17e6ca165b5d36c8ef0778f91e16ec94702f",
+      "version": "0.1.15"
     },
     "org.projectluma.Mods": {
       "commits": {
-        "aarch64": "658156bc37aa5ff13344c32659414f341575124ed932bfa94c8a749fdfc89669",
-        "x86_64": "ccab109b4bd3f4bfc93930d9be2289f4ff876c152a36ed7afb09bfeaa625074f"
+        "aarch64": "79fbd7673f889e2572285a4f30140f536284e5c4ddeea2a4dd6d97c9aebe0c4d",
+        "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
       },
-      "source_sha256": "644270673e12f14414f7283aaa3cb35a3fa0bc00fac718b7bf0243820852db12",
-      "version": "0.1.11"
+      "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
+      "version": "0.1.12"
     },
     "org.projectluma.Notes": {
       "commits": {
-        "aarch64": "1bf096e4b2cb999f5032b9fe392ff2519084bae4d043797e59f518b1fe1ae079",
-        "x86_64": "21bbe42ae6c043b17f07ccd14220cd812e807a0134d8747c4505214331559755"
+        "aarch64": "22fe6e18b4871d483f54d086f3311419e3d9507b7a1400f0df57340bf2f90c88",
+        "x86_64": "8c7a9fb27c727e01abb59f64ca4cdd3ce4740e00c947fa92fbeec354ae54e684"
       },
-      "source_sha256": "a09f32e140dd4506e82a4387ed6d732af0c0b260088a926f840859c23f0ee5b6",
-      "version": "0.1.12"
+      "source_sha256": "f85a7dcef2654025887c7f4bf322c65136a4262e2e52df34a81bbb6d0b20525b",
+      "version": "0.1.13"
     },
     "org.projectluma.Phone": {
       "commits": {
-        "aarch64": "ae3469f177c428d4e8ae4ecee3fdd541825d3c1477c91d8fcf9bb44118b08737",
-        "x86_64": "a3a0c6e6ace277f6cd97c948725443ab4601dfe9c932661c9090f39efa170f9d"
+        "aarch64": "7f5aafd649c546e0593b53d86cbd29b4f3daa1955d4b447a66227a7706d7ed52",
+        "x86_64": "6a63fa3194cbffac8b71b00ede596fd85e59fd6f597fc928af04e5a18e4323f0"
       },
-      "source_sha256": "c642481138823d17bc3652ce21ea93f2c53681588feea7a34c46dfefbffa3356",
-      "version": "0.1.13"
+      "source_sha256": "1becef667b694066461e59810caa5ef32f7113a242bc75678a2ed8927d927e09",
+      "version": "0.1.14"
     },
     "org.projectluma.Photos": {
       "commits": {
-        "aarch64": "e4c5d62462671f56f89cf95e5da7335e6d2cbb719f088522841b1ba6cf8117e8",
-        "x86_64": "78a05d155848fa49ef5450cd980c6fa9bc91450ab0b3dc468a8b9ff994c8482d"
+        "aarch64": "950f4fb1287fb53df6ee760811ee44029c19249da2c513aef64edda84fc9061d",
+        "x86_64": "07372d5be6464cda41e7f40af9eb1d4bff4eac4b85d1f53d83ff2612fb83f7b8"
       },
-      "source_sha256": "ec1238915a183cc07da47b4629cf1e7ed9e10bc771673cf2d90e2637690828e5",
-      "version": "0.1.13"
+      "source_sha256": "354e920916ca7e5e0c9d9e9c5eb2cd87da72d7eec1b489dd6cb2259b41d3644a",
+      "version": "0.1.14"
     },
     "org.projectluma.Tasks": {
       "commits": {
-        "aarch64": "b90286c494f62107b8249c27fb5160df71b598819b71e68706db082bbb7547ea",
-        "x86_64": "13e54779866a6c61a844bcf7a918056049fa2108b0cd700e8eedd965bf58fd76"
+        "aarch64": "28220640d13909ed18b478ee71119409c0d464f9a468e0bb8ecff9ffe2395171",
+        "x86_64": "14c35f063dd68d02df332cc22c4bf2127b2ccfb89dcd5db86d3f7b58c79671d6"
       },
-      "source_sha256": "2b22b15cd0613dad9f80687f7405243d6b94b43009d33733a6a4446d8790211a",
-      "version": "0.1.13"
+      "source_sha256": "79951ffb610ab8a94acacf2ba0a0a25a49636fecea9f203de1fdecd4225a76e1",
+      "version": "0.1.14"
     },
     "org.projectluma.Tide": {
       "commits": {
-        "aarch64": "8ecf844ad0289cb254a1967c7eeecc8f72206fb9378d949b660c0e18952eefd9",
-        "x86_64": "224e0a82d251fb8e4446c559bb9f54a85434092385038fe37894c95aa8981f25"
+        "aarch64": "4c999d85b55baf03ad864ae7615733a524091d8d102609d5bb926ed3c254fd35",
+        "x86_64": "da0ac27c1806238a0fc331cfff6c27eec9695d18d49b9c16c3d0d84e18bb419d"
       },
-      "source_sha256": "53c6ca500e75389f3cbb5aab47822c655404549d7fc6154e33724628ae7e8697",
-      "version": "0.1.3"
+      "source_sha256": "af013f2d4e5244227467c07a713e86033b58fcf7503c0508816392ac943a041a",
+      "version": "0.1.4"
     },
     "org.projectluma.Viewer": {
       "commits": {
-        "aarch64": "6f752411242c7c0ec9ba6c4bca64bf62c7b213c21abb6a789c147fb98493980d",
-        "x86_64": "ec6e0dfa967ef2d3c519e1893ebd1e875c6eaac3f3a54c79274d173bde2a974a"
+        "aarch64": "715c043a84d22c162a8500661d0784efe045a011a503c117eb8c412da9e31c8a",
+        "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
       },
-      "source_sha256": "794a484604f9f6d08277462e9a1386be23404c978f37d11895cdfb7f8e829450",
-      "version": "0.1.4"
+      "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
+      "version": "0.1.5"
     },
     "org.projectluma.VoiceMemos": {
       "commits": {
-        "aarch64": "5d214a8d5b77fae7de379b5bad15d2b0789e39e5ec89c2745c7cc493d27ab675",
-        "x86_64": "53abb8556e3054f634884dfa23e3b272cf698c19046541a9da7c1c0052efc412"
+        "aarch64": "cf9d2a56b4638d20933b5d0effa715b5867bace51aa9833325d186bbd7e25602",
+        "x86_64": "0c572f3aeb2240506944521ea2d64b4bafc9d328d62edd767741b294f572e2e5"
       },
-      "source_sha256": "e10b6b2c6e0877043d6187be02c43aaf55d53b81406cefbdb253230fede9db57",
-      "version": "0.1.12"
+      "source_sha256": "550049dc7ee463e930148e01955655e3710922e0d60f0a977bc8908b8182176b",
+      "version": "0.1.13"
     },
     "org.projectluma.Weather": {
       "commits": {
-        "aarch64": "c7f315b26b1e5bb79fc7d2f5d9204261a906aee2b9ff0b8b0106f964a52c8abe",
-        "x86_64": "363e3ba6861c005e2c3eeef049c0ba6c798bd05f4c1ebc84f209f9a9b54c022f"
+        "aarch64": "4d974a1c73e68370882a56f41061571d69bb44ecb0310db9989853a2ebcfeaf7",
+        "x86_64": "31aaea51ee1c8b8754ac03f3db843021b0119d8e623fdec0deb45f71294308d0"
       },
-      "source_sha256": "184a7ba578aafb329344693f99c36a3e9f897a5d7e0e74ff728567b5da760494",
-      "version": "0.1.12"
+      "source_sha256": "9b0413e5424b604aa174e746fb1c3b766dd05adfc419fb1ef2c5ef2c3c5f8164",
+      "version": "0.1.13"
     }
   }
 }

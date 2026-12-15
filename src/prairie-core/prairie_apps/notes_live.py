@@ -120,7 +120,7 @@ class LivePage:
         self._before: list | None = None
         self.confirmed = True           # False until the account took a document made here
         self.genesis = 0
-        self.was_editable: bool | None = None
+        self.opened: tuple | None = None      # (note, page) as opened, while the account is asked for its document
         self.hold_source = 0
         self.remote_ink: dict | None = None   # the last ink run another device put in the document
 
@@ -134,7 +134,8 @@ class LivePage:
     # ------------------------------------------------------------ opening
     def open(self) -> None:
         """A page that has a document is live here at once; the account's copy merges when it arrives.
-        A page that has none waits (read-only, a moment) for the account to say whether some device made one."""
+        A page that has none waits a moment for the account to say whether some device made one. It takes typing
+        meanwhile: what is typed joins the document with the answer (_take_typed)."""
         stored = self.window.store.page_state(self.note_id)
         if stored is not None:
             try:
@@ -146,17 +147,14 @@ class LivePage:
             self._reconcile_row()
             self._bind()
         else:
-            self.was_editable = self.window.editor.get_editable()
-            self.window.editor.set_editable(False)
+            self.opened = (self.window.current, self.window._page_state())
             self.hold_source = GLib.timeout_add(JOIN_WAIT_MS, self._stop_waiting)
         self.live.channel.call("Join", GLib.Variant("(s)", (self.note_id,)), "(s)", self._joined)
 
     def _stop_waiting(self) -> bool:
         """The channel didn't answer in time: the page is edited as a whole page this time."""
         self.hold_source = 0
-        if self.was_editable is not None:
-            self.window.editor.set_editable(self.was_editable)
-            self.was_editable = None
+        self.opened = None
         return GLib.SOURCE_REMOVE
 
     def _joined(self, answer: str | None, error: str | None) -> None:
@@ -178,23 +176,31 @@ class LivePage:
             if data:
                 self.peers_changed([{"device": p} for p in data.get("peers", [])])
             return
-        waiting = self.was_editable is not None
+        opened = self.opened
         if self.hold_source:
             GLib.source_remove(self.hold_source)
             self.hold_source = 0
         self._stop_waiting()
-        if not data or not waiting or not data.get("fetched", True):
+        if not data or opened is None or not data.get("fetched", True):
             _log(f"page {self.note_id}: not live ({error or 'the account copy could not be read'})")
             return
+        row, page = opened
+        typed = self._shown() and self.window._page_state() != page
         if remote:
             self.doc = PageDoc(remote)
-            self._reconcile_row()
+            self._reconcile_row(opened if typed else None)
+            if typed:
+                self._take_typed(page)
         else:
-            current = self.window.store.get_note(self.note_id)
+            # The page as it was opened, the same on every device; what was typed since is this device's edit.
+            current = row if typed else self.window.store.get_note(self.note_id)
             self.doc = PageDoc.genesis(self.note_id, current.title, current.body, current.runs)
             self.genesis = PageDoc.genesis_client(self.note_id, current.title, current.body)
             self.confirmed = False
         self._bind()
+        if typed:
+            self.flush()
+            self.window.live_changed_here()
         self.peers_changed([{"device": p} for p in data.get("peers", [])])
         if not self.confirmed:
             self._commit()          # the account learns this page has a document (or hands back the one it has)
@@ -204,24 +210,46 @@ class LivePage:
         return (title_doc, body_doc) == (title, body) and \
             notes_crdt.attribute_ranges(body_doc, runs_doc) == notes_crdt.attribute_ranges(body, runs)
 
-    def _reconcile_row(self) -> None:
-        """The editor shows the page as saved; make it and the document agree before they are bound."""
+    def _take_typed(self, page: tuple) -> None:
+        """Typed here while the account was asked, and the document says something else than ``page``, the page as it
+        was opened: both are edits of that page. The document's are made in the editor, where the typing stays."""
+        theirs = self.doc.materialize()
+        if self._same(*page):
+            return
+        start = PageDoc.genesis(self.note_id, *page)
+        here, there = PageDoc(start.state()), PageDoc(start.state())
+        here.set_content(*self.window._page_state(), apart=0)
+        there.set_content(*theirs, apart=0)         # what stayed keeps its place, and so does the typing in it
+        before, edits = here.body_tokens()[0], []
+        watch = here.body.observe(lambda event: edits.extend(notes_crdt.delta_edits(event.delta, before)))
+        here.apply_update(there.update_since(start.state_vector()))
+        here.body.unobserve(watch)
+        merged = here.materialize()
+        self.window.page.apply_remote_edits(edits)
+        self.window.live_title(merged[0])
+        _title, body, runs = self.window._page_state()
+        if body != merged[1] or notes_crdt.attribute_ranges(body, runs) != notes_crdt.attribute_ranges(*merged[1:]):
+            self.window.live_show(*merged)
+
+    def _reconcile_row(self, opened: tuple | None = None) -> None:
+        """The editor shows the page as saved; make it and the document agree before they are bound. ``opened``: the
+        page as it was opened, when it was typed on since; the editor is left alone then (_take_typed)."""
         if not self._shown():
             return
-        title, body, runs = self.window._page_state()
+        row, (title, body, runs) = opened or (self.window.current, self.window._page_state())
         if self._same(title, body, runs):
             return
-        row = self.window.current
+        show = self.window.live_show if opened is None else lambda *_document: None
         from .connect_notes import local_etag
         index = self.doc.version_index()
         entry = index.get(local_etag(row))
         taken_from = (self.window.store.page_state(self.note_id) or {}).get("taken_from", "")
         if entry is not None or (taken_from and any(v.get("device") == taken_from for v in index.values())):
             # A version this document has (it is newer here), or one from a device whose edits are on their way.
-            self.window.live_show(*self.doc.materialize())
+            show(*self.doc.materialize())
             return
         if self._keeps_document(row, (title, body, runs)):
-            self.window.live_show(*self.doc.materialize())
+            show(*self.doc.materialize())
             return
         # Saved by a device without documents (an older Notes, the web): merged as edits, never a copy.
         sv = self.doc.state_vector()
@@ -645,6 +673,7 @@ def notes_crdt_state(text: str) -> bytes | None:
 
 class LiveNotes:
     """The live side of one Notes window: at most one open page at a time."""
+    wanted, late = None, False      # the page that opens once the host has said whose these notes are
 
     def __init__(self, window) -> None:
         self.window = window
@@ -665,10 +694,27 @@ class LiveNotes:
 
     def open(self, note) -> None:
         self.close_page()
+        from .connect_library import ask_held
+        self.wanted, self.late = note, False
+        ask_held("notes", self._may_open, item=note.id)
+        self.late = True
+
+    def _may_open(self, held: str) -> None:
+        note, self.wanted = self.wanted, None
+        if note is None or held:
+            return      # closed meanwhile, or these notes aren't the signed-in account's (connect_library.py)
+        if self.late:
+            # What was typed while the host was asked is in the page's row first, as when nothing is live.
+            current = self.window.current
+            if current is None or current.id != note.id:
+                return
+            self.window._flush_save()
+            note = self.window.current
         self.page = LivePage(self, note)
         self.page.open()
 
     def close_page(self, *, wait: bool = False) -> None:
+        self.wanted = None
         if self.page is not None:
             self.page.close(wait=wait)
             self.page = None
@@ -698,3 +744,74 @@ class LiveNotes:
     def close(self) -> None:
         self.close_page(wait=True)
         self.channel.close()
+
+
+class PageHistory:
+    """Undo for a page no other device is on. GTK's own brings text back without its pictures, files and
+    styles (it records characters only), and the next save wrote the page without them. So the same document
+    and undo as a live page, kept here only: a step back is the whole edit back."""
+
+    QUIET_MS = 250
+
+    def __init__(self, window) -> None:
+        self.window = window
+        self.note_id = window.current.id
+        self._before = None
+        self._source = 0
+        title, body, runs = window._saved_state
+        self.doc = PageDoc.genesis(self.note_id, title, body, runs)
+        from pycrdt import UndoManager
+        self.undo = UndoManager(scopes=[self.doc.title, self.doc.body], capture_timeout_millis=500)
+        self.undo.include_origin(LOCAL)
+        self.subscriptions = [(self.doc.body, self.doc.body.observe(self._body_event)),
+                              (self.doc.title, self.doc.title.observe(self._title_event))]
+
+    def changed(self) -> None:
+        if not self._source:
+            self._source = GLib.timeout_add(self.QUIET_MS, self._flush_timer)
+
+    def _flush_timer(self) -> bool:
+        ink = getattr(self.window.page, "ink", None)
+        if ink is not None and ink.busy():
+            return GLib.SOURCE_CONTINUE
+        self._source = 0
+        self.flush()
+        return GLib.SOURCE_REMOVE
+
+    def _shown(self) -> bool:
+        window = self.window
+        return (self.doc is not None and self._before is None and not window.loading and not window.page.loading
+                and window.current is not None and window.current.id == self.note_id == window._page_note_id)
+
+    def flush(self) -> None:
+        if self._source:
+            GLib.source_remove(self._source)
+            self._source = 0
+        if self._shown():
+            self.doc.set_content(*self.window._page_state(), origin=LOCAL)
+
+    def step(self, redo: bool = False) -> bool:
+        if not self._shown():
+            return False
+        self.flush()
+        self._before = self.doc.body_tokens()[0]
+        try:
+            return bool(self.undo.redo() if redo else self.undo.undo())
+        finally:
+            self._before = None
+
+    def _body_event(self, event) -> None:
+        if event.transaction.origin != LOCAL and self._before is not None:
+            self.window.page.apply_remote_edits(notes_crdt.delta_edits(event.delta, self._before), local=True)
+
+    def _title_event(self, event) -> None:
+        if event.transaction.origin != LOCAL and self._before is not None:
+            self.window.live_title(str(self.doc.title))
+
+    def close(self) -> None:
+        if self._source:
+            GLib.source_remove(self._source)
+            self._source = 0
+        for owner, subscription in self.subscriptions:
+            owner.unobserve(subscription)
+        self.subscriptions, self.undo, self.doc = [], None, None

@@ -3,7 +3,8 @@
 
 Sets the person's saved session in AccountsService (what GDM signs in to next) to the Mod's session, or
 to Prairie ("gnome"), and ends the current session, so the next sign-in (the PIN on a phone) lands
-there. No reboot. The Mods app's Use now and Use Prairie run this. --user changes another person's
+there. No reboot. The Mods app's Use now and Use Prairie do the same through the Mods service (UseDesktop:
+use(), below), since its sandbox reaches neither AccountsService nor logind. --user changes another person's
 session and ends theirs (an administrator, or root over SSH: the recovery path when a shell is broken).
 --stay sets the session without ending the current one.
 
@@ -114,6 +115,29 @@ def log_out(user: str | None) -> None:
         run("loginctl", "terminate-session", session)
     else:
         raise SessionError("Luma could not end this session. Sign out to switch")
+
+
+def use(name: str, uid: int) -> None:
+    """From the Mods service (root), for the person who asked: their next sign-in is NAME ("prairie" or a
+    turned-on desktop Mod). end_session() then ends the session they are in."""
+    set_session(uid, session_name(name))
+
+
+def end_session(uid: int) -> bool:
+    """From the Mods service: end the person's own graphical session, as signing out does. GNOME's session
+    manager ends Prairie and the shells gnome-session started (no prompt); any other session is ended by
+    logind."""
+    from . import builtin_engine as engine
+    try:
+        user = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return False
+    if engine.run("busctl", "--user", f"--machine={user}@.host", "--auto-start=no", "--timeout=10", "call",
+                  "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Logout",
+                  "u", "1", check=False, timeout=30).returncode == 0:
+        return True
+    session = run("loginctl", "show-user", str(uid), "-p", "Display", "--value", check=False).stdout.strip()
+    return session.isalnum() and run("loginctl", "terminate-session", session, check=False).returncode == 0
 
 
 def main(argv: list[str] | None = None) -> int:

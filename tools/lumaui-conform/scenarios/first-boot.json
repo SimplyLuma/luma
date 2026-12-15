@@ -207,14 +207,14 @@
      "wait": 600
     },
     {
-     "eval": "const s=(f,v)=>{const i=document.querySelector(`.su [data-f=\"${f}\"]`);i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));};s('name','Nick McMillan');s('pw','abc');s('pw2','abd');",
+     "eval": "const s=(f,v)=>{const i=document.querySelector(`.su [data-f=\"${f}\"]`);i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));};s('name','Alex Moreno');s('pw','abc');s('pw2','abd');",
      "wait": 300
     }
    ],
    "gtk": [
     {
      "env": {
-      "LUMA_SETUP_FIXTURE_STATE": "{\"page\": \"you\", \"name\": \"Nick McMillan\", \"password\": \"abc\", \"again\": \"abd\"}"
+      "LUMA_SETUP_FIXTURE_STATE": "{\"page\": \"you\", \"name\": \"Alex Moreno\", \"password\": \"abc\", \"again\": \"abd\"}"
      }
     }
    ]
@@ -232,7 +232,7 @@
      "wait": 600
     },
     {
-     "eval": "const s=(f,v)=>{const i=document.querySelector(`.su [data-f=\"${f}\"]`);i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));};s('name','Nick McMillan');s('pw','Abcdefgh1!');s('pw2','Abcdefgh1!');",
+     "eval": "const s=(f,v)=>{const i=document.querySelector(`.su [data-f=\"${f}\"]`);i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));};s('name','Alex Moreno');s('pw','Abcdefgh1!');s('pw2','Abcdefgh1!');",
      "wait": 300
     },
     {
@@ -243,7 +243,7 @@
    "gtk": [
     {
      "env": {
-      "LUMA_SETUP_FIXTURE_STATE": "{\"page\": \"device\", \"name\": \"Nick McMillan\"}"
+      "LUMA_SETUP_FIXTURE_STATE": "{\"page\": \"device\", \"name\": \"Alex Moreno\"}"
      }
     }
    ]

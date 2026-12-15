@@ -15,7 +15,7 @@ import sys
 import tempfile
 import unittest
 
-SMOKES=('native_ui_smoke.py','native_message_ui_smoke.py','native_signin_ui_smoke.py')
+SMOKES=('native_ui_smoke.py','native_message_ui_smoke.py','native_signin_ui_smoke.py','native_paused_ui_smoke.py')
 
 
 def device(output):

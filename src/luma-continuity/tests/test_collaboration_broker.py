@@ -33,6 +33,26 @@ class Routes(unittest.TestCase):
 
 
 class WorkerBoundary(unittest.TestCase):
+    def test_library_notice_for_notes_only_without_a_request(self):
+        import time
+        from unittest.mock import patch
+        from gi.repository import GLib
+        from luma_continuity.collaboration_broker import CollaborationBroker
+        broker=CollaborationBroker();replies=[]
+        class Reply:
+            def return_value(self,value):replies.append(json.loads(value.unpack()[0]))
+            def return_dbus_error(self,name,message):replies.append(name)
+        with patch('prairie_apps.connect_library.why_held',return_value='held') as why, patch.object(broker,'identity') as identity:
+            for app in ('org.projectluma.Notes','org.projectluma.Tasks'):
+                broker.authenticate=lambda *_:app
+                broker.dispatch(None,':owned','GetLibraryNotice',(),Reply(),GLib)
+                deadline=time.monotonic()+3;count=len(replies)
+                while len(replies)==count and time.monotonic()<deadline:
+                    GLib.MainContext.default().iteration(False);time.sleep(.005)
+            broker.dispatch(None,':owned','GetLibraryNotice',('x',),Reply(),GLib)
+        self.assertEqual(replies,[{'held':'held'},{'held':''},'org.projectluma.Connect1.Error.Refused'])
+        why.assert_called_once_with('notes');identity.assert_not_called()
+
     def test_four_worker_bound_busy_and_authentication_before_dispatch(self):
         import threading,time
         from gi.repository import GLib

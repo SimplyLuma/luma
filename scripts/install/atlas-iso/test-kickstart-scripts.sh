@@ -520,7 +520,7 @@ hostname_target() {
     rm -rf /mnt/sysroot && mkdir -p /mnt/sysroot/etc /mnt/sysroot/usr/lib /mnt/sysroot/usr/libexec/luma-os
     [ "$1" = - ] || printf '%s\n' "$1" > /mnt/sysroot/etc/hostname
     echo 'DEFAULT_HOSTNAME=luma' > /mnt/sysroot/usr/lib/os-release
-    printf 'root:x:0:0:root:/root:/bin/bash\nnick:x:1000:1000:Nick McMillan:/home/nick:/bin/bash\n' > /mnt/sysroot/etc/passwd
+    printf 'root:x:0:0:root:/root:/bin/bash\nsam:x:1000:1000:Sam Rivera:/home/sam:/bin/bash\n' > /mnt/sysroot/etc/passwd
     case "$2" in
         fake)
             cat > /mnt/sysroot/usr/libexec/luma-os/luma-device-name <<'FAKE'
@@ -546,19 +546,19 @@ for placeholder in localhost localhost.localdomain localhost-live fedora fedora.
     hostname_target "$placeholder" none
     expect "hostname: without the helper the placeholder $placeholder is removed" "run_hostname && no_hostname"
 done
-hostname_target nicks-thinkpad none
-expect 'hostname: without the helper a name the install was given is kept' "run_hostname && hostname_is nicks-thinkpad"
+hostname_target sams-thinkpad none
+expect 'hostname: without the helper a name the install was given is kept' "run_hostname && hostname_is sams-thinkpad"
 
 # With the image's real helper, when this checkout carries it.
 real_helper="$src/image/luma-desktop/rootfs/usr/libexec/luma-os/luma-device-name"
 if [ -f "$real_helper" ]; then
     hostname_target - real
     expect 'hostname: the helper names the install after its person' \
-        "run_hostname && grep -Eq '^nicks-(computer|desktop|laptop|tablet|[a-z-]+)(-[0-9]+)?\$' /mnt/sysroot/etc/hostname && grep -q \"^PRETTY_HOSTNAME=\\\"Nick’s \" /mnt/sysroot/etc/machine-info"
+        "run_hostname && grep -Eq '^sams-(computer|desktop|laptop|tablet|[a-z-]+)(-[0-9]+)?\$' /mnt/sysroot/etc/hostname && grep -q \"^PRETTY_HOSTNAME=\\\"Sam’s \" /mnt/sysroot/etc/machine-info"
     hostname_target lab-7 real
     expect 'hostname: the helper keeps a name the install was given' "run_hostname && hostname_is lab-7 && [ ! -e /mnt/sysroot/etc/machine-info ]"
     hostname_target localhost-live real
-    sed -i '/^nick:/d' /mnt/sysroot/etc/passwd
+    sed -i '/^sam:/d' /mnt/sysroot/etc/passwd
     expect 'hostname: the helper leaves the name unset with no account' "run_hostname && no_hostname"
 else
     printf 'skip hostname: the image helper is not in this checkout\n'

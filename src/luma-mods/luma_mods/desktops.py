@@ -2,8 +2,8 @@
 """Desktops: the desktop Mods (KDE Plasma, COSMIC, Hyprland) the person turns on and off in Mods.
 
 A desktop Mod is a session the person picks at sign-in, beside Prairie, Luma's own desktop. The service
-(org.projectluma.ModTransactions1: ListDesktops, SetDesktop, GetBuiltinTransaction) switches one on or
-off with the built-in Mod engine (builtin_engine.py: layer guard, rollback drill, journal, health). No
+(org.projectluma.ModTransactions1: ListDesktops, SetDesktop, UseDesktop, GetBuiltinTransaction) switches one
+on or off with the built-in Mod engine (builtin_engine.py: layer guard, rollback drill, journal, health). No
 password is asked (polkit org.projectluma.mods.switch-desktop) and no question either: on means the
 desktop is there at sign-in; off means it is gone and the person's settings for it are kept.
 
@@ -117,6 +117,7 @@ class Listing:
     desktops: tuple[Desktop, ...]
     transaction: Transaction | None
     presentation: str = "desktop"
+    use: bool = False
 
     def __iter__(self):
         # (desktops, transaction), as callers unpack it.
@@ -152,7 +153,8 @@ def parse_listing(text: str) -> Listing:
     desktops.sort(key=lambda desktop: desktop.title.casefold())
     presentation = data.get("presentation")
     return Listing(tuple(desktops), parse_transaction(data.get("transaction")),
-                   presentation if presentation in ("desktop", "tablet", "mobile") else "desktop")
+                   presentation if presentation in ("desktop", "tablet", "mobile") else "desktop",
+                   data.get("use") is True)
 
 
 def split_remote_error(message: str) -> tuple[str, str]:
@@ -208,7 +210,7 @@ def use_words(desktop_title: str) -> tuple[str, str]:
     if desktop_title == PRAIRIE:
         return "Go back to Prairie?", "Your apps will close, and you'll sign in to Prairie."
     return (f"Use {desktop_title} now?",
-            "Your apps will close. You can come back to Prairie from the shell's app list or the sign-in screen.")
+            "Your apps will close. You can come back to Prairie from Mods or the sign-in screen.")
 
 
 def finished_words(desktop_title: str, transaction: Transaction) -> str:
@@ -265,7 +267,7 @@ class DesktopsClient:
 
         Gio.bus_get(Gio.BusType.SYSTEM, self.cancellable, got)
 
-    def _call(self, method: str, parameters, reply: Reply, transform=lambda value: value) -> None:
+    def _call(self, method: str, parameters, reply: Reply, transform=lambda value: value, returns: str = "(s)") -> None:
         from gi.repository import GLib, Gio
 
         def with_bus(bus, error) -> None:
@@ -274,12 +276,12 @@ class DesktopsClient:
                 return
             # Never interactive: switching a desktop asks nothing (polkit says yes for the person at the
             # computer); anyone else is refused rather than shown a password prompt.
-            bus.call(BUS_NAME, OBJECT_PATH, INTERFACE, method, parameters, GLib.VariantType.new("(s)"),
+            bus.call(BUS_NAME, OBJECT_PATH, INTERFACE, method, parameters, GLib.VariantType.new(returns),
                      Gio.DBusCallFlags.NONE, 60_000, self.cancellable, finished)
 
         def finished(bus, result) -> None:
             try:
-                value = bus.call_finish(result).unpack()[0]
+                value = (bus.call_finish(result).unpack() or (None,))[0]
             except GLib.Error as error:
                 if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
                     return
@@ -304,3 +306,8 @@ class DesktopsClient:
     def switch(self, name: str, on: bool, reply: Reply) -> None:
         from gi.repository import GLib
         self._call("SetDesktop", GLib.Variant("(sbb)", (name, on, False)), reply)
+
+    def use(self, name: str, reply: Reply) -> None:
+        """The next sign-in is NAME ("prairie" or a turned-on desktop), and this session ends."""
+        from gi.repository import GLib
+        self._call("UseDesktop", GLib.Variant("(s)", (name,)), reply, returns="()")
