@@ -14,6 +14,7 @@ written, and rewrites them. It has no GitHub access.
 from __future__ import annotations
 
 import atexit
+import fnmatch
 import json
 import re
 import subprocess
@@ -22,7 +23,9 @@ from pathlib import Path
 
 PIN_FILES = ('config/desktop/inputs.env', 'config/desktop/packages.txt', 'config/desktop/repository-packages.txt',
              'config/depot/packages.txt')
-EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma-developer-platform.spec'),
+# build-luma-developer-platform.sh installs the Prairie lumaui glyphs, which are toolkit inputs too.
+EXTRA = {'luma-developer-platform': (['src/luma-platform/', 'assets/icon-theme/Prairie/symbolic/actions/lumaui-*.svg'],
+                                     'packaging/rpm/luma-developer-platform.spec'),
          # Built from a folder inside the toolkit's, which would otherwise own it.
          'luma-portal': (['packaging/rpm/luma-portal.spec', 'scripts/packages/build-luma-portal.sh',
                           'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec')}
@@ -270,7 +273,8 @@ def normal(text: str | None, series: bool) -> str | None:
 
 def sources_changed(package: Package, base: Tree, head: Tree, changed: list[str]) -> list[str]:
     hits = [p for p in changed if p != package.release_file and counts_as_source(p) and
-            any(p == s or (s.endswith('/') and p.startswith(s)) for s in package.paths)]
+            any(p == s or (s.endswith('/') and p.startswith(s)) or ('*' in s and fnmatch.fnmatchcase(p, s))
+                for s in package.paths)]
     if package.release_file in changed and normal(base.read(package.release_file), package.series) != \
             normal(head.read(package.release_file), package.series):
         hits.insert(0, package.release_file)

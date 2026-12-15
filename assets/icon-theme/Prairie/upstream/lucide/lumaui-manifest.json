@@ -983,6 +983,15 @@
       "gtk_symbolic_sha256": "0efa6cdc2110548b70fa007b5d68675b420c5335c228c61cef17dfb0a53fa1d5"
     },
     {
+      "lucide": "flashlight",
+      "icon": "lumaui-flashlight-symbolic",
+      "source": "upstream/lucide/lumaui/flashlight.svg",
+      "sha256": "e208dc329bfcf8a02c234aba800fc76a7a0d605a17c89898093c6148e824d8d9",
+      "upstream_version": "1.48.0",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/flashlight.svg",
+      "gtk_symbolic_sha256": "404b82bd8e5ee27c22f1e1aa5b46abbff2c59412584ed085fd91882c5910ad72"
+    },
+    {
       "lucide": "flip-horizontal-2",
       "icon": "lumaui-flip-horizontal-2-symbolic",
       "source": "upstream/lucide/lumaui/flip-horizontal-2.svg",

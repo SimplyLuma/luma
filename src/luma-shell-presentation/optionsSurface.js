@@ -168,6 +168,12 @@ export class OptionsSurface {
             hotspot.connect('destroy', () => binding.unbind());
             this._put(hotspot, 3);
         }
+        // Torch: a device LED control in the free secondary slot; the
+        // toggle hides itself where the device has no torch LED. It owns a
+        // menu, so the surface hands that menu over the way the grid does.
+        const torch = indicators._torch?.quickSettingsItems[0];
+        this._adoptStudioSheet(torch);
+        this._put(torch, 1);
         for (const oldRow of oldRows) {
             for (const item of oldRow.get_children()) {
                 if (item.constructor.name === 'TilingToggle') this.adoptTiling(item);
@@ -262,6 +268,29 @@ export class OptionsSurface {
         roundControl(item);
     }
 
+    // An item the surface places itself still owns a native menu. The
+    // surface, not the item's menu manager, shows a page: the sheet has to
+    // move into the surface's page stack and announce its opens, exactly as
+    // QuickSettingsMenu.addItem() does for a grid item. Otherwise the
+    // disclosure opens a sheet nothing parents and the click goes nowhere.
+    _adoptStudioSheet(item) {
+        if (!item?.menu) return;
+        const menu = this.menu;
+        item._menuManager?.removeMenu(item.menu);
+        item.menu._studioPage = true;
+        item.menu.box.add_style_class_name('luma-options-detail');
+        item.menu._materialBinding?.setEnabled(false);
+        const sheet = item.menu.actor;
+        sheet.clear_constraints();
+        menu._pages.add_child(sheet);
+        sheet.hide();
+        item.menu._titleRow?.hide();
+        item.menu.connect('open-state-changed', (_m, open) => menu._showStudioPage(item, open));
+        item.connect('destroy', () => {
+            if (menu._activeMenu === item.menu) menu._activeMenu = null;
+        });
+    }
+
     // A toggle from outside the core set (Nearby, Hop's Devices): a round
     // control in a slot of its own, packed with the rest from the left.
     // Footer controls (the Experience picker) are never adopted.
@@ -286,13 +315,32 @@ export class OptionsSurface {
 
     adoptTiling(item) {
         const wrapper = item._lumaStudioRow;
-        if (wrapper && item.get_parent() === wrapper) {
+        const wrapped = !!(wrapper && item.get_parent() === wrapper);
+        if (wrapped)
             wrapper.get_parent()?.remove_child(wrapper);
+        if (this._secondarySlots[1].get_child()?.visible) {
+            // The free secondary slot holds a visible Torch: Tiling packs
+            // with the other adopted controls instead of displacing it.
+            // Without a torch LED the hidden toggle gives the slot back.
+            const slot = new St.Bin({x_expand: true});
+            item._lumaSurfaceSlot = slot;
+            slot.set_child(wrapped ? wrapper : item);
+            this._utilitySlots.push(slot);
+            if (this._utilitySlots.length > this._utilityRows.length * 4) {
+                const row = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
+                row.layout_manager.homogeneous = true;
+                this.menu._studioUtilities.insert_child_below(row, this._utilityParking);
+                this._utilityRows.push(row);
+            }
+            this._utilityParking.add_child(slot);
+            slot.connectObject('notify::child', () => this._watchUtility(slot), this.menu.box);
+            this._watchUtility(slot);
+        } else if (wrapped) {
             this._secondarySlots[1].set_child(wrapper);
-            roundControl(item);
         } else {
             this._put(item, 1);
         }
+        roundControl(item);
         item.iconName = 'lumaui-columns-2-symbolic';
         item.menu._studioTitle = _('Window layouts');
         // The page's header switch turns tiling on and off, as on Wi-Fi's page.

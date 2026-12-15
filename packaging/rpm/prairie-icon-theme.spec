@@ -152,6 +152,9 @@ done
 %{_datadir}/glib-2.0/schemas/90-prairie.gschema.override
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Lucide flashlight for the Quick Options torch toggle.
+
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.49
 - Lucide airplay and filled play and pause for the LumaUI media row.
 
