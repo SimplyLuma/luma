@@ -176,7 +176,10 @@ class History(HELD):
             self.sign(value)
             name = ""
         elif what == "app":
-            self.installed.add(f"flatpak:org.example.{self.now}{self.rng.randint(1, 3)}")
+            name = f"flatpak:org.example.{self.now}{self.rng.randint(1, 3)}"
+            if name.endswith("3"):
+                self.unknown.add(name)          # a kind of app with no install time on the device
+            self.installed.add(name)
             name = ""
         elif what == "del-password":
             name = self.rng.choice(NAMES)

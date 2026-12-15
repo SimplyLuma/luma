@@ -137,54 +137,56 @@ def _held(sync, kind: str) -> bool:
     return owners is not None and bool(owners.held(kind))
 
 
+OFFER_APP = "Sync this app with this account"      # ClaimDeviceData("apps:<app>")
+
+
 def _whose(owners) -> dict[str, dict]:
     if owners is None:
-        return {"other_account": {}, "held": {}, "only_here": {}}
-    return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here()}
+        return {"other_account": {}, "held": {}, "only_here": {}, "apps_only_here": []}
+    apart = owners.apps_apart() if not owners.reason("apps") else {}
+    return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here(),
+            "apps_only_here": [{"app": name, **({"offer": OFFER_APP} if who == "ask" else {})} for name, who in sorted(apart.items())]}
 
 
-def _apps_apart(local, here: set[str], published: dict) -> set[str]:
-    """Apps added here while another account was signed in (``foreign:apps``): they stay, and this account isn't told about
-    them (device_data.kept_apart refuses any write that names one). Back on this account, an app it neither had here before
-    (``base:apps_seen``) nor has in its records is one of them, however late it is listed: a list can miss an app for any
-    number of reads, and nothing here tells such an app from one added since. So the return doesn't end, and a mark doesn't
-    either."""
-    apart = set(local.get("foreign:apps", []))
-    if device_data.returning(local, "apps"):
-        apart |= here - set(local.get("base:apps_seen") or []) - set(published)
-    if sorted(apart) != local.get("foreign:apps", []):
-        local.put("foreign:apps", sorted(apart))
+def _apps_apart(sync, here: set[str]) -> set[str]:
+    """Apps here that aren't the signed-in account's (device_data.Owners.whose_app): installed while another account
+    was signed in, or at a time nobody can place across a switch. They stay, and this account isn't told about them
+    (device_data.kept_apart refuses any write that names one). Owners come from what was kept when each app was first
+    seen, never from what a list reads now."""
+    apart = set(sync.owners.apps_apart()) if getattr(sync, "owners", None) is not None else set()
+    if sorted(apart) != sync.local.get("foreign:apps", []):
+        sync.local.put("foreign:apps", sorted(apart))
     seen = sorted(here - apart)
-    if seen != local.get("apps_seen"):
-        local.put("apps_seen", seen)
+    if seen != sync.local.get("apps_seen"):
+        sync.local.put("apps_seen", seen)
+    if device_data.returning(sync.local, "apps") and sync.local.get("foreign:apps:checked"):
+        device_data.returned(sync.local, "apps")        # nothing here is compared any more: the owners say it
     return apart
 
 
 def _recheck_sent_apps(sync, published: dict) -> bool:
-    """Once per sign-in: what 1.luma.50 sent from here after another account's sign-in. It ended the return and the
-    marks of _apps_apart when a list named nothing, so an app added under the other account may have gone to this one,
-    or may go once it is listed. The return is opened again on what the account had here before (``had``), and each
-    app record a registration of this account here wrote since, and that the account didn't have before, stays apart:
-    its record goes from the account (the app stays here), and so does its name from this device's lists. Registrations
-    of this version carry ``foreign:apps:checked`` and are left alone. Returns whether a record was taken back."""
-    if getattr(sync, "owners", None) is None or sync.local.get("foreign:apps:checked"):
+    """Once per sign-in: what 1.luma.50 sent from here after another account's sign-in. It ended the marks of
+    _apps_apart when a list named nothing, so an app added under the other account may have gone to this one. What the
+    account had here before (``had``) is its own; each app record a registration of this account here wrote since that
+    isn't its own by the same rule as any app's (Owners.whose_app; not seen now counts as not known) goes from the
+    account (the app stays here), and so does its name from this device's lists. Registrations of this version carry
+    ``foreign:apps:checked`` and are left alone. Returns whether a record was taken back."""
+    owners = getattr(sync, "owners", None)
+    if owners is None or sync.local.get("foreign:apps:checked"):
         return False
-    after, checked, before, had = device_data.came_back(sync.owners, "apps", "apps_seen")
+    after, checked, before, had = device_data.came_back(owners, "apps", "apps_seen")
+    owners.apps_had(set(had))
     unchecked, me = after - checked, sync.hub.device
     taken = {name for name, (_version, value, writer) in published.items()
-             if writer in unchecked and not name.startswith(NOT_APPS) and isinstance(value, dict) and name not in had}
-    if taken:
-        sync.local.put("foreign:apps", sorted(taken | set(sync.local.get("foreign:apps", []))))     # before anything goes
-    if unchecked - {me} or (me in unchecked and not device_data.returning(sync.local, "apps")):
-        sync.local.put("base:apps_seen", sorted(had))
-        sync.local.put("return:apps", True)
+             if writer in unchecked and not name.startswith(NOT_APPS) and isinstance(value, dict) and owners.whose_app(name) != "mine"}
+    drop = taken | set(owners.apps_apart())
     for name, (_version, value, writer) in published.items() if taken else ():
         said = value.get("apps") if name.startswith(PRESENCE) and isinstance(value, dict) else None
         if name in taken:
             sync.engine.save(apps.ZONE, name, None)
-        elif isinstance(said, list) and taken & set(said) and writer == name[len(PRESENCE):] and writer in after | before:
+        elif isinstance(said, list) and drop & set(said) and writer == name[len(PRESENCE):] and writer in after | before:
             if writer == me:
-                sync.engine.save(apps.ZONE, name, {**value, "apps": [app for app in said if app not in taken]})
+                sync.engine.save(apps.ZONE, name, {**value, "apps": [app for app in said if app not in drop]})
             else:
                 sync.engine.save(apps.ZONE, name, None)       # an earlier sign-in here: its list is this device's, too
     if taken:
@@ -227,7 +229,7 @@ class Sync:
         self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub, self.account.bundle_to_show)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
-        self.engine.kept_apart = lambda label, name, value: device_data.kept_apart(self.local, label, name, value)
+        self.engine.kept_apart = lambda label, name, value: device_data.kept_apart(self.owners, label, name, value)
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
@@ -256,7 +258,11 @@ class Sync:
 
     def claim_device_data(self, kind: str = "") -> list[str]:
         try:
-            done = self.owners.claim(kind)
+            if kind.startswith("apps:"):           # one app whose install nobody can place: it syncs from now on
+                self.owners.give_app(kind[len("apps:"):])
+                done = [kind]
+            else:
+                done = self.owners.claim(kind)
         except ValueError as error:
             raise SyncStateError("unknown_category", str(error)) from None
         if done:
@@ -713,12 +719,15 @@ class Sync:
             return
         self.engine.fetch(apps.ZONE)
         published = self.engine.all(apps.ZONE)
-        if _recheck_sent_apps(self, published):
-            published = self.engine.all(apps.ZONE)
-        self._send_targets(published)
         used = apps_used.local_records(self.hub.device, self.device_class)
         mine = apps.local_records(self.hub.device, self.device_class)
-        apart = _apps_apart(self.local, set(mine) | set(used), published)
+        owners = getattr(self, "owners", None)
+        if owners is not None:
+            owners.apps_seen(set(mine) | set(used), {**apps.install_times(), **apps_used.install_times()})
+        if _recheck_sent_apps(self, published):
+            published = self.engine.all(apps.ZONE)
+        apart = _apps_apart(self, set(mine) | set(used))
+        self._send_targets(published)
         mine = {name: value for name, value in mine.items() if name not in apart}
         used = {name: value for name, value in used.items() if name not in apart}
         for name, value in {**mine, **used}.items():

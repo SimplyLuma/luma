@@ -41,6 +41,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import apps
 from .hub import HubError
 from .keystore import KeystoreError
 
@@ -220,8 +221,14 @@ class Owners:
 
     # -- sign-ins
     def signed_in(self) -> None:
-        """A registration is used here. Kept before it does anything, so a switch is known after a crash too."""
+        """A registration is used here. Kept before it does anything, so a switch is known after a crash too; and when
+        (``sign_ins``), for whose an app is (``app_owner``)."""
         with self._writing() as data:
+            if "sign_ins" not in data:
+                self._earlier_sign_ins(data)
+            log = data["sign_ins"]
+            if not log or log[-1][1] != self.device:
+                log.append([time.time(), self.device])
             before = data.get("current") or {}
             if before.get("device") == self.device:
                 return
@@ -264,6 +271,9 @@ class Owners:
             if mine not in accounts:            # a Hub that moved to another address still lists the same registrations
                 mine = next((name for name, devices in accounts.items() if own & set(devices)), mine)
             accounts[mine] = sorted({*accounts.get(mine, []), self.device})
+            signed = {row[1] for row in data.get("sign_ins") or []} | set(data.get("sign_ins_unknown") or [])
+            named = data.setdefault("named", {})        # the account's sign-ins here that never asked (not joined)
+            named.update({device: mine for device in sorted(own & signed) if device not in named})
             current = data.get("current") or {}
             others = [device for device in current.get("unnamed", []) if device not in own]
             data["current"] = {"device": self.device, "account": mine}
@@ -373,6 +383,108 @@ class Owners:
                 elif kind and entry.get("owner") != mine:
                     raise Held(sentence(kind))
         return done
+
+    # -- whose each app is
+    def _earlier_sign_ins(self, data: dict) -> None:
+        """The log of sign-ins, begun by this version: each registration here since its folder was made. One whose folder
+        has no birth time is in ``sign_ins_unknown``, and the log counts from now (``sign_ins_since``)."""
+        log, unknown = [], []
+        for path in sorted(self.root.glob("*/state.sqlite")):
+            device = path.parent.name
+            if device == "apps":
+                continue
+            at = apps.born(path.parent)
+            if at:
+                log.append([at, device])
+            else:
+                unknown.append(device)
+        data["sign_ins"] = sorted(log)
+        if unknown:
+            data["sign_ins_unknown"], data["sign_ins_since"] = unknown, time.time()
+
+    @staticmethod
+    def _account_of(data: dict, device: str) -> str:
+        """The account of a registration here, "" while nobody knows it."""
+        found = next((account for account, devices in (data.get("accounts") or {}).items() if device in devices), "")
+        return found or str((data.get("named") or {}).get(device) or "")
+
+    def _accounts_at(self, data: dict, first: float | None, last: float) -> set[str]:
+        """The accounts signed in here at some time from ``first`` (None: whenever) to ``last``. Before the first sign-in
+        it is the first account's: the person set the device up, then signed in. "" is an account nobody knows."""
+        log = sorted((float(at), str(device)) for at, device in data.get("sign_ins") or [])
+        since, out = float(data.get("sign_ins_since") or 0), set()
+        if first is None or first < since:
+            out |= {self._account_of(data, device) for device in data.get("sign_ins_unknown") or []}
+            out |= {self._account_of(data, device) for at, device in log if at < since}
+        for n, (at, device) in enumerate(log):
+            end = log[n + 1][0] if n + 1 < len(log) else float("inf")
+            if (at <= last or n == 0) and (first is None or end > first):
+                out.add(self._account_of(data, device))
+        return out or {""}
+
+    def apps_seen(self, here: set[str], times: dict[str, int]) -> None:
+        """Each app listed here, kept in ``app_owner`` the first time it is: when it was seen, and when it was installed
+        where the device says it (``times``). A time read later fills a missing one, a new time is a new install. A list
+        that misses an app changes nothing."""
+        ledger = self._data().get("app_owner") or {}
+        if all(name in ledger and (times.get(name) is None or ledger[name].get("at") == times[name]) for name in here):
+            return
+        with self._writing() as data:
+            ledger, now = data.setdefault("app_owner", {}), time.time()
+            for name in sorted(here):
+                entry, at = ledger.get(name), times.get(name)
+                if entry is None:
+                    ledger[name] = {"at": at, "seen": now}
+                elif at is not None and entry.get("at") != at:
+                    ledger[name] = {**entry, "at": at}
+
+    def apps_had(self, names: set[str]) -> None:
+        """Apps the signed-in account had synced here before another account's sign-in: its own, whatever else is known."""
+        mine = self._account(self._data())
+        if not mine or not names:
+            return
+        with self._writing() as data:
+            ledger, now = data.setdefault("app_owner", {}), time.time()
+            for name in sorted(names):
+                entry = ledger.setdefault(name, {"at": None, "seen": now})
+                if mine not in entry.get("had", []):
+                    entry["had"] = sorted({*entry.get("had", []), mine})
+
+    def whose_app(self, name: str, data: dict | None = None) -> str:
+        """``mine``, ``other`` (installed while another account was signed in), ``ask`` (it can't be told: it stays here
+        until the person gives it to this account) or "" (not seen yet)."""
+        data = self._data() if data is None else data
+        mine, entry = self._account(data), (data.get("app_owner") or {}).get(name)
+        if entry is None or not mine:
+            return ""
+        if entry.get("given") == mine or mine in entry.get("had", []):
+            return "mine"
+        at = entry.get("at")
+        # A time in whole seconds (Valet's) was cut down: the install was within the second after it.
+        accounts = self._accounts_at(data, at, at + (1 if isinstance(at, int) else 0)) if at else \
+            self._accounts_at(data, None, float(entry.get("seen") or 0))
+        if accounts == {mine}:
+            return "mine"
+        return "ask" if mine in accounts else "other"
+
+    def apps_apart(self) -> dict[str, str]:
+        """{app: other | ask} of the apps seen here that aren't the signed-in account's."""
+        data = self._data()
+        key = (self._read[0] if self._read else None, self._account(data))       # the file as read, and who is in
+        if key[0] is None or getattr(self, "_apart", (None,))[0] != key:
+            whose = {name: self.whose_app(name, data) for name in data.get("app_owner") or {}}
+            self._apart = (key, {name: who for name, who in whose.items() if who in ("other", "ask")})
+        return dict(self._apart[1])
+
+    def give_app(self, name: str) -> None:
+        """The person says that an app whose install nobody can place is the signed-in account's."""
+        who = self.whose_app(name)
+        if who == "other":
+            raise Held("This app was added while another account was signed in, so it stays on this device.")
+        if who != "ask":
+            raise ValueError(f"{name} isn't an app waiting for an answer.")
+        with self._writing() as data:
+            data["app_owner"][name]["given"] = self._account(data)
 
     # -- the first start of this version
     def _first(self, kind: str, bundle, mine: str, own: set[str]) -> dict:
@@ -517,16 +629,16 @@ def returned(local, kind: str) -> None:
         local.db.execute("DELETE FROM kv WHERE key IN (?,?)", (f"return:{kind}", f"empty:{kind}"))
 
 
-def kept_apart(local, label: str, name: str, value) -> str:
-    """Why this write must not go out, "" when it may: it names an app added here while another account was signed in
-    (``foreign:apps``, sync._apps_apart), as its record or in this device's list of apps. The engine asks before every
-    write, whoever makes it."""
-    if value is None or _listed(label, SYSTEM) != "apps":
+def kept_apart(owners, label: str, name: str, value) -> str:
+    """Why this write must not go out, "" when it may: it names an app that isn't the signed-in account's
+    (Owners.whose_app), as its record or in this device's list of apps. The engine asks before every write, whoever
+    makes it; taking a record back (None) always may."""
+    if owners is None or value is None or _listed(label, SYSTEM) != "apps":
         return ""
     named = {name}
     if isinstance(value, dict) and isinstance(value.get("apps"), list):
         named.update(str(app) for app in value["apps"])
-    if named & set(local.get("foreign:apps", [])):
+    if named & set(owners.apps_apart()):
         return "This app was added while another account was signed in, so it isn't syncing."
     return ""
 

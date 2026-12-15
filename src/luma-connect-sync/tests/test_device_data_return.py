@@ -398,9 +398,9 @@ class ReturnTests(base.DeviceDataTests):
         self.installed = installed
         self.cycles()
         self.assertNotIn("OnlyB", self.a_holds())
-        self.installed.add("flatpak:org.example.Later")       # a list may have missed it until now: it stays here
+        self.installed.add("flatpak:org.example.Later")
         self.cycles()
-        self.assertNotIn("org.example.Later", self.a_holds())
+        self.assertIn("org.example.Later", self.a_holds())
 
     def test_a_key_or_a_kind_of_password_that_syncs_only_since_an_update(self) -> None:
         table = [t for t in base.TABLES if t.get("schema") != base.LOOK]

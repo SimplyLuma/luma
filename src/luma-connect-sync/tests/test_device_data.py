@@ -32,6 +32,29 @@ APP, OWNER = "org.example.Editor", "flatpak:test-remote"
 LOOK, SCHEME = "org.gnome.desktop.interface", "color-scheme"
 
 
+class Born(set):
+    """The apps installed here. Each one's install time is kept the first time it is added, as a device keeps it
+    (apps.install_times); one in ``unknown`` has none."""
+
+    def __init__(self, times: dict, names=()) -> None:
+        super().__init__()
+        self.times = times
+        self.update(names)
+
+    def add(self, name) -> None:
+        self.times.setdefault(name, time.time())
+        super().add(name)
+
+    def update(self, *others) -> None:
+        for other in others:
+            for name in other:
+                self.add(name)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+
 def secret_item(name: str) -> dict:
     return {"xdg:schema": "org.example.Login", "account": name, "luma:sync": "1"}
 
@@ -52,7 +75,8 @@ class DeviceDataTests(AccountsBase):
         super().setUp()
         self.home = self.root / "desk"
         self.home.mkdir()
-        self.installed = {f"flatpak:{APP}"}
+        self.born, self.unknown = {}, set()
+        self.installed = Born(self.born, {f"flatpak:{APP}"})
         self.portal: list[dict] = []
         self.keyring, self.nm = FakeKeyring(), FakeNetworkManager()
         self.backend = settings_sync.Backend(self.schemas, self.home / "gsettings.ini")
@@ -63,6 +87,8 @@ class DeviceDataTests(AccountsBase):
                       mock.patch.object(apps, "installed_names", lambda: set(self.installed)),
                       mock.patch.object(apps, "local_records", lambda device, _c="computer": {n: {**record(n), "from": device} for n in self.installed}),
                       mock.patch.object(apps, "flatpak_available", lambda: True),
+                      mock.patch.object(apps, "install_times", lambda: {n: self.born[n] for n in self.installed if n in self.born and n not in self.unknown}),
+                      mock.patch.object(apps_used, "install_times", lambda: {}),
                       mock.patch.object(apps, "image_apps", lambda: set()), mock.patch.object(apps, "check", self._no_build),
                       mock.patch.object(apps, "flatpak_build", lambda _app: ("", 0)),
                       mock.patch.object(apps_used, "local_records", lambda *_: {}), mock.patch.object(apps_used, "present", lambda: set(self.installed)),
