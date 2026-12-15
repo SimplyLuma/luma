@@ -1,0 +1,49 @@
+// Luma's fastfetch defaults. ~/.config/fastfetch/config.jsonc overrides them.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "/usr/share/luma/fastfetch/luma.txt",
+    "color": {
+      "1": "#FFB990",
+      "2": "#FFAA7B",
+      "3": "#FE9A64",
+      "4": "#FE8850",
+      "5": "#FD7841",
+      "6": "#FD6929",
+      "7": "#FA6440",
+      "8": "#F8604E",
+      "9": "#F65D5E"
+    },
+    "padding": { "top": 1, "left": 2, "right": 4 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": {
+      "title": "#FE6819",
+      "keys": "#FE6819",
+      "separator": "#FE6819"
+    },
+    "key": { "width": 10 }
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "host",
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    { "type": "de", "key": "DE" },
+    "wm",
+    "terminal",
+    "cpu",
+    "gpu",
+    "memory",
+    "disk",
+    "locale",
+    "break",
+    "colors"
+  ]
+}

@@ -42,8 +42,8 @@ default test page, replacing Fedora's.
 %description
 The logos Luma shows wherever the system presents its own mark: Settings ›
 About (os-release LOGO=luma-logo), the login screen, the start-here icon and
-Plymouth's fallback watermark. They replace Fedora's logos, whose marks a
-Fedora remix may not use.
+Plymouth's fallback watermark, and fastfetch's system summary. They replace
+Fedora's logos, whose marks a Fedora remix may not use.
 
 %prep
 %autosetup -n luma-logos
@@ -57,6 +57,7 @@ rsvg-convert --height=128 out/luma-logo-white.svg -o out/system-logo-white.png
 rsvg-convert --height=48 out/luma-logo-white.svg -o out/luma-login-logo.png
 rsvg-convert --width=256 --height=256 out/luma-logo.svg -o out/luma-logo-256.png
 rsvg-convert --height=31 out/luma-logo-text.svg -o out/poweredby.png
+python3 fastfetch/render.py out/fastfetch
 
 %install
 icons=%{buildroot}%{_datadir}/icons/hicolor
@@ -78,6 +79,8 @@ install -m 0644 out/*.svg %{buildroot}%{_datadir}/luma/logos/
 install -D -m 0644 zz-luma-logos.gschema.override \
   %{buildroot}%{_datadir}/glib-2.0/schemas/zz-luma-logos.gschema.override
 install -D -m 0644 out/poweredby.png %{buildroot}%{_datadir}/pixmaps/poweredby.png
+install -D -m 0644 out/fastfetch/luma.txt %{buildroot}%{_datadir}/luma/fastfetch/luma.txt
+install -D -m 0644 out/fastfetch/config.jsonc %{buildroot}%{_sysconfdir}/xdg/fastfetch/config.jsonc
 install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-httpd/LICENSE
 
@@ -93,6 +96,18 @@ python3 - %{buildroot}%{_datadir}/luma/logos <<'PY'
 import sys, pathlib, xml.dom.minidom
 for path in pathlib.Path(sys.argv[1]).glob("*.svg"):
     xml.dom.minidom.parse(str(path))
+PY
+# The shipped fastfetch logo is what render.py draws, and the config names it
+# and colours every placeholder it uses.
+cmp fastfetch/luma.txt %{buildroot}%{_datadir}/luma/fastfetch/luma.txt
+cmp fastfetch/config.jsonc %{buildroot}%{_sysconfdir}/xdg/fastfetch/config.jsonc
+python3 - %{buildroot}%{_sysconfdir}/xdg/fastfetch/config.jsonc %{buildroot}%{_datadir}/luma/fastfetch/luma.txt <<'PY'
+import json, re, sys
+config = json.loads(re.sub(r"^\s*//.*$", "", open(sys.argv[1]).read(), flags=re.M))
+logo = config["logo"]
+assert logo["type"] == "file" and logo["source"] == "/usr/share/luma/fastfetch/luma.txt"
+used = set(re.findall(r"\$([1-9])", open(sys.argv[2], encoding="utf-8").read()))
+assert used and used <= set(logo["color"]), used
 PY
 
 %files
@@ -110,12 +125,18 @@ PY
 %{_datadir}/pixmaps/luma-login-logo.png
 %{_datadir}/luma/logos/
 %{_datadir}/glib-2.0/schemas/zz-luma-logos.gschema.override
+%{_datadir}/luma/fastfetch/
+%dir %{_sysconfdir}/xdg/fastfetch
+%config(noreplace) %{_sysconfdir}/xdg/fastfetch/config.jsonc
 
 %files httpd
 %license %{_licensedir}/%{name}-httpd/LICENSE
 %{_datadir}/pixmaps/poweredby.png
 
 %changelog
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- fastfetch shows Luma's lit orb instead of Fedora's logo
+
 * Wed Sep 16 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - Split luma-logos-httpd so fedora-logos and fedora-logos-httpd can be
   swapped out together on rpm-ostree systems without pulling generic-logos
