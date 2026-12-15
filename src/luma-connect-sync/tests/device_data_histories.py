@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Random sign-in histories on one device, with everything both accounts and the device hold compared.
 
-    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent] [large]     two accounts; files over the limit, too
+    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent] [large] [blank]
+                                                                               two accounts; files over the limit, too; the
+                                                                               list of apps empty or short at any cycle
     PYTHONPATH=tests python tests/device_data_histories.py one FROM TO OUT          one account: writes the end state per seed
                                                                                (run it on both trees and compare OUT)
 Every value names the sign-in it was made under: A (first account), B, N (signed out, or in and never joined)."""
@@ -40,7 +42,7 @@ class Killed(BaseException):
 
 
 class History(HELD):
-    MODE, SEED, ABSENT, KILLS, LARGE = "two", 0, False, True, False
+    MODE, SEED, ABSENT, KILLS, LARGE, BLANK = "two", 0, False, True, False, False
     result: dict
 
     def runTest(self) -> None:
@@ -174,7 +176,10 @@ class History(HELD):
             self.sign(value)
             name = ""
         elif what == "app":
-            self.installed.add(f"flatpak:org.example.{self.now}{self.rng.randint(1, 3)}")
+            name = f"flatpak:org.example.{self.now}{self.rng.randint(1, 3)}"
+            if name.endswith("3"):
+                self.unknown.add(name)          # a kind of app with no install time on the device
+            self.installed.add(name)
             name = ""
         elif what == "del-password":
             name = self.rng.choice(NAMES)
@@ -187,7 +192,11 @@ class History(HELD):
         return f"{what} {name}={value}"
 
     def cycle(self, *, kill: int | None = None) -> bool:
-        self.sync.recheck, self.left = True, kill
+        self.sync.recheck, self.left, installed = True, kill, self.installed
+        if self.BLANK and self.rng.random() < .3:
+            # The list of apps reads empty, or misses some, for this one cycle: it wasn't read, not removed.
+            self.installed = set(self.rng.sample(sorted(installed), self.rng.randint(0, max(0, len(installed) - 1))))
+            self.log.append(f"apps listed: {sorted(self.installed)}")
         try:
             state = self.sync.cycle()["state"]
         except Killed:
@@ -197,6 +206,7 @@ class History(HELD):
             state = "offline"
         finally:
             self.left = None
+            self.installed = installed
         if self.offline:
             return False
         self.assertEqual(state, "up_to_date" if self.sync.account.bundle() else "new", self.sync.last)
@@ -466,6 +476,7 @@ def main() -> int:
     History.setUpClass()
     for seed in range(int(first), int(last)):
         one = type("One", (History,), {"MODE": mode, "SEED": seed, "ABSENT": "absent" in rest, "KILLS": "nokill" not in rest, "LARGE": "large" in rest,
+                                       "BLANK": "blank" in rest,
                                        "JOIN": .6 if "unjoined" in rest else 1.0})
         case = one("runTest")
         if mode == "one" and "upgrade" in rest and not device_data:
