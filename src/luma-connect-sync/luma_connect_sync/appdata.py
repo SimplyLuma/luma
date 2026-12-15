@@ -1674,6 +1674,11 @@ class AppData(Journal, Versions, OldPlace):
         rows, sound, gone = self.engine.all(target.zone), [], []
         base, head = self.info(target.app).get("base"), rows.get("head")
         for name in set(behind) - {"head"}:
+            if name.startswith("version:") and name not in rows and behind[name]:
+                # 45 a, j: deleted here, and the Hub serves one: it holds that state, maybe kept anew by another device after the Hub
+                # went back. The deletion sent again would drop it unkept (hub 102); it goes by its own dates, or the person's Delete.
+                gone.append(name)
+                continue
             (sound if name not in rows or not name.startswith("version:") or self._whole(target, rows[name][1]) else gone).append(name)
         if "head" in behind and head and head[1]["snapshot"] != base and self.engine.zone(target.zone, create=False) is not None:
             (sound if self._whole(target, head[1]) else gone).append("head")
