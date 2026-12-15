@@ -2,7 +2,7 @@
 
 Name:           luma-logos
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Luma system logos, replacing Fedora's
 License:        Apache-2.0
 URL:            https://simplyluma.com
@@ -134,7 +134,7 @@ PY
 %{_datadir}/pixmaps/poweredby.png
 
 %changelog
-* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - fastfetch shows Luma's lit orb instead of Fedora's logo
 
 * Wed Sep 16 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
