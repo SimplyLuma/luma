@@ -609,7 +609,10 @@ class World:
                     if was != key(theirs[0]) or not any(i in auto and key(c) == key(theirs[0]) for i, c, _s in self.adapter.versions(d)):
                         raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
                                                 f"      {show(theirs[0])}\n      with {show(now)}")
-                    if self.notice_id(d) not in ("", told):
+                    # 45 k, m: a "both-open" notice (the app flips between devices, said once) counts only the person's versions;
+                    # what this start replaced is automatic, so it is never about this start (again 139)
+                    notice = getattr(self.adapter, "notice", lambda _d: None)(d)
+                    if self.notice_id(d) not in ("", told) and not (isinstance(notice, dict) and notice.get("kind") == "both-open"):
                         raise Fault("no-notice", f"{where}: a second new start on {d} went out with a second notice (45 k: one in total)")
                     self.count["a new start over a state taken back once goes out (45 c, k)"] += 1
                 elif key(now) == key(theirs[0]) and key(here or {}) == key(theirs[0]) and key(before or {}) != key(theirs[0]):
@@ -808,7 +811,9 @@ class World:
                 self.oracle.nodes[number].free = ""
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
-            if content != given and (number := self.oracle.by.get(key(content))) is not None:
+            # 40b: a large file the version names and no device holds stays named as wanted: the device is at the chosen
+            # state, not at one of those its folder alone also matches (largemerges 121: at the one before, so a mix after)
+            if (content != given or self.adapter.named(d)) and (number := self.oracle.by.get(key(content))) is not None:
                 self.oracle.at[d] = number
                 self.oracle.nodes[number].been.add(d)
             else:
@@ -837,7 +842,10 @@ class World:
         if self.names_files(content):
             return content
         self.count["a version with settings only"] += 1
-        here = self.oracle.content(d) if self.adapter.read(d) else next(iter(self.adapter.account()), {})
+        # 40, 45 m: a folder that names no files (none ever, not emptied by the person) says nothing about them, like a missing
+        # one: the files stay as the account has them (settings 176: a settings-only choice took the account's files away)
+        here = self.oracle.content(d)
+        here = here if self.adapter.read(d) and self.names_files(here) else next(iter(self.adapter.account()), {})
         return {**{rel: value for rel, value in here.items() if rel != SETTINGS}, **content}
 
     def staying(self, d: str, ident: str, content: Content) -> Content:
