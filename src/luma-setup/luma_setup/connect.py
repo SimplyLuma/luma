@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from gi.repository import GLib
+from .i18n import _
 
 __all__ = ("ConnectFlow", "show_code", "qr_modules")
 
@@ -82,7 +83,7 @@ class ConnectFlow:
                 meta = json.loads(r.read(262144))
             endpoint = meta.get("device_authorization_endpoint")
             if not endpoint:
-                self.why = "Sign in to Luma Connect from your desktop once Luma starts."
+                self.why = _("Sign in to Luma Connect from your desktop once Luma starts.")
                 self.available = False
                 self._tell()
                 return
@@ -110,11 +111,11 @@ class ConnectFlow:
                 elif answer.get("error") not in ("authorization_pending", None):
                     break
             self.code = ""
-            self.why = "That code has run out. Sign in from your desktop once Luma starts."
+            self.why = _("That code has run out. Sign in from your desktop once Luma starts.")
             self._tell()
         except (OSError, ValueError, KeyError) as error:
             log.info("Connect sign-in unavailable: %s", error)
-            self.why = "Sign in to Luma Connect from your desktop once Luma starts."
+            self.why = _("Sign in to Luma Connect from your desktop once Luma starts.")
             self._tell()
 
 

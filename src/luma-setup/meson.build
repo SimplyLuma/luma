@@ -2,6 +2,7 @@
 project('luma-setup', version: '0.2.0', meson_version: '>= 1.3.0', license: 'Apache-2.0')
 
 python = import('python').find_installation('python3')
+i18n = import('i18n')
 prefix = get_option('prefix')
 datadir = prefix / get_option('datadir')
 libexecdir = prefix / get_option('libexecdir')
@@ -16,6 +17,7 @@ python.install_sources(
   'luma_setup/catalog.py',
   'luma_setup/connect.py',
   'luma_setup/handover.py',
+  'luma_setup/i18n.py',
   'luma_setup/model.py',
   'luma_setup/session.py',
   'luma_setup/sheet.py',
@@ -58,3 +60,5 @@ custom_target('dconf-defaults',
 
 install_data('data/geoclue/90-luma-setup.conf', install_dir: sysconfdir / 'geoclue' / 'conf.d')
 install_data('data/org.projectluma.Setup.desktop', install_dir: datadir / 'applications')
+
+subdir('po')

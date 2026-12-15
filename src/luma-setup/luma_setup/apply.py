@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from .model import host_name, username_problem
+from .i18n import _
 
 __all__ = ("main", "apply", "human_accounts", "STATE_DIR", "Refused")
 
@@ -93,7 +94,7 @@ def _say(out, *words: str) -> None:
 
 
 def _split_layout(layout: str) -> tuple[str, str]:
-    name, _, variant = layout.partition("+")
+    name, _sep, variant = layout.partition("+")
     return name, variant
 
 
@@ -306,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except Exception as error:  # noqa: BLE001
         print(f"luma-setup-apply: {_reason(error)}", file=sys.stderr)
-        _say(sys.stdout, "error", "The account could not be created.")
+        _say(sys.stdout, "error", _("The account could not be created."))
         return 1
 
 

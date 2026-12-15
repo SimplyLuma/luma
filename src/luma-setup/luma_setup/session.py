@@ -17,11 +17,12 @@ import gi
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import system  # noqa: E402
+from .i18n import N_, _  # noqa: E402
 
 log = logging.getLogger("luma-setup")
 
 SYSTEM_WELCOME = Path(os.environ.get("LUMA_SETUP_WELCOME_DIR", "/var/lib/luma-setup/welcome"))
-LEAVE = "I don’t want to do this."
+LEAVE = N_("I don’t want to do this.")
 TILING_UUID = "tilingshell@ferrarodomenico.com"
 SHELL_STATE = "org.project_luma.shell-state"
 
@@ -203,7 +204,7 @@ def first_session(stage: str) -> int:
         return 0
     start_installs(list(chosen.get("apps") or []))
     if chosen.get("connect_later"):
-        _notify("Luma Connect", "Sign in to keep your files, photos and messages on every device.")
+        _notify("Luma Connect", _("Sign in to keep your files, photos and messages on every device."))
     mark_done("first-session")
     return 0
 

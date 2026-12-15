@@ -17,6 +17,7 @@ import os
 import zoneinfo
 from dataclasses import dataclass
 from functools import lru_cache
+from .i18n import N_, _
 
 __all__ = ("Language", "Keyboard", "Zone", "languages", "language", "keyboards", "zones", "zone",
            "greeting", "search_zones", "COMMON_ZONES", "DEFAULT_LOCALE", "DEFAULT_LAYOUT")
@@ -153,7 +154,7 @@ def keyboards(locale: str) -> tuple[Keyboard, ...]:
     found, kind, own = desktop.get_input_source_from_locale(locale)
     if found and kind == "xkb":
         layouts.append(own)
-    language_code, _, country = base.partition("_")
+    language_code, _sep, country = base.partition("_")
     for layout in list(xkb.get_layouts_for_language(language_code)) + list(xkb.get_layouts_for_country(country)):
         if layout not in layouts:
             layouts.append(layout)
@@ -183,12 +184,12 @@ def _city(zone_id: str) -> str:
 
 # Time zones named as a person says them, where GWeather has no name of its own.
 _ZONE_NAMES = {
-    "America/Chicago": "Central Time", "America/New_York": "Eastern Time", "America/Denver": "Mountain Time",
-    "America/Los_Angeles": "Pacific Time", "America/Phoenix": "Mountain Time", "America/Anchorage": "Alaska Time",
-    "Pacific/Honolulu": "Hawaii Time", "Europe/London": "British Time", "Europe/Dublin": "Irish Time",
-    "Europe/Paris": "Central European Time", "Europe/Berlin": "Central European Time",
-    "Europe/Madrid": "Central European Time", "Europe/Rome": "Central European Time",
-    "Asia/Tokyo": "Japan Time", "Australia/Sydney": "Australian Eastern Time", "UTC": "Coordinated Universal Time",
+    "America/Chicago": N_("Central Time"), "America/New_York": N_("Eastern Time"), "America/Denver": N_("Mountain Time"),
+    "America/Los_Angeles": N_("Pacific Time"), "America/Phoenix": N_("Mountain Time"), "America/Anchorage": N_("Alaska Time"),
+    "Pacific/Honolulu": N_("Hawaii Time"), "Europe/London": N_("British Time"), "Europe/Dublin": N_("Irish Time"),
+    "Europe/Paris": N_("Central European Time"), "Europe/Berlin": N_("Central European Time"),
+    "Europe/Madrid": N_("Central European Time"), "Europe/Rome": N_("Central European Time"),
+    "Asia/Tokyo": N_("Japan Time"), "Australia/Sydney": N_("Australian Eastern Time"), "UTC": N_("Coordinated Universal Time"),
 }
 
 
@@ -207,7 +208,7 @@ def zones() -> tuple[Zone, ...]:
     for zone_id in sorted(zoneinfo.available_timezones()):
         if "/" not in zone_id or zone_id.startswith(("Etc/", "SystemV/", "US/", "posix/", "right/")):
             continue
-        name = _ZONE_NAMES.get(zone_id) or named.get(zone_id) or zone_id.split("/", 1)[0]
+        name = _(_ZONE_NAMES[zone_id]) if zone_id in _ZONE_NAMES else named.get(zone_id) or zone_id.split("/", 1)[0]
         found.append(Zone(zone_id, name, _city(zone_id)))
     found.sort(key=lambda z: z.city.casefold())
     return tuple(found)
@@ -217,7 +218,7 @@ def zone(zone_id: str) -> Zone:
     for z in zones():
         if z.id == zone_id:
             return z
-    return Zone(zone_id, _ZONE_NAMES.get(zone_id, zone_id), _city(zone_id))
+    return Zone(zone_id, _(_ZONE_NAMES[zone_id]) if zone_id in _ZONE_NAMES else zone_id, _city(zone_id))
 
 
 #: The list a search starts from.

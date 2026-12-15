@@ -11,6 +11,7 @@ BuildArch:      noarch
 
 BuildRequires:  dconf
 BuildRequires:  desktop-file-utils
+BuildRequires:  gettext
 BuildRequires:  meson >= 1.3
 BuildRequires:  ninja-build
 BuildRequires:  python3-devel >= 3.11
@@ -63,6 +64,7 @@ pages. GNOME Initial Setup is replaced.
 
 %install
 %meson_install
+%find_lang %{name}
 # Enabled by the package: each checks its own conditions in every session.
 install -d %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-setup-first-session.service \
@@ -85,9 +87,12 @@ grep -Fqx "Requires=luma-setup.service" \
 test "$(readlink %{buildroot}%{_userunitdir}/luma-setup.service.d/10-luma-person-session.conf)" = /dev/null
 # No password is ever logged or put on a command line.
 ! grep -rnE "(log\.(info|warning|error)|print)\(.*password" %{buildroot}%{python3_sitelib}/luma_setup/
+test -s %{buildroot}%{_datadir}/locale/pt_BR/LC_MESSAGES/luma-setup.mo
+LUMA_SETUP_LOCALEDIR=%{buildroot}%{_datadir}/locale LANGUAGE=pt_BR PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  %{python3} -c 'from luma_setup.i18n import _; assert _("Set up this Luma") == "Configurar este Luma"'
 cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest discover -p "test_*.py" -v
 
-%files
+%files -f %{name}.lang
 %license LICENSES/Apache-2.0.txt
 %{_libexecdir}/luma-setup
 %{_libexecdir}/luma-setup-apply
@@ -112,6 +117,10 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/applications/org.projectluma.Setup.desktop
 
 %changelog
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- Setup's text is translatable (gettext domain luma-setup) and switches
+  to the language picked on the first page; Brazilian Portuguese draft.
+
 * Mon Dec 14 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.9
 - The empty Username field shows a neutral example.
 

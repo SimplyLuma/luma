@@ -17,6 +17,7 @@ from typing import Callable
 import gi
 
 from gi.repository import Gio, GLib  # noqa: E402
+from .i18n import _  # noqa: E402
 
 __all__ = ("Network", "WifiNetwork", "Applier", "sign_in", "detect_timezone", "set_live_layout",
            "set_accessibility", "accessibility", "installer_answers", "current_timezone", "fixture")
@@ -200,13 +201,13 @@ class Network:
             def finish() -> bool:
                 if ok:
                     self._fixture["connected"] = ssid
-                done(ok, "" if ok else "That password didn’t work.")
+                done(ok, "" if ok else _("That password didn’t work."))
                 return False
             GLib.timeout_add(900, finish)
             return
         NM, device = self.NM, self._wifi_device()
         if device is None:
-            done(False, "There is no Wi-Fi on this device.")
+            done(False, _("There is no Wi-Fi on this device."))
             return
         connection = NM.SimpleConnection.new()
         base = NM.SettingConnection.new()
@@ -263,11 +264,11 @@ class Network:
                 finish(True, "")
             elif new_state in (NM.ActiveConnectionState.DEACTIVATED, NM.ActiveConnectionState.DEACTIVATING):
                 secrets = reason == NM.ActiveConnectionStateReason.NO_SECRETS
-                finish(False, "That password didn’t work." if secrets else "Luma couldn’t join that network.")
+                finish(False, _("That password didn’t work.") if secrets else _("Luma couldn’t join that network."))
 
         def timeout() -> bool:
             state["timeout"] = 0
-            finish(False, "Luma couldn’t join that network.")
+            finish(False, _("Luma couldn’t join that network."))
             return False
         state["handler"] = active.connect("state-changed", changed)
         state["timeout"] = GLib.timeout_add_seconds(40, timeout)
@@ -284,7 +285,7 @@ def _ssid(point) -> str:
 
 
 def _join_problem(message: str) -> str:
-    return "That password didn’t work." if "secret" in message.lower() else "Luma couldn’t join that network."
+    return _("That password didn’t work.") if "secret" in message.lower() else _("Luma couldn’t join that network.")
 
 
 def _ignore(call) -> None:
@@ -412,7 +413,7 @@ class Applier:
     def _exited(self, process, result) -> None:
         process.wait_finish(result)
         ok = process.get_successful()
-        self._on_done(ok, "" if ok else (self._error or "The account could not be created."))
+        self._on_done(ok, "" if ok else (self._error or _("The account could not be created.")))
 
 
 # -- signing in -----------------------------------------------------------------
@@ -434,7 +435,7 @@ def sign_in(username: str, password: str, problem: Callable[[str], None]) -> Non
         gi.require_version("Gdm", "1.0")
         from gi.repository import Gdm
     except (ImportError, ValueError) as error:
-        problem(f"GDM is not available: {error}")
+        problem(_("GDM is not available: {error}").format(error=error))
         return
     client = Gdm.Client.new()
     try:

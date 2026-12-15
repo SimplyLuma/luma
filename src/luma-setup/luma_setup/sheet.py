@@ -34,13 +34,15 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Pango  
 from . import catalog, system  # noqa: E402
 from .connect import ConnectFlow  # noqa: E402
 from .model import Setup, mismatch, strength, username_problem  # noqa: E402
+from . import i18n  # noqa: E402
+from .i18n import N_, _, ngettext  # noqa: E402
 
 __all__ = ("SetupWindow", "Posture", "posture", "Field", "icon", "load_style")
 
 log = logging.getLogger("luma-setup")
 
-HEAD = "Set up this Luma"
-OWNER = "You’re this Luma’s owner. Signing in also unlocks your saved passwords."
+HEAD = N_("Set up this Luma")
+OWNER = N_("You’re this Luma’s owner. Signing in also unlocks your saved passwords.")
 FACES = Path(os.environ.get("LUMA_SETUP_FACES", "/usr/share/pixmaps/faces"))
 WALLPAPERS = Path("/usr/share/backgrounds/luma")
 
@@ -343,7 +345,7 @@ def qr_picture(text: str) -> Gtk.Widget | None:
     picture.set_size_request(168, 168)
     picture.set_halign(Gtk.Align.CENTER)
     picture.add_css_class("su-qr")
-    picture.update_property([Gtk.AccessibleProperty.LABEL], ["QR code to sign in to Luma Connect"])
+    picture.update_property([Gtk.AccessibleProperty.LABEL], [_("QR code to sign in to Luma Connect")])
     return picture
 
 
@@ -455,7 +457,7 @@ def _blur(pixbuf: GdkPixbuf.Pixbuf, radius: int, passes: int) -> bytes:
         return out
 
     for plane in planes:
-        for _ in range(passes):
+        for _pass in range(passes):
             for y in range(height):
                 plane[y] = run(plane[y], width)
             for x in range(width):
@@ -602,7 +604,7 @@ class SetupWindow(Gtk.ApplicationWindow):
 
     def __init__(self, application: Gtk.Application, setup: Setup, form: Posture,
                  on_signed_in: Callable[[], None] | None = None, *, frame: dict | None = None) -> None:
-        super().__init__(application=application, title=HEAD, decorated=False)
+        super().__init__(application=application, title=_(HEAD), decorated=False)
         self.add_css_class("su-window")
         self.setup = setup
         self.form = form
@@ -725,12 +727,12 @@ class SetupWindow(Gtk.ApplicationWindow):
         logo = _logo(self.light)
         sep = Gtk.Box(valign=Gtk.Align.CENTER)
         sep.add_css_class("su-sep")
-        self.head_label = label(HEAD, "su-hl")
+        self.head_label = label(_(HEAD), "su-hl")
         spacer = Gtk.Box(hexpand=True)
         self.a11y = Gtk.MenuButton(child=icon("accessibility", 16), valign=Gtk.Align.CENTER,
-                                   tooltip_text="Accessibility")
+                                   tooltip_text=_("Accessibility"))
         self.a11y.add_css_class("su-a11y")
-        self.a11y.update_property([Gtk.AccessibleProperty.LABEL], ["Accessibility"])
+        self.a11y.update_property([Gtk.AccessibleProperty.LABEL], [_("Accessibility")])
         self.a11y.set_popover(self._a11y_popover())
         self.dots = Gtk.Box(spacing=5, valign=Gtk.Align.CENTER)
         self.dots.add_css_class("su-dots")
@@ -741,7 +743,7 @@ class SetupWindow(Gtk.ApplicationWindow):
 
     def _a11y_popover(self) -> Gtk.Popover:
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        for key, text in (("screen-reader", "Screen reader"), ("large-text", "Larger text"), ("zoom", "Zoom")):
+        for key, text in (("screen-reader", _("Screen reader")), ("large-text", _("Larger text")), ("zoom", _("Zoom"))):
             switch = Gtk.Switch(active=system.accessibility(key), valign=Gtk.Align.CENTER)
             switch.update_property([Gtk.AccessibleProperty.LABEL], [text])
 
@@ -768,7 +770,7 @@ class SetupWindow(Gtk.ApplicationWindow):
                 dot.add_css_class("su-past")
             self.dots.append(dot)
         self.dots.update_property([Gtk.AccessibleProperty.LABEL],
-                                  [f"Step {self.index + 1} of {len(self.pages) + self.later}"])
+                                  [_("Step {number} of {count}").format(number=self.index + 1, count=len(self.pages) + self.later)])
 
     # -- size --------------------------------------------------------------------------
     def _fit(self) -> None:
@@ -945,7 +947,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             found.grab_focus()
 
     def _find_focus(self, kept: str) -> Gtk.Widget | None:
-        kind, _, value = kept.partition(":")
+        kind, _sep, value = kept.partition(":")
         todo = [self.stack.get_visible_child(), self.foot]
         while todo:
             widget = todo.pop()
@@ -981,17 +983,17 @@ class SetupWindow(Gtk.ApplicationWindow):
     # Hello -----------------------------------------------------------------------------
     def _hello(self):
         s = self.setup
-        languages = ChoiceList("Language", max_height=196 if self.phone else 286, name="su-languages")
+        languages = ChoiceList(_("Language"), max_height=196 if self.phone else 286, name="su-languages")
         for lang in catalog.languages():
             languages.add(lang.locale, lang.name, chosen=lang.locale == s.locale, on_pick=self._pick_language)
         languages.reveal(s.locale)
-        keyboards = ChoiceList("Keyboard", name="su-keyboards")
+        keyboards = ChoiceList(_("Keyboard"), name="su-keyboards")
         for kb in catalog.keyboards(s.locale):
             keyboards.add(kb.layout, kb.name, lead="keyboard", chosen=kb.layout == s.layout,
                           on_pick=self._pick_keyboard)
-        trial = Field("Type here to try it", name="su-try")
+        trial = Field(_("Type here to try it"), name="su-try")
         trial.add_css_class("su-try")
-        column = box(label("Keyboard", "su-lab"), keyboards, trial, vertical=True)
+        column = box(label(_("Keyboard"), "su-lab"), keyboards, trial, vertical=True)
         column.set_hexpand(True)
         if self.phone:
             body = box(languages, column, vertical=True, spacing=16)
@@ -1004,10 +1006,13 @@ class SetupWindow(Gtk.ApplicationWindow):
         body.add_css_class("su-lk")
         self.page_parts.update(languages=languages, keyboards=keyboards,
                                focus=languages.buttons.get(s.locale))
-        return catalog.greeting(s.locale), "Choose your language and keyboard.", body, "su-greet"
+        return catalog.greeting(s.locale), _("Choose your language and keyboard."), body, "su-greet"
 
     def _pick_language(self, locale: str) -> None:
         self.setup.locale = locale
+        i18n.use(locale)
+        self.head_label.set_label(_(HEAD))
+        self.set_title(_(HEAD))
         self.setup.layout = catalog.keyboards(locale)[0].layout
         system.set_live_layout(self.setup.layout)
         self.redraw()
@@ -1035,10 +1040,10 @@ class SetupWindow(Gtk.ApplicationWindow):
             nets.append(row)
             first = first or row
         nets.append(self._other_row())
-        note = label("You can do this later in Settings. The time zone is set for you once you’re online.",
+        note = label(_("You can do this later in Settings. The time zone is set for you once you’re online."),
                      "su-note", xalign=0.5, wrap=True)
         self.page_parts["focus"] = self.page_parts.get("open-field") or (first and first.get_first_child())
-        return "Get online", "No cable found. Pick a Wi-Fi network.", box(nets, note, vertical=True), ""
+        return _("Get online"), _("No cable found. Pick a Wi-Fi network."), box(nets, note, vertical=True), ""
 
     def _net_row(self, ssid: str, bars: int, secured: bool, connected: bool) -> Gtk.Widget:
         is_open = self.open_network == ssid and not connected
@@ -1050,19 +1055,20 @@ class SetupWindow(Gtk.ApplicationWindow):
             row.add_css_class("su-on")
         inner = box(label(ssid, hexpand=True, ellipsize=Pango.EllipsizeMode.END), spacing=10)
         if connected:
-            inner.append(label("Connected", "su-con"))
+            inner.append(label(_("Connected"), "su-con"))
         if secured:
             inner.append(icon("lock", 13, "su-lock"))
         inner.append(self._signal(bars))
         head = Gtk.Button(child=inner)
         head.add_css_class("su-nh")
         head.update_property([Gtk.AccessibleProperty.LABEL],
-                             [f"{ssid}, {'secured' if secured else 'open'}{', connected' if connected else ''}"])
+                             [(_("{network}, secured") if secured else _("{network}, open")).format(network=ssid)
+                              + (_(", connected") if connected else "")])
         head.connect("clicked", lambda _b: self._tap_network(ssid, secured, connected))
         row.append(head)
         if is_open:
             join = lambda: self._join(ssid)  # noqa: E731
-            field = Field(f"Password for {ssid}", password=True, on_activate=join, name="su-wpw")
+            field = Field(_("Password for {network}").format(network=ssid), password=True, on_activate=join, name="su-wpw")
             field.set_hexpand(True)
             self.page_parts["wpw"] = field
             self.page_parts["open-field"] = field
@@ -1078,14 +1084,14 @@ class SetupWindow(Gtk.ApplicationWindow):
         row.add_css_class("su-net")
         if is_open:
             row.add_css_class("su-open")
-        head = Gtk.Button(child=box(icon("plus", 15), label("Other network"), spacing=8, css=("su-other",)))
+        head = Gtk.Button(child=box(icon("plus", 15), label(_("Other network")), spacing=8, css=("su-other",)))
         head.add_css_class("su-nh")
         head.connect("clicked", lambda _b: self._tap_network("*", True, False))
         row.append(head)
         if is_open:
             join = lambda: self._join("*")  # noqa: E731
-            name = Field("Network name", name="su-hid", on_activate=lambda: self.page_parts["hidpw"].grab_focus())
-            password = Field("Password (leave empty if open)", password=True, on_activate=join)
+            name = Field(_("Network name"), name="su-hid", on_activate=lambda: self.page_parts["hidpw"].grab_focus())
+            password = Field(_("Password (leave empty if open)"), password=True, on_activate=join)
             self.page_parts.update(hid=name, hidpw=password, **{"open-field": name})
             column = box(name, password, self._join_button(join), vertical=True, spacing=8, css=("su-nf",))
             row.append(column)
@@ -1101,9 +1107,9 @@ class SetupWindow(Gtk.ApplicationWindow):
             spinner = Gtk.Spinner(spinning=True)
             spinner.add_css_class("su-spin")
             key.set_child(spinner)
-            key.update_property([Gtk.AccessibleProperty.LABEL], ["Joining"])
+            key.update_property([Gtk.AccessibleProperty.LABEL], [_("Joining")])
         else:
-            key.set_label("Join")
+            key.set_label(_("Join"))
             key.connect("clicked", lambda _b: join())
         return key
 
@@ -1175,7 +1181,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         s = self.setup
         face = Gtk.Button()
         face.add_css_class("su-avb")
-        face.update_property([Gtk.AccessibleProperty.LABEL], ["Choose a photo"])
+        face.update_property([Gtk.AccessibleProperty.LABEL], [_("Choose a photo")])
         face_overlay = Gtk.Overlay(child=avatar(s.first[:1].upper(), "su-big", s.face))
         self.page_parts["face-overlay"] = face_overlay
         cam = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.END)
@@ -1199,14 +1205,14 @@ class SetupWindow(Gtk.ApplicationWindow):
             GLib.idle_add(lambda: (picker.popup(), False)[1])
             self.page_parts["picker"] = picker
 
-        name = Field("Full name", value=s.name, purpose=Gtk.InputPurpose.NAME, name="su-name",
+        name = Field(_("Full name"), value=s.name, purpose=Gtk.InputPurpose.NAME, name="su-name",
                      on_changed=self._typed_name)
-        user = Field("sam", value=s.username, prefix="Username", trail="pencil", name="su-uname",
+        user = Field("sam", value=s.username, prefix=_("Username"), trail="pencil", name="su-uname",
                      on_changed=self._typed_username)
         user.add_css_class("su-un")
-        password = Field("Password", value=s.password, password=True, name="su-pw",
+        password = Field(_("Password"), value=s.password, password=True, name="su-pw",
                          on_changed=lambda v: self._typed_password("password", v))
-        again = Field("Password again", value=s.again, password=True, trail="check", name="su-pw2",
+        again = Field(_("Password again"), value=s.again, password=True, trail="check", name="su-pw2",
                       on_changed=lambda v: self._typed_password("again", v))
         bars = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
         for _i in range(4):
@@ -1225,12 +1231,12 @@ class SetupWindow(Gtk.ApplicationWindow):
             you = box(face_column, form, spacing=24, halign=Gtk.Align.CENTER)
             you.set_size_request(520, -1)
         you.add_css_class("su-you")
-        owner = box(icon("key-round", 14), label(OWNER, wrap=True, hexpand=self.phone), spacing=8,
+        owner = box(icon("key-round", 14), label(_(OWNER), wrap=True, hexpand=self.phone), spacing=8,
                     css=("su-owner",), halign=Gtk.Align.FILL if self.phone else Gtk.Align.CENTER)
         self.page_parts.update(name=name, user=user, password=password, again=again, meter=meter, bars=bars,
                                hint=hint, face=face, focus=name if not s.name else password)
         self._update_you()
-        return "About you", "You’ll sign in to this Luma with these.", box(you, owner, vertical=True), ""
+        return _("About you"), _("You’ll sign in to this Luma with these."), box(you, owner, vertical=True), ""
 
     def _faces(self) -> Gtk.Widget:
         grid = Gtk.FlowBox(max_children_per_line=3, min_children_per_line=3, selection_mode=Gtk.SelectionMode.NONE,
@@ -1240,7 +1246,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         for face in choices:
             pick = Gtk.Button(child=avatar((self.setup.first[:1] or "A").upper(), "su-small", face))
             pick.update_property([Gtk.AccessibleProperty.LABEL],
-                                 ["Your initial" if not face else Path(face).stem.replace("-", " ")])
+                                 [_("Your initial") if not face else Path(face).stem.replace("-", " ")])
             if face == self.setup.face:
                 pick.add_css_class("su-on")
             pick.connect("clicked", lambda _b, f=face: self._pick_face(f))
@@ -1298,7 +1304,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         while bar is not None:
             (bar.add_css_class if i < score else bar.remove_css_class)("su-lit")
             bar, i = bar.get_next_sibling(), i + 1
-        parts["hint"].set_label(problem or ("The passwords don’t match." if miss else hint or "Pick something only you know."))
+        parts["hint"].set_label(problem or (_("The passwords don’t match.") if miss else hint or _("Pick something only you know.")))
         parts["user"].set_mark(bad=bool(problem))
         parts["again"].set_mark(good=bool(s.again) and s.password == s.again, bad=miss)
         # the initial on the photo follows the name
@@ -1308,11 +1314,11 @@ class SetupWindow(Gtk.ApplicationWindow):
     def _device(self):
         s = self.setup
         name = Field("Luma", value=s.device_name, name="su-dev", on_changed=self._typed_device,
-                     accessible="Device name")
+                     accessible=_("Device name"))
         host = label(f"{_host(s.device_name)}.local", "su-note")
         zone = catalog.zone(s.timezone)
         automatic = s.online and s.timezone_automatic and not self.zone_open
-        line = f"{zone.name} · {zone.city}" + (" · set automatically" if automatic else "")
+        line = f"{zone.name} · {zone.city}" + (_(" · set automatically") if automatic else "")
         card = box(spacing=12, css=("su-tz",))
         glyph = Gtk.Box(valign=Gtk.Align.CENTER)
         glyph.add_css_class("su-tzi")
@@ -1321,11 +1327,11 @@ class SetupWindow(Gtk.ApplicationWindow):
         glyph.append(globe)
         glyph.set_hexpand(False)
         card.append(glyph)
-        card.append(box(label("Time zone", "su-tzt"), label(line, "su-tzs", ellipsize=Pango.EllipsizeMode.END), vertical=True,
+        card.append(box(label(_("Time zone"), "su-tzt"), label(line, "su-tzs", ellipsize=Pango.EllipsizeMode.END), vertical=True,
                         spacing=1, hexpand=True, valign=Gtk.Align.CENTER))
         picking = self.zone_open or not s.online
         if s.online:
-            change = button("Done" if self.zone_open else "Change", "su-all", on_click=self._toggle_zones,
+            change = button(_("Done") if self.zone_open else _("Change"), "su-all", on_click=self._toggle_zones,
                             valign=Gtk.Align.CENTER)
             card.append(change)
         column = box(name, host, card, vertical=True, css=("su-narrow",), halign=Gtk.Align.CENTER)
@@ -1336,13 +1342,13 @@ class SetupWindow(Gtk.ApplicationWindow):
         if picking:
             column.append(self._zone_picker())
         self.page_parts.update(dev=name, host=host, focus=name)
-        return "Name this Luma", "Your other devices and your network will see it by this name.", column, ""
+        return _("Name this Luma"), _("Your other devices and your network will see it by this name."), column, ""
 
     def _zone_picker(self) -> Gtk.Widget:
-        search = Field("Search for a city", value=self.zone_query, lead="search", name="su-tzq",
+        search = Field(_("Search for a city"), value=self.zone_query, lead="search", name="su-tzq",
                        on_changed=self._typed_zone)
         search.add_css_class("su-search")
-        listing = ChoiceList("Time zone", max_height=196, name="su-zones")
+        listing = ChoiceList(_("Time zone"), max_height=196, name="su-zones")
         self.page_parts.update(tzq=search, zones=listing)
         self._fill_zones(listing)
         return box(search, listing, vertical=True, spacing=8, css=("su-tzpick",))
@@ -1356,7 +1362,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         if empty is not None and empty.get_parent() is not None:
             empty.get_parent().remove(empty)
         if not found:
-            note = label("No city by that name.", "su-note", xalign=0.5)
+            note = label(_("No city by that name."), "su-note", xalign=0.5)
             listing.rows.append(note)
             self.page_parts["zones-empty"] = note
 
@@ -1426,11 +1432,11 @@ class SetupWindow(Gtk.ApplicationWindow):
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         rows.set_margin_top(26)
         for title, group, options in (
-                ("Windows", "win", (("stack", "Stacking", "Overlap freely", not self.tiling),
-                                    ("tile", "Tiling", "Side by side", self.tiling))),
-                ("Dash", "dash", (("luma", "Luma", "Islands", self.dash == "luma"),
-                                  ("cupertino", "Cupertino", "One dock", self.dash == "cupertino"),
-                                  ("redmond", "Redmond", "Taskbar", self.dash == "redmond")))):
+                (_("Windows"), "win", (("stack", _("Stacking"), _("Overlap freely"), not self.tiling),
+                                    ("tile", _("Tiling"), _("Side by side"), self.tiling))),
+                (_("Dash"), "dash", (("luma", "Luma", _("Islands"), self.dash == "luma"),
+                                  ("cupertino", _("Cupertino"), _("One dock"), self.dash == "cupertino"),
+                                  ("redmond", _("Redmond"), _("Taskbar"), self.dash == "redmond")))):
             seg = Gtk.Box(spacing=3, homogeneous=True, hexpand=True)
             seg.add_css_class("su-seg")
             for key, name, line, on in options:
@@ -1438,7 +1444,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             heading = label(title, "su-rowb")
             heading.set_size_request(76, -1)
             rows.append(box(heading, seg, spacing=12, css=("su-row",)))
-        return "Make it yours.", "How should Luma feel?", box(preview, rows, vertical=True), ""
+        return _("Make it yours."), _("How should Luma feel?"), box(preview, rows, vertical=True), ""
 
     # Luma Connect ---------------------------------------------------------------------
     def _connect_page(self):
@@ -1448,35 +1454,35 @@ class SetupWindow(Gtk.ApplicationWindow):
         if not self.phone:
             card.set_size_request(360, -1)
         if flow.done:
-            card.append(label(f"@{flow.account}" if flow.account else "Signed in", "su-meb", xalign=0.5))
-            card.append(label("Your Luma Connect account", "su-mee", xalign=0.5))
+            card.append(label(f"@{flow.account}" if flow.account else _("Signed in"), "su-meb", xalign=0.5))
+            card.append(label(_("Your Luma Connect account"), "su-mee", xalign=0.5))
         elif flow.code:
             # The main path is the phone's camera: nothing to type. The code is there for
             # another device, large, in a face where O, I and L cannot be taken for 0, 1 and l.
             qr = qr_picture(flow.url)
             if qr is not None:
-                card.append(label("Scan with your phone's camera", "su-note", "su-c", xalign=0.5, wrap=True))
+                card.append(label(_("Scan with your phone's camera"), "su-note", "su-c", xalign=0.5, wrap=True))
                 card.append(qr)
-                card.append(label(f"or open {flow.url_short} and enter", "su-note", "su-c", xalign=0.5, wrap=True))
+                card.append(label(_("or open {address} and enter").format(address=flow.url_short), "su-note", "su-c", xalign=0.5, wrap=True))
             else:
-                card.append(label("On your phone or another device, open", "su-note", "su-c", xalign=0.5, wrap=True))
+                card.append(label(_("On your phone or another device, open"), "su-note", "su-c", xalign=0.5, wrap=True))
                 card.append(label(flow.url_short, "su-meb", xalign=0.5, selectable=True))
-                card.append(label("and enter this code", "su-note", "su-c", xalign=0.5))
+                card.append(label(_("and enter this code"), "su-note", "su-c", xalign=0.5))
             code = label(flow.code, "su-code", xalign=0.5, selectable=True)
             code.update_property([Gtk.AccessibleProperty.LABEL], [" ".join(flow.code)])
             card.append(code)
             spinner = Gtk.Spinner(spinning=True)
             spinner.add_css_class("su-spin")
-            card.append(box(spinner, label("Waiting for you to approve it", "su-note"), spacing=8,
+            card.append(box(spinner, label(_("Waiting for you to approve it"), "su-note"), spacing=8,
                             halign=Gtk.Align.CENTER))
         else:
-            card.append(label(flow.why or "Sign in to Luma Connect from your desktop once Luma starts.",
+            card.append(label(flow.why or _("Sign in to Luma Connect from your desktop once Luma starts."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
             if flow.available:
-                card.append(button("Sign in with a code", "su-link", on_click=flow.start, halign=Gtk.Align.CENTER))
+                card.append(button(_("Sign in with a code"), "su-link", on_click=flow.start, halign=Gtk.Align.CENTER))
         if not flow.started and flow.available and self.setup.online and not flow.why:
             GLib.idle_add(lambda: (flow.start(), False)[1])
-        return ("Luma Connect", "Your files, photos and messages, on every device.", card,
+        return ("Luma Connect", _("Your files, photos and messages, on every device."), card,
                 "icon:org.projectluma.Connect")
 
     def _skip_connect(self) -> None:
@@ -1502,7 +1508,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             head = box(box(label(group["name"], "su-gn"),
                            label(f"{len(ids)} app{'s' if len(ids) != 1 else ''}", "su-ge"), vertical=True,
                            hexpand=True),
-                       button("Clear" if every else "Add all", "su-all", valign=Gtk.Align.CENTER,
+                       button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all_apps(ids, every)),
                        spacing=10, css=("su-ghead",))
             tiles = Gtk.Box(spacing=4, homogeneous=True)
@@ -1518,10 +1524,11 @@ class SetupWindow(Gtk.ApplicationWindow):
                 tiles.append(tile)
             groups.append(box(head, tiles, vertical=True, css=("su-group",), hexpand=True))
         count = len(self.chosen)
-        summary = label(f"{count} app{'s' if count != 1 else ''}, installed once Luma starts" if count else "",
+        summary = label(ngettext("{count} app, installed once Luma starts", "{count} apps, installed once Luma starts",
+                                 count).format(count=count) if count else "",
                         "su-sum", xalign=0.5)
         summary.set_visible(bool(count))
-        return "Add apps", "Free tools for your next project.", box(groups, summary, vertical=True), \
+        return _("Add apps"), _("Free tools for your next project."), box(groups, summary, vertical=True), \
             "icon:org.projectluma.Depot"
 
     def _toggle_app(self, app_id: str) -> None:
@@ -1545,14 +1552,14 @@ class SetupWindow(Gtk.ApplicationWindow):
         if self._finishing:
             return  # the foot stays, empty, under the steps
         page = self.page
-        back = button("Back", "su-bt", "su-fill", on_click=lambda: self.go(-1)) if self.index > 0 else None
+        back = button(_("Back"), "su-bt", "su-fill", on_click=lambda: self.go(-1)) if self.index > 0 else None
         skip = None
         if page == "wifi" and not self.setup.online:
-            skip = button("Skip", "su-bt", "su-quiet", on_click=lambda: self.go(1))
+            skip = button(_("Skip"), "su-bt", "su-quiet", on_click=lambda: self.go(1))
         last = self.index == len(self.pages) - 1
-        key_text = "Start using Luma" if last else "Continue"
+        key_text = _("Start using Luma") if last else _("Continue")
         if page == "connect" and not self.connect_flow.done:
-            skip = button("Skip", "su-bt", "su-quiet", on_click=self._skip_connect)
+            skip = button(_("Skip"), "su-bt", "su-quiet", on_click=self._skip_connect)
         key = button(key_text, "su-bt", "su-key", on_click=self._press_key)
         key.set_name("su-key")
         key.set_sensitive(self.setup.ready(page, _taken))
@@ -1631,11 +1638,11 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.set_focus(None)
         self._dots()
         self._foot()
-        rows = [["account", "Creating your account", f"@{s.username}"],
-                ["language", "Language and keyboard", _keyboard_name(s)],
-                ["timezone", "Time zone", catalog.zone(s.timezone).city],
-                ["name", "Naming this Luma", s.device_name],
-                ["signin", "Signing you in", ""]]   # turns until the desktop is up (the first session's cover)
+        rows = [["account", _("Creating your account"), f"@{s.username}"],
+                ["language", _("Language and keyboard"), _keyboard_name(s)],
+                ["timezone", _("Time zone"), catalog.zone(s.timezone).city],
+                ["name", _("Naming this Luma"), s.device_name],
+                ["signin", _("Signing you in"), ""]]   # turns until the desktop is up (the first session's cover)
         self._finished_pane(s.first, s.face, rows, {})
         self._shots = getattr(self, "_shots", 0) + 1
         snapshot(self, f"{self._shots:02d}-finish")
@@ -1679,8 +1686,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         pane.add_css_class("su-body")
         heading = box(avatar(first[:1].upper(), "su-mid", face),
-                      label(f"Welcome, {first}.", "su-title", xalign=0.5),
-                      label("Getting Luma ready for you.", "su-lede", xalign=0.5),
+                      label(_("Welcome, {name}.").format(name=first), "su-title", xalign=0.5),
+                      label(_("Getting Luma ready for you."), "su-lede", xalign=0.5),
                       vertical=True, css=("su-hg",))
         heading.get_first_child().set_margin_bottom(14)
         steps.set_margin_top(22)
