@@ -72,11 +72,16 @@ class BeganAnew(one.OneStateTests):
         mine = self.files(self.b)
         before, now = self.after()
         self.assertEqual((now, self.files(self.b)), (mine, mine), "the change didn't arrive, or was taken back")
+        # 45 f, g: ``kept`` counts the person's versions, and one without a notice is an automatic one now: where it was 1
+        # without a notice, the state before is kept automatically. Whatever ``kept`` says, the state before is in a version
+        # wherever the change lacks any of it (45 a): checked for every call, also where ``kept`` was None.
         rows = self.b.appdata.versions(self.b.target(APP))
-        self.assertEqual((len(rows) if kept is not None else None, len(self.told())), (kept, told))
-        if kept:
-            place = self.b.appdata.open_version(self.b.target(APP), rows[0]["id"])
-            self.assertEqual({rel: (Path(place) / rel).read_bytes() for rel in before}, before)
+        person = [row for row in rows if not row["automatic"]]
+        self.assertEqual((len(person) if kept is not None else None, len(self.told())), (min(kept, told) if kept is not None else None, told))
+        if before != mine:
+            held = [{rel: (Path(place) / rel).read_bytes() if (Path(place) / rel).is_file() else None for rel in before}
+                    for place in (self.b.appdata.open_version(self.b.target(APP), row["id"]) for row in rows)]
+            self.assertIn(before, held, "the state before isn't kept (45 a)")
 
     def test_a_new_database(self) -> None:
         """With nothing in it, the app's own first rows, or a few new ones; whatever else stayed."""
@@ -179,13 +184,24 @@ class BeganAnew(one.OneStateTests):
                         self.put(self.a, "data/saves/1", b"level 9")
                         at = self.start(app, (), uses=0)
                         before = self.files(self.a)
-                        for what, rows in zip((first, second), more):
+                        for turn, (what, rows) in enumerate(zip((first, second), more)):
                             what(at.parents[1])
                             at.parent.mkdir()
                             shapes.make(at, app, self.rng, False, more=rows)
-                            self.assertEqual(self.after()[1], before, "a reset went to another device")
-                            self.assertEqual(self.files(self.b), before, "the account's data isn't back")
-                        self.assertEqual(len(self.told()), 1 if more == (0, 0) else 2)
+                            if not turn:
+                                self.assertEqual(self.after()[1], before, "a reset went to another device")
+                                self.assertEqual(self.files(self.b), before, "the account's data isn't back")
+                                continue
+                            # 45 c: taken back once. The same again, with nothing sent in between, goes out, without
+                            # another notice; the account's state it replaces is kept (45 a).
+                            mine = self.files(self.b)
+                            self.assertEqual((self.after()[1], self.files(self.b)), (mine, mine), "taken back twice")
+                            held = [{rel: (Path(place) / rel).read_bytes() if (Path(place) / rel).is_file() else None for rel in before}
+                                    for place in (self.b.appdata.open_version(self.b.target(APP), row["id"]) for row in self.b.appdata.versions(self.b.target(APP)))]
+                            self.assertIn(before, held, "the account's state isn't kept (45 a)")
+                        # the one notice; with more == (0, 0) the state it told of is what went out the second time, so it
+                        # is the account's state and listed no more
+                        self.assertEqual(len(self.told()), 0 if more == (0, 0) else 1)
 
     def test_a_small_one_never_counts(self) -> None:
         """Beside files that stayed nobody can tell: a change, and the state before is there, without a word."""
@@ -263,7 +279,7 @@ class BeganAnew(one.OneStateTests):
                 self.goes_on(1, 1)
                 self.put(self.b, "data/run.log", b"started\n")
                 self.after()
-                self.assertEqual(len(self.b.appdata.versions(self.b.target(APP))), 1, "a log that is begun anew says nothing")
+                self.assertEqual(len([row for row in self.b.appdata.versions(self.b.target(APP)) if not row["automatic"]]), 1, "a log that is begun anew says nothing")    # 45 f
 
 
 for name in dir(one.OneStateTests):

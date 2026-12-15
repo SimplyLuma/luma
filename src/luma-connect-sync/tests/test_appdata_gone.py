@@ -277,7 +277,8 @@ class GoneTests(test_sync.Base):
         self.sync(self.a, self.b, self.a)
         self.assertEqual(self.files(self.a), {NOTE: "note 2", OTHER: "not sent yet"})   # what the device had goes on
         target = self.a.target(APP)
-        made = [self.a.appdata.open_version(target, row["id"]) / "data/new" for row in self.a.appdata.versions(target)]
+        # 45 f: the person's version; the state B's "note 2" replaced is kept automatically besides (45 a)
+        made = [self.a.appdata.open_version(target, row["id"]) / "data/new" for row in self.a.appdata.versions(target) if not row["automatic"]]
         self.assertEqual([path.read_text() for path in made], ["new"])
         self.assertEqual(self.files(self.b), self.files(self.a))
         self.assertEqual([name for name in os.listdir(self.folder.parent) if "old" in name], [], "nothing lives on in a hidden folder")

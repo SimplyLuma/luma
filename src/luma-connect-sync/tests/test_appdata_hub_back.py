@@ -50,9 +50,11 @@ class HubBackTests(test_sync.Base):
             out.append(device.appdata.sync_app(device.target(APP), quiet=quiet))
         return out
 
-    def kept(self, device) -> list[str]:
+    def kept(self, device, automatic: bool | None = None) -> list[str]:
+        """The versions' docs; ``automatic``: only those kept automatically (True, 45 a) or only the person's (False)."""
         target = device.target(APP)
-        return sorted((device.appdata.open_version(target, row["id"]) / "data/doc").read_text() for row in device.appdata.versions(target))
+        return sorted((device.appdata.open_version(target, row["id"]) / "data/doc").read_text() for row in device.appdata.versions(target)
+                      if automatic is None or row["automatic"] == automatic)
 
     def test_the_account_gets_it_again(self) -> None:
         self.work(self.a, "weeks of work")
@@ -64,7 +66,9 @@ class HubBackTests(test_sync.Base):
         self.joined(self.a, third)
         self.sync(self.b, third, self.a, self.b)
         self.assertEqual([self.doc(d) for d in (self.a, self.b, third)], ["weeks of work"] * 3)
-        self.assertEqual(self.kept(self.a), [])
+        # 45 f: "no version" means none of the person's; the state "weeks of work" replaced is
+        # kept automatically, and the Hub gets that record again with the rest.
+        self.assertEqual((self.kept(self.a, automatic=False), self.kept(self.a, automatic=True)), ([], ["first"]))
 
     def test_stopped_before_it_could(self) -> None:
         self.work(self.a, "weeks of work")
@@ -84,6 +88,36 @@ class HubBackTests(test_sync.Base):
         self.sync(self.b, self.a, self.b, self.a)
         self.assertEqual(self.doc(self.a), self.doc(self.b))
         self.assertEqual({self.doc(self.a), *self.kept(self.a)} - {"first"}, {"weeks of work", "made after the restore"})
+
+    def test_what_it_sends_again_over_keeps_what_it_replaces(self) -> None:
+        """A Hub put back to an older head, whose newer one's pieces it still has; a device that only read the newer one
+        gives it the Hub again (engine.send_again), over what another device wrote on top of the older head meanwhile. That
+        is kept first wherever the newer one lacks any of it, as publish() does (45 a, j)."""
+        target = self.b.target(APP)
+        zone = self.a.engine.zone_id(target.zone)
+        old = copy.deepcopy(self.backup["zones"][zone]["records"])
+        for text in ("in between", "weeks of work"):
+            self.work(self.a, text)
+            self.sync(self.a)
+        self.b.engine.refresh_zones(), self.b.engine.fetch(target.zone)       # read, not taken yet
+        self.backup = copy.deepcopy(self.hub())         # the pieces were up before the backup, the head record not yet
+        records = self.backup["zones"][zone]["records"]
+        for name, row in old.items():
+            if row["version"] < records[name]["version"]:
+                records[name] = row
+        self.restore()
+        third = self.device("Third")
+        self.joined(self.a, third)
+        self.sync(third)
+        self.assertEqual(self.doc(third), "first")
+        self.work(third, "made after the restore")     # never saw the newer state
+        self.sync(third)
+        self.sync(self.b)
+        self.assertNotIn("head", self.b.engine.behind(target.zone), "the Hub has it again")
+        self.assertIn("made after the restore", self.kept(self.b), "kept before it was replaced, whether the third device comes back or not")
+        self.sync(third, self.a, self.b, third)
+        self.assertEqual(len({self.doc(d) for d in (self.a, self.b, third)}), 1)
+        self.assertTrue({"weeks of work", "made after the restore"} <= {self.doc(self.a), *self.kept(self.a)})
 
     def test_a_state_nobody_has_any_more(self) -> None:
         """Seen, never taken, and the device that made it is gone: what is here counts."""

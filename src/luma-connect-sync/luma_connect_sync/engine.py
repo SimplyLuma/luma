@@ -589,6 +589,26 @@ class Engine:
             self._behind(zone, {}, values)
             log.info("%d records sent again to a Hub that went back", len(values))
 
+    def served(self, label: str, name: str):
+        """The record the Hub serves now under ``name``, though this device refused it as older than one it had seen (a Hub
+        put back): what a write of the newer one replaces. None: it has none, or none that can be read."""
+        info = self.zone(label, create=False)
+        if info is None:
+            return None
+        zone, after, found = info["zone"], 0, None
+        hashed = crypto.record_name(self.bundle().names, zone, name)
+        while True:
+            page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
+            for row in page["records"]:
+                if row["name"] == hashed:
+                    try:
+                        found = self._open_seen(zone, row)[1]
+                    except (CryptoError, ValueError, KeyError):
+                        found = None
+            after = page["seq"]
+            if not page["more"]:
+                return found
+
     def take_back(self, label: str, names) -> None:
         """Nobody can give the Hub these again: what it has counts from here on."""
         zone = self.zone_id(label)

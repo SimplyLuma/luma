@@ -690,6 +690,7 @@ class AppData(Journal, Versions, OldPlace):
         if last := self._head(target.zone)[1]:
             head["line"] = [last["snapshot"], *(last.get("line") or [])][:LINE]
             self._keep_replaced(target, last, manifest, notice)
+            self._keep_served(target, last, manifest, notice)
         elif old := self._old_copy(target):
             self._keep_replaced(target, old, manifest, notice, target.old_zone)
         self._note(target, manifest, snapshot, _inode(target.folder), self._uses, sent=True)
@@ -1676,9 +1677,22 @@ class AppData(Journal, Versions, OldPlace):
             (sound if self._whole(target, head[1]) else gone).append("head")
         if gone:
             self.engine.take_back(target.zone, gone)        # pieces nobody can give it from here
+        if "head" in sound:
+            self._keep_served(target, head[1], self.remote_manifest(target, {"owner": target.owner, **head[1]}), False)     # type: ignore[index]
         if sound:
             self.engine.send_again(target.zone, sound)
         return "head" in self.engine.behind(target.zone)
+
+    def _keep_served(self, target: Target, mine: dict, manifest: dict, notice: bool) -> None:
+        """45 a, j: a Hub put back (23): the head it has now, which this device refused as older than ``mine`` (another device
+        may have written it on top of the older one meanwhile), is what a write of the head replaces. Kept like the head is."""
+        if "head" in self.engine.behind(target.zone) and (served := self.engine.served(target.zone, "head")) and \
+                type(served) is dict and served.get("snapshot") not in (None, mine.get("snapshot")):
+            try:
+                served = records.read_head(served, owner=target.owner)
+            except records.BadRecord:
+                return
+            self._keep_replaced(target, served, manifest, notice)
 
     def _whole(self, target: Target, record: dict) -> bool:
         try:

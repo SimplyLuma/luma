@@ -87,6 +87,12 @@ class Stops(safe.Update):
             w.start("Lap", "new"), w.round("Lap"), w.start("Desk", "new"), w.round(), w.round()
             for text in ("one", "two", "three"):
                 w.use("Lap", {"note": text}), w.round()
+            data, target = w.dev["Lap"].data, w.target("Lap")      # 45 a, d, i: the replaced states were automatic versions,
+            for state, row in list(data._versions(target).items()):     # whose records the sweep took; their pieces stay
+                if row.get("auto"):
+                    data._forget_version(target, state)
+            for d in ("Desk", "Lap"):
+                w.dev[d].engine.refresh_zones(), w.dev[d].engine.fetch(w.target(d).zone)
             return next(one["state"] for one in account().states() if any(rel == "note" and row["s"] == 3 for rel, row in one["files"].items()))
 
         def check(state: str, _reached: bool) -> None:

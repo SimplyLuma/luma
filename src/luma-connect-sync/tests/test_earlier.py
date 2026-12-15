@@ -22,6 +22,17 @@ class NewPlace(unittest.TestCase):
         for text in ("one", "two", "three"):
             self.w.use("Desk", {"note": text, "other": "same"})
             self.w.round()
+        self.automatic_swept()
+
+    def automatic_swept(self) -> None:
+        """Each state another one replaced is an automatic version first (45 a); here the sweep of 45 d took their records, and
+        their pieces stay until the next sweep: the states the account has in its pieces alone, which most of this file is about."""
+        data, target = self.w.dev["Desk"].data, self.w.target("Desk")
+        for state, row in list(data._versions(target).items()):
+            if row.get("auto"):
+                data._forget_version(target, state)
+        for d in ("Desk", "Lap"):
+            self.w.dev[d].engine.refresh_zones(), self.w.dev[d].engine.fetch(self.w.target(d).zone)
 
     def account(self, d: str = "Lap") -> earlier.Earlier:
         os.environ["HOME"] = str(self.w.root / d / "home")
@@ -47,6 +58,24 @@ class NewPlace(unittest.TestCase):
         w.round()
         self.assertEqual((w.now("Desk")["note"], w.now("Lap")["note"]), ("one", "one"))
         self.assertIn({"note": "three", "other": "same"}, w.kept("Lap"))
+
+    def test_automatic_ones_are_listed(self) -> None:
+        """45 i: the automatic versions are listed with the states in the account's pieces alone, each with its kind; one that
+        is fetched is the person's from then on (picked), so the sweep of 45 d no longer has a time for it."""
+        w, account = self.w, self.account()
+        w.use("Desk", {"note": "four", "other": "same"}), w.round()
+        rows = account.rows(self.names())
+        self.assertEqual([(row["kind"], row["from"]) for row in rows], [("automatic", "Desk"), ("earlier", "Desk"), ("earlier", "Desk")])
+        auto = rows[0]["state"]
+        row, = w.dev["Lap"].data.versions(w.target("Lap"))
+        self.assertEqual((row["id"], row["automatic"], row["until"] is not None), (auto, True, True))
+        self.assertEqual(account.keep(auto, self.names()), auto)
+        self.assertEqual([row["kind"] for row in account.rows({})], ["earlier"] * 2, "what is the person's isn't listed")
+        for d in ("Desk", "Lap"):
+            w.dev[d].engine.fetch(w.target(d).zone)
+            row, = w.dev[d].data.versions(w.target(d))
+            self.assertEqual((row["automatic"], row["until"], w.dev[d].data._versions(w.target(d))[auto]["picked"]), (False, None, True))
+        self.assertEqual(w.kept("Desk"), [{"note": "three", "other": "same"}])
 
     def test_the_command(self) -> None:
         dev, said = self.w.dev["Lap"], io.StringIO()
@@ -95,6 +124,7 @@ class NewPlace(unittest.TestCase):
                 self.assertEqual(len(self.w.dev["Lap"].data._versions(self.w.target("Lap"))), at)
                 for text in ("four", "five"):
                     self.w.use("Desk", {"note": text}), self.w.round()
+                self.automatic_swept()
 
     def test_another_device_is_sweeping(self) -> None:
         account, desk = self.account(), self.w.dev["Desk"].data
@@ -133,6 +163,7 @@ class NewPlace(unittest.TestCase):
         with mock.patch.object(self.w.dev["Desk"].pkg.appdata, "MANIFEST_PIECE", size * 2 // 3), mock.patch.object(earlier, "MANIFEST_PIECE", size * 2 // 3):
             self.w.use("Desk", {"note": "in two"}), self.w.round()
             self.w.use("Desk", {"note": "after it"}), self.w.round()
+            self.automatic_swept()
             two = account.states()[0]
             self.assertEqual(len(two["_parts"]), 2)
             account.keep(two["state"], {})

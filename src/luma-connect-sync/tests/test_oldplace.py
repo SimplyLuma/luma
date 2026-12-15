@@ -46,7 +46,8 @@ class OldPlace(unittest.TestCase):
         w.start("Desk", "new"); w.sync("Desk")
         w.use("Lap", self.lib("a", "lap")); w.sync("Lap")
         w.start("Lap", "new"); w.round("Lap"); w.round()
-        self.assertEqual([w.now("Desk"), w.now("Lap"), w.kept("Desk")], [self.has("a", "lap")] * 2 + [[]])
+        # 45 f: no version of the person's; the new place's "a" that "a, lap" replaced is kept automatically (45 a)
+        self.assertEqual([w.now("Desk"), w.now("Lap"), w.kept("Desk", automatic=False)], [self.has("a", "lap")] * 2 + [[]])
 
     @each
     def test_the_app_wrote_by_itself_on_the_first_device(self, old):
@@ -104,7 +105,8 @@ class OldPlace(unittest.TestCase):
         w.open.add("Lap"); w.sync("Lap"); w.open.discard("Lap")             # it saw the newest, the app was open
         w.start("Desk", "new"); w.use("Desk", self.lib("a", "new")); w.sync("Desk")
         w.start("Lap", "new"); w.round()
-        self.assertEqual([w.now("Lap"), w.kept("Lap")], [self.has("a", "new"), []])
+        # 45 f: no version of the person's, no notice; what "a, new" replaced is kept automatically (45 a, h)
+        self.assertEqual([w.now("Lap"), w.kept("Lap", automatic=False)], [self.has("a", "new"), []])
 
     @each
     def test_an_old_place_made_again_replaces_nothing(self, old):
