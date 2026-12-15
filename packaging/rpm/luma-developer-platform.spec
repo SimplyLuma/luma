@@ -16,6 +16,10 @@ BuildRequires:  meson
 BuildRequires:  ninja-build
 BuildRequires:  glib2-devel >= 2.80
 BuildRequires:  gobject-introspection-devel
+# LumaRegion: XKB layouts' countries and languages, tz zones' countries (also in %check).
+BuildRequires:  libxkbcommon-devel >= 1.0
+BuildRequires:  tzdata
+BuildRequires:  xkeyboard-config
 BuildRequires:  gtk4-devel >= 4.18
 # The Glass surface-parity check renders a window that never loads the kit
 # and compares its title band with a kit window's. Before 1.luma.52 the
@@ -47,6 +51,8 @@ Requires:       libadwaita >= 1.7
 Requires:       python3
 Requires:       python3-gobject
 Requires:       systemd
+Requires:       tzdata
+Requires:       xkeyboard-config
 # Platform56 adds the appearance/protocol surface and additive shared-control
 # corrections while preserving the full Platform50 ABI. Keep isolated preview
 # applications with an exact Platform50 contract installable while the
@@ -177,7 +183,7 @@ python3 - <<'PY_CHECK'
 import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
-expected = {"luma-developer-platform:" + name for name in ("semantics", "luma-sync", "luma-sync-gi", "background-agent", "context", "context-sources", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
+expected = {"luma-developer-platform:" + name for name in ("semantics", "region", "luma-sync", "luma-sync-gi", "background-agent", "context", "context-sources", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
 names = {row["name"] for row in rows}
 # Platform checks, plus LumaUI-1's own part tests, token check and C/Python parity.
 lumaui = {name for name in names if name.startswith("luma-developer-platform:lumaui-")}
@@ -346,6 +352,8 @@ done
 %{_libdir}/libluma-appearance-1.so.0*
 %{_libdir}/girepository-1.0/LumaAppearance-1.typelib
 %{_libdir}/libluma-semantics-1.so.0*
+%{_libdir}/libluma-region-1.so.0*
+%{_libdir}/girepository-1.0/LumaRegion-1.typelib
 %{_libdir}/libluma-ui-1.so.0*
 %{_libdir}/libluma-sync-1.so.0*
 %{_libdir}/girepository-1.0/LumaSync-1.typelib
@@ -369,6 +377,9 @@ done
 %{_libdir}/pkgconfig/luma-appearance-1.pc
 %{_datadir}/gir-1.0/LumaAppearance-1.gir
 %{_libdir}/libluma-semantics-1.so
+%{_libdir}/libluma-region-1.so
+%{_libdir}/pkgconfig/luma-region-1.pc
+%{_datadir}/gir-1.0/LumaRegion-1.gir
 %{_libdir}/libluma-ui-1.so
 %{_libdir}/libluma-sync-1.so
 %{_libdir}/pkgconfig/luma-sync-1.pc

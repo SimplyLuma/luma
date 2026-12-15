@@ -239,7 +239,8 @@ class SetupTV(TvStage):
         if self.page == "device" and self.setup.online and not self._zone_asked:
             self._ask_zone()
 
-    def _list(self, rows: list[tuple[str, _Row]], on_pick, group: str, max_rows: int = LIST_ROWS) -> Gtk.Widget:
+    def _list(self, rows: list[tuple[str, _Row]], on_pick, group: str, max_rows: int = LIST_ROWS,
+              divider_after: int = 0) -> Gtk.Widget:
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
                                     vscrollbar_policy=Gtk.PolicyType.EXTERNAL)
@@ -248,7 +249,11 @@ class SetupTV(TvStage):
             scroll.add_css_class(css)
         scroll.set_child(column)
         chosen = None
-        for key, row in rows:
+        for index, (key, row) in enumerate(rows):
+            if index == divider_after and divider_after:
+                line = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+                line.add_css_class("su-div")
+                column.append(line)
             column.append(row)
             self.focus.add(row, group=group, on_activate=lambda k=key: on_pick(k),
                            on_focus=lambda r=row, s=scroll: self._reveal(r, s))
@@ -287,11 +292,12 @@ class SetupTV(TvStage):
     # Hello ---------------------------------------------------------------------------
     def _hello(self):
         s = self.setup
-        languages = [(lang.locale, _Row(lang.name, chosen=lang.locale == s.locale)) for lang in catalog.languages()]
-        keyboards = [(kb.layout, _Row(kb.name, lead="keyboard", chosen=kb.layout == s.layout))
-                     for kb in catalog.keyboards(s.locale)]
-        left = self._list(languages, self._pick_language, "languages")
-        right_list = self._list(keyboards, self._pick_keyboard, "keyboards")
+        found, native_languages = catalog.ranked_languages(s.timezone)
+        languages = [(lang.locale, _Row(lang.name, chosen=lang.locale == s.locale)) for lang in found]
+        found, native_keyboards = catalog.ranked_keyboards(s.locale, s.timezone)
+        keyboards = [(kb.layout, _Row(kb.name, lead="keyboard", chosen=kb.layout == s.layout)) for kb in found]
+        left = self._list(languages, self._pick_language, "languages", divider_after=native_languages)
+        right_list = self._list(keyboards, self._pick_keyboard, "keyboards", divider_after=native_keyboards)
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         right.append(_label(_("Keyboard"), "tv-meta", "su-tv-lab"))
         right.append(right_list)
