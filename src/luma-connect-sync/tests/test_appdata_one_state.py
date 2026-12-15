@@ -94,16 +94,18 @@ class OneStateTests(big.test_sync.Base):
         target = self.a.target(APP)
         with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
             auto = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"])
-            self.a.appdata.use_version(target, auto)
+            with mock.patch.object(self.a.appdata, "_moment", lambda: int(time.time()) + 100 * 86400):
+                self.a.appdata.use_version(target, auto)        # chosen 100 days after it was kept: its 90 days start now (45 g, l)
             self.sync(self.a, self.b, self.a)
             self.library(self.b, "after"), self.used(self.b)
             self.sync(self.b, self.a, self.b)
             for device in (self.a, self.b):
-                with mock.patch.object(device.appdata, "now", lambda: int(time.time()) + 40 * 86400):
+                with mock.patch.object(device.appdata, "now", lambda: int(time.time()) + 140 * 86400):
                     device.appdata.prune_versions()
                     rows = {row["id"]: row for row in device.appdata.versions(device.target(APP))}
                 self.assertIn(auto, rows, "a chosen version was swept")
                 self.assertFalse(rows[auto]["automatic"])
+                self.assertGreaterEqual(device.appdata._versions(device.target(APP))[auto]["seen"], int(time.time()) + 99 * 86400, "seen at the choice")
 
     def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
         self.two_libraries()
