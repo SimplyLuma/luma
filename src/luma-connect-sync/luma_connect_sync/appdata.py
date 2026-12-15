@@ -1572,6 +1572,8 @@ class AppData(Journal, Versions, OldPlace):
                     choice = Decision(Act.SEND, reason="one-side")      # what is here is newer than what the Hub has: it gets it again
                 if not head and look["state"] and base is not None and str(base_id).startswith("old:"):
                     choice = Decision(Act.SEND, reason="one-side")      # the first state in the new place
+                if base and base.get("chosen") and head and head["snapshot"] == base_id and look["state"] and look["state"] != (remote or {}).get("state"):
+                    choice = Decision(Act.SEND, reason="one-side")      # 7: the version chosen here goes out, also one only the app's own writes tell apart
             if (choice.act is Act.NOTHING or not head) and (old := self._old_head(target, head)):
                 label, source, (remote, choice) = target.old_zone, old, self._old_side(target, old, head, look)
                 if choice.act is Act.NOTHING:
