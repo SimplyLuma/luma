@@ -2,7 +2,7 @@
 
 Name:           prairie-icon-theme
 Version:        0.1.0
-Release:        1.luma.54%{?dist}
+Release:        1.luma.53%{?dist}
 Summary:        Prairie application icon theme for Project Luma
 License:        CC-BY-SA-4.0 AND Apache-2.0 AND ISC AND MIT AND LicenseRef-Luma-System-Artwork-Pending
 URL:            https://project-luma.local/
@@ -152,7 +152,7 @@ done
 %{_datadir}/glib-2.0/schemas/90-prairie.gschema.override
 
 %changelog
-* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.54
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - Lucide flashlight for the Quick Options torch toggle.
 
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.49
