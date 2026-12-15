@@ -242,7 +242,10 @@ class Versions:
         if not lacks(account, manifest):
             return
         state = account.get("state") or state_of(account, None).id      # type: ignore[union-attr]
-        if state in self._versions(target, own=True) and self._readable(target, state):
+        if (was := self._versions(target, own=True).get(state)) and self._readable(target, state):
+            if was.get("seen") is not None:     # 45 a, g: kept from now on; its time starts again (person 170: chosen, in use 100 days, then gone with its prune)
+                self._keep_state(target, {**account, "_blobs": record["manifest"], "_device_name": record.get("device_name")},
+                                 winner=was.get("winner") or self.device_name, notice=False, label=label, auto=bool(was.get("auto")))
             return
         self._keep_state(target, {**account, "_blobs": record["manifest"], "_device_name": record.get("device_name")}, winner=self.device_name,
                          notice=notice, label=label, auto=not notice)
