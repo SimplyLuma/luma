@@ -1,0 +1,20 @@
+From: Project Luma
+Subject: [PATCH] settings: the layout list has a search field
+
+Add a layout lists every XKB layout the system offers, a few hundred
+rows. Give its floating menu a search field (luma_floating_menu_set_search)
+so typing narrows the list; the menu itself now stays inside the window
+and scrolls.
+
+diff --git a/shell/cc-luma-view-keyboard.c b/shell/cc-luma-view-keyboard.c
+index 8096f98..c3c4932 100644
+--- a/shell/cc-luma-view-keyboard.c
++++ b/shell/cc-luma-view-keyboard.c
+@@ -38,6 +38,7 @@ static void add_layout (GtkButton *button, GtkWidget *root)
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+   GtkWidget *menu = luma_floating_menu_new ("Add a layout");
++  luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), "Search layouts");
+   JsonObject *catalog = json_object_get_object_member (json_object_get_object_member (cc_luma_fixture_get_data (v->model), "CFKB"), "L");
+   g_autoptr(GList) labels = json_object_get_members (catalog);
+   const char *more[] = { "Español", "Italiano", "日本語", "한국어" };

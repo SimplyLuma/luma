@@ -672,3 +672,8 @@ surface (dialog.cf-fp-sheet) with the Settings sheet vocabulary (cs-sheet):
 opaque sheet token, hairline, soft shadow, 22 px radius and cs-h2 title
 metrics, in both bottom-drawer and floating presentations. The fixture page
 keeps its mockup switch.
+`0135-lumaui-keyboard-layout-search.patch`: Keyboard › Add a layout lists
+every layout the system offers. Its floating menu gets a search field
+(`luma_floating_menu_set_search`, LumaUI API level 22): typing narrows the
+rows, Enter adds the first match. The menu stays inside the window and
+scrolls (luma-developer-platform).
