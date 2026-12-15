@@ -133,6 +133,8 @@ class Engine:
         self._seq_lock = threading.Lock()
         # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
         self.refuses = lambda label, name="": ""
+        # An item of this device's that stays on it (device_data.kept_apart), asked with the value before every write.
+        self.kept_apart = lambda label, name, value: ""
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -141,8 +143,8 @@ class Engine:
             raise HubError(403, "This device has not joined Sync.", "not_member")
         return bundle
 
-    def _allow(self, label: str, name: str = "") -> None:
-        reason = self.refuses(label, name)
+    def _allow(self, label: str, name: str = "", value=None) -> None:
+        reason = self.refuses(label, name) or self.kept_apart(label, name, value)
         if reason:
             raise Held(reason)
 
@@ -401,7 +403,7 @@ class Engine:
 
     def save(self, label: str, name: str, value, *, owner: str | None = None) -> tuple[bool, object | None]:
         """Write one record on top of the version this device last saw. (False, current) on a conflict."""
-        self._allow(label, name)
+        self._allow(label, name, value)
         info = self.zone(label, owner=owner)
         zone = info["zone"]  # type: ignore[index]
         base, _ = self.local.mirror(zone, name)
@@ -480,7 +482,7 @@ class Engine:
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
         for name in values:
-            self._allow(label, name)
+            self._allow(label, name, values[name])
         info = self.zone(label)
         zone = info["zone"]  # type: ignore[index]
         out: dict[str, tuple[bool, object | None]] = {}

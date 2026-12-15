@@ -517,6 +517,43 @@ def returned(local, kind: str) -> None:
         local.db.execute("DELETE FROM kv WHERE key IN (?,?)", (f"return:{kind}", f"empty:{kind}"))
 
 
+def kept_apart(local, label: str, name: str, value) -> str:
+    """Why this write must not go out, "" when it may: it names an app added here while another account was signed in
+    (``foreign:apps``, sync._apps_apart), as its record or in this device's list of apps. The engine asks before every
+    write, whoever makes it."""
+    if value is None or _listed(label, SYSTEM) != "apps":
+        return ""
+    named = {name}
+    if isinstance(value, dict) and isinstance(value.get("apps"), list):
+        named.update(str(app) for app in value["apps"])
+    if named & set(local.get("foreign:apps", [])):
+        return "This app was added while another account was signed in, so it isn't syncing."
+    return ""
+
+
+def came_back(owners, kind: str, key: str) -> tuple[set[str], set[str], set[str], set]:
+    """This account's registrations here: those that came back to it after another account (a return, or carried from
+    one), those of them that carry ``foreign:<kind>:checked``, those that didn't come back, and ``key`` as the latter left
+    it: what the account had here before another one was signed in."""
+    data = owners._data()
+    mine, after, checked, before, had = owners._account(data), set(), set(), set(), set()
+    keys = (key, f"compared:{kind}", f"return:{kind}", f"foreign:{kind}:checked")
+    for device in data.get("accounts", {}).get(mine, []) if mine else []:
+        try:
+            rows = {name: owners.local.get(name) for name in keys if owners.local.get(name) is not None} if device == owners.device \
+                else _rows(owners.root / device / "state.sqlite", keys)
+        except (sqlite3.Error, OSError, ValueError):
+            continue
+        if f"compared:{kind}" in rows or f"return:{kind}" in rows:
+            after.add(device)
+            if rows.get(f"foreign:{kind}:checked"):
+                checked.add(device)
+        else:
+            before.add(device)
+            had.update(rows.get(key) or [])
+    return after, checked, before, had
+
+
 def apart(local, key: str, here: str, state: dict | None, record: dict | None, theirs: bool, back: bool, **more) -> dict | None:
     """The state of an item that is here, for passwords and Wi-Fi. ``here``: the hash of its contents; ``theirs``: the
     account's copy has the same; ``back``: not compared yet. A state with ``foreign``: the contents stay here and aren't

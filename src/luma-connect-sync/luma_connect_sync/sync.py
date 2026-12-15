@@ -143,29 +143,54 @@ def _whose(owners) -> dict[str, dict]:
     return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here()}
 
 
-def _apps_apart(local, here: set[str], published: dict, listable: set[str]) -> set[str]:
-    """Apps added here while another account was signed in: they stay, and this account isn't told about them. Each kind of
-    app is compared once its list could be read (``compared:apps``); until then one of it that turns up is, too."""
-    kind_of = lambda name: name.split(":", 1)[0]  # noqa: E731
+def _apps_apart(local, here: set[str], published: dict) -> set[str]:
+    """Apps added here while another account was signed in (``foreign:apps``): they stay, and this account isn't told about
+    them (device_data.kept_apart refuses any write that names one). Back on this account, an app it neither had here before
+    (``base:apps_seen``) nor has in its records is one of them, however late it is listed: a list can miss an app for any
+    number of reads, and nothing here tells such an app from one added since. So the return doesn't end, and a mark doesn't
+    either."""
     apart = set(local.get("foreign:apps", []))
-    base, kinds = set(local.get("base:apps_seen") or []), {"flatpak", "store", "used"}
-    read = {kind for kind in kinds & listable if any(kind_of(name) == kind for name in here) or not any(kind_of(name) == kind for name in base)}
     if device_data.returning(local, "apps"):
-        done = set(local.get("compared:apps", []))
-        apart |= {name for name in here if kind_of(name) not in done} - base - set(published)
-        if not apart <= set(local.get("foreign:apps", [])):
-            local.put("foreign:apps", sorted(apart))        # before anything says that they were compared
-        local.put("compared:apps", sorted(done | read))
-        if kinds <= done | read:
-            device_data.returned(local, "apps")
-            local.delete("base:apps_seen")
-    apart = {name for name in apart if name in here or kind_of(name) not in read}       # gone for certain: added again, it is new
+        apart |= here - set(local.get("base:apps_seen") or []) - set(published)
     if sorted(apart) != local.get("foreign:apps", []):
         local.put("foreign:apps", sorted(apart))
     seen = sorted(here - apart)
     if seen != local.get("apps_seen"):
         local.put("apps_seen", seen)
     return apart
+
+
+def _recheck_sent_apps(sync, published: dict) -> bool:
+    """Once per sign-in: what 1.luma.50 sent from here after another account's sign-in. It ended the return and the
+    marks of _apps_apart when a list named nothing, so an app added under the other account may have gone to this one,
+    or may go once it is listed. The return is opened again on what the account had here before (``had``), and each
+    app record a registration of this account here wrote since, and that the account didn't have before, stays apart:
+    its record goes from the account (the app stays here), and so does its name from this device's lists. Registrations
+    of this version carry ``foreign:apps:checked`` and are left alone. Returns whether a record was taken back."""
+    if getattr(sync, "owners", None) is None or sync.local.get("foreign:apps:checked"):
+        return False
+    after, checked, before, had = device_data.came_back(sync.owners, "apps", "apps_seen")
+    unchecked, me = after - checked, sync.hub.device
+    taken = {name for name, (_version, value, writer) in published.items()
+             if writer in unchecked and not name.startswith(NOT_APPS) and isinstance(value, dict) and name not in had}
+    if taken:
+        sync.local.put("foreign:apps", sorted(taken | set(sync.local.get("foreign:apps", []))))     # before anything goes
+    if unchecked - {me} or (me in unchecked and not device_data.returning(sync.local, "apps")):
+        sync.local.put("base:apps_seen", sorted(had))
+        sync.local.put("return:apps", True)
+    for name, (_version, value, writer) in published.items() if taken else ():
+        said = value.get("apps") if name.startswith(PRESENCE) and isinstance(value, dict) else None
+        if name in taken:
+            sync.engine.save(apps.ZONE, name, None)
+        elif isinstance(said, list) and taken & set(said) and writer == name[len(PRESENCE):] and writer in after | before:
+            if writer == me:
+                sync.engine.save(apps.ZONE, name, {**value, "apps": [app for app in said if app not in taken]})
+            else:
+                sync.engine.save(apps.ZONE, name, None)       # an earlier sign-in here: its list is this device's, too
+    if taken:
+        log.warning("%d app record(s) sent after another account's sign-in were taken back", len(taken))
+    sync.local.put("foreign:apps:checked", True)
+    return bool(taken)
 
 
 class Sync:
@@ -202,6 +227,7 @@ class Sync:
         self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub, self.account.bundle_to_show)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
+        self.engine.kept_apart = lambda label, name, value: device_data.kept_apart(self.local, label, name, value)
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
@@ -687,10 +713,12 @@ class Sync:
             return
         self.engine.fetch(apps.ZONE)
         published = self.engine.all(apps.ZONE)
+        if _recheck_sent_apps(self, published):
+            published = self.engine.all(apps.ZONE)
         self._send_targets(published)
         used = apps_used.local_records(self.hub.device, self.device_class)
         mine = apps.local_records(self.hub.device, self.device_class)
-        apart = _apps_apart(self.local, set(mine) | set(used), published, apps.listable_kinds() | {"used"})
+        apart = _apps_apart(self.local, set(mine) | set(used), published)
         mine = {name: value for name, value in mine.items() if name not in apart}
         used = {name: value for name, value in used.items() if name not in apart}
         for name, value in {**mine, **used}.items():
