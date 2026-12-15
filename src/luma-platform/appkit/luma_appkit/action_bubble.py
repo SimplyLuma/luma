@@ -426,6 +426,10 @@ class FloatingMenu(Gtk.Box):
         self._keys: Gtk.EventControllerKey | None = None
         self._return: Gtk.Widget | None = None
         self._scroll: Gtk.ScrolledWindow | None = None
+        # A long menu's search field (set_search), its "No matches" line and each row's words.
+        self._search: Gtk.SearchEntry | None = None
+        self._no_match: Gtk.Label | None = None
+        self._words: dict[Gtk.Widget, str] = {}
         # Cascades: the menu this one opened from, the one open from it, and the row that opened it.
         self.parent_menu: FloatingMenu | None = None
         self.submenu: FloatingMenu | None = None
@@ -455,6 +459,8 @@ class FloatingMenu(Gtk.Box):
                 widget = row.menu_widget(self.close)
                 self.append(widget)
                 self.buttons.extend(getattr(widget, "menu_buttons", []))
+                if getattr(row, "label", None):
+                    self._words[widget] = row.label
                 if isinstance(row, MenuItem):
                     target = widget
             else:
@@ -490,6 +496,7 @@ class FloatingMenu(Gtk.Box):
                 button.update_property([Gtk.AccessibleProperty.LABEL], [name])
                 button.connect("clicked", weakly(self._activated), row)
                 self.buttons.append(button)
+                self._words[button] = row.label
                 self.append(button)
                 target = button
             if target is None:
@@ -554,6 +561,8 @@ class FloatingMenu(Gtk.Box):
         catcher.add_controller(click)
         self._catcher = catcher
         host.add_overlay(catcher)
+        if self._search is not None:
+            self._search.set_text("")
         self._present(host)
         if x is not None:
             ok, point = anchor.compute_point(host, Graphene.Point().init(float(x), float(y)))
@@ -577,9 +586,60 @@ class FloatingMenu(Gtk.Box):
         if root is not None:
             root.add_controller(keys)
             self._keys = keys
-        if self.buttons:
+        if self._search is not None:
+            self._search.grab_focus()  # typing narrows the rows at once
+        elif self.buttons:
             self.buttons[0].grab_focus()
         return self
+
+    # ── a long list: search ────────────────────────────────────────────
+
+    def set_search(self, placeholder: str | None = None) -> None:
+        """A search field over the rows, for a long list of choices (C luma_floating_menu_set_search).
+
+        It takes the focus when the menu opens; typing keeps the rows whose words hold the query (a
+        word's start with accents folded, or anywhere in them), headings and separators step aside, and
+        Enter takes the first row left. Up and Down move between the rows shown. On a phone the drawer
+        lists every row."""
+        if self._search is None:
+            self._search = Gtk.SearchEntry()
+            self._search.add_css_class("lumaui-menu-search")
+            self.insert_child_after(self._search, self.handle_bar)
+            self._search.connect("search-changed", weakly(self._search_changed))
+            self._search.connect("activate", weakly(self, lambda self, _e: self._search_activated()))
+            self._no_match = Gtk.Label(label="No matches", xalign=0, visible=False)
+            self._no_match.add_css_class("lumaui-menu-note")
+            self._no_match.add_css_class("lumaui-menu-no-match")
+            self._rows_box().append(self._no_match)
+        words = placeholder if placeholder is not None else "Search"
+        self._search.set_placeholder_text(words)
+        self._search.update_property([Gtk.AccessibleProperty.LABEL], [words])
+
+    def _rows_box(self) -> Gtk.Box:
+        """The box the rows are in: the menu itself, or the scrolled box once it scrolls."""
+        if self._scroll is None:
+            return self
+        child = self._scroll.get_child()
+        return child.get_child() if isinstance(child, Gtk.Viewport) else child
+
+    def _search_changed(self, entry: Gtk.SearchEntry) -> None:
+        folded = (entry.get_text() or "").strip().casefold()
+        shown = 0
+        child = self._rows_box().get_first_child()
+        while child is not None:
+            if child is not self._no_match:
+                label = self._words.get(child)
+                visible = not folded or (label is not None and (
+                    GLib.str_match_string(folded, label, True) or folded in label.casefold()))
+                child.set_visible(visible)
+                shown += label is not None and visible
+            child = child.get_next_sibling()
+        self._no_match.set_visible(bool(folded) and shown == 0)
+
+    def _search_activated(self) -> None:
+        first = next((b for b in self.buttons if b.get_visible()), None)
+        if first is not None:
+            first.emit("clicked")  # Enter takes the first row that matches
 
     def _point_placed(self, x: float, y: float) -> None:
         """The press point a context menu opens at, in the layer host's coordinates (ContextMenu keeps it)."""
@@ -591,18 +651,25 @@ class FloatingMenu(Gtk.Box):
         room = host.get_height() if host.get_height() > 0 else (host.get_root().get_height() if host.get_root() else 0)
         available_height = max(96, room - 16)
         if self._scroll is None and room > 0 and _natural(self)[1] > available_height:
-            # Keep every choice reachable when a short window cannot fit the menu.
+            # Keep every choice reachable when a short window cannot fit the menu; the handle and the
+            # search field stay above the rows.
             content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            while child := self.get_first_child():
-                self.remove(child)
-                content.append(child)
+            child = self.get_first_child()
+            while child is not None:
+                following = child.get_next_sibling()
+                if child is not self.handle_bar and child is not self._search:
+                    self.remove(child)
+                    content.append(child)
+                child = following
             scroll = Gtk.ScrolledWindow()
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             scroll.set_propagate_natural_height(True)
-            scroll.set_max_content_height(available_height - 12)
             scroll.set_child(content)
             self._scroll = scroll
             self.append(scroll)
+        if self._scroll is not None and room > 0:
+            above = _natural(self._search)[1] if self._search is not None else 0
+            self._scroll.set_max_content_height(max(48, available_height - 12 - above))
         host.add_overlay(self)
         lumaui.on_next_frame(self, lambda: self.add_css_class("shown"))
 
@@ -881,14 +948,15 @@ class FloatingMenu(Gtk.Box):
 
     def _key(self, _controller, keyval: int, _code: int, _state: object) -> bool:
         root = self.get_root()
-        if isinstance(root.get_focus() if root is not None else None, Gtk.Text):
+        focus = root.get_focus() if root is not None else None
+        in_search = self._search is not None and focus is not None and focus.is_ancestor(self._search)
+        if isinstance(focus, Gtk.Text) and not in_search:
             return False  # an inline rename (MN1) owns its keys
         menu = self  # the keys belong to the deepest open level
         while menu.submenu is not None:
             menu = menu.submenu
         rtl = self.get_direction() == Gtk.TextDirection.RTL
         deeper, back = (Gdk.KEY_Left, Gdk.KEY_Right) if rtl else (Gdk.KEY_Right, Gdk.KEY_Left)
-        focus = root.get_focus() if root is not None else None
         current = next((b for b in menu.buttons if focus is b or (focus and focus.is_ancestor(b))), None)
         if keyval == Gdk.KEY_Escape or (keyval == back and menu.parent_menu is not None):
             if menu.parent_menu is None:
@@ -905,7 +973,14 @@ class FloatingMenu(Gtk.Box):
         if keyval in (Gdk.KEY_Up, Gdk.KEY_Down) and menu.buttons:
             index = menu.buttons.index(current) if current in menu.buttons else -1
             step = 1 if keyval == Gdk.KEY_Down else -1
-            menu.buttons[(index + step) % len(menu.buttons)].grab_focus()
+            if index < 0 and step < 0:
+                index = 0  # from the search field, Up wraps to the last row
+            n = len(menu.buttons)
+            for k in range(1, n + 1):  # rows the search hides are stepped over
+                following = menu.buttons[(index + step * k) % n]
+                if following.get_visible():
+                    following.grab_focus()
+                    break
             return True
         return False
 

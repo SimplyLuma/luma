@@ -80,6 +80,56 @@ assert menu._scroll is None, "a short menu doesn't scroll (it was wrapped to 96 
 menu.close()
 fresh.destroy()
 
+# A long menu in a short window stays inside it and scrolls; its search field (set_search) narrows the
+# rows, Down steps over the hidden ones and Enter takes the first match (C test long-search).
+short = Gtk.Window(default_width=600, default_height=360)
+short_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+short_box.append(Gtk.Box(height_request=120))
+add = Gtk.Button(label="Add a layout", halign=Gtk.Align.START)
+short_box.append(add)
+short.set_child(short_box)
+short.present()
+settle()
+chosen = []
+long_rows = [MenuItem(f"Layout {i:02d}", on_activate=lambda i=i: chosen.append(i)) for i in range(60)]
+long_rows.append(MenuItem("Español"))
+menu = FloatingMenu(long_rows, label="Add a layout")
+menu.set_search("Search layouts")
+menu.popup(add)
+settle()
+short_host = menu.get_parent()
+hh = short_host.get_height()
+x, y, w, h = bounds(menu, short_host)
+assert hh > 0 and y >= 0 and y + h <= hh, (y, h, hh)
+scroll = labelled(menu, "Layout 59").get_ancestor(Gtk.ScrolledWindow)
+assert scroll is not None and scroll.is_ancestor(menu)
+search = menu._search
+assert search.has_css_class("lumaui-menu-search") and not search.is_ancestor(scroll)
+focus = short.get_focus()
+assert focus is search or focus.is_ancestor(search), focus
+search.set_text("layout 4")
+search.emit("search-changed")
+assert not labelled(menu, "Layout 03").get_visible() and not labelled(menu, "Layout 04").get_visible()
+assert labelled(menu, "Layout 41").get_visible() and not menu._no_match.get_visible()
+assert key(menu, Gdk.KEY_Down) and short.get_focus() is labelled(menu, "Layout 40")
+assert key(menu, Gdk.KEY_Down) and short.get_focus() is labelled(menu, "Layout 41")
+search.grab_focus()
+assert key(menu, Gdk.KEY_Up) and short.get_focus() is labelled(menu, "Layout 49")
+search.set_text("espa")  # accents folded
+search.emit("search-changed")
+assert labelled(menu, "Español").get_visible()
+search.set_text("zzz")
+search.emit("search-changed")
+assert menu._no_match.get_visible()
+search.set_text("07")
+search.emit("search-changed")
+search.emit("activate")
+assert not menu.is_open and chosen == [7], chosen
+menu.popup(add)  # opens again with every row
+assert search.get_text() == ""
+menu.close()
+short.destroy()
+
 # At a point: the menu's corner on the click, not at the big anchor's edge.
 menu = FloatingMenu(rows).popup(canvas, x=120, y=90)
 settle()
