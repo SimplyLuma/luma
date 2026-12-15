@@ -68,7 +68,10 @@ class RoomTests(one.OneStateTests):
             self.put(self.a, "data/film", film), self.put(self.a, "data/doc", f"a{at}".encode())
             self.sync(self.a, self.b, self.a)
             (self.a.target(APP).folder / "data/film").unlink()
-            self.sync(self.a, self.b, self.a)           # the film's pieces belong to no state now
+            self.sync(self.a, self.b, self.a)
+            with mock.patch.object(self.a.appdata, "sweep", return_value=0):    # 45 a kept the state with the film
+                for row in self.a.appdata.versions(APP):                        # automatically: forgotten, its pieces
+                    self.a.appdata.delete_version(APP, row["id"])               # are still there, but in no state now
             self.put(self.b, "data/film", film), self.used(self.b)
             if at % 3:                                  # and a version is kept on the way: theirs, or ours
                 self.put(self.b, "data/doc", f"ours{at}".encode())

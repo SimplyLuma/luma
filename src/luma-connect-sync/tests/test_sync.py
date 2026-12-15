@@ -438,7 +438,7 @@ class DataTests(Base):
         self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
         self.assertFalse(self.b.local.get("conflicts"), "no card for a change the person never made")
         self.assertFalse(self.b.appdata.info("org.example.Kiln").get("conflict"))
-        row, = self.b.appdata.versions(tb)
+        row, = (r for r in self.b.appdata.versions(tb) if not r["automatic"])      # 45 f: the person's; what the first send replaced is automatic (45 a)
         self.assertEqual((self.b.appdata.open_version(tb, row["id"]) / "data/documents/recipe.txt").read_text(), "written by the app on A\n")
 
     def test_both_changed_keeps_both(self) -> None:
@@ -461,7 +461,7 @@ class DataTests(Base):
         one, two = ({k: v for k, v in tree(t.folder).items() if not k.startswith("cache/") and not k.endswith(".lock")} for t in (ta, tb))
         self.assertTrue(one == two)
         for device, target in ((self.a, ta), (self.b, tb)):
-            row, = device.appdata.versions(target)
+            row, = (r for r in device.appdata.versions(target) if not r["automatic"])     # 45 f: the person's (45 a: automatic besides)
             kept = device.appdata.open_version(target, row["id"])
             self.assertEqual((row["device"], (kept / "data/documents/recipe.txt").read_text(), (kept / "data/only-a.txt").exists()), ("Desktop", "from A\n", True))
         with self.assertRaises(Exception):

@@ -74,7 +74,8 @@ class Move(unittest.TestCase):
         w.use("Desk", {"lib.db": {"a"}}); w.round()
         w.start("Desk", "new"); w.use("Desk", {"lib.db": {"a", "desk"}}); w.sync("Desk")
         w.start("Lap", "new"); w.round()
-        self.assertEqual(w.kept("Lap"), [])
+        # 45 f: no version of the person's; the old place's "a" that Desk's first send replaced is kept automatically (45 a, h)
+        self.assertEqual((w.kept("Lap", automatic=False), w.kept("Lap")), ([], [{"lib.db": ("a",)}]))
 
     def test_new_documents_beside_an_unchanged_database_are_combined(self):
         """Each device has one new document: Lap's vanishes from the app, it is only in Other Versions."""

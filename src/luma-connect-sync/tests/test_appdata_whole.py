@@ -43,7 +43,7 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.a, self.b)
         self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"a"}, [b"b"]))
         self.assertEqual([row["path"] for row in self.b.appdata._elsewhere(self.b.target(APP))], ["data/disc"])
-        version, = self.b.appdata.versions(self.b.target(APP))
+        version, = (row for row in self.b.appdata.versions(self.b.target(APP)) if not row["automatic"])     # 45 f: the person's; "1" is automatic (45 a)
         self.b.appdata.use_version(self.b.target(APP), version["id"])
         self.assertEqual((self.files(self.b), self.large(self.b)), ({"data/list": b"b", "data/disc": b"b" * 5000}, []))
         self.assertEqual((self.b.target(APP).folder / "data/disc").stat().st_ino, inode)        # never copied
@@ -99,7 +99,7 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.b)
         target = self.a.target(APP)
         self.assertIsNone(self.a.appdata.other_state(APP), "turned down by the person (contract 31): not offered for merging")
-        other, = self.a.appdata.versions(APP)
+        other, = (row for row in self.a.appdata.versions(APP) if not row["automatic"])     # 45 f: the person's; "1" is automatic (45 a)
         place = self.a.appdata.open_version(APP, other["id"])
         self.assertEqual((place / "data/disc").read_bytes(), b"a" * 5000)
         self.a.appdata.use_version(target, other["id"])
@@ -200,8 +200,9 @@ class WholeTests(room.one.OneStateTests):
         self.put(self.a, "data/disc", b"a" * 5000), self.used(self.a)       # used last: its state wins, with the list it has
         self.sync(self.a, self.b)
         self.assertEqual([self.files(device)["data/list"] for device in (self.a, self.b)], [b"1", b"1"])
-        kept = [row["device"] for row in self.a.appdata.versions(self.a.target(APP))]
-        self.assertEqual(kept, [self.b.appdata.device_name or self.b.appdata.device], "no state in between that was never here")
+        # 45 f: the person's versions; A's own "1", which B's send replaced, is an automatic one (45 a), whole again with A's send
+        kept = [(row["device"], row["automatic"]) for row in self.a.appdata.versions(self.a.target(APP))]
+        self.assertEqual(sorted(kept), [(self.a.appdata.device_name, True), (self.b.appdata.device_name or self.b.appdata.device, False)], "no state in between that was never here")
 
     def test_its_own_large_database_is_gone_with_the_folder(self) -> None:
         with mock.patch.object(appdata, "MAX_FILE", 50_000):
@@ -314,7 +315,8 @@ class WholeTests(room.one.OneStateTests):
         self.sync(self.b, self.a)
         self.assertEqual((self.files(self.a), self.files(self.b)), ({}, {}))
         target = self.b.target(APP)
-        self.assertEqual([(self.b.appdata.open_version(target, row["id"]) / "data/own").read_bytes() for row in self.b.appdata.versions(target)], [b"b"])
+        # 45 f: the person's version; the state with "data/list" that the emptied one replaced is kept automatically (45 a)
+        self.assertEqual([(self.b.appdata.open_version(target, row["id"]) / "data/own").read_bytes() for row in self.b.appdata.versions(target) if not row["automatic"]], [b"b"])
 
     def test_a_clock_the_hub_s_time_didn_t_help(self) -> None:
         self.put(self.a, "data/list", b"1")

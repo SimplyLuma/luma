@@ -21,9 +21,12 @@ DAY = 86400
 
 
 class ReviewTests(one.OneStateTests):
-    def kept(self, device) -> list[dict]:
+    def kept(self, device, automatic: bool = True) -> list[dict]:
+        """``automatic`` False: the person's versions alone (45 f)."""
         out = []
         for row in device.appdata.versions(device.target(APP)):
+            if row["automatic"] and not automatic:
+                continue
             place = device.appdata.open_version(device.target(APP), row["id"])
             out.append({p.relative_to(place).as_posix(): p.read_bytes() for p in place.rglob("*") if p.is_file()})
         return out
@@ -100,7 +103,7 @@ class ReviewTests(one.OneStateTests):
         self.library(self.b, "yy"); self.used(self.b)
         self.sync(self.a, self.b, self.a)
         target = self.a.target(APP)
-        first, = self.a.appdata.versions(target)
+        first, = (r for r in self.a.appdata.versions(target) if not r["automatic"])      # 45 f: the person's; "x" is automatic (45 a)
         self.a.appdata.seen(target, first["id"])
         self.a.appdata.use_version(target, first["id"])  # X is in use again ...
         self.sync(self.a, self.b)
@@ -117,7 +120,7 @@ class ReviewTests(one.OneStateTests):
         # the person picks X again, then another one: X is replaced today
         self.a.appdata.use_version(target, first["id"]); self.sync(self.a, self.b)
         self.assertEqual(self.files(self.a), x)
-        other = next(r for r in self.a.appdata.versions(target))
+        other = next(r for r in self.a.appdata.versions(target) if not r["automatic"])     # 45 f: one the person chooses
         self.a.appdata.use_version(target, other["id"]); self.sync(self.a, self.b)
         row, = [r for r in self.a.appdata.versions(target) if r["id"] == first["id"]]
         self.assertTrue(row["until"] is None or row["until"] > later, f"replaced today, gone {(later - (row['until'] or 0)) // DAY} days ago")
@@ -189,7 +192,7 @@ class ReviewTests(one.OneStateTests):
             self.test_a_version_kept_again_has_its_90_days()
         target = self.a.target(APP)
         with mock.patch.object(appdata, "targets", lambda _d="": {APP: target}):
-            now = self.kept(self.a)
+            now = self.kept(self.a, automatic=False)     # 45 f; automatic ones go by their age (45 d, test_app_state_kept)
             self.a.appdata.prune_versions()
         gone = [v for v in now if v not in self.everywhere()]
         self.assertEqual(gone, [], "in use until a moment ago, and nowhere now")

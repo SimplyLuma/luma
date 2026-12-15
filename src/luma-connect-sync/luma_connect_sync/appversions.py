@@ -21,7 +21,7 @@ from pathlib import Path
 from . import appdata_records as records, crypto, digests
 from .account import SyncStateError
 from .appdisk import sync_folder, sync_tree, write_note
-from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, _stat_key, decided, manifest_state, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
+from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, _stat_key, decided, lacks, manifest_state, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
 from .apptargets import SQLITE_SUFFIXES, Target, denied, safe_relative
 from .appuse import boottime
@@ -30,6 +30,9 @@ from .hub import HubError
 log = logging.getLogger("luma-connect-sync")
 
 VERSION_DAYS = 90                # another version goes this long after the person saw its notice, an unseen one never
+AUTOMATIC_HOURS = 72             # 45 d: every automatic version stays this long,
+AUTOMATIC_DAYS = 30              # the newest of each day this long,
+AUTOMATIC_SHARE = 0.2            # and all of them together take this part of the account's room at most (the oldest go first)
 SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long after a sweep began that wasn't ended
 SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
 GONE_DAYS = 7                    # a device not seen this long is named with what only it has
@@ -220,8 +223,32 @@ class Versions:
                     remove_tree(opened)         # unpacked again when it is asked for
                     (self.root / "manifests" / f"opened-{opened.name}.json").unlink(missing_ok=True)
 
+    def _keep_replaced(self, target: Target, record: dict, manifest: dict, notice: bool, label: str | None = None) -> None:
+        """45 a: the account's state ``record`` before ``manifest`` takes its place, where ``manifest`` lacks anything of it. One
+        record, its pieces are in the account already (but for the old place's). One that is kept already stays as it is. One
+        whose pieces the account lost (a Hub put back, 23) can't be kept: what is in it is nowhere in the account any more."""
+        try:
+            account = self.remote_manifest(target, record, label or target.zone)
+            whole = not self.engine.missing(self.engine.zone_id(label or target.zone), sorted(pieces(account)))
+        except HubError as error:
+            if error.status != 404:
+                raise
+            whole = False
+        except SnapshotAborted:             # nobody can read it whole any more
+            whole = False
+        if not whole:
+            log.info("%s: the state that is replaced isn't whole in the account, so it isn't kept", target.app)
+            return
+        if not lacks(account, manifest):
+            return
+        state = account.get("state") or state_of(account, None).id      # type: ignore[union-attr]
+        if state in self._versions(target, own=True) and self._readable(target, state):
+            return
+        self._keep_state(target, {**account, "_blobs": record["manifest"], "_device_name": record.get("device_name")}, winner=self.device_name,
+                         notice=notice, label=label, auto=not notice)
+
     def _keep_state(self, target: Target, manifest: dict, *, winner: str, notice: bool = True, label: str | None = None,
-                    picked: bool = False) -> bool:
+                    picked: bool = False, auto: bool = False) -> bool:
         """Keep a state whole before another takes its place. Nothing else has happened yet: stopped here, it is kept twice
         under one name at most. Returns whether it wasn't there, whole, before."""
         state = manifest.get("state") or state_of(manifest, None).id          # type: ignore[union-attr]
@@ -231,7 +258,7 @@ class Versions:
         kept, sure = max([self._moment(), *(at + 1 for at in before)]), self._clocks_agree()
         dates = {"kept": kept, "seen": None if notice else self._moment(), "sure": sure}
         if was and self._readable(target, state):       # replaced once more: its time here starts again, and a choice stays one
-            again = {**was, **dates, "winner": winner, "picked": picked or bool(was.get("picked"))}
+            again = {**was, **dates, "winner": winner, "picked": picked or bool(was.get("picked")), "auto": auto and bool(was.get("auto"))}
             if (again["seen"] is None, again["picked"]) != (was.get("seen") is None, bool(was.get("picked"))) or abs(kept - was["kept"]) > 600:
                 self.engine.save(target.zone, f"version:{state}", again)
                 self.changed(target.app)
@@ -241,7 +268,7 @@ class Versions:
         record = {"state": state, "snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": manifest.get("device", ""),
                   "device_name": manifest.get("_device_name") or (self.device_name if manifest.get("device") == self.device else ""),
                   "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or manifest.get("created") or self._moment(), "size": travels(manifest), "winner": winner,
-                  **dates, "picked": picked, "part": part_of(manifest),
+                  **dates, "picked": picked, "auto": auto, "part": part_of(manifest),
                   "large": sorted({(entry["h"], entry["large"], entry["s"]) for rows in (manifest["files"], *manifest["arch_files"].values())
                                    for entry in rows.values() if entry.get("large")})[:200]}
         if not travels(manifest) and not any(entry["t"] != "d" for entry in view(manifest, self.arch).values()) and \
@@ -357,14 +384,30 @@ class Versions:
         rows = self._versions(target)
         only = {state: self._only_copies(target, row) for state, row in rows.items()}
         since, newest = self._seen_since(target, rows), {}      # type: ignore[var-annotated]
+        swept = self._swept(target, rows, since, only)
         for state, row in rows.items():
+            if row.get("auto"):
+                continue
             for part in {"settings", "files" if row["part"] != "settings" else "settings"}:
                 newest[row.get("device", ""), part] = max(newest.get((row.get("device", ""), part), (0, "")), (row.get("kept", 0), state))
         stays = {state for _kept, state in newest.values()}
         return sorted(({"id": state, "device": row.get("device_name") or row.get("device", ""), "time": row.get("time", 0),
-                        "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state], "part": row["part"],
-                        "until": since[state] + VERSION_DAYS * 86400 if state in since and state not in stays and not only[state] else None}
+                        "size": row.get("size", 0), "seen": bool(row.get("seen")), "only": only[state], "part": row["part"], "automatic": bool(row.get("auto")),
+                        "until": swept.get(state) if row.get("auto") else since[state] + VERSION_DAYS * 86400 if state in since and state not in stays and not only[state] else None}
                        for state, row in rows.items()), key=lambda row: -row["time"])
+
+    def _swept(self, target: Target, rows: dict[str, dict], since: dict[str, int], only: dict[str, int]) -> dict[str, int]:
+        """45 d: {automatic version: when the sweep takes it}. Each one AUTOMATIC_HOURS after it was kept, the newest of its day
+        AUTOMATIC_DAYS after; past AUTOMATIC_SHARE of the account's room, the oldest at once. Never by a time that can't be
+        trusted (37), nor the only copy of a large file (31c)."""
+        autos = sorted(((since[state], state) for state, row in rows.items() if row.get("auto") and state in since and not only[state]), reverse=True)
+        room = int(((self.local.get("account_seen") or {}).get("usage") or {}).get("quota_bytes") or 0) * AUTOMATIC_SHARE
+        out, days, total = {}, set(), 0
+        for at, state in autos:
+            total += rows[state].get("size", 0)
+            out[state] = self.now() - 1 if room and total > room else at + (AUTOMATIC_DAYS * 86400 if at // 86400 not in days else AUTOMATIC_HOURS * 3600)
+            days.add(at // 86400)
+        return out
 
     def _version(self, target: Target, state: str) -> dict:
         record = self._versions(target).get(state)
@@ -711,7 +754,7 @@ class Versions:
         mine = sorted((row for row in versions.values() if row.get("device") == self.device and not row.get("seen")), key=lambda row: -row["kept"])
         if not mine:
             return None
-        lately = [row for row in versions.values() if not row.get("picked") and abs(self.now() - row["kept"]) < FLIP_DAYS * 86400]
+        lately = [row for row in versions.values() if not row.get("picked") and not row.get("auto") and abs(self.now() - row["kept"]) < FLIP_DAYS * 86400]
         pair = {row["device"]: row.get("device_name", "") for row in lately}
         if len(lately) >= FLIPS and len(pair) > 1:
             both = "both-" + hashlib.sha256(" ".join(sorted(pair)).encode()).hexdigest()[:16]
@@ -777,7 +820,7 @@ class Versions:
         elif given and given["zone"] == zone and ((self._opened(target) / given["row"]["id"]).is_dir() or given["row"]["id"] in rows):
             return given["row"]
         row = next(({name: row[name] for name in ("id", "device", "time")} for row in self.versions(target)
-                    if row["id"] not in done and row["id"] not in shared and not rows[row["id"]].get("picked") and not row["part"]), None)       # settings aren't merged by apps
+                    if row["id"] not in done and row["id"] not in shared and not rows[row["id"]].get("picked") and not row["automatic"] and not row["part"]), None)    # settings aren't merged by apps, nor an earlier state of the account's
         if row:
             try:
                 self.open_version(target, row["id"])    # whole on this device before it is promised

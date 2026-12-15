@@ -156,6 +156,7 @@ def notice(row: dict, now: float | None = None) -> dict | None:
 def version(row: dict, me: str = "", now: float | None = None, hours24: bool = True) -> dict:
     parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else "",
              {"settings": "Settings only", "emptied": "No files"}.get(row.get("part") or "", ""), "On this device only" if row.get("here") else "",
+             "Kept automatically" if row.get("automatic") else "",
              f"Kept until {date(row['until'], row['until'])}" if row.get("until") else ""]
     return {"id": row["id"], "title": row.get("device") or "Unknown device", "line": " · ".join(p for p in parts if p),
             "me": bool(me) and row.get("device") == me}

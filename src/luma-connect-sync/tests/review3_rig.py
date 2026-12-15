@@ -137,8 +137,8 @@ class World:
     def now(self, d) -> dict:
         return self.read(self.folder(d))
 
-    def kept(self, d="Watch") -> list[dict]:
-        """Every other version the account has, whole, as device d gets it."""
+    def kept(self, d="Watch", automatic: bool = True) -> list[dict]:
+        """Every other version the account has, whole, as device d gets it. ``automatic`` False: the person's alone (45 f)."""
         dev, out = self.dev[d], []
         os.environ["HOME"] = str(self.root / d / "home")
         with mock.patch.object(dev.pkg.appdata, "targets", lambda *_a: {APP: self.target(d)}):
@@ -146,6 +146,8 @@ class World:
             if dev.engine.zone(self.target(d).zone, create=False):
                 dev.engine.fetch(self.target(d).zone)
             for row in dev.data.versions(APP):
+                if row.get("automatic") and not automatic:
+                    continue
                 with contextlib.suppress(Exception):
                     out.append(self.read(Path(dev.data.open_version(APP, row["id"]))))
         return out

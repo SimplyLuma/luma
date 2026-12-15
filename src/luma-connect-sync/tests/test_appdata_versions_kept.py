@@ -25,7 +25,7 @@ class KeptTests(one.OneStateTests):
         self.put(self.a, "data/doc", b"of a"), self.used(self.a)
         with mock.patch.object(appdata, "MAX_FILE", 1000):
             self.sync(self.b, self.a, self.b)
-        row, = self.b.appdata.versions(self.b.target(APP))
+        row, = (row for row in self.b.appdata.versions(self.b.target(APP)) if not row["automatic"])     # 45 f: the person's; "1" is automatic (45 a)
         return row
 
     def test_a_copy_an_earlier_version_kept_of_a_whole_state(self) -> None:
@@ -113,7 +113,8 @@ class KeptTests(one.OneStateTests):
             fail.clear()
             sync("b")
             self.assertIn("k=1", store["b"])
-            self.assertEqual((self.files(self.b), self.b.appdata.versions(self.b.target(APP))), ({"data/doc": b"2"}, []))
+            # 45 f: the stop leaves no version of the person's; "1", which A's send replaced, is an automatic one (45 a)
+            self.assertEqual((self.files(self.b), [row for row in self.b.appdata.versions(self.b.target(APP)) if not row["automatic"]]), ({"data/doc": b"2"}, []))
             sync("a")
             self.assertIn("k=1", store["a"])
 

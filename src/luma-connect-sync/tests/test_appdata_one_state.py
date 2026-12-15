@@ -65,7 +65,8 @@ class OneStateTests(big.test_sync.Base):
         self.assertEqual(self.files(self.b), theirs)
         self.assertEqual(self.files(self.a), theirs)
         for device in (self.a, self.b):
-            row, = device.appdata.versions(device.target(APP))
+            # 45 f: the version meant is the person's; the state "from a" replaced ("one") is an automatic one besides (45 a)
+            row, = (row for row in device.appdata.versions(device.target(APP)) if not row["automatic"])
             self.assertEqual((row["device"], row["seen"]), ("Desktop", False))
             kept = device.appdata.open_version(device.target(APP), row["id"])
             self.assertEqual({p.relative_to(kept).as_posix(): p.read_bytes() for p in kept.rglob("*") if p.is_file()}, mine)
@@ -75,10 +76,11 @@ class OneStateTests(big.test_sync.Base):
         with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
             for want in (mine, theirs):
                 target = self.a.target(APP)
-                self.a.appdata.use_version(target, self.a.appdata.versions(target)[0]["id"])
+                # 45 f: the other state meant is the person's version; the automatic ones (45 a) aren't counted
+                self.a.appdata.use_version(target, next(row["id"] for row in self.a.appdata.versions(target) if not row["automatic"]))
                 self.sync(self.a, self.b, self.a)
                 self.assertEqual((self.files(self.a), self.files(self.b)), (want, want))
-                self.assertEqual(len(self.a.appdata.versions(target)), 1, "the one that was in use is kept, once")
+                self.assertEqual(len([row for row in self.a.appdata.versions(target) if not row["automatic"]]), 1, "the one that was in use is kept, once")
 
     def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
         self.two_libraries()
@@ -97,13 +99,16 @@ class OneStateTests(big.test_sync.Base):
             time.sleep(1.1)
             self.library(self.a, "again a"), self.library(self.b, "again b"), self.used(self.a), self.used(self.b)
             self.sync(self.a, self.b, self.a)
-            until = {row["id"]: row["until"] for row in self.a.appdata.versions(target)}
+            # 45 f, g: the rule of 90 days is the person's versions'; the state the second send replaced is an automatic one
+            # (45 a), which goes by 45 d (its own test: test_app_state_kept), and the overview names whichever goes first.
+            rows = self.a.appdata.versions(target)
+            until = {row["id"]: row["until"] for row in rows if not row["automatic"]}
             self.assertAlmostEqual(until.pop(first["id"]), time.time() + 90 * 86400, delta=60)
-            self.assertEqual(self.a.appdata.overview()[0]["until"], self.a.appdata._versions(target)[first["id"]]["seen"] + 90 * 86400)
+            self.assertEqual(self.a.appdata.overview()[0]["until"], min(row["until"] for row in rows if row["until"]))
             for days, left in ((89, {first["id"], *until}), (4000, set(until))):
                 with mock.patch.object(self.a.appdata, "now", lambda days=days: int(time.time()) + days * 86400):
                     self.a.appdata.prune_versions()
-                self.assertEqual({row["id"] for row in self.a.appdata.versions(target)}, left)
+                self.assertEqual({row["id"] for row in self.a.appdata.versions(target) if not row["automatic"]}, left)
 
     def test_the_same_rows_in_another_file_are_no_change(self) -> None:
         with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
@@ -200,7 +205,9 @@ class OneStateTests(big.test_sync.Base):
         self.sync(self.a, self.b, self.a)
         self.assertEqual((self.files(self.a), self.files(self.b)), ({"data/list": b"newer"},) * 2)
         target = self.a.target(APP)
-        self.assertEqual([(self.a.appdata.open_version(target, row["id"]) / "data/list").read_bytes() for row in self.a.appdata.versions(target)], [b"late"])
+        # 45 f, h: the person's version is the late one; the old place's state that "newer" replaced is kept automatically (45 a)
+        self.assertEqual(sorted(((self.a.appdata.open_version(target, row["id"]) / "data/list").read_bytes(), row["automatic"]) for row in self.a.appdata.versions(target)),
+                         [(b"from the old place", True), (b"late", False)])
         self.assertEqual(self.b.engine.get(target.old_zone, "head")[1]["snapshot"], old, "never written again")
         with mock.patch.object(self.a.appdata, "now", lambda: int(time.time()) + 91 * 86400):
             self.sync(self.a)

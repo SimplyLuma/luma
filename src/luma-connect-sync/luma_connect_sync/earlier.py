@@ -2,8 +2,10 @@
 """Earlier states of an app that the account still has.
 
 A place's head names only the newest state. The pieces of the ones before it stay: in the place older versions of Luma use
-until it is emptied, in the new one until they are swept. Their manifests are found by opening the small pieces. A state
-that is fetched becomes a kept version in the account, like any other; nothing in the app's folder changes."""
+until it is emptied, in the new one until they are swept. Their manifests are found by opening the small pieces. The states
+another one took the place of are kept automatically, too (45 a), until the sweep of 45 d: they are listed with them. A state
+that is fetched becomes a kept version in the account, like any other (an automatic one: the person's from then on, so the
+sweep of 45 d leaves it, 45 i); nothing in the app's folder changes."""
 from __future__ import annotations
 
 import hashlib
@@ -87,7 +89,7 @@ class Earlier:
             if self.engine.zone(label, create=False) is not None:
                 self.engine.fetch(label)
         _at, head = self.data._head(self.target.zone)
-        known = {(head or {}).get("state"), *self.data._versions(self.target, own=True)}
+        known = {(head or {}).get("state"), *(state for state, row in self.data._versions(self.target, own=True).items() if not row.get("auto"))}
         if not head and (old := self.data._head(self.target.old_zone)[1]):
             known.add(state_of(self.data.remote_manifest(self.target, old, self.target.old_zone), None).id)      # type: ignore[union-attr]
         out: dict[str, dict] = {}
@@ -99,7 +101,23 @@ class Earlier:
                 else:
                     self.partly.add(manifest["state"])
         self.partly -= set(out)
-        return list(out.values())
+        automatic = {state: row for state, row in self.data._versions(self.target).items() if row.get("auto")}
+        for state in set(out) & set(automatic):
+            out[state] = {**out[state], "_automatic": automatic[state]}
+        for state, row in automatic.items():
+            if state not in out:            # its pieces weren't among those looked at: read through its record
+                try:
+                    manifest = self.data.remote_manifest(self.target, {**row, "owner": self.target.owner})
+                except SnapshotAborted:
+                    self.partly.add(state)
+                    continue
+                except HubError as error:
+                    if error.status != 404:
+                        raise
+                    self.partly.add(state)
+                    continue
+                out[state] = {**manifest, "state": state, "_label": self.target.zone, "_whole": True, "_automatic": row}
+        return sorted(out.values(), key=lambda one: -int(one.get("created") or 0))
 
     def before_it_began_anew(self, old: dict, since: int, known: set[str], tell: bool, began_anew: Callable[[dict], bool]) -> bool:
         """``old`` is a state of the old place whose app began anew, or that replaced much, and no device here saw what its
@@ -119,7 +137,8 @@ class Earlier:
         out = []
         for manifest in self.states():
             files = [entry for entry in view(manifest, self.data.arch).values() if entry["t"] == "f"]
-            out.append({"state": manifest["state"], "from": names.get(str(manifest.get("device"))) or "another device",
+            out.append({"state": manifest["state"], "kind": "automatic" if manifest.get("_automatic") else "earlier",
+                        "from": names.get(str(manifest.get("device"))) or "another device",
                         "time": ((manifest.get("used") or {}).get("at") or 0) // 1000 or int(manifest.get("created") or 0),
                         "files": len(files), "bytes": sum(entry["s"] for entry in files), "settings": len(settings_rows(manifest["dconf"]))})
         return out
@@ -127,8 +146,11 @@ class Earlier:
     def keep(self, state: str, names: dict[str, str]) -> str:
         """The state as a kept version, on every device; its id."""
         with self.data._asked(self.target):
-            if state in self.data._versions(self.target):
+            versions = self.data._versions(self.target)
+            if state in versions and not versions[state].get("auto"):
                 return state                            # fetched already
+            if state in versions:
+                return self._own(state)
             manifest = next((one for one in self.states() if one["state"] == state), None)
             if manifest is None:
                 raise SnapshotAborted(f"The account doesn't have {'all of ' if state in self.partly else ''}that state any more.")
@@ -145,6 +167,20 @@ class Earlier:
             if state in self.data._versions(self.target) and not self.data._readable(self.target, state):
                 self.data._forget_version(self.target, state)
             raise SnapshotAborted("The account is busy. Try again in a moment.")
+
+    def _own(self, state: str) -> str:
+        """An automatic version the person asked for: theirs from now on, so the sweep of 45 d leaves it, as any other kept one."""
+        for _attempt in range(3):
+            row = self.data._versions(self.target).get(state)
+            if row is None or not self.data._readable(self.target, state):
+                raise SnapshotAborted("The account doesn't have all of that state any more.")
+            if not row.get("auto"):
+                return state
+            ok, _current = self.engine.save(self.target.zone, f"version:{state}", {**row, "auto": False, "picked": True, "seen": row.get("seen") or self.data._moment()})
+            if ok:
+                self.data.changed(self.target.app)
+                return state
+        raise SnapshotAborted("The account is busy. Try again in a moment.")
 
     def _keep(self, manifest: dict, name: str, notice: bool = False, picked: bool = True) -> None:
         label, blobs = manifest["_label"], []

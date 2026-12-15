@@ -185,7 +185,7 @@ class Versions(one.OneStateTests):
         self.put(self.a, "data/doc", b"of a"), self.used(self.a)
         self.sync(self.b, self.a, self.b)
         target = self.b.target(APP)
-        whole = next(row["id"] for row in self.b.appdata.versions(target) if not row["part"])
+        whole = next(row["id"] for row in self.b.appdata.versions(target) if not row["part"] and not row["automatic"])     # 45 f, g: the person's; "1" is automatic (45 a, d)
         self.settings_alone(self.b)
         for row in self.b.appdata.versions(target):
             self.b.appdata.seen(target, row["id"])
@@ -198,7 +198,7 @@ class Versions(one.OneStateTests):
             self.put(self.a, "data/game", b"g" * 5000), self.put(self.a, "data/doc", b"of a"), self.used(self.a)
             self.sync(self.b, self.a, self.b)
             target = self.b.target(APP)
-            row = next(row for row in self.b.appdata.versions(target))
+            row = next(row for row in self.b.appdata.versions(target) if not row["automatic"])     # 45 f: the person's; "1" is automatic (45 a)
             self.b.appdata.use_version(target, row["id"])
             self.assertEqual(self.b.appdata.only_elsewhere(target), [])
             self.assertTrue(self.b.appdata.local_changed(target, self.b.appdata.base_manifest(target)))
