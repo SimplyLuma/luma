@@ -144,6 +144,24 @@ cleanup-append: |
   print('LumaUI TV kit (API level %d) PASS' % lumaui.LUMAUI_API_LEVEL)
   PY_TV
 
+  # Luma: translations (share/locale/<locale>) go to the Locale extension,
+  # share/runtime/locale/<language>/share/<locale>, and are linked back, so an
+  # app gets GTK's, libadwaita's and GLib's text in the languages the system
+  # installs. English stays in the runtime.
+  cd /usr/share/locale
+  for d in *; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    l=`echo $d | sed -e 's/\([^-_\.@]*\)[-_\.@].*/\1/'`
+    case $l in C|en) continue ;; esac
+    mkdir -p /usr/share/runtime/locale/$l/share
+    mv $d /usr/share/runtime/locale/$l/share/
+    ln -s ../runtime/locale/$l/share/$d .
+  done
+  cd /
+  test -s /usr/share/locale/pt_BR/LC_MESSAGES/gtk40.mo
+  test -s /usr/share/runtime/locale/pt/share/pt_BR/LC_MESSAGES/gtk40.mo
+  echo 'translations in the Locale extension PASS'
+
   # Luma: OSTree exports every file with mtime 0, so the timestamp-checked
   # bytecode in Fedora's Python packages never matches its source and, with
   # /usr read-only, every app launch recompiles each module it imports (on a
