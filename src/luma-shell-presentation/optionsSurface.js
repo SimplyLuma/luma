@@ -318,9 +318,10 @@ export class OptionsSurface {
         const wrapped = !!(wrapper && item.get_parent() === wrapper);
         if (wrapped)
             wrapper.get_parent()?.remove_child(wrapper);
-        if (this._secondarySlots[1].get_child()) {
-            // The free secondary slot is taken (Torch): Tiling packs with
-            // the other adopted controls instead of displacing it.
+        if (this._secondarySlots[1].get_child()?.visible) {
+            // The free secondary slot holds a visible Torch: Tiling packs
+            // with the other adopted controls instead of displacing it.
+            // Without a torch LED the hidden toggle gives the slot back.
             const slot = new St.Bin({x_expand: true});
             item._lumaSurfaceSlot = slot;
             slot.set_child(wrapped ? wrapper : item);
