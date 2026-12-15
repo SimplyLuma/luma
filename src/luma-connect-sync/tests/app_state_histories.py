@@ -924,7 +924,7 @@ class World:
         """45 e, for every kind of file, every place and every size: every content the account ever held is in some device's folder,
         in the account's state or in a version, until the sweep of 45 d takes it by its age (every automatic version of the last
         72 hours, then the newest of each day for 30 days), or a person deletes the version, or its notice was seen 90 days ago,
-        or only the Hub had it and the Hub was put back."""
+        or only the Hub had it and the Hub was put back. Of 45 d the judge checks the 72 hours, and that a newer one stays."""
         account = {v for content in self.adapter.account() for v in content.values()}
         self.held |= account
         self.may_go -= account
@@ -932,13 +932,10 @@ class World:
         autos = self.adapter.automatic()
         for ident in autos & set(listed):
             self.autos.setdefault(ident, (self.now, listed[ident]))
-        for ident, (at, content) in list(self.autos.items()):
-            if ident in listed:
-                continue
-            del self.autos[ident]
-            day = (at - START) // DAY
-            newer = any(other_at > at and (other_at - START) // DAY == day for other, (other_at, _c) in self.autos.items())
-            if self.now - at > 72 * HOUR and (self.now - at > 30 * DAY or newer):
+        gone = {ident: self.autos.pop(ident) for ident in list(self.autos) if ident not in listed}
+        for at, content in gone.values():
+            # the newest of each day by the device's clock, which the judge doesn't know: one kept later is still there
+            if self.now - at > 72 * HOUR and (self.now - at > 30 * DAY or any(other_at > at for other_at, _c in self.autos.values())):
                 self.may_go |= set(content.values())
         there = {v for _w, content in present for v in content.values()}
         if missing := self.held - there - self.may_go:

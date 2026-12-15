@@ -58,11 +58,11 @@ class Kept(rig.BeganAnew):
         went = "goes out" if self.files(self.a) == mine else "taken back" if self.files(self.b) == account else "other"
         return went, kept, sum(not row["seen"] for row in rows)
 
-    def assertKept(self, lib: str, before: dict) -> tuple[str, bool, int]:
+    def assertKept(self, lib: str, before: dict, *note) -> tuple[str, bool, int]:
         went, kept, told = out = self.outcome(lib, before)
         self.assertIn(went, ("goes out", "taken back"))
         if went == "goes out":
-            self.assertTrue(kept, "the account's state before was replaced on every device, and is in no version")
+            self.assertTrue(kept, f"the account's state before was replaced on every device, and is in no version {note}")
         return out
 
     def given(self, files: dict) -> dict:
@@ -200,11 +200,10 @@ class Kept(rig.BeganAnew):
 
     def test_migration_goes_out_at_the_latest_the_second_time(self):
         at, went = self.tagged(), []
-        for _round in range(3):
+        while not went or went[-1][0] != "goes out" and len(went) < 2:      # the app migrates at each start until it is done
             before = self.files(self.b)
             self.migrate(at)
             went.append(self.assertKept(rig.DB, before))
-        self.assertIn("goes out", [one[0] for one in went[:2]], went)
         self.assertEqual(went[-1][0], "goes out", went)
         self.assertLessEqual(went[-1][2], 1, went)
 
@@ -212,12 +211,12 @@ class Kept(rig.BeganAnew):
         app = shapes.History(3000)
         at, went = self.start(app, tuple(rig.OTHERS)[:1], 3), []
         for _round in range(2):
+            before = self.files(self.b)
             with contextlib.closing(sqlite3.connect(at, isolation_level=None)) as db:
                 db.execute("DELETE FROM visits WHERE id IN (SELECT id FROM visits ORDER BY id LIMIT (SELECT count(*) * 6 / 10 FROM visits))")
                 db.execute(f"VACUUM INTO '{at}.new'")
-            before = self.files(self.b)
             os.replace(f"{at}.new", at)
-            went.append(self.assertKept(rig.DB, before))
+            went.append(self.assertKept(rig.DB, before, _round))
         self.assertEqual(went[-1][0], "goes out", went)
         self.assertLessEqual(went[-1][2], 1, went)
 
