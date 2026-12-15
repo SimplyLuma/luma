@@ -16,6 +16,8 @@ FIXTURE_PATHS = frozenset({
     "scripts/os/lib/gate-memory-guard.sh",
     "tests/os/gate/admin-prompt.sh",
     "tests/os/gate/app-remove-restore.py",
+    "tests/os/gate/failed-units.py",
+    "tests/os/test_failed_units.py",
     "tests/os/test_app_remove_restore_phase.py",
     "tests/os/gate/browser-opens.js",
     "tests/os/gate/browser-opens.sh",

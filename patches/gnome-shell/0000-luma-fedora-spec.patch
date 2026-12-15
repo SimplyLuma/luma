@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.250%{?dist}
++Release:        1.luma.252%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,477 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,481 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -405,6 +405,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1439:      0439-which-app-was-used-last.patch
 +Patch1429:      0429-brightness-ignore-own-write-echo.patch
 +Patch1430:      0430-keyboard-open-without-rest.patch
++Patch1440:      0440-move-windows-between-desktops.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -489,10 +490,13 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9097:     powerButtonModel.js
 +Source9098:     power-button-policy.js
 +Source9099:     app-use-policy.js
++Source9100:     windowCarry.js
++Source9101:     windowCarryModel.js
++Source9102:     window-carry.js
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,6 +542,9 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,6 +546,9 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -502,7 +506,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  # for rst2man
  BuildRequires:  python3-docutils
-@@ -90,6 +564,16 @@ Conflicts: %{name} < 48~rc-5
+@@ -90,6 +568,16 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -519,7 +523,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +673,71 @@ BuildArch: noarch
+@@ -189,8 +677,73 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -577,6 +581,8 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9068} js/ui/lumaPresentation/soundPageModel.js
 +cp %{SOURCE9091} js/ui/lumaPresentation/callerWindow.js
 +cp %{SOURCE9092} js/ui/lumaPresentation/materialTokens.js
++cp %{SOURCE9100} js/ui/lumaPresentation/windowCarry.js
++cp %{SOURCE9101} js/ui/lumaPresentation/windowCarryModel.js
 +# Keycap icons, derived from Stevia's Lucide outlines (generate-keycap-shell-icons.py).
 +tar -xf %{SOURCE9034} -C data/icons/scalable/status --exclude=LICENSE
 +tar -xOf %{SOURCE9034} LICENSE > LUCIDE-KEYCAP-LICENSE.txt
@@ -591,7 +597,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +755,50 @@ BuildArch: noarch
+@@ -208,9 +761,51 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -639,10 +645,11 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9096} js/ui/lumaGlidePointer.js js/ui/lumaGlide.js
 +gjs -m %{SOURCE9098} js/ui/lumaPresentation/powerButtonModel.js js/ui/lumaPresentation/powerButton.js js/ui/main.js js/ui/lumaPresentation/presentation.js
 +gjs -m %{SOURCE9099} js/ui/lumaAppUseModel.js
++gjs -m %{SOURCE9102} js/ui/lumaPresentation/windowCarryModel.js
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +806,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +813,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -651,7 +658,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +838,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +845,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -663,10 +670,14 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +865,29 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +872,33 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
++* Mon Dec 14 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.252
++- A held window goes along to another desktop: three-finger swipe, shortcut or a push at the screen edge.
++- A minimized window opens on the desktop in use.
++
 +* Sun Nov 29 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.250
 +- A second call's Answer and Decline act on that call, not on the first call's closed notification.
 +

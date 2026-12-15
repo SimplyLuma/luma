@@ -21,14 +21,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from apps_accounts import AccountsBase  # noqa: E402
 from fakes_wifi_passwords import FakeKeyring, FakeNetworkManager  # noqa: E402
 from harness import enrol_fake, make_device, tree  # noqa: E402
-from luma_connect_sync import appdata, apps, apps_used, passwords, portal_secrets, settings_sync, sync as sync_module, wifi  # noqa: E402
+from luma_connect_sync import appdata, apps, apps_used, device_data, passwords, portal_secrets, settings_sync, sync as sync_module, wifi  # noqa: E402
 from luma_connect_sync.account import SyncStateError  # noqa: E402
 from luma_connect_sync.hub import HubError  # noqa: E402
+from luma_connect_sync.overview import Overview  # noqa: E402
 from test_service import write_registration  # noqa: E402
 from test_settings_sync import SCHEMAS, TABLES, gi  # noqa: E402
 
 APP, OWNER = "org.example.Editor", "flatpak:test-remote"
 LOOK, SCHEME = "org.gnome.desktop.interface", "color-scheme"
+
+
+class Born(set):
+    """The apps installed here. Each one's install time is kept the first time it is added, as a device keeps it
+    (apps.install_times); one in ``unknown`` has none."""
+
+    def __init__(self, times: dict, names=()) -> None:
+        super().__init__()
+        self.times = times
+        self.update(names)
+
+    def add(self, name) -> None:
+        self.times.setdefault(name, time.time())
+        super().add(name)
+
+    def update(self, *others) -> None:
+        for other in others:
+            for name in other:
+                self.add(name)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
 
 
 def secret_item(name: str) -> dict:
@@ -51,7 +75,8 @@ class DeviceDataTests(AccountsBase):
         super().setUp()
         self.home = self.root / "desk"
         self.home.mkdir()
-        self.installed = {f"flatpak:{APP}"}
+        self.born, self.unknown = {}, set()
+        self.installed = Born(self.born, {f"flatpak:{APP}"})
         self.portal: list[dict] = []
         self.keyring, self.nm = FakeKeyring(), FakeNetworkManager()
         self.backend = settings_sync.Backend(self.schemas, self.home / "gsettings.ini")
@@ -62,6 +87,8 @@ class DeviceDataTests(AccountsBase):
                       mock.patch.object(apps, "installed_names", lambda: set(self.installed)),
                       mock.patch.object(apps, "local_records", lambda device, _c="computer": {n: {**record(n), "from": device} for n in self.installed}),
                       mock.patch.object(apps, "flatpak_available", lambda: True),
+                      mock.patch.object(apps, "install_times", lambda: {n: self.born[n] for n in self.installed if n in self.born and n not in self.unknown}),
+                      mock.patch.object(apps_used, "install_times", lambda: {}),
                       mock.patch.object(apps, "image_apps", lambda: set()), mock.patch.object(apps, "check", self._no_build),
                       mock.patch.object(apps, "flatpak_build", lambda _app: ("", 0)),
                       mock.patch.object(apps_used, "local_records", lambda *_: {}), mock.patch.object(apps_used, "present", lambda: set(self.installed)),
@@ -358,7 +385,6 @@ class DeviceDataTests(AccountsBase):
         self.assertEqual({n: v for n, v in self.held_by(self.account)["keychain"].items()}, a["keychain"])
 
     def test_a_crash_between_the_steps(self) -> None:
-        from luma_connect_sync import device_data
         self.first_account()
         self.sign_in(self.other)
         self.cycles()
@@ -395,7 +421,11 @@ class DeviceDataTests(AccountsBase):
         self.assertEqual(self.sync.claim_device_data("passwords"), ["passwords"])
         self.cycles()
         self.assertIn("keep 2 of A", json.dumps(self.held_by(self.account)["keychain"]))
-        self.assertIn("wifi", self.sync.claim_device_data())
+        self.assertEqual({*self.sync.claim_device_data(), *device_data.SECRETS}, {*device_data.TYPES})
+        self.cycles()
+        self.assertEqual(set(self.sync.state()["other_account"]), {"wifi", "sign_ins"}, "never with the rest")
+        for kind in ("wifi", "sign_ins"):
+            self.assertEqual(self.sync.claim_device_data(kind), [kind])
         self.assertEqual(self.sync.state()["other_account"], {})
 
     def test_what_is_known_to_be_anothers_cannot_be_claimed(self) -> None:
@@ -467,6 +497,28 @@ class DeviceDataTests(AccountsBase):
         self.sync = self.start()
         self.cycles()
         self.assertIn("may belong", self.sync.state()["other_account"]["passwords"])
+        rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
+        self.assertEqual({row["problem"]["reason"] for row in rows.values() if row["state"] == "held"}, {"owner-unknown"})
+        self.assertIn("may belong", rows["passwords"]["problem"]["detail"])     # under its name in Luma Connect
+        for kind in ("", *device_data.SECRETS):
+            self.sync.claim_device_data(kind)
+        self.cycles()
+        self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
+
+    def test_everything_held_is_named_under_its_category(self) -> None:
+        self.first_account()
+        self.sign_in(self.other)
+        self.cycles()
+        problems = lambda: {row["id"]: (row["problem"] or {}).get("detail", "") for row in Overview(self.sync, prairie=dict).categories()}  # noqa: E731
+        self.assertIn("belong", problems()["continue"])
+        self.keyring.items.clear()              # no password is left here, and the account's don't come in either
+        self.sync._count_held(again=True)
+        self.assertIn("belong", problems()["passwords"])
+        reason = type(self.sync.owners).reason
+        with mock.patch.object(type(self.sync.owners), "reason", lambda owners, kind: reason(owners, kind) if kind == "sign_ins" else ""):
+            for count in (0, 2):
+                self.sync.local.put("held_counts", {"sign_ins": count})
+                self.assertEqual("sign-ins" in problems()["app_data"], count > 0)
 
     # -- 6. two devices, one of them on the version before
     def test_the_other_device_on_the_version_before(self) -> None:
@@ -494,7 +546,6 @@ class EveryZoneTests(unittest.TestCase):
     """A data type added later can't sync before somebody decided whose it is."""
 
     def test_a_zone_nobody_decided_about_is_refused(self) -> None:
-        from luma_connect_sync import device_data
         with self.assertRaises(ValueError):
             device_data.type_of("bookmarks")
         with self.assertRaises(ValueError):
@@ -503,7 +554,6 @@ class EveryZoneTests(unittest.TestCase):
         self.assertEqual(device_data.type_of("keychain", "portal:x:y"), "sign_ins")
 
     def test_every_zone_and_category_in_the_source_is_decided(self) -> None:
-        from luma_connect_sync import device_data
         package = Path(sync_module.__file__).parent
         labels = set()
         for path in package.rglob("*.py"):
@@ -516,7 +566,7 @@ class EveryZoneTests(unittest.TestCase):
             self.assertIn(category, device_data.TYPES)
 
     def test_the_engine_asks_before_every_use_of_a_zone(self) -> None:
-        from luma_connect_sync import device_data, engine
+        from luma_connect_sync import engine
         one = engine.Engine(mock.Mock(), mock.Mock(), mock.Mock())
         one.refuses = lambda label, name="": "another account's"
         for call in (lambda: one.zone("apps"), lambda: one.save("apps", "a", 1), lambda: one.save_many("apps", {"a": 1}), lambda: one.delete_zone("apps")):

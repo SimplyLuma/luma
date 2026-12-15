@@ -27,6 +27,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from .content_type import apply_type  # noqa: E402
 
 __all__ = ["TextField", "HeroTitleField", "ParagraphField", "FIELD_PURPOSES"]
@@ -203,10 +204,10 @@ class HeroTitleField(Gtk.Entry):
             self.connect("changed", lambda e: on_changed(e.get_text()))
         self.connect("activate", lambda _e: self.commit())
         focus = Gtk.EventControllerFocus()
-        focus.connect("enter", lambda *_a: setattr(self, "_before", self.get_text()))
+        focus.connect("enter", weakly(self, lambda self, *_a: setattr(self, "_before", self.get_text())))
         self.add_controller(focus)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     @property
@@ -256,7 +257,7 @@ class ParagraphField(Gtk.TextView):
         self._placeholder = Gtk.Label(label=placeholder, xalign=0, can_target=False)
         self._placeholder.add_css_class("lumaui-paragraph-placeholder")
         self.add_overlay(self._placeholder, 0, 0)
-        self.get_buffer().connect("changed", lambda _b: self._sync())
+        self.get_buffer().connect("changed", weakly(self, lambda self, _b: self._sync()))
         self.update_property([Gtk.AccessibleProperty.LABEL], [label or placeholder])
         self._sync()
 

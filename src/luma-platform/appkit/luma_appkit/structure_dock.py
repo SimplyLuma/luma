@@ -77,6 +77,7 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui
 
 __all__ = ["Dock", "DockTile", "EDGES", "PHONE", "ZONES", "tree_keys", "tree_remove", "tree_dock", "tree_dock_edge"]
@@ -289,7 +290,7 @@ class DockTile(Gtk.Box):
 
         self.more_button = IconOnlyButton("ellipsis", f"More for {title.lower()}")
         self.more_button.add_css_class("lumaui-dock-tile-more")
-        self.more_button.connect("clicked", self._more)
+        self.more_button.connect("clicked", weakly(self._more))
         self.header.append(self.more_button)
         self.append(self.header)
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
@@ -425,7 +426,7 @@ class Dock(Gtk.Overlay):
         self.add_overlay(self.target)
         self.connect("get-child-position", self._place_target)
         watch = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        watch.connect("event", self._pointer)
+        watch.connect("event", weakly(self._pointer))
         self.add_controller(watch)
         self._slots: list[tuple[object, Gtk.Widget]] = []  # each place in the layout and its widget
         self._node_widgets: dict[int, Gtk.Widget] = {}  # id(layout node) -> its widget, as last built
@@ -608,14 +609,14 @@ class Dock(Gtk.Overlay):
         paned.set_end_child(self._build(node["end"]))
         paned.update_property([Gtk.AccessibleProperty.LABEL], ["Resize"])
         self._panes.append((paned, node))
-        paned.connect("notify::max-position", lambda p, _s, n=node: self._fit(p, n))
+        paned.connect("notify::max-position", weakly(self, lambda self, p, _s, n=node: self._fit(p, n)))
         for name in ("notify::min-position", "notify::max-position"):
-            paned.connect(name, lambda p, _s: self._seam_state(p))
+            paned.connect(name, weakly(self, lambda self, p, _s: self._seam_state(p)))
         self._seam_state(paned)
-        paned.connect("notify::position", lambda p, _s, n=node: self._moved(p, n))
+        paned.connect("notify::position", weakly(self, lambda self, p, _s, n=node: self._moved(p, n)))
         # A double click on the seam gives a fitted side its content's size again.
         twice = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        twice.connect("pressed", lambda g, n, x, y, p=paned, nd=node: self._seam_pressed(g, n, x, y, p, nd))
+        twice.connect("pressed", weakly(self, lambda self, g, n, x, y, p=paned, nd=node: self._seam_pressed(g, n, x, y, p, nd)))
         paned.add_controller(twice)
         # Only a person's move sizes a fitted side (GTK also moves the position as it lays out).
         paned.held = False
@@ -1053,7 +1054,7 @@ class Dock(Gtk.Overlay):
             line.append(words)
             button.set_child(line)
             button.update_property([Gtk.AccessibleProperty.LABEL], [tile.title])
-            button.connect("clicked", lambda _b, k=key, n=node, g=group: self._select_tab(g, n, k, save=True))
+            button.connect("clicked", weakly(self, lambda self, _b, k=key, n=node, g=group: self._select_tab(g, n, k, save=True)))
             self._watch(button, key)
             row.append(button)
             group.buttons[key] = button
@@ -1088,13 +1089,13 @@ class Dock(Gtk.Overlay):
 
     def _watch(self, widget: Gtk.Widget, key: str) -> None:
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        drag.connect("drag-begin", self._grab_begin, widget, key)
-        drag.connect("drag-update", self._grab_update)
-        drag.connect("drag-end", self._grab_end)
+        drag.connect("drag-begin", weakly(self._grab_begin), widget, key)
+        drag.connect("drag-update", weakly(self._grab_update))
+        drag.connect("drag-end", weakly(self._grab_end))
         widget.add_controller(drag)
         # On a touch screen a tile is picked up by a long press, so a swipe still scrolls.
         press = Gtk.GestureLongPress(touch_only=True, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        press.connect("pressed", lambda *_a: self._grab is not None and self._grab.update(armed=True))
+        press.connect("pressed", weakly(self, lambda self, *_a: self._grab is not None and self._grab.update(armed=True)))
         widget.add_controller(press)
 
     def _grab_begin(self, gesture: Gtk.GestureDrag, x: float, y: float, widget: Gtk.Widget, key: str) -> None:
@@ -1123,7 +1124,7 @@ class Dock(Gtk.Overlay):
             root = self.get_root()
             if root is not None:
                 keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-                keys.connect("key-pressed", self._grab_key)
+                keys.connect("key-pressed", weakly(self._grab_key))
                 root.add_controller(keys)
                 grab["keys"] = (root, keys)
         ok, point = grab["widget"].compute_point(self, Graphene.Point().init(grab["x"] + dx, grab["y"] + dy))

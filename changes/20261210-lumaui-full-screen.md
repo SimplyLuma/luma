@@ -1,7 +1,7 @@
 ---
 type: fix
 component: Apps
-packages: [luma-developer-platform, luma-developer-platform-sdk]
+packages: [luma-developer-platform, luma-developer-platform-sdk, luma-portal]
 highlight: false
 ---
 Summary: Full-screen apps drop their frame on tablets, phones and TVs

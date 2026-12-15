@@ -18,6 +18,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Graphene, Gsk, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens
 from . import media_style as style
 
@@ -146,12 +147,12 @@ class ImageViewport(Gtk.Widget):
         self._crop_drag = None
         self._on_crop = None
         drag = Gtk.GestureDrag()
-        drag.connect("drag-begin", self._crop_begin)
-        drag.connect("drag-update", self._crop_update)
-        drag.connect("drag-end", lambda *_: setattr(self, "_crop_drag", None))
+        drag.connect("drag-begin", weakly(self._crop_begin))
+        drag.connect("drag-update", weakly(self._crop_update))
+        drag.connect("drag-end", weakly(self, lambda self, *_: setattr(self, "_crop_drag", None)))
         self.add_controller(drag)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._crop_key)
+        keys.connect("key-pressed", weakly(self._crop_key))
         self.add_controller(keys)
         self.set_accessible_role(Gtk.AccessibleRole.IMG)
         self.update_property([Gtk.AccessibleProperty.LABEL], ["Photo"])

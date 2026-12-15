@@ -26,7 +26,7 @@ from pathlib import Path
 from . import crypto
 from .crypto import CryptoError, b64, unb64
 from .device_data import Held
-from .hub import Hub, HubError
+from .hub import Hub, HubError, whole_writes
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +41,8 @@ def state_directory(device: str) -> Path:
 
 
 MAX_MISSING_KEYS = 1000     # of one zone; more is nobody's real count
+
+LONG_ZONE = 150         # fewer records than a page of changes has: LocalState.read_whole
 
 
 class KeyComes(CryptoError):
@@ -89,6 +91,8 @@ class LocalState:
 
     def set_token(self, zone: str, seq: int) -> None:
         with self.lock:
+            if self.get(f"read_whole:{zone}") == self.token(zone) != seq:
+                self.put(f"read_whole:{zone}", seq)
             self.db.execute("INSERT INTO tokens VALUES(?,?) ON CONFLICT(zone) DO UPDATE SET seq=excluded.seq", (zone, seq))
 
     def seqs(self) -> dict[str, int]:
@@ -155,6 +159,14 @@ class LocalState:
             self.db.execute("DELETE FROM floors WHERE zone=? AND record=?", (zone, record))
             self.db.execute("DELETE FROM mirror WHERE zone=? AND name=?", (zone, name))
 
+    def read_whole(self, zone: str) -> bool:
+        """Whether nothing of the zone was missed: earlier versions lost records of a write that a page of 200 changes cut.
+        Noted with the read position it is true for: an earlier version, run since, only moves the position. A zone with
+        few records here never had such a page."""
+        with self.lock:
+            return self.get(f"read_whole:{zone}") == self.token(zone) or \
+                self.db.execute("SELECT COUNT(*) FROM mirror WHERE zone=?", (zone,)).fetchone()[0] < LONG_ZONE
+
     def forget_zone(self, zone: str) -> None:
         self.forget_floors(zone)
         with self.lock:
@@ -176,6 +188,8 @@ class Engine:
         self._seq_lock = threading.Lock()
         # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
         self.refuses = lambda label, name="": ""
+        # An item of this device's that stays on it (device_data.kept_apart), asked with the value before every write.
+        self.kept_apart = lambda label, name, value: ""
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -184,8 +198,8 @@ class Engine:
             raise HubError(403, "This device has not joined Sync.", "not_member")
         return bundle
 
-    def _allow(self, label: str, name: str = "") -> None:
-        reason = self.refuses(label, name)
+    def _allow(self, label: str, name: str = "", value=None) -> None:
+        reason = self.refuses(label, name) or self.kept_apart(label, name, value)
         if reason:
             raise Held(reason)
 
@@ -508,9 +522,12 @@ class Engine:
         zone = info["zone"]
         changed = []
         made_again = not self._same_zone(zone, info["generation"])     # then nothing of it was read yet, whatever its number
-        after = self.local.token(zone)
+        before = after = self.local.token(zone)
+        again = bool(before) and not self.local.read_whole(zone)       # an earlier version may have missed records (whole_writes)
         whole_zone = label.startswith("appstate:")      # few records, and a device is never "synced" beside another one
-        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"] and \
+        if again:
+            after = 0           # once: what is known here is passed over, so nothing but a missed change comes of it
+        elif (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"] and \
                 (not whole_zone or self._read_as_listed(info)):
             self._again(label)
             return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
@@ -523,7 +540,8 @@ class Engine:
         whole, had, there = after == 0 and (not made_again or whole_zone), set(self.local.mirror_all(zone)), set()
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
-            for row in page["records"]:
+            rows, upto = whole_writes(page)
+            for row in rows:
                 try:
                     name, value, _deleted, writer, seen = self._open_seen(zone, row)
                     newer = self._newer(zone, row, seen)
@@ -540,9 +558,11 @@ class Engine:
                     continue
                 if (row["version"], value) == self.local.mirror(zone, name) and whole_zone:
                     continue        # as it was read before
+                if again and row["seq"] <= before and row["version"] <= self.local.mirror(zone, name)[0]:
+                    continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
-            after = page["seq"]
+            after = upto
             if not page["more"]:
                 break
         if whole and read is None:      # everything the Hub has was read: what else is here, it has lost
@@ -550,7 +570,11 @@ class Engine:
                 self.local.set_mirror_version(zone, name, 0)
                 refused[name] = 0
         self._behind(zone, refused, there - set(refused))       # the rest is the same on both
-        self.local.set_token(zone, after if read is None else read)
+        upto = after if read is None else read
+        upto = max(before, upto) if again else upto     # a pass read again doesn't move back
+        self.local.set_token(zone, upto)
+        if (not again or read is None) and self.local.get(f"read_whole:{zone}") != upto:
+            self.local.put(f"read_whole:{zone}", upto)
         if whole_zone and read is None:
             info["read"] = True
             if info.get("updated_at") and self.local.get(f"read:{zone}") != [info["seq"], info["updated_at"]]:
@@ -630,7 +654,7 @@ class Engine:
 
     def save(self, label: str, name: str, value, *, owner: str | None = None) -> tuple[bool, object | None]:
         """Write one record on top of the version this device last saw. (False, current) on a conflict."""
-        self._allow(label, name)
+        self._allow(label, name, value)
         info = self.zone(label, owner=owner)
         zone = info["zone"]  # type: ignore[index]
         base, _ = self.local.mirror(zone, name)
@@ -698,7 +722,8 @@ class Engine:
         page, to be asked for again."""
         page = self.hub.get(f"zones/{zone}/changes?after={int(after)}&limit={int(limit)}")
         rows = []
-        for row in page["records"]:
+        records, upto = whole_writes(page)
+        for row in records:
             try:
                 name, value, _deleted, writer, seen = self._open_seen(zone, row)
                 if not self._newer(zone, row, seen):
@@ -708,12 +733,12 @@ class Engine:
             except (CryptoError, ValueError, KeyError):
                 continue
             rows.append((name, value, row["version"], writer, row.get("updated_at", 0)))
-        return rows, page["seq"], bool(page["more"])
+        return rows, upto, bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
         for name in values:
-            self._allow(label, name)
+            self._allow(label, name, values[name])
         info = self.zone(label)
         zone = info["zone"]  # type: ignore[index]
         out: dict[str, tuple[bool, object | None]] = {}

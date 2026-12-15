@@ -1416,6 +1416,22 @@ app's state from the device where the app was used last. One idle watch and a
 one-shot active watch, nothing per event and nothing polled
 (`lumaAppUse.js`, `lumaAppUseModel.js`, `tests/gnome-shell/app-use-policy.js`).
 
+`0440-move-windows-between-desktops.patch`: a held window goes along to another
+desktop. `windowCarry.js` (from `src/luma-shell-presentation`) reads touchpad
+swipes, extra touches and the desktop shortcuts with a Clutter event filter that
+exists only while a window is dragged, because Mutter's drag keeps them from the
+stage, and feeds them to the desktops' own swipe. The held window stays above the
+sliding desktops under the pointer. Pushing on against the outer edge, measured
+with pointer barriers, shows the next desktop and then goes there once; a finger
+rests there instead. `windowCarryModel.js` holds the thresholds, set so that a
+throw to the edge (which tiles) never goes. A swipe also carries a window whose
+title row is pressed but not moved yet, and one whose tap-and-drag the swiping
+fingers just ended. Minimized windows open on the desktop in use, with their
+dialogs; visible ones are gone to as before. The switch takes no modal grab while
+a window is held, or it would swallow the release. Desktop mode only. Not
+possible: a click with the finger above the three that swipe, since libinput then
+reports pointer motion and no gesture. Tested by `tests/gnome-shell/window-carry.js`.
+
 `0429-brightness-ignore-own-write-echo.patch`: with Automatic Screen
 Brightness on, dragging the brightness slider made the backlight jump between
 the slider position and a brighter level. mutter re-reads the sysfs backlight

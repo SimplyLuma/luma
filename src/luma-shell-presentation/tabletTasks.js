@@ -31,6 +31,7 @@ export class TabletTasks {
         this.groups = [];
         this._actions = new Map();
         this._placement = new Map();
+        this._mapped = new WeakSet();
         this._tracker = Shell.WindowTracker.get_default();
         this._trackerId = this._tracker.connect('tracked-windows-changed', () => {
             if (this.enabled && this.pending)
@@ -433,8 +434,28 @@ export class TabletTasks {
         this._showPicker();
         this.sync();
     }
+    // A pair with an empty half is only the moment of choosing its second app.
+    // Home, another pair or another app ends it and its app has the whole
+    // screen again; kept, it brought the half Home picker back over that app
+    // every time it was opened later.
+    _endChoice(next = null) {
+        const group = this.active;
+        if (!group || group === next || group.left && group.right) return;
+        const window = group.left ?? group.right;
+        this.active = null; this.pickerSide = null;
+        if (!window) return;
+        this._detach(window);
+        this._trackPlacement([]);
+        if (live(window)) this.home._placeHandheldWindow(window);
+    }
+    // The application the half Home picker is open beside, if it is.
+    _choosingBeside() {
+        const base = this.pickerSide && (this.active?.left ?? this.active?.right);
+        return live(base) && !base.minimized ? base : null;
+    }
     activate(group) {
         if (!this.enabled) return;
+        this._endChoice(group);
         this.closeOverlay(); this.active = group;
         for (const window of [group.left, group.right].filter(live)) {
             window.unminimize(); window.raise();
@@ -446,6 +467,15 @@ export class TabletTasks {
     focus(window) {
         if (!this.enabled || !this.home._windows.has(window)) return;
         const group = this.groupFor(window);
+        // Opened beside the picker from elsewhere (search, the switcher, a
+        // notification): it takes the empty half, as from the picker.
+        const base = this._choosingBeside();
+        if (base && !group && !window.get_transient_for() && this.canFit(window) && this.canFit(base)) {
+            // Focused before its first frame: manage() places it then.
+            if (this._drawn(window)) this.place(window, this.pickerSide, base);
+            return;
+        }
+        this._endChoice(group);
         this.active = group ?? null;
         if (group) {
             for (const member of [group.left, group.right].filter(live)) {
@@ -456,11 +486,29 @@ export class TabletTasks {
         } else { this.pickerSide = null; this.home._home.hide(); }
         this.sync();
     }
+    // A window is managed as soon as its client creates it, seconds before a
+    // slow application draws; map comes with the first frame.
+    mapped(window) { this._mapped.add(window); }
+    _drawn(window) { return this._mapped.has(window) || window.minimized || Boolean(window.get_compositor_private()?.visible); }
     manage(window) {
         if (!this.enabled) return false;
-        if (this.pending && this._appId(window) === this.pending.id) {
+        const base = this._choosingBeside();
+        if (base && !this.pending && !this._drawn(window) && !window.get_transient_for()) {
+            this._expect(this._appId(window), this.pickerSide, base);
+            this.pending.opening = window;
+        }
+        if (this.pending && (this.pending.opening === window || this._appId(window) === this.pending.id)) {
             const pending = this.pending;
             if (this.canFit(window) && (!live(pending.base) || this.canFit(pending.base))) {
+                // Until its first frame the half would be bare wallpaper: the
+                // half Home, or the application it opens beside, stays. The
+                // window gets its half now, so that frame has the right size;
+                // map places it.
+                if (this.monitor && !this._drawn(window)) {
+                    pending.opening = window;
+                    this._placeHalf(window, pending.side, this._seamFor([window, pending.base].filter(live)));
+                    return true;
+                }
                 this._clearPending();
                 this.place(window, pending.side, pending.base);
             } else {
@@ -487,7 +535,7 @@ export class TabletTasks {
                 member.connect(signal, () => { if (this.pending) this.manage(window); }))]);
     }
     unmanaged(window) {
-        if (this.pending?.window === window || this.pending?.base === window) this._clearPending();
+        if (this.pending && [this.pending.window, this.pending.opening, this.pending.base].includes(window)) this._clearPending();
         if (this._placement.has(window)) {
             this._placement.get(window).forEach(id => window.disconnect(id)); this._placement.delete(window);
         }
@@ -509,14 +557,12 @@ export class TabletTasks {
         const native = window.get_gtk_application_id();
         return native ? (native.endsWith('.desktop') ? native : `${native}.desktop`) : tracked;
     }
-    launchAt(info, side, base = this.focused()) {
-        if (!this.enabled) return false;
-        const app = this.home._appSystem.lookup_app(info.get_id());
-        const existing = app?.get_windows().find(window => this.home._windows.has(window));
-        if (existing) return this.place(existing, side, base);
+    _expect(id, side, base) {
         this._clearPending();
-        this.pending = {id: info.get_id(), side, base};
+        this.pending = {id, side, base};
         this._pendingTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
+            // Its window is there and draws its first frame: still opening.
+            if (live(this.pending?.opening) && !this._drawn(this.pending.opening)) return GLib.SOURCE_CONTINUE;
             this._pendingTimer = 0;
             const opened = Boolean(this.pending?.window);
             this._clearPending();
@@ -524,6 +570,15 @@ export class TabletTasks {
             else Main.notify(_('Application did not open'), _('Try opening it again.'));
             return GLib.SOURCE_REMOVE;
         });
+    }
+    launchAt(info, side, base = this.focused()) {
+        if (!this.enabled) return false;
+        const app = this.home._appSystem.lookup_app(info.get_id());
+        const existing = app?.get_windows().find(window => this.home._windows.has(window));
+        if (existing && this._drawn(existing)) return this.place(existing, side, base);
+        this._expect(info.get_id(), side, base);
+        // Tapped again before its first frame.
+        if (existing) { this.manage(existing); return true; }
         try {
             if (app) app.activate(); else info.launch([], global.create_app_launch_context(0, -1));
             return true;
@@ -560,11 +615,26 @@ export class TabletTasks {
         }
     }
 
+    // The feasible seam nearest to split (the middle for a new pair).
+    _seamFor(windows, split = this.monitor.width * (this.active?.ratio ?? .5)) {
+        const minimum = Math.max(160 * this.home._scale, ...windows.map(window => this._minimumFrameWidth(window)));
+        return Math.round(Math.clamp(split, minimum, this.monitor.width - minimum));
+    }
+    _placeHalf(window, side, seam) {
+        const m = this.monitor, height = this._windowHeight();
+        const x = side === 'left' ? m.x : m.x + seam;
+        const width = side === 'left' ? seam : m.width - seam;
+        if (window.is_fullscreen()) window.unmake_fullscreen();
+        if (window.get_maximize_flags()) window.unmaximize();
+        const rect = window.get_frame_rect();
+        if (rect.x !== x || rect.y !== m.y || rect.width !== width || rect.height !== height)
+            window.move_resize_frame(false, x, m.y, width, height);
+    }
     layout(split) {
         if (!this.enabled || !this.active) { this.sync(); return; }
         // No display (the last monitor unplugged): the pair keeps its windows
         // and ratio, and is laid out again when a monitor is back.
-        const m = this.monitor, gap = 0;
+        const m = this.monitor;
         if (!m) return;
         split ??= m.width * (this.active?.ratio ?? .5);
         this._trackPlacement([this.active.left, this.active.right].filter(live));
@@ -577,21 +647,11 @@ export class TabletTasks {
             this.fill(tooWide);
             return;
         }
-        const minimum = Math.max(160 * this.home._scale,
-            ...[this.active.left, this.active.right].filter(live).map(window => this._minimumFrameWidth(window) + gap / 2));
-        const seam = Math.round(Math.clamp(split, minimum, m.width - minimum));
+        const seam = this._seamFor([this.active.left, this.active.right].filter(live), split);
         this._layoutSplit = seam;
-        const height = this._laidOutHeight = this._windowHeight();
-        for (const side of ['left', 'right']) {
-            const window = this.active[side]; if (!live(window)) continue;
-            if (window.is_fullscreen()) window.unmake_fullscreen();
-            if (window.get_maximize_flags()) window.unmaximize();
-            const x = side === 'left' ? m.x : m.x + seam + gap / 2;
-            const width = side === 'left' ? seam - gap / 2 : m.width - seam - gap / 2;
-            const rect = window.get_frame_rect();
-            if (rect.x !== Math.round(x) || rect.y !== m.y || rect.width !== Math.round(width) || rect.height !== height)
-                window.move_resize_frame(false, Math.round(x), m.y, Math.round(width), height);
-        }
+        this._laidOutHeight = this._windowHeight();
+        for (const side of ['left', 'right'])
+            if (live(this.active[side])) this._placeHalf(this.active[side], side, seam);
         this._seam.set_position(m.x + seam - 22 * this.home._scale, m.y + 44 * this.home._scale);
         this._seam.set_size(44 * this.home._scale, m.height - 72 * this.home._scale);
         this._bars.forEach((bar, i) => {
@@ -612,7 +672,7 @@ export class TabletTasks {
         return {x: m.x + (this.pickerSide === 'right' ? half : 0), y: m.y,
             width: this.pickerSide === 'right' ? m.width - half : half, height: m.height};
     }
-    beforeHome() { if (this.home.mode !== 'mobile' || !this._switcherPopup?.leaving) this._switcherPopup?.destroy(); this.pickerSide = null; this.closeOverlay(); }
+    beforeHome() { if (this.home.mode !== 'mobile' || !this._switcherPopup?.leaving) this._switcherPopup?.destroy(); this._endChoice(); this.pickerSide = null; this.closeOverlay(); }
     sync() {
         const m = this.monitor;
         const pairVisible = m && this.enabled && this.active && !this._switcherPopup && !Main.sessionMode.isLocked &&

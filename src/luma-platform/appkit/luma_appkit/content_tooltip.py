@@ -23,6 +23,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import lumaui  # noqa: E402
+from ._popovers import lets_go  # noqa: E402
 
 __all__ = ["Tooltip"]
 
@@ -71,9 +72,7 @@ class Tooltip(Gtk.Popover):
         click = Gtk.GestureClick()
         click.connect("pressed", lambda *_a: tip.hide_now())
         widget.add_controller(click)
-        # The popover is the widget's child: let go of it while the widget is disposed, or it
-        # outlives its parent ("Finalizing ... still has children left") holding a stale parent.
-        widget.connect("destroy", lambda *_a: tip.detach())
+        lets_go(widget)
         widget.connect("unrealize", lambda *_a: tip.hide_now())
         return tip
 

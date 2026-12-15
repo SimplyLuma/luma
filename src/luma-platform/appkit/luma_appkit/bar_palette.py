@@ -4,6 +4,7 @@ from __future__ import annotations
 import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk,Gdk,GLib
+from ._weakly import weakly
 from . import lumaui_tokens as tokens
 from .action_center import make_control
 from .structure_adapt import WidthWatch,window_width
@@ -23,13 +24,13 @@ class ToolPalette(Gtk.Box):
             button=make_control(item)
             self.row.append(button);self.buttons.append(button)
             focus=Gtk.EventControllerFocus()
-            focus.connect("enter",lambda *_:GLib.idle_add(self._reveal_focus))
+            focus.connect("enter",weakly(self, lambda self, *_:GLib.idle_add(self._reveal_focus)))
             button.add_controller(focus)
         self.scroller=Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
             vscrollbar_policy=Gtk.PolicyType.NEVER,propagate_natural_width=True,child=self.row)
         self.scroller.set_min_content_width(1)
         self.append(self.scroller)
-        self.scroller.get_hadjustment().connect("changed",lambda *_:GLib.idle_add(self._reveal_focus))
+        self.scroller.get_hadjustment().connect("changed",weakly(self, lambda self, *_:GLib.idle_add(self._reveal_focus)))
         self._width_watch=WidthWatch(self,self._width,threshold=559)
 
     def _width(self,width):
@@ -50,7 +51,7 @@ class ToolPalette(Gtk.Box):
 
     def attach(self,overlay):
         overlay.add_overlay(self)
-        overlay.connect('get-child-position',self._position)
+        overlay.connect('get-child-position',weakly(self._position))
         return self
 
     def set_shown(self,shown):self.set_visible(shown)

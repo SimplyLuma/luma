@@ -413,7 +413,7 @@ class FakeHub:
             if sub == "records":
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
-                saved, conflicts = [], []
+                saved, conflicts, seq = [], [], None
                 tag = zone.get("owner") if isinstance(zone.get("owner"), str) and APP_TAG.fullmatch(zone.get("owner") or "") else None
                 for record in data["records"]:
                     current = zone["records"].get(record["name"])
@@ -429,7 +429,8 @@ class FakeHub:
                     if (current["version"] if current else 0) != record["base"] or (not current and record.get("deleted")):
                         conflicts.append(current or {"name": record["name"], "version": 0, "deleted": True})
                         continue
-                    row = {"name": record["name"], "version": record["base"] + 1, "seq": self.bump(a), "generation": record["generation"],
+                    seq = seq or self.bump(a)               # as the Hub does: one number for a whole write
+                    row = {"name": record["name"], "version": record["base"] + 1, "seq": seq, "generation": record["generation"],
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
                            "writer": device, "updated_at": int(time.time() * 1000) + self.ahead}
                     zone["records"][record["name"]] = row

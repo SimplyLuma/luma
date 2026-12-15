@@ -15,6 +15,7 @@ in it goes through that service.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +26,6 @@ import sys
 import threading
 import tempfile
 import time
-import weakref
 
 import gi
 
@@ -348,7 +348,7 @@ class _ConversationView(Gtk.Widget, Gtk.Scrollable):
 
     __gtype_name__ = "PrairieMessagesConversationView"
 
-    def __init__(self, child: Gtk.Widget, place: weakref.WeakMethod) -> None:
+    def __init__(self, child: Gtk.Widget, place: Callable[[], Callable | None]) -> None:
         super().__init__()
         self._hadjustment: Gtk.Adjustment | None = None
         self._vadjustment: Gtk.Adjustment | None = None
@@ -1176,7 +1176,10 @@ class MessagesWindow(AppWindow):
         # message being read (see _place_view). No GtkViewport: it would also
         # scroll to any row that takes focus, so a click on a message's text
         # moved the conversation; keyboard focus is handled in _focus_moved.
-        self.message_scroll.set_child(_ConversationView(self.message_box, weakref.WeakMethod(self._place_view)))
+        # The widget's own weak reference: Python's weakref ends with this Python object, not with the window.
+        window = self.weak_ref()
+        self.message_scroll.set_child(_ConversationView(
+            self.message_box, lambda: None if window() is None else window()._place_view))
         from .messages_luma_ui import RequestBar, SafetyNotice
         self.luma_notice = SafetyNotice(self._show_luma_safety)
         self.luma_notice.set_visible(False)

@@ -361,6 +361,7 @@ export class Presentation {
             }
         });
         this._connect(global.window_manager, 'map', (_manager, actor) => {
+            this._tasks.mapped(actor.meta_window);
             if (this.mode !== 'desktop' && !Main.sessionMode.isLocked &&
                 this._manage(actor.meta_window)) {
                 this._home.hide();
@@ -1292,10 +1293,12 @@ export class Presentation {
     // screen (Mobile) lends the bar its top colour, as a phone's status bar
     // takes the app's: the bar paints that colour and its ink follows it.
     // Android task windows already draw under the bar, a client fullscreen
-    // has no bar, and Home shows the wallpaper.
+    // has no bar, and Home and the app switcher show the wallpaper. In Tablet
+    // every window reaches the top edge and draws its own background there,
+    // one or two of them side by side: a band in one colour would cover it.
     _tintsStatus(window) {
-        if (!window || this._home.visible || !this._status.visible || !this._placesInWorkArea(window) ||
-            clientFullscreen(window) || window.minimized)
+        if (this.mode !== 'mobile' || !window || this._home.visible || this._tasks?._switcherPopup ||
+            !this._status.visible || !this._placesInWorkArea(window) || clientFullscreen(window) || window.minimized)
             return false;
         const work = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
         const frame = window.get_frame_rect();

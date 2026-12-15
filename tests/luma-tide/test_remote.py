@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import threading
@@ -14,7 +15,7 @@ from luma_tide.model import LibraryStore, MediaMetadata, OfflineState, SourceSta
 from luma_tide.playback import PlaybackController, PlaybackState, PlaybackUnavailable
 from luma_tide.model import Source
 from luma_tide.remote import PLAINTEXT_CAPABILITY, RemoteSources, accepts_plaintext, song_id_from_uri
-from luma_tide.subsonic import AuthenticationFailed, Cancelled, Unreachable
+from luma_tide.subsonic import AuthenticationFailed, Cancelled, SubsonicClient, Unreachable
 from subsonic_fixture import FakeSubsonic, song
 from test_playback import FakeEngine
 
@@ -144,6 +145,25 @@ class RemoteSourceTests(unittest.TestCase):
         self.assertTrue(result.unchanged)
         self.assertEqual(result.artwork_failed, 0)
         self.assertEqual(len(list((self.root / "artwork" / source.id).glob("*.image"))), 6)
+
+    def test_a_cover_the_server_has_no_picture_for_is_not_fetched_every_launch(self) -> None:
+        self.server.no_artwork = {"mf-0"}
+        source = self.add()
+        result = self.remote.sync(source.id).result(10)
+        self.assertEqual(result.artwork_failed, 0, "no picture is not a failure")
+        requests = self.server.artwork_requests
+        stages = []
+        result = self.remote.sync(source.id, lambda stage, *_: stages.append(stage)).result(10)
+        self.assertTrue(result.unchanged)
+        self.assertEqual(result.artwork_failed, 0)
+        self.assertNotIn("artwork", stages, "nothing to announce when every cover is settled")
+        self.assertEqual(self.server.artwork_requests, requests, "not asked for again")
+        # A record that has aged out asks once more.
+        record = self.root / "artwork" / source.id / "no-artwork.json"
+        record.write_text(json.dumps({name: 0 for name in json.loads(record.read_text())}))
+        self.server.no_artwork = set()
+        self.remote.sync(source.id).result(10)
+        self.assertEqual(self.server.artwork_requests, requests + 1)
 
     def test_an_unchanged_server_library_skips_a_full_sync(self) -> None:
         source = self.add()
@@ -380,7 +400,7 @@ class CoverRevalidationTests(unittest.TestCase):
                 def cover_art_if_changed(self, cover_id, destination, validators):
                     asked.append((cover_id, dict(validators)))
                     destination.write_bytes(b"changed")
-                    return {"etag": '"v2"'}
+                    return True, {"etag": '"v2"'}
 
             changed = sources._revalidate_artwork(Client(), "s1", {"old.image": "c-old", "new.image": "c-new"},
                                                   threading.Event())
@@ -393,6 +413,40 @@ class CoverRevalidationTests(unittest.TestCase):
             asked.clear()
             sources._revalidate_artwork(Client(), "s1", {"old.image": "c-old"}, threading.Event())
             self.assertEqual(asked, [])                                     # checked now: not asked again
+
+    def test_a_server_that_ignores_conditions_never_rewrites_the_same_cover(self):
+        """Navidrome answers every conditional cover request with 200 and the
+        same picture, with Cache-Control max-age of ten years."""
+        import json
+        import os
+        from luma_tide import remote
+
+        server = FakeSubsonic(password=PASSWORD, songs=1)
+        try:
+            client = SubsonicClient(server.address, "listener", PASSWORD, allow_plaintext=True)
+            with tempfile.TemporaryDirectory() as folder:
+                sources = RemoteSources.__new__(RemoteSources)
+                sources.artwork_root = Path(folder)
+                covers = Path(folder) / "s1"
+                covers.mkdir()
+                cover = covers / "a.image"
+                client.cover_art("mf-0", cover)
+                stale = time.time() - remote.REVALIDATE_SECONDS - 60
+                os.utime(cover, (stale, stale))
+                requests = server.artwork_requests
+                changed = sources._revalidate_artwork(client, "s1", {"a.image": "mf-0"}, threading.Event())
+                self.assertEqual(changed, 0)
+                self.assertEqual(server.artwork_requests, requests + 1)
+                self.assertLess(cover.stat().st_mtime, time.time() - remote.REVALIDATE_SECONDS, "not rewritten")
+                record = json.loads((covers / remote.VALIDATORS_FILE).read_text())["a.image"]
+                self.assertEqual(record["max_age"], "315360000")
+                # Checked long ago by the clock of a 14-day revalidation, still fresh by the server's.
+                record["checked"] = time.time() - remote.REVALIDATE_SECONDS - 60
+                (covers / remote.VALIDATORS_FILE).write_text(json.dumps({"a.image": record}))
+                sources._revalidate_artwork(client, "s1", {"a.image": "mf-0"}, threading.Event())
+                self.assertEqual(server.artwork_requests, requests + 1, "not asked again")
+        finally:
+            server.close()
 
 
 class ResolverPlaybackTests(unittest.TestCase):

@@ -42,7 +42,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .appdisk import write_note
+from . import apps
 from .hub import HubError
+from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -56,6 +58,8 @@ TYPES: dict[str, tuple[str, bool, tuple[str, ...], tuple[str, ...]]] = {
     "settings": ("These settings", True, ("setting:",), ("setting:",)),
     "continue": ("What is open on this device", False, (), ("cycle_seq",)),
 }
+# What lets someone in elsewhere goes to an account only when the person names it (Owners.claim).
+SECRETS = ("passwords", "wifi", "sign_ins")
 # zone label, or its start when it ends in ":" or "-" -> data type
 SYSTEM = {"apps": "apps", "appstate:": "app_data", "appdata:": "app_data", "keychain": "passwords", "keychain-tv": "passwords", "wifi": "wifi",
           "settings-": "settings", "continue": "continue"}
@@ -157,8 +161,9 @@ LABELS = ("apps", "keychain", "keychain-tv", "wifi", "continue", "clipboard", "g
 
 
 class Owners:
-    def __init__(self, local, device: str, bundle, hub) -> None:
+    def __init__(self, local, device: str, bundle, hub, bundle_to_show=None) -> None:
         self.local, self.device, self.bundle, self.hub = local, device, bundle, hub
+        self.bundle_to_show = bundle_to_show or bundle
         self.folder = local.path.parent                 # this registration's
         self.root = self.folder.parent
         self.path = self.root / "owners.json"
@@ -211,8 +216,14 @@ class Owners:
 
     # -- sign-ins
     def signed_in(self) -> None:
-        """A registration is used here. Kept before it does anything, so a switch is known after a crash too."""
+        """A registration is used here. Kept before it does anything, so a switch is known after a crash too; and when
+        (``sign_ins``), for whose an app is (``app_owner``)."""
         with self._writing() as data:
+            if "sign_ins" not in data:
+                self._earlier_sign_ins(data)
+            log = data["sign_ins"]
+            if not log or log[-1][1] != self.device:
+                log.append([time.time(), self.device])
             before = data.get("current") or {}
             if before.get("device") == self.device:
                 return
@@ -227,7 +238,12 @@ class Owners:
 
     def settled(self) -> bool:
         data = self._data()
-        return self.bundle() is None or bool(self._account(data)) and set(TYPES) <= set(data.get("types", {}))
+        try:
+            if self.bundle_to_show() is None:
+                return True
+        except KeystoreError:
+            return False
+        return bool(self._account(data)) and set(TYPES) <= set(data.get("types", {}))
 
     def settle(self) -> None:
         """Whose this sign-in is, asked of the Hub once, and what that means for every data type. Called by every cycle
@@ -250,6 +266,9 @@ class Owners:
             if mine not in accounts:            # a Hub that moved to another address still lists the same registrations
                 mine = next((name for name, devices in accounts.items() if own & set(devices)), mine)
             accounts[mine] = sorted({*accounts.get(mine, []), self.device})
+            signed = {row[1] for row in data.get("sign_ins") or []} | set(data.get("sign_ins_unknown") or [])
+            named = data.setdefault("named", {})        # the account's sign-ins here that never asked (not joined)
+            named.update({device: mine for device in sorted(own & signed) if device not in named})
             current = data.get("current") or {}
             others = [device for device in current.get("unnamed", []) if device not in own]
             data["current"] = {"device": self.device, "account": mine}
@@ -276,8 +295,11 @@ class Owners:
     # -- the one check
     def reason(self, kind: str) -> str:
         """Why nothing of this data type syncs for the account signed in now, "" when it may."""
-        if self.bundle() is None:
-            return ""                   # not in Sync: there is nothing to send with
+        try:
+            if self.bundle_to_show() is None:
+                return ""               # not in Sync: there is nothing to send with
+        except KeystoreError:
+            return CHECKING             # the cycle says it (keys_unreadable)
         data = self._data()
         mine, entry = self._account(data), data.get("types", {}).get(kind)
         if not mine or entry is None:
@@ -291,6 +313,10 @@ class Owners:
         return sentence(kind, reason) if reason else ""
 
     def refuses(self, label: str, name: str = "") -> str:
+        try:
+            self.bundle()               # something acts on this zone: not from an earlier failure (bundle_to_show)
+        except KeystoreError:
+            pass                        # still not: held() refuses it
         kind = type_of(label, name)
         if kind == "passwords" and not name:        # the whole zone: it holds both
             return self.held(kind) and self.held("sign_ins")
@@ -315,7 +341,10 @@ class Owners:
 
     def only_here(self) -> dict[str, int]:
         """{data type: how many of its items stay on this device only}: made here while another account was signed in."""
-        if self.bundle() is None:
+        try:
+            if self.bundle_to_show() is None:
+                return {}
+        except KeystoreError:
             return {}
         get = self.local.get
         away = {app for app in get("foreign:app_data", []) if (get(f"app:{app}") or {}).get("state") == "local_only"} | {
@@ -328,7 +357,8 @@ class Owners:
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:
-        data known to be another account's stays that account's. Returns the types that changed."""
+        data known to be another account's stays that account's. Without a type it is everything but SECRETS: those are
+        given one by one, by name. Returns the types that changed."""
         if kind and kind not in TYPES:
             raise ValueError(f"There is no {kind} data type.")
         bundle = self.bundle()
@@ -340,7 +370,7 @@ class Owners:
             mine = self._account(data)
             if not mine:
                 raise Held(sentence(kind or "settings", CHECKING))
-            for one in [kind] if kind else list(TYPES):
+            for one in [kind] if kind else [one for one in TYPES if one not in SECRETS]:
                 entry = data["types"][one]
                 if "unknown" in entry:
                     data["types"][one] = {"owner": mine, "device": self.device}
@@ -348,6 +378,108 @@ class Owners:
                 elif kind and entry.get("owner") != mine:
                     raise Held(sentence(kind))
         return done
+
+    # -- whose each app is
+    def _earlier_sign_ins(self, data: dict) -> None:
+        """The log of sign-ins, begun by this version: each registration here since its folder was made. One whose folder
+        has no birth time is in ``sign_ins_unknown``, and the log counts from now (``sign_ins_since``)."""
+        log, unknown = [], []
+        for path in sorted(self.root.glob("*/state.sqlite")):
+            device = path.parent.name
+            if device == "apps":
+                continue
+            at = apps.born(path.parent)
+            if at:
+                log.append([at, device])
+            else:
+                unknown.append(device)
+        data["sign_ins"] = sorted(log)
+        if unknown:
+            data["sign_ins_unknown"], data["sign_ins_since"] = unknown, time.time()
+
+    @staticmethod
+    def _account_of(data: dict, device: str) -> str:
+        """The account of a registration here, "" while nobody knows it."""
+        found = next((account for account, devices in (data.get("accounts") or {}).items() if device in devices), "")
+        return found or str((data.get("named") or {}).get(device) or "")
+
+    def _accounts_at(self, data: dict, first: float | None, last: float) -> set[str]:
+        """The accounts signed in here at some time from ``first`` (None: whenever) to ``last``. Before the first sign-in
+        it is the first account's: the person set the device up, then signed in. "" is an account nobody knows."""
+        log = sorted((float(at), str(device)) for at, device in data.get("sign_ins") or [])
+        since, out = float(data.get("sign_ins_since") or 0), set()
+        if first is None or first < since:
+            out |= {self._account_of(data, device) for device in data.get("sign_ins_unknown") or []}
+            out |= {self._account_of(data, device) for at, device in log if at < since}
+        for n, (at, device) in enumerate(log):
+            end = log[n + 1][0] if n + 1 < len(log) else float("inf")
+            if (at <= last or n == 0) and (first is None or end > first):
+                out.add(self._account_of(data, device))
+        return out or {""}
+
+    def apps_seen(self, here: set[str], times: dict[str, int]) -> None:
+        """Each app listed here, kept in ``app_owner`` the first time it is: when it was seen, and when it was installed
+        where the device says it (``times``). A time read later fills a missing one, a new time is a new install. A list
+        that misses an app changes nothing."""
+        ledger = self._data().get("app_owner") or {}
+        if all(name in ledger and (times.get(name) is None or ledger[name].get("at") == times[name]) for name in here):
+            return
+        with self._writing() as data:
+            ledger, now = data.setdefault("app_owner", {}), time.time()
+            for name in sorted(here):
+                entry, at = ledger.get(name), times.get(name)
+                if entry is None:
+                    ledger[name] = {"at": at, "seen": now}
+                elif at is not None and entry.get("at") != at:
+                    ledger[name] = {**entry, "at": at}
+
+    def apps_had(self, names: set[str]) -> None:
+        """Apps the signed-in account had synced here before another account's sign-in: its own, whatever else is known."""
+        mine = self._account(self._data())
+        if not mine or not names:
+            return
+        with self._writing() as data:
+            ledger, now = data.setdefault("app_owner", {}), time.time()
+            for name in sorted(names):
+                entry = ledger.setdefault(name, {"at": None, "seen": now})
+                if mine not in entry.get("had", []):
+                    entry["had"] = sorted({*entry.get("had", []), mine})
+
+    def whose_app(self, name: str, data: dict | None = None) -> str:
+        """``mine``, ``other`` (installed while another account was signed in), ``ask`` (it can't be told: it stays here
+        until the person gives it to this account) or "" (not seen yet)."""
+        data = self._data() if data is None else data
+        mine, entry = self._account(data), (data.get("app_owner") or {}).get(name)
+        if entry is None or not mine:
+            return ""
+        if entry.get("given") == mine or mine in entry.get("had", []):
+            return "mine"
+        at = entry.get("at")
+        # A time in whole seconds (Valet's) was cut down: the install was within the second after it.
+        accounts = self._accounts_at(data, at, at + (1 if isinstance(at, int) else 0)) if at else \
+            self._accounts_at(data, None, float(entry.get("seen") or 0))
+        if accounts == {mine}:
+            return "mine"
+        return "ask" if mine in accounts else "other"
+
+    def apps_apart(self) -> dict[str, str]:
+        """{app: other | ask} of the apps seen here that aren't the signed-in account's."""
+        data = self._data()
+        key = (self._read[0] if self._read else None, self._account(data))       # the file as read, and who is in
+        if key[0] is None or getattr(self, "_apart", (None,))[0] != key:
+            whose = {name: self.whose_app(name, data) for name in data.get("app_owner") or {}}
+            self._apart = (key, {name: who for name, who in whose.items() if who in ("other", "ask")})
+        return dict(self._apart[1])
+
+    def give_app(self, name: str) -> None:
+        """The person says that an app whose install nobody can place is the signed-in account's."""
+        who = self.whose_app(name)
+        if who == "other":
+            raise Held("This app was added while another account was signed in, so it stays on this device.")
+        if who != "ask":
+            raise ValueError(f"{name} isn't an app waiting for an answer.")
+        with self._writing() as data:
+            data["app_owner"][name]["given"] = self._account(data)
 
     # -- the first start of this version
     def _first(self, kind: str, bundle, mine: str, own: set[str]) -> dict:
@@ -395,8 +527,9 @@ class Owners:
 
     # -- back on its own account
     def local_rows(self, start: str) -> dict[str, dict]:
-        return {key: json.loads(value) for key, value in
-                self.local.db.execute("SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(start), start)).fetchall()}
+        with self.local.lock:
+            rows = self.local.db.execute("SELECT key,value FROM kv WHERE substr(key,1,?)=?", (len(start), start)).fetchall()
+        return {key: json.loads(value) for key, value in rows}
 
     def _old(self, kind: str, device: str | None, *starts: str) -> dict[str, object]:
         """Rows an earlier registration of this account left; none when there is nothing to read."""
@@ -496,6 +629,43 @@ def returned(local, kind: str) -> None:
         local.db.execute("DELETE FROM kv WHERE key IN (?,?)", (f"return:{kind}", f"empty:{kind}"))
 
 
+def kept_apart(owners, label: str, name: str, value) -> str:
+    """Why this write must not go out, "" when it may: it names an app that isn't the signed-in account's
+    (Owners.whose_app), as its record or in this device's list of apps. The engine asks before every write, whoever
+    makes it; taking a record back (None) always may."""
+    if owners is None or value is None or _listed(label, SYSTEM) != "apps":
+        return ""
+    named = {name}
+    if isinstance(value, dict) and isinstance(value.get("apps"), list):
+        named.update(str(app) for app in value["apps"])
+    if named & set(owners.apps_apart()):
+        return "This app was added while another account was signed in, so it isn't syncing."
+    return ""
+
+
+def came_back(owners, kind: str, key: str) -> tuple[set[str], set[str], set[str], set]:
+    """This account's registrations here: those that came back to it after another account (a return, or carried from
+    one), those of them that carry ``foreign:<kind>:checked``, those that didn't come back, and ``key`` as the latter left
+    it: what the account had here before another one was signed in."""
+    data = owners._data()
+    mine, after, checked, before, had = owners._account(data), set(), set(), set(), set()
+    keys = (key, f"compared:{kind}", f"return:{kind}", f"foreign:{kind}:checked")
+    for device in data.get("accounts", {}).get(mine, []) if mine else []:
+        try:
+            rows = {name: owners.local.get(name) for name in keys if owners.local.get(name) is not None} if device == owners.device \
+                else _rows(owners.root / device / "state.sqlite", keys)
+        except (sqlite3.Error, OSError, ValueError):
+            continue
+        if f"compared:{kind}" in rows or f"return:{kind}" in rows:
+            after.add(device)
+            if rows.get(f"foreign:{kind}:checked"):
+                checked.add(device)
+        else:
+            before.add(device)
+            had.update(rows.get(key) or [])
+    return after, checked, before, had
+
+
 def apart(local, key: str, here: str, state: dict | None, record: dict | None, theirs: bool, back: bool, **more) -> dict | None:
     """The state of an item that is here, for passwords and Wi-Fi. ``here``: the hash of its contents; ``theirs``: the
     account's copy has the same; ``back``: not compared yet. A state with ``foreign``: the contents stay here and aren't
@@ -527,8 +697,9 @@ def unanswered(local, kind: str, nothing: bool, sure: bool = True) -> bool:
     the return goes on until something is listed."""
     if not returning(local, kind) or not nothing:
         return False
-    had = any(local.db.execute("SELECT 1 FROM kv WHERE substr(key,1,?)=? LIMIT 1", (len(start) + 5, f"base:{start}")).fetchone()
-              for start in TYPES[kind][2])
+    with local.lock:
+        had = any(local.db.execute("SELECT 1 FROM kv WHERE substr(key,1,?)=? LIMIT 1", (len(start) + 5, f"base:{start}")).fetchone()
+                  for start in TYPES[kind][2])
     if sure and not had:
         return False
     since = local.get(f"empty:{kind}") or time.time()

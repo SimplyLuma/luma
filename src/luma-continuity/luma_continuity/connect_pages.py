@@ -310,7 +310,7 @@ class OverviewMixin(AppDataMixin):
         return GLib.SOURCE_REMOVE
 
     def _ov_refresh(self) -> None:
-        if self.ov_bus is None or self.closed:
+        if self.ov_bus is None or self.closed or (self.ov and self._unseen()):
             return
         self.ov_serial += 1
         serial, answers = self.ov_serial, {}

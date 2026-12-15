@@ -3,6 +3,7 @@
 never happen. Turning Sync on with --words-file claims the file first; if it can't, Sync stays off."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -54,6 +55,22 @@ class CliTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.epoch(), 0, "Sync was turned on although the recovery key had nowhere to go")
         self.assertEqual(taken.read_text(), "someone's notes\n", "an existing file is never touched")
+
+    def test_claim_gives_what_lets_someone_in_only_by_name(self) -> None:
+        self.assertEqual(self.sync("setup", "--words-file", str(self.root / "words.txt")).returncode, 0)
+        self.assertEqual(json.loads(self.sync("claim").stdout), {"claimed": [], "other_account": {}})
+        owners = self.home / ".local/state/luma/connect-sync/owners.json"
+        data = json.loads(owners.read_text())
+        data["types"] = {kind: {"unknown": True} for kind in data["types"]}
+        owners.write_text(json.dumps(data))
+        rest = self.sync("claim")
+        self.assertEqual(rest.returncode, 0, rest.stderr)
+        said = json.loads(rest.stdout)
+        self.assertEqual(set(said["other_account"]), {"passwords", "wifi", "sign_ins"})
+        self.assertFalse(set(said["claimed"]) & set(said["other_account"]))
+        for kind in said["other_account"]:
+            self.assertIn(f"luma-sync claim {kind}", rest.stderr)
+            self.assertEqual(json.loads(self.sync("claim", kind).stdout)["claimed"], [kind])
 
     def test_setup_with_a_folder_that_is_missing_leaves_sync_off(self) -> None:
         result = self.sync("setup", "--words-file", str(self.root / "no-such-folder" / "words.txt"))

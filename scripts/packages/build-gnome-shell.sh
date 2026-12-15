@@ -370,7 +370,7 @@ install -m 0644 "$repo_root/patches/gnome-shell/0326-tv-screen-edges.patch" "$rp
 install -m 0644 "$repo_root/patches/gnome-shell/0327-tv-quick-panel.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gnome-shell/0328-tv-app-switcher.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tools/check-shell-shadows.py" "$rpmbuild_dir/SOURCES/"
-for source in safeAreas.js powerButton.js powerButtonModel.js incomingCall.js presentation.js layout.js grid.js homeEditor.js widgets.js tabletTasks.js handheldOptions.js frameTokens.js switcherDrag.js statusGrid.js fillSlider.js optionsSurface.js optionsSurface.css presentation.css appDrawer.js launcherFolders.js fileFaces.js launcherModel.js launcherFolders.css launcher.svg keycap.js keycapTokens.js keycap.css tv.js tvModel.js tvTokens.js tv-backdrop.jpg tvKeyboard.js tvInput.js tvInputModel.js tvDialogs.js tvDialogsModel.js tvScreenEdges.js tvQuickPanel.js tvQuickPanelModel.js tvAppSwitcher.js tvAppSwitcherModel.js tvPointer.js cellularStatus.js mediaRow.js mediaRowTokens.js materialTokens.js soundPage.js soundPageModel.js callerWindow.js; do
+for source in safeAreas.js powerButton.js powerButtonModel.js incomingCall.js presentation.js layout.js grid.js homeEditor.js widgets.js tabletTasks.js handheldOptions.js frameTokens.js switcherDrag.js statusGrid.js fillSlider.js optionsSurface.js optionsSurface.css presentation.css appDrawer.js launcherFolders.js fileFaces.js launcherModel.js launcherFolders.css launcher.svg keycap.js keycapTokens.js keycap.css tv.js tvModel.js tvTokens.js tv-backdrop.jpg tvKeyboard.js tvInput.js tvInputModel.js tvDialogs.js tvDialogsModel.js tvScreenEdges.js tvQuickPanel.js tvQuickPanelModel.js tvAppSwitcher.js tvAppSwitcherModel.js tvPointer.js cellularStatus.js mediaRow.js mediaRowTokens.js materialTokens.js soundPage.js soundPageModel.js callerWindow.js windowCarry.js windowCarryModel.js; do
   install -m 0644 "$repo_root/src/luma-shell-presentation/$source" "$rpmbuild_dir/SOURCES/"
 done
 install -m 0644 "$repo_root/LICENSES/CC-BY-SA-4.0.txt" "$rpmbuild_dir/SOURCES/"
@@ -419,6 +419,7 @@ install -m 0644 "$repo_root/tests/gnome-shell/connect-sync-policy.js" "$rpmbuild
 install -m 0644 "$repo_root/tests/gnome-shell/glide-pointer-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/power-button-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/app-use-policy.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/gnome-shell/window-carry.js" "$rpmbuild_dir/SOURCES/"
 # Keycap icons are derived from Stevia's outlines; refuse stale copies.
 python3 "$repo_root/scripts/developer/generate-keycap-shell-icons.py" --check
 (
@@ -893,6 +894,13 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/lumaPresentation/powerButtonModel.js >powerButtonModel.js
       grep -Fq "LONG_PRESS_MS = 1000" powerButtonModel.js
+      # A held window goes along to another desktop (0440).
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/windowManager.js >carry-wm.js
+      grep -Fq "this.windowCarry = new WindowCarry.WindowCarry(" carry-wm.js
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/lumaPresentation/windowCarryModel.js >windowCarryModel.js
+      grep -Fq "class EdgePush" windowCarryModel.js
       # The dock menu title is the app name in its own case (0137).
       grep -Fq "luma-menu-title" appMenu.js
       ! grep -Fq "toLocaleUpperCase" appMenu.js

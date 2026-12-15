@@ -32,6 +32,7 @@
         "install -Dm644 src/luma-continuity/luma_continuity/phone_contract.py /app/lib/python3.14/site-packages/luma_continuity/phone_contract.py",
         "install -Dm644 src/luma-continuity/luma_continuity/companion_contract.py /app/lib/python3.14/site-packages/luma_continuity/companion_contract.py",
         "install -Dm644 src/luma-continuity/luma_continuity/connect_pages.py /app/lib/python3.14/site-packages/luma_continuity/connect_pages.py",
+        "install -Dm644 src/luma-continuity/luma_continuity/connect_tv_pages.py /app/lib/python3.14/site-packages/luma_continuity/connect_tv_pages.py",
         "install -Dm644 src/luma-continuity/luma_continuity/connect_overview.py /app/lib/python3.14/site-packages/luma_continuity/connect_overview.py",
         "install -Dm644 src/luma-continuity/luma_continuity/connect_apps.py /app/lib/python3.14/site-packages/luma_continuity/connect_apps.py",
         "install -Dm644 src/luma-continuity/luma_continuity/connect_app_pages.py /app/lib/python3.14/site-packages/luma_continuity/connect_app_pages.py",

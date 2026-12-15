@@ -231,8 +231,22 @@ class WeatherWindow(AppWindow):
         self._reload()
 
         if not self.fixture:
-            self._refresh_source = GLib.timeout_add_seconds(60, self._refresh_minute)
             self._watch_weather_cache()
+            # The forecast follows the clock while the window is shown. A window kept ready for a
+            # quick launch, or hidden, catches up when it is shown.
+            self.connect('map', self._shown)
+            self.connect('unmap', self._hidden)
+
+    def _shown(self, *_):
+        if self.closed or self._refresh_source:
+            return
+        self._refresh_source = GLib.timeout_add_seconds(60, self._refresh_minute)
+        self._refresh_minute()
+
+    def _hidden(self, *_):
+        if self._refresh_source:
+            GLib.source_remove(self._refresh_source)
+            self._refresh_source = 0
 
     def _refresh_minute(self):
         if self.closed or self.fixture:
@@ -256,7 +270,7 @@ class WeatherWindow(AppWindow):
             self._cache_monitor = None
 
     def _weather_cache_changed(self, _monitor, file, other, event):
-        if self.closed or event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+        if self.closed or not self.get_mapped() or event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT,
                 Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED, Gio.FileMonitorEvent.CREATED):
             return
         names = {value.get_basename() for value in (file, other) if value}

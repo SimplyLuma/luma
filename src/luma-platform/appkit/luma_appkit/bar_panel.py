@@ -39,6 +39,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons  # noqa: E402
 
 __all__ = ["PanelRow", "PanelHeading", "PanelField", "PanelConfirm", "panel_list", "BarTile", "BarTiles",
@@ -231,8 +232,8 @@ class PanelField(Gtk.Box):
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], [placeholder])
         self.append(self.entry)
         self.on_change, self.on_submit = on_change, on_submit
-        self.entry.connect("changed", lambda e: self.on_change(e.get_text()) if self.on_change else None)
-        self.entry.connect("activate", lambda e: self.on_submit(e.get_text()) if self.on_submit else None)
+        self.entry.connect("changed", weakly(self, lambda self, e: self.on_change(e.get_text()) if self.on_change else None))
+        self.entry.connect("activate", weakly(self, lambda self, e: self.on_submit(e.get_text()) if self.on_submit else None))
 
     @property
     def text(self) -> str:
@@ -270,11 +271,11 @@ class PanelConfirm(Gtk.Box):
         buttons.append(self.action_button)
         self.append(buttons)
         self.on_confirm, self.on_cancel = on_confirm, on_cancel
-        self.cancel_button.connect("clicked", lambda _b: self._done(self.on_cancel))
-        self.action_button.connect("clicked", lambda _b: self._done(self.on_confirm))
+        self.cancel_button.connect("clicked", weakly(self, lambda self, _b: self._done(self.on_cancel)))
+        self.action_button.connect("clicked", weakly(self, lambda self, _b: self._done(self.on_confirm)))
         self.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, body])
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     def _done(self, callback: Callable[[], None] | None) -> None:
@@ -346,7 +347,7 @@ class BarTiles(Gtk.Grid):
                 stack.append(sub)
             button.set_child(stack)
             button.update_property([Gtk.AccessibleProperty.LABEL], [item.name + (f", {item.sub}" if item.sub else "")])
-            button.connect("clicked", self._clicked, item)
+            button.connect("clicked", weakly(self._clicked), item)
             self.attach(button, index % columns, index // columns, 1, 1)
             self.buttons.append(button)
         if items and len(items) < columns:
@@ -399,7 +400,7 @@ class PanelChoices(Gtk.Box):
                 line.append(icons.image(icon))
             line.append(Gtk.Label(label=words))
             button.set_child(line)
-            button.connect("clicked", lambda _b, k=key: self._pick(k))
+            button.connect("clicked", weakly(self, lambda self, _b, k=key: self._pick(k)))
             self.buttons[key] = button
             self.append(button)
         self.selected = None

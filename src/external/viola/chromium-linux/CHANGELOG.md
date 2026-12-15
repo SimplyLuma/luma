@@ -1,5 +1,13 @@
 # Viola Linux changes
 
+## 2026-12-13
+
+- A page's own fullscreen (the Fullscreen API: a video, a game) fills the
+  window and the chrome steps aside; Esc or leaving fullscreen brings it back.
+- The page has an input method, and with it the on-screen keyboard, only while
+  it edits text, also in a frame from another site. Host release native58;
+  engines unchanged.
+
 ## 2026-12-11
 
 - On Snapdragon X laptops (Adreno, msm) pages reach the window as DMA-BUF
