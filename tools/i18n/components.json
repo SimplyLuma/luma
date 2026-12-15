@@ -1,0 +1,10 @@
+{
+  "components": {
+    "luma-setup": {
+      "domain": "luma-setup",
+      "sources": ["src/luma-setup/luma_setup/*.py"],
+      "potfiles": "src/luma-setup/po/POTFILES.in",
+      "baseline": "src/luma-setup/po/unmarked.txt"
+    }
+  }
+}
