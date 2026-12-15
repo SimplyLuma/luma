@@ -107,6 +107,16 @@ class OneStateTests(big.test_sync.Base):
                 self.assertFalse(rows[auto]["automatic"])
                 self.assertGreaterEqual(device.appdata._versions(device.target(APP))[auto]["seen"], int(time.time()) + 99 * 86400, "seen at the choice")
 
+    def test_a_version_chosen_by_a_wrong_clock(self) -> None:
+        """37: the moment a version was chosen counts only where the clocks agree (gate: dates 70, a Hub 200 days behind)."""
+        self.two_libraries()
+        target = self.a.target(APP)
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            auto = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"])
+            with mock.patch.object(self.a.appdata, "_clocks_agree", lambda: False):
+                self.a.appdata.use_version(target, auto)
+            self.assertFalse(self.a.appdata._versions(target)[auto]["sure"])
+
     def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
         self.two_libraries()
         target = self.a.target(APP)
