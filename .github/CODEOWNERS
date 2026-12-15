@@ -21,3 +21,6 @@
 /devices/raspberrypi/rpi5/ @nmcmil
 /socs/google/zuma/       @Joshndroid
 /devices/google/husky/   @Joshndroid
+
+/socs/qcom/sdm845/      @adewaleafolabi
+/devices/oneplus/fajita/ @adewaleafolabi
