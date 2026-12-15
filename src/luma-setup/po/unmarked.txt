@@ -1,0 +1,46 @@
+# Strings in luma-setup left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+Ahoj.
+Bok.
+Bonjour.
+Ciao.
+Cześć.
+Deutsch
+Deutsch (QWERTZ)
+Deutsch (Schweiz)
+Dia duit.
+Dvorak
+English (UK)
+English (US)
+Español
+Français
+Français (AZERTY)
+Français (Canada)
+Habari.
+Hallo.
+Halló.
+Halo.
+Hei.
+Hej.
+Hello.
+Helo.
+Hola.
+Italiano
+Kaixo.
+Kumusta.
+Labas.
+Latinoamericano
+Luma
+Luma Connect
+Merhaba.
+Ola.
+Olá.
+Português (ABNT2)
+Português (Brasil)
+Salut.
+Sveiki.
+Szia.
+Tere.
+US International
+Xin chào.
+Živjo.

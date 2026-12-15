@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from .i18n import _
 
 __all__ = ("Setup", "PAGES", "first_name", "slug", "host_name", "strength", "mismatch",
            "username_problem", "RESERVED_USERNAMES")
@@ -60,12 +61,12 @@ def strength(password: str) -> tuple[int, str]:
                  bool(re.search(r"[^A-Za-z0-9]", password)),
                  bool(re.search(r"[a-z]", password) and re.search(r"[A-Z]", password))))
     if score <= 1:
-        return 1, "Weak. Try 8 or more characters."
+        return 1, _("Weak. Try 8 or more characters.")
     if score == 2:
-        return 2, "Fair. Add a number or a symbol."
+        return 2, _("Fair. Add a number or a symbol.")
     if score == 3:
-        return 3, "Good."
-    return 4, "Strong."
+        return 3, _("Good.")
+    return 4, _("Strong.")
 
 
 def mismatch(password: str, again: str) -> bool:
@@ -76,13 +77,13 @@ def mismatch(password: str, again: str) -> bool:
 def username_problem(username: str, taken=None) -> str:
     """Why a username cannot be used, or "" when it can."""
     if not username:
-        return "Pick a username."
+        return _("Pick a username.")
     if not re.fullmatch(r"[a-z][a-z0-9]{0,31}", username):
-        return "A username starts with a letter."
+        return _("A username starts with a letter.")
     if username in RESERVED_USERNAMES:
-        return "That username belongs to the system. Try another."
+        return _("That username belongs to the system. Try another.")
     if taken is not None and taken(username):
-        return "That username is taken. Try another."
+        return _("That username is taken. Try another.")
     return ""
 
 
@@ -115,7 +116,7 @@ class Setup:
     def device_name(self) -> str:
         if self.device_edited:
             return self.device
-        return f"{self.first}’s Luma" if self.first else "Luma"
+        return _("{name}’s Luma").format(name=self.first) if self.first else "Luma"
 
     @property
     def online(self) -> bool:

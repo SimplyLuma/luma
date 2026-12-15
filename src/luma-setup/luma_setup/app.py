@@ -21,7 +21,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from . import catalog, system  # noqa: E402
+from . import catalog, i18n, system  # noqa: E402
 from .model import Setup  # noqa: E402
 
 __all__ = ("SetupApplication", "main", "APP_ID")
@@ -39,6 +39,7 @@ def initial_setup() -> Setup:
     if answers.get("locale"):
         setup.locale = answers["locale"]
         setup.layout = answers.get("layout") or catalog.keyboards(setup.locale)[0].layout
+        i18n.use(setup.locale)
         if "hello" in answers.get("answered", ()):
             answered.add("hello")
     fixture = system.fixture() or {}
@@ -113,7 +114,7 @@ class SetupApplication(Adw.Application):
                 return
             self.window = WelcomeWindow(self, self.welcome, phone=posture() == Posture.PHONE)
             if os.environ.get("LUMA_SETUP_WINDOWED"):
-                width, _, height = os.environ["LUMA_SETUP_WINDOWED"].partition("x")
+                width, _sep, height = os.environ["LUMA_SETUP_WINDOWED"].partition("x")
                 self.window.set_default_size(int(width) if height else 1440, int(height) if height else 900)
             elif not os.environ.get("LUMAUI_CONFORM_DUMP"):
                 self.window.fullscreen()
@@ -139,7 +140,7 @@ class SetupApplication(Adw.Application):
             self.window.draw()
         windowed = os.environ.get("LUMA_SETUP_WINDOWED", "")
         if windowed:
-            width, _, height = windowed.partition("x")
+            width, _sep, height = windowed.partition("x")
             self.window.set_default_size(int(width) if height else 1440, int(height) if height else 900)
         elif not os.environ.get("LUMAUI_CONFORM_DUMP"):
             self.window.fullscreen()

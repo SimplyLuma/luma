@@ -37,6 +37,7 @@ log = logging.getLogger("luma-setup")
 
 from .session import (  # noqa: E402,F401 - the first session's helpers, without GTK
     SYSTEM_WELCOME, LEAVE, TILING_UUID, SHELL_STATE, DASH_PRESETS, _state_dir, pending, mark_done, carry_accessibility, _shell_settings, current_dash, apply_dash, tiling_on, set_tiling, collections, start_installs, open_connect, connect_account, page_names, first_session, _set_tiling_setting, _notify)
+from .i18n import _
 
 class WelcomeWindow(Gtk.ApplicationWindow):
     """The post-login sheet over their desktop."""
@@ -44,7 +45,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
     __gtype_name__ = "LumaSetupWelcomeWindow"
 
     def __init__(self, application: Gtk.Application, welcome: dict, *, phone: bool = False) -> None:
-        super().__init__(application=application, title="Welcome", decorated=False)
+        super().__init__(application=application, title=_("Welcome"), decorated=False)
         self.add_css_class("su-window")
         self.add_css_class("su-over")
         self.phone = phone
@@ -126,7 +127,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         sep.add_css_class("su-sep")
         self.dots = Gtk.Box(spacing=5, valign=Gtk.Align.CENTER)
         self.dots.add_css_class("su-dots")
-        head = box(_logo(self.light), sep, label(f"Welcome, {self.name}" if self.name else "Welcome"),
+        head = box(_logo(self.light), sep, label(_("Welcome, {name}").format(name=self.name) if self.name else _("Welcome")),
                    Gtk.Box(hexpand=True), self.dots, spacing=10, css=("su-head",))
         head.set_name("su-head")
         return head
@@ -172,17 +173,17 @@ class WelcomeWindow(Gtk.ApplicationWindow):
     def _foot(self) -> None:
         while (child := self.foot.get_first_child()) is not None:
             self.foot.remove(child)
-        leave = button(LEAVE, "su-leave", on_click=self.leave)
-        back = button("Back", "su-bt", "su-fill", on_click=lambda: self.go(-1)) if self.index > 0 else None
+        leave = button(_(LEAVE), "su-leave", on_click=self.leave)
+        back = button(_("Back"), "su-bt", "su-fill", on_click=lambda: self.go(-1)) if self.index > 0 else None
         skip = None
         last = self.index == len(self.pages) - 1
         if self.page == "connect" and not connect_account():
-            skip = button("Skip", "su-bt", "su-quiet", on_click=lambda: self.go(1))
-            key = button("Sign in", "su-bt", "su-key", on_click=open_connect)
+            skip = button(_("Skip"), "su-bt", "su-quiet", on_click=lambda: self.go(1))
+            key = button(_("Sign in"), "su-bt", "su-key", on_click=open_connect)
         elif last:
-            key = button("Start using Luma", "su-bt", "su-key", on_click=self.finish)
+            key = button(_("Start using Luma"), "su-bt", "su-key", on_click=self.finish)
         else:
-            key = button("Continue", "su-bt", "su-key", on_click=lambda: self.go(1))
+            key = button(_("Continue"), "su-bt", "su-key", on_click=lambda: self.go(1))
         key.set_name("su-key")
         self.key = key
         GLib.idle_add(lambda: (key.get_mapped() and key.grab_focus(), False)[1])  # Return goes on
@@ -265,11 +266,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         rows.set_margin_top(26)
         for title, group, options in (
-                ("Windows", "win", (("stack", "Stacking", "Overlap freely", not self.tiling),
-                                    ("tile", "Tiling", "Side by side", self.tiling))),
-                ("Dash", "dash", (("luma", "Luma", "Islands", self.dash == "luma"),
-                                  ("cupertino", "Cupertino", "One dock", self.dash == "cupertino"),
-                                  ("redmond", "Redmond", "Taskbar", self.dash == "redmond")))):
+                (_("Windows"), "win", (("stack", _("Stacking"), _("Overlap freely"), not self.tiling),
+                                    ("tile", _("Tiling"), _("Side by side"), self.tiling))),
+                (_("Dash"), "dash", (("luma", "Luma", _("Islands"), self.dash == "luma"),
+                                  ("cupertino", _("Cupertino"), _("One dock"), self.dash == "cupertino"),
+                                  ("redmond", _("Redmond"), _("Taskbar"), self.dash == "redmond")))):
             seg = Gtk.Box(spacing=3, homogeneous=True, hexpand=True)
             seg.add_css_class("su-seg")
             for key, name, line, on in options:
@@ -277,7 +278,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             heading = label(title, "su-rowb")
             heading.set_size_request(76, -1)
             rows.append(box(heading, seg, spacing=12, css=("su-row",)))
-        return "Make it yours.", "How should Luma feel?", box(preview, rows, vertical=True), ""
+        return _("Make it yours."), _("How should Luma feel?"), box(preview, rows, vertical=True), ""
 
     # -- Luma Connect ---------------------------------------------------------------
     def _connect(self):
@@ -290,12 +291,12 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             av.set_halign(Gtk.Align.CENTER)
             card.append(av)
             card.append(label(f"@{account}", "su-meb", xalign=0.5))
-            card.append(label("Your Luma Connect account", "su-mee", xalign=0.5))
+            card.append(label(_("Your Luma Connect account"), "su-mee", xalign=0.5))
         else:
-            card.append(label("Sign in with your Luma Connect account, or make one. It opens in your browser.",
+            card.append(label(_("Sign in with your Luma Connect account, or make one. It opens in your browser."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
-            card.append(button("Create an account", "su-link", on_click=open_connect, halign=Gtk.Align.CENTER))
-        return ("Luma Connect", "Your files, photos and messages, on every device.", card,
+            card.append(button(_("Create an account"), "su-link", on_click=open_connect, halign=Gtk.Align.CENTER))
+        return ("Luma Connect", _("Your files, photos and messages, on every device."), card,
                 "org.projectluma.Connect")
 
     # -- Add apps ------------------------------------------------------------------------
@@ -310,7 +311,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             head = box(box(label(group["name"], "su-gn"),
                            label(f"{len(ids)} app{'s' if len(ids) != 1 else ''}", "su-ge"), vertical=True,
                            hexpand=True),
-                       button("Clear" if every else "Add all", "su-all", valign=Gtk.Align.CENTER,
+                       button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all(ids, every)),
                        spacing=10, css=("su-ghead",))
             tiles = Gtk.Box(spacing=4, homogeneous=True)
@@ -329,7 +330,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         count = len(self.chosen)
         summary = label(f"{count} app{'s' if count != 1 else ''}" if count else "", "su-sum", xalign=0.5)
         summary.set_visible(bool(count))
-        return "Add apps", "Free tools for your next project.", box(groups, summary, vertical=True), \
+        return _("Add apps"), _("Free tools for your next project."), box(groups, summary, vertical=True), \
             "org.projectluma.Depot"
 
     def _toggle(self, app_id: str) -> None:

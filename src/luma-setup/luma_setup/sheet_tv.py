@@ -31,6 +31,8 @@ from luma_appkit.tv_stage import TvStage, add_tv_style, tv_material  # noqa: E40
 from . import catalog, system  # noqa: E402
 from .model import Setup, host_name, mismatch, strength, username_problem  # noqa: E402
 from .sheet import HEAD, OWNER, Posture, StepGate, Turn, _taken, after_frames, hand_over, last_frame, prefers_light, wallpaper_for  # noqa: E402
+from . import i18n  # noqa: E402
+from .i18n import _  # noqa: E402
 
 __all__ = ("SetupTVWindow", "SetupTV")
 
@@ -201,7 +203,7 @@ class SetupTV(TvStage):
     def _head(self) -> None:
         head = Gtk.Box()
         head.add_css_class("su-tv-head")
-        head.append(_label(HEAD, "tv-meta", xalign=0))
+        head.append(_label(_(HEAD), "tv-meta", xalign=0))
         head.append(Gtk.Box(hexpand=True))
         dots = Gtk.Box(spacing=0, valign=Gtk.Align.CENTER)
         dots.add_css_class("su-tv-head")
@@ -271,9 +273,9 @@ class SetupTV(TvStage):
             adjustment.set_value(bottom - adjustment.get_page_size())
 
     def _field(self, placeholder: str, value: str = "", *, icon: str | None = None, password: bool = False,
-               action: str = "Done", on_changed=None, on_ok=None, purpose=Gtk.InputPurpose.FREE_FORM) -> TvField:
+               action: str | None = None, on_changed=None, on_ok=None, purpose=Gtk.InputPurpose.FREE_FORM) -> TvField:
         field = TvField(placeholder=placeholder, icon=icon,
-                        purpose=Gtk.InputPurpose.PASSWORD if password else purpose, action=action)
+                        purpose=Gtk.InputPurpose.PASSWORD if password else purpose, action=action or _("Done"))
         field.set_value(value)
         if password:
             field.text.set_visibility(False)
@@ -291,7 +293,7 @@ class SetupTV(TvStage):
         left = self._list(languages, self._pick_language, "languages")
         right_list = self._list(keyboards, self._pick_keyboard, "keyboards")
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        right.append(_label("Keyboard", "tv-meta", "su-tv-lab"))
+        right.append(_label(_("Keyboard"), "tv-meta", "su-tv-lab"))
         right.append(right_list)
         left.set_valign(Gtk.Align.START)
         left.set_hexpand(True)
@@ -299,10 +301,11 @@ class SetupTV(TvStage):
         lists.add_css_class("su-tv-lists")
         lists.append(left)
         lists.append(right)
-        return catalog.greeting(s.locale), "Choose your language and keyboard.", lists, left.chosen
+        return catalog.greeting(s.locale), _("Choose your language and keyboard."), lists, left.chosen
 
     def _pick_language(self, locale: str) -> None:
         self.setup.locale = locale
+        i18n.use(locale)
         self.setup.layout = catalog.keyboards(locale)[0].layout
         system.set_live_layout(self.setup.layout)
         self.draw(focus_first=False)
@@ -325,11 +328,11 @@ class SetupTV(TvStage):
     def _wifi(self):
         rows = []
         for net in self.network.networks():
-            row = _Row(net.ssid, sub="Connected" if net.connected else "", lead="lock" if net.secured else "wifi",
+            row = _Row(net.ssid, sub=_("Connected") if net.connected else "", lead="lock" if net.secured else "wifi",
                        chosen=net.connected or self.open_network == net.ssid)
             rows.append((net.ssid, row))
             row.secured, row.connected = net.secured, net.connected
-        other = _Row("Other network", lead="plus", chosen=self.open_network == "*")
+        other = _Row(_("Other network"), lead="plus", chosen=self.open_network == "*")
         other.secured, other.connected = True, False
         rows.append(("*", other))
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -341,21 +344,21 @@ class SetupTV(TvStage):
             fields.add_css_class("su-tv-fields")
             fields.set_margin_top(round(self.px(18)))
             if self.open_network == "*":
-                self._hidden = self._field("Network name", icon="wifi", action="Next")
+                self._hidden = self._field(_("Network name"), icon="wifi", action=_("Next"))
                 fields.append(self._hidden)
-            self._password = self._field(f"Password for {self.open_network}" if self.open_network != "*"
-                                         else "Password (leave empty if open)", icon="lock", password=True,
-                                         action="Join", on_ok=self._join)
+            self._password = self._field(_("Password for {network}").format(network=self.open_network) if self.open_network != "*"
+                                         else _("Password (leave empty if open)"), icon="lock", password=True,
+                                         action=_("Join"), on_ok=self._join)
             fields.append(self._password)
             if self.join_problem:
                 fields.append(_label(self.join_problem, "su-tv-note", "bad"))
             body.append(fields)
             first = self._hidden.text if self.open_network == "*" else self._password.text
-        note = _label("You can do this later in Settings. The time zone is set for you once you’re online.",
+        note = _label(_("You can do this later in Settings. The time zone is set for you once you’re online."),
                       "su-tv-note", xalign=0.5, wrap=True)
         note.set_margin_top(round(self.px(16)))
         body.append(note)
-        return "Get online", "No cable found. Pick a Wi-Fi network.", body, first
+        return _("Get online"), _("No cable found. Pick a Wi-Fi network."), body, first
 
     def _tap(self, ssid: str, row: _Row) -> None:
         if row.connected or self.joining:
@@ -404,12 +407,12 @@ class SetupTV(TvStage):
         self._avatar.set_valign(Gtk.Align.START)
         fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         fields.add_css_class("su-tv-fields")
-        self._name = self._field("Full name", s.name, icon="user", purpose=Gtk.InputPurpose.NAME, action="Next",
+        self._name = self._field(_("Full name"), s.name, icon="user", purpose=Gtk.InputPurpose.NAME, action=_("Next"),
                                  on_changed=self._typed_name)
-        self._user = self._field("Username", s.username, icon="pencil", action="Next", on_changed=self._typed_user)
-        self._pw = self._field("Password", s.password, icon="lock", password=True, action="Next",
+        self._user = self._field(_("Username"), s.username, icon="pencil", action=_("Next"), on_changed=self._typed_user)
+        self._pw = self._field(_("Password"), s.password, icon="lock", password=True, action=_("Next"),
                                on_changed=lambda v: self._typed_pw("password", v))
-        self._pw2 = self._field("Password again", s.again, icon="lock", password=True, action="Done",
+        self._pw2 = self._field(_("Password again"), s.again, icon="lock", password=True, action=_("Done"),
                                 on_changed=lambda v: self._typed_pw("again", v))
         self._hint = _label("", "su-tv-note")
         for part in (self._name, self._user, self._pw, self._pw2, self._hint):
@@ -420,11 +423,11 @@ class SetupTV(TvStage):
         row.append(fields)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(row)
-        owner = _label(OWNER, "su-tv-note", xalign=0.5, wrap=True)
+        owner = _label(_(OWNER), "su-tv-note", xalign=0.5, wrap=True)
         owner.set_margin_top(round(self.px(20)))
         body.append(owner)
         self._update_you()
-        return "About you", "You’ll sign in to this Luma with these.", body, self._name.text
+        return _("About you"), _("You’ll sign in to this Luma with these."), body, self._name.text
 
     def _typed_name(self, value: str) -> None:
         self.setup.set_name(value)
@@ -451,7 +454,7 @@ class SetupTV(TvStage):
         _score, hint = strength(s.password)
         miss = mismatch(s.password, s.again)
         problem = username_problem(s.username, _taken) if s.username else ""
-        self._hint.set_label(problem or ("The passwords don’t match." if miss else hint or "Pick something only you know."))
+        self._hint.set_label(problem or (_("The passwords don’t match.") if miss else hint or _("Pick something only you know.")))
         (self._hint.add_css_class if (problem or miss) else self._hint.remove_css_class)("bad")
         self._foot()
 
@@ -460,26 +463,26 @@ class SetupTV(TvStage):
         s = self.setup
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.add_css_class("su-tv-fields")
-        self._dev = self._field("Device name", s.device_name, icon="monitor", action="Done",
+        self._dev = self._field(_("Device name"), s.device_name, icon="monitor", action=_("Done"),
                                 on_changed=self._typed_device)
         self._host = _label(f"{host_name(s.device_name)}.local", "su-tv-note")
         body.append(self._dev)
         body.append(self._host)
         zone = catalog.zone(s.timezone)
         automatic = s.online and s.timezone_automatic and not self.zone_open
-        line = f"{zone.name} · {zone.city}" + (" · set automatically" if automatic else "")
-        zone_row = _Row("Time zone", lead="globe", sub=line)
+        line = f"{zone.name} · {zone.city}" + (_(" · set automatically") if automatic else "")
+        zone_row = _Row(_("Time zone"), lead="globe", sub=line)
         body.append(zone_row)
         first = self._dev.text
         if s.online and not self.zone_open:
             self.focus.add(zone_row, on_activate=self._open_zones)
         if self.zone_open or not s.online:
-            self._zq = self._field("Search for a city", icon="search", action="Search", on_changed=self._typed_zone)
+            self._zq = self._field(_("Search for a city"), icon="search", action=_("Search"), on_changed=self._typed_zone)
             body.append(self._zq)
             self._zones_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             body.append(self._zones_box)
             self._fill_zones("")
-        return "Name this Luma", "Your other devices and your network will see it by this name.", body, first
+        return _("Name this Luma"), _("Your other devices and your network will see it by this name."), body, first
 
     def _fill_zones(self, query: str) -> None:
         self.focus.clear("zones")
@@ -490,7 +493,7 @@ class SetupTV(TvStage):
         if rows:
             self._zones_box.append(self._list(rows, self._pick_zone, "zones", max_rows=3))
         else:
-            self._zones_box.append(_label("No city by that name.", "su-tv-note", xalign=0.5))
+            self._zones_box.append(_label(_("No city by that name."), "su-tv-note", xalign=0.5))
 
     def _typed_zone(self, value: str) -> None:
         self._fill_zones(value)
@@ -534,14 +537,14 @@ class SetupTV(TvStage):
         foot = Gtk.Box(halign=Gtk.Align.END)
         foot.add_css_class("su-tv-foot")
         if self.index > 0:
-            back = TvButton("Back")
+            back = TvButton(_("Back"))
             foot.append(back)
             self.focus.add(back, on_activate=lambda: self.go(-1))
         if self.page == "wifi" and not self.setup.online:
-            skip = TvButton("Skip")
+            skip = TvButton(_("Skip"))
             foot.append(skip)
             self.focus.add(skip, on_activate=lambda: self.go(1))
-        key = TvButton("Finish" if self.page == "device" else "Continue", accent=True)
+        key = TvButton(_("Finish") if self.page == "device" else _("Continue"), accent=True)
         ready = self.setup.ready(self.page, _taken) and not self.joining
         key.set_sensitive(ready)
         foot.append(key)
@@ -584,11 +587,11 @@ class SetupTV(TvStage):
         s = self.setup
         self._finishing = True
         self.network.stop_scanning()
-        rows = [["account", "Creating your account", f"@{s.username}"],
-                ["language", "Language and keyboard", catalog.language(s.locale).name],
-                ["timezone", "Time zone", catalog.zone(s.timezone).city],
-                ["name", "Naming this Luma", s.device_name],
-                ["signin", "Signing you in", ""]]   # turns until the desktop is up (the first session's cover)
+        rows = [["account", _("Creating your account"), f"@{s.username}"],
+                ["language", _("Language and keyboard"), catalog.language(s.locale).name],
+                ["timezone", _("Time zone"), catalog.zone(s.timezone).city],
+                ["name", _("Naming this Luma"), s.device_name],
+                ["signin", _("Signing you in"), ""]]   # turns until the desktop is up (the first session's cover)
         self._finished(s.first, rows, {})
         payload = s.payload()
         # What the last frame is made of (not a picture of it): the first session draws it again.
@@ -605,10 +608,10 @@ class SetupTV(TvStage):
         avatar = _label((first[:1] or "").upper(), "su-tv-av", xalign=0.5)
         avatar.set_halign(Gtk.Align.CENTER)
         self.sheet.append(avatar)
-        title = _label(f"Welcome, {first}.", "su-tv-title", xalign=0.5)
+        title = _label(_("Welcome, {name}.").format(name=first), "su-tv-title", xalign=0.5)
         title.set_margin_top(round(self.px(18)))
         self.sheet.append(title)
-        self.sheet.append(_label("Getting Luma ready for you.", "tv-body", "su-tv-lede", xalign=0.5))
+        self.sheet.append(_label(_("Getting Luma ready for you."), "tv-body", "su-tv-lede", xalign=0.5))
         self._steps = {}
         steps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER, spacing=round(self.px(8)))
         steps.set_size_request(round(self.px(640)), -1)
@@ -676,7 +679,7 @@ class SetupTVWindow(Gtk.ApplicationWindow):
     __gtype_name__ = "LumaSetupTVWindow"
 
     def __init__(self, application: Gtk.Application, setup: Setup, frame: dict | None = None) -> None:
-        super().__init__(application=application, title=HEAD, decorated=False)
+        super().__init__(application=application, title=_(HEAD), decorated=False)
         self.stage = SetupTV(setup, frame)
         self.set_child(self.stage)
 
