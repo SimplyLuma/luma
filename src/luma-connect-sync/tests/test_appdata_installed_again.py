@@ -48,13 +48,31 @@ class Tests(test_appdata_gone.GoneTests):
         for number, files in enumerate(({WORK: "empty library"}, {NOTE: "", OTHER: "", WORK: ""}, {"data/first-start": "x"},
                                         {NOTE: "note 1", WORK: "empty library", "cfg": "default"})):
             with self.subTest(files):
+                if number:      # 45 k: a second new start over the same state goes out; each case starts from its own
+                    self.doCleanups()
+                    self.setUp()
                 self.again(files)
                 self.both(OLD)
                 kept = self.kept(self.a)
                 for name, text in files.items():
                     if text and text not in OLD.values():
                         self.assertIn(text, kept)
-                self.disk.rename(self.disk.with_name(f"disk{number}"))
+
+    def test_a_second_new_start_goes_out(self) -> None:
+        """45 c, k: taken back once. A second new start with nothing synced in between goes out, whatever kind of change
+        it is; the account's state it replaces is an automatic version (publish(), 45 a), and the person is told once."""
+        self.again({WORK: "empty library"})
+        self.both(OLD)
+        self.disk.rename(self.disk.with_name("disk0"))
+        second = {NOTE: "", OTHER: "", WORK: ""}
+        self.again(second)
+        self.both(second)
+        target = self.a.target(test_appdata_gone.APP)
+        rows = self.a.appdata.versions(target)
+        held = [{name: data.decode() for name, data in test_sync.tree(self.a.appdata.open_version(target, row["id"])).items()}
+                for row in rows if row["automatic"]]
+        self.assertIn(OLD, held, "the account's state it replaced isn't an automatic version (45 a, k)")
+        self.assertEqual(len([row for row in rows if not row["seen"]]), 1, "one notice in total (45 k)")
 
     def test_it_wrote_only_caches(self) -> None:
         self.again({"cache/x": "cache"})
