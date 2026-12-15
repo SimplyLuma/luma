@@ -81,6 +81,11 @@ class OneStateTests(big.test_sync.Base):
                 self.sync(self.a, self.b, self.a)
                 self.assertEqual((self.files(self.a), self.files(self.b)), (want, want))
                 self.assertEqual(len([row for row in self.a.appdata.versions(target) if not row["automatic"]]), 1, "the one that was in use is kept, once")
+                # 45 l: the state the choice replaced is the person's undo point: theirs, not automatic, seen at the choice
+                row, = (row for row in self.a.appdata.versions(target) if not row["automatic"])
+                kept = self.a.appdata.open_version(target, row["id"])
+                self.assertEqual({p.relative_to(kept).as_posix(): p.read_bytes() for p in kept.rglob("*") if p.is_file()}, theirs if want is mine else mine)
+                self.assertTrue(row["seen"], "45 l: seen at the moment of the choice")
 
     def test_a_version_goes_90_days_after_it_was_seen(self) -> None:
         self.two_libraries()

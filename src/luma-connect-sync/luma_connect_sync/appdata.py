@@ -1549,8 +1549,8 @@ class AppData(Journal, Versions, OldPlace):
                 base = without(base, unseen)    # type: ignore[arg-type]
             look = self.look(target, base)
             began = bool(base) and self._fresh(target, base, look)       # type: ignore[arg-type]
-            if began and info.get("taken_back") == base_id:
-                began = False                   # 45 c: taken back once; the same again goes out, without another notice
+            if began and info.get("taken_back") == base_id and not fresh_head:
+                began = False                   # 45 c, k: taken back once; the same again, nothing synced since, goes out without another notice
             if began:
                 self.local.delete(f"merged:{app}")      # that was in the folder that is gone
                 base, look = None, self.look(target, None)

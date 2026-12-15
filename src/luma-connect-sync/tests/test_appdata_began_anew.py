@@ -203,6 +203,26 @@ class BeganAnew(one.OneStateTests):
                         # is the account's state and listed no more
                         self.assertEqual(len(self.told()), 0 if more == (0, 0) else 1)
 
+    def test_begun_anew_again_after_the_other_one_sent(self) -> None:
+        """45 c, k: a state is taken back at most once, and only that state. After a new start here was taken back, the other
+        device sends a change; a new start here again would replace that new state, which was never taken back: it comes back,
+        with a word (began_anew_histories, the other one ahead: 13 of 450 went out with a second notice)."""
+        for more in (0, 1):
+            with self.subTest(more=more):
+                self.again()
+                at = self.start(app := shapes.Notes())
+                at.unlink(); shapes.make(at, app, self.rng, False)
+                self.comes_back()
+                theirs = self.a.target(APP).folder / DB
+                shapes.change(theirs, app, self.rng, lambda db: app.add(db, self.rng, 2), "in place")
+                self.used(self.a)
+                self.sync(self.a)
+                at.unlink(); shapes.make(at, app, self.rng, False, more=more)
+                told = {row["id"] for row in self.told()}
+                before, now = self.after()
+                self.assertEqual((now, self.files(self.b)), (before, before), "a second new start over a state sent meanwhile went out")
+                self.assertLessEqual(len({row["id"] for row in self.told()} - told), 1)
+
     def test_a_small_one_never_counts(self) -> None:
         """Beside files that stayed nobody can tell: a change, and the state before is there, without a word."""
         for name in ("Counter", "Prefs"):
