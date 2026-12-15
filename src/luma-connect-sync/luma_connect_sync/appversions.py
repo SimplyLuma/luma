@@ -464,7 +464,7 @@ class Versions:
             return None
         made.clear()
         if row.get("auto"):                 # 45 d, i: what the person chose is theirs, the sweep leaves it; seen now (45 g, l)
-            self.engine.save(target.zone, f"version:{state}", {**row, "auto": False, "picked": True, "seen": self._moment()})
+            self.engine.save(target.zone, f"version:{state}", {**row, "auto": False, "picked": True, "seen": self._moment(), "sure": self._clocks_agree()})
         self.apply(target, manifest, sent=look, account={**account, "chosen": {key: value for key, value in manifest.items() if not key.startswith("_")}} if manifest["state"] != account.get("state") else account)
         self.local.delete(f"merged:{target.app}")                   # the account's list stays: what was turned down isn't offered
         self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
