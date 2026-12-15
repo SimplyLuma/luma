@@ -427,6 +427,14 @@ class Workflows(unittest.TestCase):
         self.assertIn('ci/workflows/desktop-toolkit.yml', ram.builders(found['luma-developer-platform'], flows))
         self.assertIn('ci/workflows/desktop-components.yml', ram.builders(found['mutter'], flows))
 
+    def test_a_lumaui_glyph_releases_the_platform(self):
+        found = pr.packages(pr.Tree(ROOT, 'HEAD'))
+        tree = pr.Tree(ROOT, 'HEAD')
+        glyph = 'assets/icon-theme/Prairie/symbolic/actions/lumaui-example-symbolic.svg'
+        self.assertEqual(pr.sources_changed(found['luma-developer-platform'], tree, tree, [glyph]), [glyph])
+        other = 'assets/icon-theme/Prairie/symbolic/actions/example-symbolic.svg'
+        self.assertEqual(pr.sources_changed(found['luma-developer-platform'], tree, tree, [other]), [])
+
     def test_every_rpm_build_records_its_candidate(self):
         for path in ram.workflow_paths(ROOT):
             text = (ROOT / path).read_text()
