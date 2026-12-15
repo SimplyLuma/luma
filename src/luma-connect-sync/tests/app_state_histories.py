@@ -31,7 +31,7 @@ OFFERS = ("merges", "picks", "largemerges", "offers")      # where it is looked 
 HOUR, DAY = 3_600_000, 86_400_000
 START = 1_780_000_000_000
 PERSON = ("doc", "del-doc", "set", "big", "del-big", "add", "play", "drop", "fat", "first", "clear")
-FILES = ("older", "merges", "emptied", "picks", "again", "power", "hub", "dates", "settings", "names", "largemerges", "offers")        # only with real folders
+FILES = ("older", "merges", "emptied", "picks", "again", "power", "hub", "dates", "settings", "names", "largemerges", "offers", "parts")        # only with real folders
 
 
 # ================================================================ histories
@@ -67,6 +67,8 @@ PROFILES = {
     "largemerges": dict(edit=10, sync=10, wait=4, net=1, merge=5, seen=2, pick=1),
     # a version merged on one of two devices that are offered it, one turned down, the only copy of a large file merged without it (31)
     "offers": dict(edit=4, sync=6, wait=1, open=1),
+    # what a chosen version decides about: a large file it names and didn't have stays, one its folder lacked goes (40, 40a)
+    "parts": dict(edit=3, sync=5, wait=1, open=1, crash=1),
     "all": dict(edit=14, sync=10, open=2, wait=3, net=3, reboot=1, clock=1, crash=3, full=1, race=1, bad=2, backup=1, restore=1, lose=1,
                 back=1, pick=1, seen=1, drop=1),
 }
@@ -147,6 +149,9 @@ def generate(seed: int, profile: str) -> dict:
     if profile == "offers":
         for block in rng.sample(("merged", "turned down", "only copy"), rng.randint(1, 3)):
             steps += offers(block, devices, rng, one, edits)
+    if profile == "parts":
+        for block in rng.sample(("elsewhere", "lacking"), rng.randint(1, 2)):
+            steps += parts(block, devices, rng, one, edits)
     if profile == "fresh":
         new = devices[-1]
         n += 1
@@ -189,6 +194,21 @@ def offers(block: str, devices: list[str], rng, one, edits) -> list:
         return [*calm, edit_(a), *later, ["pick", rng.choice((a, b)), 0], *calm, edit_(rng.choice((a, b)), "merge"), *calm]
     days = [["seen", a], *calm, ["wait", 24 * 100], *calm, ["wait", 30], *calm]
     return [*calm, edit_(a, "big"), *([edit_(a)] * rng.randint(0, 1)), *later, *([edit_(b, "merge"), *calm] * rng.randint(0, 1)), *days, edit_(a), *later, *days]
+
+
+def parts(block: str, devices: list[str], rng, one, edits) -> list:
+    """40a. "elsewhere": a's state is the version and names b's large file; b has put another in its place since, or deleted it.
+    "lacking": b made the file after a's state, which has none."""
+    a, b = rng.sample(devices, 2)
+    mine, calm = "doc" if "doc" in edits else "add", [["sync", d] for d in devices] * 2
+
+    def edit_(d: str, kind: str = mine) -> list:
+        step = one(d)
+        return [*step[:2], kind, 1, step[4]]
+    first = [edit_(b, "big"), *calm] if block == "elsewhere" else [edit_(b, "del-big"), *calm]
+    then = rng.choice(("big", "big", "del-big")) if block == "elsewhere" else "big"
+    return [*calm, *first, edit_(a), ["wait", 1], *([["sync", a]] * rng.randint(0, 1)), edit_(b, then), edit_(b), ["sync", a], ["sync", b], *calm,
+            ["pick", rng.choice((a, b)), 0], *[["sync", d] for d in rng.sample(devices, len(devices))], *calm]
 
 
 def told(step: list) -> str:
@@ -260,12 +280,17 @@ class World:
         self.calm: set[str] | None = None       # devices that synced since the Hub's date is right again
         self.off = self.picked = False          # the Hub's date was wrong; a version was chosen
         self.strict_then = True
+        self.had: dict[str, set[str]] = {d: set() for d in self.devices}       # every large file that was ever on the device
+        self.decides: set[str] = set()          # versions that say something about the app's folder (40)
         self.large_made: set[str] = set()       # every file over the limit there ever was
         self.merged: list[tuple[str, int]] = []         # a version an app took in -> the state that holds both
         self.turned: list[tuple[Content, int]] = []     # what a person turned down -> the state they chose
         self.hub_saved: tuple | None = None
         self.hub_lost: tuple[int, int] | None = None    # the account's state when the Hub went back, and how many uses there were
         self.by_person: set[int] = set()        # states the person made something in
+        self.held: set[str] = set()             # 45 e: every content the account's state ever held
+        self.may_go: set[str] = set()           # of those: what a person deleted with a version, an expiry, or a Hub put back may take
+        self.autos: dict[str, tuple[int, Content]] = {}     # automatic versions (45 a) -> when they were first listed, what they hold
         adapter.start(self)
 
     def run(self) -> None:
@@ -398,6 +423,8 @@ class World:
         for node in self.oracle.nodes[1:]:
             if node.number not in there:
                 node.free = "only the Hub had it, and it was put back"
+        self.may_go |= self.held                # 23: what only the Hub had
+        self.autos.clear()
         content = next(iter(self.adapter.account()), {})
         number = self.oracle.known(content)
         if number is None:
@@ -468,6 +495,7 @@ class World:
         else:
             self.oracle.edited(d, after, f"{d}, edit {n}")
         self.large_made |= {v for v in after.values() if is_large(v)}
+        self.had[d] |= self.adapter.large(d)
         if kind in ("doc", "add", "big"):
             self.by_person.add(self.oracle.at[d])
         if kind in PERSON:
@@ -531,7 +559,9 @@ class World:
             if status == "synced" and (self.failed[d] > 1 or self.failed[d] and d in self.bad):
                 raise Fault("false-synced", f"{where}: {d} says it is synced after {self.failed[d]} passes that failed")
             if status == "synced" and result == "ok" and d not in self.bad:
-                there, here = next(iter(self.adapter.account()), {}), self.adapter.read(d) or {}
+                there, here = next(iter(self.adapter.account()), None), self.adapter.read(d) or {}
+                if there is None:       # 1, 41: until a device sent the first whole state, the account's is the one in the old place
+                    there = self.h["old"] and self.adapter.in_the_old_place() or {}
                 if not getattr(self.adapter, "hidden", False) and not self.oracle.matches(there, here):
                     raise Fault("false-synced", f"{where}: {d} says it is synced\n      here    {show(here)}\n      account {show(there)}")
         if d not in self.offline and d in self.old:
@@ -705,6 +735,7 @@ class World:
         if what == "drop":
             self.adapter.drop(d, ident)
             self.free(content, "deleted by the person")
+            self.may_go |= set(content.values())
             return None
         if d in self.open:                      # refused in words, and nothing is touched under the app
             before = self.adapter.read(d)
@@ -717,8 +748,15 @@ class World:
             if other in self.lost | self.offline | self.old | set(self.bad) | self.dirty or other == d:
                 self.adapter.fault = "", 0
             else:
-                self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"))
-        before = self.adapter.read(d)
+                self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"), self.may_go.update(content.values()))
+        before, given = self.adapter.read(d), content
+        content = self.with_the_rest(d, ident, content)
+        stays = self.staying(d, ident, content)
+        for made in (content, {**content, **stays}) if content != given or stays else ():      # what may be found, also after a stop
+            if self.oracle.by.get(key(made)) is None:
+                number = self.oracle.add(made, {self.oracle.at.get(d, 0), self.oracle.known(given) or 0}, d, f"{d} chose version {ident[:8]}")
+                self.oracle.nodes[number].been.clear()
+                self.oracle.nodes[number].free = "only a choice yet"
         done = self.adapter.pick(d, ident)
         self.count[f"pick {done}"] += 1
         if done == "refused":                   # the version was deleted meanwhile, or its database is elsewhere
@@ -737,12 +775,59 @@ class World:
         if done and self.adapter.read(d) is not None:
             turned, seen, before = before, self.adapter.read(d), self.oracle.at.get(d, 0)
             self.oracle.any_base = True
+            for rel, now in stays.items():
+                here, theirs = seen.get(rel) or self.adapter.named(d).get(rel), content[rel]
+                if here == now:
+                    content = {**content, rel: now}
+                    self.count["not held, stays"] += 1
+                elif here != theirs or not any(theirs in self.adapter.large(e) for e in self.devices):
+                    if "not-held" not in ACCEPT:
+                        raise Fault("not-held", f"Use This Version on {d}: the version knows of {rel} and its device never had it ({theirs}, on no device), "
+                                                f"so {now} stays, but the state is\n      {show(seen)}, with {rel} = {here}")
+                else:
+                    self.count["not held, but the version's own is there"] += 1
+            if (number := self.oracle.by.get(key(content))) is not None and self.oracle.nodes[number].free == "only a choice yet":
+                self.oracle.nodes[number].free = ""
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
-            self.oracle.found(d, seen, "Use This Version")
-            self.turned = [row for row in self.turned if row[0] != content] + ([(turned, self.oracle.at[d])] if turned and turned != content and not fault else [])
+            if content != given and (number := self.oracle.by.get(key(content))) is not None:
+                self.oracle.at[d] = number
+                self.oracle.nodes[number].been.add(d)
+            else:
+                self.oracle.found(d, seen, "Use This Version")
+            self.turned = [row for row in self.turned if row[0] != given] + ([(turned, self.oracle.at[d])] if turned and turned != given and not fault else [])
             for other_one in {before, self.oracle.account} - {self.oracle.at[d]}:       # what it takes the place of, here and there
                 self.oracle.after.setdefault(self.oracle.at[d], set()).add(other_one)
+
+    def names_files(self, content: Content) -> bool:
+        """40: whether a version says anything about the folder: it names files, or that the person deleted the last one."""
+        if getattr(self.adapter, "dconf", None) is None or set(content) - {SETTINGS}:
+            return True
+        todo, seen = [self.oracle.known(content)], set()
+        while todo:                             # back through the states without files, to the person's deletion if there was one
+            at = todo.pop()
+            if at is None or at in seen or set(self.oracle.nodes[at].content) - {SETTINGS}:
+                continue
+            if self.oracle.nodes[at].how.endswith(", cleared"):
+                return True
+            seen.add(at)
+            todo += self.oracle.nodes[at].parents
+        return False
+
+    def with_the_rest(self, d: str, ident: str, content: Content) -> Content:
+        """40: a version without files that the person didn't empty decides about the settings only; the files stay as they are."""
+        if self.names_files(content):
+            return content
+        self.count["a version with settings only"] += 1
+        here = self.oracle.content(d) if self.adapter.read(d) else next(iter(self.adapter.account()), {})
+        return {**{rel: value for rel, value in here.items() if rel != SETTINGS}, **content}
+
+    def staying(self, d: str, ident: str, content: Content) -> Content:
+        """40a: the large files in use under a name the version knows, though the device that made it never had the one it names."""
+        maker = self.adapter.kept(d).get(ident, ("",))[0]
+        here = self.oracle.content(d)
+        return {rel: here[rel] for rel, value in content.items() if is_large(value) and maker in self.had and value not in self.had[maker]
+                and is_large(here.get(rel, "")) and here[rel] != value}
 
     def free(self, content: Content, why: str, ident: str = "") -> None:
         """This state, and those it was made from, unless they are somewhere else."""
@@ -829,10 +914,33 @@ class World:
                 if not self.bad and not self.ever_lost and not self.h["old"]:
                     raise Fault("large-gone", f"{where}: {holder} names {sorted(missing)}, and no device has it\n      {show(content)}")
         self.oracle.safe(present, self.lost, set(self.h["old"]), where)
+        self.kept_all(present, where)
         self.only_copies(present, there, where)
         if self.h["profile"] in OFFERS:
             for d in sorted(self.synced):
                 self.check_offers(d, where)
+
+    def kept_all(self, present, where: str) -> None:
+        """45 e, for every kind of file, every place and every size: every content the account ever held is in some device's folder,
+        in the account's state or in a version, until the sweep of 45 d takes it by its age (every automatic version of the last
+        72 hours, then the newest of each day for 30 days), or a person deletes the version, or its notice was seen 90 days ago,
+        or only the Hub had it and the Hub was put back. Of 45 d the judge checks the 72 hours, and that a newer one stays."""
+        account = {v for content in self.adapter.account() for v in content.values()}
+        self.held |= account
+        self.may_go -= account
+        listed = {ident: content for d in self.devices if d not in self.lost and d not in self.old for ident, content, _seen in self.adapter.versions(d)}
+        autos = self.adapter.automatic()
+        for ident in autos & set(listed):
+            self.autos.setdefault(ident, (self.now, listed[ident]))
+        gone = {ident: self.autos.pop(ident) for ident in list(self.autos) if ident not in listed}
+        for at, content in gone.values():
+            # the newest of each day by the device's clock, which the judge doesn't know: one kept later is still there
+            if self.now - at > 72 * HOUR and (self.now - at > 30 * DAY or any(other_at > at for other_at, _c in self.autos.values())):
+                self.may_go |= set(content.values())
+        there = {v for _w, content in present for v in content.values()}
+        if missing := self.held - there - self.may_go:
+            raise Fault("not-kept", f"{where}: the account held {sorted(missing)}, which is in no folder, not in the account and in no version\n" +
+                        "\n".join(f"      {w}: {show(c)}" for w, c in present))
 
     def only_copies(self, present, there: set[str], where: str) -> None:
         """31c: the only copy of a large file goes by the person's Delete alone, and it can be reached as long as it is there."""
@@ -852,7 +960,10 @@ class World:
 
     def expire(self) -> None:
         """Decision 11: the newest version of each device never goes by time."""
-        listed = {i: row for d in self.devices if d not in self.lost and d not in self.old for i, row in self.adapter.kept(d).items()}
+        live = [d for d in self.devices if d not in self.lost and d not in self.old]
+        autos = self.adapter.automatic()
+        listed = {i: row for d in live for i, row in self.adapter.kept(d).items() if i not in autos}
+        self.decides |= {i for d in live for i, content, _seen in self.adapter.versions(d) if i not in self.decides and self.names_files(content)}
         for ident, row in listed.items():               # kept again: its dates start again (29), and it is its device's newest
             if self.kept_at.get(ident) != row[1]:
                 if ident in self.kept_at:
@@ -862,11 +973,12 @@ class World:
             self.kept_at[ident] = row[1]
         self.newest |= {ident: (row[0], self.order[ident]) for ident, row in listed.items()}
         for ident, (device, at) in self.newest.items():
-            if any(other != ident and row[0] == device and self.order[other] > at for other, row in listed.items()):
+            if any(other != ident and row[0] == device and self.order[other] > at and (other in self.decides or ident not in self.decides) for other, row in listed.items()):
                 self.superseded.add(ident)
         for ident, (at, content) in list(self.seen_at.items()):
             if self.now - at > 89 * DAY and (ident in self.superseded or "newest-goes" in ACCEPT):
                 self.free(content, "90 days after its notice was seen", ident)
+                self.may_go |= set(content.values())
                 if self.now - at > 120 * DAY and not self.dirty:
                     del self.seen_at[ident]
 
@@ -972,6 +1084,7 @@ class Ideal:
     def status(self, d): return "", ""
     def other(self, d): return None
     def kept(self, _d): return {i: (v["device"], v["at"]) for i, v in self.kept_.items()}
+    def automatic(self): return {i for i, v in self.kept_.items() if v.get("auto")}
 
     def used(self, d) -> None:
         self.dev[d]["used"] = (self.w.now, d, self.w.boot[d])
@@ -1021,6 +1134,7 @@ class Ideal:
         if d in self.w.open:
             return "refused"
         content = self.kept_[ident]["content"]
+        content = {**content, **self.w.staying(d, ident, content)}
         if self.read(d) is not None:
             self.keep(self.virtual(d), d)
         self.put(d, content)
@@ -1038,14 +1152,18 @@ class Ideal:
     def large(self, d):
         return self.dev[d]["store"] | {v for v in (self.read(d) or {}).values() if is_large(v)}
 
-    def keep(self, content: Content, d: str) -> None:
+    def keep(self, content: Content, d: str, auto: bool = False) -> None:
         if content and not any(v["content"] == content for v in self.kept_.values()):
             self.next += 1
-            self.kept_[f"v{self.next}"] = {"content": content, "seen": 0, "device": d, "at": self.w.now}
+            self.kept_[f"v{self.next}"] = {"content": content, "seen": self.w.now if auto else 0, "device": d, "at": self.w.now, "auto": auto}
 
     def virtual(self, d) -> Content:
         me = self.dev[d]
         return {**{r: v for r, v in (me.get("missing") or {}).items() if r not in (me["folder"] or {})}, **(me["folder"] or {})}
+
+    def named(self, d) -> Content:
+        """The large files its state names and it hasn't."""
+        return {r: v for r, v in self.virtual(d).items() if r not in (self.read(d) or {})}
 
     def when(self, used):
         """What the other devices can know about a use: its time, if its device was in touch with the server in the same run."""
@@ -1107,6 +1225,8 @@ class Ideal:
             me["base"], me["based"] = head, me["ident"]
             return False
         if act != "TAKE":
+            if head and set(head["content"].values()) - set(content.values()):
+                self.keep(head["content"], head["device"], auto=True)      # 45 a
             self.next += 1
             before = [u for u in (me["used"], base and base["used"]) if u]
             self.head = {"id": f"s{self.next}", "content": dict(content), "parent": head["id"] if head else "", "device": d,

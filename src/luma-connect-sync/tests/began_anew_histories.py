@@ -4,7 +4,9 @@
 Three devices, one change at a time, the library one of db_shapes. A reset (new file or the same inode; empty, with the app's own rows
 or with a few new ones; any of the other files unchanged; another device ahead or not) never reaches another device if half of the rows are gone (of an app that writes new files, most): the
 account's state comes back, what was there is a version, said once. Any other use arrives and says nothing, unless most of a
-library that is written as a new file is gone (where a device sees that for the first time, it may come back). Nothing is ever nowhere."""
+library that is written as a new file is gone (a small one that is all there is may come back the first two times a device sees that). Nothing is ever nowhere: of a library
+too small to tell, what a reset takes away is a version, too. Decision 45 e: whatever the change, every row the account held is in a folder,
+the account's state or a version."""
 from __future__ import annotations
 
 import collections
@@ -13,6 +15,7 @@ import multiprocessing
 import random
 import sqlite3
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -21,6 +24,20 @@ import db_shapes as shapes  # noqa: E402
 import test_appdata_began_anew as rig  # noqa: E402
 
 APPS = ("Notes", "Tasks", "Feeds", "History", "Queue", "Keys", "Cards", "Counter", "Prefs")
+
+
+def row_set(data: bytes) -> set:
+    """Every row of a library, by table (decision 45: a row is the content of a database the code can read)."""
+    if not data:
+        return set()
+    with tempfile.TemporaryDirectory() as place:
+        (Path(place) / "one.db").write_bytes(data)
+        try:
+            with contextlib.closing(sqlite3.connect(Path(place) / "one.db")) as db:
+                return {(table, tuple(row)) for table, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE '%VIRTUAL%'").fetchall()
+                        for row in db.execute(f'SELECT * FROM "{table}"').fetchall()}
+        except sqlite3.Error:
+            return set()
 
 
 def rows(path: Path) -> int:
@@ -38,18 +55,24 @@ class World(rig.BeganAnew):
         app = shapes.APPS[name](min(shapes.APPS[name].size, rng.choice((60, 200))))
         stayed = rng.sample(tuple(rig.OTHERS), rng.randint(0, 3))
         log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
-        self.start(app, stayed, rng.randint(2, 5), how, wal)
-        devices, told = {"a": self.a, "b": self.b}, 0
+        self.start(app, stayed, uses := rng.randint(2, 5), how, wal)
+        devices, told, saves = {"a": self.a, "b": self.b}, {row["id"] for row in self.told()}, {"a": 0, "b": uses}       # what each saw of how the app saves: 2 is enough
         at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
 
         def notices() -> int:
-            return len(self.told())
+            """The new ones. A version that is just what is in use isn't listed, and is there again once that changes."""
+            new = {row["id"] for row in self.told()} - told
+            told.update(new)
+            return len(new)
         for step in range(rng.randint(3, 9)):
             d = rng.choice("ab")
             here, others = devices[d], [devices[key] for key in devices if key != d]
             before, kind = self.files(here), rng.choices(("use", "all", "some", "most", "reset"), (5, 1, 1, 1, 4))[0]
             if app.size < 10 and kind in ("some", "most"):
                 kind = "use"
+            had = rows(at[d])
+            if kind == "all" and not had:
+                kind = "use"                    # else nothing changes but the bytes
             if kind == "reset":
                 ahead = rng.random() < .3
                 if ahead:
@@ -71,21 +94,39 @@ class World(rig.BeganAnew):
                               else (app.edit(db, rng), app.add(db, rng, rng.randint(1, 3))), how)
                 log.append(f"{d}: {kind}")
                 self.used(here)
-            mine, kept = self.files(here), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            mine, kept = self.files(here), {row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))}
             self.sync(here, *others, here, *others)
             self.sync(self.b)
-            now, theirs, after, versions = self.files(here), [self.files(one) for one in others], notices(), len(self.b.appdata.versions(self.b.target(rig.APP)))
+            now, theirs, after = self.files(here), [self.files(one) for one in others], notices()
+            gained = len({row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))} - kept)
             if any(one != now for one in theirs):
                 faults.append(f"{step} apart")
             what = "taken back" if now == before and mine != before else "goes out" if now == mine else "mixed"
-            count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after - told}"] += 1
-            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after != told):
-                faults.append(f"{step} {kind}: {what}, told {after - told}")
+            count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after}"] += 1
+            # 43 d, 44 a: a small library that is all there is, saved as a new file: the first two times a device sees that, it
+            # can't be told from one begun anew, so it is a version, and said.
+            early = how != "in place" and not stayed and had < 16 and saves[d] < 2 and (what, after, gained) == ("taken back", 1, 1)
+            # 43, known limits: 16 rows fewer in a new file, before a device knows that the app saves like that, are what a library that came with the app has
+            # when it is begun anew: a change, with a version, and said.
+            early = early or kind == "some" and how != "in place" and saves[d] < 2 and (what, after, gained) == ("goes out", 1, 1)
+            if kind != "reset":
+                saves[d] += kind != "most"
+            elif same and saves[d] < 2:
+                saves[d] = 0
+            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after) and not early:
+                faults.append(f"{step} {kind}: {what}, told {after}")
             again = kind == "reset" and not more and any("reset, 0" in one for one in log[:-1])      # the same empty library is one version
-            if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and versions > kept) \
-                    and (what != "taken back" or after != told + 1 and not again):
-                faults.append(f"{step} reset: {what}, told {after - told}")
-            told = after
+            if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and gained) \
+                    and (what != "taken back" or after != 1 and not again):
+                faults.append(f"{step} reset: {what}, told {after}")
+            # 45 e: whatever the kind of change, the way the app saves and the size: every row the account held is in a folder,
+            # in the account's state or in a version.
+            gone = row_set(before.get(rig.DB, b"")) - row_set(now.get(rig.DB, b"")) - {row for one in theirs for row in row_set(one.get(rig.DB, b""))}
+            for row in self.b.appdata.versions(self.b.target(rig.APP)) if gone else ():
+                if (place := Path(self.b.appdata.open_version(self.b.target(rig.APP), row["id"])) / rig.DB).is_file():
+                    gone -= row_set(place.read_bytes())
+            if gone:
+                faults.append(f"{step} {kind}: {len(gone)} of the account's rows are in no folder and in no version")
             if faults:
                 break
         return faults, log, count

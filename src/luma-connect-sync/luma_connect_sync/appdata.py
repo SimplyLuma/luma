@@ -678,7 +678,10 @@ class AppData(Journal, Versions, OldPlace):
                 uploads.close()
         return {**clean, "_blobs": pieces, "_snapshot": hashlib.sha256(body).hexdigest()[:32], "_parent": parent}
 
-    def publish(self, target: Target, snapshot: str, manifest: dict) -> bool:
+    def publish(self, target: Target, snapshot: str, manifest: dict, notice: bool = False) -> bool:
+        """The one place where a state becomes the account's. What it replaces is kept first wherever it held anything this one
+        lacks (45 a): the head, or before the first state in the new place, the old place's (decision 1). ``notice``: the person
+        hears of it (45 b); else it is kept automatically."""
         head = {"snapshot": snapshot, "parent": manifest.get("_parent"), "manifest": manifest["_blobs"], "device": self.device,
                 "owner": target.owner, "device_name": self.device_name, "created": manifest["created"],
                 "version_date": manifest.get("version_date", 0), "version": manifest.get("version", ""), "state": manifest.get("state", ""), "old": self.info(target.app).get("old"),
@@ -686,6 +689,9 @@ class AppData(Journal, Versions, OldPlace):
                 "bytes": travels(manifest)}
         if last := self._head(target.zone)[1]:
             head["line"] = [last["snapshot"], *(last.get("line") or [])][:LINE]
+            self._keep_replaced(target, last, manifest, notice)
+        elif old := self._old_copy(target):
+            self._keep_replaced(target, old, manifest, notice, target.old_zone)
         self._note(target, manifest, snapshot, _inode(target.folder), self._uses, sent=True)
         ok, _current = self.engine.save(target.zone, "head", head)
         return ok
@@ -1295,16 +1301,11 @@ class AppData(Journal, Versions, OldPlace):
         rows = {rel: row for rel, row in self._rows(target).items() if rel in was and row[0] == was[rel].get("c")}
         return {replaced_library([*row, renews.get(rel)], now[rel], sum(one[3] for one in rows.values())) for rel, row in rows.items() if rel in now and now[rel][0] != row[0]}
 
-    def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
-        """Whether the account's state is kept before this one takes its place, and why: most of the files or of a database
-        are gone ("most", which is told; "much", when that was done in the app), what goes out is from another folder than was
-        synced last, or an older file takes a newer one's place (a copy put back)."""
-        now, gone, libraries = view(look, self.arch), self._gone(base, look), self._libraries(target, base, look)
-        if 2 * len(gone[0]) > gone[2] and not look["emptied"] or libraries & {"most", "anew", "small"} or shrunk_library(view(base, self.arch), now):
-            return "most"
-        return "much" if libraries & {"much", "tiny", "less"} else "older" if self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder)) or any(
-            entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
-            for rel, entry in view(base, self.arch).items()) else ""
+    def _tells(self, target: Target, base: dict, look: dict) -> bool:
+        """Whether the person hears that the account's state was replaced (45 b): most of the files or of a database are gone. It
+        is kept in any case where it held something the new one lacks (publish)."""
+        gone, libraries = self._gone(base, look), self._libraries(target, base, look)
+        return 2 * len(gone[0]) > gone[2] and not look["emptied"] or bool(libraries & {"most", "anew", "small"}) or shrunk_library(view(base, self.arch), view(look, self.arch))
 
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
@@ -1546,7 +1547,10 @@ class AppData(Journal, Versions, OldPlace):
                 unseen -= {unit_of(rel) for rel in self.left_out(target, view(base, self.arch))}
                 base = without(base, unseen)    # type: ignore[arg-type]
             look = self.look(target, base)
-            if base and self._fresh(target, base, look):
+            began = bool(base) and self._fresh(target, base, look)       # type: ignore[arg-type]
+            if began and info.get("taken_back") == base_id:
+                began = False                   # 45 c: taken back once; the same again goes out, without another notice
+            if began:
                 self.local.delete(f"merged:{app}")      # that was in the folder that is gone
                 base, look = None, self.look(target, None)
             elif base:
@@ -1613,16 +1617,15 @@ class AppData(Journal, Versions, OldPlace):
             if choice.keep == "local" and head:
                 self._tell_old(target, head)        # the old state this folder comes from is in what was kept
             if choice.act is Act.SEND:
-                if not choice.keep and base and not base.get("chosen") and not base.get("given") and head and (older := self._replaces_older(target, base, look)):
-                    self._keep_state(target, {**self.remote_manifest(target, head), "_blobs": head["manifest"],
-                                              "_device_name": head.get("device_name")}, winner=self.device_name, notice=older == "most")
+                notice = bool(not choice.keep and base and not base.get("chosen") and not base.get("given") and head and info.get("taken_back") != base_id
+                              and self._tells(target, base, look))      # type: ignore[arg-type]
                 if label == target.old_zone:
                     self._note_old(target, source, remote)                                  # type: ignore[arg-type]
                 self.set_info(app, since_new=(head or {}).get("since") or self.now())
                 snapshot, manifest = self.snapshot(target, (head or {}).get("snapshot"), {**(base or {}), **({"state": head.get("state")} if head else {})}
                                                    if base or head else None, version_date, version, look,
                                                    remote if fresh_head and label == target.zone else None)
-                if self.publish(target, snapshot, manifest):
+                if self.publish(target, snapshot, manifest, notice):
                     again = False
                     self._adopt_state(target, self._head(target.zone)[1], manifest, manifest)      # type: ignore[arg-type]
                     base_id, base = snapshot, self.base_manifest(target)
@@ -1644,7 +1647,7 @@ class AppData(Journal, Versions, OldPlace):
                     portal_secrets.restore(self.engine, self.local, target)
                 base_id, base = self.info(app)["base"], self.base_manifest(target)
                 if choice.act is Act.TAKE and label == target.zone:
-                    self.set_info(app, use_synced=self._uses, line=head.get("line") or [])     # type: ignore[union-attr]
+                    self.set_info(app, use_synced=self._uses, line=head.get("line") or [], **({"taken_back": base_id} if began else {}))     # type: ignore[union-attr]
                     self._state(app, "synced", reason="", from_device=source.get("device_name") or source.get("device"))        # type: ignore[union-attr]
         return self._state(app, "waiting")
 

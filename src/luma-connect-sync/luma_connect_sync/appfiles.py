@@ -335,8 +335,7 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     """What became of a database, by how much of what was in it is gone:
     "anew": the app made a new one. "small": the same, but it had few rows, so it says nothing alone; "tiny": and it has more
     than half as many; "less": and most of them are still there (an app's own first rows), or the app always writes new files.
-    "most": most of it, in another file. "much": most of it, deleted in the same one, or a part, in another one, that may be
-    all the person had, or nobody can read it any more. "" else.
+    "most": most of it, in another file (told). "" else: what it lost is in the state that is kept anyway (45 a).
     ``known``, ``now``: [content, which file, some rows, how many, changes counted, size, what was in the new files the app
     was seen to save it as (AppData._remember_rows)]; ``whole``: the rows of all the app's databases.
 
@@ -346,7 +345,7 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     if not known or not known[2] or now is None:
         return ""
     if now[2] is None:
-        return "much" if known[3] >= ENOUGH else ""
+        return ""
     had, has, (count, size, renews), (counts, sizes) = known[3], now[3], known[4:7], now[4:6]
     left = share(known[2], now[2]) if now[2] else 0.0
     if left is None:
@@ -357,13 +356,11 @@ def replaced_library(known: list | None, now: list | None, whole: int) -> str:
     proven = count is not None and counts is not None and counts < count and not (renews and count <= 4) or not renews and other     # a file just written counts 1 to 4
     if had < ENOUGH:
         if left == 1 or not (proven and not renews or other and has < had and left <= 0.5):
-            return "much" if fewer and had >= 4 else ""
+            return ""
         return "less" if left > 0.5 or renews and not fewer else "small" if fewer and had >= 4 else "tiny"
     if fewer and (proven or other and left <= FEW and 2 * had >= whole):
         return "anew"
-    if proven and has + ENOUGH <= had or fewer and (other or sizes < size):
-        return "most"
-    return "much" if fewer or proven and (left < 0.5 or has < had and left < 1) or other and has + ENOUGH <= had else ""
+    return "most" if proven and has + ENOUGH <= had or fewer and (other or sizes < size) else ""
 
 
 def shrunk_library(before: dict[str, dict], now: dict[str, dict]) -> bool:
@@ -372,6 +369,32 @@ def shrunk_library(before: dict[str, dict], now: dict[str, dict]) -> bool:
     had = {rel: entry["s"] for rel, entry in before.items() if entry["t"] == "f" and not entry.get("k") and not entry.get("arch") and not LOGS.search(rel)}
     return any(size >= 1024 and 2 * size > sum(had.values()) and now.get(rel, {}).get("t") == "f" and 8 * now[rel]["s"] <= size
                for rel, size in had.items())
+
+
+def _held(manifest: dict | None):
+    """What a state holds (45 a), each with the bytes that hold it as well: a database by what is in it (its content id: a log or
+    another layout of the same rows is no other content) or by the bytes of its file and log, any other file by its bytes, a link
+    by where it points, each part of the settings by its text. Wherever it lies."""
+    for rows in ((manifest or {}).get("files") or {}, *((manifest or {}).get("arch_files") or {}).values()):
+        for rel, entry in rows.items():
+            if entry["t"] == "d" or unit_of(rel) != rel and (rows.get(unit_of(rel)) or {}).get("c"):
+                continue
+            if entry["t"] == "l":
+                yield "l:" + entry["to"], ()
+            elif entry.get("c"):
+                yield entry["c"], tuple(rows[one]["h"] for one in (rel, rel + "-wal", rel + "-journal") if (rows.get(one) or {}).get("t") == "f")
+            else:
+                yield entry["h"], ()
+    for path, dump in ((manifest or {}).get("dconf") or {}).items():
+        if dump.strip():
+            yield f"dconf:{path}:{hashlib.sha256(dump.encode()).hexdigest()}", ()
+
+
+def lacks(before: dict | None, after: dict | None) -> bool:
+    """Whether ``after`` lacks any content of ``before``: then ``before`` is kept when ``after`` takes its place in the account."""
+    have = {one for content, members in _held(after) for one in (content, *members)}
+    have |= {entry["h"] for rows in ((after or {}).get("files") or {}, *((after or {}).get("arch_files") or {}).values()) for entry in rows.values() if entry["t"] == "f"}
+    return any(content not in have and not (members and set(members) <= have) for content, members in _held(before))
 
 
 def travels(manifest: dict) -> int:

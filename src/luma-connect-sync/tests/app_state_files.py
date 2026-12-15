@@ -26,7 +26,7 @@ from unittest import mock
 from app_state_histories import START, Killed
 from app_state_model import DB, SETTINGS, Content, Fault, as_db, is_db, is_large
 from fake_hub import FakeHub, serve
-from harness import OWNER, enrol_fake, temporary_root
+from harness import OWNER, enrol_fake, remove_root, temporary_root
 
 APP, LIMIT = "org.example.App", 150_000
 MODULES = ("account", "appdata", "apps", "engine", "hub", "keystore", "portal_secrets")
@@ -238,11 +238,8 @@ class Files:
         if hasattr(self, "server"):
             server = self.server                # its loop looks only twice a second whether to end
             threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
-        for path in self.root.rglob("saves") if hasattr(self, "root") else ():
-            with contextlib.suppress(OSError):
-                path.chmod(0o700)
         if hasattr(self, "root"):
-            shutil.rmtree(self.root, ignore_errors=True)
+            remove_root(self.root)
 
     # -- time: every device has a clock of its own; the server's is right
     def clock(self) -> float:
@@ -415,6 +412,13 @@ class Files:
         return {path.read_bytes().split(b"\n")[0].decode() for path in (*(folder / "data").rglob("*.iso"), *folder.parent.glob(f".{APP}.luma-sync-large/*"))
                 if path.is_file() and path.stat().st_size > LIMIT and path.read_bytes()[:1] == b"L"}
 
+    def named(self, d) -> Content:
+        """The large files the state in use on this device names without their being in its folder."""
+        module, target = self.pkg[d].appdata, self.target(d)
+        rows = module.view(module.passed_on(self.dev[d].appdata.base_manifest(target)), self.dev[d].appdata.arch)
+        return {self.plain.get(rel, rel): self.tokens.get(entry["h"], "?") for rel, entry in rows.items()
+                if entry.get("large") and not (target.folder / rel).is_file()}
+
     def own(self, d) -> str:
         path = self.folder(d) / "cache/thumbs"
         return "" if d in self.fresh else path.read_text() if path.exists() else "gone"
@@ -429,10 +433,16 @@ class Files:
         self.hidden = bool(head) and content is None        # there is one, with a database that is on no device any more
         return [content] if content is not None else []
 
-    def zone(self, dev, target) -> bool:
-        if dev.engine.zone(target.zone, create=False) is None:
+    def in_the_old_place(self) -> Content | None:
+        """What the old place has, read as a device that was just added would."""
+        watch, target = self.dev["Watch"], self.target("Watch")
+        old = self.zone(watch, target, target.old_zone) and watch.appdata._old_copy(target)
+        return self.assembled(watch, target, old, target.old_zone) if old else None
+
+    def zone(self, dev, target, label: str = "") -> bool:
+        if dev.engine.zone(label or target.zone, create=False) is None:
             return False
-        dev.engine.fetch(target.zone)
+        dev.engine.fetch(label or target.zone)
         return True
 
     def state_in(self, dev, target, record: dict) -> Content | None:
@@ -442,12 +452,12 @@ class Files:
         except dev.hub_error as error:
             raise Fault("missing-piece", f"a state in the account can't be read any more: {error.code or error}") from None
 
-    def assembled(self, dev, target, record: dict) -> Content | None:
+    def assembled(self, dev, target, record: dict, label: str = "") -> Content | None:
         if record["snapshot"] not in self.cache:
-            manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}), self.root / "whole"
+            manifest, place = dev.appdata.remote_manifest(target, {**record, "owner": target.owner}, label or target.zone), self.root / "whole"
             shutil.rmtree(place, ignore_errors=True)
             place.mkdir()
-            zone, large, pieces = dev.engine.zone(target.zone, create=False)["zone"], {}, {}
+            zone, large, pieces = dev.engine.zone(label or target.zone, create=False)["zone"], {}, {}
             for rel, entry in sorted(manifest["files"].items()):
                 if entry["t"] != "f":
                     continue
@@ -488,6 +498,12 @@ class Files:
             if content is not None:
                 out.append((entry["id"], content, bool(entry["seen"])))
         return out
+
+    def automatic(self) -> set[str]:
+        """The versions kept because a state replaced the account's (45 a), not for a person."""
+        if self.name == "today" or not self.zone(self.dev["Watch"], self.target("Watch")):
+            return set()
+        return {state for state, row in self.dev["Watch"].appdata._versions(self.target("Watch")).items() if row.get("auto")}
 
     def kept(self, d) -> dict[str, tuple[str, int]]:
         if self.name == "today" or d in self.w.old or not self.zone(self.dev["Watch"], self.target("Watch")):
