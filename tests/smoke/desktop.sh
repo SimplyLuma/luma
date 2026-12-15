@@ -682,18 +682,29 @@ check 'APK MIME integration' grep -Fq application/vnd.android.package-archive \
 check 'APK installer broker' test -f \
   /usr/share/dbus-1/services/org.projectluma.ApplicationInstaller1.service
 fi
-check_value '12-hour clock default' \
-  /org/gnome/desktop/interface/clock-format "'12h'"
+check_value 'clock format follows the locale (no system default)' \
+  /org/gnome/desktop/interface/clock-format ""
 
 gdm_clock_format=$(DCONF_PROFILE=gdm XDG_CONFIG_HOME="$empty_config" \
   dconf read /org/gnome/desktop/interface/clock-format)
-if [ "$gdm_clock_format" = "'12h'" ]; then
-  printf 'PASS  Prairie GDM 12-hour clock default\n'
+if [ -z "$gdm_clock_format" ]; then
+  printf 'PASS  Prairie GDM clock format follows the locale\n'
 else
-  printf 'FAIL  Prairie GDM 12-hour clock default (expected %s, got %s)\n' \
-    "'12h'" "${gdm_clock_format:-<empty>}"
+  printf 'FAIL  Prairie GDM clock format follows the locale (expected no default, got %s)\n' \
+    "$gdm_clock_format"
   failures=$((failures + 1))
 fi
+for clock_locale in en_US.UTF-8:12h pt_BR.UTF-8:24h; do
+  clock_expected="'${clock_locale#*:}'"
+  clock_actual=$(LC_ALL=${clock_locale%%:*} GSETTINGS_BACKEND=memory \
+    gsettings get org.gnome.desktop.interface clock-format 2>/dev/null)
+  if [ "$clock_actual" = "$clock_expected" ]; then
+    printf 'PASS  %s clock format is %s\n' "${clock_locale%%:*}" "$clock_expected"
+  else
+    printf 'FAIL  %s clock format (expected %s, got %s)\n' "${clock_locale%%:*}" "$clock_expected" "${clock_actual:-<empty>}"
+    failures=$((failures + 1))
+  fi
+done
 
 gdm_audible_bell=$(DCONF_PROFILE=gdm XDG_CONFIG_HOME="$empty_config" \
   dconf read /org/gnome/desktop/wm/preferences/audible-bell)

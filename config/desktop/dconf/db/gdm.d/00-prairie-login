@@ -1,8 +1,6 @@
 # Prairie greeter defaults. These apply to GDM's separate dconf profile and
-# remain unlocked; the authenticated user's own clock preference is separate.
-
-[org/gnome/desktop/interface]
-clock-format='12h'
+# remain unlocked. The greeter's clock format follows the system locale
+# (clock-format's localized schema default: 12h for en_US, 24h for pt_BR).
 
 [org/gnome/desktop/wm/preferences]
 # The greeter runs its own Mutter session, so it reads this dconf profile

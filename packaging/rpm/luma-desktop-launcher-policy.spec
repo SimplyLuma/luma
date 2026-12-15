@@ -186,6 +186,10 @@ rm -rf "$check"
 %{_userunitdir}/default.target.wants/luma-default-apps-migration.service
 
 %changelog
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- No system clock-format default: the clock follows the locale's format
+  (12h for en_US, 24h for pt_BR) until the person picks one.
+
 * Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-34
 - The power button belongs to GNOME Shell: media-keys power-static is empty
   and power-button-action is 'suspend' (Sleep). A short press sleeps,

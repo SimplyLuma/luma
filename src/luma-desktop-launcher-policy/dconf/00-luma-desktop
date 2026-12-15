@@ -36,7 +36,8 @@ shelf-padding=14
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
 gtk-theme='Luma'
-clock-format='12h'
+# clock-format is left to its localized schema default, so the clock follows
+# the person's region (12h for en_US, 24h for pt_BR) until they pick one.
 clock-show-date=true
 clock-show-weekday=true
 # Figtree is Luma's interface and proportional document face. Monospace stays
