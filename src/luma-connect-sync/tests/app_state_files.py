@@ -499,6 +499,12 @@ class Files:
                 out.append((entry["id"], content, bool(entry["seen"])))
         return out
 
+    def automatic(self) -> set[str]:
+        """The versions kept because a state replaced the account's (45 a), not for a person."""
+        if self.name == "today" or not self.zone(self.dev["Watch"], self.target("Watch")):
+            return set()
+        return {state for state, row in self.dev["Watch"].appdata._versions(self.target("Watch")).items() if row.get("auto")}
+
     def kept(self, d) -> dict[str, tuple[str, int]]:
         if self.name == "today" or d in self.w.old or not self.zone(self.dev["Watch"], self.target("Watch")):
             return {}

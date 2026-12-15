@@ -288,6 +288,9 @@ class World:
         self.hub_saved: tuple | None = None
         self.hub_lost: tuple[int, int] | None = None    # the account's state when the Hub went back, and how many uses there were
         self.by_person: set[int] = set()        # states the person made something in
+        self.held: set[str] = set()             # 45 e: every content the account's state ever held
+        self.may_go: set[str] = set()           # of those: what a person deleted with a version, an expiry, or a Hub put back may take
+        self.autos: dict[str, tuple[int, Content]] = {}     # automatic versions (45 a) -> when they were first listed, what they hold
         adapter.start(self)
 
     def run(self) -> None:
@@ -420,6 +423,8 @@ class World:
         for node in self.oracle.nodes[1:]:
             if node.number not in there:
                 node.free = "only the Hub had it, and it was put back"
+        self.may_go |= self.held                # 23: what only the Hub had
+        self.autos.clear()
         content = next(iter(self.adapter.account()), {})
         number = self.oracle.known(content)
         if number is None:
@@ -730,6 +735,7 @@ class World:
         if what == "drop":
             self.adapter.drop(d, ident)
             self.free(content, "deleted by the person")
+            self.may_go |= set(content.values())
             return None
         if d in self.open:                      # refused in words, and nothing is touched under the app
             before = self.adapter.read(d)
@@ -742,7 +748,7 @@ class World:
             if other in self.lost | self.offline | self.old | set(self.bad) | self.dirty or other == d:
                 self.adapter.fault = "", 0
             else:
-                self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"))
+                self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"), self.may_go.update(content.values()))
         before, given = self.adapter.read(d), content
         content = self.with_the_rest(d, ident, content)
         stays = self.staying(d, ident, content)
@@ -908,10 +914,36 @@ class World:
                 if not self.bad and not self.ever_lost and not self.h["old"]:
                     raise Fault("large-gone", f"{where}: {holder} names {sorted(missing)}, and no device has it\n      {show(content)}")
         self.oracle.safe(present, self.lost, set(self.h["old"]), where)
+        self.kept_all(present, where)
         self.only_copies(present, there, where)
         if self.h["profile"] in OFFERS:
             for d in sorted(self.synced):
                 self.check_offers(d, where)
+
+    def kept_all(self, present, where: str) -> None:
+        """45 e, for every kind of file, every place and every size: every content the account ever held is in some device's folder,
+        in the account's state or in a version, until the sweep of 45 d takes it by its age (every automatic version of the last
+        72 hours, then the newest of each day for 30 days), or a person deletes the version, or its notice was seen 90 days ago,
+        or only the Hub had it and the Hub was put back."""
+        account = {v for content in self.adapter.account() for v in content.values()}
+        self.held |= account
+        self.may_go -= account
+        listed = {ident: content for d in self.devices if d not in self.lost and d not in self.old for ident, content, _seen in self.adapter.versions(d)}
+        autos = self.adapter.automatic()
+        for ident in autos & set(listed):
+            self.autos.setdefault(ident, (self.now, listed[ident]))
+        for ident, (at, content) in list(self.autos.items()):
+            if ident in listed:
+                continue
+            del self.autos[ident]
+            day = (at - START) // DAY
+            newer = any(other_at > at and (other_at - START) // DAY == day for other, (other_at, _c) in self.autos.items())
+            if self.now - at > 72 * HOUR and (self.now - at > 30 * DAY or newer):
+                self.may_go |= set(content.values())
+        there = {v for _w, content in present for v in content.values()}
+        if missing := self.held - there - self.may_go:
+            raise Fault("not-kept", f"{where}: the account held {sorted(missing)}, which is in no folder, not in the account and in no version\n" +
+                        "\n".join(f"      {w}: {show(c)}" for w, c in present))
 
     def only_copies(self, present, there: set[str], where: str) -> None:
         """31c: the only copy of a large file goes by the person's Delete alone, and it can be reached as long as it is there."""
@@ -932,7 +964,8 @@ class World:
     def expire(self) -> None:
         """Decision 11: the newest version of each device never goes by time."""
         live = [d for d in self.devices if d not in self.lost and d not in self.old]
-        listed = {i: row for d in live for i, row in self.adapter.kept(d).items()}
+        autos = self.adapter.automatic()
+        listed = {i: row for d in live for i, row in self.adapter.kept(d).items() if i not in autos}
         self.decides |= {i for d in live for i, content, _seen in self.adapter.versions(d) if i not in self.decides and self.names_files(content)}
         for ident, row in listed.items():               # kept again: its dates start again (29), and it is its device's newest
             if self.kept_at.get(ident) != row[1]:
@@ -948,6 +981,7 @@ class World:
         for ident, (at, content) in list(self.seen_at.items()):
             if self.now - at > 89 * DAY and (ident in self.superseded or "newest-goes" in ACCEPT):
                 self.free(content, "90 days after its notice was seen", ident)
+                self.may_go |= set(content.values())
                 if self.now - at > 120 * DAY and not self.dirty:
                     del self.seen_at[ident]
 
@@ -1053,6 +1087,7 @@ class Ideal:
     def status(self, d): return "", ""
     def other(self, d): return None
     def kept(self, _d): return {i: (v["device"], v["at"]) for i, v in self.kept_.items()}
+    def automatic(self): return {i for i, v in self.kept_.items() if v.get("auto")}
 
     def used(self, d) -> None:
         self.dev[d]["used"] = (self.w.now, d, self.w.boot[d])
@@ -1120,10 +1155,10 @@ class Ideal:
     def large(self, d):
         return self.dev[d]["store"] | {v for v in (self.read(d) or {}).values() if is_large(v)}
 
-    def keep(self, content: Content, d: str) -> None:
+    def keep(self, content: Content, d: str, auto: bool = False) -> None:
         if content and not any(v["content"] == content for v in self.kept_.values()):
             self.next += 1
-            self.kept_[f"v{self.next}"] = {"content": content, "seen": 0, "device": d, "at": self.w.now}
+            self.kept_[f"v{self.next}"] = {"content": content, "seen": self.w.now if auto else 0, "device": d, "at": self.w.now, "auto": auto}
 
     def virtual(self, d) -> Content:
         me = self.dev[d]
@@ -1193,6 +1228,8 @@ class Ideal:
             me["base"], me["based"] = head, me["ident"]
             return False
         if act != "TAKE":
+            if head and set(head["content"].values()) - set(content.values()):
+                self.keep(head["content"], head["device"], auto=True)      # 45 a
             self.next += 1
             before = [u for u in (me["used"], base and base["used"]) if u]
             self.head = {"id": f"s{self.next}", "content": dict(content), "parent": head["id"] if head else "", "device": d,
