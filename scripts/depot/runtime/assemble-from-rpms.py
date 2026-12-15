@@ -177,7 +177,12 @@ class LumaContainerBuilder(ContainerBuilder):
         if "flatpak-runtime-config" not in packages:
             packages = ["flatpak-runtime-config", *packages]
         package_str = " ".join(shlex.quote(p) for p in packages)
+        # The builder image installs only English (%_install_langs). Install every
+        # translation; the runtime's cleanup moves the non-English ones into its
+        # Locale extension, one subdirectory per language.
         install_sh = dedent(f"""\
+            echo '%_install_langs all' > /etc/rpm/macros.zz-luma-install-langs
+            trap 'rm -f /etc/rpm/macros.zz-luma-install-langs' EXIT
             for i in /proc /sys /dev /var/cache/dnf ; do
                 mkdir -p {installroot}/$i
                 mount --rbind $i {installroot}/$i
