@@ -78,10 +78,11 @@ index 932bd7d..d7a8f9a 100644
    const char *real = act_user_get_real_name (me);
    cc_luma_fixture_publish_string (p->model, "myName", real && *real ? real : act_user_get_user_name (me));
    cc_luma_fixture_publish_string (p->model, "me.user", act_user_get_user_name (me));
-@@ -480,6 +508,7 @@ people_stop (gpointer state)
+@@ -480,6 +508,8 @@ people_stop (gpointer state)
    if (me) g_signal_handlers_disconnect_by_data (me, p);
    g_signal_handlers_disconnect_by_data (p->manager, p);
    g_clear_object (&p->manager);
++  if (p->fp) g_signal_handlers_disconnect_by_data (p->fp, p);
 +  g_clear_object (&p->fp);
    g_free (p->selected);
    g_free (p);
@@ -178,7 +179,7 @@ index 0905807..8d6402b 100644
  .cs-sheet.tv label.cs-q { margin-top: 13.5px; font-size: 19.5px; line-height: 30px; }
  .cs-capture .cs-sheet .cs-ico.cs-spin image { animation: none; }
 +
-+/* The stock fingerprint enrollment dialog presented from Users (patch 0129).
++/* The stock fingerprint enrollment dialog presented from Users (patch 0134).
 + * The Settings sheet vocabulary (cs-sheet): opaque sheet surface, hairline,
 + * soft shadow, 22 px radius, and the sheet title follows cs-h2 metrics. A
 + * bottom drawer rounds its top corners; the floating card rounds all four. */
