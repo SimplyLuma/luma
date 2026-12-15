@@ -843,9 +843,16 @@ class Sync:
             self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
 
     def _older_names(self) -> list[str]:
-        """_older_devices() for State(), which answers whatever the Hub does."""
+        """_older_devices() for State(), which answers whatever the Hub does; nothing while the keys don't open (only shown:
+        Account.bundle_to_show, the keys aren't asked for again)."""
         known = self.account.known_state() is not None and self.account.activated()
-        return self._older_devices() if known and self.settings()["categories"].get("app_data", True) else []
+        if not known or not self.settings()["categories"].get("app_data", True):
+            return []
+        try:
+            self.account.bundle_to_show()
+        except KeystoreError:
+            return []
+        return self._older_devices()
 
     def _older_devices(self) -> list[str]:
         """The names of the devices that still keep app data where versions before 3 do, as their own lists say."""
