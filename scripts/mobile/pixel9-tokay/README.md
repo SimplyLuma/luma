@@ -103,3 +103,14 @@ it adds the shared OSTree boot resolver from main (`scripts/mobile/common/initra
 ostree's default deployment on every boot, so one boot image serves every nightly, `rpm-ostree upgrade` and rollback.
 The Pixel 9 files (hook 86) still come from the boot image, so the OS commit has nothing device-specific.
 `build-tokay-arm1-dev.sh` is the same with the lab SSH key, for testing only.
+
+## arm2
+
+`build-tokay-arm2.sh` / `-dev` = arm1 + `CHR_DEV_SG`. The UFS RPMB well-known LUN then gets a `/dev/sg*` node,
+which Trusty secure storage needs (`luma-trusty-storageproxy -t ufs -r /dev/sgN`, as stock's `storageproxyd -r /dev/sg1`).
+Trusty KeyMint keeps its state there (docs/design/keymint-broker.md on main). Same initramfs inputs as arm1.
+
+arm2 also sets the boot patch level (`PROBE_BOOT_PATCH=auto`: the first day of the build's month, UTC; as the boot header's `os_patch_level` and the AVB
+property `com.android.build.boot.security_patch`). Without it the bootloader hands Trusty KeyMint
+`boot_patchlevel 20000000`, which Google's RKP server rejects as an invalid date. `probe/build-tokay.sh` is the
+luma-build copy of the boot-image build (`pixel9-fold/probe/build-tokay.sh`), now tracked here.
