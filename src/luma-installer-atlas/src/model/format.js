@@ -8,6 +8,8 @@
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
+import { _, format, N_ } from "../i18n.js";
+
 /**
  * Format a byte count the way drives are sold: decimal units, and no more
  * precision than a person needs ("1 TB", "500 GB", "600 MB", "1.5 GB").
@@ -61,8 +63,11 @@ export const formatBinarySize = (bytes) => {
     return `${text} ${IEC[unit]}`;
 };
 
+/** Labels joined by a middle dot: "Empty · Samsung 990 PRO". Separators only, no words. */
+export const dotJoin = (...parts) => parts.filter(part => part !== undefined && part !== null && part !== "").join(" · ");
+
 /** "A", "A and B", "A, B and C". */
-export const joinList = (items, conjunction = "and") => {
+export const joinList = (items) => {
     const list = items.filter(item => item !== undefined && item !== null && item !== "");
     if (list.length === 0) {
         return "";
@@ -70,7 +75,7 @@ export const joinList = (items, conjunction = "and") => {
     if (list.length === 1) {
         return list[0];
     }
-    return `${list.slice(0, -1).join(", ")} ${conjunction} ${list[list.length - 1]}`;
+    return format(_("{list} and {last}"), { last: list[list.length - 1], list: list.slice(0, -1).join(", ") });
 };
 
 /** tz database names use underscores: "Los_Angeles" -> "Los Angeles", "Argentina/Buenos_Aires" -> "Buenos Aires, Argentina". */
@@ -87,11 +92,11 @@ export const displayCity = (city) => {
 
 /* The tz database calls the continent "America"; people call it the Americas. */
 const REGION_NAMES = {
-    America: "Americas",
-    Etc: "Other",
+    America: N_("Americas"),
+    Etc: N_("Other"),
 };
 
-export const displayRegion = (region) => REGION_NAMES[region] || (region || "").replace(/_/g, " ");
+export const displayRegion = (region) => REGION_NAMES[region] ? _(REGION_NAMES[region]) : (region || "").replace(/_/g, " ");
 
 /** Replace straight quotes and apostrophes with typographic ones. */
 export const curly = (text) => String(text)

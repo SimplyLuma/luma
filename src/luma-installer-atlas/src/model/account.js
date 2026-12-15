@@ -7,14 +7,14 @@
  * field it concerns.
  */
 
+import { _, format, ngettext } from "../i18n.js";
+
 /* Names the base system keeps for itself (anaconda-webui 68's list). The
  * probe adds every account defined in the payload's own /usr/lib/passwd. */
 export const RESERVED_USERNAMES = [
     "root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail",
     "operator", "games", "ftp", "nobody", "home", "system",
 ];
-
-const q = (text) => `“${text}”`;
 
 /** @returns {string|null} a message, or null when the username is acceptable */
 export const usernameProblem = (username, { taken = [] } = {}) => {
@@ -23,31 +23,31 @@ export const usernameProblem = (username, { taken = [] } = {}) => {
         return null;
     }
     if (/\s/.test(name)) {
-        return "Usernames cannot have spaces.";
+        return _("Usernames cannot have spaces.");
     }
     if (/[A-Z]/.test(name)) {
-        return "Use lowercase letters only.";
+        return _("Use lowercase letters only.");
     }
     if (!/^[a-z_]/.test(name)) {
-        return "Start with a lowercase letter.";
+        return _("Start with a lowercase letter.");
     }
     if (!/^[a-z_][a-z0-9_-]*$/.test(name)) {
-        return "Use only lowercase letters, numbers, dashes and underscores.";
+        return _("Use only lowercase letters, numbers, dashes and underscores.");
     }
     if (name.length > 32) {
-        return "Keep it to 32 characters or fewer.";
+        return _("Keep it to 32 characters or fewer.");
     }
     if (name === "root") {
-        return `${q("root")} is reserved for the system. Pick another name.`;
+        return _("“root” is reserved for the system. Pick another name.");
     }
     if (RESERVED_USERNAMES.includes(name) || taken.includes(name)) {
-        return `${q(name)} is already used by the system. Pick another name.`;
+        return format(_("“{name}” is already used by the system. Pick another name."), { name });
     }
     return null;
 };
 
 export const fullNameProblem = (fullName) => (fullName || "").includes(":")
-    ? "Names cannot contain a colon."
+    ? _("Names cannot contain a colon.")
     : null;
 
 /** A local fallback when Anaconda's GuessUsernameFromFullName is unavailable. */
@@ -83,22 +83,22 @@ export const secretProblems = ({ confirm, noun = "password", policy, quality = n
 
     let secretProblem = null;
     if (value.length > 0 && value.length < minLength) {
-        secretProblem = `Use at least ${minLength} characters.`;
+        secretProblem = format(ngettext("Use at least {count} character.", "Use at least {count} characters.", minLength), { count: minLength });
     } else if (value.length > 0 && strict && quality !== null && quality < minQuality) {
-        secretProblem = `This ${noun} is too easy to guess.`;
+        secretProblem = noun === "passphrase" ? _("This passphrase is too easy to guess.") : _("This password is too easy to guess.");
     }
 
     if (!secretProblem && value.length > 0 && !strict && quality !== null && quality < Math.max(minQuality, 50)) {
-        notes.push(`This ${noun} is easy to guess.`);
+        notes.push(noun === "passphrase" ? _("This passphrase is easy to guess.") : _("This password is easy to guess."));
     }
 
     if (noun === "passphrase" && value.length > 0 && !/^[\x20-\x7E]*$/.test(value)) {
-        notes.push("Some of these characters may be hard to type when the computer starts.");
+        notes.push(_("Some of these characters may be hard to type when the computer starts."));
     }
 
     let confirmProblem = null;
     if (again.length > 0 && value !== again) {
-        confirmProblem = "These do not match.";
+        confirmProblem = _("These do not match.");
     }
 
     const valid = value.length >= minLength && value === again && !secretProblem;

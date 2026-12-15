@@ -21,6 +21,7 @@ import { BossClient, getSteps, installWithTasks } from "../apis/boss.js";
 
 import { exitGui } from "../helpers/exit.js";
 import { error as logError } from "../helpers/log.js";
+import { _, format } from "../i18n.js";
 import { durationSentence } from "../model/delivery.js";
 import { installationErrorDetails, missingInstallationError } from "../model/installation-error.js";
 import { taskCompletion } from "../model/task-finish.js";
@@ -244,10 +245,10 @@ export const InstallingStep = ({ go, index, panelRef }) => {
         try {
             const result = await saveLogs(diskSelection.selectedDisks);
             setLogs(result.ok
-                ? { state: "saved", text: `Saved to ${result.label} as ${result.file}.` }
-                : { state: "none", text: "Plug in a USB drive to save the log to, then try again." });
+                ? { state: "saved", text: format(_("Saved to {drive} as {file}."), { drive: result.label, file: result.file }) }
+                : { state: "none", text: _("Plug in a USB drive to save the log to, then try again.") });
         } catch (exception) {
-            setLogs({ state: "none", text: "The log could not be saved. Plug in a USB drive, then try again." });
+            setLogs({ state: "none", text: _("The log could not be saved. Plug in a USB drive, then try again.") });
         }
     };
 
@@ -255,32 +256,32 @@ export const InstallingStep = ({ go, index, panelRef }) => {
     if (failed) {
         actions = (
             <Actions>
-                <Button variant="quiet" busy={logs?.state === "saving"} onClick={onSaveLogs}>Save the log</Button>
+                <Button variant="quiet" busy={logs?.state === "saving"} onClick={onSaveLogs}>{_("Save the log")}</Button>
                 <Spacer />
-                <Button variant="primary" onClick={exitGui}>Restart</Button>
+                <Button variant="primary" onClick={exitGui}>{_("Restart")}</Button>
             </Actions>
         );
     } else if (succeeded && eject?.state === "failed") {
         actions = (
             <Actions>
-                <Button variant="quiet" onClick={tryEject}>Try again</Button>
+                <Button variant="quiet" onClick={tryEject}>{_("Try again")}</Button>
                 <Spacer />
-                <Button variant="primary" onClick={exitGui}>Restart now</Button>
+                <Button variant="primary" onClick={exitGui}>{_("Restart now")}</Button>
             </Actions>
         );
     } else if (succeeded && eject?.state === "ejected") {
         actions = (
             <Actions>
                 <Spacer />
-                <Button variant="primary" arrow onClick={() => go(index + 1)}>Continue</Button>
+                <Button variant="primary" arrow onClick={() => go(index + 1)}>{_("Continue")}</Button>
             </Actions>
         );
     }
 
     const ejectNote = succeeded && eject?.state === "failed"
         ? (eject.reason === "running-from-medium"
-            ? "Luma is installed, but the installer is still running from the USB drive, so it cannot be ejected. Restart now, and take the drive out before the computer starts again."
-            : "Luma is installed, but the USB drive could not be ejected. Try again. If it still will not eject, restart and take the drive out before the computer starts again.")
+            ? _("Luma is installed, but the installer is still running from the USB drive, so it cannot be ejected. Restart now, and take the drive out before the computer starts again.")
+            : _("Luma is installed, but the USB drive could not be ejected. Try again. If it still will not eject, restart and take the drive out before the computer starts again."))
         : null;
 
     return (
@@ -290,11 +291,11 @@ export const InstallingStep = ({ go, index, panelRef }) => {
           index={index}
           lede={lede}
           panelRef={panelRef}
-          title="Setting up Luma."
+          title={_("Setting up Luma.")}
         >
-            <Meter label="Installation progress" value={value} />
+            <Meter label={_("Installation progress")} value={value} />
             <p className="install-percent" aria-hidden="true">{value === null ? "" : `${value}%`}</p>
-            <Phases labels={PHASES} states={states} />
+            <Phases labels={PHASES.map(phase => _(phase))} states={states} />
             {failure && <Warn live strong={failure.strong} plain={failure.plain} />}
             {failed && (
                 <>
@@ -303,15 +304,15 @@ export const InstallingStep = ({ go, index, panelRef }) => {
                       controls="install-error-details"
                       onClick={() => setShowDetails(!showDetails)}
                     >
-                        {showDetails ? "Hide details" : "Details"}
+                        {showDetails ? _("Hide details") : _("Details")}
                     </MoreButton>
                     <div id="install-error-details" hidden={!showDetails} style={{ overflowWrap: "anywhere" }}>
-                        <Note live>{errorDetails || missingInstallationError}</Note>
+                        <Note live>{errorDetails || _(missingInstallationError)}</Note>
                     </div>
                 </>
             )}
             {logs?.text && <Note live>{logs.text}</Note>}
-            {succeeded && eject?.state === "ejecting" && <Note live>Ejecting the USB drive</Note>}
+            {succeeded && eject?.state === "ejecting" && <Note live>{_("Ejecting the USB drive")}</Note>}
             {ejectNote && <Warn live plain={ejectNote} />}
         </Step>
     );

@@ -15,6 +15,7 @@ import { setCompositorLayouts, setLanguage, setXKeyboardDefaults, setXLayouts } 
 import { getKeyboardConfigurationAction } from "../actions/localization-actions.js";
 
 import { error as logError } from "../helpers/log.js";
+import { _, N_, setUiLanguage } from "../i18n.js";
 import {
     allLanguageRows, detectedLocaleFromPlatformLang, matchesLanguageSearch, pickLanguageRows,
 } from "../model/languages.js";
@@ -49,13 +50,14 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
         try {
             await setLanguage({ lang: localeId });
             await setLocale({ locale: localeId });
+            setUiLanguage(localeId);
             // As anaconda-webui does outside GNOME: let the backend pick the
             // layouts that suit the new language, then read them back.
             await setXKeyboardDefaults();
             dispatch(getKeyboardConfigurationAction());
         } catch (exception) {
             logError("atlas: setting the language failed", exception?.message);
-            setProblem("Luma could not switch to that language. Try again, or pick another.");
+            setProblem(_("Luma could not switch to that language. Try again, or pick another."));
         } finally {
             setPending(null);
         }
@@ -93,7 +95,7 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
         if (layoutId && ![...common, ...other].some(option => option.value === layoutId)) {
             common.unshift({ label: layoutId, value: layoutId });
         }
-        return [{ label: "Suggested", options: common }, { label: "Other layouts", options: other }];
+        return [{ label: N_("Suggested"), options: common }, { label: N_("Other layouts"), options: other }];
     }, [keyboardLayouts, layoutId]);
 
     const chooseLayout = async (id) => {
@@ -108,12 +110,12 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
             dispatch(getKeyboardConfigurationAction());
         } catch (exception) {
             logError("atlas: setting the keyboard layout failed", exception?.message);
-            setProblem("Luma could not use that keyboard layout. Pick another.");
+            setProblem(_("Luma could not use that keyboard layout. Pick another."));
         }
     };
 
     const keyboardProblem = plannedVconsole === ""
-        ? "This layout cannot be used when the computer starts. Pick another."
+        ? _("This layout cannot be used when the computer starts. Pick another.")
         : null;
     const valid = !!language && !pending && !!layoutId && !keyboardProblem;
 
@@ -129,7 +131,7 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
           onSelect={() => choose(row.localeId)}
           pressed={row.localeId === selected}
           subtitle={row.region || null}
-          tag={row.tag}
+          tag={row.tag ? _(row.tag) : null}
           title={row.name}
         />
     );
@@ -139,13 +141,13 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
           actions={(
               <Actions>
                   <Spacer />
-                  <Button variant="primary" arrow disabled={!valid} onClick={onContinue}>Continue</Button>
+                  <Button variant="primary" arrow disabled={!valid} onClick={onContinue}>{_("Continue")}</Button>
               </Actions>
           )}
           id="language"
           index={index}
           panelRef={panelRef}
-          title="What language should Luma speak?"
+          title={_("What language should Luma speak?")}
         >
             <Options labelledBy="language-title">
                 {rows.map((row, position) => renderRow(row, position, "short"))}
@@ -155,18 +157,18 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
               expanded={showAll ? "true" : "false"}
               onClick={() => setShowAll(!showAll)}
             >
-                {showAll ? "Show fewer languages" : "More languages"}
+                {showAll ? _("Show fewer languages") : _("More languages")}
             </MoreButton>
             {showAll && (
                 <div id="language-all" className="install-group">
                     <TextField
                       id="language-search"
-                      label="Find a language"
+                      label={_("Find a language")}
                       value={search}
                       onChange={setSearch}
                       autoFocus
                     />
-                    <div className="install-scroll" role="group" aria-label="All languages">
+                    <div className="install-scroll" role="group" aria-label={_("All languages")}>
                         <Options>
                             {filtered.map((row, position) => renderRow(row, position, "all"))}
                         </Options>
@@ -175,9 +177,9 @@ export const LanguageStep = ({ continueRef, dispatch, index, next, panelRef }) =
             )}
             {problem && <Warn live strong={problem} />}
             <SelectField
-              groups={layoutGroups}
+              groups={layoutGroups.map(group => ({ ...group, label: _(group.label) }))}
               id="language-keyboard"
-              label="Keyboard layout"
+              label={_("Keyboard layout")}
               onChange={chooseLayout}
               problem={keyboardProblem}
               value={layoutId || ""}

@@ -9,7 +9,7 @@
  */
 import cockpit from "cockpit";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { clients } from "./apis/index.js";
 import { getPayloadSource } from "./apis/payload_source.js";
@@ -20,6 +20,7 @@ import { readConf } from "./helpers/conf.js";
 import { error as logError } from "./helpers/log.js";
 
 import { MainContextWrapper } from "./contexts/Common.jsx";
+import { _, format, N_, setUiLanguage, subscribeUiLanguage, uiLanguage } from "./i18n.js";
 
 import { Dots, StepCountContext, VisuallyHidden } from "./atlas/components.jsx";
 import { ErrorRoom } from "./steps/ErrorRoom.jsx";
@@ -29,8 +30,6 @@ import { loadSession, saveSession } from "./system/session.js";
 import { installerAppearance } from "./model/appearance.js";
 import { startViewerHeartbeat } from "./system/viewer.js";
 import { restoreEncryptionChoice } from "./model/encryption.js";
-
-const N_ = cockpit.noop;
 
 /* Step indices (steps/index.js). */
 export const STEP = {
@@ -65,7 +64,7 @@ const useAddress = (onCritFail) => {
             }
             setBackendReady(isReady);
             if (!isReady && wasReadyRef.current) {
-                onCritFail({ message: "The installer stopped unexpectedly." });
+                onCritFail({ message: _("The installer stopped unexpectedly.") });
             }
         });
         return () => file.close();
@@ -104,10 +103,18 @@ export const Application = () => {
     const [conf, setConf] = useState();
     const [probe, setProbe] = useState(null);
     const [storeReady, setStoreReady] = useState(false);
+    // Atlas speaks the language step 1 chose (Anaconda's Localization module).
+    const shownLanguage = useSyncExternalStore(subscribeUiLanguage, uiLanguage);
+    const chosenLanguage = state.localization?.language;
+    useLayoutEffect(() => {
+        if (chosenLanguage) {
+            setUiLanguage(chosenLanguage);
+        }
+    }, [chosenLanguage]);
 
     const onCritFail = useCallback((exception) => {
         logError("atlas: critical failure", exception?.message || String(exception));
-        setFatal(current => current || exception || { message: "Unknown error" });
+        setFatal(current => current || exception || { message: _("Unknown error") });
     }, []);
     const critical = useCallback((context) => (exception) => onCritFail({ context, ...(exception || {}), message: exception?.message || String(exception) }), [onCritFail]);
 
@@ -165,7 +172,7 @@ export const Application = () => {
         content = (
             <div className="install-startup" role="status">
                 <img src="loader-background.svg" width="142" height="75" alt="" />
-                <VisuallyHidden>Getting ready</VisuallyHidden>
+                <VisuallyHidden>{_("Getting ready")}</VisuallyHidden>
             </div>
         );
     } else {
@@ -176,6 +183,7 @@ export const Application = () => {
         <MainContextWrapper state={state} conf={conf} probe={probe}>
             <div
               className="install-stage"
+              lang={shownLanguage.replace("_", "-")}
               data-install-surface={surface.surface}
               data-install-contrast={surface.contrast || undefined}
               data-install-concept="atlas"
@@ -228,7 +236,7 @@ export const Wizard = ({ dispatch, onCritFail }) => {
     // Focus lands on the first option when a step opens (handoff §5), and the
     // kicker and title are announced.
     useEffect(() => {
-        const text = `Step ${current + 1} of ${STEPS.length}. ${STEPS[current].title}`;
+        const text = format(_("Step {number} of {total}. {title}"), { number: current + 1, title: _(STEPS[current].title), total: STEPS.length });
         setAnnouncement(text);
         if (bodyRef.current) {
             bodyRef.current.scrollTop = 0;
@@ -264,7 +272,7 @@ export const Wizard = ({ dispatch, onCritFail }) => {
         return () => document.removeEventListener("keydown", onKey);
     }, [back, current]);
 
-    const names = useMemo(() => STEPS.map(s => s.name), []);
+    const names = STEPS.map(s => _(s.name));
     const Component = step.component;
 
     return (

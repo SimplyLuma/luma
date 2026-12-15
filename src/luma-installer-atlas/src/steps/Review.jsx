@@ -15,8 +15,9 @@ import { getAppliedPartitioning } from "../apis/storage_partitioning.js";
 
 import { getDevicesAction, getPartitioningDataAction, setAppliedPartitioningAction } from "../actions/storage-actions.js";
 
+import { _, format } from "../i18n.js";
 import { driveModel, driveTitle } from "../model/drives.js";
-import { formatSize } from "../model/format.js";
+import { dotJoin, formatSize } from "../model/format.js";
 import { findLocale, localeNativeName } from "../model/languages.js";
 import { layoutLine } from "../model/layout.js";
 import { durationClause, installingText, networkAdvice } from "../model/delivery.js";
@@ -127,17 +128,17 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
     const installing = installingText({ media: probe?.media, payload });
 
     const lockedValue = storageScenarioId === "mount-point-mapping" || storageScenarioId === "home-reuse"
-        ? "Not changed"
-        : luks.encrypted ? "Yes, with a passphrase" : "No";
+        ? _("Not changed")
+        : luks.encrypted ? _("Yes, with a passphrase") : _("No");
 
     const rows = [
-        installing && { key: "installing", term: "Installing", value: installing },
-        { key: "language", onEdit: () => go(0), term: "Language", value: locale ? localeNativeName(locale) : language },
-        disk && { key: "drive", onEdit: () => go(1), term: "Drive", value: `${driveTitle(knownDevices[disk])} · ${driveModel(knownDevices[disk])}` },
-        storageScenarioId && { key: "method", onEdit: () => go(1), term: "Method", value: METHOD_NAMES[storageScenarioId] },
-        { key: "locked", onEdit: () => go(2), term: "Locked", value: lockedValue },
-        { key: "layout", onEdit: () => go(storageScenarioId === "mount-point-mapping" ? 2 : 1), term: "Layout", value: layout },
-        storageScenarioId === "mount-point-mapping" && typeof answers.manualKeepBootOrder === "boolean" && { key: "startup", onEdit: () => go(2), term: "Startup", value: answers.manualKeepBootOrder ? "Keep the current default" : "Start Luma by default" },
+        installing && { key: "installing", term: _("Installing"), value: installing },
+        { key: "language", onEdit: () => go(0), term: _("Language"), value: locale ? localeNativeName(locale) : language },
+        disk && { key: "drive", onEdit: () => go(1), term: _("Drive"), value: dotJoin(driveTitle(knownDevices[disk]), driveModel(knownDevices[disk])) },
+        storageScenarioId && { key: "method", onEdit: () => go(1), term: _("Method"), value: _(METHOD_NAMES[storageScenarioId]) },
+        { key: "locked", onEdit: () => go(2), term: _("Locked"), value: lockedValue },
+        { key: "layout", onEdit: () => go(storageScenarioId === "mount-point-mapping" ? 2 : 1), term: _("Layout"), value: layout },
+        storageScenarioId === "mount-point-mapping" && typeof answers.manualKeepBootOrder === "boolean" && { key: "startup", onEdit: () => go(2), term: _("Startup"), value: answers.manualKeepBootOrder ? _("Keep the current default") : _("Start Luma by default") },
     ].filter(Boolean);
 
     const power = batteryAdvice(battery, durationClause(probe?.media));
@@ -149,7 +150,7 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
         <Step
           actions={(
               <Actions>
-                  <Button variant="quiet" onClick={back}>Back</Button>
+                  <Button variant="quiet" onClick={back}>{_("Back")}</Button>
                   <Spacer />
                   <Button variant="primary" disabled={blocked} onClick={next} data-first-control={undefined}>
                       {primaryLabel({ reformatted: answers.reformatted || [], scenarioId: storageScenarioId })}
@@ -158,17 +159,17 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
           )}
           id="review"
           index={index}
-          lede="Nothing has been changed yet. This is the last point where you can go back."
+          lede={_("Nothing has been changed yet. This is the last point where you can go back.")}
           panelRef={panelRef}
-          title="Here is what will happen."
+          title={_("Here is what will happen.")}
         >
-            {!planReady && <Loading>Reading the plan</Loading>}
+            {!planReady && <Loading>{_("Reading the plan")}</Loading>}
             {planReady && <Summary rows={rows} />}
             {planReady && warning.strong && <Warn strong={warning.strong} plain={warning.plain} />}
             {shortOfSpace && (
                 <Warn
-                  strong="There is not enough room."
-                  plain={`Luma needs about ${formatSize(requiredSize)}, and this plan leaves ${formatSize(freeSpace)}.`}
+                  strong={_("There is not enough room.")}
+                  plain={format(_("Luma needs about {size}, and this plan leaves {free}."), { free: formatSize(freeSpace), size: formatSize(requiredSize) })}
                 />
             )}
             {offline && <Warn live strong={offline.strong} plain={offline.plain} />}

@@ -10,6 +10,9 @@
  * connectivity as `network`.
  */
 
+import { _, format } from "../i18n.js";
+import { dotJoin } from "./format.js";
+
 export const CHANNEL_NAMES = { beta: "Beta", nightly: "Nightly", stable: "Stable" };
 
 const downloads = (media) => media?.source === "online" || media?.source === "test";
@@ -34,17 +37,17 @@ export const installingText = ({ media, payload }) => {
     }
     const channel = CHANNEL_NAMES[media.channel];
     if (media.source === "test") {
-        return `${name || payload?.ref || media.ref} (a test system) · updates from ${channel}`;
+        return format(_("{name} (a test system) · updates from {channel}"), { channel, name: name || payload?.ref || media.ref });
     }
-    const source = media.source === "medium" ? "from this USB drive" : "downloaded as it installs";
+    const source = media.source === "medium" ? _("from this USB drive") : _("downloaded as it installs");
     const release = releaseName(payload);
     // "Luma (Prairie, Beta 0, Nightly 20260916)" already names its channel.
     const named = release && channel && new RegExp(`\\b${channel}\\b`, "i").test(release);
-    return [release || "Luma", named ? null : channel, source].filter(Boolean).join(" · ");
+    return dotJoin(release || "Luma", named ? null : channel, source);
 };
 
 /** The completed install has one instruction and its restart action. */
-export const finishedLede = () => "Take the USB drive out, then restart.";
+export const finishedLede = () => _("Take the USB drive out, then restart.");
 
 /**
  * An online install cannot start without the internet. "unknown" (no
@@ -61,19 +64,17 @@ export const networkAdvice = ({ media, network }) => {
     return {
         block: true,
         plain: network.connectivity === "portal"
-            ? "Luma downloads itself while it installs, and this network wants you to sign in to it first. Use a network that does not, such as a cable to your router."
-            : "Luma downloads itself while it installs, and this computer is not connected to the internet. Plug in a network cable to carry on.",
-        strong: "Connect to the internet first.",
+            ? _("Luma downloads itself while it installs, and this network wants you to sign in to it first. Use a network that does not, such as a cable to your router.")
+            : _("Luma downloads itself while it installs, and this computer is not connected to the internet. Plug in a network cable to carry on."),
+        strong: _("Connect to the internet first."),
     };
 };
 
 /** Step 7's duration promise (handoff §3: an estimate, or "usually under ten minutes"). */
 export const durationSentence = (media) => downloads(media)
-    ? "How long this takes depends on your internet connection."
-    : "This usually takes under ten minutes.";
+    ? _("How long this takes depends on your internet connection.")
+    : _("This usually takes under ten minutes.");
 
-/** The same promise inside the low-battery warning. */
-export const durationClause = (media) => downloads(media)
-    ? "and downloading Luma can take a while"
-    : "and this usually takes under ten minutes";
+/** Which promise the low-battery warning makes: "download" or "medium" (model/power.js). */
+export const durationClause = (media) => downloads(media) ? "download" : "medium";
 

@@ -175,6 +175,28 @@ def js_strings(path: Path) -> list[tuple[int, str, bool]]:
     return found
 
 
+JSX_TEXT = re.compile(r">([^<>{}`]*[A-Za-z][^<>{}`]*)<")
+JSX_LINE = re.compile(r"[A-Z][^<>{}=;`]*")
+
+
+def jsx_strings(path: Path) -> list[tuple[int, str, bool]]:
+    """JS strings plus JSX text: >Text< on one line, or a line of bare text after a tag."""
+    found: list[tuple[int, str, bool]] = []
+    previous = ""
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        js_line(number, line, found)
+        stripped = line.strip()
+        if not stripped.endswith("// i18n: ignore") and not stripped.startswith(("//", "*", "/*")):
+            for match in JSX_TEXT.finditer(stripped):
+                if looks_human(match.group(1)):
+                    found.append((number, match.group(1).strip(), False))
+            if previous.endswith(">") and JSX_LINE.fullmatch(stripped) and looks_human(stripped):
+                found.append((number, stripped, False))
+        if stripped:
+            previous = stripped
+    return found
+
+
 def patch_strings(path: Path) -> list[tuple[int, str, bool]]:
     """The lines a patch adds to .js files, read as GJS; line numbers are the patch's."""
     found: list[tuple[int, str, bool]] = []
@@ -187,7 +209,7 @@ def patch_strings(path: Path) -> list[tuple[int, str, bool]]:
     return found
 
 
-READERS = {".py": python_strings, ".js": js_strings, ".patch": patch_strings}
+READERS = {".py": python_strings, ".js": js_strings, ".jsx": jsx_strings, ".patch": patch_strings}
 
 
 def check_catalogs(component: dict) -> list[str]:

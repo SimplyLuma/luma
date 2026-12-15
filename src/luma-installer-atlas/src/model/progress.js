@@ -20,11 +20,14 @@
  *                                  through the final configs and scripts
  */
 
+import { _, N_ } from "../i18n.js";
+
+/* Marked here; shown through _(label). */
 export const PHASES = [
-    "Preparing the drive",
-    "Installing Luma",
-    "Setting up your system",
-    "Finishing up",
+    N_("Preparing the drive"),
+    N_("Installing Luma"),
+    N_("Setting up your system"),
+    N_("Finishing up"),
 ];
 
 export const initialProgress = () => ({
@@ -133,7 +136,7 @@ export const percent = (state) => {
 export const remember = (state) => ({ ...state, best: percent(state) ?? state.best });
 
 /** "done" | "doing" | "todo" for each phase. */
-export const phaseStates = (state) => PHASES.map((_, index) => {
+export const phaseStates = (state) => PHASES.map((phase, index) => {
     if (state.done || index < state.phase) {
         return "done";
     }
@@ -142,14 +145,14 @@ export const phaseStates = (state) => PHASES.map((_, index) => {
 
 /** §7 failure copy, in the words of the phase that failed. */
 export const failureSentence = (state) => {
-    const where = [
-        "while preparing the drive",
-        "while copying",
-        "while setting things up",
-        "while finishing off",
+    const strong = [
+        _("Something went wrong while preparing the drive."),
+        _("Something went wrong while copying."),
+        _("Something went wrong while setting things up."),
+        _("Something went wrong while finishing off."),
     ][Math.min(state.phase, 3)];
     return {
-        plain: "Nothing on your other drives was touched.",
-        strong: `Something went wrong ${where}.`,
+        plain: _("Nothing on your other drives was touched."),
+        strong,
     };
 };

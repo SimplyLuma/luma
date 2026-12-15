@@ -6,11 +6,14 @@
  * Cockpit as exception.message. Display that message, never a full log,
  * traceback, exception.stack, or guessed explanation of what failed.
  */
-export const missingInstallationError = "Anaconda did not return an error message. Save the log for more information.";
+import { _, N_ } from "../i18n.js";
+
+/* Marked here, translated where shown: _(missingInstallationError). */
+export const missingInstallationError = N_("Anaconda did not return an error message. Save the log for more information.");
 
 export const installationErrorDetails = (exception) => {
     if (typeof exception?.message !== "string" || !exception.message.trim()) {
-        return missingInstallationError;
+        return _(missingInstallationError);
     }
     let message = exception.message
             .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
@@ -19,7 +22,7 @@ export const installationErrorDetails = (exception) => {
     // error stays useful; its stack frames belong in the saved diagnostic.
     message = message.split("Traceback (most recent call last):")[0].trim();
     if (!message) {
-        return "Anaconda returned an error with a traceback. Save the log for the complete details.";
+        return _("Anaconda returned an error with a traceback. Save the log for the complete details.");
     }
     message = message
             .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, "$1[redacted]@")

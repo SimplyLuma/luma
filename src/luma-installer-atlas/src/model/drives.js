@@ -8,7 +8,8 @@
  * never offered as a target.
  */
 
-import { formatSize, joinList } from "./format.js";
+import { _, format, N_, ngettext } from "../i18n.js";
+import { dotJoin, formatSize, joinList } from "./format.js";
 
 const v = (value) => (value && typeof value === "object" && "v" in value) ? value.v : value;
 
@@ -35,10 +36,11 @@ export const driveKind = (device) => {
     return "internal";
 };
 
+/* Marked here, translated in driveTitle. */
 const KIND_NAMES = {
-    internal: "Internal drive",
-    removable: "Removable drive",
-    usb: "USB drive",
+    internal: N_("Internal drive"),
+    removable: N_("Removable drive"),
+    usb: N_("USB drive"),
 };
 
 export const driveModel = (device) => {
@@ -56,7 +58,7 @@ export const driveModel = (device) => {
 
 export const driveTotal = (device) => Number(v(device?.total) ?? v(device?.size) ?? 0);
 
-export const driveTitle = (device) => `${KIND_NAMES[driveKind(device)]} · ${formatSize(driveTotal(device))}`;
+export const driveTitle = (device) => dotJoin(_(KIND_NAMES[driveKind(device)]), formatSize(driveTotal(device)));
 
 /** Operating systems Anaconda found with any part on this drive. */
 export const systemsOnDrive = (devices, existingSystems, disk) => {
@@ -92,30 +94,42 @@ export const driveSentence = ({ devices, disk, existingSystems, isInstaller }) =
     const model = driveModel(device);
 
     if (isInstaller) {
-        return model ? `${model} · this is your installer` : "This is your installer";
+        return model ? format(_("{model} · this is your installer"), { model }) : _("This is your installer");
     }
 
     const systems = systemNames(systemsOnDrive(devices, existingSystems, disk));
     const used = usedBytes(device);
     // Anaconda reports free space as space outside partitions, so this is
     // what partitions take up, not what files take up. Say exactly that.
-    const usedText = `${formatSize(used)} in partitions`;
+    const usedText = format(_("{size} in partitions"), { size: formatSize(used) });
+    const plural = systems.length > 1 ? 2 : 1;
 
     if (hasBitLocker(devices, disk)) {
         const who = systems.length ? joinList(systems) : "Windows";
-        return `${who} ${systems.length > 1 ? "are" : "is"} on this drive, locked with BitLocker · ${usedText}`;
+        return format(ngettext("{systems} is on this drive, locked with BitLocker · {used}", "{systems} are on this drive, locked with BitLocker · {used}", plural),
+                      { systems: who, used: usedText });
     }
 
     if (systems.length) {
-        return `${joinList(systems)} ${systems.length > 1 ? "are" : "is"} on this drive · ${usedText}`;
+        return format(ngettext("{systems} is on this drive · {used}", "{systems} are on this drive · {used}", plural),
+                      { systems: joinList(systems), used: usedText });
     }
 
-    const hasContent = descendants(devices, disk).length > 0 && used >= Math.min(driveTotal(device) * 0.001, 64 * 1024 * 1024);
-    if (!hasContent) {
-        return model ? `Empty · ${model}` : "Empty";
+    if (isEmptyDrive(devices, disk, existingSystems)) {
+        return model ? format(_("Empty · {model}"), { model }) : _("Empty");
     }
 
-    return model ? `${usedText} · ${model}` : usedText;
+    return model ? format(_("{used} · {model}"), { model, used: usedText }) : usedText;
+};
+
+/** Nothing worth keeping on it: no operating system, no BitLocker, next to no partitions in use. */
+export const isEmptyDrive = (devices, disk, existingSystems) => {
+    const device = devices[disk];
+    if (hasBitLocker(devices, disk) || systemNames(systemsOnDrive(devices, existingSystems, disk)).length) {
+        return false;
+    }
+    const hasContent = descendants(devices, disk).length > 0 && usedBytes(device) >= Math.min(driveTotal(device) * 0.001, 64 * 1024 * 1024);
+    return !hasContent;
 };
 
 /**
@@ -129,8 +143,9 @@ export const driveRows = ({ devices, existingSystems, installerDisks = [], requi
             .map(disk => ({
                 bitlocker: hasBitLocker(devices, disk),
                 disk,
+                empty: isEmptyDrive(devices, disk, existingSystems),
                 disabledReason: requiredSize && driveTotal(devices[disk]) < requiredSize
-                    ? `Too small. Luma needs about ${formatSize(requiredSize)}.`
+                    ? format(_("Too small. Luma needs about {size}."), { size: formatSize(requiredSize) })
                     : null,
                 isInstaller: false,
                 kind: driveKind(devices[disk]),
@@ -144,7 +159,8 @@ export const driveRows = ({ devices, existingSystems, installerDisks = [], requi
     installerDisks.filter(disk => devices[disk]).forEach(disk => rows.push({
         bitlocker: false,
         disk,
-        disabledReason: "this is your installer",
+        disabledReason: _("this is your installer"),
+        empty: false,
         isInstaller: true,
         kind: driveKind(devices[disk]),
         sentence: driveSentence({ devices, disk, existingSystems, isInstaller: true }),
@@ -189,9 +205,15 @@ export const mergeDriveFacts = (previous, { devices = {}, disks = [], existingSy
     return facts;
 };
 
-const FIRMWARE_HIDDEN_STEPS = {
-    "rst-raid": "set Storage or SATA Operation to AHCI instead of RAID",
-    vmd: "turn off Intel VMD, or set Storage to AHCI instead of RAID",
+const firmwareHiddenText = (hiddenStorage) => {
+    switch (hiddenStorage) {
+    case "rst-raid":
+        return _("This computer's drive is hidden by a firmware setting. Restart, open the firmware setup (often F2 or Del), set Storage or SATA Operation to AHCI instead of RAID, then start the installer again.");
+    case "vmd":
+        return _("This computer's drive is hidden by a firmware setting. Restart, open the firmware setup (often F2 or Del), turn off Intel VMD, or set Storage to AHCI instead of RAID, then start the installer again.");
+    default:
+        return null;
+    }
 };
 
 /**
@@ -201,24 +223,23 @@ const FIRMWARE_HIDDEN_STEPS = {
  */
 export const driveListProblem = ({ hiddenStorage = null, rows, requiredSize }) => {
     const targets = rows.filter(row => !row.isInstaller);
-    if (targets.length === 0 && FIRMWARE_HIDDEN_STEPS[hiddenStorage]) {
+    if (targets.length === 0 && firmwareHiddenText(hiddenStorage)) {
         return {
-            detail: "If Windows is on that drive and you want to keep it, switch Windows to AHCI before you change the setting.",
+            detail: _("If Windows is on that drive and you want to keep it, switch Windows to AHCI before you change the setting."),
             kind: "firmware-hidden",
-            text: "This computer's drive is hidden by a firmware setting. Restart, open the firmware setup (often F2 or Del), " +
-                `${FIRMWARE_HIDDEN_STEPS[hiddenStorage]}, then start the installer again.`,
+            text: firmwareHiddenText(hiddenStorage),
         };
     }
     if (targets.length === 0) {
         return rows.some(row => row.isInstaller)
-            ? { kind: "only-installer", text: "The only drive here is the installer itself. Add another drive to install Luma on." }
-            : { kind: "none", text: "Luma cannot find a drive to install on. Check that the drive is connected, then look again." };
+            ? { kind: "only-installer", text: _("The only drive here is the installer itself. Add another drive to install Luma on.") }
+            : { kind: "none", text: _("Luma cannot find a drive to install on. Check that the drive is connected, then look again.") };
     }
     if (requiredSize && targets.every(row => row.total < requiredSize)) {
         const largest = Math.max(...targets.map(row => row.total));
         return {
             kind: "too-small",
-            text: `Luma needs about ${formatSize(requiredSize)}; the largest drive here is ${formatSize(largest)}.`,
+            text: format(_("Luma needs about {size}; the largest drive here is {largest}."), { largest: formatSize(largest), size: formatSize(requiredSize) }),
         };
     }
     return null;

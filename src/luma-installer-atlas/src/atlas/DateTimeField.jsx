@@ -5,6 +5,16 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 
+import { _, uiLanguage } from "../i18n.js";
+
+/* Month names, weekday names and the full date follow the UI language. */
+const intlLocale = () => uiLanguage().replace("_", "-");
+/* 2024-01-01 was a Monday: the column headers, Monday first. */
+const weekdayNames = () => {
+    const names = new Intl.DateTimeFormat(intlLocale(), { timeZone: "UTC", weekday: "short" });
+    return Array.from({ length: 7 }, (unused, day) => names.format(new Date(Date.UTC(2024, 0, 1 + day, 12))));
+};
+
 const pad = value => String(value).padStart(2, "0");
 const isoDate = date => `${String(date.getUTCFullYear()).padStart(4, "0")}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 const parsedDate = value => {
@@ -26,7 +36,7 @@ export const DateTimeField = ({ disabled, id, label, onChange, onCommit, type, v
     const calendar = useRef(null);
     const focusDay = useRef(false);
     const first = utcDate(month[0], month[1], 1);
-    const title = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }).format(first);
+    const title = new Intl.DateTimeFormat(intlLocale(), { month: "long", year: "numeric", timeZone: "UTC" }).format(first);
     const count = utcDate(month[0], month[1] + 1, 0).getUTCDate();
     const cells = [...Array((first.getUTCDay() + 6) % 7).fill(null), ...Array.from({ length: count }, (_, n) => n + 1)];
     while (cells.length % 7) cells.push(null);
@@ -81,29 +91,29 @@ export const DateTimeField = ({ disabled, id, label, onChange, onCommit, type, v
                       if (event.key === "Escape" && open) { event.preventDefault(); setOpen(false); }
                   }} />
                 {type === "date" && <button type="button" className="install-calendar-toggle" disabled={disabled}
-                  aria-label="Choose a date" aria-expanded={open} aria-controls={`${id}-calendar`} onClick={toggle}>
+                  aria-label={_("Choose a date")} aria-expanded={open} aria-controls={`${id}-calendar`} onClick={toggle}>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 11h18" /></svg>
                 </button>}
             </div>
-            <small id={`${id}-format`} className="install-note">{type === "date" ? "YYYY-MM-DD" : "HH:MM (24-hour time)"}</small>
-            {open && <div id={`${id}-calendar`} className="install-calendar" role="dialog" aria-label="Choose a date" onKeyDown={event => {
+            <small id={`${id}-format`} className="install-note">{type === "date" ? "YYYY-MM-DD" : _("HH:MM (24-hour time)")}</small>
+            {open && <div id={`${id}-calendar`} className="install-calendar" role="dialog" aria-label={_("Choose a date")} onKeyDown={event => {
                 if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); input.current?.focus(); }
             }}>
                 <div className="install-calendar-header">
-                    <button type="button" aria-label="Previous month" onClick={() => moveMonth(-1)}>‹</button>
+                    <button type="button" aria-label={_("Previous month")} onClick={() => moveMonth(-1)}>‹</button>
                     <strong>{title}</strong>
-                    <button type="button" aria-label="Next month" onClick={() => moveMonth(1)}>›</button>
+                    <button type="button" aria-label={_("Next month")} onClick={() => moveMonth(1)}>›</button>
                 </div>
                 <div role="grid" aria-label={title} ref={calendar}>
                     <div role="row" className="install-calendar-row">
-                        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day => <span role="columnheader" key={day}>{day}</span>)}
+                        {weekdayNames().map((day, column) => <span role="columnheader" key={column}>{day}</span>)}
                     </div>
                     {Array.from({ length: cells.length / 7 }, (_, row) => <div role="row" className="install-calendar-row" key={row}>
                         {cells.slice(row * 7, row * 7 + 7).map((day, column) => {
                             const date = day ? utcDate(month[0], month[1], day) : null;
                             const iso = date && isoDate(date);
                             return day ? <button type="button" role="gridcell" key={column} data-date={iso}
-                              aria-label={new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeZone: "UTC" }).format(date)}
+                              aria-label={new Intl.DateTimeFormat(intlLocale(), { dateStyle: "full", timeZone: "UTC" }).format(date)}
                               aria-selected={iso === value} tabIndex={iso === focusDate ? 0 : -1}
                               onClick={() => select(iso)} onKeyDown={event => navigate(event, date)}>{day}</button>
                                 : <span role="gridcell" key={column} />;
