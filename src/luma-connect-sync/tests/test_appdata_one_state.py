@@ -107,6 +107,29 @@ class OneStateTests(big.test_sync.Base):
                 self.assertFalse(rows[auto]["automatic"])
                 self.assertGreaterEqual(device.appdata._versions(device.target(APP))[auto]["seen"], int(time.time()) + 99 * 86400, "seen at the choice")
 
+    def test_a_version_deleted_on_another_device_while_it_is_chosen(self) -> None:
+        """A version deleted and swept on another device in the middle of Use This Version: refused, the folder as it was
+        (gate: picks 196, the pieces were fetched after the sweep: blob_unknown)."""
+        self.two_libraries()
+        target, there = self.a.target(APP), self.b.target(APP)
+        with mock.patch.object(appdata, "MAX_FILE", 1 << 20):
+            for automatic in (True, False):
+                with self.subTest(automatic=automatic):
+                    state = next(row["id"] for row in self.a.appdata.versions(target) if row["automatic"] is automatic)
+                    before, steady = self.files(self.a), self.a.appdata._steady
+
+                    def deleted_meanwhile(*args, **kw):
+                        out = steady(*args, **kw)
+                        self.sync(self.b)
+                        self.b.appdata.delete_version(there, state)
+                        return out
+                    with mock.patch.object(self.a.appdata, "_steady", deleted_meanwhile), \
+                            self.assertRaises(appdata.SyncStateError) as refused:
+                        self.a.appdata.use_version(target, state)
+                    self.assertEqual(refused.exception.code, "no_version")
+                    self.assertEqual(self.files(self.a), before)
+                    self.assertNotIn(state, {row["id"] for row in self.a.appdata.versions(target)})
+
     def test_a_version_chosen_by_a_wrong_clock(self) -> None:
         """37: the moment a version was chosen counts only where the clocks agree (gate: dates 70, a Hub 200 days behind)."""
         self.two_libraries()
