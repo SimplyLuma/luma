@@ -291,6 +291,8 @@ class World:
         self.held: set[str] = set()             # 45 e: every content the account's state ever held
         self.may_go: set[str] = set()           # of those: what a person deleted with a version, an expiry, or a Hub put back may take
         self.autos: dict[str, tuple[int, Content]] = {}     # automatic versions (45 a) -> when they were first listed, what they hold
+        self.undo: dict[str, int] = {}          # 45 l: what Use This Version replaced -> when: the person's version, seen then
+        self.taken_back: dict[str, tuple[str, str]] = {}    # device -> the account's state put over its new start at a first sync, the notice then (45 c)
         adapter.start(self)
 
     def run(self) -> None:
@@ -601,8 +603,17 @@ class World:
                 number, now = self.oracle.known(theirs[0]), next(iter(self.adapter.account()), theirs[0])
                 if number is not None and key(now) != key(theirs[0]) and fault != "race" and not any(
                         key(now) == key(c) for c, _l in combined({}, self.oracle.nodes[mine].content, theirs[0])):
-                    raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
-                                            f"      {show(theirs[0])}\n      with {show(now)}")
+                    # 45 c, k: a state is taken back at most once. The next new start over the same state goes out, provided
+                    # what it replaces is kept as an automatic version (a), and the person is told nothing new: one notice for both (k).
+                    auto, (was, told) = self.adapter.automatic(), self.taken_back.get(d, ("", ""))
+                    if was != key(theirs[0]) or not any(i in auto and key(c) == key(theirs[0]) for i, c, _s in self.adapter.versions(d)):
+                        raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
+                                                f"      {show(theirs[0])}\n      with {show(now)}")
+                    if self.notice_id(d) not in ("", told):
+                        raise Fault("no-notice", f"{where}: a second new start on {d} went out with a second notice (45 k: one in total)")
+                    self.count["a new start over a state taken back once goes out (45 c, k)"] += 1
+                elif key(now) == key(theirs[0]) and key(here or {}) == key(theirs[0]) and key(before or {}) != key(theirs[0]):
+                    self.taken_back[d] = key(theirs[0]), self.notice_id(d)      # 45 c: the account's state was put over its new start
         halfway = {SETTINGS} if d in self.halfway else set()      # 32: the settings are finished at the next start, whatever is open
         if was_open and {r: v for r, v in (self.adapter.read(d) or {}).items() if r not in halfway} != {r: v for r, v in (before or {}).items() if r not in halfway}:
             raise Fault("open", f"{where}: the folder was changed while the app is open")
@@ -610,6 +621,10 @@ class World:
             self.count["own files away after a stop"] += self.adapter.own(d) != own     # until the next sync
         elif self.adapter.own(d) != own != "gone":
             raise Fault("own-files", f"{where}: files that never sync were touched: {own} -> {self.adapter.own(d)}")
+
+    def notice_id(self, d: str) -> str:
+        notice = getattr(self.adapter, "notice", lambda _d: None)(d)
+        return notice.get("id", "") if isinstance(notice, dict) else ""
 
     def told_at_first(self, d: str, mine: int, before: Content, where: str) -> None:
         """Decisions 1 and 30: a library the person made is never replaced without a word; what the app made by itself is, without one."""
@@ -750,6 +765,7 @@ class World:
             else:
                 self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"), self.may_go.update(content.values()))
         before, given = self.adapter.read(d), content
+        replaced = [c for c in [before, *self.adapter.account()[:1]] if c]
         content = self.with_the_rest(d, ident, content)
         stays = self.staying(d, ident, content)
         for made in (content, {**content, **stays}) if content != given or stays else ():      # what may be found, also after a stop
@@ -770,6 +786,8 @@ class World:
         for each, body, seen in self.adapter.versions(d):
             if seen:                            # what the person replaced by their own choice has no notice to wait for
                 self.seen_at.setdefault(each, (self.now, body))
+        for one in replaced:                    # 45 l: listed once its device syncs, seen at the choice
+            self.undo.setdefault(key(one), self.now)
         self.joined.add(d)                      # with the state the person chose
         self.compare(d)
         if done and self.adapter.read(d) is not None:
@@ -902,6 +920,7 @@ class World:
                 self.count["dates right again"] += 1
         self.expire()
         if self.dirty - self.lost:
+            self.swept()
             return
         present = self.present()
         for holder, content in present:
@@ -928,6 +947,15 @@ class World:
         account = {v for content in self.adapter.account() for v in content.values()}
         self.held |= account
         self.may_go -= account
+        self.swept()
+        there = {v for _w, content in present for v in content.values()}
+        if missing := self.held - there - self.may_go:
+            raise Fault("not-kept", f"{where}: the account held {sorted(missing)}, which is in no folder, not in the account and in no version\n" +
+                        "\n".join(f"      {w}: {show(c)}" for w, c in present))
+
+    def swept(self) -> None:
+        """45 d: the automatic versions listed, and those the sweep took by their age. After every step, also while a device is
+        in the middle of a sync: one kept and swept meanwhile is known (power 9)."""
         listed = {ident: content for d in self.devices if d not in self.lost and d not in self.old for ident, content, _seen in self.adapter.versions(d)}
         autos = self.adapter.automatic()
         for ident in autos & set(listed):
@@ -937,10 +965,6 @@ class World:
             # the newest of each day by the device's clock, which the judge doesn't know: one kept later is still there
             if self.now - at > 72 * HOUR and (self.now - at > 30 * DAY or any(other_at > at for other_at, _c in self.autos.values())):
                 self.may_go |= set(content.values())
-        there = {v for _w, content in present for v in content.values()}
-        if missing := self.held - there - self.may_go:
-            raise Fault("not-kept", f"{where}: the account held {sorted(missing)}, which is in no folder, not in the account and in no version\n" +
-                        "\n".join(f"      {w}: {show(c)}" for w, c in present))
 
     def only_copies(self, present, there: set[str], where: str) -> None:
         """31c: the only copy of a large file goes by the person's Delete alone, and it can be reached as long as it is there."""
@@ -964,6 +988,10 @@ class World:
         autos = self.adapter.automatic()
         listed = {i: row for d in live for i, row in self.adapter.kept(d).items() if i not in autos}
         self.decides |= {i for d in live for i, content, _seen in self.adapter.versions(d) if i not in self.decides and self.names_files(content)}
+        for d in live if self.undo else ():     # 45 l: the state Use This Version replaced was seen at the choice, wherever it is listed
+            for ident, content, seen in self.adapter.versions(d):
+                if seen and ident not in self.seen_at and ident not in autos and ident not in self.kept_at and key(content) in self.undo:
+                    self.seen_at[ident] = self.undo[key(content)], content      # once: kept again, its dates start again (29)
         for ident, row in listed.items():               # kept again: its dates start again (29), and it is its device's newest
             if self.kept_at.get(ident) != row[1]:
                 if ident in self.kept_at:

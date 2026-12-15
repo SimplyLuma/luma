@@ -57,6 +57,7 @@ class World(rig.BeganAnew):
         log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
         self.start(app, stayed, uses := rng.randint(2, 5), how, wal)
         devices, told, saves = {"a": self.a, "b": self.b}, {row["id"] for row in self.told()}, {"a": 0, "b": uses}       # what each saw of how the app saves: 2 is enough
+        taken: dict[str, dict] = {}             # device -> the account's state that was put over its new start (45 c)
         at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
 
         def notices() -> int:
@@ -95,6 +96,7 @@ class World(rig.BeganAnew):
                 log.append(f"{d}: {kind}")
                 self.used(here)
             mine, kept = self.files(here), {row["id"] for row in self.b.appdata.versions(self.b.target(rig.APP))}
+            over = taken.get(d) == before       # nothing was synced since a new start on this device was taken back (45 k)
             self.sync(here, *others, here, *others)
             self.sync(self.b)
             now, theirs, after = self.files(here), [self.files(one) for one in others], notices()
@@ -116,8 +118,12 @@ class World(rig.BeganAnew):
             if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after) and not early:
                 faults.append(f"{step} {kind}: {what}, told {after}")
             again = kind == "reset" and not more and any("reset, 0" in one for one in log[:-1])      # the same empty library is one version
+            # 45 c, k: a state is taken back at most once; a second new start over it goes out, the state it replaces an
+            # automatic version, with no second notice.
+            second = over and what == "goes out" and not after and any(
+                row["automatic"] and row["id"] not in kept for row in self.b.appdata.versions(self.b.target(rig.APP)))
             if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and gained) \
-                    and (what != "taken back" or after != 1 and not again):
+                    and (what != "taken back" or after != 1 and not again) and not second:
                 faults.append(f"{step} reset: {what}, told {after}")
             # 45 e: whatever the kind of change, the way the app saves and the size: every row the account held is in a folder,
             # in the account's state or in a version.
@@ -127,6 +133,8 @@ class World(rig.BeganAnew):
                     gone -= row_set(place.read_bytes())
             if gone:
                 faults.append(f"{step} {kind}: {len(gone)} of the account's rows are in no folder and in no version")
+            if what == "taken back":
+                taken[d] = now
             if faults:
                 break
         return faults, log, count

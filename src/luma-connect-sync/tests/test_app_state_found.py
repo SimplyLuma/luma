@@ -183,7 +183,8 @@ class Found(unittest.TestCase):
 
     def test_reset_after_it_was_installed_again(self) -> None:
         """21: both times the app began anew. The first new library, in the folder of the app that was installed again, was
-        taken for the app's way of saving, so the second one went to every device, and nothing was kept (again, 63)."""
+        taken for the app's way of saving, so the second one went to every device, and nothing was kept (again, 63). Since 45 c
+        and k the second goes out, and the account's state it replaces is an automatic version."""
         for first in ("equal", "reset"):
             with self.subTest(first):
                 self.good(f'[["edit", "Desk", "play", 3, 3], ["sync", "Desk"], ["reinstall", "Desk", "{first}", 2, 4], ["edit", "Desk", "first", 0, 5], '
@@ -198,7 +199,8 @@ class Found(unittest.TestCase):
                   "again", "docs")
 
     def test_an_empty_library_reset_twice(self) -> None:
-        """35: also between two empty libraries the account's stays (again with many resets, 168)."""
+        """35: also between two empty libraries the account's stays (again with many resets, 168); since 45 c and k the second
+        new start goes out over it, and it is an automatic version."""
         self.good('[["edit", "Desk", "start", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 3], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 5]]',
                   "again", "library")
 
