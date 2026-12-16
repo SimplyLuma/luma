@@ -70,7 +70,8 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 22: InkCanvas, InkLayer, InkHistory, Stroke, StrokeBuilder (luma_appkit.ink, .ink_canvas): handwriting ink.
 # 28: AppWindow.set_immersive() / get_immersive(): one call takes the whole screen in every presentation
 #     (C luma_application_window_set_immersive, C level 21); full screen drops the handheld frame.
-LUMAUI_API_LEVEL = 28
+# 29: FloatingMenu.set_search(): a search field over a long menu's rows (C luma_floating_menu_set_search, C level 22).
+LUMAUI_API_LEVEL = 29
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()

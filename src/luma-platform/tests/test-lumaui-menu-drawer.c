@@ -389,6 +389,79 @@ static void bounds_in(GtkWidget *widget, GtkWidget *host, graphene_rect_t *out) 
   g_assert_true(gtk_widget_compute_bounds(widget, host, out));
 }
 
+/* A long menu in a short window stays inside it and scrolls (FloatingMenu._present, float_at's clamp);
+ * its search field narrows the rows, Down steps over the hidden ones and Enter takes the first match. */
+static void test_long_search(void) {
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_size_request(spacer, -1, 120);
+  gtk_box_append(GTK_BOX(box), spacer);
+  GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Add a layout", "halign", GTK_ALIGN_START, NULL);
+  gtk_box_append(GTK_BOX(box), button);
+  GtkWidget *window = gtk_window_new();
+  gtk_window_set_default_size(GTK_WINDOW(window), 600, 360);
+  gtk_window_set_child(GTK_WINDOW(window), box);
+  luma_layer_host_install(GTK_WINDOW(window));
+  gtk_window_present(GTK_WINDOW(window));
+  spin();
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new("Add a layout"));
+  luma_floating_menu_set_search(LUMA_FLOATING_MENU(menu), "Search layouts");
+  for (int i = 0; i < 60; i++) {
+    g_autofree char *label = g_strdup_printf("Layout %02d", i);
+    g_autofree char *action = g_strdup_printf("anchor.sort::l%02d", i);
+    luma_floating_menu_add_item(LUMA_FLOATING_MENU(menu), label, NULL, NULL, NULL, action, FALSE);
+  }
+  luma_floating_menu_add_item(LUMA_FLOATING_MENU(menu), "Español", NULL, NULL, NULL, "anchor.sort::es", FALSE);
+  LumaLayerHost *host = luma_layer_host_window_host(button);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  spin();
+  int hh = gtk_widget_get_height(GTK_WIDGET(host));
+  g_assert_cmpint(hh, >, 0);
+  graphene_rect_t r;
+  bounds_in(menu, GTK_WIDGET(host), &r);
+  g_assert_cmpfloat(r.origin.y, >=, 0);
+  g_assert_cmpfloat(r.origin.y + r.size.height, <=, hh); /* never past the window's edge */
+  GtkWidget *scroll = gtk_widget_get_ancestor(row_labelled(menu, "Layout 59"), GTK_TYPE_SCROLLED_WINDOW);
+  g_assert_nonnull(scroll);
+  g_assert_true(gtk_widget_is_ancestor(scroll, menu));
+  GtkWidget *search = find_class(menu, "lumaui-menu-search");
+  g_assert_nonnull(search);
+  g_assert_false(gtk_widget_is_ancestor(search, scroll)); /* the field stays over the rows */
+  g_assert_true(gtk_widget_is_ancestor(gtk_root_get_focus(GTK_ROOT(window)), search) || gtk_root_get_focus(GTK_ROOT(window)) == search);
+
+  gtk_editable_set_text(GTK_EDITABLE(search), "layout 4");
+  g_signal_emit_by_name(search, "search-changed");
+  g_assert_false(gtk_widget_get_visible(row_labelled(menu, "Layout 03")));
+  g_assert_true(gtk_widget_get_visible(row_labelled(menu, "Layout 41")));
+  g_assert_false(gtk_widget_get_visible(find_class(menu, "lumaui-menu-no-match")));
+  g_assert_false(gtk_widget_get_visible(row_labelled(menu, "Layout 04"))); /* words start with the query */
+  g_assert_true(menu_key(window, GDK_KEY_Down));
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == row_labelled(menu, "Layout 40"));
+  g_assert_true(menu_key(window, GDK_KEY_Down));
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == row_labelled(menu, "Layout 41"));
+  gtk_widget_grab_focus(search);
+  g_assert_true(menu_key(window, GDK_KEY_Up)); /* from the field, Up wraps to the last match */
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == row_labelled(menu, "Layout 49"));
+
+  gtk_editable_set_text(GTK_EDITABLE(search), "espa"); /* accents folded */
+  g_signal_emit_by_name(search, "search-changed");
+  g_assert_true(gtk_widget_get_visible(row_labelled(menu, "Español")));
+  gtk_editable_set_text(GTK_EDITABLE(search), "zzz");
+  g_signal_emit_by_name(search, "search-changed");
+  g_assert_true(gtk_widget_get_visible(find_class(menu, "lumaui-menu-no-match")));
+  gtk_editable_set_text(GTK_EDITABLE(search), "07");
+  g_signal_emit_by_name(search, "search-changed");
+  g_signal_emit_by_name(search, "activate");
+  g_assert_false(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  g_assert_cmpstr(last_sort, ==, "l07");
+
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button); /* opens again with every row */
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(search)), ==, "");
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static GtkWidget *sized_menu(void) {
   GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new("Widget"));
   luma_floating_menu_add_heading(LUMA_FLOATING_MENU(menu), "Order");
@@ -872,6 +945,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/menu-drawer/grow-host", test_grow_host);
   g_test_add_func("/lumaui/menu-drawer/model", test_model);
   g_test_add_func("/lumaui/menu-drawer/floating", test_floating);
+  g_test_add_func("/lumaui/menu-drawer/long-search", test_long_search);
   g_test_add_func("/lumaui/menu-drawer/floating-bar", test_floating_bar);
   g_test_add_func("/lumaui/menu-drawer/floating-phone", test_floating_phone);
   g_test_add_func("/lumaui/menu-drawer/picker", test_picker);

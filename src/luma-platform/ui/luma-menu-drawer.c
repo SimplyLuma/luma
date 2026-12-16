@@ -51,6 +51,9 @@ LumaFloatSide luma_ui_float_at(GtkWidget *host, GtkWidget *widget, const GdkRect
   else
     side = (below_y + bh <= hh - edge || above_y < edge) ? LUMA_FLOAT_BELOW : LUMA_FLOAT_ABOVE;
   double y = side == LUMA_FLOAT_ABOVE ? above_y : below_y;
+  /* Taller than the room on either side of the rectangle: its edges stay inside the host (float_at). */
+  if (hh > 0)
+    y = MAX(edge, MIN(y, MAX(edge, hh - bh - edge)));
   double x;
   if (align == LUMA_FLOAT_ALIGN_START)
     x = rect->x;
@@ -775,6 +778,10 @@ struct _LumaFloatingMenu {
   guint switch_id;
   double pointer[2][2]; /* the pointer's last two points, host coordinates */
   guint pointer_n;
+  /* A menu taller than its window scrolls (FloatingMenu._present); a long one has a search field. */
+  GtkWidget *scroll;
+  GtkWidget *search;
+  GtkWidget *no_match;
 };
 
 #define SUBMENU_GRACE_MS 250
@@ -782,6 +789,123 @@ struct _LumaFloatingMenu {
 static void submenu_close(LumaFloatingMenu *self);
 
 G_DEFINE_FINAL_TYPE(LumaFloatingMenu, luma_floating_menu, GTK_TYPE_BOX)
+
+/* The box the rows are in: the menu itself, or the scrolled box once it scrolls. */
+static GtkWidget *rows_box(LumaFloatingMenu *self) {
+  if (self->scroll == NULL)
+    return GTK_WIDGET(self);
+  GtkWidget *child = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(self->scroll));
+  return GTK_IS_VIEWPORT(child) ? gtk_viewport_get_child(GTK_VIEWPORT(child)) : child;
+}
+
+static void menu_append(LumaFloatingMenu *self, GtkWidget *row) {
+  gtk_box_append(GTK_BOX(rows_box(self)), row);
+}
+
+/* FloatingMenu._present: a menu taller than its window keeps every row reachable by scrolling, at most the
+ * window's height less 16; the search field stays above the rows. */
+static void fit_to_host(LumaFloatingMenu *self, GtkWidget *host) {
+  int room = gtk_widget_get_height(host);
+  GtkRoot *root = gtk_widget_get_root(host);
+  if (room <= 0 && root != NULL)
+    room = gtk_widget_get_height(GTK_WIDGET(root));
+  if (room <= 0)
+    return;
+  int available = MAX(96, room - 16);
+  if (self->scroll == NULL) {
+    int w, h;
+    natural_size(GTK_WIDGET(self), -1, &w, &h);
+    if (h <= available)
+      return;
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(self));
+    while (child != NULL) {
+      GtkWidget *next = gtk_widget_get_next_sibling(child);
+      if (child != self->handle_bar && child != self->search) {
+        g_object_ref(child);
+        gtk_box_remove(GTK_BOX(self), child);
+        gtk_box_append(GTK_BOX(content), child);
+        g_object_unref(child);
+      }
+      child = next;
+    }
+    self->scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(self->scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(self->scroll), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(self->scroll), content);
+    gtk_box_append(GTK_BOX(self), self->scroll);
+  }
+  int above = 0;
+  if (self->search != NULL) {
+    int w;
+    natural_size(self->search, -1, &w, &above);
+  }
+  gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(self->scroll), MAX(48, available - 12 - above));
+}
+
+static gboolean row_matches(GtkWidget *button, const char *folded) {
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-row");
+  if (row == NULL || row->label == NULL)
+    return FALSE;
+  if (g_str_match_string(folded, row->label, TRUE))
+    return TRUE; /* a word's start, accents folded: "espa" finds Español */
+  g_autofree char *label = g_utf8_casefold(row->label, -1);
+  return strstr(label, folded) != NULL;
+}
+
+/* The rows whose words hold the query; headings and separators step aside while it filters. */
+static void search_changed(GtkSearchEntry *entry, LumaFloatingMenu *self) {
+  const char *text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  g_autofree char *stripped = g_strstrip(g_strdup(text != NULL ? text : ""));
+  g_autofree char *folded = g_utf8_casefold(stripped, -1);
+  gboolean all = *folded == '\0';
+  guint shown = 0;
+  for (GtkWidget *child = gtk_widget_get_first_child(rows_box(self)); child != NULL;
+       child = gtk_widget_get_next_sibling(child)) {
+    if (child == self->no_match)
+      continue;
+    gboolean row = g_object_get_data(G_OBJECT(child), "luma-menu-row") != NULL;
+    gboolean visible = all || (row && row_matches(child, folded));
+    gtk_widget_set_visible(child, visible);
+    shown += row && visible;
+  }
+  gtk_widget_set_visible(self->no_match, !all && shown == 0);
+}
+
+static GtkWidget *first_shown(LumaFloatingMenu *self) {
+  for (guint i = 0; i < self->buttons->len; i++) {
+    GtkWidget *button = g_ptr_array_index(self->buttons, i);
+    if (gtk_widget_get_visible(button))
+      return button;
+  }
+  return NULL;
+}
+
+static void search_activated(GtkSearchEntry *entry G_GNUC_UNUSED, LumaFloatingMenu *self) {
+  GtkWidget *first = first_shown(self);
+  if (first != NULL)
+    g_signal_emit_by_name(first, "clicked"); /* Enter takes the first row that matches */
+}
+
+void luma_floating_menu_set_search(LumaFloatingMenu *self, const char *placeholder) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  if (self->search == NULL) {
+    self->search = gtk_search_entry_new();
+    gtk_widget_add_css_class(self->search, "lumaui-menu-search");
+    gtk_widget_insert_after(self->search, GTK_WIDGET(self), self->handle_bar);
+    g_signal_connect(self->search, "search-changed", G_CALLBACK(search_changed), self);
+    g_signal_connect(self->search, "activate", G_CALLBACK(search_activated), self);
+    self->no_match = gtk_label_new("No matches");
+    gtk_label_set_xalign(GTK_LABEL(self->no_match), 0);
+    gtk_widget_add_css_class(self->no_match, "lumaui-menu-note");
+    gtk_widget_add_css_class(self->no_match, "lumaui-menu-no-match");
+    gtk_widget_set_visible(self->no_match, FALSE);
+    menu_append(self, self->no_match);
+  }
+  const char *words = placeholder != NULL ? placeholder : "Search";
+  g_object_set(self->search, "placeholder-text", words, NULL);
+  luma_ui_set_accessible_label(self->search, words);
+}
 
 /* The control a menu drops from shows that it is open (v70 .bt.open, aria-expanded) while the menu is up. */
 static void mark_anchor(LumaFloatingMenu *self, gboolean open) {
@@ -1105,7 +1229,7 @@ void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label,
   g_signal_connect(button, "clicked", G_CALLBACK(item_activated), self);
   watch_row(self, button);
   g_ptr_array_add(self->buttons, button);
-  gtk_box_append(GTK_BOX(self), button);
+  menu_append(self, button);
 }
 
 static void switch_item_activated(GtkButton *button, gpointer user_data) {
@@ -1128,7 +1252,7 @@ GtkWidget *luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char
   g_signal_connect(button, "clicked", G_CALLBACK(switch_item_activated), self);
   watch_row(self, button);
   g_ptr_array_add(self->buttons, button);
-  gtk_box_append(GTK_BOX(self), button);
+  menu_append(self, button);
   return button;
 }
 
@@ -1244,7 +1368,7 @@ void luma_floating_menu_add_heading(LumaFloatingMenu *self, const char *heading)
   GtkWidget *label = gtk_label_new(heading);
   gtk_label_set_xalign(GTK_LABEL(label), 0);
   gtk_widget_add_css_class(label, "lumaui-menu-heading");
-  gtk_box_append(GTK_BOX(self), label);
+  menu_append(self, label);
 }
 
 void luma_floating_menu_add_separator(LumaFloatingMenu *self) {
@@ -1252,7 +1376,7 @@ void luma_floating_menu_add_separator(LumaFloatingMenu *self) {
   g_ptr_array_add(self->rows, luma_menu_row_new(LUMA_MENU_ROW_SEPARATOR, NULL, NULL, NULL, NULL, NULL, FALSE));
   GtkWidget *rule = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(rule, "lumaui-menu-separator");
-  gtk_box_append(GTK_BOX(self), rule);
+  menu_append(self, rule);
 }
 
 static void catcher_released(GtkGestureClick *gesture G_GNUC_UNUSED, int n G_GNUC_UNUSED, double x G_GNUC_UNUSED,
@@ -1300,7 +1424,15 @@ static gboolean menu_key(GtkEventControllerKey *controller G_GNUC_UNUSED, guint 
   if ((keyval == GDK_KEY_Up || keyval == GDK_KEY_Down) && menu->buttons->len > 0) {
     int n = (int)menu->buttons->len;
     int step = keyval == GDK_KEY_Down ? 1 : -1;
-    gtk_widget_grab_focus(g_ptr_array_index(menu->buttons, (guint)(((index + step) % n + n) % n)));
+    if (index < 0 && step < 0)
+      index = 0; /* from the search field, Up wraps to the last row */
+    for (int k = 1; k <= n; k++) { /* rows the search hides are stepped over */
+      GtkWidget *next = g_ptr_array_index(menu->buttons, (guint)(((index + step * k) % n + n) % n));
+      if (gtk_widget_get_visible(next)) {
+        gtk_widget_grab_focus(next);
+        break;
+      }
+    }
     return TRUE;
   }
   return FALSE;
@@ -1399,6 +1531,9 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
   gtk_widget_add_controller(self->catcher, GTK_EVENT_CONTROLLER(click));
   luma_layer_host_add_layer(host, self->catcher);
   luma_layer_host_add_layer(host, GTK_WIDGET(self));
+  if (self->search != NULL)
+    gtk_editable_set_text(GTK_EDITABLE(self->search), "");
+  fit_to_host(self, host);
   GdkRectangle rect = luma_ui_rect_in(host, anchor, NULL);
   /* On a TV the list drops from the value it changes (the TV mockup's drop list): under it, its right
    * edges on the value's, 400 wide at least, in the TV look (lumaui-tv-menu in the frame's sheet). */
@@ -1441,7 +1576,9 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
     g_set_weak_pointer(&self->keys_root, GTK_WIDGET(root));
   }
   luma_ui_on_next_frame(GTK_WIDGET(self), menu_shown, self);
-  if (self->buttons->len > 0)
+  if (self->search != NULL)
+    gtk_widget_grab_focus(self->search); /* typing narrows the rows at once */
+  else if (self->buttons->len > 0)
     gtk_widget_grab_focus(g_ptr_array_index(self->buttons, 0));
 }
 

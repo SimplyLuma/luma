@@ -96,11 +96,24 @@ def py_grow_menu():
     return menu
 
 
+def c_search_menu(C):
+    menu = c_menu(C)
+    menu.set_search("Search apps")
+    return menu
+
+
+def py_search_menu():
+    menu = py_menu()
+    menu.set_search("Search apps")
+    return menu
+
+
 CASES = [
     ("model", lambda C, Gtk: taken(C.MenuDrawer.present_model(anchor(), model(), "View")),
      lambda K, Gtk: taken(K.MenuDrawer.present_model(anchor(), model(), title="View"))),
     ("model-untitled", lambda C, Gtk: taken(C.MenuDrawer.present_model(anchor(), model(), None)),
      lambda K, Gtk: taken(K.MenuDrawer.present_model(anchor(), model()))),
     ("floating-menu", lambda C, Gtk: c_menu(C), lambda K, Gtk: py_menu()),
+    ("floating-menu-search", lambda C, Gtk: c_search_menu(C), lambda K, Gtk: py_search_menu()),
     ("grown-menu", lambda C, Gtk: grown(c_grow_menu(C), grow_host()), lambda K, Gtk: grown(py_grow_menu(), grow_host())),
 ]

@@ -207,4 +207,16 @@ gboolean luma_floating_menu_get_is_open(LumaFloatingMenu *self);
  */
 void luma_floating_menu_set_align(LumaFloatingMenu *self, LumaFloatAlign align);
 
+/**
+ * luma_floating_menu_set_search:
+ * @self: a menu without submenus
+ * @placeholder: (nullable): the field's words ("Search layouts")
+ *
+ * A search field over the rows, for a long list of choices (API level 22): it takes the focus when
+ * the menu opens; typing keeps the rows whose words hold the query (a word's start with accents
+ * folded, or anywhere in them), headings and separators step aside, and Enter takes the first row
+ * left. Up and Down move between the rows shown. On a phone the drawer lists every row.
+ */
+void luma_floating_menu_set_search(LumaFloatingMenu *self, const char *placeholder);
+
 G_END_DECLS

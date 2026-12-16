@@ -1,0 +1,42 @@
+From: Project Luma
+Subject: [PATCH] settings: long pickers and the layout list have a search field
+
+Add a layout lists every XKB layout the system offers, a few hundred
+rows, in hash order. Sort it and give its floating menu a search field
+(luma_floating_menu_set_search). The shared picker turns search on for
+any list of 15 choices or more (languages, formats, time zones, display
+modes). The menus themselves now stay inside the window and scroll.
+
+diff --git a/shell/cc-luma-view-keyboard.c b/shell/cc-luma-view-keyboard.c
+index 8096f98..2695a38 100644
+--- a/shell/cc-luma-view-keyboard.c
++++ b/shell/cc-luma-view-keyboard.c
+@@ -38,6 +38,7 @@ static void add_layout (GtkButton *button, GtkWidget *root)
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+   GtkWidget *menu = luma_floating_menu_new ("Add a layout");
++  luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), "Search layouts");
+   JsonObject *catalog = json_object_get_object_member (json_object_get_object_member (cc_luma_fixture_get_data (v->model), "CFKB"), "L");
+   g_autoptr(GList) labels = json_object_get_members (catalog);
+   const char *more[] = { "Español", "Italiano", "日本語", "한국어" };
+@@ -50,6 +51,7 @@ static void add_layout (GtkButton *button, GtkWidget *root)
+   for (GList *p = labels; p; p = p->next) g_ptr_array_add (names, p->data);
+   if (!cc_luma_fixture_is_live (v->model))
+     for (guint i = 0; i < G_N_ELEMENTS (more); i++) g_ptr_array_add (names, (gpointer) more[i]);
++  g_ptr_array_sort_values (names, (GCompareFunc) g_utf8_collate); /* the catalogue comes in hash order */
+   JsonArray *sources = json_node_get_array (cc_luma_fixture_get (v->model, "srcs"));
+   for (guint i = 0; i < names->len; i++) {
+     const char *name = g_ptr_array_index (names, i);
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 4f8860e..f991415 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -362,6 +362,8 @@ static void open_picker (GtkButton *button, GtkWidget *root)
+   if (!pick || pick->generation != v->generation || !g_str_equal (pick->page, v->page)) return;
+   GtkWidget *menu = luma_floating_menu_new (pick->key);
+   luma_floating_menu_set_picker (LUMA_FLOATING_MENU (menu), TRUE); /* v70 .cfpop: under the picker, the choice checked */
++  if (g_strv_length (pick->choices) / 2 >= 15) /* a long list (time zones, languages) can be searched */
++    luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), "Search");
+   for (guint i = 0; pick->choices[i]; i += 2)
+     {
+       g_autoptr(GVariant) target = g_variant_ref_sink (g_variant_new ("(ssst)", pick->key, pick->choices[i], pick->page, pick->generation));

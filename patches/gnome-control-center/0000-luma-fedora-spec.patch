@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,161 @@
+@@ -28,14 +28,162 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -150,9 +150,10 @@
 +Patch1131:      0132-lumaui-reopen-apps-choice.patch
 +Patch1132:      0133-lumaui-phone-scroll-hint-fade.patch
 +Patch1133:      0134-lumaui-users-fingerprint-enrollment.patch
++Patch1134:      0135-lumaui-keyboard-layout-search.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
-+BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
++BuildRequires:  luma-developer-platform-devel >= 0.1.0-@RELEASE:luma-developer-platform@
 +BuildRequires:  pkgconfig(xkbcommon)
 +# GTestDBus in the adapter tests spawns a private bus.
 +BuildRequires:  dbus-daemon
@@ -163,7 +164,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +231,14 @@
+@@ -85,6 +231,15 @@
  %endif
  
  # Versioned library deps
@@ -171,7 +172,8 @@
 +Requires:       gnome-shell >= 50.3-1.luma.119.creator20261021.1
 +# 0109 draws Prairie's lumaui-layers-2 and lumaui-panel-top; 0111 its Connect Sync glyphs (cloud-off, loader-circle, …).
 +Requires:       luma-developer-platform >= 0.1.0-1.luma.158
-+Requires:       luma-developer-platform >= 0.1.0-1.luma.150
++# 0135 searches the layout list (luma_floating_menu_set_search, LumaUI API level 22).
++Requires:       luma-developer-platform >= 0.1.0-@RELEASE:luma-developer-platform@
 +# Settings › Apps › Background Activity shows and changes what the Luma
 +# background service runs; without it the page says so and changes nothing.
 +Recommends:     luma-background
