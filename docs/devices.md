@@ -36,7 +36,10 @@ Devices from before the one kernel (Fairphone 6, Raspberry Pi 5, Surface Pro
 12-inch) keep their current kernels until they move. The Fairphone 6 tag,
 `luma-fp6-<release>-<kernel release>` on `milos`, names the published boot
 image and the SHA-256 of its kernel, DTB, `.config` and modules; its
-`.config`, overlays and build steps are in `luma/fp6/<release>/`.
+`.config`, overlays and build steps are in `luma/fp6/<release>/` on that
+branch of SimplyLuma/linux. New devices use the family's config fragment
+there (`luma/config/<family>.fragment`); no kernel config goes in this
+repository.
 
 **Distribution kernels.** A device that boots its distribution's stock
 kernel, unmodified, has no tag, source lock or `.config`. Its `[kernel]`
@@ -100,9 +103,12 @@ drops to `experimental` until someone takes it over.
    creates it at the current base. Name families after the upstream kernel's
    name for the chip, lower case.
 2. Open a pull request against the family branch with your kernel work,
-   rebased onto the current Luma base: real commits with authorship,
-   `Signed-off-by` and SPDX lines intact, source device trees (mainline or
-   upstreamable, never decompiled), the family's config fragment. Send what
+   rebased onto the current Luma base, never against `luma-7.2` or `main`:
+   real commits with authorship and SPDX lines intact, source device trees
+   (mainline or upstreamable, never decompiled), the family's config fragment.
+   Every commit carries its author's `Signed-off-by` (`git commit -s`, or
+   `git rebase --signoff` for existing commits); a pull request with an
+   unsigned commit is not merged. Send what
    you can upstream. Rules: [kernel.md](kernel.md#contributing-kernel-work).
    Point `device.toml` `[kernel] tag` at the `luma-kernel-…` release that
    carries it.
@@ -118,12 +124,30 @@ drops to `experimental` until someone takes it over.
    for the modem and other remote processors) from
    [`luma-qcom-userspace`](../packaging/rpm/luma-qcom-userspace.spec): list
    them in `[device_repo] install`.
+   - Commit source and RPM specs only: no compiled programs, kernel modules
+     (`.ko`), RPMs, tarballs or other archives, even of your own code. Luma
+     builds everything it ships; a binary cannot be reviewed or rebuilt.
+   - Packages install under `/usr` (programs in `/usr/bin` or
+     `/usr/libexec`, units in `/usr/lib/systemd`), never `/usr/local` or
+     `/opt`.
+   - No settings for one carrier, country or person: no APN, no
+     NetworkManager connection that autoconnects, no Wi-Fi network. Mobile
+     data profiles are created from the SIM at run time.
+   - The modem: run `rmtfs` read-only (`-r`). Code that reads or restores
+     modem storage or radio identity (EFS/NV, a modified `rmtfs`, a restore
+     from a backup) goes in its own commit, and the pull request says what it
+     reads, what it writes and why stock `rmtfs -r` is not enough. It is
+     reviewed by hand.
 6. Add the directory to `.github/CODEOWNERS` with its maintainers.
 7. Write device tests for anything the shared checks cannot see: install
    guide commands that must match the manifests, partitions that must never
    be written, and so on.
 8. Run the checks, then open a pull request with tier `experimental` or
-   `community`:
+   `community` against `devices/<codename>`, not `main`. If that branch does
+   not exist, ask for it in an issue; Luma creates it from `main`. Rebase
+   onto the branch's current tip before you open the pull request and
+   whenever it moves; no merge commits. Fixes that help other devices go to
+   `main` as their own pull requests:
 
 ```sh
 python3 -m venv /tmp/devices && /tmp/devices/bin/pip install jsonschema==4.23.0
@@ -159,6 +183,10 @@ It then runs every device's own tests.
 ## Never in this tree
 
 - Firmware, bootloaders, or any other binary from a vendor.
+- Build output of any kind: programs, kernel modules, packages, tarballs.
+- Kernel patches and kernel config. They go to SimplyLuma/linux.
+- Settings for one carrier, country or person (an APN, an autoconnecting
+  connection, a Wi-Fi network).
 - Signing keys, tokens or other secrets.
 - Anything identifying a particular phone or person: IMEI, ICCID, serial
   numbers, Wi-Fi names, backups.
