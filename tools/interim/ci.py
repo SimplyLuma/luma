@@ -684,6 +684,15 @@ def package_check_jobs(src, base, head, changed, covered):
                           pr.NEVRA.match(n).group('arch') in (arch, 'noarch')]
                 if rpm in first_party and nevras and rpm not in staged | package.binaries:
                     deps.append({'dir': first_party[rpm], 'nevras': nevras, 'dests': [], 'install': requirement})
+        # A -devel package is never pinned by itself: when the recipe reads <name>-devel, the sibling
+        # of the pinned <name> from the same build is staged beside it (luma-developer-platform-devel).
+        for dep in (dep for dep in deps if 'install' not in dep):
+            for nevra in list(dep['nevras']):
+                rpm = pr.NEVRA.match(nevra).group('name')
+                devel = nevra.replace(f'{rpm}-', f'{rpm}-devel-', 1)
+                if not rpm.endswith('-devel') and devel not in dep['nevras'] and \
+                        re.search(re.escape(f'{rpm}-devel') + r'(?![\w.+])', text):
+                    dep['nevras'].append(devel)
         arguments, output = [], None
         if call:
             output = call['output'].format(work=PACKAGE_CHECK_WORK)
