@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 16 Dec 2026 13:25:02 -0500
+Subject: [PATCH] constraints: A window in a tile is never below its minimum
+ size
+
+meta_window_get_frame_rect_in_tile() returned the tile itself for every
+window that does not keep its shape, also when the tile is smaller than
+the window's minimum size. A tiling manager that asked for that rectangle
+got a window that stayed at its minimum, and asked again.
+
+The rectangle now honours the window's minimum and maximum size: a window
+that cannot be as small as the tile takes its minimum size at the tile's
+origin, and is moved back inside the work area of the tile's monitor when
+it would cross the far edge, as the constraints place it.
+---
+ src/core/constraints.c | 66 +++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 56 insertions(+), 10 deletions(-)
+
+diff --git a/src/core/constraints.c b/src/core/constraints.c
+index e4ab491..f42e8d8 100644
+--- a/src/core/constraints.c
++++ b/src/core/constraints.c
+@@ -1437,6 +1437,36 @@ fit_rect_to_aspect_lock (const AspectLock   *lock,
+   area->height = height;
+ }
+ 
++/* A window that is larger than its tile stays inside the work area of the
++ * tile's monitor, as the constraints keep it: it is moved back from the
++ * edge it would cross, never past the tile's own far edge. */
++static void
++keep_grown_rect_in_work_area (MetaWindow         *window,
++                              const MtkRectangle *tile,
++                              MtkRectangle       *rect)
++{
++  MtkRectangle area;
++  int monitor;
++  int right, bottom;
++
++  if (rect->width <= tile->width && rect->height <= tile->height)
++    return;
++
++  monitor = meta_display_get_monitor_index_for_rect (window->display,
++                                                     (MtkRectangle *) tile);
++  if (monitor < 0)
++    return;
++
++  meta_window_get_work_area_for_monitor (window, monitor, &area);
++  right = MAX (area.x + area.width, tile->x + tile->width);
++  bottom = MAX (area.y + area.height, tile->y + tile->height);
++
++  if (rect->width > tile->width && rect->x + rect->width > right)
++    rect->x = MAX (right - rect->width, MIN (area.x, tile->x));
++  if (rect->height > tile->height && rect->y + rect->height > bottom)
++    rect->y = MAX (bottom - rect->height, MIN (area.y, tile->y));
++}
++
+ /**
+  * meta_window_get_frame_rect_in_tile:
+  * @window: a #MetaWindow
+@@ -1445,12 +1475,16 @@ fit_rect_to_aspect_lock (const AspectLock   *lock,
+  *
+  * A window a tiling manager puts in a tile with
+  * meta_window_move_resize_frame() and marks with
+- * meta_window_set_externally_tiled() fills the tile, unless it keeps its
+- * shape (an aspect ratio set through luma_window_shape_v1, or a single X11
+- * aspect ratio). Such a window takes the largest size with its ratio,
+- * centred in the tile, or, when that is below its minimum size, the smallest
+- * size with its ratio that is not, at the tile's origin. A tiling manager
+- * uses this to tell whether a window is where it put it.
++ * meta_window_set_externally_tiled() fills the tile, within its minimum
++ * and maximum size: a window that cannot be as small as the tile takes its
++ * minimum size, at the tile's origin, moved back inside the work area if it
++ * would cross it. A window that keeps its shape (an aspect ratio set
++ * through luma_window_shape_v1, or a single X11 aspect ratio) takes the
++ * largest size with its ratio, centred in the tile, or, when that is below
++ * its minimum size, the smallest size with its ratio that is not, at the
++ * tile's origin. This is what a tiling manager asks the window for, and how
++ * it tells whether a window is where it put it: asking for less than the
++ * window can take changes nothing.
+  */
+ void
+ meta_window_get_frame_rect_in_tile (MetaWindow         *window,
+@@ -1464,11 +1498,23 @@ meta_window_get_frame_rect_in_tile (MetaWindow         *window,
+   g_return_if_fail (tile != NULL && rect != NULL);
+ 
+   *rect = *tile;
+-  if (!get_aspect_lock (window, &lock))
+-    return;
+-
+   get_size_limits (window, &min_size, &max_size);
+-  fit_rect_to_aspect_lock (&lock, &min_size, rect);
++
++  if (get_aspect_lock (window, &lock))
++    {
++      fit_rect_to_aspect_lock (&lock, &min_size, rect);
++    }
++  else
++    {
++      if (max_size.width > 0)
++        rect->width = MIN (rect->width, max_size.width);
++      if (max_size.height > 0)
++        rect->height = MIN (rect->height, max_size.height);
++      rect->width = MAX (rect->width, min_size.width);
++      rect->height = MAX (rect->height, min_size.height);
++    }
++
++  keep_grown_rect_in_work_area (window, tile, rect);
+ }
+ 
+ static void

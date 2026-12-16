@@ -1,0 +1,94 @@
+From: Luma Developers
+Subject: [PATCH] A window is asked only for what it can take
+
+diff --git a/components/lumaWindowMemory/windowMemory.js b/components/lumaWindowMemory/windowMemory.js
+index 3c0b57e..6b2aec5 100644
+--- a/components/lumaWindowMemory/windowMemory.js
++++ b/components/lumaWindowMemory/windowMemory.js
+@@ -948,6 +948,7 @@ export default class LumaWindowMemory {
+       rect: null,
+       get_workspace: () => window.get_workspace() ?? global.workspace_manager.get_active_workspace(),
+       get_frame_rect: () => window.get_frame_rect(),
++      get_frame_rect_in_tile: (r) => window.get_frame_rect_in_tile?.(r) ?? r,
+       move_resize_frame(_user, fx, fy, fw, fh) {
+         this.rect = [fx, fy, fw, fh];
+       }
+diff --git a/components/tilingsystem/tilingManager.js b/components/tilingsystem/tilingManager.js
+index 22b926d..2abdc6c 100755
+--- a/components/tilingsystem/tilingManager.js
++++ b/components/tilingsystem/tilingManager.js
+@@ -84,9 +84,11 @@ function lumaTilingVitals(event, message, fields = {}) {
+ }
+ // Luma: where a window sits in a tile. A window that keeps its shape (an
+ // app's aspect ratio lock) is the largest size with that shape, centred in
+-// the tile, not the whole tile; Mutter says which
+-// (meta_window_get_frame_rect_in_tile). Comparing its frame with the whole
+-// tile would put it back in vain, and could make it look moved away.
++// the tile, not the whole tile, and no window is smaller than its minimum
++// size or larger than its maximum; Mutter says which
++// (meta_window_get_frame_rect_in_tile). That rectangle is what a window is
++// asked for: a request below its minimum is refused, and comparing its frame
++// with the whole tile would put it back in vain.
+ export function lumaFrameInTile(window, rect) {
+   try {
+     return window.get_frame_rect_in_tile?.(rect) ?? rect;
+@@ -528,11 +530,14 @@ class TilingManager {
+         continue;
+       }
+       window._lumaReflowStopped = false;
+-      const dest = this._lumaWindowRect(window.assignedTile,
++      const cell = this._lumaWindowRect(window.assignedTile,
+         this._enableScaling ? getScalingFactorOf(layout)[1] : void 0);
+       window._lumaReflowKey = key;
+       const before = window.get_frame_rect();
+-      if (dest.width <= 0 || dest.height <= 0 || before.equal(lumaFrameInTile(window, dest)))
++      if (cell.width <= 0 || cell.height <= 0)
++        continue;
++      const dest = lumaFrameInTile(window, cell);
++      if (before.equal(dest))
+         continue;
+       if (!spacingChanged) window._lumaReflowMoves.push(now);
+       // One continuous glide of the window's frame, no fade, on the Dash's
+@@ -594,7 +599,8 @@ class TilingManager {
+       if (window.minimized || window.maximizedHorizontally || window.maximizedVertically || !window.get_compositor_private())
+         return;
+       const now = window.get_frame_rect();
+-      if (now.equal(lumaFrameInTile(window, want))) {
++      const fit = lumaFrameInTile(window, want);
++      if (now.equal(fit)) {
+         window._lumaTileWant = null;
+         return;
+       }
+@@ -613,7 +619,7 @@ class TilingManager {
+       }
+       window._lumaTileTries++;
+       lumaTilingVitals("tile-corrected", `put "${window.title}" back in its tile: ${now.x},${now.y} ${now.width}x${now.height} -> ${want.x},${want.y} ${want.width}x${want.height} (${why})`, { title: window.title, monitor: this._monitor.index });
+-      window.move_resize_frame(false, want.x, want.y, want.width, want.height);
++      window.move_resize_frame(false, fit.x, fit.y, fit.width, fit.height);
+       schedule(LUMA_TILE_CHECK);
+     };
+     schedule(delay);
+@@ -1057,6 +1063,10 @@ class TilingManager {
+   _easeWindowRect(window, destRect, user_op = false, force = false) {
+     const windowActor = window.get_compositor_private();
+     const beforeRect = window.get_frame_rect();
++    // Luma: ask only for what the window can take. A request it cannot
++    // follow (below its minimum size) changes nothing, and the window would
++    // be frozen for a size change that never comes.
++    destRect = lumaFrameInTile(window, destRect);
+     if (destRect.x === beforeRect.x && destRect.y === beforeRect.y && destRect.width === beforeRect.width && destRect.height === beforeRect.height)
+       return;
+     windowActor.remove_all_transitions();
+@@ -1191,9 +1201,10 @@ class TilingManager {
+     if (!tilingLayout) return;
+     const cellArea = this._lumaCellArea;
+     const scaledRect = this._lumaInCells(TileUtils.apply_props(tile, cellArea), cellArea);
+-    const destinationRect = this._lumaWindowRect(tile,
++    const cellRect = this._lumaWindowRect(tile,
+       this._enableScaling ? getScalingFactorOf(tilingLayout)[1] : void 0);
+-    if (destinationRect.width <= 0 || destinationRect.height <= 0) return;
++    if (cellRect.width <= 0 || cellRect.height <= 0) return;
++    const destinationRect = lumaFrameInTile(window, cellRect);
+     const isMaximized = window.maximizedHorizontally || window.maximizedVertically;
+     const rememberOriginalSize = !isMaximized;
+     if (isMaximized) unmaximizeWindow(window);
