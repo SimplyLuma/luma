@@ -10,7 +10,7 @@ normal windows keep the border. The outset follows the work-area inset:
 it is 0 while the border is off or the work area is not tracked. Older
 schemas without the key, and Mutter without the call, keep today's result.
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index a943f66..98ba4cc 100644
+index 5bca520..3795a95 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -2716,6 +2716,12 @@ export const Shelf = GObject.registerClass({

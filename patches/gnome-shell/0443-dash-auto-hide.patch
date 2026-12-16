@@ -12,7 +12,7 @@ left them and the strip, unless a menu or popup holds a grab. Handheld,
 tablet, greeter and lock sessions never auto-hide. Default off.
 ---
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 511cd24..a943f66 100644
+index 511cd24..5bca520 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -957,6 +957,7 @@ export const Shelf = GObject.registerClass({
@@ -23,7 +23,7 @@ index 511cd24..a943f66 100644
              if (this._widthLaterId) GLib.source_remove(this._widthLaterId);
              this._widthLaterId = 0;
              this._focusVisible?.destroy();
-@@ -2717,6 +2718,128 @@ export const Shelf = GObject.registerClass({
+@@ -2717,6 +2718,129 @@ export const Shelf = GObject.registerClass({
          global.display.set_work_area_inset?.(inset);
      }
  
@@ -109,7 +109,8 @@ index 511cd24..a943f66 100644
 +            return;
 +        this._revealed.add(key);
 +        this._syncAutoHide();
-+        this._revealWatchId ??= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => this._watchReveal());
++        if (!this._revealWatchId)
++            this._revealWatchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => this._watchReveal());
 +    }
 +
 +    // Keep the revealed groups while the pointer is on them or on their
@@ -152,7 +153,7 @@ index 511cd24..a943f66 100644
      _metrics(scale) {
          return {
              // Protruding: the islands touch the screen edge.
-@@ -2839,7 +2962,7 @@ export const Shelf = GObject.registerClass({
+@@ -2839,7 +2963,7 @@ export const Shelf = GObject.registerClass({
              return;
          // shelf-reserve-work-area off: windows may go under the islands; they
          // keep only the margin every edge has (Mutter's work-area inset).
@@ -161,7 +162,7 @@ index 511cd24..a943f66 100644
          const all = Arrangement.reservations(this._monitors, reserve ? occupied : new Map(), metrics,
              {reserveShared: this.canReserveSharedEdges});
          // Mutter ignores struts on an edge shared with another monitor; those
-@@ -2902,7 +3025,7 @@ export const Shelf = GObject.registerClass({
+@@ -2902,7 +3026,7 @@ export const Shelf = GObject.registerClass({
          if (!this._workAreaTracked)
              return out;
          // Reserve work area off: every edge keeps the same inset instead.
@@ -170,7 +171,7 @@ index 511cd24..a943f66 100644
              for (const edges of Object.values(out)) {
                  for (const edge of Arrangement.EDGES)
                      edges[edge] = margin;
-@@ -3098,6 +3221,7 @@ export const Shelf = GObject.registerClass({
+@@ -3098,6 +3222,7 @@ export const Shelf = GObject.registerClass({
          else if (!this._keepsWorkArea())
              this._trackWorkArea(false);
          this._syncStruts(occupied, metrics);
