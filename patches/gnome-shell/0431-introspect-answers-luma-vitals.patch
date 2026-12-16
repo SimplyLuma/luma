@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 12 Dec 2026 14:00:00 -0600
+Subject: [PATCH] Introspect: answer Luma Vitals
+
+luma-vitals asks GetRunningApplications which app has the focus, under the
+bus name org.projectluma.Vitals1. Every call was refused, so its memory
+policy took an app left quiet for a few minutes as unused, the one in front
+included, and could close it when memory ran out.
+
+Needs luma-vitals 0.1.0-1.luma.21: older ones then mark the app in use
+ManagedOOMPreference=avoid while uresourced 0.5.4 runs, and the two loop.
+---
+ js/misc/introspect.js | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/js/misc/introspect.js b/js/misc/introspect.js
+--- a/js/misc/introspect.js
++++ b/js/misc/introspect.js
+@@ -10,6 +10,9 @@ const APP_ALLOWLIST = [
+     // Luma Cast follows the one app being presented: its focused window,
+     // dialogs, minimising and closing (ADR-034).
+     'org.projectluma.Cast1',
++    // Luma Vitals' memory policy never closes the app in use, so it has to
++    // know which one that is (ADR-026).
++    'org.projectluma.Vitals1',
+ ];
+ 
+ const INTROSPECT_DBUS_API_VERSION = 3;

@@ -187,6 +187,38 @@ class LeakingBackgroundApp(Scenario):
         self.assertIn(('app-gnome-browser-1.scope', {'ManagedOOMPreference': 'none'}), self.systemd.properties)
 
 
+class WithUresourced(Scenario):
+    """uresourced and systemd loop on an app marked ManagedOOMPreference=."""
+
+    def setUp(self):
+        super().setUp()
+        self.editor = App('app-gnome-editor-1.scope', 6 * GIB, cpu_percent=30)
+        self.uresourced = App('uresourced.service', 3 * MIB)
+        self.bus.focused = {'editor'}
+
+    def preferences(self):
+        return [(unit, props['ManagedOOMPreference']) for unit, props in self.systemd.properties
+                if 'ManagedOOMPreference' in props]
+
+    def test_no_app_is_marked_while_it_runs(self):
+        for _ in range(3):
+            self.step([self.editor, self.uresourced], available=12 * GIB, swap_used=0)
+        self.bus.focused = set()
+        self.step([self.editor, self.uresourced], available=12 * GIB, swap_used=0, seconds=11 * 60)
+        self.assertEqual(self.preferences(), [])
+
+    def test_the_mark_is_cleared_once_when_it_starts(self):
+        self.step([self.editor], available=12 * GIB, swap_used=0)
+        for _ in range(3):
+            self.step([self.editor, self.uresourced], available=12 * GIB, swap_used=0)
+        self.assertEqual(self.preferences(), [('app-gnome-editor-1.scope', 'avoid'), ('app-gnome-editor-1.scope', 'none')])
+
+    def test_the_focused_app_is_still_never_closed(self):
+        for _ in range(6):
+            self.step([self.editor, self.uresourced], available=1 * GIB, swap_used=15 * GIB, seconds=WATCH_INTERVAL)
+        self.assertEqual(self.systemd.stopped, [])
+
+
 class ManyAppsAtOnce(Scenario):
     def test_no_close_and_no_warning_while_there_is_headroom(self):
         apps = [App(f'app-gnome-app{n}-{n}.scope', 1536 * MIB, swap=400 * MIB, cpu_percent=n % 3)
@@ -280,6 +312,24 @@ class SwapHeavyIdleApps(Scenario):
         self.assertEqual(self.systemd.stopped, ['app-gnome-store-2.scope'])
         # Without focus nothing is contained: the growing app may be the one in use.
         self.assertEqual(self.kinds('memory-contained'), [])
+
+    def test_a_window_that_names_no_app_counts_as_unknown_focus(self):
+        # Steam's unit is named after Steam, the game's window after the game.
+        steam = App('app-gnome-steam-1.scope', 6 * GIB, cpu_percent=90)
+        editor = App('app-gnome-editor-2.scope', 1 * GIB, cpu_percent=5)
+        self.bus.focused = {'steam_app_1'}
+        for _ in range(30):
+            steam.memory += 100 * MIB
+            self.step([steam, editor], available=2 * GIB, swap_used=15 * GIB)
+        # Nor right after the person looks at another app.
+        self.bus.focused = {'editor'}
+        self.step([steam, editor], available=2 * GIB, swap_used=15 * GIB)
+        self.assertEqual(self.kinds('memory-contained'), [])
+        self.assertEqual(self.systemd.stopped, [])
+        # Ten minutes later it is an app like any other.
+        for _ in range(45):
+            self.step([steam, editor], available=2 * GIB, swap_used=15 * GIB)
+        self.assertEqual(set(self.systemd.stopped), {'app-gnome-steam-1.scope'})
 
     def test_a_memory_stall_counts_even_with_swap_left(self):
         idle = App('app-gnome-store-2.scope', 2 * GIB, swap=1 * GIB)

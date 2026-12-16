@@ -1448,3 +1448,10 @@ rest time. Upstream: merge request proposed to GNOME Shell.
 Test: none in %check; tried on a POCO X3 NFC with and without the focus-path
 line (702 to 734 ms to the last frame, with a 275 to 300 ms freeze, versus 409
 to 420 ms).
+
+`0431-introspect-answers-luma-vitals.patch`: `org.projectluma.Vitals1` may
+call `GetRunningApplications`, so luma-vitals' memory policy knows which app
+is in use. The spec conflicts with luma-vitals before .21, which marks that
+app `ManagedOOMPreference=avoid` while uresourced 0.5.4 runs: a loop that
+keeps the user's service manager busy. Checked in the packaged verification
+of `build-gnome-shell.sh`.

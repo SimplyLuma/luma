@@ -3,8 +3,9 @@
 
 Focus comes from GNOME Shell's Introspect interface (GetRunningApplications),
 asked under the bus name org.projectluma.Vitals1. The Shell answers only
-callers on its allowlist; until Vitals is on it, focus is unknown and the
-memory policy acts as if any busy app may be the one in use. Answers
+callers on its allowlist, which names Vitals (gnome-shell patch 0431). When
+it does not answer, focus is unknown and the memory policy acts as if any busy
+app may be the one in use. Answers
 to a notification ("Close", "Keep Open") arrive as signals, received on a
 thread of their own and handed to the sampling loop through a queue.
 
