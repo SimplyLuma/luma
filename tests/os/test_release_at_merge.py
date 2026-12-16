@@ -140,7 +140,7 @@ class Bump(unittest.TestCase):
         cases = {'1.luma.30%{?dist}': '1.luma.31%{?dist}', '1.luma.4.creator20261004.1%{?dist}': '1.luma.5%{?dist}',
                  '2.luma1%{?dist}': '2.luma2%{?dist}', '%autorelease -e luma.4': '%autorelease -e luma.5',
                  '1.20251002gitcdf61dc.luma.1%{?dist}': '1.20251002gitcdf61dc.luma.2%{?dist}',
-                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': None, '31%{?dist}': None,
+                 '1.luma.rpi%{?dist}': None, '0.68.experiment%{?dist}': None, '31%{?dist}': '32%{?dist}', '7': '8',
                  '15.viola%{viola_build}.native%{native_release}%{?dist}': None}
         for old, new in cases.items():
             self.assertEqual(pr.bump(old), new, old)
@@ -327,6 +327,17 @@ class PinOwners(unittest.TestCase):
         both = pr.rewrite_pins(text, {'luma-hop': '1.luma.5%{?dist}', 'luma-hop-viewer': '1.luma.5%{?dist}'}, found,
                                {'luma-hop': '1.luma.4', 'luma-hop-viewer': '1.luma.4'})
         self.assertEqual(both, text.replace('1.luma.4', '1.luma.5'))
+
+    def test_a_plain_integer_release_is_counted(self):
+        found = pr.packages(pr.Tree(ROOT, 'HEAD'))
+        name = 'luma-desktop-launcher-policy'
+        current = pr.releases(pr.Tree(ROOT, 'HEAD'), found)[name]
+        self.assertRegex(current, r'^\d+$')
+        new = pr.bump(current + '%{?dist}')
+        self.assertEqual(new, f'{int(current) + 1}%{{?dist}}')
+        text = f'LUMA_DESKTOP_LAUNCHER_POLICY_NEVRA={name}-0.1.0-{current}.fc44.noarch\n'
+        out = pr.rewrite_pins(text, {name: new}, found, {name: current})
+        self.assertEqual(out, text.replace(f'-{current}.fc44', f'-{int(current) + 1}.fc44'))
 
 
 class Range(unittest.TestCase):

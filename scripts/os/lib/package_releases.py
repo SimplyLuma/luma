@@ -156,9 +156,12 @@ def bump(release: str) -> str | None:
 
     1.luma.30 -> 1.luma.31; 1.luma.4.creator20261004.1 -> 1.luma.5 (the
     suffix goes; 5 sorts above 4.anything); 2.luma1 -> 2.luma2;
-    %autorelease -e luma.4 -> %autorelease -e luma.5."""
+    %autorelease -e luma.4 -> %autorelease -e luma.5; 34 -> 35 (a Luma spec
+    with a plain integer release)."""
     dist = '%{?dist}' if release.endswith('%{?dist}') else ''
     value = plain(release)
+    if re.fullmatch(r'\d+', value):
+        return f'{int(value) + 1}{dist}'
     auto = re.fullmatch(r'(%autorelease -e luma\.)(\d+)', value)
     if auto:
         return f'{auto.group(1)}{int(auto.group(2)) + 1}'
