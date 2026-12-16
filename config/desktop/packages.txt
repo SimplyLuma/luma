@@ -72,7 +72,7 @@ NetworkManager-config-connectivity-fedora-1:1.56.1-2.luma.2.fc44.noarch
 wpa_supplicant-1:2.11-9.luma.1.fc44.x86_64
 luma-keyring-0.3.0-1.luma.5.fc44.x86_64
 luma-logos-0.1.0-1.luma.3.fc44.noarch
-luma-setup-0.2.0-1.luma.11.fc44.noarch
+luma-setup-0.2.0-1.luma.12.fc44.noarch
 luma-logos-httpd-0.1.0-1.luma.3.fc44.noarch
 luma-release-1-1.luma.2.fc44.noarch
 plymouth-24.004.60-24.luma.3.fc44.x86_64
@@ -100,8 +100,8 @@ luma-cast-backend-common-0.1.0-1.luma.3.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.3.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.178.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.178.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.179.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.179.fc44.noarch
 luma-mods-0.1.0-1.luma.34.fc44.noarch
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
