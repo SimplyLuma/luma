@@ -1,6 +1,6 @@
 Name:           luma-desktop-launcher-policy
 Version:        0.1.0
-Release:        34%{?dist}
+Release:        35%{?dist}
 Summary:        Luma desktop launcher visibility policy
 License:        Apache-2.0
 BuildArch:      noarch
@@ -186,7 +186,7 @@ rm -rf "$check"
 %{_userunitdir}/default.target.wants/luma-default-apps-migration.service
 
 %changelog
-* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Dec 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-35
 - No system clock-format default: the clock follows the locale's format
   (12h for en_US, 24h for pt_BR) until the person picks one.
 
