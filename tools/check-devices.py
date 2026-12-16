@@ -8,7 +8,9 @@ firmware manifest and initramfs sources against the hashes device.toml records, 
 against the rules that keep it public: text only, no firmware blobs, no IMEI
 or ICCID values, and an owner in .github/CODEOWNERS for every directory.
 Kernels follow docs/kernel.md: a device points at a SimplyLuma/linux tag, and
-kernel patches stay out of this repository. Each device's own tests then run.
+kernel patches stay out of this repository.
+src/ and packaging/ hold source only: no ELF files, modules, packages, archives
+or images, found by name and by magic bytes. Each device's own tests then run.
 
 Usage:  tools/check-devices.py [--root DIR] [--no-tests]
 Exit:   0 valid, 1 invalid, 2 could not run.
@@ -19,6 +21,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import tomllib
 import unittest
@@ -56,8 +59,72 @@ LEGACY_KERNEL_PATCH_DIRS = {
     "linux-qseecom", "linux-qseecom-dedicated-heaps", "linux-qseecom-qseelog",
     "linux-qseecom-shmbridge", "linux-qseecom-stock-heaps", "linux-surface-pro12", "linux-zumapro",
 }
+# docs/devices.md: contributions are source only. These trees must not carry
+# build output either; each file is judged by name and by its first bytes.
+SOURCE_TREES = ("src", "packaging")
+BUILD_OUTPUT_SUFFIXES = {
+    ".ko": "kernel module", ".rpm": "RPM", ".deb": "Debian package", ".tar": "archive",
+    ".tgz": "archive", ".zip": "archive", ".cpio": "archive", ".img": "disk image",
+    ".o": "object file", ".a": "static library", ".pyc": "compiled Python",
+}
+BUILD_OUTPUT_MAGIC = (
+    (0, b"\x7fELF", "ELF binary"),
+    (0, b"\xed\xab\xee\xdb", "RPM"),
+    (0, b"!<arch>\n", "ar archive or .deb"),
+    (0, b"PK\x03\x04", "zip archive"),
+    (0, b"PK\x05\x06", "zip archive"),
+    (0, b"\x1f\x8b", "gzip data"),
+    (0, b"\xfd7zXZ\x00", "xz data"),
+    (0, b"\x28\xb5\x2f\xfd", "zstd data"),
+    (0, b"BZh", "bzip2 data"),
+    (0, b"\x04\x22\x4d\x18", "lz4 data"),
+    (0, b"7z\xbc\xaf\x27\x1c", "7z archive"),
+    (0, b"070701", "cpio archive"),
+    (0, b"070702", "cpio archive"),
+    (0, b"070707", "cpio archive"),
+    (257, b"ustar", "tar archive"),
+    (0, b"ANDROID!", "Android boot image"),
+    (0, b"\x3a\xff\x26\xed", "Android sparse image"),
+    (0, b"hsqs", "squashfs image"),
+    (1024, b"\xe2\xe1\xf5\xe0", "EROFS image"),
+    (1080, b"\x53\xef", "ext2/3/4 image"),
+    (0, b"\xd0\x0d\xfe\xed", "device tree blob"),
+    (0, b"\x00asm", "WebAssembly module"),
+    (0, b"\xca\xfe\xba\xbe", "Mach-O or Java class"),
+    (0, b"\xfe\xed\xfa\xce", "Mach-O binary"),
+    (0, b"\xfe\xed\xfa\xcf", "Mach-O binary"),
+    (0, b"\xce\xfa\xed\xfe", "Mach-O binary"),
+    (0, b"\xcf\xfa\xed\xfe", "Mach-O binary"),
+    (0, b"dex\n", "Android dex"),
+)
+# Committed files that match a rule above but are not build output. Exact paths
+# only; every entry says why it is allowed.
+BUILD_OUTPUT_ALLOWED: dict[str, str] = {
+    # Gradle wrapper bootstrap jar, committed by Gradle convention so the build
+    # starts without a system Gradle; it fetches the distribution pinned by
+    # distributionSha256Sum in gradle-wrapper.properties.
+    "src/luma-connect-android/gradle/wrapper/gradle-wrapper.jar": "Gradle wrapper",
+}
 LUMA_KERNEL_REPOSITORY = "https://github.com/SimplyLuma/linux"
 KCONFIG_LINE = re.compile(r"CONFIG_[A-Z0-9_]+=.+|# CONFIG_[A-Z0-9_]+ is not set|#( .*)?")
+
+
+def build_output_kind(name: str, data: bytes) -> str | None:
+    """Return what kind of build output a file is, or None for source."""
+    lower = PurePosixPath(name).name.lower()
+    if ".tar." in lower:
+        return "archive"
+    kind = BUILD_OUTPUT_SUFFIXES.get(PurePosixPath(lower).suffix)
+    if kind:
+        return kind
+    for offset, magic, kind in BUILD_OUTPUT_MAGIC:
+        if data[offset:offset + len(magic)] == magic:
+            return kind
+    if data[:2] == b"MZ" and len(data) >= 0x40:
+        pe = int.from_bytes(data[0x3c:0x40], "little")
+        if data[pe:pe + 4] == b"PE\0\0":
+            return "Windows executable"
+    return None
 
 
 def luhn_valid(number: str) -> bool:
@@ -140,6 +207,37 @@ class Checker:
                 label = looks_like_identifier(match.group())
                 if label:
                     self.error(path, f"contains a number shaped like an {label}; never commit device identifiers")
+
+    def source_tree_files(self) -> list[str]:
+        """Files under SOURCE_TREES that git would commit, or all of them outside git."""
+        try:
+            listed = subprocess.run(
+                ["git", "-C", str(self.root), "ls-files", "-z", "--cached", "--others",
+                 "--exclude-standard", "--", *SOURCE_TREES],
+                capture_output=True, check=True,
+            ).stdout
+            if (self.root / ".git").exists():
+                return sorted({p for p in listed.decode().split("\0") if p})
+        except (OSError, subprocess.CalledProcessError):
+            pass
+        return sorted(
+            p.relative_to(self.root).as_posix()
+            for tree in SOURCE_TREES if (self.root / tree).is_dir()
+            for p in (self.root / tree).rglob("*") if p.is_file() and not p.is_symlink()
+        )
+
+    def check_source_trees(self) -> None:
+        for name in self.source_tree_files():
+            path = self.root / name
+            if name in BUILD_OUTPUT_ALLOWED or not path.is_file() or path.is_symlink():
+                continue
+            with path.open("rb") as handle:
+                kind = build_output_kind(name, handle.read(4096))
+            if kind:
+                self.error(name, f"{kind}: build output does not belong in source (docs/devices.md)")
+        for name in BUILD_OUTPUT_ALLOWED:
+            if not (self.root / name).is_file() and (self.root / name.split("/")[0]).is_dir():
+                self.error(name, "allowlisted in BUILD_OUTPUT_ALLOWED but missing; drop the entry")
 
     def check_codeowners(self, directories: list[tuple[Path, list[str]]]) -> None:
         codeowners = self.root / ".github" / "CODEOWNERS"
@@ -510,6 +608,7 @@ class Checker:
                 self.error(base, "missing directory")
                 return []
             self.check_public_tree(self.root / base)
+        self.check_source_trees()
         self.check_kernel_patch_dirs()
         socs = self.check_socs()
         test_files, owned = self.check_devices(socs)

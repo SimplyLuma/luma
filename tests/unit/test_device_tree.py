@@ -89,6 +89,25 @@ class DeviceTree(unittest.TestCase):
         (self.fp6 / "tests" / "test_fairphone_fp6_data.py").write_bytes(b"x = 1\n\0")
         self.assertRejected("NUL bytes")
 
+    def test_build_output_in_source_trees_is_refused(self):
+        files = {
+            "src/tool/helper": b"\x7fELF\x02\x01\x01" + b"\0" * 64,
+            "src/tool/module.ko": b"text",
+            "packaging/out/rootfs.tar.zst": b"text",
+            "packaging/out/notes.txt": b"\x1f\x8b\x08" + b"\0" * 16,
+            "packaging/out/data.bin": b"\0" * 257 + b"ustar\x0000",
+            "src/tool/main.py": b"print('source')\n",
+        }
+        for name, data in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        errors = self.errors()
+        for needle in ("src/tool/helper: ELF binary", "src/tool/module.ko: kernel module",
+                       "packaging/out/rootfs.tar.zst: archive", "packaging/out/notes.txt: gzip data",
+                       "packaging/out/data.bin: tar archive"):
+            self.assertTrue(any(e.startswith(needle) for e in errors), f"{needle!r} not in {errors}")
+        self.assertFalse(any("main.py" in e for e in errors), errors)
+
     def test_imei_shaped_number_is_refused(self):
         # A synthetic 15-digit number with a valid Luhn check digit.
         body = "00000000000001"
