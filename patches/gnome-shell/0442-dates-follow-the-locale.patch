@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 15 Dec 2026 12:00:00 +0000
+Subject: [PATCH] Dates follow the locale
+
+The status bar, Quick Options, the lock screen notification times and Hop
+formatted dates with fixed English strftime strings, so every language got
+US order ("dezembro 15"). Pass the formats through
+Shell.util_translate_time_string(N_()) like the date menu does, so the
+LC_TIME language orders them.
+---
+diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
+index 04dea5f..ad7f44a 100644
+--- a/js/ui/lumaHop.js
++++ b/js/ui/lumaHop.js
+@@ -40,6 +40,7 @@ import {QuickMenuToggle, QuickSheetRow, SystemIndicator} from './quickSettings.j
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
+ import {ContinueDrawer} from './lumaContinue.js';
+ import * as Util from '../misc/util.js';
++import Shell from 'gi://Shell';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-hop.css';
+ const HOP = {name: 'org.projectluma.Hop1', path: '/org/projectluma/Hop1', iface: 'org.projectluma.Hop1'};
+@@ -111,7 +112,7 @@ function seen(unixSeconds) {
+         return _('seen yesterday');
+     if (days < 7)
+         return _('seen %s').format(then.format('%A'));
+-    return _('seen %s').format(then.format('%-d %b'));
++    return _('seen %s').format(then.format(Shell.util_translate_time_string(N_('%-d %b'))));
+ }
+ 
+ // The one small line under a device's name.
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 6c2297a..4028f1f 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -593,7 +593,7 @@ export const LiveExtensionsIndicator = GObject.registerClass({
+             ? GLib.DateTime.new_from_iso8601(startsAt, null) : null;
+         const local = parsed?.to_local() ?? null;
+         if (local) {
+-            this._badgeMonth.text = local.format('%b').toLocaleUpperCase();
++            this._badgeMonth.text = local.format(Shell.util_translate_time_string(N_('%b'))).toLocaleUpperCase();
+             this._badgeDay.text = `${local.get_day_of_month()}`;
+             this._time.text = DateUtils.formatTime(local, {timeOnly: true});
+         }
+@@ -1462,7 +1462,7 @@ class QuickSettings extends PanelMenu.Button {
+             this._statusClockBox.add_child(this._statusDateLabel);
+             this._statusClockBox.add_child(this._statusDateShort);
+             const shortDate = () => {
+-                this._statusDateShort.text = GLib.DateTime.new_now_local().format('%a %-d') ?? '';
++                this._statusDateShort.text = GLib.DateTime.new_now_local().format(Shell.util_translate_time_string(N_('%a %-d'))) ?? '';
+             };
+             dateMenu._dateDisplay.connectObject('notify::text', shortDate, this);
+             shortDate();
+@@ -1478,7 +1478,7 @@ class QuickSettings extends PanelMenu.Button {
+                 this._statusAmPm.visible = Boolean(match);
+             };
+             const syncDate = () => {
+-                this._statusDateLabel.text = GLib.DateTime.new_now_local().format('%a %b %-d') ??
++                this._statusDateLabel.text = GLib.DateTime.new_now_local().format(Shell.util_translate_time_string(N_('%a %b %-d'))) ??
+                     dateMenu._dateDisplay.text;
+             };
+             dateMenu._timeDisplay.connectObject('notify::text', syncTime, this);
+diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
+index 2e307fe..b5ae2b4 100644
+--- a/js/ui/quickSettings.js
++++ b/js/ui/quickSettings.js
+@@ -1735,8 +1735,8 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+ 
+     _updateLumaHeader() {
+         const now = GLib.DateTime.new_now_local();
+-        this._lumaTime.text = now.format(Shell.util_translate_time_string('%A'));
+-        this._lumaDate.text = now.format(Shell.util_translate_time_string('%B %-d'));
++        this._lumaTime.text = now.format(Shell.util_translate_time_string(N_('%A')));
++        this._lumaDate.text = now.format(Shell.util_translate_time_string(N_('%B %-d')));
+     }
+ 
+     // Bind the existing UPower presentation model. Header percentage is
+diff --git a/js/ui/unlockDialog.js b/js/ui/unlockDialog.js
+index 91ca672..de43012 100644
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -137,7 +137,7 @@ class PosterNotifications extends St.BoxLayout {
+             row.add_child(copy);
+             if (details && notification?.datetime) {
+                 const format = this._clockSettings.get_string('clock-format') === '24h'
+-                    ? '%H:%M' : '%l:%M %p';
++                    ? Shell.util_translate_time_string(N_('%H:%M')) : Shell.util_translate_time_string(N_('%l:%M %p'));
+                 row.add_child(new St.Label({
+                     style_class: 'poster-away-time',
+                     text: notification.datetime.format(format).trim(),

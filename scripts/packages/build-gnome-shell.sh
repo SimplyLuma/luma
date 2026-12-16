@@ -419,6 +419,7 @@ install -m 0644 "$repo_root/tests/gnome-shell/connect-sync-policy.js" "$rpmbuild
 install -m 0644 "$repo_root/tests/gnome-shell/glide-pointer-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/power-button-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/window-carry.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/gnome-shell/po/pt_BR.po" "$rpmbuild_dir/SOURCES/luma-po-pt_BR.po"
 # Keycap icons are derived from Stevia's outlines; refuse stale copies.
 python3 "$repo_root/scripts/developer/generate-keycap-shell-icons.py" --check
 (
