@@ -266,8 +266,8 @@
     </key>
     <key name="shelf-auto-hide" type="b">
       <default>false</default>
-      <summary>Automatically hide the Shelf</summary>
-      <description>Reserved for a future policy. The production v1 Shelf remains visible.</description>
+      <summary>Automatically hide the Dash</summary>
+      <description>Desktop sessions only. The Dash hides and windows may use its space; touching the screen edge it sits on shows it again. Phones and tablets keep the Dash visible.</description>
     </key>
     <key name="shelf-islands" type="as">
       <default>['dock', 'actions']</default>

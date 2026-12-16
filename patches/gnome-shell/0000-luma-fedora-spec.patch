@@ -408,6 +408,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1440:      0440-move-windows-between-desktops.patch
 +Patch1441:      0441-luma-torch-quick-toggle.patch
 +Patch1442:      0442-dates-follow-the-locale.patch
++Patch1443:      0443-dash-auto-hide.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
