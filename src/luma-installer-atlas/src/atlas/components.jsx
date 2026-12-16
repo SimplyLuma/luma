@@ -9,6 +9,14 @@
 
 import React, { createContext, useContext, useId, useState } from "react";
 
+import { _, format, N_ } from "../i18n.js";
+
+/* Like format(), for a value that is an element: formatRich(_("Type {key}"), { key: <b>x</b> }). */
+export const formatRich = (text, values) => text.split(/(\{\w+\})/).map((part, position) => {
+    const name = /^\{(\w+)\}$/.exec(part)?.[1];
+    return name && name in values ? <React.Fragment key={position}>{values[name]}</React.Fragment> : part;
+});
+
 /* How many steps the wizard has; the kicker reads it. */
 export const StepCountContext = createContext(8);
 
@@ -85,7 +93,7 @@ export const Step = ({ actions, children, id, index, lede, panelRef, title, tota
           ref={panelRef}
           tabIndex={-1}
         >
-            <p className="install-kicker" id={kickerId}>{`Step ${index + 1} of ${steps}`}</p>
+            <p className="install-kicker" id={kickerId}>{format(_("Step {number} of {total}"), { number: index + 1, total: steps })}</p>
             <h1 className="install-title" id={titleId}>{title}</h1>
             {lede && <p className="install-lede">{lede}</p>}
             {children}
@@ -226,7 +234,7 @@ const FieldMessages = ({ id, notes = [], problem }) => (
 
 const describedByFor = (id, problem, notes = []) => [
     problem ? `${id}-problem` : null,
-    ...notes.map((_, index) => `${id}-note-${index}`),
+    ...notes.map((note, index) => `${id}-note-${index}`),
 ].filter(Boolean).join(" ") || undefined;
 
 export const TextField = ({ autoComplete, dataFirst, disabled, id, label, notes, onBlur, onChange, onEnter, problem, value, ...props }) => (
@@ -258,6 +266,7 @@ export const TextField = ({ autoComplete, dataFirst, disabled, id, label, notes,
 
 export const SecretField = ({ dataFirst, disabled, id, label, noun = "password", notes, onChange, onEnter, problem, value }) => {
     const [shown, setShown] = useState(false);
+    const passphrase = noun === "passphrase";
     return (
         <div className="install-field" data-invalid={problem ? "true" : undefined}>
             <span id={`${id}-label`}>{label}</span>
@@ -291,9 +300,9 @@ export const SecretField = ({ dataFirst, disabled, id, label, noun = "password",
                   className="install-reveal"
                   aria-controls={id}
                   aria-pressed={shown ? "true" : "false"}
-                  aria-label={`Show ${noun}`}
+                  aria-label={passphrase ? _("Show passphrase") : _("Show password")}
                   aria-keyshortcuts="Alt+R"
-                  title={`Show or hide ${noun} (Alt+R)`}
+                  title={passphrase ? _("Show or hide passphrase (Alt+R)") : _("Show or hide password (Alt+R)")}
                   tabIndex={-1}
                   disabled={disabled}
                   onClick={() => setShown(!shown)}
@@ -301,7 +310,7 @@ export const SecretField = ({ dataFirst, disabled, id, label, noun = "password",
                     <EyeGlyph open={!shown} />
                 </button>
             </span>
-            <VisuallyHidden id={`${id}-reveal-shortcut`}>Press Alt+R to show or hide this {noun}.</VisuallyHidden>
+            <VisuallyHidden id={`${id}-reveal-shortcut`}>{passphrase ? _("Press Alt+R to show or hide this passphrase.") : _("Press Alt+R to show or hide this password.")}</VisuallyHidden>
             <FieldMessages id={id} notes={notes} problem={problem} />
         </div>
     );
@@ -376,7 +385,10 @@ export const Summary = ({ rows }) => (
                               onClick={row.onEdit}
                             >
                                 <span>{row.value}</span>
-                                <span>Change<VisuallyHidden>{` ${row.term.toLowerCase()}`}</VisuallyHidden></span>
+                                <span>
+                                    <span aria-hidden="true">{_("Change")}</span>
+                                    <VisuallyHidden>{format(_("Change {term}"), { term: row.term.toLowerCase() })}</VisuallyHidden>
+                                </span>
                             </button>
                         )
                         : row.value}
@@ -394,7 +406,7 @@ export const Meter = ({ label, value }) => (
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={value === null ? undefined : value}
-      aria-valuetext={value === null ? "In progress" : undefined}
+      aria-valuetext={value === null ? _("In progress") : undefined}
       data-indeterminate={value === null ? "true" : undefined}
       style={value === null ? undefined : { "--ins-progress": `${value}%` }}
     >
@@ -402,13 +414,16 @@ export const Meter = ({ label, value }) => (
     </div>
 );
 
+/* Marked here; shown through _(PHASE_STATES[state]). */
+const PHASE_STATES = { doing: N_("in progress"), done: N_("done"), failed: N_("stopped"), todo: N_("not started") };
+
 export const Phases = ({ labels, states }) => (
     <ol className="install-phases">
         {labels.map((label, index) => (
             <li className="install-phase" data-state={states[index]} key={label}>
                 <i aria-hidden="true" />
                 {label}
-                <VisuallyHidden>{`, ${{ doing: "in progress", done: "done", failed: "stopped", todo: "not started" }[states[index]]}`}</VisuallyHidden>
+                <VisuallyHidden>{", "}{_(PHASE_STATES[states[index]])}</VisuallyHidden>
             </li>
         ))}
     </ol>
@@ -421,16 +436,18 @@ export const Phases = ({ labels, states }) => (
  * reachable. Each dot's name is in a visually hidden label (never
  * display:none) and shows on hover and focus (handoff §6).
  */
+/* Marked here; shown through _(DOT_STATES[state]). */
+const DOT_STATES = { current: N_("current"), done: N_("completed"), todo: N_("not reached yet") };
+
 export const Dots = ({ current, locked, names, onGo, reached }) => {
     const navId = useId();
     return (
         <nav aria-labelledby={navId}>
-            <VisuallyHidden id={navId}>Installation steps</VisuallyHidden>
+            <VisuallyHidden id={navId}>{_("Installation steps")}</VisuallyHidden>
             <ol className="install-rail">
                 {names.map((name, index) => {
                     const state = index === current ? "current" : index <= reached ? "done" : "todo";
                     const reachable = !locked && index !== current && index <= reached;
-                    const stateText = state === "current" ? "current" : state === "done" ? "completed" : "not reached yet";
                     return (
                         <li key={name}>
                             <button
@@ -441,7 +458,7 @@ export const Dots = ({ current, locked, names, onGo, reached }) => {
                               onClick={() => reachable && onGo(index)}
                             >
                                 <b aria-hidden="true" />
-                                <VisuallyHidden>{`Step ${index + 1}, ${name}, ${stateText}`}</VisuallyHidden>
+                                <VisuallyHidden>{format(_("Step {number}, {name}, {state}"), { name, number: index + 1, state: _(DOT_STATES[state]) })}</VisuallyHidden>
                                 <span className="install-rail-name" aria-hidden="true">{name}</span>
                             </button>
                         </li>

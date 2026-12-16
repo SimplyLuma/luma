@@ -6,6 +6,8 @@
  * read 9:41 AM on Tuesday, August 18."
  */
 
+import { _ } from "../i18n.js";
+
 export const clockReading = ({ locale = "en-US", now = new Date(), zone }) => {
     if (!zone) {
         return null;
@@ -74,14 +76,14 @@ export const isoInZone = ({ date, time, zone }) => {
 /** Commit a complete wall clock and verify Anaconda's actual clock readback. */
 export const confirmManualClock = async ({ date, time, zone, setSystemDateTime, getSystemDateTime }) => {
     const spec = isoInZone({ date, time, zone });
-    if (!spec) throw new Error("Choose a valid date (YYYY-MM-DD) and time (HH:MM).");
+    if (!spec) throw new Error(_("Choose a valid date (YYYY-MM-DD) and time (HH:MM)."));
     await setSystemDateTime({ dateTimeSpec: spec });
     const reading = await getSystemDateTime();
     // Anaconda versions may return local ISO8601 without an explicit offset.
     const withOffset = typeof reading === "string" && /(?:Z|[+-]\d{2}:?\d{2})$/.test(reading);
     const actual = withOffset ? Date.parse(reading) : Date.parse(isoInZone({ date: typeof reading === "string" ? reading.slice(0, 10) : null, time: typeof reading === "string" ? reading.slice(11, 16) : null, zone }));
     if (!Number.isFinite(actual) || Math.abs(actual - Date.parse(spec)) >= 60000) {
-        throw new Error("The clock did not confirm that date and time. Try again.");
+        throw new Error(_("The clock did not confirm that date and time. Try again."));
     }
     return spec;
 };

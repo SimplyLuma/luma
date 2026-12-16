@@ -7,7 +7,8 @@
  * provisioning downloads them. Nothing is preselected.
  */
 
-import { joinList } from "./format.js";
+import { _, format, ngettext } from "../i18n.js";
+import { dotJoin, joinList } from "./format.js";
 
 export const collectionRows = (catalog) => (catalog?.collections || []).map(collection => {
     const names = (collection.applications || []).map(id => catalog.applications?.[id]?.name || id);
@@ -15,7 +16,7 @@ export const collectionRows = (catalog) => (catalog?.collections || []).map(coll
         applications: collection.applications || [],
         id: collection.id,
         name: collection.name,
-        subtitle: `${joinList(names)} · ${collection.summary}`,
+        subtitle: dotJoin(joinList(names), collection.summary),
     };
 });
 
@@ -37,9 +38,9 @@ export const firstBootApps = (catalog, selected) => ({
 export const reviewAppsText = (catalog, selected = []) => {
     const chosen = (catalog?.collections || []).filter(collection => selected.includes(collection.id));
     if (!chosen.length) {
-        return "None";
+        return _("None");
     }
-    return `${joinList(chosen.map(collection => collection.name))} · downloads when Luma first starts`;
+    return dotJoin(joinList(chosen.map(collection => collection.name)), _("downloads when Luma first starts"));
 };
 
 export const selectionNote = (catalog, selected = []) => {
@@ -50,5 +51,6 @@ export const selectionNote = (catalog, selected = []) => {
         return null;
     }
     const names = ids.map(id => catalog.applications?.[id]?.name || id);
-    return `${joinList(names)} will download the first time Luma starts with an internet connection.`;
+    const count = names.length > 1 ? 2 : 1;
+    return format(ngettext("{apps} will download the first time Luma starts with an internet connection.", "{apps} will download the first time Luma starts with an internet connection.", count), { apps: joinList(names) });
 };

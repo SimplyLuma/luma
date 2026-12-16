@@ -17,9 +17,10 @@ import { getMountPointConstraints } from "../apis/storage_devicetree.js";
 import { gatherRequests, setManualPartitioningRequests } from "../apis/storage_partitioning.js";
 
 import { error as logError } from "../helpers/log.js";
+import { _, format, N_, ngettext } from "../i18n.js";
 import { getDeviceAncestors, getDeviceChildren, requestsFromDbus, requestsToDbus } from "../helpers/storage.js";
 import { preserveExistingBootOrder } from "../model/bootloader.js";
-import { formatSize, joinList } from "../model/format.js";
+import { dotJoin, formatSize, joinList } from "../model/format.js";
 
 import { StorageContext } from "../contexts/Common.jsx";
 
@@ -32,9 +33,10 @@ import { applyPlan } from "./Lock.jsx";
 
 const v = (value) => (value && typeof value === "object" && "v" in value) ? value.v : value;
 
+/* Labels are marked here and translated in the select: _(use.label). */
 const USES = [
-    { label: "Not used", value: "" },
-    { label: "/ (the system)", value: "/" },
+    { label: N_("Not used"), value: "" },
+    { label: N_("/ (the system)"), value: "/" },
     { label: "/boot", value: "/boot" },
     { label: "/boot/efi", value: "/boot/efi" },
     { label: "/home", value: "/home" },
@@ -70,7 +72,7 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
                 }
             } catch (exception) {
                 logError("atlas: reading partitions failed", exception?.message);
-                !cancelled && setFailure("Luma could not read the partitions on this drive.");
+                !cancelled && setFailure(_("Luma could not read the partitions on this drive."));
             }
         })();
         return () => { cancelled = true };
@@ -124,9 +126,9 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
     });
 
     const problems = [
-        missing.length ? `Choose a partition for ${joinList(missing)}.` : null,
-        duplicates.length ? `${joinList([...new Set(duplicates)])} is assigned twice.` : null,
-        reformatConflicts.length ? "A partition you are formatting holds another partition you are keeping. Format both, or neither." : null,
+        missing.length ? format(_("Choose a partition for {mounts}."), { mounts: joinList(missing) }) : null,
+        duplicates.length ? format(ngettext("{mounts} is assigned twice.", "{mounts} are assigned twice.", new Set(duplicates).size > 1 ? 2 : 1), { mounts: joinList([...new Set(duplicates)]) }) : null,
+        reformatConflicts.length ? _("A partition you are formatting holds another partition you are keeping. Format both, or neither.") : null,
     ].filter(Boolean);
 
     const valid = !!partitioning && !!requests && !busy && problems.length === 0 && mounts.includes("/");
@@ -154,7 +156,7 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
             }
         } catch (exception) {
             logError("atlas: applying mount points failed", exception?.message);
-            setFailure(exception?.message || "The assignment could not be used.");
+            setFailure(exception?.message || _("The assignment could not be used."));
         } finally {
             setBusy(false);
         }
@@ -165,34 +167,34 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
         <Step
           actions={(
               <Actions>
-                  <Button variant="quiet" onClick={back}>Back</Button>
+                  <Button variant="quiet" onClick={back}>{_("Back")}</Button>
                   <Spacer />
-                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>Continue</Button>
+                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>{_("Continue")}</Button>
               </Actions>
           )}
           id="encryption"
           index={index}
-          lede="Say what each partition is for. Luma only formats the partitions you switch on, and never changes their size."
+          lede={_("Say what each partition is for. Luma only formats the partitions you switch on, and never changes their size.")}
           panelRef={panelRef}
-          title="Which partition goes where?"
+          title={_("Which partition goes where?")}
         >
-            {!requests && !failure && <Loading>Reading the partitions</Loading>}
+            {!requests && !failure && <Loading>{_("Reading the partitions")}</Loading>}
             {rows.map((request, position) => {
                 const device = devices[request["device-spec"]];
-                const format = v(device?.formatData?.type) || "no file system";
+                const fileSystem = v(device?.formatData?.type) || _("no file system");
                 const use = request["format-type"] === "swap" && !request["mount-point"] ? "swap" : (request["mount-point"] || "");
                 const idBase = `mount-${request["device-spec"].replace(/\W/g, "-")}`;
                 return (
                     <div className="install-group" key={request["device-spec"]} role="group" aria-labelledby={`${idBase}-name`}>
                         <p className="install-grouplabel" id={`${idBase}-name`}>
-                            {`${v(device?.name)} · ${formatSize(v(device?.size))} · ${format}`}
+                            {dotJoin(v(device?.name), formatSize(v(device?.size)), fileSystem)}
                         </p>
                         <SelectField
                           dataFirst={position === 0}
                           id={`${idBase}-use`}
-                          label="Use it as"
+                          label={_("Use it as")}
                           onChange={value => update(request["device-spec"], { "mount-point": value })}
-                          options={USES}
+                          options={USES.map(use => ({ ...use, label: _(use.label) }))}
                           value={use}
                         />
                         {use && (
@@ -201,8 +203,8 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
                               disabled={use === "/"}
                               id={`${idBase}-format`}
                               onChange={reformat => update(request["device-spec"], { reformat })}
-                              subtitle={request.reformat ? "Erases what is on this partition" : "Keeps what is on this partition"}
-                              title="Format it"
+                              subtitle={request.reformat ? _("Erases what is on this partition") : _("Keeps what is on this partition")}
+                              title={_("Format it")}
                             />
                         )}
                     </div>
@@ -218,18 +220,18 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
                       setKeepBootOrder(keep);
                       setAnswers(current => ({ ...current, manualKeepBootOrder: keep }));
                   }}
-                  subtitle="Luma will not replace your current startup selection."
-                  title="Keep the current default operating system"
+                  subtitle={_("Luma will not replace your current startup selection.")}
+                  title={_("Keep the current default operating system")}
                 />
             )}
-            {requests && rows.length === 0 && <Note>This drive has no partitions Luma can use. Go back and pick another way.</Note>}
+            {requests && rows.length === 0 && <Note>{_("This drive has no partitions Luma can use. Go back and pick another way.")}</Note>}
             {problems.length > 0 && <Warn plain={problems.join(" ")} />}
             {report?.errors.length > 0 && (
-                <Warn live strong="Luma cannot use this assignment.">
+                <Warn live strong={_("Luma cannot use this assignment.")}>
                     <ul>{report.errors.map(message => <li key={message}>{message}</li>)}</ul>
                 </Warn>
             )}
-            {failure && <Warn live strong="Something went wrong." plain={failure} />}
+            {failure && <Warn live strong={_("Something went wrong.")} plain={failure} />}
         </Step>
     );
 };

@@ -8,7 +8,9 @@ import cockpit from "cockpit";
 import React from "react";
 import { createRoot } from "react-dom/client";
 
-import { convertToCockpitLang } from "./helpers/language.js";
+import translations from "atlas-translations";
+
+import { setCatalogs } from "./i18n.js";
 
 import { Application } from "./app.jsx";
 
@@ -16,6 +18,7 @@ import "./atlas/atlas.css";
 
 document.addEventListener("DOMContentLoaded", () => {
     document.documentElement.setAttribute("dir", cockpit.language_direction || "ltr");
-    document.documentElement.setAttribute("lang", convertToCockpitLang({ lang: cockpit.language || "en" }));
+    document.documentElement.setAttribute("lang", "en");
+    setCatalogs(translations, cockpit);
     createRoot(document.getElementById("app")).render(<Application />);
 });

@@ -9,6 +9,7 @@
  * zram is mentioned only when the payload itself configures it.
  */
 
+import { _, format, ngettext } from "../i18n.js";
 import { formatBinarySize as formatSize, joinList } from "./format.js";
 
 const v = (value) => (value && typeof value === "object" && "v" in value) ? value.v : value;
@@ -65,22 +66,24 @@ export const layoutParts = ({ devices = {}, mountPoints = {}, selectedDisks = nu
                             .sort((a, b) => byMount(a.mount, b.mount))
                             .map(subvolume => subvolume.name)
                             .filter(Boolean);
-                    const subvolumeText = names.length === 1 ? `subvolume ${names[0]}` : `subvolumes ${joinList(names)}`;
-                    return { kind: "btrfs", text: `${joinList(group.mounts)} on btrfs ${size} (${subvolumeText})` };
+                    const subvolumeText = format(ngettext("subvolume {names}", "subvolumes {names}", names.length === 1 ? 1 : 2),
+                                                 { names: joinList(names) });
+                    return { kind: "btrfs", text: format(_("{mounts} on btrfs {size} ({subvolumes})"),
+                                                         { mounts: joinList(group.mounts), size, subvolumes: subvolumeText }) };
                 }
-                return { kind: "mount", text: `${group.mounts.join(" and ")} ${size}` };
+                return { kind: "mount", text: `${joinList(group.mounts)} ${size}` };
             });
 
     Object.keys(devices)
             .filter(id => formatType(devices, id) === "biosboot" && onSelectedDisks(id))
-            .forEach(id => parts.push({ kind: "biosboot", text: `BIOS boot ${formatSize(deviceSize(devices, id))}` }));
+            .forEach(id => parts.push({ kind: "biosboot", text: format(_("BIOS boot {size}"), { size: formatSize(deviceSize(devices, id)) }) }));
 
     Object.keys(devices)
             .filter(id => formatType(devices, id) === "swap" && onSelectedDisks(id))
-            .forEach(id => parts.push({ kind: "swap", text: `swap ${formatSize(deviceSize(devices, id))}` }));
+            .forEach(id => parts.push({ kind: "swap", text: format(_("swap {size}"), { size: formatSize(deviceSize(devices, id)) }) }));
 
     if (zram === true) {
-        parts.push({ kind: "zram", text: "swap in memory (zram)" });
+        parts.push({ kind: "zram", text: _("swap in memory (zram)") });
     }
 
     return { parts, text: parts.map(part => part.text).join(" · ") };

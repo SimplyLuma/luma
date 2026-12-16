@@ -5,6 +5,7 @@
  */
 import React from "react";
 import { exitGui } from "../helpers/exit.js";
+import { _ } from "../i18n.js";
 import { finishedLede } from "../model/delivery.js";
 import { Actions, Button, Step } from "../atlas/components.jsx";
 
@@ -14,14 +15,14 @@ export const FinishedStep = ({ continueRef, index, panelRef }) => {
         <Step
           actions={(
               <Actions>
-                  <Button variant="primary" data-first-control="true" onClick={exitGui}>Restart now</Button>
+                  <Button variant="primary" data-first-control="true" onClick={exitGui}>{_("Restart now")}</Button>
               </Actions>
           )}
           id="done"
           index={index}
           lede={finishedLede()}
           panelRef={panelRef}
-          title="Luma is ready."
+          title={_("Luma is ready.")}
         />
     );
 };

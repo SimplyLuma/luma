@@ -5,14 +5,16 @@
  * §7: low battery on a laptop before the review step.
  */
 
+import { _, format } from "../i18n.js";
+
 export const LOW_BATTERY_PERCENT = 30;
 
 /**
  * @param {{present: boolean, capacity: number|null, charging: boolean, acOnline: boolean}|null} battery
- * @param {string} [duration] the step 7 promise, as a clause (model/delivery.js durationClause)
+ * @param {"download"|"medium"} [duration] which step 7 promise to repeat (model/delivery.js durationClause)
  * @returns {{ block: boolean, strong: string, plain: string }|null}
  */
-export const batteryAdvice = (battery, duration = "and this usually takes under ten minutes") => {
+export const batteryAdvice = (battery, duration = "medium") => {
     if (!battery || !battery.present || battery.acOnline || battery.charging) {
         return null;
     }
@@ -21,7 +23,9 @@ export const batteryAdvice = (battery, duration = "and this usually takes under 
     }
     return {
         block: true,
-        plain: `The battery is at ${battery.capacity}%, ${duration}.`,
-        strong: "Plug in first.",
+        plain: duration === "download"
+            ? format(_("The battery is at {percent}%, and downloading Luma can take a while."), { percent: battery.capacity })
+            : format(_("The battery is at {percent}%, and this usually takes under ten minutes."), { percent: battery.capacity }),
+        strong: _("Plug in first."),
     };
 };

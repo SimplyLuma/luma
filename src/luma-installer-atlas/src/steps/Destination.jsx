@@ -18,8 +18,9 @@ import { getAppliedPartitioning, resetPartitioning } from "../apis/storage_parti
 import { getDevicesAction, getDiskSelectionAction, setStorageScenarioAction } from "../actions/storage-actions.js";
 
 import { error as logError } from "../helpers/log.js";
+import { _, format, N_, ngettext } from "../i18n.js";
 import { driveListProblem, driveRows, mergeDriveFacts } from "../model/drives.js";
-import { formatSize, joinList } from "../model/format.js";
+import { dotJoin, formatSize, joinList } from "../model/format.js";
 
 import { ProbeContext, StorageContext } from "../contexts/Common.jsx";
 
@@ -43,41 +44,42 @@ const methodCopy = ({ availability, bitlocker, id, systems }) => {
     switch (id) {
     case "erase-all":
         if (availability && !availability.available && availability.requiredSize) {
-            return reason(`This drive is too small. Luma needs about ${formatSize(availability.requiredSize)}.`);
+            return reason(format(_("This drive is too small. Luma needs about {size}."), { size: formatSize(availability.requiredSize) }));
         }
-        return { subtitle: "Erases everything on it and gives all the space to Luma", title: "Use the whole drive" };
+        return { subtitle: _("Erases everything on it and gives all the space to Luma") };
     case "use-free-space":
         if (bitlocker) {
-            return reason("Windows has locked this drive; turn BitLocker off in Windows first");
+            return reason(_("Windows has locked this drive; turn BitLocker off in Windows first"));
         }
         if (availability && !availability.available && availability.requiredSize) {
-            return reason(`Not enough free space. Luma needs about ${formatSize(availability.requiredSize)}; ${formatSize(availability.freeSpace)} is free.`);
+            return reason(format(_("Not enough free space. Luma needs about {size}; {free} is free."), { free: formatSize(availability.freeSpace), size: formatSize(availability.requiredSize) }));
         }
         return {
             subtitle: systems.length
-                ? `Keeps ${joinList(systems)} and lets you pick which one to start`
-                : "Keeps what is on it and uses the free space",
+                ? format(ngettext("Keeps {systems} and lets you pick which one to start", "Keeps {systems} and lets you pick which one to start", systems.length > 1 ? 2 : 1), { systems: joinList(systems) })
+                : _("Keeps what is on it and uses the free space"),
         };
     case "home-reuse":
-        return { subtitle: "Replaces the system but keeps your home folder" };
+        return { subtitle: _("Replaces the system but keeps your home folder") };
     case "mount-point-mapping":
         if (availability?.hidden) {
-            return reason("This drive has no partitions to assign yet");
+            return reason(_("This drive has no partitions to assign yet"));
         }
         if (availability && !availability.available && availability.reason) {
             return reason(availability.reason);
         }
-        return { subtitle: "Assign mount points by hand" };
+        return { subtitle: _("Assign mount points by hand") };
     default:
         return {};
     }
 };
 
+/* Marked here; shown through _(TITLES[id]). */
 const TITLES = {
-    "erase-all": "Use the whole drive",
-    "home-reuse": "Reinstall Luma",
-    "mount-point-mapping": "I will choose the partitions myself",
-    "use-free-space": "Share with what is already there",
+    "erase-all": N_("Use the whole drive"),
+    "home-reuse": N_("Reinstall Luma"),
+    "mount-point-mapping": N_("I will choose the partitions myself"),
+    "use-free-space": N_("Share with what is already there"),
 };
 
 /* A safe default: never preselect erasing a drive that has something on it. */
@@ -86,8 +88,7 @@ const defaultScenario = ({ availability, row }) => {
     if (!row) {
         return null;
     }
-    const isEmpty = row.sentence.startsWith("Empty");
-    if (isEmpty && usable("erase-all")) {
+    if (row.empty && usable("erase-all")) {
         return "erase-all";
     }
     if (usable("home-reuse")) {
@@ -162,7 +163,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
     // One drive. Preselected only when there is nothing to lose by it: it is
     // the only drive to choose from, or the only one that is empty.
     useEffect(() => {
-        const empty = selectable.filter(row => row.sentence.startsWith("Empty"));
+        const empty = selectable.filter(row => row.empty);
         const wanted = selectedDisk
             ? [selectedDisk]
             : selectable.length === 1 ? [selectable[0].disk] : empty.length === 1 ? [empty[0].disk] : [];
@@ -196,7 +197,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
         setProblem(null);
         setSelectedDisks({ drives: [disk] }).catch(exception => {
             logError("atlas: selecting a disk failed", exception?.message);
-            setProblem("Luma could not select that drive.");
+            setProblem(_("Luma could not select that drive."));
         });
     };
 
@@ -219,7 +220,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
             await Promise.all([dispatch(getDevicesAction()), dispatch(getDiskSelectionAction())]);
         } catch (exception) {
             logError("atlas: rescanning drives failed", exception?.message);
-            setProblem("Luma could not look for drives again.");
+            setProblem(_("Luma could not look for drives again."));
         } finally {
             setRescanning(false);
         }
@@ -252,7 +253,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
             next();
         } catch (exception) {
             logError("atlas: preparing the drive plan failed", exception?.message);
-            setProblem("Luma could not prepare a plan for this drive. Look for drives again, or pick another.");
+            setProblem(_("Luma could not prepare a plan for this drive. Look for drives again, or pick another."));
         } finally {
             setBusy(false);
         }
@@ -265,18 +266,18 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
         <Step
           actions={(
               <Actions>
-                  <Button variant="quiet" onClick={back}>Back</Button>
+                  <Button variant="quiet" onClick={back}>{_("Back")}</Button>
                   <Spacer />
-                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>Continue</Button>
+                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>{_("Continue")}</Button>
               </Actions>
           )}
           id="disk"
           index={index}
-          lede="Pick a drive, then tell Luma how much of it to use."
+          lede={_("Pick a drive, then tell Luma how much of it to use.")}
           panelRef={panelRef}
-          title="Where should Luma live?"
+          title={_("Where should Luma live?")}
         >
-            <Group label="Choose a drive" labelId="disk-drives-label">
+            <Group label={_("Choose a drive")} labelId="disk-drives-label">
                 <Options labelledBy="disk-drives-label">
                     {rows.map(row => (
                         <Option
@@ -288,7 +289,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
                           key={row.disk}
                           onSelect={() => chooseDisk(row.disk)}
                           pressed={row.disk === selectedDisk}
-                          subtitle={row.disabledReason && !row.isInstaller ? `${row.sentence} · ${row.disabledReason}` : row.sentence}
+                          subtitle={row.disabledReason && !row.isInstaller ? dotJoin(row.sentence, row.disabledReason) : row.sentence}
                           title={row.title}
                         />
                     ))}
@@ -299,12 +300,12 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
                     </Warn>
                 )}
                 {(listProblem || rows.length === 0) && (
-                    <MoreButton onClick={rescan}>{rescanning ? "Looking for drives" : "Look for drives again"}</MoreButton>
+                    <MoreButton onClick={rescan}>{rescanning ? _("Looking for drives") : _("Look for drives again")}</MoreButton>
                 )}
             </Group>
             {selectedRow && (
-                <Group label="How should Luma use it?" labelId="disk-method-label">
-                    {loading && <Loading>Checking the drive</Loading>}
+                <Group label={_("How should Luma use it?")} labelId="disk-method-label">
+                    {loading && <Loading>{_("Checking the drive")}</Loading>}
                     {availability && (
                         <Options compact labelledBy="disk-method-label">
                             {scenarios
@@ -326,7 +327,7 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
                                               onSelect={() => chooseMethod(scenario.id)}
                                               pressed={storageScenarioId === scenario.id}
                                               subtitle={copy.subtitle}
-                                              title={TITLES[scenario.id]}
+                                              title={_(TITLES[scenario.id])}
                                             />
                                         );
                                     })}
@@ -339,5 +340,5 @@ export const DestinationStep = ({ answers, back, continueRef, dispatch, index, i
     );
 };
 
-export const scenarioTitle = (id) => TITLES[id];
+export const scenarioTitle = (id) => _(TITLES[id]);
 export const driveModelFor = (devices, disk) => v(devices[disk]?.description) || "";

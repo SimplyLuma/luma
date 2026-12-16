@@ -21,6 +21,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Component | Domain | Languages |
 |---|---|---|
 | First-time setup (`src/luma-setup`) | `luma-setup` | pt_BR (draft, unreviewed) |
+| Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pt_BR (draft, unreviewed) |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pt_BR (draft, unreviewed) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
@@ -78,7 +79,13 @@ msgmerge -U --no-fuzzy-matching patches/gnome-shell/po/pt_BR.po patches/gnome-sh
 To update an existing catalog after the template changed:
 `msgmerge -U po/<lang>.po po/<domain>.pot`.
 
-Catalogs are compiled and installed by the component's meson build
+Atlas (JavaScript) marks text with `_()`, `N_()`, `ngettext()` and
+`format(_("Install on {drive}"), { drive })` from `src/i18n.js`; its catalogs
+are compiled into the bundle by `build.js`, so step 1 changes the installer's
+language at once. Its template: from `src/luma-installer-atlas`,
+`xgettext --from-code=UTF-8 -L JavaScript --keyword=_ --keyword=N_ --keyword=C_:1c,2 --keyword=ngettext:1,2 -f po/POTFILES.in -o po/luma-installer-atlas.pot`.
+
+Other catalogs are compiled and installed by the component's meson build
 (`i18n.gettext()`), and packaged through `%find_lang`.
 
 ## Using Luma in another language

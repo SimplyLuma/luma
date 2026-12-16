@@ -6,6 +6,15 @@
       "catalogs": ["patches/gnome-shell/po/*.po"],
       "baseline": "patches/gnome-shell/po/unmarked.txt"
     },
+    "luma-installer-atlas": {
+      "domain": "luma-installer-atlas",
+      "sources": ["src/luma-installer-atlas/src/atlas/*.js*", "src/luma-installer-atlas/src/steps/*.js*",
+                  "src/luma-installer-atlas/src/model/*.js", "src/luma-installer-atlas/src/system/*.js",
+                  "src/luma-installer-atlas/src/app.jsx"],
+      "potfiles": "src/luma-installer-atlas/po/POTFILES.in",
+      "catalogs": ["src/luma-installer-atlas/po/*.po"],
+      "baseline": "src/luma-installer-atlas/po/unmarked.txt"
+    },
     "luma-setup": {
       "domain": "luma-setup",
       "sources": ["src/luma-setup/luma_setup/*.py"],

@@ -9,13 +9,14 @@
 import React, { useEffect, useState } from "react";
 
 import { exitGui } from "../helpers/exit.js";
+import { _, format } from "../i18n.js";
 
 import { Actions, Button, Note, Spacer, Warn } from "../atlas/components.jsx";
 import { saveLogs, setKeyringIntent } from "../system/host.js";
 
 export const ErrorRoom = ({ exception }) => {
     const [logs, setLogs] = useState(null);
-    const detail = [exception?.context, exception?.message].filter(Boolean).join(" ");
+    const detail = [exception?.context ? _(exception.context) : null, exception?.message].filter(Boolean).join(" ");
 
     // An install that failed never reaches the %post that removes the
     // password handed over for saved passwords; remove it here.
@@ -27,9 +28,9 @@ export const ErrorRoom = ({ exception }) => {
         setLogs({ saving: true });
         try {
             const result = await saveLogs([]);
-            setLogs({ text: result.ok ? `Saved to ${result.label} as ${result.file}.` : "Plug in a USB drive to save the log to, then try again." });
+            setLogs({ text: result.ok ? format(_("Saved to {drive} as {file}."), { drive: result.label, file: result.file }) : _("Plug in a USB drive to save the log to, then try again.") });
         } catch (error) {
-            setLogs({ text: "The log could not be saved. Plug in a USB drive, then try again." });
+            setLogs({ text: _("The log could not be saved. Plug in a USB drive, then try again.") });
         }
     };
 
@@ -37,16 +38,16 @@ export const ErrorRoom = ({ exception }) => {
         <div className="install-body">
             <div className="install-panels">
                 <section className="install-panel" aria-labelledby="error-title" data-step="error">
-                    <h1 className="install-title" id="error-title">Something went wrong.</h1>
+                    <h1 className="install-title" id="error-title">{_("Something went wrong.")}</h1>
                     <p className="install-lede">
-                        The installer stopped unexpectedly. Save the log so someone can see what happened, then restart.
+                        {_("The installer stopped unexpectedly. Save the log so someone can see what happened, then restart.")}
                     </p>
                     {detail && <Warn plain={detail} />}
                     {logs?.text && <Note live>{logs.text}</Note>}
                     <Actions>
-                        <Button variant="quiet" busy={logs?.saving} onClick={onSave}>Save the log</Button>
+                        <Button variant="quiet" busy={logs?.saving} onClick={onSave}>{_("Save the log")}</Button>
                         <Spacer />
-                        <Button variant="primary" onClick={exitGui}>Restart</Button>
+                        <Button variant="primary" onClick={exitGui}>{_("Restart")}</Button>
                     </Actions>
                 </section>
             </div>

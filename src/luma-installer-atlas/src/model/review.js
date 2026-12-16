@@ -8,6 +8,7 @@
  */
 
 import { descendants, driveModel, driveTotal, systemsOnDrive } from "./drives.js";
+import { _, format, N_, ngettext } from "../i18n.js";
 import { formatSize, joinList } from "./format.js";
 
 const v = (value) => (value && typeof value === "object" && "v" in value) ? value.v : value;
@@ -21,15 +22,18 @@ const capitalise = (text) => text ? text[0].toUpperCase() + text.slice(1) : text
  */
 export const describeDrive = ({ devices, disk, existingSystems, installerDisks = [], others = [] }) => {
     if (installerDisks.includes(disk)) {
-        return "your installer USB drive";
+        return _("your installer USB drive");
     }
     const size = formatSize(driveTotal(devices[disk]));
     const clash = others.some(other => other !== disk && !installerDisks.includes(other) &&
         formatSize(driveTotal(devices[other])) === size);
-    const model = clash ? ` ${driveModel(devices[disk])}` : "";
+    const model = clash ? driveModel(devices[disk]) : "";
     const systems = [...new Set(systemsOnDrive(devices, existingSystems, disk).map(system => v(system["os-name"])))];
-    const withSystems = systems.length ? ` with ${joinList(systems)} on it` : "";
-    return `the ${size}${model} drive${withSystems}`;
+    const values = { model, size, systems: joinList(systems) };
+    if (systems.length) {
+        return model ? format(_("the {size} {model} drive with {systems} on it"), values) : format(_("the {size} drive with {systems} on it"), values);
+    }
+    return model ? format(_("the {size} {model} drive"), values) : format(_("the {size} drive"), values);
 };
 
 const destroyedOn = ({ actions, devices, disk }) => {
@@ -59,37 +63,40 @@ export const reviewWarning = ({
             .sort((a, b) => Number(installerDisks.includes(a)) - Number(installerDisks.includes(b)))
             .map(d => describeDrive({ devices, disk: d, existingSystems, installerDisks, others: allDisks }));
     const untouchedSentence = untouchedDescriptions.length
-        ? `${capitalise(joinList(untouchedDescriptions))} will not be touched.`
+        ? format(ngettext("{drives} will not be touched.", "{drives} will not be touched.", untouchedDescriptions.length > 1 ? 2 : 1),
+                 { drives: capitalise(joinList(untouchedDescriptions)) })
         : "";
 
     const selectedSystems = disk
         ? [...new Set(systemsOnDrive(devices, existingSystems, disk).map(system => v(system["os-name"])))]
         : [];
 
+    const plural = reformatted.length > 1 ? 2 : 1;
     let strong;
     let lead = "";
     switch (scenarioId) {
     case "erase-all":
         strong = selectedSystems.length
-            ? `Everything on the ${size} drive, including ${joinList(selectedSystems)}, will be erased.`
-            : `Everything on the ${size} drive will be erased.`;
+            ? format(_("Everything on the {size} drive, including {systems}, will be erased."), { size, systems: joinList(selectedSystems) })
+            : format(_("Everything on the {size} drive will be erased."), { size });
         break;
     case "use-free-space": {
         const destroyed = destroyedOn({ actions, devices, disk });
         strong = destroyed.length
-            ? `Some partitions on the ${size} drive will be erased.`
-            : `Luma will use the free space on the ${size} drive.`;
-        lead = destroyed.length ? "" : "Nothing already on it will be erased.";
+            ? format(_("Some partitions on the {size} drive will be erased."), { size })
+            : format(_("Luma will use the free space on the {size} drive."), { size });
+        lead = destroyed.length ? "" : _("Nothing already on it will be erased.");
         break;
     }
     case "home-reuse":
-        strong = `The system on the ${size} drive will be replaced.`;
-        lead = "Your home folder is kept.";
+        strong = format(_("The system on the {size} drive will be replaced."), { size });
+        lead = _("Your home folder is kept.");
         break;
     case "mount-point-mapping":
         strong = reformatted.length
-            ? `${capitalise(joinList(reformatted))} will be formatted, and what is on ${reformatted.length > 1 ? "them" : "it"} erased.`
-            : "No partitions will be formatted.";
+            ? format(ngettext("{mounts} will be formatted, and what is on it erased.", "{mounts} will be formatted, and what is on them erased.", plural),
+                     { mounts: capitalise(joinList(reformatted)) })
+            : _("No partitions will be formatted.");
         break;
     default:
         strong = "";
@@ -101,19 +108,20 @@ export const reviewWarning = ({
 export const primaryLabel = ({ reformatted = [], scenarioId }) => {
     switch (scenarioId) {
     case "erase-all":
-        return "Erase this drive and install";
+        return _("Erase this drive and install");
     case "home-reuse":
-        return "Replace the system and install";
+        return _("Replace the system and install");
     case "mount-point-mapping":
-        return reformatted.length ? "Format and install" : "Install Luma";
+        return reformatted.length ? _("Format and install") : _("Install Luma");
     default:
-        return "Install Luma";
+        return _("Install Luma");
     }
 };
 
+/* Marked here; shown through _(METHOD_NAMES[id]). */
 export const METHOD_NAMES = {
-    "erase-all": "Use the whole drive",
-    "home-reuse": "Reinstall Luma",
-    "mount-point-mapping": "I will choose the partitions myself",
-    "use-free-space": "Share with what is already there",
+    "erase-all": N_("Use the whole drive"),
+    "home-reuse": N_("Reinstall Luma"),
+    "mount-point-mapping": N_("I will choose the partitions myself"),
+    "use-free-space": N_("Share with what is already there"),
 };

@@ -8,6 +8,8 @@
  * called detected.
  */
 
+import { N_ } from "../i18n.js";
+
 const v = (value) => (value && typeof value === "object" && "v" in value) ? value.v : value;
 
 export const localeId = (locale) => v(locale?.["locale-id"]);
@@ -76,6 +78,9 @@ export const PREFERRED_ORDER = [
 
 export const findLocale = (languages, id) => allLocales(languages).find(locale => localeId(locale) === id);
 
+/* Marked here; the step translates it where it shows the tag: _(row.tag). */
+const DETECTED = N_("Detected");
+
 /**
  * The five rows on step 1: the current choice first, then Anaconda's common
  * locales, one row per language.
@@ -100,7 +105,7 @@ export const pickLanguageRows = ({ commonLocales = [], count = 5, current, detec
             localeId: id,
             name,
             region,
-            tag: detected && detected === id ? "Detected" : null,
+            tag: detected && detected === id ? DETECTED : null,
         });
     };
 
@@ -134,7 +139,7 @@ export const allLanguageRows = ({ detected, languages }) => allLocales(languages
                 localeId: localeId(locale),
                 name,
                 region,
-                tag: detected && detected === localeId(locale) ? "Detected" : null,
+                tag: detected && detected === localeId(locale) ? DETECTED : null,
             };
         })
         .sort((a, b) => (a.name + a.region).localeCompare(b.name + b.region));

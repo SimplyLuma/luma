@@ -1,0 +1,18 @@
+# Strings in luma-installer-atlas left unmarked on purpose (names, a language's own name, command words).
+# One per line; tools/i18n/check_strings.py fails on any other unmarked string.
+Beta
+Enter
+Escape
+Failed
+Luma
+Luma installer
+Nightly
+Stable
+Stopped
+Succeeded
+True
+Windows
+btrfs subvolume
+install-field select
+install-field-message quiet
+install-options compact

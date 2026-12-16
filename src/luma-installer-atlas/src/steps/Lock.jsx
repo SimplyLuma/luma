@@ -20,12 +20,13 @@ import { applyStorage } from "../apis/storage_partitioning.js";
 import { setLuksEncryptionDataAction } from "../actions/storage-actions.js";
 
 import { error as logError } from "../helpers/log.js";
+import { _ } from "../i18n.js";
 import { secretProblems } from "../model/account.js";
 
 import { LanguageContext, RuntimeContext, StorageContext } from "../contexts/Common.jsx";
 
 import {
-    Actions, Button, Note, Pair, SecretField, Spacer, Step, SwitchRow, Warn,
+    Actions, Button, formatRich, Note, Pair, SecretField, Spacer, Step, SwitchRow, Warn,
 } from "../atlas/components.jsx";
 import { MountPoints } from "./MountPoints.jsx";
 
@@ -135,7 +136,7 @@ const Lock = ({ answers, back, continueRef, dispatch, index, invalidateAfter, ne
             }
         } catch (exception) {
             logError("atlas: applying the drive plan failed", exception?.message);
-            setFailure(exception?.message || "The drive plan could not be made.");
+            setFailure(exception?.message || _("The drive plan could not be made."));
         } finally {
             setBusy(false);
         }
@@ -146,16 +147,16 @@ const Lock = ({ answers, back, continueRef, dispatch, index, invalidateAfter, ne
         <Step
           actions={(
               <Actions>
-                  <Button variant="quiet" onClick={back}>Back</Button>
+                  <Button variant="quiet" onClick={back}>{_("Back")}</Button>
                   <Spacer />
-                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>Continue</Button>
+                  <Button variant="primary" arrow busy={busy} disabled={!valid} onClick={onContinue}>{_("Continue")}</Button>
               </Actions>
           )}
           id="encryption"
           index={index}
-          lede="With the drive locked, your files are unreadable to anyone who takes the computer or pulls the drive out of it. You will type this passphrase every time the computer starts."
+          lede={_("With the drive locked, your files are unreadable to anyone who takes the computer or pulls the drive out of it. You will type this passphrase every time the computer starts.")}
           panelRef={panelRef}
-          title="Should we lock this drive?"
+          title={_("Should we lock this drive?")}
         >
             <SwitchRow
               checked={reuse ? false : luks.encrypted}
@@ -163,15 +164,15 @@ const Lock = ({ answers, back, continueRef, dispatch, index, invalidateAfter, ne
               disabled={reuse}
               id="encryption-lock"
               onChange={encrypted => change({ encrypted })}
-              subtitle={reuse ? "Reinstalling keeps the drive as it is, locked or not" : "Recommended for laptops"}
-              title="Lock this drive"
+              subtitle={reuse ? _("Reinstalling keeps the drive as it is, locked or not") : _("Recommended for laptops")}
+              title={_("Lock this drive")}
             />
             {!reuse && luks.encrypted && (
                 <>
                     <Pair>
                         <SecretField
                           id="encryption-passphrase"
-                          label="Passphrase"
+                          label={_("Passphrase")}
                           noun="passphrase"
                           notes={checks.notes}
                           onChange={passphrase => change({ passphrase })}
@@ -180,7 +181,7 @@ const Lock = ({ answers, back, continueRef, dispatch, index, invalidateAfter, ne
                         />
                         <SecretField
                           id="encryption-confirm"
-                          label="Type it again"
+                          label={_("Type it again")}
                           noun="passphrase"
                           onChange={confirmPassphrase => change({ confirmPassphrase })}
                           onEnter={onContinue}
@@ -190,26 +191,26 @@ const Lock = ({ answers, back, continueRef, dispatch, index, invalidateAfter, ne
                     </Pair>
                     {layoutName && (
                         <Note>
-                            When the computer starts, you will type it with the <b>{layoutName}</b> keyboard layout.
+                            {formatRich(_("When the computer starts, you will type it with the {layout} keyboard layout."), { layout: <b>{layoutName}</b> })}
                         </Note>
                     )}
                     <Warn
-                      plain="If you forget the passphrase, the files on this drive are gone for good. Write it down somewhere safe before you continue."
-                      strong="There is no way to recover this."
+                      plain={_("If you forget the passphrase, the files on this drive are gone for good. Write it down somewhere safe before you continue.")}
+                      strong={_("There is no way to recover this.")}
                     />
                 </>
             )}
             {report?.errors.length > 0 && (
-                <Warn live strong="Luma cannot use this plan.">
+                <Warn live strong={_("Luma cannot use this plan.")}>
                     <ul>{report.errors.map(message => <li key={message}>{message}</li>)}</ul>
                 </Warn>
             )}
             {report && !report.errors.length && report.warnings.length > 0 && (
-                <Warn live strong="Check this before you continue." plain="Continue again to go ahead anyway.">
+                <Warn live strong={_("Check this before you continue.")} plain={_("Continue again to go ahead anyway.")}>
                     <ul>{report.warnings.map(message => <li key={message}>{message}</li>)}</ul>
                 </Warn>
             )}
-            {failure && <Warn live strong="Luma could not make a plan for this drive." plain={failure} />}
+            {failure && <Warn live strong={_("Luma could not make a plan for this drive.")} plain={failure} />}
         </Step>
     );
 };

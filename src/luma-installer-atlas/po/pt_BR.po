@@ -1,0 +1,945 @@
+# Brazilian Portuguese translation of Atlas, Luma's installer.
+# DRAFT: written without review by a native speaker. Corrections welcome (docs/translation.md).
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-installer-atlas\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2026-12-15 00:00+0000\n"
+"Last-Translator: none (draft)\n"
+"Language-Team: Brazilian Portuguese (draft, unreviewed)\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: src/app.jsx:67
+msgid "The installer stopped unexpectedly."
+msgstr "O instalador parou inesperadamente."
+
+#: src/app.jsx:117
+msgid "Unknown error"
+msgstr "Erro desconhecido"
+
+#: src/app.jsx:124
+msgid "Reading the installer configuration failed."
+msgstr "Não foi possível ler a configuração do instalador."
+
+#: src/app.jsx:145
+msgid "Reading information about the computer failed."
+msgstr "Não foi possível ler as informações do computador."
+
+#: src/app.jsx:175
+msgid "Getting ready"
+msgstr "Preparando"
+
+#: src/app.jsx:239
+msgid "Step {number} of {total}. {title}"
+msgstr "Etapa {number} de {total}. {title}"
+
+#: src/atlas/DateTimeField.jsx:94 src/atlas/DateTimeField.jsx:99
+msgid "Choose a date"
+msgstr "Escolher uma data"
+
+#: src/atlas/DateTimeField.jsx:98
+msgid "HH:MM (24-hour time)"
+msgstr "HH:MM (formato de 24 horas)"
+
+#: src/atlas/DateTimeField.jsx:103
+msgid "Previous month"
+msgstr "Mês anterior"
+
+#: src/atlas/DateTimeField.jsx:105
+msgid "Next month"
+msgstr "Próximo mês"
+
+#: src/atlas/components.jsx:96
+msgid "Step {number} of {total}"
+msgstr "Etapa {number} de {total}"
+
+#: src/atlas/components.jsx:303
+msgid "Show passphrase"
+msgstr "Mostrar frase secreta"
+
+#: src/atlas/components.jsx:303
+msgid "Show password"
+msgstr "Mostrar senha"
+
+#: src/atlas/components.jsx:305
+msgid "Show or hide passphrase (Alt+R)"
+msgstr "Mostrar ou ocultar a frase secreta (Alt+R)"
+
+#: src/atlas/components.jsx:305
+msgid "Show or hide password (Alt+R)"
+msgstr "Mostrar ou ocultar a senha (Alt+R)"
+
+#: src/atlas/components.jsx:313
+msgid "Press Alt+R to show or hide this passphrase."
+msgstr "Pressione Alt+R para mostrar ou ocultar esta frase secreta."
+
+#: src/atlas/components.jsx:313
+msgid "Press Alt+R to show or hide this password."
+msgstr "Pressione Alt+R para mostrar ou ocultar esta senha."
+
+#: src/atlas/components.jsx:389
+msgid "Change"
+msgstr "Alterar"
+
+#: src/atlas/components.jsx:390
+msgid "Change {term}"
+msgstr "Alterar {term}"
+
+#: src/atlas/components.jsx:409
+msgid "In progress"
+msgstr "Em andamento"
+
+#: src/atlas/components.jsx:418
+msgid "in progress"
+msgstr "em andamento"
+
+#: src/atlas/components.jsx:418
+msgid "done"
+msgstr "concluído"
+
+#: src/atlas/components.jsx:418
+msgid "stopped"
+msgstr "interrompido"
+
+#: src/atlas/components.jsx:418
+msgid "not started"
+msgstr "não iniciado"
+
+#: src/atlas/components.jsx:440
+msgid "current"
+msgstr "atual"
+
+#: src/atlas/components.jsx:440
+msgid "completed"
+msgstr "concluída"
+
+#: src/atlas/components.jsx:440
+msgid "not reached yet"
+msgstr "ainda não alcançada"
+
+#: src/atlas/components.jsx:446
+msgid "Installation steps"
+msgstr "Etapas da instalação"
+
+#: src/atlas/components.jsx:461
+msgid "Step {number}, {name}, {state}"
+msgstr "Etapa {number}, {name}, {state}"
+
+#: src/model/account.js:26
+msgid "Usernames cannot have spaces."
+msgstr "Nomes de usuário não podem ter espaços."
+
+#: src/model/account.js:29
+msgid "Use lowercase letters only."
+msgstr "Use apenas letras minúsculas."
+
+#: src/model/account.js:32
+msgid "Start with a lowercase letter."
+msgstr "Comece com uma letra minúscula."
+
+#: src/model/account.js:35
+msgid "Use only lowercase letters, numbers, dashes and underscores."
+msgstr "Use apenas letras minúsculas, números, hifens e sublinhados."
+
+#: src/model/account.js:38
+msgid "Keep it to 32 characters or fewer."
+msgstr "Use no máximo 32 caracteres."
+
+#: src/model/account.js:41
+msgid "“root” is reserved for the system. Pick another name."
+msgstr "“root” é reservado ao sistema. Escolha outro nome."
+
+#: src/model/account.js:44
+msgid "“{name}” is already used by the system. Pick another name."
+msgstr "“{name}” já é usado pelo sistema. Escolha outro nome."
+
+#: src/model/account.js:50
+msgid "Names cannot contain a colon."
+msgstr "Nomes não podem conter dois-pontos."
+
+#: src/model/account.js:86
+msgid "Use at least {count} character."
+msgid_plural "Use at least {count} characters."
+msgstr[0] "Use pelo menos {count} caractere."
+msgstr[1] "Use pelo menos {count} caracteres."
+
+#: src/model/account.js:88
+msgid "This passphrase is too easy to guess."
+msgstr "Esta frase secreta é fácil demais de adivinhar."
+
+#: src/model/account.js:88
+msgid "This password is too easy to guess."
+msgstr "Esta senha é fácil demais de adivinhar."
+
+#: src/model/account.js:92
+msgid "This passphrase is easy to guess."
+msgstr "Esta frase secreta é fácil de adivinhar."
+
+#: src/model/account.js:92
+msgid "This password is easy to guess."
+msgstr "Esta senha é fácil de adivinhar."
+
+#: src/model/account.js:96
+msgid "Some of these characters may be hard to type when the computer starts."
+msgstr "Alguns destes caracteres podem ser difíceis de digitar quando o computador iniciar."
+
+#: src/model/account.js:101
+msgid "These do not match."
+msgstr "Os dois campos não coincidem."
+
+#: src/model/apps.js:41
+msgid "None"
+msgstr "Nenhum"
+
+#: src/model/apps.js:43
+msgid "downloads when Luma first starts"
+msgstr "baixa quando o Luma iniciar pela primeira vez"
+
+#: src/model/apps.js:55
+msgid "{apps} will download the first time Luma starts with an internet connection."
+msgid_plural "{apps} will download the first time Luma starts with an internet connection."
+msgstr[0] "{apps} será baixado na primeira vez que o Luma iniciar com conexão à internet."
+msgstr[1] "{apps} serão baixados na primeira vez que o Luma iniciar com conexão à internet."
+
+#: src/model/clock.js:79
+msgid "Choose a valid date (YYYY-MM-DD) and time (HH:MM)."
+msgstr "Escolha uma data (AAAA-MM-DD) e uma hora (HH:MM) válidas."
+
+#: src/model/clock.js:86
+msgid "The clock did not confirm that date and time. Try again."
+msgstr "O relógio não confirmou essa data e hora. Tente novamente."
+
+#: src/model/delivery.js:40
+msgid "{name} (a test system) · updates from {channel}"
+msgstr "{name} (um sistema de teste) · atualizações do canal {channel}"
+
+#: src/model/delivery.js:42
+msgid "from this USB drive"
+msgstr "a partir desta unidade USB"
+
+#: src/model/delivery.js:42
+msgid "downloaded as it installs"
+msgstr "baixado durante a instalação"
+
+#: src/model/delivery.js:50
+msgid "Take the USB drive out, then restart."
+msgstr "Retire a unidade USB e reinicie."
+
+#: src/model/delivery.js:67
+msgid "Luma downloads itself while it installs, and this network wants you to sign in to it first. Use a network that does not, such as a cable to your router."
+msgstr "O Luma se baixa durante a instalação, e esta rede exige que você entre nela primeiro. Use uma rede que não exija, como um cabo ligado ao roteador."
+
+#: src/model/delivery.js:68
+msgid "Luma downloads itself while it installs, and this computer is not connected to the internet. Plug in a network cable to carry on."
+msgstr "O Luma se baixa durante a instalação, e este computador não está conectado à internet. Conecte um cabo de rede para continuar."
+
+#: src/model/delivery.js:69
+msgid "Connect to the internet first."
+msgstr "Conecte-se à internet primeiro."
+
+#: src/model/delivery.js:75
+msgid "How long this takes depends on your internet connection."
+msgstr "O tempo necessário depende da sua conexão com a internet."
+
+#: src/model/delivery.js:76
+msgid "This usually takes under ten minutes."
+msgstr "Isso costuma levar menos de dez minutos."
+
+#: src/model/drives.js:41
+msgid "Internal drive"
+msgstr "Disco interno"
+
+#: src/model/drives.js:42
+msgid "Removable drive"
+msgstr "Disco removível"
+
+#: src/model/drives.js:43
+msgid "USB drive"
+msgstr "Unidade USB"
+
+#: src/model/drives.js:97
+msgid "{model} · this is your installer"
+msgstr "{model} · este é o seu instalador"
+
+#: src/model/drives.js:97
+msgid "This is your installer"
+msgstr "Este é o seu instalador"
+
+#: src/model/drives.js:104
+msgid "{size} in partitions"
+msgstr "{size} em partições"
+
+#: src/model/drives.js:109
+msgid "{systems} is on this drive, locked with BitLocker · {used}"
+msgid_plural "{systems} are on this drive, locked with BitLocker · {used}"
+msgstr[0] "{systems} está neste disco, bloqueado com BitLocker · {used}"
+msgstr[1] "{systems} estão neste disco, bloqueado com BitLocker · {used}"
+
+#: src/model/drives.js:114
+msgid "{systems} is on this drive · {used}"
+msgid_plural "{systems} are on this drive · {used}"
+msgstr[0] "{systems} está neste disco · {used}"
+msgstr[1] "{systems} estão neste disco · {used}"
+
+#: src/model/drives.js:119
+msgid "Empty · {model}"
+msgstr "Vazio · {model}"
+
+#: src/model/drives.js:119
+msgid "Empty"
+msgstr "Vazio"
+
+#: src/model/drives.js:122
+msgid "{used} · {model}"
+msgstr "{used} · {model}"
+
+#: src/model/drives.js:148
+msgid "Too small. Luma needs about {size}."
+msgstr "Pequeno demais. O Luma precisa de cerca de {size}."
+
+#: src/model/drives.js:162
+msgid "this is your installer"
+msgstr "este é o seu instalador"
+
+#: src/model/drives.js:211
+msgid "This computer's drive is hidden by a firmware setting. Restart, open the firmware setup (often F2 or Del), set Storage or SATA Operation to AHCI instead of RAID, then start the installer again."
+msgstr "O disco deste computador está oculto por uma configuração do firmware. Reinicie, abra a configuração do firmware (muitas vezes F2 ou Del), defina Storage ou SATA Operation como AHCI em vez de RAID e inicie o instalador novamente."
+
+#: src/model/drives.js:213
+msgid "This computer's drive is hidden by a firmware setting. Restart, open the firmware setup (often F2 or Del), turn off Intel VMD, or set Storage to AHCI instead of RAID, then start the installer again."
+msgstr "O disco deste computador está oculto por uma configuração do firmware. Reinicie, abra a configuração do firmware (muitas vezes F2 ou Del), desative o Intel VMD ou defina Storage como AHCI em vez de RAID e inicie o instalador novamente."
+
+#: src/model/drives.js:228
+msgid "If Windows is on that drive and you want to keep it, switch Windows to AHCI before you change the setting."
+msgstr "Se o Windows estiver nesse disco e você quiser mantê-lo, mude o Windows para AHCI antes de alterar a configuração."
+
+#: src/model/drives.js:235
+msgid "The only drive here is the installer itself. Add another drive to install Luma on."
+msgstr "O único disco aqui é o próprio instalador. Adicione outro disco para instalar o Luma."
+
+#: src/model/drives.js:236
+msgid "Luma cannot find a drive to install on. Check that the drive is connected, then look again."
+msgstr "O Luma não encontra um disco para instalar. Verifique se o disco está conectado e procure novamente."
+
+#: src/model/drives.js:242
+msgid "Luma needs about {size}; the largest drive here is {largest}."
+msgstr "O Luma precisa de cerca de {size}; o maior disco aqui tem {largest}."
+
+#: src/model/format.js:78
+msgid "{list} and {last}"
+msgstr "{list} e {last}"
+
+#: src/model/format.js:95
+msgid "Americas"
+msgstr "Américas"
+
+#: src/model/format.js:96
+msgid "Other"
+msgstr "Outros"
+
+#: src/model/installation-error.js:12
+msgid "Anaconda did not return an error message. Save the log for more information."
+msgstr "O Anaconda não retornou uma mensagem de erro. Salve o registro para mais informações."
+
+#: src/model/installation-error.js:25
+msgid "Anaconda returned an error with a traceback. Save the log for the complete details."
+msgstr "O Anaconda retornou um erro com um rastreamento. Salve o registro para ver os detalhes completos."
+
+#: src/model/languages.js:82
+msgid "Detected"
+msgstr "Detectado"
+
+#: src/model/layout.js:69
+msgid "subvolume {names}"
+msgid_plural "subvolumes {names}"
+msgstr[0] "subvolume {names}"
+msgstr[1] "subvolumes {names}"
+
+#: src/model/layout.js:71
+msgid "{mounts} on btrfs {size} ({subvolumes})"
+msgstr "{mounts} em btrfs {size} ({subvolumes})"
+
+#: src/model/layout.js:79
+msgid "BIOS boot {size}"
+msgstr "Inicialização BIOS {size}"
+
+#: src/model/layout.js:83
+msgid "swap {size}"
+msgstr "swap {size}"
+
+#: src/model/layout.js:86
+msgid "swap in memory (zram)"
+msgstr "swap na memória (zram)"
+
+#: src/model/power.js:27
+msgid "The battery is at {percent}%, and downloading Luma can take a while."
+msgstr "A bateria está em {percent}%, e baixar o Luma pode demorar."
+
+#: src/model/power.js:28
+msgid "The battery is at {percent}%, and this usually takes under ten minutes."
+msgstr "A bateria está em {percent}%, e isso costuma levar menos de dez minutos."
+
+#: src/model/power.js:29
+msgid "Plug in first."
+msgstr "Conecte o carregador primeiro."
+
+#: src/model/progress.js:27
+msgid "Preparing the drive"
+msgstr "Preparando o disco"
+
+#: src/model/progress.js:28
+msgid "Installing Luma"
+msgstr "Instalando o Luma"
+
+#: src/model/progress.js:29
+msgid "Setting up your system"
+msgstr "Configurando o sistema"
+
+#: src/model/progress.js:30
+msgid "Finishing up"
+msgstr "Finalizando"
+
+#: src/model/progress.js:149
+msgid "Something went wrong while preparing the drive."
+msgstr "Algo deu errado ao preparar o disco."
+
+#: src/model/progress.js:150
+msgid "Something went wrong while copying."
+msgstr "Algo deu errado durante a cópia."
+
+#: src/model/progress.js:151
+msgid "Something went wrong while setting things up."
+msgstr "Algo deu errado durante a configuração."
+
+#: src/model/progress.js:152
+msgid "Something went wrong while finishing off."
+msgstr "Algo deu errado ao finalizar."
+
+#: src/model/progress.js:155
+msgid "Nothing on your other drives was touched."
+msgstr "Nada nos seus outros discos foi alterado."
+
+#: src/model/review.js:25
+msgid "your installer USB drive"
+msgstr "sua unidade USB do instalador"
+
+#: src/model/review.js:34
+msgid "the {size} {model} drive with {systems} on it"
+msgstr "o disco {model} de {size} com {systems}"
+
+#: src/model/review.js:34
+msgid "the {size} drive with {systems} on it"
+msgstr "o disco de {size} com {systems}"
+
+#: src/model/review.js:36
+msgid "the {size} {model} drive"
+msgstr "o disco {model} de {size}"
+
+#: src/model/review.js:36
+msgid "the {size} drive"
+msgstr "o disco de {size}"
+
+#: src/model/review.js:66
+msgid "{drives} will not be touched."
+msgid_plural "{drives} will not be touched."
+msgstr[0] "{drives}: nada será alterado."
+msgstr[1] "{drives}: nada será alterado."
+
+#: src/model/review.js:80
+msgid "Everything on the {size} drive, including {systems}, will be erased."
+msgstr "Tudo no disco de {size}, incluindo {systems}, será apagado."
+
+#: src/model/review.js:81
+msgid "Everything on the {size} drive will be erased."
+msgstr "Tudo no disco de {size} será apagado."
+
+#: src/model/review.js:86
+msgid "Some partitions on the {size} drive will be erased."
+msgstr "Algumas partições do disco de {size} serão apagadas."
+
+#: src/model/review.js:87
+msgid "Luma will use the free space on the {size} drive."
+msgstr "O Luma usará o espaço livre do disco de {size}."
+
+#: src/model/review.js:88
+msgid "Nothing already on it will be erased."
+msgstr "Nada do que já está nele será apagado."
+
+#: src/model/review.js:92
+msgid "The system on the {size} drive will be replaced."
+msgstr "O sistema do disco de {size} será substituído."
+
+#: src/model/review.js:93
+msgid "Your home folder is kept."
+msgstr "Sua pasta pessoal é mantida."
+
+#: src/model/review.js:97
+msgid "{mounts} will be formatted, and what is on it erased."
+msgid_plural "{mounts} will be formatted, and what is on them erased."
+msgstr[0] "{mounts} será formatado, e o que há nele será apagado."
+msgstr[1] "{mounts} serão formatados, e o que há neles será apagado."
+
+#: src/model/review.js:99
+msgid "No partitions will be formatted."
+msgstr "Nenhuma partição será formatada."
+
+#: src/model/review.js:111
+msgid "Erase this drive and install"
+msgstr "Apagar este disco e instalar"
+
+#: src/model/review.js:113
+msgid "Replace the system and install"
+msgstr "Substituir o sistema e instalar"
+
+#: src/model/review.js:115
+msgid "Format and install"
+msgstr "Formatar e instalar"
+
+#: src/model/review.js:115 src/model/review.js:117
+msgid "Install Luma"
+msgstr "Instalar o Luma"
+
+#: src/model/review.js:123 src/steps/Destination.jsx:79
+msgid "Use the whole drive"
+msgstr "Usar o disco inteiro"
+
+#: src/model/review.js:124 src/steps/Destination.jsx:80
+msgid "Reinstall Luma"
+msgstr "Reinstalar o Luma"
+
+#: src/model/review.js:125 src/steps/Destination.jsx:81
+msgid "I will choose the partitions myself"
+msgstr "Vou escolher as partições eu mesmo"
+
+#: src/model/review.js:126 src/steps/Destination.jsx:82
+msgid "Share with what is already there"
+msgstr "Compartilhar com o que já existe"
+
+#: src/steps/Destination.jsx:47
+msgid "This drive is too small. Luma needs about {size}."
+msgstr "Este disco é pequeno demais. O Luma precisa de cerca de {size}."
+
+#: src/steps/Destination.jsx:49
+msgid "Erases everything on it and gives all the space to Luma"
+msgstr "Apaga tudo nele e dá todo o espaço ao Luma"
+
+#: src/steps/Destination.jsx:52
+msgid "Windows has locked this drive; turn BitLocker off in Windows first"
+msgstr "O Windows bloqueou este disco; desative o BitLocker no Windows primeiro"
+
+#: src/steps/Destination.jsx:55
+msgid "Not enough free space. Luma needs about {size}; {free} is free."
+msgstr "Espaço livre insuficiente. O Luma precisa de cerca de {size}; há {free} livres."
+
+#: src/steps/Destination.jsx:59
+msgid "Keeps {systems} and lets you pick which one to start"
+msgid_plural "Keeps {systems} and lets you pick which one to start"
+msgstr[0] "Mantém {systems} e deixa você escolher qual iniciar"
+msgstr[1] "Mantém {systems} e deixa você escolher qual iniciar"
+
+#: src/steps/Destination.jsx:60
+msgid "Keeps what is on it and uses the free space"
+msgstr "Mantém o que há nele e usa o espaço livre"
+
+#: src/steps/Destination.jsx:63
+msgid "Replaces the system but keeps your home folder"
+msgstr "Substitui o sistema, mas mantém sua pasta pessoal"
+
+#: src/steps/Destination.jsx:66
+msgid "This drive has no partitions to assign yet"
+msgstr "Este disco ainda não tem partições para atribuir"
+
+#: src/steps/Destination.jsx:71
+msgid "Assign mount points by hand"
+msgstr "Atribuir pontos de montagem manualmente"
+
+#: src/steps/Destination.jsx:200
+msgid "Luma could not select that drive."
+msgstr "O Luma não conseguiu selecionar esse disco."
+
+#: src/steps/Destination.jsx:223
+msgid "Luma could not look for drives again."
+msgstr "O Luma não conseguiu procurar discos novamente."
+
+#: src/steps/Destination.jsx:256
+msgid "Luma could not prepare a plan for this drive. Look for drives again, or pick another."
+msgstr "O Luma não conseguiu preparar um plano para este disco. Procure discos novamente ou escolha outro."
+
+#: src/steps/Destination.jsx:269 src/steps/Lock.jsx:150
+#: src/steps/MountPoints.jsx:170 src/steps/Review.jsx:153
+msgid "Back"
+msgstr "Voltar"
+
+#: src/steps/Destination.jsx:271 src/steps/Installing.jsx:276
+#: src/steps/Language.jsx:144 src/steps/Lock.jsx:152
+#: src/steps/MountPoints.jsx:172
+msgid "Continue"
+msgstr "Continuar"
+
+#: src/steps/Destination.jsx:276
+msgid "Pick a drive, then tell Luma how much of it to use."
+msgstr "Escolha um disco e diga ao Luma quanto dele usar."
+
+#: src/steps/Destination.jsx:278 src/steps/index.js:22
+msgid "Where should Luma live?"
+msgstr "Onde o Luma deve morar?"
+
+#: src/steps/Destination.jsx:280
+msgid "Choose a drive"
+msgstr "Escolha um disco"
+
+#: src/steps/Destination.jsx:303
+msgid "Looking for drives"
+msgstr "Procurando discos"
+
+#: src/steps/Destination.jsx:303
+msgid "Look for drives again"
+msgstr "Procurar discos novamente"
+
+#: src/steps/Destination.jsx:307
+msgid "How should Luma use it?"
+msgstr "Como o Luma deve usá-lo?"
+
+#: src/steps/Destination.jsx:308
+msgid "Checking the drive"
+msgstr "Verificando o disco"
+
+#: src/steps/ErrorRoom.jsx:31 src/steps/Installing.jsx:248
+msgid "Saved to {drive} as {file}."
+msgstr "Salvo em {drive} como {file}."
+
+#: src/steps/ErrorRoom.jsx:31 src/steps/Installing.jsx:249
+msgid "Plug in a USB drive to save the log to, then try again."
+msgstr "Conecte uma unidade USB para salvar o registro e tente novamente."
+
+#: src/steps/ErrorRoom.jsx:33 src/steps/Installing.jsx:251
+msgid "The log could not be saved. Plug in a USB drive, then try again."
+msgstr "Não foi possível salvar o registro. Conecte uma unidade USB e tente novamente."
+
+#: src/steps/ErrorRoom.jsx:41 src/steps/MountPoints.jsx:234
+msgid "Something went wrong."
+msgstr "Algo deu errado."
+
+#: src/steps/ErrorRoom.jsx:43
+msgid "The installer stopped unexpectedly. Save the log so someone can see what happened, then restart."
+msgstr "O instalador parou inesperadamente. Salve o registro para que alguém possa ver o que aconteceu e reinicie."
+
+#: src/steps/ErrorRoom.jsx:48 src/steps/Installing.jsx:259
+msgid "Save the log"
+msgstr "Salvar o registro"
+
+#: src/steps/ErrorRoom.jsx:50 src/steps/Installing.jsx:261
+msgid "Restart"
+msgstr "Reiniciar"
+
+#: src/steps/Finished.jsx:18 src/steps/Installing.jsx:269
+msgid "Restart now"
+msgstr "Reiniciar agora"
+
+#: src/steps/Finished.jsx:25 src/steps/index.js:26
+msgid "Luma is ready."
+msgstr "O Luma está pronto."
+
+#: src/steps/Installing.jsx:267
+msgid "Try again"
+msgstr "Tentar novamente"
+
+#: src/steps/Installing.jsx:283
+msgid "Luma is installed, but the installer is still running from the USB drive, so it cannot be ejected. Restart now, and take the drive out before the computer starts again."
+msgstr "O Luma está instalado, mas o instalador ainda está rodando a partir da unidade USB, então ela não pode ser ejetada. Reinicie agora e retire a unidade antes que o computador inicie de novo."
+
+#: src/steps/Installing.jsx:284
+msgid "Luma is installed, but the USB drive could not be ejected. Try again. If it still will not eject, restart and take the drive out before the computer starts again."
+msgstr "O Luma está instalado, mas não foi possível ejetar a unidade USB. Tente novamente. Se ainda não ejetar, reinicie e retire a unidade antes que o computador inicie de novo."
+
+#: src/steps/Installing.jsx:294 src/steps/index.js:25
+msgid "Setting up Luma."
+msgstr "Configurando o Luma."
+
+#: src/steps/Installing.jsx:296
+msgid "Installation progress"
+msgstr "Progresso da instalação"
+
+#: src/steps/Installing.jsx:307
+msgid "Hide details"
+msgstr "Ocultar detalhes"
+
+#: src/steps/Installing.jsx:307
+msgid "Details"
+msgstr "Detalhes"
+
+#: src/steps/Installing.jsx:315
+msgid "Ejecting the USB drive"
+msgstr "Ejetando a unidade USB"
+
+#: src/steps/Language.jsx:60
+msgid "Luma could not switch to that language. Try again, or pick another."
+msgstr "O Luma não conseguiu mudar para esse idioma. Tente novamente ou escolha outro."
+
+#: src/steps/Language.jsx:98
+msgid "Suggested"
+msgstr "Sugeridos"
+
+#: src/steps/Language.jsx:98
+msgid "Other layouts"
+msgstr "Outros layouts"
+
+#: src/steps/Language.jsx:113
+msgid "Luma could not use that keyboard layout. Pick another."
+msgstr "O Luma não conseguiu usar esse layout de teclado. Escolha outro."
+
+#: src/steps/Language.jsx:118
+msgid "This layout cannot be used when the computer starts. Pick another."
+msgstr "Este layout não pode ser usado quando o computador inicia. Escolha outro."
+
+#: src/steps/Language.jsx:150 src/steps/index.js:21
+msgid "What language should Luma speak?"
+msgstr "Que idioma o Luma deve falar?"
+
+#: src/steps/Language.jsx:160
+msgid "Show fewer languages"
+msgstr "Mostrar menos idiomas"
+
+#: src/steps/Language.jsx:160
+msgid "More languages"
+msgstr "Mais idiomas"
+
+#: src/steps/Language.jsx:166
+msgid "Find a language"
+msgstr "Encontrar um idioma"
+
+#: src/steps/Language.jsx:171
+msgid "All languages"
+msgstr "Todos os idiomas"
+
+#: src/steps/Language.jsx:182
+msgid "Keyboard layout"
+msgstr "Layout do teclado"
+
+#: src/steps/Lock.jsx:139
+msgid "The drive plan could not be made."
+msgstr "Não foi possível criar o plano do disco."
+
+#: src/steps/Lock.jsx:157
+msgid "With the drive locked, your files are unreadable to anyone who takes the computer or pulls the drive out of it. You will type this passphrase every time the computer starts."
+msgstr "Com o disco bloqueado, seus arquivos ficam ilegíveis para quem levar o computador ou retirar o disco dele. Você digitará esta frase secreta toda vez que o computador iniciar."
+
+#: src/steps/Lock.jsx:159 src/steps/index.js:23
+msgid "Should we lock this drive?"
+msgstr "Devemos bloquear este disco?"
+
+#: src/steps/Lock.jsx:167
+msgid "Reinstalling keeps the drive as it is, locked or not"
+msgstr "Reinstalar mantém o disco como está, bloqueado ou não"
+
+#: src/steps/Lock.jsx:167
+msgid "Recommended for laptops"
+msgstr "Recomendado para notebooks"
+
+#: src/steps/Lock.jsx:168
+msgid "Lock this drive"
+msgstr "Bloquear este disco"
+
+#: src/steps/Lock.jsx:175
+msgid "Passphrase"
+msgstr "Frase secreta"
+
+#: src/steps/Lock.jsx:184
+msgid "Type it again"
+msgstr "Digite novamente"
+
+#: src/steps/Lock.jsx:194
+msgid "When the computer starts, you will type it with the {layout} keyboard layout."
+msgstr "Quando o computador iniciar, você a digitará com o layout de teclado {layout}."
+
+#: src/steps/Lock.jsx:198
+msgid "If you forget the passphrase, the files on this drive are gone for good. Write it down somewhere safe before you continue."
+msgstr "Se você esquecer a frase secreta, os arquivos deste disco serão perdidos para sempre. Anote-a em um lugar seguro antes de continuar."
+
+#: src/steps/Lock.jsx:199
+msgid "There is no way to recover this."
+msgstr "Não há como recuperá-la."
+
+#: src/steps/Lock.jsx:204
+msgid "Luma cannot use this plan."
+msgstr "O Luma não pode usar este plano."
+
+#: src/steps/Lock.jsx:209
+msgid "Check this before you continue."
+msgstr "Verifique isto antes de continuar."
+
+#: src/steps/Lock.jsx:209
+msgid "Continue again to go ahead anyway."
+msgstr "Continue novamente para prosseguir mesmo assim."
+
+#: src/steps/Lock.jsx:213
+msgid "Luma could not make a plan for this drive."
+msgstr "O Luma não conseguiu criar um plano para este disco."
+
+#: src/steps/MountPoints.jsx:38
+msgid "Not used"
+msgstr "Não usada"
+
+#: src/steps/MountPoints.jsx:39
+msgid "/ (the system)"
+msgstr "/ (o sistema)"
+
+#: src/steps/MountPoints.jsx:75
+msgid "Luma could not read the partitions on this drive."
+msgstr "O Luma não conseguiu ler as partições deste disco."
+
+#: src/steps/MountPoints.jsx:129
+msgid "Choose a partition for {mounts}."
+msgstr "Escolha uma partição para {mounts}."
+
+#: src/steps/MountPoints.jsx:130
+msgid "{mounts} is assigned twice."
+msgid_plural "{mounts} are assigned twice."
+msgstr[0] "{mounts} foi atribuído duas vezes."
+msgstr[1] "{mounts} foram atribuídos duas vezes."
+
+#: src/steps/MountPoints.jsx:131
+msgid "A partition you are formatting holds another partition you are keeping. Format both, or neither."
+msgstr "Uma partição que você está formatando contém outra que você está mantendo. Formate as duas ou nenhuma."
+
+#: src/steps/MountPoints.jsx:159
+msgid "The assignment could not be used."
+msgstr "Não foi possível usar a atribuição."
+
+#: src/steps/MountPoints.jsx:177
+msgid "Say what each partition is for. Luma only formats the partitions you switch on, and never changes their size."
+msgstr "Diga para que serve cada partição. O Luma só formata as partições que você ativar e nunca altera o tamanho delas."
+
+#: src/steps/MountPoints.jsx:179
+msgid "Which partition goes where?"
+msgstr "Qual partição vai onde?"
+
+#: src/steps/MountPoints.jsx:181
+msgid "Reading the partitions"
+msgstr "Lendo as partições"
+
+#: src/steps/MountPoints.jsx:184
+msgid "no file system"
+msgstr "sem sistema de arquivos"
+
+#: src/steps/MountPoints.jsx:195
+msgid "Use it as"
+msgstr "Usar como"
+
+#: src/steps/MountPoints.jsx:206
+msgid "Erases what is on this partition"
+msgstr "Apaga o que há nesta partição"
+
+#: src/steps/MountPoints.jsx:206
+msgid "Keeps what is on this partition"
+msgstr "Mantém o que há nesta partição"
+
+#: src/steps/MountPoints.jsx:207
+msgid "Format it"
+msgstr "Formatar"
+
+#: src/steps/MountPoints.jsx:223
+msgid "Luma will not replace your current startup selection."
+msgstr "O Luma não substituirá a sua seleção de inicialização atual."
+
+#: src/steps/MountPoints.jsx:224
+msgid "Keep the current default operating system"
+msgstr "Manter o sistema operacional padrão atual"
+
+#: src/steps/MountPoints.jsx:227
+msgid "This drive has no partitions Luma can use. Go back and pick another way."
+msgstr "Este disco não tem partições que o Luma possa usar. Volte e escolha outra opção."
+
+#: src/steps/MountPoints.jsx:230
+msgid "Luma cannot use this assignment."
+msgstr "O Luma não pode usar esta atribuição."
+
+#: src/steps/Review.jsx:131
+msgid "Not changed"
+msgstr "Não alterado"
+
+#: src/steps/Review.jsx:132
+msgid "Yes, with a passphrase"
+msgstr "Sim, com uma frase secreta"
+
+#: src/steps/Review.jsx:132
+msgid "No"
+msgstr "Não"
+
+#: src/steps/Review.jsx:135 src/steps/index.js:25
+msgid "Installing"
+msgstr "Instalando"
+
+#: src/steps/Review.jsx:136 src/steps/index.js:21
+msgid "Language"
+msgstr "Idioma"
+
+#: src/steps/Review.jsx:137
+msgid "Drive"
+msgstr "Disco"
+
+#: src/steps/Review.jsx:138
+msgid "Method"
+msgstr "Método"
+
+#: src/steps/Review.jsx:139
+msgid "Locked"
+msgstr "Bloqueado"
+
+#: src/steps/Review.jsx:140
+msgid "Layout"
+msgstr "Layout"
+
+#: src/steps/Review.jsx:141
+msgid "Startup"
+msgstr "Inicialização"
+
+#: src/steps/Review.jsx:141
+msgid "Keep the current default"
+msgstr "Manter o padrão atual"
+
+#: src/steps/Review.jsx:141
+msgid "Start Luma by default"
+msgstr "Iniciar o Luma por padrão"
+
+#: src/steps/Review.jsx:162
+msgid "Nothing has been changed yet. This is the last point where you can go back."
+msgstr "Nada foi alterado ainda. Este é o último ponto em que você pode voltar."
+
+#: src/steps/Review.jsx:164 src/steps/index.js:24
+msgid "Here is what will happen."
+msgstr "Veja o que vai acontecer."
+
+#: src/steps/Review.jsx:166
+msgid "Reading the plan"
+msgstr "Lendo o plano"
+
+#: src/steps/Review.jsx:171
+msgid "There is not enough room."
+msgstr "Não há espaço suficiente."
+
+#: src/steps/Review.jsx:172
+msgid "Luma needs about {size}, and this plan leaves {free}."
+msgstr "O Luma precisa de cerca de {size}, e este plano deixa {free}."
+
+#: src/steps/index.js:22
+msgid "Where to install"
+msgstr "Onde instalar"
+
+#: src/steps/index.js:23
+msgid "Lock the drive"
+msgstr "Bloquear o disco"
+
+#: src/steps/index.js:24
+msgid "Review"
+msgstr "Revisar"
+
+#: src/steps/index.js:26
+msgid "Finished"
+msgstr "Concluído"

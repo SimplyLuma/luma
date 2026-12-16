@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startupLockupSvg } from "./src/model/startup.js";
+import { translationsModule } from "./po-compile.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const preview = process.env.ATLAS_PREVIEW === "1";
@@ -41,6 +42,19 @@ const mockPlugin = {
     },
 };
 
+// po/<lang>.po, compiled into the bundle so step 1 can switch language live.
+const translationsPlugin = {
+    name: "atlas-translations",
+    setup (build) {
+        build.onResolve({ filter: /^atlas-translations$/ }, () => ({ path: "atlas-translations", namespace: "atlas-po" }));
+        build.onLoad({ filter: /.*/, namespace: "atlas-po" }, () => ({
+            contents: translationsModule(path.join(here, "po")),
+            loader: "js",
+            watchFiles: fs.readdirSync(path.join(here, "po")).map(name => path.join(here, "po", name)),
+        }));
+    },
+};
+
 await esbuild.build({
     bundle: true,
     entryPoints: [path.join(here, "src", "index.js")],
@@ -50,7 +64,7 @@ await esbuild.build({
     minify: production,
     nodePaths: [cockpitLib],
     outdir,
-    plugins: preview ? [mockPlugin] : [],
+    plugins: preview ? [translationsPlugin, mockPlugin] : [translationsPlugin],
     sourcemap: "linked",
     target: ["es2020", "safari15"],
     define: { "process.env.NODE_ENV": JSON.stringify(production ? "production" : "development") },
