@@ -5,6 +5,9 @@ semantics_test = executable(
 )
 test('semantics', semantics_test)
 
+region_test = executable('test-luma-region', 'test-region.c', dependencies: region_dep)
+test('region', region_test, env: ['G_DEBUG=fatal-criticals'])
+
 if gio_unix_dep.found()
   sync_test = executable('test-luma-sync', 'test-luma-sync.c', dependencies: sync_dep)
   test('luma-sync', sync_test, env: ['G_DEBUG=fatal-criticals'], timeout: 60)

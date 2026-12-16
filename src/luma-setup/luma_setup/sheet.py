@@ -234,13 +234,19 @@ class ChoiceList(Gtk.Box):
         self.buttons[key] = row
         return row
 
+    def divider(self) -> None:
+        """A hairline between the rows for where the person lives and the rest."""
+        line = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        line.add_css_class("su-div")
+        self.rows.append(line)
+
     def choose(self, key: str) -> None:
         for name, row in self.buttons.items():
             (row.add_css_class if name == key else row.remove_css_class)("su-on")
 
     def clear(self) -> None:
-        for row in list(self.buttons.values()):
-            self.rows.remove(row)
+        while (child := self.rows.get_first_child()) is not None:
+            self.rows.remove(child)
         self.buttons.clear()
 
     def reveal(self, key: str) -> None:
@@ -984,11 +990,17 @@ class SetupWindow(Gtk.ApplicationWindow):
     def _hello(self):
         s = self.setup
         languages = ChoiceList(_("Language"), max_height=196 if self.phone else 286, name="su-languages")
-        for lang in catalog.languages():
+        found, native = catalog.ranked_languages(s.timezone)
+        for index, lang in enumerate(found):
+            if index == native and native:
+                languages.divider()
             languages.add(lang.locale, lang.name, chosen=lang.locale == s.locale, on_pick=self._pick_language)
         languages.reveal(s.locale)
         keyboards = ChoiceList(_("Keyboard"), name="su-keyboards")
-        for kb in catalog.keyboards(s.locale):
+        found, native = catalog.ranked_keyboards(s.locale, s.timezone)
+        for index, kb in enumerate(found):
+            if index == native and native:
+                keyboards.divider()
             keyboards.add(kb.layout, kb.name, lead="keyboard", chosen=kb.layout == s.layout,
                           on_pick=self._pick_keyboard)
         trial = Field(_("Type here to try it"), name="su-try")
@@ -1852,7 +1864,7 @@ def _host(text: str) -> str:
 
 
 def _keyboard_name(setup: Setup) -> str:
-    for kb in catalog.keyboards(setup.locale):
+    for kb in catalog.ranked_keyboards(setup.locale, setup.timezone)[0]:
         if kb.layout == setup.layout:
             return kb.name
     return setup.layout

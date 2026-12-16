@@ -9,6 +9,9 @@ layouts: the locale's own first, then the others for its language and
 country, then English (US). Time zones are the tz database's, each named by
 its main city.
 
+Once the time zone is known, the languages and keyboards of its country come
+first (LumaRegion, the platform's one ranking); the rest keep their order.
+
 Without GnomeDesktop (a build or test machine) the common list stands in.
 """
 from __future__ import annotations
@@ -20,7 +23,8 @@ from functools import lru_cache
 from .i18n import N_, _
 
 __all__ = ("Language", "Keyboard", "Zone", "languages", "language", "keyboards", "zones", "zone",
-           "greeting", "search_zones", "COMMON_ZONES", "DEFAULT_LOCALE", "DEFAULT_LAYOUT")
+           "greeting", "search_zones", "country", "ranked_languages", "ranked_keyboards",
+           "COMMON_ZONES", "DEFAULT_LOCALE", "DEFAULT_LAYOUT")
 
 DEFAULT_LOCALE = "en_US.UTF-8"
 DEFAULT_LAYOUT = "us"
@@ -163,6 +167,54 @@ def keyboards(locale: str) -> tuple[Keyboard, ...]:
     if DEFAULT_LAYOUT not in layouts:
         layouts.append(DEFAULT_LAYOUT)
     return tuple(Keyboard(layout, _layout_name(xkb, layout)) for layout in layouts)
+
+
+def _region():
+    if os.environ.get("LUMA_SETUP_FIXTURE"):
+        return None
+    try:
+        import gi
+
+        gi.require_version("LumaRegion", "1")
+        from gi.repository import LumaRegion
+        return LumaRegion
+    except (ImportError, ValueError):
+        return None
+
+
+def country(zone_id: str) -> str | None:
+    """The country a time zone is in; None for UTC and the like."""
+    region = _region()
+    return region.country_for_timezone(zone_id) if region is not None and zone_id else None
+
+
+def ranked_languages(zone_id: str) -> tuple[tuple[Language, ...], int]:
+    """The languages, the time zone's country's first; and how many those are (a divider follows them)."""
+    found = languages()
+    code = country(zone_id)
+    if not code:
+        return found, 0
+    order, native = _region().rank_locales(code, [lang.locale for lang in found])
+    by_locale = {lang.locale: lang for lang in found}
+    return tuple(by_locale[locale] for locale in order), native
+
+
+def ranked_keyboards(locale: str, zone_id: str) -> tuple[tuple[Keyboard, ...], int]:
+    """A language's keyboards with the country's own added, the country's first; and how many those are."""
+    found = list(keyboards(locale))
+    code = country(zone_id)
+    if not code:
+        return tuple(found), 0
+    xkb, desktop = _xkb(), _desktop()
+    if xkb is not None:
+        known = {kb.layout for kb in found}
+        for layout in list(xkb.get_layouts_for_country(code))[:3]:
+            if layout not in known:
+                found.append(Keyboard(layout, _layout_name(xkb, layout)))
+                known.add(layout)
+    order, native = _region().rank_layouts(code, [kb.layout for kb in found])
+    by_layout = {kb.layout: kb for kb in found}
+    return tuple(by_layout[layout] for layout in order), native
 
 
 def _weather():

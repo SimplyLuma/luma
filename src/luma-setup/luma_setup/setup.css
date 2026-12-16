@@ -89,6 +89,7 @@ button.su-avb:focus-visible, .su-a11y > button:focus-visible, row.su-li:focus-vi
 .su-list > row, .su-list > list > row { padding: 0; background: none; }
 .su-li { min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 500; color: var(--ink); background: none; }
 .su-li:hover { background: var(--fill-1); }
+.su-div { min-height: 1px; margin: 4px 12px; background: var(--hair); }
 .su-li .su-lead { color: var(--ink-3); }
 .su-li .su-tick { color: var(--acc-ink); opacity: 0; }
 .su-li .su-sub { font-size: 12px; color: var(--ink-3); }
