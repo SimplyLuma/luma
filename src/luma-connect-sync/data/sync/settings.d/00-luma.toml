@@ -124,7 +124,7 @@ keys = ["remember-recent-files", "recent-files-max-age", "remove-old-trash-files
 category = "settings"
 classes = ["computer"]
 schema = "org.project_luma.shell-state"
-keys = ["window-border-enabled", "window-border-size"]
+keys = ["window-border-enabled", "window-border-size", "maximized-fill-screen"]
 
 # ---- Dock: within each dock group (computers, phones, tablets, TVs) --------
 # The apps and their order. An app this device doesn't have stays listed (the Shell hides it).

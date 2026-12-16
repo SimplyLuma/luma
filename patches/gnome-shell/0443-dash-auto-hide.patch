@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 15 Dec 2026 18:00:00 +0000
+Subject: [PATCH] Dash: auto-hide
+
+shelf-auto-hide was reserved and unread. On a desktop session it now hides
+every placed group and gives the bands' work area to windows, the same
+reservation as shelf-reserve-work-area off: every edge keeps only the
+desktop border. A one-pixel reactive strip on each edge that holds a group
+reveals that edge's groups; they hide again 0.5 s after the pointer has
+left them and the strip, unless a menu or popup holds a grab. Handheld,
+tablet, greeter and lock sessions never auto-hide. Default off.
+---
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 511cd24..5bca520 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -957,6 +957,7 @@ export const Shelf = GObject.registerClass({
+ 
+         this.connect('destroy', () => {
+             this._destroyed = true;
++            this._clearAutoHide();
+             if (this._widthLaterId) GLib.source_remove(this._widthLaterId);
+             this._widthLaterId = 0;
+             this._focusVisible?.destroy();
+@@ -2717,6 +2718,129 @@ export const Shelf = GObject.registerClass({
+         global.display.set_work_area_inset?.(inset);
+     }
+ 
++    // Auto-hide (shelf-auto-hide) is a desktop policy: a phone, a tablet
++    // shell, the greeter and the lock screen always show their Dash.
++    _autoHides() {
++        return this._settings.get_boolean('shelf-auto-hide') && this._isDesktopSession();
++    }
++
++    // Whether bands take work area. Auto-hide gives the Dash's space to
++    // windows exactly as shelf-reserve-work-area off does: every edge keeps
++    // only the desktop border.
++    _reservesBands() {
++        return this._settings.get_boolean('shelf-reserve-work-area') && !this._autoHides();
++    }
++
++    // With auto-hide on, every placed group is hidden until the pointer
++    // touches the screen edge it sits on; a one-pixel strip on each such
++    // edge reveals that edge's groups. They hide again once the pointer has
++    // left them and the strip and no menu or popup holds a grab.
++    _syncAutoHide() {
++        const on = this._autoHides() && !this._preview;
++        const edges = new Map();
++        for (const group of on ? this._groups : []) {
++            const placed = group.placement;
++            const monitor = placed && !placed.drag && this._monitors.find(m => m.index === placed.monitor);
++            if (monitor)
++                edges.set(`${placed.monitor}:${placed.edge}`, {monitor, edge: placed.edge});
++        }
++        this._revealStrips ??= new Map();
++        this._revealed ??= new Set();
++        for (const [key, strip] of [...this._revealStrips]) {
++            if (!edges.has(key)) {
++                this._revealStrips.delete(key);
++                strip.destroy();
++            }
++        }
++        for (const [key, {monitor, edge}] of edges) {
++            let strip = this._revealStrips.get(key);
++            if (!strip) {
++                strip = new St.Widget({name: 'lumaShelfRevealEdge', reactive: true});
++                strip.connect('enter-event', () => this._revealEdge(key));
++                Main.layoutManager.addTopChrome(strip, {trackFullscreen: true});
++                this._revealStrips.set(key, strip);
++            }
++            const vertical = Arrangement.isVertical(edge);
++            strip.set_position(edge === 'right' ? monitor.x + monitor.width - 1 : monitor.x,
++                edge === 'bottom' ? monitor.y + monitor.height - 1 : monitor.y);
++            strip.set_size(vertical ? 1 : monitor.width, vertical ? monitor.height : 1);
++        }
++        for (const key of [...this._revealed]) {
++            if (!edges.has(key))
++                this._revealed.delete(key);
++        }
++        if (!on)
++            this._stopRevealWatch();
++        for (const group of this._groups) {
++            const placed = group.placement;
++            const shown = !on || !placed || placed.drag || this._revealed.has(`${placed.monitor}:${placed.edge}`);
++            this._showGroup(group, shown);
++        }
++    }
++
++    _showGroup(group, shown) {
++        if ((group._autoHidden ?? false) === !shown)
++            return;
++        group._autoHidden = !shown;
++        group.remove_transition('opacity');
++        if (shown) {
++            group.show();
++            group.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
++        } else {
++            group.ease({opacity: 0, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
++                onStopped: complete => {
++                    if (complete && group._autoHidden)
++                        group.hide();
++                }});
++        }
++    }
++
++    _revealEdge(key) {
++        if (this._revealed.has(key))
++            return;
++        this._revealed.add(key);
++        this._syncAutoHide();
++        if (!this._revealWatchId)
++            this._revealWatchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => this._watchReveal());
++    }
++
++    // Keep the revealed groups while the pointer is on them or on their
++    // strip, or while a menu (a grab) is open; hide after half a second away.
++    _watchReveal() {
++        const [px, py] = global.get_pointer();
++        const inside = actor => {
++            const e = actor.get_transformed_extents();
++            return px >= e.origin.x - 1 && px <= e.origin.x + e.size.width + 1 &&
++                py >= e.origin.y - 1 && py <= e.origin.y + e.size.height + 1;
++        };
++        const held = Main.actionMode !== Shell.ActionMode.NORMAL ||
++            [...this._revealed].some(key => this._revealStrips.has(key) && inside(this._revealStrips.get(key))) ||
++            this._groups.some(group => !group._autoHidden && group.visible && inside(group));
++        this._revealMisses = held ? 0 : (this._revealMisses ?? 0) + 1;
++        if (this._revealMisses < 2)
++            return GLib.SOURCE_CONTINUE;
++        this._revealWatchId = 0;
++        this._revealMisses = 0;
++        this._revealed.clear();
++        this._syncAutoHide();
++        return GLib.SOURCE_REMOVE;
++    }
++
++    _stopRevealWatch() {
++        if (this._revealWatchId)
++            GLib.source_remove(this._revealWatchId);
++        this._revealWatchId = 0;
++        this._revealMisses = 0;
++        this._revealed?.clear();
++    }
++
++    _clearAutoHide() {
++        this._stopRevealWatch();
++        for (const strip of this._revealStrips?.values() ?? [])
++            strip.destroy();
++        this._revealStrips?.clear();
++    }
++
+     _metrics(scale) {
+         return {
+             // Protruding: the islands touch the screen edge.
+@@ -2839,7 +2963,7 @@ export const Shelf = GObject.registerClass({
+             return;
+         // shelf-reserve-work-area off: windows may go under the islands; they
+         // keep only the margin every edge has (Mutter's work-area inset).
+-        const reserve = this._settings.get_boolean('shelf-reserve-work-area');
++        const reserve = this._reservesBands();
+         const all = Arrangement.reservations(this._monitors, reserve ? occupied : new Map(), metrics,
+             {reserveShared: this.canReserveSharedEdges});
+         // Mutter ignores struts on an edge shared with another monitor; those
+@@ -2902,7 +3026,7 @@ export const Shelf = GObject.registerClass({
+         if (!this._workAreaTracked)
+             return out;
+         // Reserve work area off: every edge keeps the same inset instead.
+-        if (!this._settings.get_boolean('shelf-reserve-work-area')) {
++        if (!this._reservesBands()) {
+             for (const edges of Object.values(out)) {
+                 for (const edge of Arrangement.EDGES)
+                     edges[edge] = margin;
+@@ -3098,6 +3222,7 @@ export const Shelf = GObject.registerClass({
+         else if (!this._keepsWorkArea())
+             this._trackWorkArea(false);
+         this._syncStruts(occupied, metrics);
++        this._syncAutoHide();
+         this.emit('layout-changed');
+     }
+ 

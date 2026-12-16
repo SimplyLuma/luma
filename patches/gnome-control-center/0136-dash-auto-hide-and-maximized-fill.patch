@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 15 Dec 2026 23:00:00 +0000
+Subject: [PATCH] Settings: Dash auto-hide and maximized fill switches
+
+Dash: autoHide <-> shell-state shelf-auto-hide, a switch in Behaviour,
+left out on a phone. Windows & Workspaces: maxFill <-> shell-state
+maximized-fill-screen, a switch under Border size in Desktop border,
+insensitive while the border is off. Both rows are left out when the
+schema lacks the key.
+diff --git a/shell/cc-luma-desktop.c b/shell/cc-luma-desktop.c
+index b815b66..af7ca83 100644
+--- a/shell/cc-luma-desktop.c
++++ b/shell/cc-luma-desktop.c
+@@ -60,6 +60,8 @@ gboolean cc_luma_windows_validate (CcLumaFixture *model)
+           !size || !JSON_NODE_HOLDS_VALUE (size) || json_node_get_value_type (size) != G_TYPE_INT64 ||
+           !number_allowed ("windowBorderSize", json_node_get_int (size))) return FALSE;
+     }
++  JsonNode *fill = cc_luma_fixture_get (model, "maxFill");
++  if (fill && (!JSON_NODE_HOLDS_VALUE (fill) || json_node_get_value_type (fill) != G_TYPE_BOOLEAN)) return FALSE;
+   return TRUE;
+ }
+ gboolean cc_luma_windows_set_choice (CcLumaFixture *model, const char *key, const char *value, GError **error)
+diff --git a/shell/cc-luma-live-shelf.c b/shell/cc-luma-live-shelf.c
+index df0e72e..048cb75 100644
+--- a/shell/cc-luma-live-shelf.c
++++ b/shell/cc-luma-live-shelf.c
+@@ -9,9 +9,10 @@
+  *   float  ↔ shelf-edge-mode (protruding = attached)
+  *   preset ↔ free = shelf-free-placement; otherwise the preset whose four
+  *            values are the shelf's, or custom
+- * v70's hiding and icon size have no owner (shelf-auto-hide is reserved),
+- * and neither has the Split preset (a clock island on its own edge): those
+- * are not published. */
++ *   autoHide ↔ shelf-auto-hide (desktop only; a phone never hides it)
++ * v70's three-way hiding picker and icon size have no owner, and neither
++ * has the Split preset (a clock island on its own edge): those are not
++ * published. */
+ #include "cc-luma-live-gsettings.h"
+ #include "cc-luma-live-apps.h"
+ #include "cc-luma-desktop.h"
+@@ -28,7 +29,7 @@ typedef struct {
+   gboolean arrangement;     /* the schema has shelf-arrangement */
+ } Shelf;
+ 
+-static const char * const owned[] = { "edge", "spread", "joined", "float", "preset", "dockApplications", "dockDownloads", "dockFoldersVisible", "dashSpan", "dashFloatEnds", NULL };
++static const char * const owned[] = { "edge", "spread", "joined", "float", "preset", "dockApplications", "dockDownloads", "dockFoldersVisible", "dashSpan", "dashFloatEnds", "autoHide", NULL };
+ 
+ static gboolean
+ has_key (GSettingsSchema *schema, const char *key)
+@@ -110,6 +111,8 @@ publish (Shelf *self)
+     cc_luma_fixture_publish_boolean (self->model, "dashSpan", g_settings_get_boolean (self->settings, "shelf-span-full"));
+   if (has_key (self->schema, "shelf-float-ends"))
+     cc_luma_fixture_publish_boolean (self->model, "dashFloatEnds", g_settings_get_boolean (self->settings, "shelf-float-ends"));
++  if (has_key (self->schema, "shelf-auto-hide"))
++    cc_luma_fixture_publish_boolean (self->model, "autoHide", g_settings_get_boolean (self->settings, "shelf-auto-hide"));
+   g_autofree char *edge = g_settings_get_string (self->settings, "shelf-edge");
+   g_autofree char *surface = g_settings_get_string (self->settings, "shelf-surface-mode");
+   g_autofree char *mode = g_settings_get_string (self->settings, "shelf-edge-mode");
+@@ -248,6 +251,13 @@ shelf_write (gpointer state, const char *key, JsonNode *value, GError **error)
+ {
+   Shelf *self = state;
+   if (!self->settings || !g_strv_contains (owned, key)) return FALSE;
++  if (g_str_equal (key, "autoHide"))
++    {
++      if (!JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN) return FALSE;
++      if (!has_key (self->schema, "shelf-auto-hide") || !g_settings_is_writable (self->settings, "shelf-auto-hide"))
++        { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Dash hiding is locked by policy"); return FALSE; }
++      return g_settings_set_boolean (self->settings, "shelf-auto-hide", json_node_get_boolean (value));
++    }
+   if (g_str_equal (key, "dashSpan") || g_str_equal (key, "dashFloatEnds"))
+     {
+       if (!JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN) return FALSE;
+diff --git a/shell/cc-luma-live-windows.c b/shell/cc-luma-live-windows.c
+index 2bcf30f..72b4da5 100644
+--- a/shell/cc-luma-live-windows.c
++++ b/shell/cc-luma-live-windows.c
+@@ -13,6 +13,7 @@
+ 
+ static const CcLumaGsRow rows[] = {
+   { "windowBorder", "org.project_luma.shell-state", "window-border-enabled", CC_LUMA_GS_BOOLEAN },
++  { "maxFill", "org.project_luma.shell-state", "maximized-fill-screen", CC_LUMA_GS_BOOLEAN },
+   { "reopen", "org.projectluma.session", "reopen-windows", CC_LUMA_GS_BOOLEAN },
+   { "reopenApps", "org.projectluma.session", "reopen-apps", CC_LUMA_GS_CHOICE, (const char * const[]) { "all", "all", "native", "native", "android", "android", NULL } },
+   { "edges", "org.gnome.mutter", "edge-tiling", CC_LUMA_GS_BOOLEAN },
+@@ -101,7 +102,7 @@ windows_start (CcLumaFixture *model)
+   self->model = g_object_ref (model);
+   self->cancel = g_cancellable_new ();
+   self->table = cc_luma_gs_table_new (model, rows, G_N_ELEMENTS (rows));
+-  cc_luma_gs_table_verify (self->table, (const char * const[]) { "windowBorder", "reopen", "reopenApps", "edges", "hot", "ws", "wsN", "wsMon", "swi", NULL });
++  cc_luma_gs_table_verify (self->table, (const char * const[]) { "windowBorder", "maxFill", "reopen", "reopenApps", "edges", "hot", "ws", "wsN", "wsMon", "swi", NULL });
+   if (shell && g_settings_schema_has_key (shell, "enabled-extensions") && g_settings_schema_has_key (shell, "disabled-extensions"))
+     self->tiling = tiling_settings ();
+   if (self->tiling)
+diff --git a/shell/cc-luma-view-shelf.c b/shell/cc-luma-view-shelf.c
+index a85428f..c61ab73 100644
+--- a/shell/cc-luma-view-shelf.c
++++ b/shell/cc-luma-view-shelf.c
+@@ -380,10 +380,13 @@ void cc_luma_view_shelf_render (View *v)
+       GtkWidget *ends = cf_sw (v, card, "dashFloatEnds", "Inset ends", "Keep space between the Dash and the ends of the screen", NULL);
+       gtk_widget_set_sensitive (ends, cc_luma_view_flag (v, "dashSpan"));
+     }
+-  if (hiding || sizing)
++  /* Live: auto-hide is a desktop policy; the phone shell always shows its Dash. */
++  gboolean auto_hide = !hiding && !v->phone && cc_luma_fixture_get (v->model, "autoHide") != NULL;
++  if (hiding || sizing || auto_hide)
+     {
+       card = cf_group (v, "Behaviour", NULL);
+       if (hiding) cf_pk (v, card, "hide", "Hide the dash", NULL, hide_choices);
++      if (auto_hide) cf_sw (v, card, "autoHide", "Hide the Dash automatically", "Point at its screen edge to show it", NULL);
+       if (sizing) size_row (v, card);
+     }
+   if (cc_luma_fixture_get (v->model, "dockApplications"))
+diff --git a/shell/cc-luma-view-windows.c b/shell/cc-luma-view-windows.c
+index 741b975..ee2856c 100644
+--- a/shell/cc-luma-view-windows.c
++++ b/shell/cc-luma-view-windows.c
+@@ -121,12 +121,13 @@ static void number_row (View *v, GtkBox *card, const char *key, const char *titl
+     gtk_widget_set_sensitive (row, cc_luma_view_flag (v, "windowBorder"));
+ }
+ /* v70 rSw; the switch keeps its name (tests drive it), the row is the control. */
+-static void switch_row (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle)
++static GtkWidget *switch_row (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle)
+ {
+   GtkWidget *row = cf_sw (v, card, key, title, subtitle, NULL);
+   g_autofree char *row_name = g_strconcat ("cf-row-", key, NULL), *name = g_strconcat ("cf-", key, NULL);
+   gtk_widget_set_name (row, row_name);
+   gtk_widget_set_name (g_object_get_data (G_OBJECT (row), "cf-switch"), name);
++  return row;
+ }
+ 
+ /* Live: only images an owner reported (a missing one is left blank, not
+@@ -279,6 +280,11 @@ void cc_luma_view_windows_render (View *v)
+       card = cf_group (v, "Desktop border", NULL);
+       switch_row (v, card, "windowBorder", "Show desktop border", "Leave space around maximized windows");
+       number_row (v, card, "windowBorderSize", "Border size", 1, 64, 1, " px");
++      if (cc_luma_fixture_get (v->model, "maxFill"))
++        {
++          GtkWidget *fill = switch_row (v, card, "maxFill", "Maximized windows fill the screen", "Tiled windows keep the border");
++          gtk_widget_set_sensitive (fill, cc_luma_view_flag (v, "windowBorder"));
++        }
+     }
+   card = cf_group (v, "General", NULL);
+   switch_row (v, card, "hot", "Hot corner", "Point at the top left corner to see all windows");

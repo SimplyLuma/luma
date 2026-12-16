@@ -679,3 +679,8 @@ rows, Enter adds the first match. The shared picker (`cc_luma_view_picker`)
 shows the field for any list of 15 choices or more (languages, formats,
 time zones, display modes). Menus stay inside the window and scroll
 (luma-developer-platform).
+`0136-dash-auto-hide-and-maximized-fill.patch`: the Dash page gains a
+Behaviour switch for shell-state `shelf-auto-hide` (`autoHide`, left out on a
+phone), and Desktop border on the Windows page gains "Maximized windows fill
+the screen" (`maxFill` <-> `maximized-fill-screen`) under Border size,
+insensitive while the border is off. Rows are left out without the key.

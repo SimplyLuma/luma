@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,162 @@
+@@ -28,14 +28,163 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -151,6 +151,7 @@
 +Patch1132:      0133-lumaui-phone-scroll-hint-fade.patch
 +Patch1133:      0134-lumaui-users-fingerprint-enrollment.patch
 +Patch1134:      0135-lumaui-keyboard-layout-search.patch
++Patch1135:      0136-dash-auto-hide-and-maximized-fill.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180

@@ -175,6 +175,11 @@
       <summary>Maximized window border in logical pixels</summary>
       <description>Set the desktop border independently of the Dash padding. Until explicitly chosen, preserve the existing Dash padding.</description>
     </key>
+    <key name="maximized-fill-screen" type="b">
+      <default>false</default>
+      <summary>Maximized windows fill the screen</summary>
+      <description>A window maximized in both directions ignores the desktop border and reaches the screen edges and the Dash. Tiled and normal windows keep the border. No effect while window-border-enabled is false.</description>
+    </key>
     <key name="shelf-padding" type="i">
       <range min="4" max="24"/>
       <default>11</default>
@@ -266,8 +271,8 @@
     </key>
     <key name="shelf-auto-hide" type="b">
       <default>false</default>
-      <summary>Automatically hide the Shelf</summary>
-      <description>Reserved for a future policy. The production v1 Shelf remains visible.</description>
+      <summary>Automatically hide the Dash</summary>
+      <description>Desktop sessions only. The Dash hides and windows may use its space; touching the screen edge it sits on shows it again. Phones and tablets keep the Dash visible.</description>
     </key>
     <key name="shelf-islands" type="as">
       <default>['dock', 'actions']</default>

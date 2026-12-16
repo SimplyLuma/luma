@@ -31,7 +31,12 @@
         "x86_64": "9fa20274175a9a0f9805f6c84be3b5afeeffb74e2600f1b0768d1c4e24c13255"
       },
       "source_sha256": "e6956ab96537d226639d6d368c5e37809c156072648fa030b0d73dcfa9da57ec",
-      "version": "50.2.2.78"
+      "version": "50.2.2.78",
+      "pending": {
+        "reason": "shell-state maximized-fill-screen key in the sealed schema; rebuild and reseal after merge",
+        "expires": "2026-12-23",
+        "source_sha256": "5bd02facde44dca7a892ad7ffecd522b895f0935c21bafab8be7a69878434409"
+      }
     },
     "org.projectluma.Ari": {
       "commits": {
@@ -95,7 +100,12 @@
         "x86_64": "8696d294cd2f74493c403752f2b4dc4aeb136f2d51011b308261cbbd7b1e4e26"
       },
       "source_sha256": "66dbc57ded6ff2dfa9284c063b76bc54b28f5e8e980860901c60a9b75da7e131",
-      "version": "0.1.23"
+      "version": "0.1.23",
+      "pending": {
+        "reason": "luma-application-installer 1.luma.125 (SUPPORTED_INSTALLER_RELEASE); rebuild and reseal after merge",
+        "expires": "2026-12-23",
+        "source_sha256": "33fad380e87136c50f2f492673a00b3e810b6c380d94467d1c4204dc17cd65e9"
+      }
     },
     "org.projectluma.Imager": {
       "commits": {
