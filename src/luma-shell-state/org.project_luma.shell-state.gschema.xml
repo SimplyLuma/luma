@@ -175,6 +175,11 @@
       <summary>Maximized window border in logical pixels</summary>
       <description>Set the desktop border independently of the Dash padding. Until explicitly chosen, preserve the existing Dash padding.</description>
     </key>
+    <key name="maximized-fill-screen" type="b">
+      <default>false</default>
+      <summary>Maximized windows fill the screen</summary>
+      <description>A window maximized in both directions ignores the desktop border and reaches the screen edges and the Dash. Tiled and normal windows keep the border. No effect while window-border-enabled is false.</description>
+    </key>
     <key name="shelf-padding" type="i">
       <range min="4" max="24"/>
       <default>11</default>

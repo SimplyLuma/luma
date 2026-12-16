@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 15 Dec 2026 23:00:00 +0000
+Subject: [PATCH] Dash: maximized windows may fill the screen
+
+maximized-fill-screen (shell-state, default off) sets Mutter's maximize
+outset (Luma Mutter 0065) to the desktop border, so a window maximized in
+both directions reaches the screen edges and the Dash while tiled and
+normal windows keep the border. The outset follows the work-area inset:
+it is 0 while the border is off or the work area is not tracked. Older
+schemas without the key, and Mutter without the call, keep today's result.
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index a943f66..98ba4cc 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -2716,6 +2716,12 @@ export const Shelf = GObject.registerClass({
+         const keepMargin = this._workAreaTracked;
+         const inset = keepMargin ? Math.round(this._windowBorderSize() * scale) : 0;
+         global.display.set_work_area_inset?.(inset);
++        // maximized-fill-screen: a window maximized in both directions grows
++        // back over the border on every edge (Luma Mutter 0065), reaching the
++        // screen and the Dash; tiled and normal windows keep the border.
++        const fill = this._settings.settings_schema.has_key('maximized-fill-screen') &&
++            this._settings.get_boolean('maximized-fill-screen');
++        global.display.set_maximize_outset?.(fill ? inset : 0);
+     }
+ 
+     // Auto-hide (shelf-auto-hide) is a desktop policy: a phone, a tablet
