@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,64 @@
+@@ -37,6 +37,65 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -71,10 +71,11 @@
 +Patch1061:     0062-backends-Show-the-pointer-before-routing-a-click-or-a-touchpad-gesture.patch
 +Patch1062:     0063-backends-monitor-Let-the-scale-of-a-display-follow-the-display.patch
 +Patch1063:     0064-monitor-manager-Save-a-configuration-that-is-already-in-use-right-away.patch
++Patch1064:     0065-display-Let-a-maximized-window-ignore-the-desktop-border.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +228,14 @@
+@@ -170,6 +229,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -89,7 +90,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +246,42 @@
+@@ -180,6 +247,42 @@
  
  %find_lang %{name}
  
@@ -132,7 +133,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +303,7 @@
+@@ -201,6 +304,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
