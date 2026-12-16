@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Sun, 13 Dec 2026 21:31:33 -0500
+Subject: [PATCH] thunderbolt: qcom-usb4: Release DP IN when the firmware
+ does not ask
+
+After a disconnect the router is stopped once its DisplayPort tunnel has
+been released. The firmware asks for that release when the connection
+manager takes the tunnel down, which needs the router to answer config
+accesses. When it has stopped answering, the request never comes: the
+restart meant to recover the router is put off for ever ("DisplayPort
+tunnel still active; delaying stop"), the connector stays connected and
+only a reboot helps.
+
+Start the same release from the driver if the firmware has not asked for
+it 2 s after the disconnect, at once after a DP FIFO fault. The display is
+told about the unplug; once its stream has stopped, the router is stopped
+and started again.
+---
+ drivers/thunderbolt/qcom-usb4-dp.c | 85 +++++++++++++++++++++++-------
+ 1 file changed, 65 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/thunderbolt/qcom-usb4-dp.c b/drivers/thunderbolt/qcom-usb4-dp.c
+--- a/drivers/thunderbolt/qcom-usb4-dp.c
++++ b/drivers/thunderbolt/qcom-usb4-dp.c
+@@ -70,6 +70,8 @@
+ #define DP_RELEASE_RETRY_MS	2000
+ #define DP_RELEASE_POLL_MS	500
+ #define DP_RELEASE_STREAM_MS	15000
++/* Firmware asks for the release well within this time after a disconnect. */
++#define DP_RELEASE_LOST_MS	2000
+ 
+ struct qcom_usb4_dp {
+ 	struct device *dev;
+@@ -100,6 +102,8 @@
+ 	struct delayed_work caps_work;
+ 	/* Finishes a release once DRM has stopped the stream it fed. */
+ 	struct delayed_work release_work;
++	/* Starts a release the firmware did not ask for after a disconnect. */
++	struct delayed_work lost_work;
+ 	/* Serialises the connection manager retry against its removal. */
+ 	struct mutex retry_lock;
+ 	/* The connection manager is being removed: no DP tunnel retry. */
+@@ -615,6 +619,56 @@
+ 	mutex_unlock(&dp->retry_lock);
+ }
+ 
++/* DP IN 0 is no longer fed by a tunnel. Called with state_lock held. */
++static void dp_release_mark(struct qcom_usb4_dp *dp)
++{
++	lockdep_assert_held(&dp->state_lock);
++	dp->allocated = false;
++	dp->ready = false;
++	dp->release_pending = true;
++	dp->release_start = jiffies;
++}
++
++/*
++ * Report the unplug and leave the stream to the release work. The capability
++ * worker takes state_lock at completion: do not hold it while draining work.
++ */
++static void dp_release_begin(struct qcom_usb4_dp *dp)
++{
++	int ret;
++
++	dev_dbg(dp->dev, "USB4 release: drain caps\n");
++	cancel_delayed_work_sync(&dp->caps_work);
++	ret = msm_dp_usb4_hpd(dp->display, false, false);
++	if (ret)
++		dev_warn(dp->dev, "DP release: unplug not reported: %d\n", ret);
++	writel(readl(dp->router + 0x84078) & ~BIT(31), dp->router + 0x84078);
++	dev_dbg(dp->dev, "USB4 release: resource cleared\n");
++	queue_delayed_work(system_unbound_wq, &dp->release_work, 0);
++}
++
++/*
++ * The firmware asks for the release when the connection manager takes the
++ * tunnel down. A router that no longer answers config accesses never gets
++ * there, and its restart waits for this release: start it from here.
++ */
++static void dp_lost_work(struct work_struct *work)
++{
++	struct qcom_usb4_dp *dp = container_of(to_delayed_work(work),
++					      struct qcom_usb4_dp, lost_work);
++
++	mutex_lock(&dp->state_lock);
++	if (!dp->enabled || !dp->allocated || READ_ONCE(dp->connected) ||
++	    READ_ONCE(dp->stopping) || READ_ONCE(dp->sleeping)) {
++		mutex_unlock(&dp->state_lock);
++		return;
++	}
++	dp_release_mark(dp);
++	mutex_unlock(&dp->state_lock);
++	dev_warn(dp->dev, "router did not release DP IN after the disconnect, stopping the display\n");
++	dp_release_begin(dp);
++}
++
+ static void dp_mailbox_work(struct work_struct *work)
+ {
+ 	struct qcom_usb4_dp *dp = container_of(to_delayed_work(work),
+@@ -691,10 +745,7 @@
+ 			dev_dbg(dp->dev, "USB4 release: request adapter=%u allocated=%d ready=%d\n",
+ 				adapter, dp->allocated, dp->ready);
+ 			if (!adapter && dp->allocated) {
+-				dp->allocated = false;
+-				dp->ready = false;
+-				dp->release_pending = true;
+-				dp->release_start = jiffies;
++				dp_release_mark(dp);
+ 				release = true;
+ 			}
+ 			reply = 0x1206;
+@@ -704,21 +755,8 @@
+ 			break;
+ 		}
+ 		mutex_unlock(&dp->state_lock);
+-		if (release) {
+-			/* The capability worker takes state_lock at completion. Do
+-			 * not hold it while draining work. Report the unplug, answer
+-			 * the firmware, and leave the stream to the release work.
+-			 */
+-			dev_dbg(dp->dev, "USB4 release: drain caps\n");
+-			cancel_delayed_work_sync(&dp->caps_work);
+-			ret = msm_dp_usb4_hpd(dp->display, false, false);
+-			if (ret)
+-				dev_warn(dp->dev, "DP release: unplug not reported: %d\n", ret);
+-			writel(readl(dp->router + 0x84078) & ~BIT(31),
+-			       dp->router + 0x84078);
+-			dev_dbg(dp->dev, "USB4 release: resource cleared\n");
+-			queue_delayed_work(system_unbound_wq, &dp->release_work, 0);
+-		}
++		if (release)
++			dp_release_begin(dp);
+ 		mutex_lock(&dp->command_lock);
+ 		dp->pending_reply[adapter] = reply;
+ 		if (reply && !readl(base + DP_MCU_REPLY)) {
+@@ -795,8 +833,13 @@
+ 	}
+ 	/* Keep servicing firmware release until DRM has stopped the producer. */
+ 	ret = qcom_usb4_dp_disable(dp, false);
+-	if (ret)
++	if (ret) {
++		/* After a FIFO fault nothing more comes from the firmware. */
++		queue_delayed_work(system_unbound_wq, &dp->lost_work,
++				   READ_ONCE(dp->fifo_fault) ? 0 :
++				   msecs_to_jiffies(DP_RELEASE_LOST_MS));
+ 		return;
++	}
+ 	if (dp->child) {
+ 		platform_device_unregister(dp->child);
+ 		dp->child = NULL;
+@@ -870,6 +913,7 @@
+ 	INIT_DELAYED_WORK(&dp->mailbox_work, dp_mailbox_work);
+ 	INIT_DELAYED_WORK(&dp->caps_work, dp_caps_work);
+ 	INIT_DELAYED_WORK(&dp->release_work, dp_release_work);
++	INIT_DELAYED_WORK(&dp->lost_work, dp_lost_work);
+ 	mutex_init(&dp->retry_lock);
+ 	dp->aux.name = devm_kasprintf(dev, GFP_KERNEL, "USB4 router %u DP IN 0", port);
+ 	if (!dp->aux.name)
+@@ -957,6 +1001,7 @@
+ 	mutex_unlock(&dp->state_lock);
+ 	cancel_delayed_work_sync(&dp->mailbox_work);
+ 	cancel_delayed_work_sync(&dp->caps_work);
++	cancel_delayed_work_sync(&dp->lost_work);
+ 	cancel_delayed_work_sync(&dp->release_work);
+ 	msm_dp_usb4_detach(dp->display);
+ 	msm_dp_usb4_route(dp->display, dp->route, false);

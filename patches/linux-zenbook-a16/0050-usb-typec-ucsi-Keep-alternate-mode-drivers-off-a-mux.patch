@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Sun, 13 Dec 2026 21:31:33 -0500
+Subject: [PATCH] usb: typec: ucsi: Keep alternate mode drivers off a mux
+ owned elsewhere
+
+The alternate mode drivers enter their mode when they bind to the partner,
+unless the mode is marked as managed (mode_selection). UCSI marks it only
+for the one platform that runs the typec mode selection. A platform whose
+firmware does not support overriding alternate modes is not marked, and
+no_mode_control only hides the sysfs controls, so the drivers still enter
+there. typec_altmode_enter() puts the port switches in safe state before it
+asks the port driver. typec_displayport gets that far because the UCSI
+DisplayPort port mode always has operations; the mux is left in safe state
+whatever the firmware answers.
+
+On Glymur pmic_glink_altmode owns the mux. A Thunderbolt 3 dock that also
+offers DisplayPort lost its link 0.8 s after every connect.
+
+UCSI_NO_MODE_SET already says that another driver owns the mux. With it
+set, mark the partner modes as managed. The modes stay visible in sysfs.
+No change for platforms without the quirk.
+---
+ drivers/usb/typec/ucsi/ucsi.c | 14 ++++++++++++--
+ drivers/usb/typec/ucsi/ucsi.h |  5 ++++-
+ 2 files changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/usb/typec/ucsi/ucsi.c b/drivers/usb/typec/ucsi/ucsi.c
+index d0218f6..2fcbb60 100644
+--- a/drivers/usb/typec/ucsi/ucsi.c
++++ b/drivers/usb/typec/ucsi/ucsi.c
+@@ -796,8 +796,18 @@ static int ucsi_register_altmodes(struct ucsi_connector *con, u8 recipient)
+ 			desc.vdo = alt[j].mid;
+ 			desc.svid = alt[j].svid;
+ 			desc.roles = TYPEC_PORT_DRD;
+-			desc.mode_selection = con->ucsi->ops->add_partner_altmodes &&
+-					!con->typec_cap.no_mode_control;
++			/*
++			 * An alternate mode driver enters its mode as soon as
++			 * it binds, unless mode_selection says that somebody
++			 * else decides. Entering starts with the safe state for
++			 * the port's switches, before the platform firmware is
++			 * asked whether it lets the OS enter anything. Where
++			 * another driver owns the switches that cuts the mode
++			 * the firmware has already set up.
++			 */
++			desc.mode_selection = (con->ucsi->ops->add_partner_altmodes &&
++					       !con->typec_cap.no_mode_control) ||
++					      (con->ucsi->quirks & UCSI_NO_MODE_SET);
+ 
+ 			ret = ucsi_register_altmode(con, &desc, recipient);
+ 			if (ret)
+diff --git a/drivers/usb/typec/ucsi/ucsi.h b/drivers/usb/typec/ucsi/ucsi.h
+index d96aee7..f64758c 100644
+--- a/drivers/usb/typec/ucsi/ucsi.h
++++ b/drivers/usb/typec/ucsi/ucsi.h
+@@ -512,7 +512,10 @@ struct ucsi {
+ /* USB4 connection can imply that USB communcation is supported */
+ #define UCSI_USB4_IMPLIES_USB	BIT(2)
+ 
+-/* Another driver owns the mode switch (mux), don't set the port mode */
++/*
++ * Another driver owns the mode switch (mux): don't set the port mode and don't
++ * let the alternate mode drivers enter a mode.
++ */
+ #define UCSI_NO_MODE_SET	BIT(3)
+ };
+ 

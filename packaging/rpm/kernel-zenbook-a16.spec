@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-12.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-13.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 12.luma.zenbooka16%{?dist}
+Release: 13.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -141,6 +141,10 @@ PY
 /usr/lib/modprobe.d/luma-ux3607oa-usb4.conf
 
 %changelog
+* Tue Dec 15 2026 Project Luma <builder@simplyluma.com> - 7.3.6-13.luma.zenbooka16
+- Type-C: alternate mode drivers no longer put the port in safe state 0.8 s after a Thunderbolt dock connects (patch 0050)
+- USB4: after a disconnect the driver releases DP IN itself when the router no longer answers, so the router can restart (patch 0051)
+
 * Mon Dec 14 2026 Project Luma <builder@simplyluma.com> - 7.3.6-12.luma.zenbooka16
 - PCIe: a Root Port with a WAKE# line no longer keeps the Wi-Fi chip powered while its link is down in suspend; replaces patches 0035-0036 of 7.3.6-8
 
