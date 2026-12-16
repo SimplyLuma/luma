@@ -12,9 +12,11 @@ meta_display_set_maximize_outset() sets one value, in logical pixels,
 clamped to 0..200. The maximization constraint grows the target of a
 window maximized in both directions, and not fullscreen, by it on every
 edge before the 0017 insets are taken off, then clips it to the monitor
-less struts, the on-screen keyboard (0025) and layer-shell exclusive zones;
-the shell's edge reservations are not a limit. The workspace keeps that
-bound per monitor next to the work area. The inside-work-area rule (0014)
+less client struts, the on-screen keyboard (0025) and layer-shell
+exclusive zones; the shell's edge reservations are not a limit. The
+shell's builtin struts carry the border as margin, so for this bound they
+give way by the outset on their inner edge. The workspace keeps that bound
+per monitor next to the work area. The inside-work-area rule (0014)
 leaves such a window alone, as the maximization constraint already keeps it
 on its monitor. Changing the value re-fits maximized windows. Tiled and
 floating windows keep the border. 0, the default, changes nothing.
@@ -130,7 +132,7 @@ diff --git a/src/core/display-private.h b/src/core/display-private.h
 diff --git a/src/core/display.c b/src/core/display.c
 --- a/src/core/display.c
 +++ b/src/core/display.c
-@@ -2507,6 +2507,48 @@ meta_display_clear_maximize_insets (MetaDisplay *display)
+@@ -2507,6 +2507,54 @@ meta_display_clear_maximize_insets (MetaDisplay *display)
    requeue_maximized_windows (display);
  }
  
@@ -144,7 +146,9 @@ diff --git a/src/core/display.c b/src/core/display.c
 + * and the margin the shell adds to its edge reservations), which tiled and
 + * floating windows keep. A maximized window can cover it: the maximized
 + * rectangle grows by @outset on every edge, but never past the monitor or
-+ * onto a strut, an on-screen keyboard or a layer-shell exclusive zone. Only
++ * onto a client strut, an on-screen keyboard or a layer-shell exclusive
++ * zone; the shell's builtin struts give way by @outset, as they carry the
++ * border as margin. Only
 + * a window maximized in both directions, and never a fullscreen one. The
 + * per-edge insets of meta_display_set_maximize_inset() are taken off after.
 + */
@@ -152,6 +156,8 @@ diff --git a/src/core/display.c b/src/core/display.c
 +meta_display_set_maximize_outset (MetaDisplay *display,
 +                                  int          outset)
 +{
++  GList *l;
++
 +  g_return_if_fail (META_IS_DISPLAY (display));
 +
 +  outset = CLAMP (outset, 0, 200);
@@ -159,6 +165,8 @@ diff --git a/src/core/display.c b/src/core/display.c
 +    return;
 +
 +  display->maximize_outset = outset;
++  for (l = meta_workspace_manager_get_workspaces (display->workspace_manager); l; l = l->next)
++    meta_workspace_invalidate_work_area (l->data);
 +  requeue_maximized_windows (display);
 +}
 +
@@ -196,17 +204,95 @@ diff --git a/src/core/workspace-private.h b/src/core/workspace-private.h
 diff --git a/src/core/workspace.c b/src/core/workspace.c
 --- a/src/core/workspace.c
 +++ b/src/core/workspace.c
-@@ -86,6 +86,9 @@ typedef struct _MetaWorkspaceLogicalMonitorData
+@@ -86,6 +86,10 @@ typedef struct _MetaWorkspaceLogicalMonitorData
    MtkRectangle logical_monitor_work_area;
    /* The work area without layer-shell exclusive zones. */
    MtkRectangle logical_monitor_shell_work_area;
-+  /* The most a maximized window may cover: the monitor less struts, and
-+   * less the on-screen keyboard and layer-shell exclusive zones. */
++  /* The most a maximized window may cover: the monitor less client struts,
++   * builtin struts less the maximize outset, the on-screen keyboard and
++   * layer-shell exclusive zones. */
 +  MtkRectangle logical_monitor_maximize_bound;
  } MetaWorkspaceLogicalMonitorData;
  
  typedef struct _MetaWorkspaceFocusableAncestorData
-@@ -988,6 +991,8 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+@@ -855,6 +859,58 @@ copy_strut_list(GSList *original)
+   return g_slist_reverse (result);
+ }
+ 
++/*
++ * The struts a maximized window covering the desktop border must respect.
++ * The shell's builtin struts include the border as margin, so they give
++ * way by @outset on their inner edge; client struts stay as they are.
++ */
++static GSList *
++copy_maximize_struts (MetaWorkspace *workspace,
++                      GList         *windows,
++                      int            outset)
++{
++  GSList *struts = NULL, *s;
++  GList *l;
++
++  for (s = workspace->builtin_struts; s; s = s->next)
++    {
++      MetaStrut *strut = copy_strut (s->data);
++
++      switch (strut->side)
++        {
++        case META_SIDE_LEFT:
++          strut->rect.width -= outset;
++          break;
++        case META_SIDE_RIGHT:
++          strut->rect.x += outset;
++          strut->rect.width -= outset;
++          break;
++        case META_SIDE_TOP:
++          strut->rect.height -= outset;
++          break;
++        case META_SIDE_BOTTOM:
++          strut->rect.y += outset;
++          strut->rect.height -= outset;
++          break;
++        }
++
++      if (strut->rect.width > 0 && strut->rect.height > 0)
++        struts = g_slist_prepend (struts, strut);
++      else
++        g_free (strut);
++    }
++
++  for (l = windows; l; l = l->next)
++    {
++      MetaWindow *win = l->data;
++
++      for (s = win->struts; s; s = s->next)
++        struts = g_slist_prepend (struts, copy_strut (s->data));
++    }
++
++  return struts;
++}
++
+ void
+ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+ {
+@@ -864,6 +920,7 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+     meta_backend_get_monitor_manager (backend);
+   GList *windows;
+   GList *tmp;
++  GSList *maximize_struts = NULL;
+   GList *logical_monitors, *l;
+   MtkRectangle display_rect = { 0 };
+   MtkRectangle work_area;
+@@ -895,6 +952,9 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+                                                  copy_strut(s_iter->data));
+       }
+     }
++  if (workspace->display->maximize_outset > 0)
++    maximize_struts = copy_maximize_struts (workspace, windows,
++                                            workspace->display->maximize_outset);
+   g_list_free (windows);
+ 
+   /* STEP 2: Get the maximal/spanning rects for the onscreen and
+@@ -988,6 +1048,8 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
      {
        MetaLogicalMonitor *logical_monitor = l->data;
        MetaWorkspaceLogicalMonitorData *data;
@@ -215,11 +301,25 @@ diff --git a/src/core/workspace.c b/src/core/workspace.c
  
        data = meta_workspace_get_logical_monitor_data (workspace,
                                                        logical_monitor);
-@@ -1003,11 +1008,14 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+@@ -1003,11 +1065,28 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
                                         FIXED_DIRECTION_NONE,
                                         &work_area);
  
 +      strut_area = work_area;
++      if (maximize_struts)
++        {
++          GList *region;
++
++          region = meta_rectangle_get_minimal_spanning_set_for_region (
++            &logical_monitor->rect, maximize_struts);
++          if (region)
++            {
++              strut_area = logical_monitor->rect;
++              meta_rectangle_clip_to_region (region, FIXED_DIRECTION_NONE,
++                                             &strut_area);
++              meta_rectangle_free_list_and_elements (region);
++            }
++        }
 +
        /* The shell's reservations hold on every edge, shared or not. */
        meta_display_apply_monitor_edge_reservations (workspace->display,
@@ -230,12 +330,13 @@ diff --git a/src/core/workspace.c b/src/core/workspace.c
        meta_display_apply_input_panel_inset (workspace->display,
                                              logical_monitor->number,
                                              &logical_monitor->rect,
-@@ -1020,6 +1028,23 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+@@ -1020,6 +1099,24 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
          logical_monitor,
          &work_area);
  
-+      /* A maximized window may grow past the shell's reservations, but not
-+       * past a strut or what the keyboard and layer surfaces hold. */
++      /* A maximized window may grow past the shell's reservations and the
++       * border margin of its builtin struts, but not past a client strut or
++       * what the keyboard and layer surfaces hold. */
 +      bx1 = strut_area.x;
 +      by1 = strut_area.y;
 +      bx2 = strut_area.x + strut_area.width;
@@ -254,14 +355,24 @@ diff --git a/src/core/workspace.c b/src/core/workspace.c
        if (workspace->display->work_area_inset > 0)
          {
            const MtkRectangle *monitor = &logical_monitor->rect;
-@@ -1228,6 +1253,29 @@ meta_workspace_get_shell_work_area_for_logical_monitor (MetaWorkspace      *work
+@@ -1057,6 +1154,8 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+                   data->logical_monitor_work_area.height);
+     }
+ 
++  g_slist_free_full (maximize_struts, g_free);
++
+   /* STEP 4: Make sure the screen_region is nonempty (separate from step 2
+    *         since it relies on step 3).
+    */
+@@ -1228,6 +1327,30 @@ meta_workspace_get_shell_work_area_for_logical_monitor (MetaWorkspace      *work
    *area = data->logical_monitor_shell_work_area;
  }
  
 +/*
 + * Where a maximized window on @logical_monitor may reach when it covers the
-+ * desktop border: the monitor less struts, the on-screen keyboard and
-+ * layer-shell exclusive zones, but not less the shell's edge reservations.
++ * desktop border: the monitor less client struts, builtin struts less the
++ * outset, the on-screen keyboard and layer-shell exclusive zones, but not
++ * less the shell's edge reservations.
 + */
 +void
 +meta_workspace_get_maximize_bound_for_logical_monitor (MetaWorkspace      *workspace,
