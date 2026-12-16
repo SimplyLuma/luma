@@ -28,6 +28,7 @@ for a in "org.projectluma.Tide Tide" "org.projectluma.Viola Viola" "org.gnome.Pt
   set -- $a
   printf '[Desktop Entry]\nType=Application\nName=%s\nExec=python3 /wm/test/app.py %s %s #000\nStartupWMClass=%s\n' "$2" "$1" "$2" "$1" > $HOME/.local/share/applications/$1.desktop
 done
+# WM_TIMEOUT: seconds before the Shell is stopped (600).
 # WM_SHELL_OVERLAY: a directory with js/ui files to try Shell changes without a rebuild.
 [ -n "${WM_SHELL_OVERLAY:-}" ] && export G_RESOURCE_OVERLAYS="/org/gnome/shell/ui=$WM_SHELL_OVERLAY/js/ui"
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 WM_OUT=${WM_OUT:-/wm/out}
@@ -37,7 +38,7 @@ if ! dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesk
   rm -f /run/dbus/system_bus_socket /run/dbus/pid; dbus-daemon --system --fork 2>/dev/null
 fi
 rm -rf /run/systemd/seats
-timeout 600 dbus-run-session -- gnome-shell --headless --virtual-monitor 1920x1200 --automation-script=${WM_SCRIPT:-/wm/test/wm-test.js} > "$WM_OUT/shell.log" 2>&1
+timeout ${WM_TIMEOUT:-600} dbus-run-session -- gnome-shell --headless --virtual-monitor 1920x1200 --automation-script=${WM_SCRIPT:-/wm/test/wm-test.js} > "$WM_OUT/shell.log" 2>&1
 echo "exit $?"
 grep -E "\[(wmtest|wmtrace)\] (FAIL|DONE)|JS ERROR|window memory:.*(unavailable|failed)" "$WM_OUT/shell.log" | head -40
 # The lock tests need the Shell to keep the desktop work area while locked:

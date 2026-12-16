@@ -70,6 +70,7 @@ install -m 0644 "$repo_root/patches/tiling-shell/0020-window-preview-drag.patch"
 install -m 0644 "$repo_root/patches/tiling-shell/0021-luma-shaped-windows-sit-in-their-tile.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0022-drag-selects-whole-zones-of-the-current-layout.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/0023-a-carried-window-is-not-tiled-where-it-lands.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/tiling-shell/0024-luma-ask-a-window-only-for-what-it-can-take.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/tiling-shell/90_luma-tiling-shell.gschema.override" \
   "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-tiling-shell.spec" \
