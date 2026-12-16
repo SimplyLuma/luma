@@ -161,7 +161,8 @@ once. Layouts and previews stay closed until the pointer has moved on
 
 `0024-luma-ask-a-window-only-for-what-it-can-take.patch`: every tile request (open
 into a remembered tile, window menu and keyboard tiling, re-tile after a work-area
-or monitor change, the put-back of 0014) asks for the frame Mutter says the window
+or monitor change, the put-back of 0014, a held window placed again
+once its minimum size is known) asks for the frame Mutter says the window
 takes in the tile (`meta_window_get_frame_rect_in_tile`, Mutter 0066): never less
 than its minimum size. `_easeWindowRect` returns without freezing the window when
 that frame is where the window already is. Before, a window whose minimum width

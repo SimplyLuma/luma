@@ -2,7 +2,7 @@ From: Luma Developers
 Subject: [PATCH] A window is asked only for what it can take
 
 diff --git a/components/lumaWindowMemory/windowMemory.js b/components/lumaWindowMemory/windowMemory.js
-index 3c0b57e..6b2aec5 100644
+index 3c0b57e..f42d9c9 100644
 --- a/components/lumaWindowMemory/windowMemory.js
 +++ b/components/lumaWindowMemory/windowMemory.js
 @@ -948,6 +948,7 @@ export default class LumaWindowMemory {
@@ -13,6 +13,16 @@ index 3c0b57e..6b2aec5 100644
        move_resize_frame(_user, fx, fy, fw, fh) {
          this.rect = [fx, fy, fw, fh];
        }
+@@ -977,7 +978,8 @@ export default class LumaWindowMemory {
+       } else if (p.k === "tile" && (hold.tile ??= this._tileFrame(window, p, monitor))) {
+         hold.expected = hold.tile.frame;
+         window.assignedTile = hold.tile.tile;
+-        window.move_resize_frame(false, ...hold.expected);
++        // The tile was worked out once; the window may have learnt its minimum size since.
++        window.move_resize_frame(false, ...frameInTile(window, hold.expected));
+       } else {
+         hold.expected = this._floatFrame(p, monitor);
+         window.move_resize_frame(false, ...hold.expected);
 diff --git a/components/tilingsystem/tilingManager.js b/components/tilingsystem/tilingManager.js
 index 22b926d..2abdc6c 100755
 --- a/components/tilingsystem/tilingManager.js
