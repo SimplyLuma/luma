@@ -13,7 +13,9 @@ nor the baseline fails the check, so the count can only go down.
     check_strings.py luma-setup           check one
     check_strings.py --update luma-setup  rewrite its baseline from the tree
 
-Python sources are read with ast; GJS sources by pattern. A line ending in
+Python sources are read with ast; GJS sources by pattern, and so are the lines
+a .patch source adds to .js files (Luma's patches to GNOME Shell). Catalogs
+listed under "catalogs" must pass msgfmt --check when gettext is installed. A line ending in
 ``# i18n: ignore`` (Python) or ``// i18n: ignore`` (JS) is skipped.
 """
 from __future__ import annotations
@@ -21,7 +23,10 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -59,6 +64,8 @@ def looks_human(text: str) -> bool:
         return False
     if re.search(r"[/\\_=<>{}|;#@$]|://|^\.|\.\w+$|^-", re.sub(r"\{[a-z_]*\}|%[sd]|%\([a-z_]+\)[sd]", "", s)):
         return False
+    if re.match(r"[)\]},.?:+(]", s) or re.search(r"\?\?|&&|\)\s*[.,;:?]|\(\s*$|\b(?:rgba?|px)\b", s):
+        return False                                # code between two literals on one line
     if re.fullmatch(r"[a-z0-9.\-:]+", s):        # ids, actions, key names
         return False
     if re.match(r"[a-z][\w-]*: ", s):               # "startup: style" trace tags
@@ -147,21 +154,54 @@ JS_LITERAL = re.compile(r"""(['"])((?:\\.|(?!\1).){2,})\1""")
 JS_QUIET = re.compile(r"""\b(log|logError|console\.\w+|throw|Error|import|require|style_class|add_style_class_name|remove_style_class_name|connect|emit|get_\w+|set_style|Gio\.\w+|GLib\.\w+|imports|lookup|style|icon_name|gicon|name)\b""")
 
 
+def js_line(number: int, line: str, found: list[tuple[int, str, bool]]) -> None:
+    stripped = line.strip()
+    if stripped.startswith(("//", "*", "/*")) or stripped.endswith("// i18n: ignore"):
+        return
+    for match in JS_MARKED.finditer(line):
+        found.append((number, match.group(3), True))
+    rest = JS_MARKED.sub("", line)
+    if JS_QUIET.search(rest):
+        return
+    for match in JS_LITERAL.finditer(rest):
+        if looks_human(match.group(2)):
+            found.append((number, match.group(2), False))
+
+
 def js_strings(path: Path) -> list[tuple[int, str, bool]]:
-    found = []
+    found: list[tuple[int, str, bool]] = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        stripped = line.strip()
-        if stripped.startswith(("//", "*", "/*")) or stripped.endswith("// i18n: ignore"):
-            continue
-        for match in JS_MARKED.finditer(line):
-            found.append((number, match.group(3), True))
-        rest = JS_MARKED.sub("", line)
-        if JS_QUIET.search(rest):
-            continue
-        for match in JS_LITERAL.finditer(rest):
-            if looks_human(match.group(2)):
-                found.append((number, match.group(2), False))
+        js_line(number, line, found)
     return found
+
+
+def patch_strings(path: Path) -> list[tuple[int, str, bool]]:
+    """The lines a patch adds to .js files, read as GJS; line numbers are the patch's."""
+    found: list[tuple[int, str, bool]] = []
+    target = ""
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if line.startswith("+++ "):
+            target = line[4:].split("\t")[0].strip()
+        elif line.startswith("+") and target.endswith(".js"):
+            js_line(number, line[1:], found)
+    return found
+
+
+READERS = {".py": python_strings, ".js": js_strings, ".patch": patch_strings}
+
+
+def check_catalogs(component: dict) -> list[str]:
+    """msgfmt --check on the component's catalogs, when gettext is installed."""
+    msgfmt = shutil.which("msgfmt")
+    problems: list[str] = []
+    if msgfmt is None:
+        return problems
+    for pattern in component.get("catalogs", []):
+        for path in sorted(ROOT.glob(pattern)):
+            run = subprocess.run([msgfmt, "--check", "-o", os.devnull, str(path)], capture_output=True, text=True)
+            if run.returncode:
+                problems += [line for line in run.stderr.splitlines() if line.strip()]
+    return problems
 
 
 def scan(component: dict) -> tuple[list[tuple[str, int, str]], set[str]]:
@@ -171,7 +211,7 @@ def scan(component: dict) -> tuple[list[tuple[str, int, str]], set[str]]:
         for path in sorted(ROOT.glob(pattern)):
             if any(part in ("tests", "test", "__pycache__") for part in path.relative_to(ROOT).parts):
                 continue
-            reader = python_strings if path.suffix == ".py" else js_strings if path.suffix == ".js" else None
+            reader = READERS.get(path.suffix)
             if reader is None:
                 continue
             for line, text, is_marked in reader(path):
@@ -226,7 +266,10 @@ def main(argv: list[str]) -> int:
             missing = sorted(component["_marked_files"] - listed)
             for path in missing:
                 print(f"{component['potfiles']}: add {path.relative_to(base)} (it has translatable strings)")
-        if new or stale or missing:
+        broken = check_catalogs(component)
+        for line in broken:
+            print(line)
+        if new or stale or missing or broken:
             failed += 1
         else:
             print(f"{name}: every user-facing string is marked ({len(allowed)} left unmarked on purpose)")

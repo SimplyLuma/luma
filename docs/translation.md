@@ -21,6 +21,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Component | Domain | Languages |
 |---|---|---|
 | First-time setup (`src/luma-setup`) | `luma-setup` | pt_BR (draft, unreviewed) |
+| GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pt_BR (draft, unreviewed) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.
@@ -46,6 +47,24 @@ a listed component gains a user-facing string that is not marked and not in
 its `unmarked.txt`, when `unmarked.txt` names a string that is gone, or when a
 file with translatable strings is missing from `POTFILES.in`. A line ending in
 `# i18n: ignore` is skipped (use it for text a person never sees).
+
+## Luma's additions to GNOME components
+
+Strings that Luma's patches add to a GNOME component use the component's own
+domain (`gnome-shell` for the shell), but upstream catalogs don't have them.
+`patches/<component>/po/` holds a supplemental template, `luma-<component>.pot`,
+and one catalog per language; the spec merges each catalog into the upstream
+`po/<lang>.po` in `%prep` (`msgcat --use-first`, so upstream translations win).
+
+The checker reads the lines a patch adds to `.js` files, so a new shell string
+must be marked like any other. To refresh the template after patches changed,
+unpack the source twice, once as released and once with Luma's patches and
+`%prep` applied (`rpmbuild -bp`), then:
+
+```sh
+tools/i18n/supplemental_pot.py UPSTREAM_TREE PATCHED_TREE patches/gnome-shell/po/luma-gnome-shell.pot
+msgmerge -U --no-fuzzy-matching patches/gnome-shell/po/pt_BR.po patches/gnome-shell/po/luma-gnome-shell.pot
+```
 
 ## Adding a language
 
