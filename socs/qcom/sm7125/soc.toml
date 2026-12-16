@@ -11,7 +11,7 @@ part_numbers = ["SM7125"]
 [kernel]
 # docs/kernel.md: one Luma kernel, one branch per SoC family. The sm7125
 # branch carries the family device trees and the SM7125 config fragment.
-repository = "https://gitlab.com/simplyluma/linux"
+repository = "https://github.com/SimplyLuma/linux"
 branch = "sm7125"
 upstream = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
 dts_directory = "arch/arm64/boot/dts/qcom"
