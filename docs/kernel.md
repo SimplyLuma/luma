@@ -75,14 +75,21 @@ Boot out of the box. The source tree can be shared with x86 before that.
 
 ## Contributing kernel work
 
-Open a pull request against your family's branch in SimplyLuma/linux. If the
-family has no branch yet, ask in an issue and Luma creates it at the current
-base.
+Open a pull request against your family's branch in SimplyLuma/linux, never
+against the base (`luma-7.2`) or `main`. If the family has no branch yet, ask
+in an issue and Luma creates it at the current base.
 
-- Base it on the current Luma base, not on another tree.
+- Base it on the current Luma base, not on another tree, and rebase when the
+  base moves; no merge commits.
 - Patches are real commits: original authorship, `Signed-off-by` and licence
   and SPDX lines intact. Credit the source of anything taken from a vendor
   kernel (`Link:`, origin in the message).
+- Every commit carries its author's `Signed-off-by` (the Developer
+  Certificate of Origin): `git commit -s`, or `git rebase --signoff` for
+  existing commits. A pull request with an unsigned commit is not merged.
+- Config is the family fragment, `luma/config/<family>.fragment`: options,
+  not a full `.config`, and none per device.
+- Source only: no prebuilt modules, firmware or archives.
 - Device trees come from mainline or are written to be upstreamable: source
   `.dts` with an SPDX line, on the family `.dtsi`. No decompiled DTBs.
 - Send patches upstream to mainline where possible.
