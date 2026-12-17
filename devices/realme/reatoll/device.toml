@@ -15,13 +15,15 @@ fastboot_product = "RMX2061"
 # The first kernel release that will carry the sm7125 family branch (the
 # Realme 6 Pro device tree and the SM7125 config fragment). The tag below
 # still predates that merge: the branch lives in the port fork
-# (arielrossolato/linux, sm7125, d2ed74650195) and upstream issues #1/#2
-# track the retarget; re-pin it to the release that actually carries the
-# branch before the first image ships.
+# (arielrossolato/linux, sm7125); re-pin it to the release that actually
+# carries the branch before the first image ships.
 tag = "luma-kernel-7.2.15-luma1"
 release = "7.2.15-luma1"
-config = "luma/reatoll/7.2.15-luma1/config-7.2.15-luma1"
+config = "luma/config/sm7125.fragment"
 dtb = "qcom/sm7125-realme-reatoll.dtb"
+# The device repository layers these verified modules on the phone kernel
+# without touching the boot image.
+package = "kernel-modules-luma-reatoll"
 
 [boot]
 config = "boot.toml"
@@ -66,13 +68,14 @@ ostree_ref = "luma/1/aarch64/nightly"
 #   userspace daemon is redundant and the base qrtr already provides its name;
 # - no protobuf-c: the base already ships protobuf-c 1.5.2 and libssc only
 #   needs libprotobuf-c.so.1;
-# - iio-sensor-proxy, libfprint and fprintd replace the base versions: the
-#   kit builds carry the reatoll SSC and GF3626 support;
+# - the base iio-sensor-proxy already enables Qualcomm SSC through the
+#   generic recipe; libfprint and fprintd replace the base versions for
+#   GF3626 support;
 # - fprintd-pam is replaced by a stub because the kit fprintd ships
 #   pam_fprintd.so itself and the base fprintd-pam pins fprintd = 1.94.5.
 id = "luma-realme-reatoll"
 url = "https://dl.simplyluma.com/os/devices/aarch64/realme-reatoll/"
-replace = ["iio-sensor-proxy", "libfprint", "fprintd", "fprintd-pam"]
+replace = ["libfprint", "fprintd", "fprintd-pam"]
 install = [
   "kernel-modules-luma-reatoll",
   "luma-reatoll-firmware",

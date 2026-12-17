@@ -1,22 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Kernel modules of the Realme 6 Pro (reatoll) kernel (SimplyLuma/linux
-# branch sm7125). reatoll1.12 is a full-tree rebuild of the whole module
-# set from the sm7125 branch carrying the samcday qseecom-tee series
-# (46 patches, nura-proven on this SoC): the qseecom firmware layer and
-# the TEE driver are built into the kernel (modules.builtin), and the
-# goodix_fp_tee module powers/resets the GF3626 fingerprint sensor and
-# forwards its interrupt as /dev/goodix_fp. The cumulative tree also
-# carries all previously phone-verified audio payloads (tfa9874 sustain
-# fix, q6asm NULL-guard, q6voice call-audio port, the 2026-12-10
-# codec/qdsp6 set), so this build supersedes the 1.6-1.11 surgery
-# flow. Source0 is the modules_install tree (zstd-compressed modules,
-# no vmlinuz): the phone boots its own kernel from the boot partition.
-# Touch (nt36xxx), its SPI controller (spi-geni-qcom), the input event
-# interface (evdev) and the panel backlight (qcom-wled) are built in,
-# so the first boot works before this package layers. The USB serial
-# console (g_serial) is a module: release boot images carry no console.
-# Release tag: canonical reatoll spelling (one t) since the 1.11
-# rebuild; rpm ordering continues from the installed reatoll1.11.
+# Kernel modules of the Realme 6 Pro (reatoll) kernel, release reatoll1.20.
+# The source head is arielrossolato/linux:sm7125 at
+# 925382a3f081ebb04c33f85c766df577346c8b6f, proposed in SimplyLuma/linux
+# PR #12 against base luma-7.2. The source recipe is
+# scripts/packages/build-kernel-modules-luma-reatoll.sh; it requires that
+# exact head, a clean source tree, and SHA-256-pinned
+# luma/config/luma.fragment, sm7125.fragment and release.fragment. It resolves
+# a fresh config with O= but does not compare it with the deployed config.
+# Source0 is generated from the verified deployed 1.20 modules_install tree
+# and is never committed. This is not a fresh kernel or module build. A future
+# fresh build comparing with the
+# archived modules must use /ksrc with clang/LLD 22.1.8 because DWARF
+# DW_AT_comp_dir makes hashes sensitive to the build path; cross-host binary
+# reproducibility is not claimed. The phone boots its kernel from the boot
+# partition; this RPM carries no vmlinuz, initramfs or boot image. Touch,
+# SPI, evdev and WLED are built in; g_serial and the fingerprint/fastrpc/
+# audio helpers are modules.
 %global kver 7.2.15-luma1-reatoll+
 %global debug_package %{nil}
 %global __strip /bin/true
@@ -24,20 +23,25 @@
 
 Name:           kernel-modules-luma-reatoll
 Version:        7.2.15
-Release:        1.luma.reatoll1.12%{?dist}
+Release:        1.luma.reatoll1.20%{?dist}
 Summary:        Kernel modules for the Realme 6 Pro kernel
 License:        GPL-2.0-only
-URL:            https://gitlab.com/arielrossolato/linux/-/tree/sm7125
+URL:            https://github.com/SimplyLuma/linux/pull/12
 Source0:        reatoll-kernel-modules.tar
+Source1:        kernel-modules-luma-reatoll-1.20.modules.sha256
 ExclusiveArch:  aarch64
 AutoReqProv:    no
 
 %description
 Loadable modules (and their modules.* indexes) for the Realme 6 Pro kernel
-%{kver}, which boots from the phone boot partition. Full-tree rebuild of
-the sm7125 branch with the qseecom-tee series: qseecom built in, the
-goodix_fp_tee fingerprint helper module, and the complete phone-verified
-audio set (tfa9874, q6asm, q6voice) carried in the cumulative tree.
+%{kver}, which boots from the phone boot partition. The reatoll1.20
+payload has 806 zstd-compressed modules in the supplied deployed tree.
+The recipe separately resolves the published config fragments at the
+pinned head; this is not a kernel recompile and does not establish
+deployed-config equivalence. Source1 pins every module, including
+fastrpc, goodix_fp_tee, tfa9874, q6asm and q6voice-common; %check rejects
+any missing, extra or changed module. The RPM header is not claimed to be
+byte-identical to the archived phone RPM.
 
 %prep
 %setup -q -c -T
@@ -56,7 +60,7 @@ find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 m=%{buildroot}/usr/lib/modules/%{kver}
 test ! -e $m/vmlinuz && test ! -e $m/initramfs.img && test ! -e $m/aboot.img
 test -f $m/kernel/fs/erofs/erofs.ko.zst && test -f $m/kernel/fs/overlayfs/overlay.ko.zst
-test "$(find $m/kernel -name '*.ko.zst' | wc -l)" -gt 300
+test "$(find $m/kernel -name '*.ko.zst' | wc -l)" -eq 806
 # First-boot built-ins: touch and its SPI controller
 grep -qx kernel/drivers/input/touchscreen/nt36xxx_spi_ts.ko $m/modules.builtin
 grep -qx kernel/drivers/spi/spi-geni-qcom.ko $m/modules.builtin
@@ -78,12 +82,8 @@ grep -qx kernel/drivers/tee/qseecom/qseecomtee.ko $m/modules.builtin
 grep -qx kernel/drivers/firmware/qcom/qcom_qseecom.ko $m/modules.builtin
 # Phone-verified audio set from the cumulative tree
 test -f $m/kernel/sound/soc/qcom/qdsp6/q6voice.ko.zst
-sha256sum -c <<'SHAEOF'
-292b09e715af7b4bba476988370a351681ba54881cdf664711e6a372e2236f23  %{buildroot}/usr/lib/modules/%{kver}/kernel/drivers/misc/goodix_fp_tee.ko.zst
-01d41d6282dc64fde04a522b902d46f8cdbaa7432fc1cf7dab5ec2935f05ad01  %{buildroot}/usr/lib/modules/%{kver}/kernel/sound/soc/codecs/snd-soc-tfa9874.ko.zst
-5833510a4f199b4071be98dc95b1635c33414218c4a1ecb546413b441996d052  %{buildroot}/usr/lib/modules/%{kver}/kernel/sound/soc/qcom/qdsp6/q6asm.ko.zst
-09ca0482389c1f0c6881fcc7e840d52c86d6bd31ead44e2b878f67da7ce08f30  %{buildroot}/usr/lib/modules/%{kver}/kernel/sound/soc/qcom/qdsp6/q6voice-common.ko.zst
-SHAEOF
+# Complete deployed payload: every compressed module is pinned.
+(cd "$m" && sha256sum --check --strict --quiet %{SOURCE1})
 
 %files
 %dir /usr/lib/modules/%{kver}
@@ -91,6 +91,16 @@ SHAEOF
 /usr/lib/modules/%{kver}/modules.*
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.20
+- Pin linux head 925382a3f081 and the three published config fragments.
+  Resolve a fresh O= config without claiming deployed-config equivalence.
+  Verify the supplied deployed 1.20 payload's complete 806-module SHA-256
+  manifest before and after rpmbuild; this is not a fresh kernel build and
+  the hardware gate remains open. Add the fastrpc pin and update the
+  fingerprint/audio pins to the verified 1.20 payload. Archived phone RPM
+  MD5 was cc6888ca83a40135d24db7c338a41770; a new RPM header and
+  cross-host binary identity are not claimed. No modules or archives are
+  committed.
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.12
 - full-tree rebuild of the sm7125 branch with the samcday qseecom-tee
   series: qseecom firmware layer + TEE driver built in, goodix_fp_tee

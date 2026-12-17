@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Realme 6 Pro rules that the shared device checks cannot express."""
+import hashlib
 import re
 import tomllib
 import unittest
@@ -94,6 +95,8 @@ class RealmeReatoll(unittest.TestCase):
         self.assertEqual(self.soc["kernel"]["branch"], "sm7125")
         self.assertNotIn("branch", self.device["kernel"])
         self.assertTrue(self.device["kernel"]["tag"].startswith("luma-kernel-"))
+        self.assertEqual(self.device["kernel"]["config"], "luma/config/sm7125.fragment")
+        self.assertEqual(self.device["kernel"]["package"], "kernel-modules-luma-reatoll")
 
     def test_firmware_is_listed_not_shipped(self):
         rows = (DEVICE / "firmware.manifest").read_text().splitlines()
@@ -102,6 +105,137 @@ class RealmeReatoll(unittest.TestCase):
         blobs = [p for p in DEVICE.rglob("*")
                  if p.suffix in (".mbn", ".mdt", ".bin", ".zst", ".jsn")]
         self.assertEqual(blobs, [])
+
+
+    def test_sensor_stack_uses_the_generic_ssc_recipe(self):
+        patch = (ROOT / "patches/iio-sensor-proxy/0000-luma-fedora-spec.patch").read_text()
+        self.assertIn("-Dssc-support=enabled", patch)
+        self.assertNotIn("iio-sensor-proxy", self.device["device_repo"]["replace"])
+        self.assertFalse((ROOT / "packaging/rpm/iio-sensor-proxy.spec").exists())
+
+    def test_fingerprint_package_sources_are_pinned(self):
+        lib_spec = (ROOT / "packaging/rpm/libfprint-reatoll.spec").read_text()
+        self.assertIn(
+            "Source0:        https://gitlab.freedesktop.org/libfprint/libfprint/"
+            "-/archive/v%{version}/libfprint-v%{version}.tar.gz",
+            lib_spec,
+        )
+        self.assertIn("Patch0:         0001-goodixqsee-driver.patch", lib_spec)
+        self.assertIn("License:        LGPL-2.1-or-later", lib_spec)
+        self.assertIn("Release:        1.luma.reatoll3%{?dist}", lib_spec)
+        self.assertNotIn("postmarketOS-proven", lib_spec)
+        patch_dir = ROOT / "patches/libfprint/reatoll"
+        patch = patch_dir / "0001-goodixqsee-driver.patch"
+        self.assertEqual(
+            hashlib.sha256(patch.read_bytes()).hexdigest(),
+            "96b9490d526d13249444d69c15f2f115a7395ca52835647fd9e5899ccba7e843",
+        )
+        manifest = patch_dir / "libfprint-reatoll-1.94.9-changed-files.sha256"
+        self.assertEqual(len(manifest.read_text().splitlines()), 11)
+        self.assertEqual(
+            hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            "4ba83f048fbfbcb89b3013633476e02a04ea2ba1bc1b3039532c43e956df6ea4",
+        )
+        fprint_spec = (ROOT / "packaging/rpm/fprintd-reatoll.spec").read_text()
+        self.assertIn("Name:           fprintd-reatoll", fprint_spec)
+        self.assertIn("Release:        1.luma.reatoll1.2%{?dist}", fprint_spec)
+        self.assertIn(
+            "https://gitlab.freedesktop.org/libfprint/fprintd/-/archive/",
+            fprint_spec,
+        )
+
+    def test_kernel_module_source_manifest_is_complete(self):
+        manifest = ROOT / "packaging/rpm/kernel-modules-luma-reatoll-1.20.modules.sha256"
+        self.assertEqual(
+            hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            "e44f561a569ad7cfd6eb0a26824f0af340bff268a8e51c0a59d2e58dcb83b38f",
+        )
+        rows = [line.split() for line in manifest.read_text().splitlines() if line]
+        self.assertEqual(len(rows), 806)
+        pins = {path: digest for digest, path in rows}
+        required = {
+            "kernel/drivers/misc/fastrpc.ko.zst":
+                "82f9f3db52a0e30b67f30dd38af3787e0d760218a761e4ba46a595e21a4be6cc",
+            "kernel/drivers/misc/goodix_fp_tee.ko.zst":
+                "dc6ebef01dcc0ab54eec7ff70539e3d407908bbcffec522b88398683a9bbfd63",
+            "kernel/sound/soc/codecs/snd-soc-tfa9874.ko.zst":
+                "03917bd2e1a2e88fac26b6254a1fc1fe68c8a15df3c95b441b64597f3405817d",
+            "kernel/sound/soc/qcom/qdsp6/q6asm.ko.zst":
+                "afeeab6666d0e5e75f4615a530e0944b48ad106642326077bb4fc357b6d27f11",
+            "kernel/sound/soc/qcom/qdsp6/q6voice-common.ko.zst":
+                "d39f4536da29cb47d7e47c0b3b911d5445cb792c16fef6a9c72ca66739cb9411",
+        }
+        for path, digest in required.items():
+            self.assertEqual(pins.get(path), digest)
+        spec = (ROOT / "packaging/rpm/kernel-modules-luma-reatoll.spec").read_text()
+        self.assertIn("Release:        1.luma.reatoll1.20%{?dist}", spec)
+        self.assertIn("Source1:        kernel-modules-luma-reatoll-1.20.modules.sha256", spec)
+        self.assertIn("sha256sum --check --strict --quiet %{SOURCE1}", spec)
+        for script_name in (
+            "build-libfprint-reatoll.sh",
+            "build-fprintd-reatoll.sh",
+            "build-kernel-modules-luma-reatoll.sh",
+        ):
+            script = (ROOT / "scripts/packages" / script_name).read_text()
+            self.assertIn("PHONE_ACCESSED=false", script)
+            self.assertIn("PACKAGE_INSTALLED=false", script)
+
+    def test_kernel_recipe_separates_fragments_from_deployed_payload(self):
+        script = (ROOT / "scripts/packages/build-kernel-modules-luma-reatoll.sh").read_text()
+        spec = (ROOT / "packaging/rpm/kernel-modules-luma-reatoll.spec").read_text()
+        head = "925382a3f081ebb04c33f85c766df577346c8b6f"
+        for text in (script, spec, self.guide):
+            self.assertIn(head, text)
+            self.assertNotIn("7312d6fb603e", text)
+            self.assertNotIn(
+                "0d32393376238f9850dab39f03d0b2c51b5d0c8d4d429b73aa599d28d8e810eb",
+                text,
+            )
+        for variable, digest in {
+            "luma_fragment_sha256":
+                "7ff75a86483cf2aa094b5c7757209fce7ba98da5771428b5c48379d914451a64",
+            "sm7125_fragment_sha256":
+                "f2f770baa341ea18297d54f8167a2acce1dc2d8e56e794d1822282b25721ac4c",
+            "release_fragment_sha256":
+                "b06b682217d78f2b3a05a7842d352306616af29d2c3f0330becea5ef8d70a9ba",
+        }.items():
+            self.assertIn(f"{variable}={digest}", script)
+        for fragment in ("luma.fragment", "sm7125.fragment", "release.fragment"):
+            self.assertIn(fragment, script)
+            self.assertIn(fragment, self.guide)
+        self.assertIn(
+            'make -C "$kernel_src" O="$kernel_output" ARCH=arm64 LLVM=1 defconfig',
+            script,
+        )
+        self.assertIn(
+            'make -C "$kernel_src" O="$kernel_output" ARCH=arm64 LLVM=1 olddefconfig',
+            script,
+        )
+        self.assertIn("arch/arm64/configs/reatoll_defconfig", script)
+        self.assertIn("luma/reatoll/7.2.15-luma1/config-7.2.15-luma1", script)
+        for marker in (
+            "FRAGMENT_CONFIG_RESOLUTION_PASS=true",
+            "DEPLOYED_CONFIG_REPRODUCED=false",
+            "FULL_KERNEL_RECOMPILE=false",
+            "HARDWARE_GATE_PASSED=false",
+            "DEPLOYED_MODULE_PAYLOAD_VERIFIED=true",
+            "CROSS_HOST_BINARY_REPRODUCIBILITY_CLAIM=false",
+        ):
+            self.assertIn(marker, script)
+        for marker in (
+            "DEPLOYED_CONFIG_REPRODUCED=false",
+            "FULL_KERNEL_RECOMPILE=false",
+            "HARDWARE_GATE_PASSED=false",
+        ):
+            self.assertIn(marker, self.guide)
+        self.assertIn("deployed-config equivalence", spec)
+        self.assertIn("hardware gate remains open", spec)
+        for unpublished in (
+            "reatoll-boot851-base.dts",
+            "0001-smp2p-sleepstate.patch",
+            "build-deployed-dtb.sh",
+        ):
+            self.assertNotIn(unpublished, self.guide)
 
 
 if __name__ == "__main__":

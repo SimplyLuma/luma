@@ -139,6 +139,60 @@ does not know, set it per-device at runtime:
 The edit stays local in /etc and survives package upgrades. When testing
 data, bind the ping to the interface that holds the bearer IP
 (qmapmux0.0@rmnet_ipa0 on this modem), not to rmnet_ipa0 itself.
+
+## Source-built kit packages
+
+The fingerprint packages have offline source-build recipes. The kernel-module
+recipe publishes source provenance and verifies and packages a supplied
+deployed 1.20 modules_install tree; it does not rebuild that payload. No
+source tarball, RPM, ELF file, kernel module or DTB is committed. Run the
+recipes on a native Fedora 44 AArch64 builder:
+
+    scripts/packages/build-libfprint-reatoll.sh /tmp/libfprint-reatoll-build
+    scripts/packages/build-fprintd-reatoll.sh /tmp/fprintd-reatoll-build
+    OUTPUT_DIR=/tmp/reatoll-kmod-rpm \
+      scripts/packages/build-kernel-modules-luma-reatoll.sh \
+      --kernel /path/to/clean-linux-925382a3f081 \
+      --tree /tmp/reatoll-modules
+
+For offline fingerprint builds, set LIBFPRINT_SOURCE_ARCHIVE or
+FPRINTD_SOURCE_ARCHIVE to a local copy of the official archive. The
+libfprint recipe pins official v1.94.9 plus the realme-6-pro-nura R4
+goodixqsee text patch and checks all 11 changed files after patching. The
+fprintd recipe uses official v1.94.4. Its package name remains
+fprintd-reatoll; the archived phone 1.2 RPM had base name fprintd in its
+header despite an identical payload to reatoll1 and old embedded metadata,
+so no byte identity with that differently-built RPM is claimed.
+
+The kernel-module packager pins the SimplyLuma/linux PR #12 head
+925382a3f081ebb04c33f85c766df577346c8b6f, currently published as
+arielrossolato/linux:sm7125 against base luma-7.2, and the SHA-256 hashes of
+luma/config/luma.fragment, sm7125.fragment and release.fragment. It requires
+a clean worktree, rejects an in-tree .config and both removed full per-device
+configs, and resolves a fresh config in its output directory. This proves
+fragment resolution only, not equality with the config captured from the
+deployed kernel.
+
+The supplied tree must contain the deployed 1.20 payload and exactly 806
+modules. Every module hash is verified before and after rpmbuild, including
+fastrpc, goodix_fp_tee, tfa9874, q6asm and q6voice-common. The full text
+manifest is packaging/rpm/kernel-modules-luma-reatoll-1.20.modules.sha256.
+This is deployed-payload verification, not a fresh kernel or module compile;
+cross-host binary reproducibility is not claimed. A fresh build using the
+commands and fixed /ksrc path in SimplyLuma/linux PR #12 at
+luma/reatoll/7.2.15-luma1/BUILD.md, followed by a hardware gate, is required
+before claiming that the published source reproduces deployed 1.20.
+
+An explicit upstream exception is still requested for the recovered
+boot-860 DTB lineage. The recovered decompiled DTS, one-node patch and helper
+are not published, and the in-tree DTS is not a qualified substitute unless
+upstream accepts that lineage and hardware validates it.
+
+All three package scripts write PHONE_ACCESSED=false and
+PACKAGE_INSTALLED=false. The kernel-module script also writes
+DEPLOYED_CONFIG_REPRODUCED=false, FULL_KERNEL_RECOMPILE=false and
+HARDWARE_GATE_PASSED=false.
+
 ## Firmware
 
 Luma ships no firmware in the OS image. The device kit carries the Adreno
