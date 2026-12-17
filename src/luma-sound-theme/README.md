@@ -30,4 +30,28 @@ and the window manager's own bell is also silent by default
 `config/desktop/dconf/db/luma.d/00-luma-desktop`), so this theme entry is only
 ever reached by a bell request that bypasses both.
 
+## Button event sounds
+
+`generate_button_sounds.py` deterministically generates original button press
+and release clicks at build time. The package installs them as
+`stereo/button-pressed.wav` and `stereo/button-released.wav` in Luma's own
+theme. They are used when `luma` is the active sound theme; other explicitly
+selected themes must provide their own button events.
+
+The generator uses only the Python standard library. `%check` validates the
+installed WAV parameters and deterministic PCM and compares the installed
+files byte-for-byte with the generator output.
+
+The package's `%post` and `%postun` scriptlets refresh the Luma theme directory
+mtime and the GLib schema cache. This makes sound-theme lookup and the
+default-theme override take effect after installation and restores the
+previous default after removal, including for rpm-ostree overrides.
+
+## Licensing
+
+The existing theme metadata and schema override remain MPL-2.0. The original
+generator is Apache-2.0, and the original generated audio is CC-BY-SA-4.0.
+SPDX sidecars annotate the audio source files, and the RPM includes the
+canonical license texts and sidecars.
+
 Removing the package restores the `freedesktop` default theme and its sounds.

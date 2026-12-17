@@ -10,11 +10,13 @@ trap 'rm -rf "$work"' EXIT INT TERM
 mkdir -p "$work"/{SOURCES,SPECS}
 tar -C "$repo_root/src" -czf "$work/SOURCES/luma-sound-theme.tar.gz" luma-sound-theme
 install -m0644 "$repo_root/src/luma-sound-theme/LICENSE" "$work/SOURCES/LICENSE"
+install -m0644 "$repo_root/LICENSES/Apache-2.0.txt" "$work/SOURCES/Apache-2.0.txt"
+install -m0644 "$repo_root/LICENSES/CC-BY-SA-4.0.txt" "$work/SOURCES/CC-BY-SA-4.0.txt"
 install -m0644 "$repo_root/packaging/rpm/luma-sound-theme.spec" "$work/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$work" \
   "${LUMA_SOUND_THEME_RPM_BUILD_CONTAINER:-$FEDORA_RPM_BUILD_CONTAINER}" '
   set -euo pipefail
-  dnf5 -y install rpm-build glib2 gsettings-desktop-schemas
+  dnf5 -y install rpm-build glib2 gsettings-desktop-schemas python3
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-sound-theme.spec
   '
 release=$(sed -n 's/^Release:[[:space:]]*\([^%]*\)%{?dist}$/\1/p' "$repo_root/packaging/rpm/luma-sound-theme.spec")
