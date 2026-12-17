@@ -1,0 +1,6 @@
+# The Luma haptic theme, tuned on the reatoll vibration motor (magnitudes,
+# durations and the call/alarm patterns live in luma.json). feedbackd reads the
+# theme name from gsettings: this unlocked default selects it for every user
+# session while letting a user override it.
+[org/sigxcpu/feedbackd]
+theme='luma'

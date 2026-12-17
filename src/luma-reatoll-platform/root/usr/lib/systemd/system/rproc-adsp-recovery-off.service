@@ -4,7 +4,12 @@ After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'echo disabled > /sys/class/remoteproc/remoteproc2/recovery'
+# Resolve the ADSP remoteproc BY NAME, never by number: the numbering
+# shifted when the modem got qcom,no-auto-boot (adsp=remoteproc1 now)
+# and the old hardcoded remoteproc2 disabled recovery on the CDSP
+# instead (same fix as luma-audio-bootguard.sh v3.1). $$ escapes to a
+# literal $ passed on to the shell.
+ExecStart=/bin/sh -c 'for r in /sys/class/remoteproc/remoteproc*; do [ "$$(cat "$$r/name" 2>/dev/null)" = "adsp" ] && { echo disabled > "$$r/recovery"; exit 0; }; done; exit 1'
 RemainAfterExit=yes
 
 [Install]

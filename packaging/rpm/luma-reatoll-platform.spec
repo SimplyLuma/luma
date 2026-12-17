@@ -69,7 +69,7 @@
 %global debug_package %{nil}
 
 Name:           luma-reatoll-platform
-Version:        0.6.11
+Version:        0.7.1
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -80,7 +80,9 @@ BuildRequires:  systemd-rpm-macros
 Requires:       alsa-utils
 Requires:       bash
 Requires:       bluez
+Requires:       dconf
 Requires:       device-mapper-libs
+Requires:       feedbackd
 Requires:       findutils
 Requires:       geoclue2
 Requires:       gawk
@@ -88,6 +90,7 @@ Requires:       grep
 Requires:       hexagonrpcd
 Requires:       kmod
 Requires:       make-dynpart-mappings
+Requires:       prairie-icon-theme
 Requires:       qrtr
 Requires:       rmtfs
 Requires:       systemd
@@ -117,10 +120,22 @@ verified earpiece and mic mixer recipes, loading the q6voice port
 modules and the tfa9874 amplifier at boot. Installed from the Realme 6
 Pro device repository as a client-side layer.
 
+# Two unlocked system defaults ride with the device, because both describe this
+# phone's hardware and neither is a user preference the image can guess: the
+# feedbackd theme name (the luma.json haptic values tuned on the reatoll motor)
+# and the Prairie icon theme (the lumaui-* symbolic set the shell draws, which
+# Adwaita does not carry; without it a Luma symbolic icon renders as
+# image-missing, which is how the Torch quick toggle showed a white square).
+# %post rebuilds the dconf system database: a file in luma.d/ is only a source
+# file until then.
+
 %prep
 %setup -q -c -T
 tar -xf %{SOURCE0}
 test -f root/usr/sbin/msm-firmware-loader.sh
+test -f root/usr/share/feedbackd/themes/luma.json
+test -f root/etc/dconf/db/luma.d/02-luma-feedbackd
+test -f root/etc/dconf/db/luma.d/03-luma-icons
 
 %build
 
@@ -145,8 +160,28 @@ find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 chmod 0600 %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 
 %check
+# rpm does not errexit build sections: without set -e a failing
+# mid-script pin was silently swallowed (proof: 0.6.2..0.6.17-2 shipped
+# with the bootguard comment tripping its own remoteproc[0-9] pin).
+# Negative pins must use the if/exit form: the shell ! exemption keeps
+# bare "! grep" from ever failing the build even under set -e.
+set -e
+# The two system defaults and the theme they select: the shell reads the
+# feedbackd theme name (haptics) and the icon theme from here, and a file in
+# luma.d/ is only a source file until dconf update compiles it.
+test -f %{buildroot}/usr/share/feedbackd/themes/luma.json
+test -f %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
+test -f %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
+grep -q "theme=.luma." %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
+grep -q "icon-theme=.Prairie." %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -f %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+test -f %{buildroot}%{_unitdir}/fprintd.service.d/52-reatoll-goodixqsee-tuning.conf
+test -f %{buildroot}%{_sysconfdir}/systemd/system.conf.d/30-luma-runtime-watchdog.conf
+if grep -q LogFilterPatterns %{buildroot}%{_unitdir}/qcom-gps.service; then exit 1; fi
+grep -q '^RuntimeWatchdogSec=30s$' %{buildroot}%{_sysconfdir}/systemd/system.conf.d/30-luma-runtime-watchdog.conf
+test -f %{buildroot}%{_sysconfdir}/systemd/journald.conf.d/50-luma-reatoll-journal-cap.conf
+grep -q '^SystemMaxUse=512M$' %{buildroot}%{_sysconfdir}/systemd/journald.conf.d/50-luma-reatoll-journal-cap.conf
 grep -q 'DeviceAllow=/dev/goodix_fp rw' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
 grep -q 'DeviceAllow=/dev/teepriv0 rw' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
 grep -q 'ReadWritePaths=/var/lib/goodixfp /var/lib/goodixfp-persist /var/lib/goodixfp-misc' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
@@ -166,16 +201,16 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-ssc.service
 test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
 test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-adsp-sensorspd.service
 grep -q 'After=.*luma-modem-bringup.service' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
-! grep -q 'modprobe' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
-! grep -q 'remoteproc-quiet' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+if grep -q 'modprobe' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service; then exit 1; fi
+if grep -q 'remoteproc-quiet' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service; then exit 1; fi
 grep -q 'luma-ssc-layout.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
-! grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+if grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service; then exit 1; fi
 test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
 test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 grep -q 'adsp' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 grep -q 'modprobe qrtr_smd' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
-! grep -qE 'remoteproc[0-9]' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+if grep -qE '^[^#]*remoteproc[0-9]' %{buildroot}/usr/sbin/luma-audio-bootguard.sh; then exit 1; fi
 test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
 
@@ -211,7 +246,7 @@ grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/ModemManager.service.d/10-r
 test -x %{buildroot}/usr/sbin/rmtfs-reatoll
 grep -q oppostanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 grep -q oppodycnvbk %{buildroot}/usr/sbin/rmtfs-reatoll
-! grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
+if grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll; then exit 1; fi
 test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 grep -q 'rmtfs-reatoll -P -s -v' %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 # session-52 instrumented rmtfs: oem shadow + RMTFS_OEM_WRITABLE escape hatch
@@ -266,6 +301,21 @@ test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
+# kit 0.6.17: sensor readiness gate (sns_registry race), ssc ordering untouched
+test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/60-reatoll-sensor-ready.conf
+grep -q 'ExecStartPost=/usr/sbin/luma-sensor-ready-check.sh' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/60-reatoll-sensor-ready.conf
+grep -q 'StartLimitBurst=20' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/60-reatoll-sensor-ready.conf
+test -x %{buildroot}/usr/sbin/luma-sensor-ready-check.sh
+grep -q 'net.hadess.SensorProxy' %{buildroot}/usr/sbin/luma-sensor-ready-check.sh
+if grep -qE '^[^#]*SECONDS' %{buildroot}/usr/sbin/luma-sensor-ready-check.sh; then exit 1; fi
+# 0.6.17-2 regression pin: escaping leaks put literal backslash-quotes in the
+# shipped script, so the gate grep never matched and the unit cycled into the
+# start limit. No backslash may appear in the script; the working pattern pinned.
+if grep -q '\\' %{buildroot}/usr/sbin/luma-sensor-ready-check.sh; then exit 1; fi
+grep -q 'grep -q "true"' %{buildroot}/usr/sbin/luma-sensor-ready-check.sh
+# bootguard firing window law: hexagonrpcd-ssc must stay byte-identical
+grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+if grep -q 'After=.*luma-adsp-start' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service; then exit 1; fi
 grep -q 'ssc-accel' %{buildroot}/usr/lib/udev/rules.d/81-ssc-reatoll-sensors.rules
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
 test -f %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
@@ -309,19 +359,23 @@ grep -q 'Requires=iio-sensor-proxy.service' %{buildroot}%{_unitdir}/luma-ssc-sen
 test -f %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 grep -q 'luma-ssc-sensor-ready.service' %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 grep -q '0, 0, 1' %{buildroot}/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
+test -f %{buildroot}%{_sysconfdir}/systemd/system/sshd.service.d/10-luma-restorecon.conf
+grep -q 'restorecon -R /var/roothome/.ssh' %{buildroot}%{_sysconfdir}/systemd/system/sshd.service.d/10-luma-restorecon.conf
 
 test -x %{buildroot}/usr/sbin/luma-camera-bringup.sh
 grep -q 'bu64253 qcom-camss' %{buildroot}/usr/sbin/luma-camera-bringup.sh
-! grep -q 'insmod' %{buildroot}/usr/sbin/luma-camera-bringup.sh
+if grep -q 'insmod' %{buildroot}/usr/sbin/luma-camera-bringup.sh; then exit 1; fi
 grep -q 'power/control' %{buildroot}/usr/sbin/luma-camera-bringup.sh
 test -f %{buildroot}%{_unitdir}/luma-camera-bringup.service
 grep -q 'ExecStart=/usr/sbin/luma-camera-bringup.sh' %{buildroot}%{_unitdir}/luma-camera-bringup.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-camera-bringup.service
 test -f %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
-grep -q 'remoteproc2/recovery' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
+grep -qF 'cat "$$r/name"' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
+grep -qF 'echo disabled > "$$r/recovery"' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
+if grep -qE '^[^#]*remoteproc[0-9]' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service; then exit 1; fi
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/rproc-adsp-recovery-off.service
-! grep -q 'blacklist qcom_camss' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
-! grep -q 'blacklist s5kjn1' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
+if grep -q 'blacklist qcom_camss' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf; then exit 1; fi
+if grep -q 'blacklist s5kjn1' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf; then exit 1; fi
 for f in imx471 gc8054 s5kgw1 s5k3m5 gc2375h hi846; do
   test -f %{buildroot}/etc/libcamera/ipa/simple/$f.yaml
 done
@@ -330,6 +384,8 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 
 # GNSS (session 54): ADSP LOC via QRTR, nura-parity chain
 test -x %{buildroot}/usr/sbin/gnssmon
+if grep -q "pos report status" %{buildroot}/usr/share/device-realme-reatoll/gnss/gnssmon.c; then exit 1; fi
+grep -q "nmea silence, restarting" %{buildroot}/usr/share/device-realme-reatoll/gnss/gnssmon.c
 test -x %{buildroot}/usr/sbin/qraw
 test -x %{buildroot}/usr/sbin/nmea-sock
 test -x %{buildroot}/usr/sbin/luma-gps.sh
@@ -339,9 +395,14 @@ grep -q 'gps-nmea.sock' %{buildroot}/usr/sbin/luma-gps.sh
 test -f %{buildroot}%{_unitdir}/qcom-gps.service
 grep -q 'ExecStart=/usr/sbin/luma-gps.sh' %{buildroot}%{_unitdir}/qcom-gps.service
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/qcom-gps.service
+grep -q 'UMask=0000' %{buildroot}%{_unitdir}/qcom-gps.service
+test -f %{buildroot}/etc/geoclue/conf.d/92-luma-maps.conf
+grep -q 'allowed=true' %{buildroot}/etc/geoclue/conf.d/92-luma-maps.conf
+grep -q '\[luma-maps\]' %{buildroot}/etc/geoclue/conf.d/92-luma-maps.conf
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/qcom-gps.service
 test -f %{buildroot}%{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
 grep -q 'nmea-socket=/var/run/gps-nmea.sock' %{buildroot}%{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
+grep -q '\[luma-gps-test\]' %{buildroot}%{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
 for f in gnssmon.c qraw.c nmea-sock.c; do
   test -f %{buildroot}/usr/share/device-realme-reatoll/gnss/$f
 done
@@ -361,7 +422,7 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-bt-addr.service
 test -x %{buildroot}/usr/sbin/q6voiced
 grep -aq '/usr/sbin/luma-call-audio.sh up' %{buildroot}/usr/sbin/q6voiced
 grep -aq '/usr/sbin/luma-call-audio.sh down' %{buildroot}/usr/sbin/q6voiced
-! grep -aq '/usr/local' %{buildroot}/usr/sbin/q6voiced
+if grep -aq '/usr/local' %{buildroot}/usr/sbin/q6voiced; then exit 1; fi
 test -x %{buildroot}/usr/sbin/luma-call-audio.sh
 grep -q 'RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode1' %{buildroot}/usr/sbin/luma-call-audio.sh
 grep -q 'TX_CODEC_DMA_TX_3' %{buildroot}/usr/sbin/luma-call-audio.sh
@@ -372,7 +433,7 @@ grep -q 'q6voice_dai' %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'modprobe q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'modprobe q6core' %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
-! grep -q 'mods-preport' %{buildroot}/usr/sbin/q6voice-modules.sh
+if grep -q 'mods-preport' %{buildroot}/usr/sbin/q6voice-modules.sh; then exit 1; fi
 test -f %{buildroot}%{_unitdir}/q6voiced.service
 grep -q 'ExecStart=/usr/sbin/q6voiced' %{buildroot}%{_unitdir}/q6voiced.service
 grep -q 'EnvironmentFile=/etc/q6voiced.conf' %{buildroot}%{_unitdir}/q6voiced.service
@@ -390,7 +451,28 @@ grep -q 'q6voice_device=2' %{buildroot}%{_sysconfdir}/q6voiced.conf
 test -f %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
+# suspend enablement made permanent (user decision 2026-12-16)
+test -f %{buildroot}%{_unitdir}/luma-uart-wakeup-off.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-uart-wakeup-off.service
+grep -q '88c000.serial' %{buildroot}%{_unitdir}/luma-uart-wakeup-off.service
+grep -q 'WantedBy=sysinit.target' %{buildroot}%{_unitdir}/luma-uart-wakeup-off.service
+test -f %{buildroot}/usr/lib/systemd/system-preset/99-luma-reatoll.preset
+grep -q '^disable nosuspend.service$' %{buildroot}/usr/lib/systemd/system-preset/99-luma-reatoll.preset
+
+%post
+# A file in /etc/dconf/db/luma.d/ reaches gsettings only once the dconf system
+# database is rebuilt: the shell reads the feedbackd theme (reatoll haptics) and
+# the Prairie icon theme from it. Never fail the transaction: without the rebuild
+# the stock defaults stay in place, which is not a broken deployment.
+if command -v dconf >/dev/null 2>&1; then
+  dconf update || printf 'luma-reatoll-platform: dconf update failed, system defaults not applied\n' >&2
+fi
+
 %files
+/usr/share/feedbackd/themes/luma.json
+%config(noreplace) /etc/dconf/db/luma.d/02-luma-feedbackd
+%config(noreplace) /etc/dconf/db/luma.d/03-luma-icons
+%{_unitdir}/fprintd.service.d/52-reatoll-goodixqsee-tuning.conf
 %{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
 %{_unitdir}/fprintd-heal.service
 %{_unitdir}/fprintd-heal.timer
@@ -428,6 +510,8 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
 %{_unitdir}/iio-sensor-proxy.service.d/10-reatoll.conf
 %{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
+%{_unitdir}/iio-sensor-proxy.service.d/60-reatoll-sensor-ready.conf
+/usr/sbin/luma-sensor-ready-check.sh
 /usr/lib/modprobe.d/reatoll-sensors.conf
 /usr/lib/modprobe.d/reatoll-bringup.conf
 /usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
@@ -486,6 +570,18 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_unitdir}/qcom-gps.service
 %{_unitdir}/multi-user.target.wants/qcom-gps.service
 %config(noreplace) %{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
+%config(noreplace) %{_sysconfdir}/geoclue/conf.d/92-luma-maps.conf
+
+# 0.6.15: boot-warning cleanup, config only
+# default timezone (EDS asserted on a NULL zone: no /etc/localtime on this image)
+%{_sysconfdir}/localtime
+# shutdown watchdog: ask the APSS watchdog for a timeout it supports (no runtime wdt)
+%config(noreplace) %{_sysconfdir}/systemd/system.conf.d/10-luma-reboot-watchdog.conf
+%config(noreplace) %{_sysconfdir}/systemd/system.conf.d/30-luma-runtime-watchdog.conf
+%config(noreplace) %{_sysconfdir}/systemd/journald.conf.d/50-luma-reatoll-journal-cap.conf
+%config(noreplace) %{_sysconfdir}/systemd/system/sshd.service.d/10-luma-restorecon.conf
+# /home and /srv are ostree symlinks: drop the base rules that only warn about it
+%config(noreplace) %{_sysconfdir}/tmpfiles.d/home.conf
 /usr/share/device-realme-reatoll/gnss/gnssmon.c
 /usr/share/device-realme-reatoll/gnss/qraw.c
 /usr/share/device-realme-reatoll/gnss/nmea-sock.c
@@ -505,6 +601,9 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_unitdir}/multi-user.target.wants/q6voiced.service
 %{_unitdir}/multi-user.target.wants/luma-audio-amp.service
 %{_unitdir}/sysinit.target.wants/q6voice-modules.service
+%{_unitdir}/luma-uart-wakeup-off.service
+%{_unitdir}/sysinit.target.wants/luma-uart-wakeup-off.service
+/usr/lib/systemd/system-preset/99-luma-reatoll.preset
 %config(noreplace) %{_sysconfdir}/q6voiced.conf
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
@@ -516,6 +615,159 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-1.luma.1
+- Suspend enablement made permanent (user decision 2026-12-16): new
+  luma-uart-wakeup-off.service (sysinit.target.wants) disables the
+  88c000.serial UART wakeup at every boot - wake IRQ 144 (msmgpio 41,
+  88c000.serial:wakeup) fired ~0.5-1.2 s after every s2idle entry and woke
+  the phone instantly; new preset 99-luma-reatoll.preset keeps
+  nosuspend.service disabled so sleep is never blocked on this device.
+  Wake path is the power button (pwrkey wakeup enabled); WoWLAN magic-packet
+  is armed but ath10k_snoc does not wake on it. Soak evidence: 5/20 suspend
+  cycles clean 2026-12-16 (calimero ~/suspend-soak-*.log); remaining 15
+  cycles + incoming-call wake still open.
+- Silence gnssmon debug logging (user decision 2026-12-16, GPS proven
+  end-to-end): drop the cycle/sid, first-NMEA hex dump, inj-time/pos/orbits,
+  engine-state, pos-report and unknown-ind prints; keep only the two
+  self-healing events (nmea silence restart, engine locked recycle).
+  %%check updated: negative pos-report pin + positive silence pin.
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.0-1.luma.1
+- Instrumentation teardown (wedge hunt closed at proven root cause: UFS
+  write-path stall, wedge #6): remove luma-serial-console.service,
+  luma-watchdog v4 (service, timer, /usr/libexec/luma-watchdog.sh),
+  99-sysrq-wedge.conf and 20-luma-log-witness.conf.
+- Fix the reason instead of filtering the symptom: gnssmon now logs the
+  pos-report status only on CHANGE (it was 1 Hz, ~20% of all journal
+  traffic), so the qcom-gps LogFilterPatterns override is gone. The
+  phone-side /etc/systemd/system.conf drift (LogTarget=kmsg,
+  LogLevel=debug) is deleted at deploy; systemd defaults (journal/info)
+  apply, making the log-witness drop-in redundant.
+- Kept by decision: 30-luma-runtime-watchdog.conf (RuntimeWatchdogSec=30s
+  unattended-recovery safety net; stale pstore comment fixed) and
+  50-luma-reatoll-journal-cap.conf (SystemMaxUse=512M until the base
+  ships a phone-sensible cap).
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.21-1.luma.1
+- luma-watchdog v4.1: guard the WITNESS marker write with a character-device
+  test. On 0.6.19/0.6.20 boots the initramfs gadget carries NCM only, so
+  /dev/ttyGS0 does not exist during early boot; the first marker tick (30 s
+  in, before luma-serial-console.service binds the ACM function at ~2 min)
+  created a REGULAR file at /dev/ttyGS0, which then blocked devtmpfs from
+  ever creating the real node: every marker landed in that file (wmark: ok
+  was a file write) and none reached the serial witness. With the guard the
+  ticks report wmark: no-ttyGS0 until the gadget binds, the node is created
+  cleanly, and markers flow from the first bound tick on.
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.20-1.luma.1
+- Fix two 0.6.19 deployment bugs found on the first 0.6.19 boot:
+- luma-serial-console.service: the ExecStart shell tests were missing a space
+  before the closing bracket (sh: missing bracket, three times), so the UDC
+  unbind never ran and the ACM link into the still-bound gadget failed with
+  EINVAL: no ttyGS0, no ttyACM0 on the host, witness chain down. Rewritten
+  test-free with single-quoted args: zero backslash escapes anywhere in the
+  unit (escaping-leak law), unconditional unbind, add acm.GS0, rebind.
+  Verified live on the phone (g1 = ncm + acm bound, ttyGS0 up, WITNESS
+  markers flowing) before shipping.
+- luma-watchdog.sh moved from /usr/local/bin to /usr/libexec: on ostree
+  /usr/local is a symlink to /var/usrlocal, so kit deploys never update
+  files there (the phone kept running watchdog v3 after the 0.6.19 deploy,
+  zero WITNESS markers until the v4 script was pushed manually).
+  /usr/libexec is a real /usr path and layers correctly.
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.19-1.luma.1
+- Wedge #6 (2026-12-16 12:55) caught red-handed by the hung-task detector on
+  the serial console: UFS write-path stall (systemd-journal, auditd and
+  luma-vitals hung in D-state on ext4/jbd2 ftruncate/fsync/fdatasync while
+  the kernel stayed alive). Instrumentation audit fixes:
+- luma-watchdog v4: WITNESS marker to ttyGS0 before any storage I/O,
+  timeout-guarded log append with a WLOG-STALL serial beacon, cheap cgroup
+  scan (one grep, not one fork per cgroup), tail-based tick-gap probe;
+- luma-serial-console.service now ships in the kit: no modprobe g_serial (it
+  stole the UDC from gadget g1 and killed NCM networking every boot), UDC
+  fallback bind so NCM + ACM coexist, dmesg -n 4 (the old -n 7 was a no-op);
+- qcom-gps.service: LogFilterPatterns drops the 1 Hz pos-report journal spam
+  (about 20% of all journal traffic);
+- new drop-in 30-luma-runtime-watchdog.conf: RuntimeWatchdogSec=30s (the
+  APSS WDT 32 kHz/20-bit ceiling is ~32 s) so a full pid-1 freeze recovers
+  via a warm reset that pstore survives;
+- new drop-in 50-luma-reatoll-journal-cap.conf: SystemMaxUse=512M.
+- ship the sysrq-255 soak sysctl in the kit (the /etc-only copy did not
+  survive rpm-ostree redeploys).
+* Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.18-1.luma.1
+- Witness and correctness fixes from the three-agent wedge investigation:
+- new drop-in /etc/systemd/system.conf.d/20-luma-log-witness.conf restores
+  LogTarget=journal + LogLevel=info over the unowned /etc/systemd/system.conf
+  drift (kmsg+debug starves the journal witness exactly when the kernel wedges);
+- rproc-adsp-recovery-off.service resolves the ADSP remoteproc BY NAME
+  (bootguard v3.1 pattern): since the modem got qcom,no-auto-boot the ADSP is
+  remoteproc1, so the hardcoded remoteproc2 was disabling auto-recovery on the
+  CDSP and the s2idle workaround hit the wrong processor;
+- luma-qrtr-smd.service comment now names luma-audio-bootguard.sh as the third
+  sanctioned qrtr_smd load site;
+- %check now actually gates: set -e plus if/exit-1 form for negative pins
+  (rpm does not errexit build sections; 0.6.2..0.6.17-2 shipped with a
+  violated pin), remoteproc pins rescoped to non-comment lines, new pins for
+  the by-name recovery unit and the log-witness drop-in.
+* Tue Dec 15 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.17-2.luma.1
+- Repair luma-sensor-ready-check.sh: the 0.6.17-1 file shipped literal
+  backslash-quotes (grep -q \"true\" and the echo line), so the readiness gate
+  could never match busctl output and iio-sensor-proxy cycled into its start
+  limit within minutes of boot. Fixed the two lines, added %check regression
+  pins: no backslash anywhere in the script and the exact working grep pattern.
+- Emergency /etc drop-in (70-reatoll-sensor-ready-disable.conf, ExecStartPost
+  reset) that stabilized 0.6.17-1 must be removed once this release is active.
+* Tue Dec 15 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.17-1.luma.1
+- Fix the SSC sns_registry boot race without touching the hexagonrpcd-ssc
+  ordering that sets the luma-audio-bootguard firing window (the 0.6.15
+  death): iio-sensor-proxy gains an ExecStartPost readiness check
+  (luma-sensor-ready-check.sh, loop-counter bounded, no bash SECONDS: the
+  NTP clock step would expire a wall-clock deadline) that fails the unit
+  until HasAccelerometer is true, so Restart=always re-enumerates a partial
+  sensor set instead of keeping it for the whole boot; StartLimit raised to
+  300 s / 20 bursts. hexagonrpcd-ssc.service stays byte-identical, pinned
+  in %check.
+* Tue Dec 15 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.16-2.luma.1
+- Roll the live-verified reatoll config into the kit (drift audit against the
+  running phone): geoclue 91 gains the [luma-gps-test] agent, 92 gains the
+  [luma-maps] section (Maps portal grant verified live), new sshd drop-in runs
+  restorecon -R /var/roothome/.ssh
+  at start (wipe/reinstall safety).
+* Tue Dec 15 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.16-1.luma.1
+- hexagonrpcd-ssc: revert the 0.6.15 ordering change (After=luma-adsp-start,
+  RestartSec 5). The ordering delayed luma-audio-bootguard past the boot-time
+  NTP clock step, so the bootguard's ADSP remoteproc cycle moved from ~49 s
+  (proven safe, 5+ boots) to ~170 s into the running desktop and killed the
+  phone with an external reset on 2/2 boots. Restores the exact 0.6.14 unit.
+  The sns_registry race returns for now; it will be fixed separately without
+  touching the bootguard's firing window.
+* Mon Dec 14 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.15-1.luma.1
+- hexagonrpcd-ssc: order it after luma-adsp-start so the SSC registry is
+  published before the fastrpc server attaches (the boot log was full of
+  "Could not find local interface sns_registry"), and raise RestartSec to 5s.
+- Ship /etc/localtime -> Europe/Rome: evolution-data-server asserted on a NULL
+  default timezone eight times per boot.
+- system.conf.d drop-in with RebootWatchdogSec=30s: systemd-shutdown asked the
+  APSS watchdog for 10 min, the driver answered EINVAL and logged an error.
+  Config only, no runtime watchdog is armed.
+- /etc/tmpfiles.d/home.conf override: stop the /home and /srv "already exists
+  and is not a directory" warnings on this ostree image.
+
+* Mon Dec 14 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.14-1.luma.1
+- GPS app path: pre-authorize org.projectluma.Maps in geoclue conf.d
+  (92-luma-maps.conf) and set UMask=0000 on qcom-gps.service so the NMEA
+  socket /var/run/gps-nmea.sock is connectable by the geoclue user (it was
+  root 0755 and geoclue logged "Failed to connect to NMEA service: Permission
+  denied"). The Location portal also needs org.gnome.system.location
+  enabled=true, a user setting, not shipped here.
+* Mon Dec 14 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.13-1.luma.1
+- Sync the platform tar with root/: ship the luma-watchdog v3 wedge witness
+  (service, timer, script) and the fprintd 52-reatoll-goodixqsee-tuning
+  drop-in. The committed tar was stale, so 0.6.11 silently shipped neither
+  and the phone ran them as unpackaged /etc copies.
+* Mon Dec 14 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.12-1.luma.1
+- The reatoll haptic theme (feedbackd luma.json) and Prairie as the default
+  icon theme, as unlocked dconf defaults, with the dconf system database
+  rebuilt in %post. The shell reads both from there: the theme name drives the
+  motor and Prairie carries the lumaui-* symbols the shell draws (Adwaita does
+  not, so a Luma symbolic icon fell back to image-missing, which is how the
+  Torch quick toggle showed a white square).
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.11-1.luma.1
 - fprintd drop-in DeviceAllow for the goodixqsee nodes: the unit's
   own allowlist (usb, spi, hidraw, cros_fp) does not cover misc 10:259

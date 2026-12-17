@@ -51,24 +51,17 @@ int main(int c, char** v){
     sq from; unsigned fl=sizeof from;
     int got=0; int slow=0;
     unsigned vl; unsigned char* vv;
-    fprintf(stderr,"cycle %d sid %d\n",cyc,st[3]);
     for(;;){
       int r=recvfrom(s,buf,sizeof buf,0,(struct sockaddr*)&from,&fl);
       if(r>0 && buf[0]==4){
         unsigned mid=0; memcpy(&mid,buf+3,2);
         if(mid==0x26){
-          if(!got){
-            fprintf(stderr,"first nmea at +%lds r=%d\n",(long)(time(0)-t0),r);
-            int i; for(i=0;i<48&&i<r;i++) fprintf(stderr,"%02x ",buf[i]);
-            fprintf(stderr,"\n");
-          }
           nmea_out(buf,r); lastn=time(0); got=1; }
         else if(mid==0x28){
           unsigned long long ms=nowms(); unsigned int unc=1000; unsigned int src=0;
           unsigned char it[40]; int o=0;
           o=put(it,o,1,&ms,8); o=put(it,o,2,&unc,4); o=put(it,o,0x10,&src,4);
           qtx(0x38,it,o);
-          fprintf(stderr,"inj-time-req: utc injected\n");
         }
         else if(mid==0x2a){
           double lat=0,lon=0; unsigned long long ts=0;
@@ -80,14 +73,13 @@ int main(int c, char** v){
             unsigned char ip[64]; int o=0;
             o=put(ip,o,0x10,&la,8); o=put(ip,o,0x11,&lo,8); o=put(ip,o,0x12,&un,4); o=put(ip,o,0x13,&cf,1); o=put(ip,o,0x1b,&ms,8); o=put(ip,o,0x1d,&psrc,4);
             qtx(0x39,ip,o);
-            fprintf(stderr,"inj-pos-req: coarse pos injected\n");
-          } else fprintf(stderr,"inj-pos-req: modem has pos, skip\n");
+          }
         }
-        else if(mid==0x29){ fprintf(stderr,"inj-orbits-req: xtra unavailable\n"); }
-        else if(mid==0x2b){ int es=-1; if(tlv_get(buf,r,1,&vl,&vv)&&vl>=4) memcpy(&es,vv,4); fprintf(stderr,"engine state %d\n",es); }
-        else if(mid==0x24){ int ps=-1; if(tlv_get(buf,r,1,&vl,&vv)&&vl>=1) ps=vv[0]; fprintf(stderr,"pos report status %d\n",ps); if(ps==7){ fprintf(stderr,"engine locked, recycling\n"); break; } }
+        else if(mid==0x29){ }
+        else if(mid==0x2b){ }
+        else if(mid==0x24){ int ps=-1; if(tlv_get(buf,r,1,&vl,&vv)&&vl>=1) ps=vv[0]; if(ps==7){ fprintf(stderr,"engine locked, recycling\n"); break; } }
         else if(mid==0x25){ }
-        else { fprintf(stderr,"ind 0x%04x\n",mid); }
+        else { }
       }
       time_t now=time(0);
       if(!got && now-t0>120){ slow=1; break; }

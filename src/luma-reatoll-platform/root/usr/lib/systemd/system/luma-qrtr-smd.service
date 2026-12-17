@@ -7,7 +7,8 @@ Description=Luma reatoll: load qrtr_smd before the ADSP boots
 # all stay deferred forever (verified live 2026-12-11). The
 # reatoll-bringup blacklist keeps the alias autoload off (glink smem
 # tx crash when a modem crash storm is in flight); only this
-# explicit load and the modem bring-up script may load it.
+# explicit load, the modem bring-up script and luma-audio-bootguard.sh
+# (audio bootguard v3.1, before an ADSP cycle) may load it.
 Before=luma-adsp-start.service luma-modem-bringup.service
 
 [Service]

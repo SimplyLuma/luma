@@ -23,4 +23,13 @@ if [ -n "$GC" ]; then
     sleep 1
   done
 fi
-[ -e /sys/bus/platform/drivers/qcom-camss/acb3000.camss ] || echo acb3000.camss > /sys/bus/platform/drivers/qcom-camss/bind 2>/dev/null
+# camss can lose the race with camcc at boot: the genpd attach times out
+# (-110, "failed to configure power domains") because its camera GDSCs are not
+# registered yet, and the driver only gets one shot before the deferred probe
+# timeout expires. Retry the bind like the gc2375h probe below.
+n=0
+while [ $n -lt 8 ] && ! [ -e /sys/bus/platform/drivers/qcom-camss/acb3000.camss ]; do
+  echo acb3000.camss > /sys/bus/platform/drivers/qcom-camss/bind 2>/dev/null
+  n=$((n+1))
+  sleep 1
+done

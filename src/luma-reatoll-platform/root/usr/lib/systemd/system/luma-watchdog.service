@@ -1,6 +1,0 @@
-[Unit]
-Description=Luma userspace wedge watchdog snapshot (read-only probes)
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/luma-watchdog.sh

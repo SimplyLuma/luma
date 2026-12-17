@@ -17,3 +17,22 @@ device repository.
 The Qualcomm userspace daemons pd-mapper and hexagonrpcd are built from
 linux-msm sources (packaging/rpm/pd-mapper.spec, hexagonrpcd.spec);
 tqftpserv is the shared luma-qcom-userspace package.
+
+## Power and suspend (2026-12-16, user decision: suspend ENABLED)
+
+- Suspend is s2idle (`/sys/power/mem_sleep` = `[s2idle]`) and works; the
+  luma-base dev guard `nosuspend.service` (sleep block) stays DISABLED on
+  this device - kit preset `99-luma-reatoll.preset` pins
+  `disable nosuspend.service` so no preset-all can re-enable it.
+- Wake path is the POWER BUTTON (pwrkey wakeup enabled, PDC present).
+- The `88c000.serial` UART wakeup is disabled at every boot by
+  `luma-uart-wakeup-off.service` (sysinit): wake IRQ 144 (msmgpio 41) fired
+  ~0.5-1.2 s after each suspend entry and woke the phone instantly.
+- WoWLAN magic-packet is armed (`iw phy phy0 wowlan enable magic-packet`)
+  but ath10k_snoc does NOT wake on it - remote wake over WiFi is not
+  available; use the power button.
+- Evidence: 5/20 suspend soak cycles clean 2026-12-16 (wake OK, no new oops,
+  remoteprocs unchanged, wlan0 reconnects after resume; log on the dev
+  host calimero `~/suspend-soak-*.log`, script `~/suspend-soak.sh`).
+  Still open: cycles 6-20, touch-to-wake, incoming-call wake (needs real
+  calls, M6).
