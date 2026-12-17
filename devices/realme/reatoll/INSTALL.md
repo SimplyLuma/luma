@@ -107,6 +107,34 @@ factory-signed IMEI record from its own backup on every boot. The
 synthesized image is delivered to the modem through the normal shared-memory
 path and is never written to disk.
 
+## Mobile data (any carrier)
+
+The kit ships one NetworkManager gsm profile,
+/etc/NetworkManager/system-connections/luma-mobile.nmconnection, and it
+is deliberately carrier-neutral:
+
+- no apn= key: NetworkManager asks ModemManager for the bearer settings
+  and ModemManager resolves the APN from its operator database using the
+  inserted SIM (auto-APN);
+- no sim-id=: the profile is not pinned to one SIM ICCID, so any SIM can
+  activate it;
+- home-only=false: roaming SIMs may connect, not just the SIM's home
+  network;
+- autoconnect=true with autoconnect-priority=-100: data comes up on its
+  own after registration, but Wi-Fi stays preferred whenever both are up.
+
+Inserting a SIM is all that is needed: after registration, NetworkManager
+activates the profile and configures the rmnet_ipa0 bearer itself (the
+profile exists because this modem leaves the bearer interface
+unconfigured after connect; NM applies the carrier IP/gateway/routes).
+If a carrier requires a non-standard APN that ModemManager's database
+does not know, set it per-device at runtime:
+
+    nmcli connection modify luma-mobile gsm.apn <apn>
+
+The edit stays local: the shipped profile is %config(noreplace), and the
+spec pins the absence of a hardcoded APN, SIM id and home-only lock.
+
 ## Firmware
 
 Luma ships no firmware in the OS image. The device kit carries the Adreno

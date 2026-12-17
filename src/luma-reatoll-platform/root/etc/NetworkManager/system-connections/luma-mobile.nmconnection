@@ -6,7 +6,7 @@ autoconnect=true
 autoconnect-priority=-100
 
 [gsm]
-apn=[carrier-redacted]
+home-only=false
 
 [ipv4]
 method=auto

@@ -70,7 +70,7 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        5.luma.1%{?dist}
+Release:        6.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -292,11 +292,17 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-efsd.service
 # pas-module orders after rmtfs (was a live-only drop-in)
 test -f %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
 grep -q 'After=rmtfs.service' %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
-# NM gsm data profile (session 53, verified live on [carrier-redacted] LTE)
+# NM gsm data profile: carrier-neutral. No apn= key (ModemManager
+# auto-APN picks the operator APN from the inserted SIM), no sim-id=
+# (any SIM may activate it), home-only=false (roaming SIMs work too).
+# autoconnect-priority=-100 keeps wifi preferred when both are up.
 test -f %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 grep -q 'type=gsm' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-grep -q 'apn=[carrier-redacted]' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 grep -q 'autoconnect=true' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+grep -q 'autoconnect-priority=-100' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+grep -q 'home-only=false' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+if grep -q 'apn=' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection; then exit 1; fi
+if grep -q 'sim-id=' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection; then exit 1; fi
 test "$(stat -c %a %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection)" = 600
 
 # luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
@@ -636,6 +642,12 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-6.luma.1
+- The luma-mobile gsm profile is carrier-neutral: the hardcoded apn=[carrier-redacted]
+  is gone (ModemManager auto-APN resolves the operator APN from the
+  inserted SIM), the profile is no longer pinned to one SIM ICCID and
+  home-only=false so roaming SIMs work too. Any carrier's SIM now
+  registers and gets data with no profile edit.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-5.luma.1
 - gnssmon, qraw, nmea-sock and q6voiced are compiled in %%build from the
   sources the package already ships under usr/share/device-realme-reatoll
