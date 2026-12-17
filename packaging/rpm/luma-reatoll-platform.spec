@@ -70,7 +70,7 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        2.luma.1%{?dist}
+Release:        3.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -95,6 +95,7 @@ Requires:       qrtr
 Requires:       rmtfs
 Requires:       rmtfs-reatoll
 Requires:       systemd
+Requires:       kernel-modules-luma-reatoll
 Requires:       tqftpserv
 Requires:       util-linux
 
@@ -279,9 +280,12 @@ grep -q no-auto-boot %{buildroot}/usr/sbin/luma-adsp-start.sh
 test -f %{buildroot}%{_unitdir}/luma-adsp-start.service
 grep -q After=msm-firmware-loader.service %{buildroot}%{_unitdir}/luma-adsp-start.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
-# luma-pas-module: patched qcom_q6v5_pas loader (M2)
-test -f %{buildroot}/etc/luma-modules/qcom_q6v5_pas.ko
-test -x %{buildroot}/usr/sbin/luma-pas-module.sh
+# luma-pas-module: patched qcom_q6v5_pas loader (M2). The patched module
+# ships in kernel-modules-luma-reatoll (Requires above); the platform no
+# longer carries a prebuilt .ko.
+test ! -e %{buildroot}test -x %{buildroot}/usr/sbin/luma-pas-module.sh
+grep -q 'modprobe qcom_q6v5_pas' %{buildroot}/usr/sbin/luma-pas-module.sh
+if grep -q 'insmod' %{buildroot}/usr/sbin/luma-pas-module.sh; then exit 1; fi
 grep -q 'blacklist qcom_q6v5_pas' %{buildroot}/usr/lib/modprobe.d/luma-pas-blacklist.conf
 test -f %{buildroot}%{_unitdir}/luma-pas-module.service
 grep -q Before=luma-adsp-start.service %{buildroot}%{_unitdir}/luma-pas-module.service
@@ -541,11 +545,11 @@ fi
 # PAS module loader orders after rmtfs (was live-only)
 %{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
 %config(noreplace) %{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-# M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot)
+# M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot);
+# the module itself ships in kernel-modules-luma-reatoll (Requires above)
 /usr/sbin/luma-adsp-start.sh
 %{_unitdir}/luma-adsp-start.service
 %{_unitdir}/sysinit.target.wants/luma-adsp-start.service
-/etc/luma-modules/qcom_q6v5_pas.ko
 /usr/lib/modprobe.d/luma-pas-blacklist.conf
 /usr/sbin/luma-pas-module.sh
 %{_unitdir}/luma-pas-module.service
@@ -604,6 +608,13 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-3.luma.1
+- Drop the prebuilt /etc/luma-modules/qcom_q6v5_pas.ko: the patched module
+  (qcom,no-auto-boot) is built from the sm7125 tree and ships in the
+  kernel-modules-luma-reatoll RPM; luma-pas-module.sh now modprobes it by
+  name (the blacklist only stops alias-driven auto-load). The stale
+  mods-audio-reatoll1.10.tar (superseded by the full-tree modules rebuild)
+  is gone from the kernel-modules source directory.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-2.luma.1
 - rmtfs-reatoll becomes a source-built package: upstream rmtfs 1.3 plus
   patches/rmtfs/reatoll/ (OEM NV RAM shadow + /oppo/oem_partion synthesis),
