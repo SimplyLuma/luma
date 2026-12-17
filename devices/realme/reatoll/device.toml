@@ -20,7 +20,7 @@ fastboot_product = "RMX2061"
 # branch before the first image ships.
 tag = "luma-kernel-7.2.15-luma1"
 release = "7.2.15-luma1"
-config = "luma/sm7125/reatoll/config-7.2.15-luma1"
+config = "luma/reatoll/7.2.15-luma1/config-7.2.15-luma1"
 dtb = "qcom/sm7125-realme-reatoll.dtb"
 
 [boot]
