@@ -70,12 +70,12 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        1.luma.1%{?dist}
+Release:        2.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
 Source0:        reatoll-platform.tar
-# BuildArch: noarch dropped: kit ships the aarch64 rmtfs-reatoll ELF binary (rpm 6 hard-fails ELF in noarch)
+# BuildArch: noarch dropped: the kit still ships aarch64 ELF binaries (rpm 6 hard-fails ELF in noarch)
 BuildRequires:  systemd-rpm-macros
 Requires:       alsa-utils
 Requires:       bash
@@ -93,6 +93,7 @@ Requires:       make-dynpart-mappings
 Requires:       prairie-icon-theme
 Requires:       qrtr
 Requires:       rmtfs
+Requires:       rmtfs-reatoll
 Requires:       systemd
 Requires:       tqftpserv
 Requires:       util-linux
@@ -243,22 +244,10 @@ grep -q 'ModemManager.service' %{buildroot}%{_unitdir}/luma-modem-bringup.servic
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-modem-bringup.service
 test -f %{buildroot}%{_unitdir}/ModemManager.service.d/10-retry.conf
 grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/ModemManager.service.d/10-retry.conf
-test -x %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -q oppostanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -q oppodycnvbk %{buildroot}/usr/sbin/rmtfs-reatoll
-if grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll; then exit 1; fi
-test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
-grep -q 'rmtfs-reatoll -P -s -v' %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
-# session-52 instrumented rmtfs: oem shadow + RMTFS_OEM_WRITABLE escape hatch
-grep -q RMTFS_OEM_WRITABLE %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -q 'oem shadow' %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -q DISCARDED %{buildroot}/usr/sbin/rmtfs-reatoll
-# 0.6.8 oemsyn: dev4 auto-read from the SoC serial + runtime NVBK partition sourcing
-grep -aq serial_number %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -aq 'dev4=0x%08lx source=%s' %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -aq 'partition oppodycnvbk@0x200' %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -aq 'partition oppostanvbk@0x200' %{buildroot}/usr/sbin/rmtfs-reatoll
-grep -aq /var/lib/rmtfs/oem_dyc_unit.bin %{buildroot}/usr/sbin/rmtfs-reatoll
+# rmtfs-reatoll (binary + rmtfs.service drop-in) moved to its own
+# source-built package: upstream rmtfs 1.3 + patches/rmtfs/reatoll/.
+test ! -e %{buildroot}/usr/sbin/rmtfs-reatoll
+test ! -e %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
 # DIAG stack (session 52): diag-router + qcom-efsd + send_data client
 test -x %{buildroot}/usr/sbin/diag-router
@@ -537,8 +526,8 @@ fi
 /usr/sbin/luma-uim-select.sh
 %{_unitdir}/luma-uim-select.service
 %{_unitdir}/multi-user.target.wants/luma-uim-select.service
-/usr/sbin/rmtfs-reatoll
-%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+# rmtfs-reatoll (binary + rmtfs.service drop-in) ships from its own
+# source-built rmtfs-reatoll package (Requires above).
 
 # DIAG stack (session 52): modem DIAG over QRTR + EFS JSON server + client
 /usr/sbin/diag-router
@@ -615,6 +604,12 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-2.luma.1
+- rmtfs-reatoll becomes a source-built package: upstream rmtfs 1.3 plus
+  patches/rmtfs/reatoll/ (OEM NV RAM shadow + /oppo/oem_partion synthesis),
+  built by scripts/mobile/build-rmtfs-reatoll.sh; the platform package
+  now only Requires it instead of shipping the prebuilt ELF and the
+  rmtfs.service drop-in. Full read/write audit in patches/rmtfs/README.md.
 * Wed Dec 16 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-1.luma.1
 - Suspend enablement made permanent (user decision 2026-12-16): new
   luma-uart-wakeup-off.service (sysinit.target.wants) disables the

@@ -87,6 +87,26 @@ Oplus calibration and reserve data. No Luma step erases or formats any of
 them; if a tool asks you to, stop. Luma writes an AVB hash footer on its own
 boot image and never changes `vbmeta`.
 
+## Modem identity and the OEM NV partitions
+
+The `rmtfs-reatoll` package (upstream rmtfs 1.3 plus the reatoll patches,
+see `patches/rmtfs/README.md` in the luma source repository) serves the
+modem's remote filesystem requests. The standard modem partitions
+(`modemst1`/`modemst2`, `fsc`, `fsg`, `study`, `tunning`) keep the
+stock Android behavior: the modem reads and persists its settings there.
+
+The Oplus identity partitions are treated differently because they carry
+the NV/IMEI backups. `oppodycnvbk` and `oppostanvbk` are served from a RAM
+shadow: the modem reads a copy made once at open time, its writes to them
+are discarded, and no code path writes the block devices. When the modem
+asks for `/oppo/oem_partion`, the daemon synthesizes the image the stock
+firmware expects (container units read at runtime from the two partitions,
+plus a trailer whose `dev4` id comes from the SoC serial number, exactly
+like the Android `rmt_storage`); this is what lets the modem restore the
+factory-signed IMEI record from its own backup on every boot. The
+synthesized image is delivered to the modem through the normal shared-memory
+path and is never written to disk.
+
 ## Firmware
 
 Luma ships no firmware in the OS image. The device kit carries the Adreno
