@@ -70,12 +70,16 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        4.luma.1%{?dist}
+Release:        5.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
 Source0:        reatoll-platform.tar
 # BuildArch: noarch dropped: the kit still ships aarch64 ELF binaries (rpm 6 hard-fails ELF in noarch)
+BuildRequires:  dbus-devel
+BuildRequires:  gcc
+BuildRequires:  make
+BuildRequires:  pkgconf-pkg-config
 BuildRequires:  systemd-rpm-macros
 Requires:       alsa-utils
 Requires:       bash
@@ -141,9 +145,29 @@ test -f root/etc/dconf/db/luma.d/02-luma-feedbackd
 test -f root/etc/dconf/db/luma.d/03-luma-icons
 
 %build
+# No -ffile-prefix-map/-fdebug-prefix-map here: a relative comp_dir cannot
+# be anchored by debugedit, which silently empties the debugsource
+# package (all builds below are single-command cc invocations).
+# debugedit already rewrites DWARF paths relative to the build base,
+# so shipped debuginfo stays build-path independent.
+export CFLAGS="%{build_cflags} -frandom-seed=luma-reatoll-platform-%{version}-%{release}"
+srcdir=root/usr/share/device-realme-reatoll
+# Vendored tinyalsa (BSD-3-Clause, see the LICENSE in the tree): static lib.
+make -C $srcdir/q6voiced/tinyalsa/src CFLAGS="$CFLAGS" libtinyalsa.a
+# GNSS tools: pure libc.
+for t in gnssmon qraw nmea-sock; do
+  cc $CFLAGS -o $t $srcdir/gnss/$t.c
+done
+# q6voiced: libdbus for the call-audio D-Bus watch + the vendored tinyalsa.
+q6dir=$srcdir/q6voiced
+cc $CFLAGS -I$q6dir/tinyalsa/include -o q6voiced $(pkg-config --cflags dbus-1) \
+  $q6dir/q6voiced.c $q6dir/tinyalsa/src/libtinyalsa.a $(pkg-config --libs dbus-1)
 
 %install
 cp -a root/. %{buildroot}/
+# Explicit /usr/sbin: the platform tree and %files use the legacy alias
+# paths (they resolve through the usr-merge symlink on the target).
+install -m 0755 gnssmon qraw nmea-sock q6voiced %{buildroot}/usr/sbin/
 # Enabled by the package itself: a preset applies only on first install,
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
@@ -285,7 +309,8 @@ test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
 # luma-pas-module: patched qcom_q6v5_pas loader (M2). The patched module
 # ships in kernel-modules-luma-reatoll (Requires above); the platform no
 # longer carries a prebuilt .ko.
-test ! -e %{buildroot}test -x %{buildroot}/usr/sbin/luma-pas-module.sh
+test ! -e %{buildroot}/etc/luma-modules/qcom_q6v5_pas.ko
+test -x %{buildroot}/usr/sbin/luma-pas-module.sh
 grep -q 'modprobe qcom_q6v5_pas' %{buildroot}/usr/sbin/luma-pas-module.sh
 if grep -q 'insmod' %{buildroot}/usr/sbin/luma-pas-module.sh; then exit 1; fi
 grep -q 'blacklist qcom_q6v5_pas' %{buildroot}/usr/lib/modprobe.d/luma-pas-blacklist.conf
@@ -444,7 +469,9 @@ test -f %{buildroot}%{_sysconfdir}/q6voiced.conf
 grep -q 'q6voice_card=0' %{buildroot}%{_sysconfdir}/q6voiced.conf
 grep -q 'q6voice_device=2' %{buildroot}%{_sysconfdir}/q6voiced.conf
 test -f %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+test -d %{buildroot}/usr/share/device-realme-reatoll/q6voiced/tinyalsa
 grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+test -f %{buildroot}/usr/share/device-realme-reatoll/q6voiced/tinyalsa/LICENSE
 
 # suspend enablement made permanent (user decision 2026-12-16)
 test -f %{buildroot}%{_unitdir}/luma-uart-wakeup-off.service
@@ -599,6 +626,7 @@ fi
 /usr/lib/systemd/system-preset/99-luma-reatoll.preset
 %config(noreplace) %{_sysconfdir}/q6voiced.conf
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+/usr/share/device-realme-reatoll/q6voiced/tinyalsa
 
 # GUI audio round 4 (kit 0.6.9-4): greeter persistent portal grants
 /usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
@@ -608,6 +636,12 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-5.luma.1
+- gnssmon, qraw, nmea-sock and q6voiced are compiled in %%build from the
+  sources the package already ships under usr/share/device-realme-reatoll
+  (q6voiced links libdbus plus the vendored tinyalsa static lib,
+  BSD-3-Clause, committed in the platform tree); the prebuilt ELFs are
+  gone from the tree. The last prebuilt payload is out of the kit.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-4.luma.1
 - The DIAG binaries become source-built packages: diag (andersson/diag
   snapshot 23c12c1: diag-router + send_data) and qcom-efsd
