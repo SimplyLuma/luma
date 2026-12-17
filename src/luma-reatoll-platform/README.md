@@ -36,3 +36,19 @@ tqftpserv is the shared luma-qcom-userspace package.
   host calimero `~/suspend-soak-*.log`, script `~/suspend-soak.sh`).
   Still open: cycles 6-20, touch-to-wake, incoming-call wake (needs real
   calls, M6).
+
+## Building (source-only tree)
+
+`reatoll-platform.tar` is NOT committed: docs/devices.md keeps `src/` and
+`packaging/` source-only and tools/check-devices.py refuses archives there.
+`scripts/mobile/build-reatoll-platform.sh` assembles the tar from this `root/` tree
+(sorted, owner 0) into the rpmbuild SOURCES directory and builds
+`packaging/rpm/luma-reatoll-platform.spec` on a native Fedora 44 AArch64 builder:
+
+    scripts/mobile/build-reatoll-platform.sh [output-dir]
+
+The spec's Source0 is that generated tar; %prep unpacks it and %build
+compiles gnssmon, qraw, nmea-sock and q6voiced (vendored tinyalsa) from
+the committed sources. The mobile data profile is not part of the tree
+either: luma-mobile-profile.service creates it at run time (see
+devices/realme/reatoll/INSTALL.md).

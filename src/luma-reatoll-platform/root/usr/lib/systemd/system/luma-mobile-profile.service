@@ -1,0 +1,13 @@
+[Unit]
+Description=Create the luma-mobile profile at run time (no carrier settings committed)
+DefaultDependencies=no
+After=local-fs.target
+Before=NetworkManager.service ModemManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-mobile-profile
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

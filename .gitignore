@@ -98,3 +98,7 @@ id_ed25519
 # Private capture exports (source fixtures and artwork remain trackable)
 /src/external/charlie/docs/evidence/
 !src/luma-connect-sync/tests/vectors/privacy-pass/TEST-ONLY-token-key.pem
+
+# Generated at build time by scripts/mobile/build-reatoll-platform.sh;
+# docs/devices.md keeps src/ source-only (check-devices refuses archives)
+/src/luma-reatoll-platform/reatoll-platform.tar

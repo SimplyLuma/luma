@@ -28,8 +28,11 @@
 # must never boot without QRTR.
 # The greeter is gated on the sensors being reachable, so mutter computes
 # panel-orientation-managed with the accelerometer already discovered.
-# Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
-# units, drop-ins and configs, MIT-licensed, from postmarketOS). The
+# Source0 is reatoll-platform.tar, assembled at build time from the
+# committed src/luma-reatoll-platform/root tree by
+# scripts/mobile/build-reatoll-platform.sh (scripts, units, drop-ins and
+# configs, MIT-licensed, from postmarketOS); no archive is committed,
+# docs/devices.md keeps src/ source-only. The
 # reatoll bring-up modprobe blacklist keeps qrtr_smd out (glink smem
 # tx crash: alias autoload stays blocked, the boot chain loads it by
 # hand once the modem and CDSP are stopped). The camera stack is now
@@ -70,7 +73,7 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        6.luma.1%{?dist}
+Release:        7.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -178,13 +181,15 @@ done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 ln -s ../q6voice-modules.service %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
 ln -s ../luma-qrtr-smd.service %{buildroot}%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
+ln -s ../luma-mobile-profile.service %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mobile-profile.service
 install -d %{buildroot}%{_unitdir}/graphical.target.wants %{buildroot}%{_unitdir}/timers.target.wants
 ln -s ../fprintd-heal.timer %{buildroot}%{_unitdir}/timers.target.wants/fprintd-heal.timer
 ln -s ../luma-greeter-data-dir.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-greeter-data-dir.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
-# NM refuses keyfile profiles readable by group/others: force 0600
-chmod 0600 %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+# The run-time profile generator must be executable; the profile it writes
+# at run time is 0600 (NM refuses keyfile profiles readable by group/others).
+chmod 0755 %{buildroot}/usr/sbin/luma-mobile-profile
 
 %check
 # rpm does not errexit build sections: without set -e a failing
@@ -292,18 +297,34 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-efsd.service
 # pas-module orders after rmtfs (was a live-only drop-in)
 test -f %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
 grep -q 'After=rmtfs.service' %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
-# NM gsm data profile: carrier-neutral. No apn= key (ModemManager
-# auto-APN picks the operator APN from the inserted SIM), no sim-id=
-# (any SIM may activate it), home-only=false (roaming SIMs work too).
-# autoconnect-priority=-100 keeps wifi preferred when both are up.
-test -f %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-grep -q 'type=gsm' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-grep -q 'autoconnect=true' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-grep -q 'autoconnect-priority=-100' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-grep -q 'home-only=false' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
-if grep -q 'apn=' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection; then exit 1; fi
-if grep -q 'sim-id=' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection; then exit 1; fi
-test "$(stat -c %a %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection)" = 600
+# Mobile data: NO committed NetworkManager connection (docs/devices.md:
+# profiles are created from the SIM at run time). The generator ships
+# instead and writes the profile only when none exists. No apn= key
+# (ModemManager auto-APN picks the operator APN from the inserted SIM),
+# no sim-id= (any SIM may activate it), home-only=false (roaming SIMs work
+# too). autoconnect-priority=-100 keeps wifi preferred when both are up.
+if find %{buildroot} -name '*.nmconnection' | grep -q .; then exit 1; fi
+test -x %{buildroot}/usr/sbin/luma-mobile-profile
+test -f %{buildroot}%{_unitdir}/luma-mobile-profile.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mobile-profile.service
+grep -q 'autoconnect=true' %{buildroot}/usr/sbin/luma-mobile-profile
+grep -q 'autoconnect-priority=-100' %{buildroot}/usr/sbin/luma-mobile-profile
+grep -q 'home-only=false' %{buildroot}/usr/sbin/luma-mobile-profile
+if grep -qE '^(apn|sim-id)=' %{buildroot}/usr/sbin/luma-mobile-profile; then exit 1; fi
+# Functional: run the generator against a scratch dir (env override),
+# verify the profile it writes, then verify a user edit survives a rerun.
+t=$(mktemp -d)
+LUMA_MOBILE_PROFILE=$t/luma-mobile.nmconnection %{buildroot}/usr/sbin/luma-mobile-profile
+grep -q 'type=gsm' $t/luma-mobile.nmconnection
+grep -q 'autoconnect=true' $t/luma-mobile.nmconnection
+grep -q 'autoconnect-priority=-100' $t/luma-mobile.nmconnection
+grep -q 'home-only=false' $t/luma-mobile.nmconnection
+if grep -qE '^(apn|sim-id)=' $t/luma-mobile.nmconnection; then exit 1; fi
+test "$(stat -c %a $t/luma-mobile.nmconnection)" = 600
+echo '# user edit' >> $t/luma-mobile.nmconnection
+LUMA_MOBILE_PROFILE=$t/luma-mobile.nmconnection %{buildroot}/usr/sbin/luma-mobile-profile
+grep -q 'user edit' $t/luma-mobile.nmconnection
+rm -rf $t
 
 # luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
 
@@ -577,7 +598,11 @@ fi
 
 # PAS module loader orders after rmtfs (was live-only)
 %{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
-%config(noreplace) %{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+# Mobile data: no committed NM connection (docs/devices.md); the run-time
+# generator creates the profile from the SIM on first boot.
+/usr/sbin/luma-mobile-profile
+%{_unitdir}/luma-mobile-profile.service
+%{_unitdir}/sysinit.target.wants/luma-mobile-profile.service
 # M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot);
 # the module itself ships in kernel-modules-luma-reatoll (Requires above)
 /usr/sbin/luma-adsp-start.sh
@@ -642,6 +667,16 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-7.luma.1
+- No NetworkManager connection is shipped anymore: docs/devices.md requires
+  mobile data profiles to be created from the SIM at run time.
+  luma-mobile-profile.service (sysinit, before NetworkManager) writes the
+  luma-mobile profile on first boot only when none exists; it carries no
+  APN and no SIM pin, so ModemManager still resolves the operator APN from
+  the inserted SIM, and a user-edited profile is never overwritten.
+- reatoll-platform.tar is no longer committed: docs/devices.md keeps src/
+  source-only. scripts/mobile/build-reatoll-platform.sh assembles it from
+  the committed root/ tree at build time.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-6.luma.1
 - The luma-mobile gsm profile is carrier-neutral: the hardcoded apn=[carrier-redacted]
   is gone (ModemManager auto-APN resolves the operator APN from the
@@ -900,8 +935,8 @@ fi
   partitions at +0x200 (md5-verified byte-identical to the extracted
   .bin copies, which stay as the /var/lib/rmtfs fallback). Verified
   live with NO env drop-in: dev4=0x32303731 source=serial_number, both
-  units sourced from the partitions, modem boot restore OK, IMEI
-  [redacted-IMEI] + [carrier-redacted] connected, and the same after a full reboot.
+  units sourced from the partitions, modem boot restore OK, factory IMEI
+  intact and the home carrier connected, and the same after a full reboot.
 - DIAG stack rolled in (session 52): diag-router (andersson/diag build)
   attaches to the modem DIAG service over QRTR and republishes it on the
   bus, qcom-efsd serves the EFS JSON API on the abstract qcom_efsd
