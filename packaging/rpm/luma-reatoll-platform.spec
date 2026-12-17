@@ -70,7 +70,7 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        3.luma.1%{?dist}
+Release:        4.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -96,6 +96,7 @@ Requires:       rmtfs
 Requires:       rmtfs-reatoll
 Requires:       systemd
 Requires:       kernel-modules-luma-reatoll
+Requires:       qcom-efsd
 Requires:       tqftpserv
 Requires:       util-linux
 
@@ -250,10 +251,11 @@ grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/ModemManager.service.d/10-r
 test ! -e %{buildroot}/usr/sbin/rmtfs-reatoll
 test ! -e %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
-# DIAG stack (session 52): diag-router + qcom-efsd + send_data client
-test -x %{buildroot}/usr/sbin/diag-router
-test -x %{buildroot}/usr/sbin/qcom-efsd
-test -x %{buildroot}/usr/sbin/send_data
+# DIAG stack: the binaries ship from the source-built diag and qcom-efsd
+# packages (Requires above); the units stay here.
+test ! -e %{buildroot}/usr/sbin/diag-router
+test ! -e %{buildroot}/usr/sbin/qcom-efsd
+test ! -e %{buildroot}/usr/sbin/send_data
 test -f %{buildroot}%{_unitdir}/luma-diag-router.service
 grep -q 'ExecStart=/usr/sbin/diag-router' %{buildroot}%{_unitdir}/luma-diag-router.service
 grep -q 'After=.*luma-modem-bringup.service' %{buildroot}%{_unitdir}/luma-diag-router.service
@@ -533,10 +535,8 @@ fi
 # rmtfs-reatoll (binary + rmtfs.service drop-in) ships from its own
 # source-built rmtfs-reatoll package (Requires above).
 
-# DIAG stack (session 52): modem DIAG over QRTR + EFS JSON server + client
-/usr/sbin/diag-router
-/usr/sbin/qcom-efsd
-/usr/sbin/send_data
+# DIAG stack: diag-router/send_data and qcom-efsd ship from their own
+# source-built packages (Requires above); the units stay here.
 %{_unitdir}/luma-diag-router.service
 %{_unitdir}/luma-efsd.service
 %{_unitdir}/multi-user.target.wants/luma-diag-router.service
@@ -608,6 +608,13 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-4.luma.1
+- The DIAG binaries become source-built packages: diag (andersson/diag
+  snapshot 23c12c1: diag-router + send_data) and qcom-efsd
+  (catxeon/qcom-efs-browser v1.4.9 daemon), both BSD-3-Clause, built by
+  scripts/mobile/build-diag-reatoll.sh. The platform package keeps the
+  luma-diag-router/luma-efsd units and now Requires both packages
+  instead of shipping the prebuilt ELFs.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-3.luma.1
 - Drop the prebuilt /etc/luma-modules/qcom_q6v5_pas.ko: the patched module
   (qcom,no-auto-boot) is built from the sm7125 tree and ships in the

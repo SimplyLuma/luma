@@ -78,6 +78,8 @@ install = [
   "luma-reatoll-firmware",
   "luma-reatoll-platform",
   "rmtfs-reatoll",
+  "diag",
+  "qcom-efsd",
   "make-dynpart-mappings",
   "hexagonrpcd",
   "tqftpserv",
