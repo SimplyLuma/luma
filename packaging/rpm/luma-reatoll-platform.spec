@@ -69,11 +69,14 @@
 # luma-app-permissions person-session mask (etc drop-in symlinked to
 # /dev/null, Luma documented escape hatch) lets the permission dialog
 # service run in the greeter session so apps can ask for the microphone.
+# Haptics are a native feedbackd device theme (realme,reatoll.json, name
+# $device) merged over default through the kernel compatible; there is no
+# custom named-theme dconf default and no feedbackd lookup patch.
 %global debug_package %{nil}
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        7.luma.1%{?dist}
+Release:        8.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -130,22 +133,22 @@ verified earpiece and mic mixer recipes, loading the q6voice port
 modules and the tfa9874 amplifier at boot. Installed from the Realme 6
 Pro device repository as a client-side layer.
 
-# Two unlocked system defaults ride with the device, because both describe this
-# phone's hardware and neither is a user preference the image can guess: the
-# feedbackd theme name (the luma.json haptic values tuned on the reatoll motor)
-# and the Prairie icon theme (the lumaui-* symbolic set the shell draws, which
-# Adwaita does not carry; without it a Luma symbolic icon renders as
-# image-missing, which is how the Torch quick toggle showed a white square).
-# %post rebuilds the dconf system database: a file in luma.d/ is only a source
-# file until then.
+# Prairie is the sole unlocked system default: it carries the lumaui-*
+# symbolic set the shell draws, which Adwaita does not carry; without it a Luma
+# symbolic icon renders as image-missing, which is how the Torch quick toggle
+# showed a white square. %post rebuilds the dconf system database: a file in
+# luma.d/ is only a source file until then.
 
 %prep
 %setup -q -c -T
 tar -xf %{SOURCE0}
 test -f root/usr/sbin/msm-firmware-loader.sh
-test -f root/usr/share/feedbackd/themes/luma.json
-test -f root/etc/dconf/db/luma.d/02-luma-feedbackd
+test -f root/usr/share/feedbackd/themes/realme,reatoll.json
+test ! -e root/usr/share/feedbackd/themes/luma.json
+test ! -e root/etc/dconf/db/luma.d/02-luma-feedbackd
 test -f root/etc/dconf/db/luma.d/03-luma-icons
+grep -qF '"name" : "$device"' root/usr/share/feedbackd/themes/realme,reatoll.json
+grep -qF '"parent-name" : "default"' root/usr/share/feedbackd/themes/realme,reatoll.json
 
 %build
 # No -ffile-prefix-map/-fdebug-prefix-map here: a relative comp_dir cannot
@@ -198,13 +201,15 @@ chmod 0755 %{buildroot}/usr/sbin/luma-mobile-profile
 # Negative pins must use the if/exit form: the shell ! exemption keeps
 # bare "! grep" from ever failing the build even under set -e.
 set -e
-# The two system defaults and the theme they select: the shell reads the
-# feedbackd theme name (haptics) and the icon theme from here, and a file in
-# luma.d/ is only a source file until dconf update compiles it.
-test -f %{buildroot}/usr/share/feedbackd/themes/luma.json
-test -f %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
+# Haptics use feedbackd's native device-theme lookup: the kernel's
+# realme,reatoll compatible selects this file and merges its tuned quiet
+# profile over stock default. No named-theme dconf default or feedbackd patch.
+test -f %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
+test ! -e %{buildroot}/usr/share/feedbackd/themes/luma.json
+test ! -e %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
 test -f %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
-grep -q "theme=.luma." %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
+grep -qF '"name" : "$device"' %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
+grep -qF '"parent-name" : "default"' %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
 grep -q "icon-theme=.Prairie." %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -f %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
@@ -510,16 +515,16 @@ grep -q '^disable nosuspend.service$' %{buildroot}/usr/lib/systemd/system-preset
 
 %post
 # A file in /etc/dconf/db/luma.d/ reaches gsettings only once the dconf system
-# database is rebuilt: the shell reads the feedbackd theme (reatoll haptics) and
-# the Prairie icon theme from it. Never fail the transaction: without the rebuild
-# the stock defaults stay in place, which is not a broken deployment.
+# database is rebuilt: the shell reads the Prairie icon theme from it. Haptics
+# need no dconf rebuild because feedbackd discovers the device theme itself.
+# Never fail the transaction: without the rebuild the stock icon default stays
+# in place, which is not a broken deployment.
 if command -v dconf >/dev/null 2>&1; then
   dconf update || printf 'luma-reatoll-platform: dconf update failed, system defaults not applied\n' >&2
 fi
 
 %files
-/usr/share/feedbackd/themes/luma.json
-%config(noreplace) /etc/dconf/db/luma.d/02-luma-feedbackd
+/usr/share/feedbackd/themes/realme,reatoll.json
 %config(noreplace) /etc/dconf/db/luma.d/03-luma-icons
 %{_unitdir}/fprintd.service.d/52-reatoll-goodixqsee-tuning.conf
 %{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
@@ -667,6 +672,15 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Fri Dec 18 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-8.luma.1
+- Fix on-screen keyboard haptics at the root: feedbackd does not load
+  system-installed named custom themes, so theme='luma' fell back to the
+  stock 7 ms, 0.2-strength button pulse. Ship the tuning as
+  realme,reatoll.json with name $device; native devicetree-compatible lookup
+  merges it over default and selects the tuned 20 ms, 0.8-strength pulse.
+  Remove the obsolete dconf default; no feedbackd patch is needed.
+- Pin the native device-theme contract in %%check and the reatoll device
+  tests, including legacy-file absence and the tuned button-pressed pulse.
 * Thu Dec 17 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-7.luma.1
 - No NetworkManager connection is shipped anymore: docs/devices.md requires
   mobile data profiles to be created from the SIM at run time.

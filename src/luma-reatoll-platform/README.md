@@ -18,6 +18,14 @@ The Qualcomm userspace daemons pd-mapper and hexagonrpcd are built from
 linux-msm sources (packaging/rpm/pd-mapper.spec, hexagonrpcd.spec);
 tqftpserv is the shared luma-qcom-userspace package.
 
+## Haptics
+
+The quiet-profile tuning ships as
+`root/usr/share/feedbackd/themes/realme,reatoll.json`. feedbackd's native
+device-theme lookup selects it from the kernel's `realme,reatoll` compatible
+and merges it over `default`; the file therefore uses `"name": "$device"`.
+No custom GSettings theme default or feedbackd patch is needed.
+
 ## Power and suspend (2026-12-16, user decision: suspend ENABLED)
 
 - Suspend is s2idle (`/sys/power/mem_sleep` = `[s2idle]`) and works; the

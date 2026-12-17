@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Realme 6 Pro rules that the shared device checks cannot express."""
 import hashlib
+import json
 import re
 import tomllib
 import unittest
@@ -106,6 +107,39 @@ class RealmeReatoll(unittest.TestCase):
                  if p.suffix in (".mbn", ".mdt", ".bin", ".zst", ".jsn")]
         self.assertEqual(blobs, [])
 
+    def test_haptics_use_the_native_device_theme(self):
+        platform = ROOT / "src" / "luma-reatoll-platform" / "root"
+        themes = platform / "usr/share/feedbackd/themes"
+        compatibles = self.device["kit"]["compatible"]
+        self.assertEqual(compatibles, ["realme,reatoll"])
+
+        theme_path = themes / f"{compatibles[0]}.json"
+        theme = json.loads(theme_path.read_text())
+        self.assertEqual(theme["name"], "$device")
+        self.assertEqual(theme["parent-name"], "default")
+        self.assertFalse((themes / "luma.json").exists())
+        self.assertFalse(
+            (platform / "etc/dconf/db/luma.d/02-luma-feedbackd").exists()
+        )
+
+        for profile in theme["profiles"]:
+            events = [f["event-name"] for f in profile["feedbacks"]]
+            self.assertEqual(len(events), len(set(events)), profile["name"])
+
+        quiet = next(p for p in theme["profiles"] if p["name"] == "quiet")
+        button = next(
+            f for f in quiet["feedbacks"] if f["event-name"] == "button-pressed"
+        )
+        self.assertEqual(
+            button,
+            {
+                "type": "VibraRumble",
+                "event-name": "button-pressed",
+                "duration": 20,
+                "magnitude": 0.8,
+                "count": 1,
+            },
+        )
 
     def test_sensor_stack_uses_the_generic_ssc_recipe(self):
         patch = (ROOT / "patches/iio-sensor-proxy/0000-luma-fedora-spec.patch").read_text()
