@@ -1,0 +1,741 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Fri, 18 Dec 2026 14:36:36 -0500
+Subject: [PATCH] drm/msm: Add KUnit tests for DisplayPort link failures
+
+msm_dpu_dp_link_down drives atomic commits on a mock DRM device with an
+eDP and an external DP output through drm_atomic_helper_commit(),
+msm_atomic_commit_tail(), dpu_kms_wait_flush() and the DPU encoder
+waits. Only the CTL flush register is a stand-in: a 120 Hz timer clears
+it on eDP, nothing clears it on the DP pipe without a pixel clock. It
+measures eDP page flips, a commit with both CRTCs, and both outputs
+flipping from separate threads, with the DP stream marked stopped and
+not.
+
+msm_dp_link_failed covers dp_fail_link_training and the retry schedule.
+
+The tests are built into msm and run when it loads, so the option is
+meant for test kernels only.
+---
+ drivers/gpu/drm/msm/Kconfig                   |  12 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   |   4 +
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h  |   4 +
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_vid.c  |   3 +-
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_test.c  | 484 ++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       |   3 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h       |   4 +
+ drivers/gpu/drm/msm/dp/dp_display.c           |   4 +
+ drivers/gpu/drm/msm/dp/dp_display_test.c      |  95 ++++
+ 9 files changed, 611 insertions(+), 2 deletions(-)
+ create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_test.c
+ create mode 100644 drivers/gpu/drm/msm/dp/dp_display_test.c
+
+diff --git a/drivers/gpu/drm/msm/Kconfig b/drivers/gpu/drm/msm/Kconfig
+index ed1c4775d..9b99624ca 100644
+--- a/drivers/gpu/drm/msm/Kconfig
++++ b/drivers/gpu/drm/msm/Kconfig
+@@ -128,6 +128,18 @@ config DRM_MSM_DP
+ 	  display support is enabled through this config option. It can
+ 	  be primary or secondary display on device.
+ 
++config DRM_MSM_KUNIT_TEST
++	tristate "KUnit tests for DisplayPort link failures" if !KUNIT_ALL_TESTS
++	depends on DRM_MSM && DRM_MSM_DPU && DRM_MSM_DP && KUNIT
++	depends on KUNIT=y || DRM_MSM=m
++	select DRM_KUNIT_TEST_HELPERS
++	default KUNIT_ALL_TESTS
++	help
++	  Atomic commits through the driver's commit path on a mock DRM
++	  device while an external DisplayPort link is down, and what the
++	  DisplayPort output does after a failed link training. No hardware
++	  is needed.
++
+ config DRM_MSM_DSI
+ 	bool "Enable DSI support in MSM DRM driver"
+ 	depends on DRM_MSM
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index f3a1b02da..0cef00dca 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -3248,3 +3248,7 @@ void dpu_encoder_phys_init(struct dpu_encoder_phys *phys_enc,
+ 
+ 	init_waitqueue_head(&phys_enc->pending_kickoff_wq);
+ }
++
++#if IS_ENABLED(CONFIG_DRM_MSM_KUNIT_TEST)
++#include "dpu_encoder_test.c"
++#endif
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+index 167e68b0b..ed6cea8d2 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -361,4 +361,8 @@ void dpu_encoder_frame_done_callback(
+ void dpu_encoder_phys_init(struct dpu_encoder_phys *phys,
+ 			   struct dpu_enc_phys_init_params *p);
+ 
++#if IS_ENABLED(CONFIG_KUNIT)
++int dpu_encoder_phys_vid_wait_for_commit_done(struct dpu_encoder_phys *phys_enc);
++#endif
++
+ #endif /* __dpu_encoder_phys_H__ */
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index 4be1d7f0a..e148b80f3 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -3,6 +3,7 @@
+  */
+ 
+ #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
++#include <kunit/visibility.h>
+ #include "dpu_encoder_phys.h"
+ #include "dpu_hw_interrupts.h"
+ #include "dpu_hw_merge3d.h"
+@@ -559,7 +560,7 @@ static int dpu_encoder_phys_vid_wait_for_tx_complete(
+ 	return ret;
+ }
+ 
+-static int dpu_encoder_phys_vid_wait_for_commit_done(
++VISIBLE_IF_KUNIT int dpu_encoder_phys_vid_wait_for_commit_done(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
+ 	struct dpu_hw_ctl *hw_ctl = phys_enc->hw_ctl;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_test.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_test.c
+new file mode 100644
+index 000000000..906b5808e
+--- /dev/null
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_test.c
+@@ -0,0 +1,484 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * KUnit: atomic commits while an external DisplayPort link is down.
++ *
++ * Two outputs on a mock DRM device, both driven through the real commit path
++ * of the driver: drm_atomic_helper_commit() -> msm_atomic_commit_tail() ->
++ * dpu_kms_wait_flush() -> dpu_kms_wait_for_commit_done() ->
++ * dpu_encoder_wait_for_commit_done() -> dpu_encoder_phys_vid_wait_for_commit_done().
++ * Only the hardware is a stand-in: a CTL flush register that a vblank timer
++ * clears on a pipe with a pixel clock (eDP), and that nothing clears on a pipe
++ * without one (external DP after a failed link training).
++ *
++ * Included at the end of dpu_encoder.c.
++ */
++
++#include <kunit/test.h>
++#include <linux/hrtimer.h>
++#include <linux/kthread.h>
++
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_atomic_state_helper.h>
++#include <drm/drm_kunit_helpers.h>
++#include <drm/drm_modeset_helper_vtables.h>
++#include <drm/drm_vblank.h>
++
++#include "../../dp/dp_display.h"
++
++/* The DP CTL's pending flush in the field log ("vblank timeout: 81821300"). */
++#define TEST_FLUSH_PENDING	0x81821300
++#define TEST_VBLANK_NS		(NSEC_PER_SEC / 120)
++
++struct dpu_test_pipe {
++	struct dpu_encoder_virt enc;
++	struct dpu_encoder_phys phys;
++	struct dpu_hw_ctl ctl;
++	struct drm_connector conn;
++	struct drm_crtc *crtc;
++	struct msm_dp dp;
++	u32 flush;		/* CTL flush register */
++	bool clock;		/* the timing engine has a pixel clock */
++	struct hrtimer vblank;
++	struct drm_pending_vblank_event *event;
++};
++
++struct dpu_test {
++	struct drm_device drm;
++	struct msm_drm_private priv;
++	struct dpu_kms dpu_kms;
++	struct dpu_test_pipe pipe[2];	/* 0: eDP, 1: external DP */
++};
++
++static const struct drm_display_mode dpu_test_mode = {
++	DRM_MODE("2880x1800", DRM_MODE_TYPE_DRIVER, 693000,
++		 2880, 2928, 2960, 3040, 0, 1800, 1803, 1809, 1900, 0,
++		 DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_PVSYNC)
++};
++
++static struct dpu_test_pipe *dpu_test_pipe_of(struct drm_crtc *crtc)
++{
++	struct dpu_test *t = container_of(crtc->dev, struct dpu_test, drm);
++
++	return t->pipe[0].crtc == crtc ? &t->pipe[0] : &t->pipe[1];
++}
++
++static u32 dpu_test_get_flush(struct dpu_hw_ctl *ctl)
++{
++	return READ_ONCE(container_of(ctl, struct dpu_test_pipe, ctl)->flush);
++}
++
++/* What the vblank interrupt does: the flush latched, wake the waiters. */
++static enum hrtimer_restart dpu_test_vblank(struct hrtimer *timer)
++{
++	struct dpu_test_pipe *p = container_of(timer, struct dpu_test_pipe, vblank);
++
++	WRITE_ONCE(p->flush, 0);
++	wake_up_all(&p->phys.pending_kickoff_wq);
++	return HRTIMER_NORESTART;
++}
++
++static void dpu_test_enable_commit(struct msm_kms *kms) { }
++static void dpu_test_disable_commit(struct msm_kms *kms) { }
++
++static void dpu_test_flush_commit(struct msm_kms *kms, unsigned int crtc_mask)
++{
++	struct drm_crtc *crtc;
++
++	for_each_crtc_mask(kms->dev, crtc, crtc_mask) {
++		struct dpu_test_pipe *p = dpu_test_pipe_of(crtc);
++
++		WRITE_ONCE(p->flush, TEST_FLUSH_PENDING);
++		if (p->clock)
++			hrtimer_start(&p->vblank, ns_to_ktime(TEST_VBLANK_NS),
++				      HRTIMER_MODE_REL);
++	}
++}
++
++static void dpu_test_complete_commit(struct msm_kms *kms, unsigned int crtc_mask)
++{
++	struct drm_device *drm = kms->dev;
++	struct drm_crtc *crtc;
++	unsigned long flags;
++
++	for_each_crtc_mask(drm, crtc, crtc_mask) {
++		struct dpu_test_pipe *p = dpu_test_pipe_of(crtc);
++
++		spin_lock_irqsave(&drm->event_lock, flags);
++		if (p->event)
++			drm_crtc_send_vblank_event(crtc, p->event);
++		p->event = NULL;
++		spin_unlock_irqrestore(&drm->event_lock, flags);
++	}
++}
++
++static const struct msm_kms_funcs dpu_test_kms_funcs = {
++	.enable_commit = dpu_test_enable_commit,
++	.disable_commit = dpu_test_disable_commit,
++	.flush_commit = dpu_test_flush_commit,
++	.wait_flush = dpu_kms_wait_flush,
++	.complete_commit = dpu_test_complete_commit,
++};
++
++static const struct drm_mode_config_helper_funcs dpu_test_mode_config_helpers = {
++	.atomic_commit_tail = msm_atomic_commit_tail,
++};
++
++static int dpu_test_enable_vblank(struct drm_crtc *crtc) { return 0; }
++static void dpu_test_disable_vblank(struct drm_crtc *crtc) { }
++
++static const struct drm_crtc_funcs dpu_test_crtc_funcs = {
++	.reset = drm_atomic_helper_crtc_reset,
++	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
++	.enable_vblank = dpu_test_enable_vblank,
++	.disable_vblank = dpu_test_disable_vblank,
++};
++
++/* As dpu_crtc_atomic_flush(): the event is sent when the commit completes. */
++static void dpu_test_crtc_atomic_flush(struct drm_crtc *crtc,
++				       struct drm_atomic_commit *state)
++{
++	struct dpu_test_pipe *p = dpu_test_pipe_of(crtc);
++	unsigned long flags;
++
++	spin_lock_irqsave(&crtc->dev->event_lock, flags);
++	p->event = crtc->state->event;
++	crtc->state->event = NULL;
++	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
++}
++
++static int dpu_test_crtc_atomic_check(struct drm_crtc *crtc,
++				     struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *cs = drm_atomic_get_new_crtc_state(state, crtc);
++
++	drm_mode_set_crtcinfo(&cs->adjusted_mode, 0);
++	return 0;
++}
++
++static const struct drm_crtc_helper_funcs dpu_test_crtc_helpers = {
++	.atomic_check = dpu_test_crtc_atomic_check,
++	.atomic_flush = dpu_test_crtc_atomic_flush,
++};
++
++static const struct drm_encoder_helper_funcs dpu_test_encoder_helpers = { };
++
++static const struct drm_connector_funcs dpu_test_connector_funcs = {
++	.reset = drm_atomic_helper_connector_reset,
++	.fill_modes = drm_helper_probe_single_connector_modes,
++	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
++};
++
++static const struct drm_connector_helper_funcs dpu_test_connector_helpers = { };
++
++static void dpu_test_pipe_init(struct kunit *test, struct dpu_test *t, int i)
++{
++	struct dpu_test_pipe *p = &t->pipe[i];
++	struct drm_plane *primary;
++
++	primary = drm_kunit_helper_create_primary_plane(test, &t->drm, NULL, NULL,
++							NULL, 0, NULL);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, primary);
++	p->crtc = drm_kunit_helper_create_crtc(test, &t->drm, primary, NULL,
++					       &dpu_test_crtc_funcs,
++					       &dpu_test_crtc_helpers);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, p->crtc);
++
++	/* Both are DP controllers on this SoC; index 0 is the eDP panel. */
++	p->dp.is_edp = i == 0;
++	p->dp.power_on = true;
++	p->clock = i == 0;
++	t->priv.kms->dp[i] = &p->dp;
++
++	p->enc.disp_info.intf_type = INTF_DP;
++	p->enc.disp_info.h_tile_instance[0] = i;
++	p->enc.num_phys_encs = 1;
++	p->enc.phys_encs[0] = &p->phys;
++	/* A timeout would start a display snapshot, which has no worker here. */
++	p->enc.commit_done_timedout = true;
++	timer_setup(&p->enc.frame_done_timer, dpu_encoder_frame_done_timeout, 0);
++
++	p->phys.parent = &p->enc.base;
++	p->phys.hw_ctl = &p->ctl;
++	p->phys.ops.wait_for_commit_done = dpu_encoder_phys_vid_wait_for_commit_done;
++	init_waitqueue_head(&p->phys.pending_kickoff_wq);
++	p->ctl.ops.get_flush_register = dpu_test_get_flush;
++	hrtimer_setup(&p->vblank, dpu_test_vblank, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++
++	KUNIT_ASSERT_EQ(test, drmm_encoder_init(&t->drm, &p->enc.base, NULL,
++						DRM_MODE_ENCODER_TMDS, NULL), 0);
++	drm_encoder_helper_add(&p->enc.base, &dpu_test_encoder_helpers);
++	p->enc.base.possible_crtcs = drm_crtc_mask(p->crtc);
++
++	KUNIT_ASSERT_EQ(test, drmm_connector_init(&t->drm, &p->conn,
++						  &dpu_test_connector_funcs,
++						  i ? DRM_MODE_CONNECTOR_DisplayPort :
++						      DRM_MODE_CONNECTOR_eDP,
++						  NULL), 0);
++	drm_connector_helper_add(&p->conn, &dpu_test_connector_helpers);
++	KUNIT_ASSERT_EQ(test, drm_connector_attach_encoder(&p->conn, &p->enc.base), 0);
++}
++
++static void dpu_test_exit(struct kunit *test)
++{
++	struct dpu_test *t = test->priv;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(t->pipe); i++) {
++		hrtimer_cancel(&t->pipe[i].vblank);
++		timer_delete_sync(&t->pipe[i].enc.frame_done_timer);
++	}
++}
++
++static int dpu_test_enable(struct kunit *test, struct dpu_test *t, int i)
++{
++	struct drm_modeset_acquire_ctx ctx;
++	int ret;
++
++	drm_modeset_acquire_init(&ctx, 0);
++retry:
++	ret = drm_kunit_helper_enable_crtc_connector(test, &t->drm, t->pipe[i].crtc,
++						     &t->pipe[i].conn,
++						     &dpu_test_mode, &ctx);
++	if (ret == -EDEADLK) {
++		drm_modeset_backoff(&ctx);
++		goto retry;
++	}
++	drm_modeset_drop_locks(&ctx);
++	drm_modeset_acquire_fini(&ctx);
++	return ret;
++}
++
++static int dpu_test_init(struct kunit *test)
++{
++	struct device *dev;
++	struct dpu_test *t;
++	int i;
++
++	dev = drm_kunit_helper_alloc_device(test);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, dev);
++	t = drm_kunit_helper_alloc_drm_device(test, dev, struct dpu_test, drm,
++					      DRIVER_MODESET | DRIVER_ATOMIC);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, t);
++
++	t->drm.dev_private = &t->priv;
++	t->drm.mode_config.helper_private = &dpu_test_mode_config_helpers;
++	t->drm.mode_config.max_width = 8192;
++	t->drm.mode_config.max_height = 8192;
++	t->priv.dev = &t->drm;
++	t->priv.kms = &t->dpu_kms.base;
++	t->dpu_kms.dev = &t->drm;
++	t->dpu_kms.base.dev = &t->drm;
++	t->dpu_kms.base.funcs = &dpu_test_kms_funcs;
++	for (i = 0; i < MAX_CRTCS; i++)
++		mutex_init(&t->dpu_kms.base.commit_lock[i]);
++
++	for (i = 0; i < ARRAY_SIZE(t->pipe); i++)
++		dpu_test_pipe_init(test, t, i);
++
++	KUNIT_ASSERT_EQ(test, drm_vblank_init(&t->drm, ARRAY_SIZE(t->pipe)), 0);
++	drm_mode_config_reset(&t->drm);
++	test->priv = t;
++
++	/* eDP on; DP on with a stream, then its link goes. */
++	KUNIT_ASSERT_EQ(test, dpu_test_enable(test, t, 0), 0);
++	KUNIT_ASSERT_EQ(test, dpu_test_enable(test, t, 1), 0);
++	t->pipe[1].clock = false;
++	/* The modeset that met the dead link left its flush pending. */
++	t->pipe[1].flush = TEST_FLUSH_PENDING;
++	return 0;
++}
++
++/* One commit touching the CRTCs in @mask, as a page flip or a modeset would. */
++static s64 dpu_test_commit_us(struct kunit *test, struct dpu_test *t, unsigned int mask)
++{
++	struct drm_modeset_acquire_ctx ctx;
++	struct drm_atomic_commit *state;
++	ktime_t start;
++	int ret, i;
++
++	drm_modeset_acquire_init(&ctx, 0);
++	state = drm_atomic_commit_alloc(&t->drm);
++	if (!state) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	state->acquire_ctx = &ctx;
++retry:
++	for (i = 0; i < ARRAY_SIZE(t->pipe); i++) {
++		struct drm_crtc_state *cs;
++
++		if (!(mask & BIT(i)))
++			continue;
++		cs = drm_atomic_get_crtc_state(state, t->pipe[i].crtc);
++		ret = PTR_ERR_OR_ZERO(cs);
++		if (ret)
++			break;
++	}
++	start = ktime_get();
++	if (!ret)
++		ret = drm_atomic_commit(state);
++	if (ret == -EDEADLK) {
++		drm_atomic_commit_clear(state);
++		drm_modeset_backoff(&ctx);
++		goto retry;
++	}
++	drm_atomic_commit_put(state);
++out:
++	drm_modeset_drop_locks(&ctx);
++	drm_modeset_acquire_fini(&ctx);
++	KUNIT_EXPECT_EQ(test, ret, 0);
++	return ktime_us_delta(ktime_get(), start);
++}
++
++#define EDP	BIT(0)
++#define DP	BIT(1)
++
++/* The link did not train: dp->power_on stayed false (the fix's input). */
++static void dpu_test_link_failed(struct dpu_test *t, bool failed)
++{
++	WRITE_ONCE(t->pipe[1].dp.power_on, !failed);
++}
++
++/*
++ * eDP page flips alone never wait on the DP pipe, with or without the fix:
++ * msm_atomic_commit_tail() and the DRM helpers only wait on the CRTCs, planes
++ * and connectors in the commit.
++ */
++static void dpu_test_edp_flip_independent(struct kunit *test)
++{
++	struct dpu_test *t = test->priv;
++	s64 us, worst = 0;
++	int n, round;
++
++	for (round = 0; round < 2; round++) {
++		dpu_test_link_failed(t, round);
++		for (n = 0; n < 20; n++) {
++			us = dpu_test_commit_us(test, t, EDP);
++			worst = max(worst, us);
++		}
++		kunit_info(test, "%s: eDP flip worst %lld us\n",
++			   round ? "fixed" : "unfixed", worst);
++		KUNIT_EXPECT_LT(test, worst, 40 * USEC_PER_MSEC);
++	}
++}
++
++/*
++ * A commit with both CRTCs (a compositor modeset, a DRM client such as the
++ * fbdev console): unfixed it waits twice for the dead pipe's flush (50 ms
++ * each); fixed it takes one eDP frame.
++ */
++static void dpu_test_shared_commit(struct kunit *test)
++{
++	struct dpu_test *t = test->priv;
++	s64 unfixed, fixed;
++
++	dpu_test_link_failed(t, false);
++	unfixed = dpu_test_commit_us(test, t, EDP | DP);
++	dpu_test_link_failed(t, true);
++	fixed = dpu_test_commit_us(test, t, EDP | DP);
++
++	kunit_info(test, "eDP+DP commit: unfixed %lld us, fixed %lld us\n",
++		   unfixed, fixed);
++	KUNIT_EXPECT_GE(test, unfixed, 90 * USEC_PER_MSEC);
++	KUNIT_EXPECT_LT(test, fixed, 40 * USEC_PER_MSEC);
++}
++
++struct dpu_test_loop {
++	struct kunit *test;
++	struct dpu_test *t;
++	unsigned int mask;
++	ktime_t end;
++	unsigned int commits;
++	struct completion done;
++};
++
++static int dpu_test_loop_fn(void *data)
++{
++	struct dpu_test_loop *l = data;
++
++	while (ktime_before(ktime_get(), l->end)) {
++		dpu_test_commit_us(l->test, l->t, l->mask);
++		l->commits++;
++		cond_resched();
++	}
++	complete(&l->done);
++	return 0;
++}
++
++/*
++ * eDP and DP flipping at the same time, each from its own thread as a
++ * compositor's per-CRTC updates do, for one second: eDP keeps its frame rate,
++ * and with the fix the DP CRTC's own commits stop taking 100 ms each.
++ */
++static void dpu_test_concurrent_flips(struct kunit *test)
++{
++	struct dpu_test *t = test->priv;
++	int round;
++
++	for (round = 0; round < 2; round++) {
++		struct dpu_test_loop l[2] = { };
++		int i;
++
++		dpu_test_link_failed(t, round);
++		for (i = 0; i < 2; i++) {
++			struct task_struct *task;
++
++			l[i] = (struct dpu_test_loop){ .test = test, .t = t,
++				.mask = BIT(i), .end = ktime_add_ms(ktime_get(), 1000) };
++			init_completion(&l[i].done);
++			task = kthread_run(dpu_test_loop_fn, &l[i], "dpu-test-%d", i);
++			KUNIT_ASSERT_NOT_ERR_OR_NULL(test, task);
++		}
++		for (i = 0; i < 2; i++)
++			wait_for_completion(&l[i].done);
++
++		kunit_info(test, "%s: 1 s: eDP %u commits, DP %u commits\n",
++			   round ? "fixed" : "unfixed", l[0].commits, l[1].commits);
++		KUNIT_EXPECT_GE(test, l[0].commits, 60);
++		if (round)
++			KUNIT_EXPECT_GE(test, l[1].commits, 60);
++		else
++			KUNIT_EXPECT_LE(test, l[1].commits, 12);
++	}
++}
++
++/* Without a stream no frame-done interrupt comes: it is signalled at kickoff. */
++static void dpu_test_frame_done(struct kunit *test)
++{
++	struct dpu_test *t = test->priv;
++	struct dpu_encoder_virt *enc = &t->pipe[1].enc;
++
++	dpu_test_link_failed(t, true);
++	enc->crtc = NULL;
++	set_bit(0, enc->frame_busy_mask);
++	dpu_encoder_start_frame_done_timer(&enc->base);
++	KUNIT_EXPECT_EQ(test, enc->frame_busy_mask[0], 0);
++	KUNIT_EXPECT_FALSE(test, timer_pending(&enc->frame_done_timer));
++	KUNIT_EXPECT_EQ(test, atomic_read(&enc->frame_done_timeout_ms), 0);
++
++	/* eDP keeps the interrupt and its timeout. */
++	KUNIT_EXPECT_FALSE(test, dpu_encoder_without_stream(&t->pipe[0].enc.base));
++	KUNIT_EXPECT_TRUE(test, dpu_encoder_without_stream(&t->pipe[1].enc.base));
++	dpu_test_link_failed(t, false);
++	KUNIT_EXPECT_FALSE(test, dpu_encoder_without_stream(&t->pipe[1].enc.base));
++}
++
++static struct kunit_case dpu_dp_link_down_cases[] = {
++	KUNIT_CASE_SLOW(dpu_test_edp_flip_independent),
++	KUNIT_CASE_SLOW(dpu_test_shared_commit),
++	KUNIT_CASE_SLOW(dpu_test_concurrent_flips),
++	KUNIT_CASE(dpu_test_frame_done),
++	{}
++};
++
++static struct kunit_suite dpu_dp_link_down_suite = {
++	.name = "msm_dpu_dp_link_down",
++	.init = dpu_test_init,
++	.exit = dpu_test_exit,
++	.test_cases = dpu_dp_link_down_cases,
++};
++
++kunit_test_suite(dpu_dp_link_down_suite);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index d4cc2c001..92ed223d6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -9,6 +9,7 @@
+ 
+ #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
+ 
++#include <kunit/visibility.h>
+ #include <linux/debugfs.h>
+ #include <linux/dma-buf.h>
+ #include <linux/of_irq.h>
+@@ -530,7 +531,7 @@ static void dpu_kms_wait_for_commit_done(struct msm_kms *kms,
+ 	}
+ }
+ 
+-static void dpu_kms_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
++VISIBLE_IF_KUNIT void dpu_kms_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
+ {
+ 	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+ 	struct drm_crtc *crtc;
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+index fcfd78b01..2ca062a90 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -177,4 +177,8 @@ void dpu_disable_vblank(struct msm_kms *kms, struct drm_crtc *crtc);
+ 
+ unsigned long dpu_kms_get_clk_rate(struct dpu_kms *dpu_kms, char *clock_name);
+ 
++#if IS_ENABLED(CONFIG_KUNIT)
++void dpu_kms_wait_flush(struct msm_kms *kms, unsigned int crtc_mask);
++#endif
++
+ #endif /* __dpu_kms_H__ */
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 3472669f8..0e5e6278f 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -2607,3 +2607,7 @@ void msm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
+ 	WRITE_ONCE(dp->work_status, status);
+ 	queue_work(system_long_wq, &dp->hpd_work);
+ }
++
++#if IS_ENABLED(CONFIG_DRM_MSM_KUNIT_TEST)
++#include "dp_display_test.c"
++#endif
+diff --git a/drivers/gpu/drm/msm/dp/dp_display_test.c b/drivers/gpu/drm/msm/dp/dp_display_test.c
+new file mode 100644
+index 000000000..5a2319773
+--- /dev/null
++++ b/drivers/gpu/drm/msm/dp/dp_display_test.c
+@@ -0,0 +1,95 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * KUnit: what an external DisplayPort output does after a failed link
++ * training. Included at the end of dp_display.c.
++ */
++
++#include <kunit/platform_device.h>
++#include <kunit/test.h>
++
++static struct msm_dp_display_private *dp_test_alloc(struct kunit *test, bool edp)
++{
++	struct msm_dp_display_private *dp;
++	struct platform_device *pdev;
++
++	pdev = kunit_platform_device_alloc(test, "msm-dp-test", PLATFORM_DEVID_AUTO);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, pdev);
++	KUNIT_ASSERT_EQ(test, kunit_platform_device_add(test, pdev), 0);
++
++	dp = kunit_kzalloc(test, sizeof(*dp), GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, dp);
++	dp->msm_dp_display.pdev = pdev;
++	dp->msm_dp_display.is_edp = edp;
++	INIT_WORK(&dp->link_fail_work, msm_dp_link_fail_work);
++	INIT_DELAYED_WORK(&dp->link_retry_work, msm_dp_link_retry_work);
++	return dp;
++}
++
++/* dp_fail_link_training=N fails N external trainings, never eDP. */
++static void dp_test_inject(struct kunit *test)
++{
++	struct msm_dp_display_private *ext = dp_test_alloc(test, false);
++	struct msm_dp_display_private *edp = dp_test_alloc(test, true);
++
++	WRITE_ONCE(fail_link_training, 2);
++	KUNIT_EXPECT_FALSE(test, msm_dp_display_inject_link_failure(edp));
++	KUNIT_EXPECT_TRUE(test, msm_dp_display_inject_link_failure(ext));
++	KUNIT_EXPECT_TRUE(test, msm_dp_display_inject_link_failure(ext));
++	KUNIT_EXPECT_FALSE(test, msm_dp_display_inject_link_failure(ext));
++	KUNIT_EXPECT_EQ(test, READ_ONCE(fail_link_training), 0);
++}
++
++/* eDP keeps its old behaviour: never reported disconnected. */
++static void dp_test_edp_untouched(struct kunit *test)
++{
++	struct msm_dp_display_private *edp = dp_test_alloc(test, true);
++
++	msm_dp_display_link_failed(edp);
++	KUNIT_EXPECT_FALSE(test, READ_ONCE(edp->link_failed));
++	KUNIT_EXPECT_FALSE(test, work_pending(&edp->link_fail_work));
++}
++
++/* Three retries at 2, 5 and 15 s, then off until the next plug. */
++static void dp_test_retries(struct kunit *test)
++{
++	struct msm_dp_display_private *dp = dp_test_alloc(test, false);
++	unsigned int n;
++
++	for (n = 0; n <= ARRAY_SIZE(msm_dp_link_retry_ms); n++) {
++		unsigned long delay;
++
++		msm_dp_display_link_failed(dp);
++		KUNIT_EXPECT_TRUE(test, READ_ONCE(dp->link_failed));
++		flush_work(&dp->link_fail_work);
++
++		if (n == ARRAY_SIZE(msm_dp_link_retry_ms)) {
++			KUNIT_EXPECT_FALSE(test, delayed_work_pending(&dp->link_retry_work));
++			KUNIT_EXPECT_EQ(test, dp->link_retries, n);
++			break;
++		}
++		KUNIT_ASSERT_TRUE(test, delayed_work_pending(&dp->link_retry_work));
++		delay = dp->link_retry_work.timer.expires - jiffies;
++		KUNIT_EXPECT_LE(test, delay, msecs_to_jiffies(msm_dp_link_retry_ms[n]));
++		KUNIT_EXPECT_GT(test, delay, msecs_to_jiffies(msm_dp_link_retry_ms[n]) / 2);
++		KUNIT_EXPECT_EQ(test, dp->link_retries, n + 1);
++		/* Retry not run here: it would read the AUX of real hardware. */
++		cancel_delayed_work_sync(&dp->link_retry_work);
++	}
++
++	/* The output stays failed, so detect() keeps reporting it disconnected. */
++	KUNIT_EXPECT_TRUE(test, READ_ONCE(dp->link_failed));
++}
++
++static struct kunit_case dp_link_failed_cases[] = {
++	KUNIT_CASE(dp_test_inject),
++	KUNIT_CASE(dp_test_edp_untouched),
++	KUNIT_CASE(dp_test_retries),
++	{}
++};
++
++static struct kunit_suite dp_link_failed_suite = {
++	.name = "msm_dp_link_failed",
++	.test_cases = dp_link_failed_cases,
++};
++
++kunit_test_suite(dp_link_failed_suite);
+-- 
+2.55.0
+

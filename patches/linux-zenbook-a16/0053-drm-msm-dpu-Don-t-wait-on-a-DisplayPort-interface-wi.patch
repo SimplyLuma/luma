@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Fri, 18 Dec 2026 14:36:36 -0500
+Subject: [PATCH] drm/msm/dpu: Don't wait on a DisplayPort interface without a
+ stream
+
+After a failed link training the DPU interface of an external
+DisplayPort output is enabled but has no pixel clock. Every commit that
+includes its CRTC waits twice for a flush that never latches
+(dpu_encoder_phys_vid_wait_for_commit_done(), 50 ms each), the
+frame-done timer fires on every frame, and disabling the interface waits
+two more vsyncs (84 ms each):
+
+  [dpu error]vblank timeout: 81821300
+  [dpu error]wait for commit done returned -110
+  [dpu error]enc38 frame done timeout
+  wait disable failed: id:38 intf:4 ret:-110
+
+msm_atomic_commit_tail() waits for all CRTCs of a commit, so a commit
+that also carries another output (a compositor's modeset, a DRM client
+such as the fbdev console) is held up the same way.
+
+Skip these waits while the DisplayPort output reports no running stream
+(msm_dp_stream_running(): eDP always counts as running), and complete
+the frame at kickoff.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 35 +++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h   |  2 ++
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_vid.c  | 11 ++++--
+ drivers/gpu/drm/msm/dp/dp_display.c           | 10 ++++++
+ drivers/gpu/drm/msm/msm_drv.h                 |  6 ++++
+ 5 files changed, 61 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index d5c773ef2..f3a1b02da 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -789,6 +789,24 @@ static struct msm_dp *dpu_encoder_get_dp(struct dpu_encoder_virt *dpu_enc)
+ 	return priv->kms->dp[dpu_enc->disp_info.h_tile_instance[0]];
+ }
+ 
++/*
++ * An external DisplayPort output whose link failed to train never started its
++ * stream, so its interface has no pixel clock: no flush, vblank or frame done
++ * completes there. Waiting for them only holds up the commit, and every other
++ * CRTC in the same commit.
++ */
++static bool dpu_encoder_dp_without_stream(struct dpu_encoder_virt *dpu_enc)
++{
++	struct msm_dp *dp = dpu_encoder_get_dp(dpu_enc);
++
++	return dp && !msm_dp_stream_running(dp);
++}
++
++bool dpu_encoder_without_stream(struct drm_encoder *drm_enc)
++{
++	return dpu_encoder_dp_without_stream(to_dpu_encoder_virt(drm_enc));
++}
++
+ /**
+  * dpu_encoder_can_update_vtiming - check if the running encoder can take a
+  *	mode that differs only in vertical blanking without a modeset
+@@ -2403,6 +2421,17 @@ void dpu_encoder_start_frame_done_timer(struct drm_encoder *drm_enc)
+ 	unsigned long timeout_ms;
+ 
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
++
++	/* No frame will be done without a stream: complete it now. */
++	if (dpu_encoder_dp_without_stream(dpu_enc)) {
++		unsigned int i;
++
++		for (i = 0; i < dpu_enc->num_phys_encs; i++)
++			dpu_encoder_frame_done_callback(drm_enc, dpu_enc->phys_encs[i],
++							DPU_ENCODER_FRAME_EVENT_DONE);
++		return;
++	}
++
+ 	timeout_ms = DPU_ENCODER_FRAME_DONE_TIMEOUT_FRAMES * 1000 /
+ 			drm_mode_vrefresh(&drm_enc->crtc->state->adjusted_mode);
+ 
+@@ -3088,6 +3117,9 @@ int dpu_encoder_wait_for_commit_done(struct drm_encoder *drm_enc)
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
+ 	DPU_DEBUG_ENC(dpu_enc, "\n");
+ 
++	if (dpu_encoder_dp_without_stream(dpu_enc))
++		return 0;
++
+ 	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
+ 		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
+ 
+@@ -3129,6 +3161,9 @@ int dpu_encoder_wait_for_tx_complete(struct drm_encoder *drm_enc)
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
+ 	DPU_DEBUG_ENC(dpu_enc, "\n");
+ 
++	if (dpu_encoder_dp_without_stream(dpu_enc))
++		return 0;
++
+ 	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
+ 		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+index a682d5656..74f4210f7 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+@@ -56,6 +56,8 @@ int dpu_encoder_wait_for_commit_done(struct drm_encoder *drm_encoder);
+ 
+ int dpu_encoder_wait_for_tx_complete(struct drm_encoder *drm_encoder);
+ 
++bool dpu_encoder_without_stream(struct drm_encoder *drm_enc);
++
+ enum dpu_intf_mode dpu_encoder_get_intf_mode(struct drm_encoder *encoder);
+ 
+ void dpu_encoder_virt_runtime_resume(struct drm_encoder *encoder);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index f0c01644c..4be1d7f0a 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -611,12 +611,17 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 	unsigned long lock_flags;
+ 	int ret;
+ 	struct dpu_hw_intf_status intf_status = {0};
++	bool wait;
+ 
+ 	if (!phys_enc->parent || !phys_enc->parent->dev) {
+ 		DPU_ERROR("invalid encoder/device\n");
+ 		return;
+ 	}
+ 
++	/* Without a stream no vsync comes to latch ENABLE=0: don't wait for one. */
++	wait = dpu_encoder_phys_vid_is_master(phys_enc) &&
++	       !dpu_encoder_without_stream(phys_enc->parent);
++
+ 	if (!phys_enc->hw_intf) {
+ 		DPU_ERROR("invalid hw_intf %d hw_ctl %d\n",
+ 				phys_enc->hw_intf != NULL, phys_enc->hw_ctl != NULL);
+@@ -633,7 +638,7 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 
+ 	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	phys_enc->hw_intf->ops.enable_timing(phys_enc->hw_intf, 0);
+-	if (dpu_encoder_phys_vid_is_master(phys_enc))
++	if (wait)
+ 		dpu_encoder_phys_inc_pending(phys_enc);
+ 	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 
+@@ -645,7 +650,7 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 	 * the settings changes for the new modeset (like new
+ 	 * scanout buffer) don't latch properly..
+ 	 */
+-	if (dpu_encoder_phys_vid_is_master(phys_enc)) {
++	if (wait) {
+ 		ret = dpu_encoder_phys_vid_wait_for_tx_complete(phys_enc);
+ 		if (ret) {
+ 			atomic_set(&phys_enc->pending_kickoff_cnt, 0);
+@@ -662,7 +667,7 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 	 * Wait for a vsync if timing en status is on after timing engine
+ 	 * is disabled.
+ 	 */
+-	if (intf_status.is_en && dpu_encoder_phys_vid_is_master(phys_enc)) {
++	if (intf_status.is_en && wait) {
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 		dpu_encoder_phys_inc_pending(phys_enc);
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 4a17c896e..3472669f8 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -2202,6 +2202,16 @@ void msm_dp_update_vtotal(struct msm_dp *msm_dp_display,
+ 	msm_dp_panel_timing_cfg(dp->panel, dp->ctrl->wide_bus_en);
+ }
+ 
++/*
++ * Whether an external output's stream runs. Between a failed link training and
++ * the output's disable its DPU interface has no pixel clock: nothing it waits
++ * for there will complete. eDP keeps the waits.
++ */
++bool msm_dp_stream_running(const struct msm_dp *msm_dp_display)
++{
++	return msm_dp_display->is_edp || READ_ONCE(msm_dp_display->power_on);
++}
++
+ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display)
+ {
+ 	struct msm_dp_display_private *dp;
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index b868352bc..02f4a37cf 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -357,6 +357,7 @@ void msm_dp_snapshot(struct msm_disp_state *disp_state, struct msm_dp *dp_displa
+ bool msm_dp_needs_periph_flush(const struct msm_dp *dp_display,
+ 			       const struct drm_display_mode *mode);
+ bool msm_dp_wide_bus_available(const struct msm_dp *dp_display);
++bool msm_dp_stream_running(const struct msm_dp *dp_display);
+ bool msm_dp_vtotal_update_supported(const struct msm_dp *dp_display);
+ void msm_dp_update_vtotal(struct msm_dp *dp_display,
+ 			  const struct drm_display_mode *mode);
+@@ -401,6 +402,11 @@ static inline bool msm_dp_needs_periph_flush(const struct msm_dp *dp_display,
+ 	return false;
+ }
+ 
++static inline bool msm_dp_stream_running(const struct msm_dp *dp_display)
++{
++	return true;
++}
++
+ static inline bool msm_dp_wide_bus_available(const struct msm_dp *dp_display)
+ {
+ 	return false;
+-- 
+2.55.0
+

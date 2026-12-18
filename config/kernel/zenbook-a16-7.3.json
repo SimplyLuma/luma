@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-13.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-14.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -193,9 +193,21 @@
       {
         "path": "0051-thunderbolt-qcom-usb4-Release-DP-IN-when-the-firmwar.patch",
         "sha256": "f9936eb63ae6bbaddbb9174bcca696f6bc1e49c8a902b1f22366f23c5374d9d6"
+      },
+      {
+        "path": "0052-drm-msm-dp-Turn-an-external-output-off-when-its-link.patch",
+        "sha256": "9402d3b000da730984bbc8f0c86af084d95e1981ea38d16b5ab7032f48706f82"
+      },
+      {
+        "path": "0053-drm-msm-dpu-Don-t-wait-on-a-DisplayPort-interface-wi.patch",
+        "sha256": "224232eef54f743d5de6a7c7bf3e831410247247f0e8a4c5f21e0a4be14229c6"
+      },
+      {
+        "path": "0054-drm-msm-Add-KUnit-tests-for-DisplayPort-link-failure.patch",
+        "sha256": "af79b53a118020e649bf7297e8d58960ae475ca09fca169aa110e357c911b8d3"
       }
     ],
-    "result_tree": "ad8a7ec2d1cc3976d605339e6bda2c7ed728b057"
+    "result_tree": "2b455459bd0d447f0863a91efb652f81cf2c528b"
   },
   "base_config": {
     "source": "a16",
