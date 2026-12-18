@@ -3156,6 +3156,15 @@
     "src/luma-shell-state/luma_shell_state.py": [
       "Apache-2.0"
     ],
+    "src/luma-sound-theme/generate_button_sounds.py": [
+      "Apache-2.0"
+    ],
+    "src/luma-sound-theme/stereo/button-pressed.wav.license": [
+      "CC-BY-SA-4.0"
+    ],
+    "src/luma-sound-theme/stereo/button-released.wav.license": [
+      "CC-BY-SA-4.0"
+    ],
     "src/luma-sound-theme/index.theme": [
       "MPL-2.0"
     ],

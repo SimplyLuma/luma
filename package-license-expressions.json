@@ -736,7 +736,9 @@
         "luma-sound-theme"
       ],
       "license_expressions": [
-        "MPL-2.0"
+        "MPL-2.0",
+        "Apache-2.0",
+        "CC-BY-SA-4.0"
       ]
     },
     {
