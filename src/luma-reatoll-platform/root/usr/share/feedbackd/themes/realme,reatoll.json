@@ -5,7 +5,7 @@
     {
       "name" : "quiet",
       "feedbacks" : [
-        { "type" : "VibraRumble", "event-name" : "button-pressed", "duration" : 20, "magnitude" : 0.8, "count" : 1 },
+        { "type" : "VibraRumble", "event-name" : "button-pressed", "duration" : 100, "magnitude" : 1.0, "count" : 1 },
         { "type" : "VibraRumble", "event-name" : "button-released", "duration" : 10, "magnitude" : 0.4, "count" : 1 },
         { "type" : "VibraRumble", "event-name" : "key-pressed", "duration" : 12, "magnitude" : 0.7, "count" : 1 },
         { "type" : "VibraRumble", "event-name" : "camera-focus", "duration" : 15, "magnitude" : 0.5, "count" : 1 },

@@ -135,8 +135,8 @@ class RealmeReatoll(unittest.TestCase):
             {
                 "type": "VibraRumble",
                 "event-name": "button-pressed",
-                "duration": 20,
-                "magnitude": 0.8,
+                "duration": 100,
+                "magnitude": 1.0,
                 "count": 1,
             },
         )

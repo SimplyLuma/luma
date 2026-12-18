@@ -76,7 +76,7 @@
 
 Name:           luma-reatoll-platform
 Version:        0.7.1
-Release:        8.luma.1%{?dist}
+Release:        9.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -210,6 +210,7 @@ test ! -e %{buildroot}/etc/dconf/db/luma.d/02-luma-feedbackd
 test -f %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
 grep -qF '"name" : "$device"' %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
 grep -qF '"parent-name" : "default"' %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
+grep -qF '"event-name" : "button-pressed", "duration" : 100, "magnitude" : 1.0, "count" : 1' %{buildroot}/usr/share/feedbackd/themes/realme,reatoll.json
 grep -q "icon-theme=.Prairie." %{buildroot}/etc/dconf/db/luma.d/03-luma-icons
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -f %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
@@ -672,6 +673,13 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Fri Dec 18 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-9.luma.1
+- Make the on-screen keyboard button pulse perceptible on reatoll: real
+  Shell key testing showed the native 20 ms, 0.8-strength pulse was not
+  felt, while 100 ms at 1.0 was user-confirmed through the same OSK path.
+  Update only button-pressed to 100 ms, magnitude 1.0, count 1; all other
+  feedback entries remain unchanged.
+- Pin the user-confirmed pulse in %%check and the reatoll device tests.
 * Fri Dec 18 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-8.luma.1
 - Fix on-screen keyboard haptics at the root: feedbackd does not load
   system-installed named custom themes, so theme='luma' fell back to the

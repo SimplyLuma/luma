@@ -26,6 +26,10 @@ device-theme lookup selects it from the kernel's `realme,reatoll` compatible
 and merges it over `default`; the file therefore uses `"name": "$device"`.
 No custom GSettings theme default or feedbackd patch is needed.
 
+The button-pressed pulse is 100 ms at magnitude 1.0, count 1. Real Shell
+key tests on 2026-12-18 found 20 ms at 0.8 imperceptible and confirmed
+100 ms at 1.0; every other feedback entry keeps its existing tuning.
+
 ## Power and suspend (2026-12-16, user decision: suspend ENABLED)
 
 - Suspend is s2idle (`/sys/power/mem_sleep` = `[s2idle]`) and works; the
