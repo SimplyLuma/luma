@@ -1,0 +1,793 @@
+diff --git a/js/gdm/loginDialog.js b/js/gdm/loginDialog.js
+--- a/js/gdm/loginDialog.js
++++ b/js/gdm/loginDialog.js
+@@ -39,6 +39,7 @@
+ import * as ModalDialog from '../ui/modalDialog.js';
+ import * as PopupMenu from '../ui/popupMenu.js';
+ import * as PrairieLogin from '../ui/prairieLogin.js';
++import {refreshPanelProfile, sameDisplayMonitor} from '../ui/lumaPresentation/panelProfile.js';
+ import * as Realmd from './realmd.js';
+ import * as UserWidget from '../ui/userWidget.js';
+ import {QuickSettingsMenu} from '../ui/quickSettings.js';
+@@ -570,6 +571,9 @@
+         this.add_constraint(new Layout.MonitorConstraint({primary: true}));
+         this.connect('destroy', this._onDestroy.bind(this));
+         parentActor.add_child(this);
++        this._panelProfile = null;
++        this._panelProfileSerial = 0;
++        this._panelProfileCancellable = new Gio.Cancellable();
+ 
+         this._userManager = AccountsService.UserManager.get_default();
+         this._gdmClient = new Gdm.Client();
+@@ -611,6 +615,8 @@
+         this._updatePrairieBackgrounds();
+         Main.layoutManager.connectObject('monitors-changed',
+             () => this._updatePrairieBackgrounds(), this);
++        Main.layoutManager.connectObject('monitors-changed',
++            this._refreshPanelProfile.bind(this), this);
+ 
+         this._userSelectionBox = new St.BoxLayout({
+             style_class: 'login-dialog-user-selection-box',
+@@ -670,7 +676,7 @@
+             child: bannerBox,
+         });
+         this._bannerView.hide();
+-        this._posterCard.add_child(this._bannerView);
++        this._posterCard.addContent(this._bannerView);
+ 
+         this._bannerLabel = new St.Label({
+             style_class: 'login-dialog-banner',
+@@ -732,6 +738,25 @@
+         Main.layoutManager.connectObject('startup-complete',
+             this._updateDisableUserList.bind(this), this);
+         Main.keyboard.connectObject('visibility-changed', () => this.queue_relayout(), this);
++        this._refreshPanelProfile();
++    }
++
++    _refreshPanelProfile() {
++        const serial = ++this._panelProfileSerial;
++        this._panelProfileCancellable.cancel();
++        this._panelProfileCancellable = new Gio.Cancellable();
++        this._panelProfile = null;
++        this.queue_relayout();
++        if (Main.presentation)
++            return;
++        const monitor = Main.layoutManager.primaryMonitor;
++        refreshPanelProfile(this._panelProfileCancellable, monitor, (profile, requested) => {
++            if (serial !== this._panelProfileSerial || Main.presentation ||
++                !sameDisplayMonitor(requested, Main.layoutManager.primaryMonitor))
++                return;
++            this._panelProfile = profile;
++            this.queue_relayout();
++        });
+     }
+ 
+     _getBannerAllocation(dialogBox) {
+@@ -848,11 +873,12 @@
+             ? Main.layoutManager.keyboardBox.height : 0;
+         const height = Math.max(fullHeight / 2, fullHeight - keyboard);
+         const scale = St.ThemeContext.get_for_stage(global.stage).scaleFactor;
++        const profile = Main.presentation ? Main.presentation._displayGeometry : this._panelProfile;
+         if (PrairieLogin.compactLogin(width, scale)) {
+             Main.panel.hide();
+             Main.layoutManager.panelBox.hide();
+             PrairieLogin.allocateCompactLogin(this._prairieClock, this._posterCard,
+-                this._authPrompt, width, height, scale);
++                this._authPrompt, width, height, scale, 1, profile, fullHeight);
+             for (const background of this._prairieBackgrounds.get_children())
+                 background.setCompactProgress(1);
+             for (const actor of [this._userSelectionBox, this._bottomButtonGroup, this._logoBin])
+@@ -863,18 +889,8 @@
+         Main.panel.show();
+         Main.layoutManager.panelBox.show();
+         const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+-        const inset = 20 * scale;
+-        const cardWidth = Math.min(Math.max(0, width - 2 * inset),
+-            Math.min(720 * scale, Math.max(480 * scale, width * 0.16)));
+-        this._posterCard.configureSize(cardWidth, scale);
+-        const card = new Clutter.ActorBox();
+-        card.x1 = rtl ? inset : width - inset - cardWidth;
+-        card.x2 = card.x1 + cardWidth;
+-        card.y1 = inset;
+-        card.y2 = height - inset;
+-        this._posterCard.allocate(card);
+-
+-        this._prairieClock.allocatePoster(width, height, cardWidth, scale, rtl);
++        PrairieLogin.allocatePosterLogin(this._prairieClock, this._posterCard,
++            width, height, scale, rtl, profile, fullHeight);
+         for (const actor of [this._userSelectionBox,
+             this._bottomButtonGroup, this._logoBin])
+             actor.allocate(new Clutter.ActorBox());
+@@ -1499,6 +1515,8 @@
+     }
+ 
+     _onDestroy() {
++        this._panelProfileSerial++;
++        this._panelProfileCancellable?.cancel();
+         if (this._settings) {
+             this._settings.run_dispose();
+             this._settings = null;
+diff --git a/js/ui/unlockDialog.js b/js/ui/unlockDialog.js
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -11,6 +11,7 @@
+ import * as Layout from './layout.js';
+ import * as Main from './main.js';
+ import * as PrairieLogin from './prairieLogin.js';
++import {refreshPanelProfile, sameDisplayMonitor} from './lumaPresentation/panelProfile.js';
+ import * as SwipeTracker from './swipeTracker.js';
+ import {TimeLimitsState} from '../misc/timeLimitsManager.js';
+ import * as AuthPrompt from '../gdm/authPrompt.js';
+@@ -151,10 +152,11 @@
+ 
+ const PrairieUnlockContentLayout = GObject.registerClass(
+ class PrairieUnlockContentLayout extends Clutter.LayoutManager {
+-    _init(clock, card) {
++    _init(clock, card, dialog) {
+         super._init();
+         this._clock = clock;
+         this._card = card;
++        this._dialog = dialog;
+     }
+ 
+     vfunc_get_preferred_width(container, forHeight) {
+@@ -172,32 +174,24 @@
+     vfunc_allocate(container, box) {
+         const [width, fullHeight] = box.get_size();
+         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+-        const actorBox = new Clutter.ActorBox();
+         // The prompt stays above an open on-screen keyboard: the content is
+         // laid out in the height the keyboard leaves.
+         const keyboard = Main.keyboard?.visible &&
+             Main.layoutManager.keyboardIndex === Main.layoutManager.primaryIndex
+             ? Main.layoutManager.keyboardBox.height : 0;
+         const height = Math.max(fullHeight / 2, fullHeight - keyboard);
++        const profile = Main.presentation ? Main.presentation._displayGeometry : this._dialog._panelProfile;
+ 
+         if (PrairieLogin.compactLogin(width, scaleFactor)) {
+             const progress = container._compactProgress ?? 0;
+             PrairieLogin.allocateCompactLogin(this._clock, this._card,
+-                this._card.get_children()[1], width, height, scaleFactor, progress);
++                this._card._prompt, width, height, scaleFactor, progress, profile, fullHeight);
+             return;
+         }
+         PrairieLogin.restoreCompactLogin(this._card);
+         const rtl = container.get_text_direction() === Clutter.TextDirection.RTL;
+-        const inset = 20 * scaleFactor;
+-        const cardWidth = Math.min(Math.max(0, width - 2 * inset),
+-            Math.min(720 * scaleFactor, Math.max(480 * scaleFactor, width * 0.16)));
+-        this._card.configureSize(cardWidth, scaleFactor);
+-        this._clock.allocatePoster(width, height, cardWidth, scaleFactor, rtl);
+-        actorBox.x1 = rtl ? inset : width - inset - cardWidth;
+-        actorBox.x2 = actorBox.x1 + cardWidth;
+-        actorBox.y1 = inset;
+-        actorBox.y2 = height - inset;
+-        this._card.allocate(actorBox);
++        PrairieLogin.allocatePosterLogin(this._clock, this._card, width, height,
++            scaleFactor, rtl, profile, fullHeight);
+     }
+ });
+ 
+@@ -244,6 +238,9 @@
+         });
+ 
+         parentActor.add_child(this);
++        this._panelProfile = null;
++        this._panelProfileSerial = 0;
++        this._panelProfileCancellable = new Gio.Cancellable();
+ 
+         this._gdmClient = new Gdm.Client();
+ 
+@@ -303,6 +300,8 @@
+         this._updateBackgrounds();
+         Main.layoutManager.connectObject('monitors-changed',
+             this._updateBackgrounds.bind(this), this);
++        Main.layoutManager.connectObject('monitors-changed',
++            this._refreshPanelProfile.bind(this), this);
+ 
+         this._userManager = AccountsService.UserManager.get_default();
+         this._userName = GLib.get_user_name();
+@@ -366,7 +365,7 @@
+             this._promptBox, this._prairiePowerButton, this._notificationsBox);
+         this._stack.add_child(this._posterCard);
+         this._stack.layout_manager = new PrairieUnlockContentLayout(
+-            this._clock, this._posterCard);
++            this._clock, this._posterCard, this);
+ 
+         // When parental controls session limits are enabled, the screen will be
+         // locked upon reaching the time limit. In those cases, tweak the lock screen,
+@@ -387,6 +386,7 @@
+ 
+         // The content follows the on-screen keyboard (PrairieUnlockContentLayout).
+         Main.keyboard.connectObject('visibility-changed', () => this._stack.queue_relayout(), this);
++        this._refreshPanelProfile();
+ 
+         this._idleMonitor = global.backend.get_core_idle_monitor();
+         this._idleWatchId = this._idleMonitor.add_idle_watch(IDLE_TIMEOUT * 1000, this._escape.bind(this));
+@@ -478,6 +478,28 @@
+         this._updateBackgroundEffects();
+     }
+ 
++    _refreshPanelProfile() {
++        const serial = ++this._panelProfileSerial;
++        this._panelProfileCancellable.cancel();
++        this._panelProfileCancellable = new Gio.Cancellable();
++        this._panelProfile = null;
++        const relayout = () => {
++            this._stack?.queue_relayout();
++            this.queue_relayout();
++        };
++        relayout();
++        if (Main.presentation)
++            return;
++        const monitor = Main.layoutManager.primaryMonitor;
++        refreshPanelProfile(this._panelProfileCancellable, monitor, (profile, requested) => {
++            if (serial !== this._panelProfileSerial || Main.presentation ||
++                !sameDisplayMonitor(requested, Main.layoutManager.primaryMonitor))
++                return;
++            this._panelProfile = profile;
++            relayout();
++        });
++    }
++
+     _ensureAuthPrompt() {
+         if (!this._authPrompt) {
+             this._authPrompt = new AuthPrompt.AuthPrompt(this._gdmClient,
+@@ -681,6 +703,8 @@
+     }
+ 
+     _onDestroy() {
++        this._panelProfileSerial++;
++        this._panelProfileCancellable?.cancel();
+         this.popModal();
+ 
+         if (this._idleWatchId) {
+diff --git a/js/ui/prairieLogin.js b/js/ui/prairieLogin.js
+--- a/js/ui/prairieLogin.js
++++ b/js/ui/prairieLogin.js
+@@ -15,6 +15,23 @@
+ import * as PopupMenu from './popupMenu.js';
+ import * as SystemActions from '../misc/systemActions.js';
+ import {loadInterfaceXML} from '../misc/fileUtils.js';
++import {insetBox, surfaceInsets} from './lumaPresentation/safeAreas.js';
++
++// Keep the surface allocation fixed and inset only its interactive content.
++// Boxes arrive in stage pixels; display profiles and CSS padding are logical.
++function safeContent(box, profile, width, fullHeight, scale) {
++    const surface = {x: box.x1 / scale, y: box.y1 / scale,
++        width: (box.x2 - box.x1) / scale, height: (box.y2 - box.y1) / scale};
++    const insets = surfaceInsets(profile,
++        {width: width / scale, height: fullHeight / scale}, surface, 0, 8);
++    return {insets, box: insetBox(surface, insets)};
++}
++
++function allocateContent(actor, box, profile, width, fullHeight, scale) {
++    const safe = safeContent(box, profile, width, fullHeight, scale).box;
++    actor.allocate(new Clutter.ActorBox({x1: safe.x * scale, y1: safe.y * scale,
++        x2: (safe.x + safe.width) * scale, y2: (safe.y + safe.height) * scale}));
++}
+ 
+ export const Clock = GObject.registerClass(
+ class PrairieLoginClock extends St.Widget {
+@@ -62,7 +79,7 @@
+             Shell.util_translate_time_string(N_('%B %-d')));
+     }
+ 
+-    allocatePoster(width, height, cardWidth, scale, rtl) {
++    allocatePoster(width, height, cardWidth, scale, rtl, profile = null, fullHeight = height) {
+         if (this._compactLogin) {
+             this._compactLogin = false;
+             this.x_align = Clutter.ActorAlign.START;
+@@ -103,10 +120,10 @@
+         box.x2 = box.x1 + availableWidth;
+         box.y2 = height - 56 * scale;
+         box.y1 = box.y2 - clockHeight;
+-        this.allocate(box);
++        allocateContent(this, box, profile, width, fullHeight, scale);
+     }
+ 
+-    allocateCompact(width, height, scale, progress) {
++    allocateCompact(width, height, scale, progress, profile = null, fullHeight = height) {
+         this._compactLogin = true;
+         this.x_align = Clutter.ActorAlign.FILL;
+         this.x_expand = true;
+@@ -120,9 +137,10 @@
+         this._divider.hide();
+         const clockHeight = Math.min(height * 0.35, 160 * scale);
+         const center = height * (0.5 - 0.27 * progress);
+-        this.allocate(new Clutter.ActorBox({x1: 16 * scale, x2: width - 16 * scale,
++        const box = new Clutter.ActorBox({x1: 16 * scale, x2: width - 16 * scale,
+             y1: Math.max(8 * scale, center - clockHeight / 2),
+-            y2: Math.max(8 * scale, center - clockHeight / 2) + clockHeight}));
++            y2: Math.max(8 * scale, center - clockHeight / 2) + clockHeight});
++        allocateContent(this, box, profile, width, fullHeight, scale);
+     }
+ 
+     vfunc_allocate(box) {
+@@ -393,6 +411,17 @@
+         this.add_effect_with_name('poster-card-backdrop', this._blur);
+         this._syncTransparency();
+ 
++        // The outer card keeps its theme background and padding. This wrapper
++        // receives only the additional display-exclusion content insets.
++        this._content = new St.BoxLayout({
++            orientation: Clutter.Orientation.VERTICAL,
++            x_expand: true, y_expand: true,
++            x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.FILL,
++        });
++        this.add_child(this._content);
++        this._prompt = prompt;
++        this._contentInsetsKey = null;
++
+         const status = new St.BoxLayout({style_class: 'poster-status-row'});
+         this._status = status;
+         this._statusControls = [];
+@@ -409,13 +438,13 @@
+         status.add_child(new St.Widget({style_class: 'poster-status-divider'}));
+         status.add_child(powerButton);
+         this._powerButton = powerButton;
+-        this.add_child(status);
++        this._content.add_child(status);
+ 
+         prompt.y_expand = true;
+         prompt.y_align = Clutter.ActorAlign.CENTER;
+-        this.add_child(prompt);
++        this._content.add_child(prompt);
+         if (notifications)
+-            this.add_child(notifications);
++            this._content.add_child(notifications);
+ 
+         // Only the status is duplicated; it never changes network or power
+         // state. Actions remain in GNOME's native system and GDM interfaces.
+@@ -440,6 +469,21 @@
+         });
+     }
+ 
++    addContent(actor) {
++        this._content.add_child(actor);
++    }
++
++    setContentInsets(insets) {
++        const values = ['top', 'right', 'bottom', 'left'].map(edge =>
++            Math.max(0, insets?.[edge] ?? 0));
++        const key = JSON.stringify(values);
++        if (key === this._contentInsetsKey)
++            return;
++        this._contentInsetsKey = key;
++        this._content.set_style(values.some(value => value > 0)
++            ? `padding: ${values.map(value => `${value}px`).join(' ')};` : null);
++    }
++
+     configureSize(width, scale) {
+         const wide = width >= 600 * scale;
+         const compact = width < 420 * scale;
+@@ -780,6 +824,7 @@
+         return;
+     card._compactLayout = false;
+     card.set_style(null);
++    card.setContentInsets(null);
+     card._status.show();
+     card._syncTransparency();
+     card.opacity = 255;
+@@ -795,7 +840,8 @@
+     }
+ }
+ 
+-export function allocateCompactLogin(clock, card, prompt, width, height, scale, progress = 1) {
++export function allocateCompactLogin(clock, card, prompt, width, height, scale, progress = 1,
++    profile = null, fullHeight = height) {
+     const inset = 16 * scale;
+     const cardWidth = Math.max(0, width - 2 * inset);
+     card.configureSize(cardWidth, scale);
+@@ -806,6 +852,10 @@
+     prompt.y_align = Clutter.ActorAlign.END;
+     prompt.x_expand = true;
+     prompt.x_align = Clutter.ActorAlign.FILL;
++    const cardBox = new Clutter.ActorBox({x1: inset, x2: width - inset,
++        y1: Math.max(height * 0.4, inset), y2: Math.max(inset, height - inset)});
++    const safe = safeContent(cardBox, profile, width, fullHeight, scale);
++    card.setContentInsets(safe.insets);
+     // The original AuthPrompt keeps PAM, retry, error and accessibility behavior.
+     const auth = prompt._entry ? prompt : prompt.get_children().find(child => child._entry);
+     if (auth) {
+@@ -818,7 +868,7 @@
+                 auth._message.visible = !card._compactLayout || auth._message.opacity > 0;
+             }, auth);
+         }
+-        const logicalWidth = Math.max(0, cardWidth / scale - 16);
++        const logicalWidth = Math.max(0, safe.box.width - 16);
+         auth.set_style(`width: ${logicalWidth}px; spacing: 12px;`);
+         auth._inputWell.set_style(`width: ${logicalWidth}px;`);
+         auth._inputRow.set_style(`width: ${Math.max(0, logicalWidth - 12)}px; padding: 6px; spacing: 6px; border-radius: 18px; background-color: rgba(30,30,36,0.72); border: 1px solid rgba(255,255,255,0.16);`);
+@@ -827,10 +877,28 @@
+         auth._submitArrow.icon_name = 'go-next-symbolic';
+         auth._submitButton.accessible_name = _('Unlock');
+     }
+-    card.allocate(new Clutter.ActorBox({x1: inset, x2: width - inset,
+-        y1: Math.max(height * 0.4, inset), y2: Math.max(inset, height - inset)}));
++    // The transparent compact surface keeps its original actor allocation.
++    card.allocate(cardBox);
+     card.opacity = Math.round(255 * progress);
+     card.translation_y = (1 - progress) * 48 * scale;
+     card.reactive = progress > 0;
+-    clock.allocateCompact(width, height, scale, progress);
++    clock.allocateCompact(width, height, scale, progress, profile, fullHeight);
++}
++
++export function allocatePosterLogin(clock, card, width, height, scale, rtl,
++    profile = null, fullHeight = height) {
++    const inset = 20 * scale;
++    const cardWidth = Math.min(Math.max(0, width - 2 * inset),
++        Math.min(720 * scale, Math.max(480 * scale, width * 0.16)));
++    card.configureSize(cardWidth, scale);
++    const cardBox = new Clutter.ActorBox();
++    cardBox.x1 = rtl ? inset : width - inset - cardWidth;
++    cardBox.x2 = cardBox.x1 + cardWidth;
++    cardBox.y1 = inset;
++    cardBox.y2 = height - inset;
++    // The card surface and its theme padding do not move. Only the wrapper's
++    // status, credentials, notifications and banner receive safe insets.
++    card.allocate(cardBox);
++    card.setContentInsets(safeContent(cardBox, profile, width, fullHeight, scale).insets);
++    clock.allocatePoster(width, height, cardWidth, scale, rtl, profile, fullHeight);
+ }
+diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -19,7 +19,8 @@
+ import * as PopupMenu from './popupMenu.js';
+ import * as SwipeTracker from './swipeTracker.js';
+ import * as Keycap from './lumaPresentation/keycap.js';
+-import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile} from './lumaPresentation/safeAreas.js';
++import {bottomCornerClearance} from './lumaPresentation/safeAreas.js';
++import {refreshPanelProfile, sameDisplayMonitor} from './lumaPresentation/panelProfile.js';
+ import * as TvKeyboard from './lumaPresentation/tvKeyboard.js';
+ import {actsForFocusedApp, callerIdentity} from './lumaPresentation/callerWindow.js';
+ import {tv as TV_TOKENS} from './lumaPresentation/tvTokens.js';
+@@ -87,41 +88,6 @@
+     return GLib.get_monotonic_time() / 1000;
+ }
+ 
+-// Display profiles, read once (undefined: not read yet; null: none).
+-let panelProfiles;
+-
+-// The built-in panel's display profile, for a keyboard without a presentation
+-// to ask (the greeter). Only at the panel's native orientation, which is how
+-// the greeter shows it; the presentation projects every transform for the
+-// session.
+-function panelProfile(monitor) {
+-    if (!monitor || monitor !== Main.layoutManager.primaryMonitor)
+-        return null;
+-    if (panelProfiles === undefined) {
+-        panelProfiles = null;
+-        for (const path of ['/etc/luma/display-geometry.json', '/usr/share/luma/display-geometry.json']) {
+-            try {
+-                const [ok, bytes] = GLib.file_get_contents(path);
+-                if (ok)
+-                    panelProfiles = readDisplayProfiles(new TextDecoder().decode(bytes));
+-                if (panelProfiles)
+-                    break;
+-            } catch { /* A panel without a profile keeps its edge. */ }
+-        }
+-    }
+-    if (!panelProfiles)
+-        return null;
+-    try {
+-        const builtIn = global.backend.get_monitor_manager().get_monitors().find(m => m.is_builtin());
+-        const profile = selectDisplayProfile(panelProfiles, builtIn?.get_connector(), !!builtIn);
+-        if (!profile || (monitor.width < monitor.height) !== (profile.nativeWidth < profile.nativeHeight))
+-            return null;
+-        return profile;
+-    } catch {
+-        return null;
+-    }
+-}
+-
+ const AspectContainer = GObject.registerClass(
+ class AspectContainer extends St.Widget {
+     _init(params) {
+@@ -1804,6 +1770,9 @@
+             text_direction: Clutter.TextDirection.LTR,
+             orientation: Clutter.Orientation.VERTICAL,
+         });
++        this._panelProfile = null;
++        this._panelProfileSerial = 0;
++        this._panelProfileCancellable = new Gio.Cancellable();
+         this._focusInExtendedKeys = false;
+         this._emojiActive = false;
+ 
+@@ -1832,7 +1801,7 @@
+         this._keyboardRestingId = 0;
+ 
+         Main.layoutManager.connectObject('monitors-changed',
+-            this._relayout.bind(this), this);
++            this._refreshPanelProfile.bind(this), this);
+ 
+         this._keycapPolicy = new Keycap.KeycapPolicy({
+             purpose: Clutter.InputContentPurpose,
+@@ -1871,6 +1840,7 @@
+         this._tvReopenArmed = false;
+         this._initPointers();
+         this._setupKeyboard();
++        this._refreshPanelProfile();
+ 
+         this.connect('destroy', this._onDestroy.bind(this));
+     }
+@@ -1889,6 +1859,8 @@
+     }
+ 
+     _onDestroy() {
++        this._panelProfileSerial++;
++        this._panelProfileCancellable?.cancel();
+         this._destroyed = true;
+         this._clearKeyboardRestTimer();
+         this._cancelPointers();
+@@ -3756,6 +3728,24 @@
+         return [numOfHorizSlots, numOfVertSlots];
+     }
+ 
++    _refreshPanelProfile() {
++        const serial = ++this._panelProfileSerial;
++        this._panelProfileCancellable.cancel();
++        this._panelProfileCancellable = new Gio.Cancellable();
++        this._panelProfile = null;
++        this._relayout();
++        if (Main.presentation)
++            return;
++        const monitor = Main.layoutManager.primaryMonitor;
++        refreshPanelProfile(this._panelProfileCancellable, monitor, (profile, requested) => {
++            if (serial !== this._panelProfileSerial || Main.presentation ||
++                !sameDisplayMonitor(requested, Main.layoutManager.primaryMonitor))
++                return;
++            this._panelProfile = profile;
++            this._relayout();
++        });
++    }
++
+     _relayout() {
+         const monitor = Main.layoutManager.keyboardMonitor;
+ 
+@@ -3774,7 +3764,10 @@
+         }
+         // The greeter has no presentation; a handheld keeps the thumb gap there.
+         const logical = {width: monitor.width / scale, height: monitor.height / scale};
+-        const profile = Main.presentation ? null : panelProfile(monitor);
++        const primary = sameDisplayMonitor(monitor, Main.layoutManager.primaryMonitor);
++        const profile = primary
++            ? (Main.presentation ? Main.presentation._displayGeometry : this._panelProfile)
++            : null;
+         const inset = Main.presentation
+             ? Main.presentation.keyboardInset?.() ?? 0
+             : Keycap.standaloneInset(logical, GLib.getenv('LUMA_DEVICE_CLASS') === 'handheld',
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -39,6 +39,8 @@
+ import * as ThunderboltStatus from './status/thunderbolt.js';
+ import {BaselineClockRow} from './lumaClockLayout.js';
+ import {statusGrid} from './lumaPresentation/statusGrid.js';
++import {statusInsets} from './lumaPresentation/safeAreas.js';
++import {refreshPanelProfile, sameDisplayMonitor} from './lumaPresentation/panelProfile.js';
+ 
+ import * as AutoRotateStatus from './status/autoRotate.js';
+ import * as BackgroundAppsStatus from './status/backgroundApps.js';
+@@ -2329,6 +2331,9 @@
+ 
+         this._isHandheldDevice = GLib.getenv('LUMA_DEVICE_CLASS') === 'handheld';
+         this._handheldPosture = false;
++        this._panelProfile = null;
++        this._panelProfileSerial = 0;
++        this._panelProfileCancellable = new Gio.Cancellable();
+         this.statusArea = {};
+ 
+         this.menuManager = new PopupMenu.PopupMenuManager(this);
+@@ -2367,6 +2372,8 @@
+         Main.layoutManager.connectObject('monitors-changed',
+             this._syncHandheldPosture.bind(this),
+             this);
++        Main.layoutManager.connectObject('monitors-changed',
++            this._refreshPanelProfile.bind(this), this);
+         global.display.connectObject('workareas-changed',
+             () => {
+                 this._syncHandheldPosture();
+@@ -2375,6 +2382,29 @@
+             this);
+         this._syncHandheldPosture();
+         this._updatePanel();
++        this._refreshPanelProfile();
++        this.connect('destroy', () => {
++            this._panelProfileSerial++;
++            this._panelProfileCancellable?.cancel();
++        });
++    }
++
++    _refreshPanelProfile() {
++        const serial = ++this._panelProfileSerial;
++        this._panelProfileCancellable.cancel();
++        this._panelProfileCancellable = new Gio.Cancellable();
++        this._panelProfile = null;
++        this.queue_relayout();
++        if (Main.presentation)
++            return;
++        const monitor = Main.layoutManager.primaryMonitor;
++        refreshPanelProfile(this._panelProfileCancellable, monitor, (profile, requested) => {
++            if (serial !== this._panelProfileSerial || Main.presentation ||
++                !sameDisplayMonitor(requested, Main.layoutManager.primaryMonitor))
++                return;
++            this._panelProfile = profile;
++            this.queue_relayout();
++        });
+     }
+ 
+     _syncHandheldPosture() {
+@@ -2412,62 +2442,134 @@
+         const allocHeight = box.y2 - box.y1;
+         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         const edgeInset = 14 * scaleFactor;
+-        const cutoutHalfWidth = this._handheldPosture ? 28 * scaleFactor : 0;
++        const monitor = Main.layoutManager.findMonitorForActor(this);
++        const display = monitor ?? {x: 0, y: 0, width: allocWidth, height: allocHeight};
++        const primary = sameDisplayMonitor(display, Main.layoutManager.primaryMonitor);
++        const profile = primary
++            ? (Main.presentation ? Main.presentation._displayGeometry : this._panelProfile)
++            : null;
+ 
+         const [, leftNaturalWidth] = this._leftBox.get_preferred_width(-1);
+         const [, centerNaturalWidth] = this._centerBox.get_preferred_width(-1);
+         const [, rightNaturalWidth] = this._rightBox.get_preferred_width(-1);
+ 
+-        const centerWidth = centerNaturalWidth;
++        if (!profile) {
++            // Display profiles are additive: an unprofiled display keeps the
++            // existing handheld posture insets exactly as they were.
++            const cutoutHalfWidth = this._handheldPosture ? 28 * scaleFactor : 0;
++            const centerWidth = centerNaturalWidth;
++
++            // get workspace area and center date entry relative to it
++            let centerOffset = 0;
++            if (monitor) {
++                const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
++                centerOffset = 2 * (workArea.x - monitor.x) + workArea.width - monitor.width;
++            }
+ 
+-        // get workspace area and center date entry relative to it
+-        const monitor = Main.layoutManager.findMonitorForActor(this);
++            const stageCenter = (allocWidth + centerOffset) / 2;
++            const sideWidth = Math.max(0,
++                stageCenter - centerWidth / 2 - cutoutHalfWidth);
++
++            const childBox = new Clutter.ActorBox();
++
++            childBox.y1 = 0;
++            childBox.y2 = allocHeight;
++            if (this.get_text_direction() === Clutter.TextDirection.RTL) {
++                childBox.x2 = allocWidth - edgeInset;
++                childBox.x1 = Math.max(
++                    childBox.x2 - Math.min(Math.floor(sideWidth), leftNaturalWidth),
++                    edgeInset);
++            } else {
++                childBox.x1 = edgeInset;
++                childBox.x2 = Math.min(
++                    childBox.x1 + Math.min(Math.floor(sideWidth), leftNaturalWidth),
++                    allocWidth - edgeInset);
++            }
++            this._leftBox.allocate(childBox);
++
++            childBox.x1 = Math.ceil(stageCenter - centerWidth / 2);
++            childBox.y1 = 0;
++            childBox.x2 = childBox.x1 + centerWidth;
++            childBox.y2 = allocHeight;
++            this._centerBox.allocate(childBox);
++
++            childBox.y1 = 0;
++            childBox.y2 = allocHeight;
++            if (this.get_text_direction() === Clutter.TextDirection.RTL) {
++                childBox.x1 = edgeInset;
++                childBox.x2 = Math.min(
++                    childBox.x1 + Math.min(Math.floor(sideWidth), rightNaturalWidth),
++                    allocWidth - edgeInset);
++            } else {
++                childBox.x2 = allocWidth - edgeInset;
++                const safeStart = stageCenter + centerWidth / 2 + cutoutHalfWidth;
++                childBox.x1 = Math.max(
++                    childBox.x2 - Math.min(Math.floor(sideWidth), rightNaturalWidth),
++                    Math.max(edgeInset, safeStart));
++            }
++            this._rightBox.allocate(childBox);
++            return;
++        }
++
++        // Stage pixels here, like the panel allocation. The standard panel's
++        // 34 logical px height and the converged 44 px status bar are separate.
++        const safe = statusInsets(profile, display, allocHeight, edgeInset, 8 * scaleFactor);
++        const leftInset = safe.left;
++        const rightInset = safe.right;
++        const centerWidth = Math.min(centerNaturalWidth,
++            Math.max(0, allocWidth - leftInset - rightInset));
++
++        // Get the workspace area and center the date entry relative to it,
++        // then clamp the center and both sides to their physical safe edges.
+         let centerOffset = 0;
+         if (monitor) {
+             const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+             centerOffset = 2 * (workArea.x - monitor.x) + workArea.width - monitor.width;
+         }
+-
+         const stageCenter = (allocWidth + centerOffset) / 2;
+-        const sideWidth = Math.max(0,
+-            stageCenter - centerWidth / 2 - cutoutHalfWidth);
+-
++        const maxCenterX = Math.max(leftInset, allocWidth - rightInset - centerWidth);
++        const centerX = Math.max(leftInset,
++            Math.min(Math.ceil(stageCenter - centerWidth / 2), maxCenterX));
++        const leftSideWidth = Math.max(0, centerX - leftInset);
++        const rightSideWidth = Math.max(0,
++            allocWidth - rightInset - centerX - centerWidth);
++        const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+         const childBox = new Clutter.ActorBox();
+ 
+         childBox.y1 = 0;
+         childBox.y2 = allocHeight;
+-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
+-            childBox.x2 = allocWidth - edgeInset;
++        if (rtl) {
++            // In RTL the left box is anchored to the physical right edge.
++            childBox.x2 = allocWidth - rightInset;
+             childBox.x1 = Math.max(
+-                childBox.x2 - Math.min(Math.floor(sideWidth), leftNaturalWidth),
+-                edgeInset);
++                childBox.x2 - Math.min(Math.floor(rightSideWidth), leftNaturalWidth),
++                centerX + centerWidth);
+         } else {
+-            childBox.x1 = edgeInset;
++            childBox.x1 = leftInset;
+             childBox.x2 = Math.min(
+-                childBox.x1 + Math.min(Math.floor(sideWidth), leftNaturalWidth),
+-                allocWidth - edgeInset);
++                childBox.x1 + Math.min(Math.floor(leftSideWidth), leftNaturalWidth),
++                centerX);
+         }
+         this._leftBox.allocate(childBox);
+ 
+-        childBox.x1 = Math.ceil(stageCenter - centerWidth / 2);
++        childBox.x1 = centerX;
++        childBox.x2 = centerX + centerWidth;
+         childBox.y1 = 0;
+-        childBox.x2 = childBox.x1 + centerWidth;
+         childBox.y2 = allocHeight;
+         this._centerBox.allocate(childBox);
+ 
+         childBox.y1 = 0;
+         childBox.y2 = allocHeight;
+-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
+-            childBox.x1 = edgeInset;
++        if (rtl) {
++            childBox.x1 = leftInset;
+             childBox.x2 = Math.min(
+-                childBox.x1 + Math.min(Math.floor(sideWidth), rightNaturalWidth),
+-                allocWidth - edgeInset);
++                childBox.x1 + Math.min(Math.floor(leftSideWidth), rightNaturalWidth),
++                centerX);
+         } else {
+-            childBox.x2 = allocWidth - edgeInset;
+-            const safeStart = stageCenter + centerWidth / 2 + cutoutHalfWidth;
++            childBox.x2 = allocWidth - rightInset;
+             childBox.x1 = Math.max(
+-                childBox.x2 - Math.min(Math.floor(sideWidth), rightNaturalWidth),
+-                Math.max(edgeInset, safeStart));
++                childBox.x2 - Math.min(Math.floor(rightSideWidth), rightNaturalWidth),
++                centerX + centerWidth);
+         }
+         this._rightBox.allocate(childBox);
+     }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -178,6 +178,7 @@
+     <file>ui/lumaPresentation/presentation.js</file>
+     <file>ui/lumaPresentation/layout.js</file>
+     <file>ui/lumaPresentation/safeAreas.js</file>
++    <file>ui/lumaPresentation/panelProfile.js</file>
+     <file>ui/lumaPresentation/powerButton.js</file>
+     <file>ui/lumaPresentation/powerButtonModel.js</file>
+     <file>ui/lumaPresentation/windowCarry.js</file>

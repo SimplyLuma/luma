@@ -230,6 +230,10 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Fri Dec 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Read the Shell's optional safe top and bottom heights so Android app content
+  avoids the Realme 6 Pro camera cutout in every rotation.
+
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.123
 - The sign-in prewarm follows the device profile too: handheld (KEEP_WARM=false)
   starts Android only when an Android app is opened, even with apps installed

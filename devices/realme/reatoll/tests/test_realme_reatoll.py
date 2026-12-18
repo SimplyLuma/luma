@@ -271,6 +271,73 @@ class RealmeReatoll(unittest.TestCase):
         ):
             self.assertNotIn(unpublished, self.guide)
 
+    def test_display_geometry_is_the_canonical_realme_profile(self):
+        relative = Path("config/mobile/display-geometry/realme-reatoll.json")
+        path = ROOT / relative
+        profile = json.loads(path.read_text())
+        self.assertEqual(profile["schema"], 1)
+        self.assertEqual(profile["connector"], "DSI-1")
+        self.assertEqual(profile["nativeWidth"], 1080)
+        self.assertEqual(profile["nativeHeight"], 2400)
+        self.assertEqual(
+            profile["cutouts"],
+            [
+                {"x": 0, "y": 0, "width": 253, "height": 108},
+                {"x": 987, "y": 0, "width": 93, "height": 93},
+                {"x": 0, "y": 2307, "width": 93, "height": 93},
+                {"x": 987, "y": 2307, "width": 93, "height": 93},
+            ],
+        )
+        self.assertEqual(list((ROOT / "config").rglob(path.name)), [path])
+        self.assertFalse(
+            (ROOT / "src/luma-reatoll-platform/root/usr/share/luma/display-geometry.json").exists()
+        )
+
+    def test_platform_package_installs_and_verifies_that_profile(self):
+        spec = (ROOT / "packaging/rpm/luma-reatoll-platform.spec").read_text()
+        script = (ROOT / "scripts/mobile/build-reatoll-platform.sh").read_text()
+        profile = json.loads(
+            (ROOT / "config/mobile/display-geometry/realme-reatoll.json").read_text()
+        )
+        self.assertIn("Source1:        reatoll-display-geometry.json", spec)
+        self.assertIn("BuildRequires:  diffutils", spec)
+        self.assertIn(
+            "install -D -m 0644 %{SOURCE1} "
+            "%{buildroot}/usr/share/luma/display-geometry.json",
+            spec,
+        )
+        self.assertIn("\n/usr/share/luma/display-geometry.json\n", spec)
+        self.assertIn(
+            "cmp -s %{SOURCE1} %{buildroot}/usr/share/luma/display-geometry.json",
+            spec,
+        )
+        for rect in profile["cutouts"]:
+            self.assertIn(f"grep -qF '{json.dumps(rect)}'", spec)
+
+        self.assertIn(
+            "geometry=$repo_root/config/mobile/display-geometry/realme-reatoll.json",
+            script,
+        )
+        self.assertIn(
+            'install -m 0644 "$geometry" '
+            '"$topdir/SOURCES/reatoll-display-geometry.json"',
+            script,
+        )
+        self.assertIn(
+            'cmp -s "$geometry" "$payload_dir/usr/share/luma/display-geometry.json"',
+            script,
+        )
+        self.assertIn("DISPLAY_GEOMETRY_SHA256=", script)
+        self.assertIn("cpio cmp gcc", script)
+        self.assertIn("dbus-devel diffutils gcc", script)
+
+    def test_platform_changelog_uses_the_merge_release_token(self):
+        spec = (ROOT / "packaging/rpm/luma-reatoll-platform.spec").read_text()
+        release = re.search(r"^Release:\s*(\S+)", spec, re.MULTILINE)
+        self.assertIsNotNone(release)
+        self.assertNotIn("@RELEASE@", release.group(1))
+        self.assertIn(" - 0.7.1-@RELEASE@\n", spec)
+
 
 if __name__ == "__main__":
     unittest.main()

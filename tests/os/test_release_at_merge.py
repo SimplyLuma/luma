@@ -446,6 +446,16 @@ class Workflows(unittest.TestCase):
         other = 'assets/icon-theme/Prairie/symbolic/actions/example-symbolic.svg'
         self.assertEqual(pr.sources_changed(found['luma-developer-platform'], tree, tree, [other]), [])
 
+    def test_reatoll_platform_owns_its_build_sources_and_display_profile(self):
+        tree = pr.Tree(ROOT, None)
+        package = pr.packages(tree)['luma-reatoll-platform']
+        for path in ('scripts/mobile/build-reatoll-platform.sh',
+                     'src/luma-reatoll-platform/root/usr/sbin/luma-mobile-profile',
+                     'config/mobile/display-geometry/realme-reatoll.json'):
+            self.assertEqual(pr.sources_changed(package, tree, tree, [path]), [path])
+        other = 'config/mobile/display-geometry/other-device.json'
+        self.assertEqual(pr.sources_changed(package, tree, tree, [other]), [])
+
     def test_every_rpm_build_records_its_candidate(self):
         for path in ram.workflow_paths(ROOT):
             text = (ROOT / path).read_text()

@@ -81,8 +81,10 @@ Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
 Source0:        reatoll-platform.tar
+Source1:        reatoll-display-geometry.json
 # BuildArch: noarch dropped: the kit still ships aarch64 ELF binaries (rpm 6 hard-fails ELF in noarch)
 BuildRequires:  dbus-devel
+BuildRequires:  diffutils
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  pkgconf-pkg-config
@@ -171,6 +173,7 @@ cc $CFLAGS -I$q6dir/tinyalsa/include -o q6voiced $(pkg-config --cflags dbus-1) \
 
 %install
 cp -a root/. %{buildroot}/
+install -D -m 0644 %{SOURCE1} %{buildroot}/usr/share/luma/display-geometry.json
 # Explicit /usr/sbin: the platform tree and %files use the legacy alias
 # paths (they resolve through the usr-merge symlink on the target).
 install -m 0755 gnssmon qraw nmea-sock q6voiced %{buildroot}/usr/sbin/
@@ -201,6 +204,18 @@ chmod 0755 %{buildroot}/usr/sbin/luma-mobile-profile
 # Negative pins must use the if/exit form: the shell ! exemption keeps
 # bare "! grep" from ever failing the build even under set -e.
 set -e
+# The Shell reads this exact canonical profile; pin its identity, measured
+# Realme geometry and file mode at the RPM boundary.
+cmp -s %{SOURCE1} %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '"schema": 1' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '"connector": "DSI-1"' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '"nativeWidth": 1080' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '"nativeHeight": 2400' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '{"x": 0, "y": 0, "width": 253, "height": 108}' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '{"x": 987, "y": 0, "width": 93, "height": 93}' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '{"x": 0, "y": 2307, "width": 93, "height": 93}' %{buildroot}/usr/share/luma/display-geometry.json
+grep -qF '{"x": 987, "y": 2307, "width": 93, "height": 93}' %{buildroot}/usr/share/luma/display-geometry.json
+test "$(stat -c '%a' %{buildroot}/usr/share/luma/display-geometry.json)" = 644
 # Haptics use feedbackd's native device-theme lookup: the kernel's
 # realme,reatoll compatible selects this file and merges its tuned quiet
 # profile over stock default. No named-theme dconf default or feedbackd patch.
@@ -525,6 +540,7 @@ if command -v dconf >/dev/null 2>&1; then
 fi
 
 %files
+/usr/share/luma/display-geometry.json
 /usr/share/feedbackd/themes/realme,reatoll.json
 %config(noreplace) /etc/dconf/db/luma.d/03-luma-icons
 %{_unitdir}/fprintd.service.d/52-reatoll-goodixqsee-tuning.conf
@@ -673,6 +689,10 @@ fi
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Fri Dec 18 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-@RELEASE@
+- Install the canonical Realme 6 Pro display-cutout profile for the Shell and
+  verify its identity, measured camera/corner geometry and payload hash.
+
 * Fri Dec 18 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.7.1-9.luma.1
 - Make the on-screen keyboard button pulse perceptible on reatoll: real
   Shell key testing showed the native 20 ms, 0.8-strength pulse was not

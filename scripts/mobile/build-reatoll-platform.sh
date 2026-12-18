@@ -15,6 +15,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 output_dir=${1:-$repo_root/build/mobile/reatoll/platform}
 platform_src=$repo_root/src/luma-reatoll-platform
 spec=$repo_root/packaging/rpm/luma-reatoll-platform.spec
+geometry=$repo_root/config/mobile/display-geometry/realme-reatoll.json
 
 die() {
   printf 'error: %s\n' "$*" >&2
@@ -27,13 +28,14 @@ die() {
 . /etc/os-release
 [ "${ID:-}:${VERSION_ID:-}" = fedora:44 ] || die 'platform build requires Fedora 44'
 
-for command in cpio gcc make rpm rpm2cpio rpmbuild sha256sum tar pkg-config; do
+for command in cpio cmp gcc make rpm rpm2cpio rpmbuild sha256sum tar pkg-config; do
   command -v "$command" >/dev/null || die "missing build command: $command"
 done
-for package in dbus-devel gcc make pkgconf-pkg-config systemd-rpm-macros; do
+for package in dbus-devel diffutils gcc make pkgconf-pkg-config systemd-rpm-macros; do
   rpm -q "$package" >/dev/null || die "missing build dependency: $package"
 done
 [ -f "$spec" ] || die "missing package spec: $spec"
+[ -f "$geometry" ] || die "missing canonical display geometry: $geometry"
 [ -d "$platform_src/root" ] || die "missing platform source tree: $platform_src/root"
 [ ! -e "$output_dir" ] || die 'refusing to replace existing output: $output_dir'
 [ ! -e "$platform_src/reatoll-platform.tar" ] || die 'a committed tar must not exist: docs/devices.md keeps src/ source-only'
@@ -53,6 +55,7 @@ trap cleanup EXIT
 # SOURCES - never into src/.
 tar --sort=name --owner=0 --group=0 --numeric-owner -C "$platform_src" \
   -cf "$topdir/SOURCES/reatoll-platform.tar" root
+install -m 0644 "$geometry" "$topdir/SOURCES/reatoll-display-geometry.json"
 install -m 0644 "$spec" "$topdir/SPECS/"
 
 rpmbuild -ba \
@@ -74,6 +77,8 @@ for binary in gnssmon qraw nmea-sock q6voiced; do
   [ -x "$payload_dir/usr/sbin/$binary" ] || die "missing built binary: $binary"
 done
 [ -x "$payload_dir/usr/sbin/luma-mobile-profile" ] || die 'missing run-time profile generator'
+cmp -s "$geometry" "$payload_dir/usr/share/luma/display-geometry.json" || \
+  die 'RPM display geometry differs from the canonical Realme profile'
 if find "$payload_dir" -name '*.nmconnection' | grep -q .; then
   die 'a committed NM connection must not be shipped'
 fi
@@ -84,6 +89,7 @@ fi
   printf 'FEDORA_RELEASE=44\n'
   printf 'ARCHITECTURE=aarch64\n'
   printf 'SPEC_SHA256=%s\n' "$(sha256sum "$spec" | awk '{print $1}')"
+  printf 'DISPLAY_GEOMETRY_SHA256=%s\n' "$(sha256sum "$geometry" | awk '{print $1}')"
   for rpm_path in "$topdir"/RPMS/aarch64/*.rpm; do
     printf 'RPM_SHA256:%s=%s\n' "$(basename "$rpm_path")" "$(sha256sum "$rpm_path" | awk '{print $1}')"
   done

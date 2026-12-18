@@ -8,9 +8,9 @@ import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {panelProgress, panelSnap, peekPull, statusPullZone} from './layout.js';
+import {handheldOptionsCompact, panelProgress, panelSnap, peekPull, statusPullZone} from './layout.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
-import {statusInsets} from './safeAreas.js';
+import {statusInsets, surfaceInsets} from './safeAreas.js';
 import {smoothOffscreenSampling} from 'resource:///org/gnome/shell/ui/iconMask.js';
 import {PopupAnimation} from 'resource:///org/gnome/shell/ui/boxpointer.js';
 
@@ -125,7 +125,8 @@ export class HandheldOptions {
         if (this._resizeKey === key) return;
         // Compact displays use the full available page; larger Tablet displays
         // retain the shared anchored menu. Controls and detail models are shared.
-        const compact = monitor.width / scale <= 700;
+        const compact = handheldOptionsCompact(monitor.width / scale,
+            this.home.mode, this.home._displayGeometry);
         this._setFooterPinned(compact);
         const mobile = compact && this.home.mode === 'mobile';
         if (mobile) this.menu.box.add_style_class_name('luma-mobile-options');
@@ -137,17 +138,26 @@ export class HandheldOptions {
         if (compact) this.menu.box.add_style_class_name('lumaui-compact-options');
         if (this.menu._pageScroll) this.menu._pageScroll.vscrollbar_policy = compact
             ? St.PolicyType.EXTERNAL : this.original.detailScrollPolicy;
-        const width = compact ? monitor.width / scale - 32
-            : Math.max(160, Math.min(338, monitor.width / scale - 48));
-        const height = Math.max(120, monitor.height / scale - 32);
+        const logical = {width: monitor.width / scale, height: monitor.height / scale};
+        const width = compact ? logical.width - 32
+            : Math.max(160, Math.min(338, logical.width - 48));
+        const height = Math.max(120, logical.height - 32);
+        const basePadding = mobile ? 15 : 16;
+        const bodySafe = compact ? surfaceInsets(this.home._displayGeometry, logical,
+            {x: 0, y: 44, width: logical.width, height: Math.max(0, logical.height - 44)}, 0, 8)
+            : {left: 0, right: 0, bottom: 0};
+        const padLeft = Math.max(basePadding, Math.ceil(bodySafe.left));
+        const padRight = Math.max(basePadding, Math.ceil(bodySafe.right));
+        const padBottom = Math.max(basePadding, Math.ceil(bodySafe.bottom));
         this.menu.box.set_style([this.original.style,
             `width: ${width}px; min-width: 0; max-width: ${width}px;`,
-            compact ? `height: ${height}px; padding: ${mobile ? 15 : 16}px; border-width: ${mobile ? 1 : 0}px; margin: 0; border-radius: 0; box-shadow: none;` : null].filter(Boolean).join('; '));
+            compact ? `height: ${height}px; padding: ${basePadding}px ${padRight}px ${padBottom}px ${padLeft}px; border-width: ${mobile ? 1 : 0}px; margin: 0; border-radius: 0; box-shadow: none;` : null].filter(Boolean).join('; '));
         this.scroll.y_expand = true;
-        this.scroll.set_style(`max-height: ${compact ? height : Math.max(120, monitor.height / scale - 112)}px;`);
+        const bottomExtra = compact ? Math.max(0, padBottom - basePadding) : 0;
+        this.scroll.set_style(`max-height: ${compact ? Math.max(80, height - bottomExtra) : Math.max(120, monitor.height / scale - 112)}px;`);
         if (compact && this.menu._lumaHeader) {
             const safe = statusInsets(this.home._displayGeometry, monitor, 44 * scale, 16 * scale, 8 * scale);
-            this.menu._lumaHeader.set_style(`padding: 0 ${Math.max(0, safe.right / scale - (mobile ? 15 : 16))}px 0 ${Math.max(0, safe.left / scale - (mobile ? 15 : 16))}px;`);
+            this.menu._lumaHeader.set_style(`padding: 0 ${Math.max(0, safe.right / scale - padRight)}px 0 ${Math.max(0, safe.left / scale - padLeft)}px;`);
         } else this.menu._lumaHeader?.set_style(this.original.headerStyle);
         const pointer = this.menu._boxPointer;
         if (compact) {

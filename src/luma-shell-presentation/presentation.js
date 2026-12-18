@@ -19,7 +19,7 @@ import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, earlierToolkit, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
     visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
-import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
+import {areaSurfaceInsets, bottomCornerClearance, displayProfileFromState, edgeInsets, readDisplayProfiles, statusInsets, surfaceInsets} from './safeAreas.js';
 import {CallTakeover} from './incomingCall.js';
 import {reconcileGrid} from './grid.js';
 import {HomeEditor} from './homeEditor.js';
@@ -533,11 +533,26 @@ export class Presentation {
         this._tv.setActive(tv);
     }
 
+    // Shared chrome reads the same geometry as Home. Invalidate it both when
+    // a monitor change clears the old transform and when the new reply arrives.
+    _displayGeometryChanged() {
+        Main.panel?.queue_relayout();
+        Main.keyboard?._keyboard?._relayout();
+        // The unlock layout manager belongs to the stack, not the outer dialog.
+        Main.screenShield?._dialog?._stack?.queue_relayout();
+        Main.screenShield?._dialog?.queue_relayout();
+        this._queueRebuild();
+    }
+
     // Runs on every monitor change: the primary display's connector picks its
     // profile (a foldable switches panels), and the transform is re-read.
     _refreshDisplayGeometry() {
-        if (!this._displayProfiles) return;
         const serial = ++this._displayGeometrySerial;
+        if (this._displayGeometry) {
+            this._displayGeometry = null;
+            this._displayGeometryChanged();
+        }
+        if (!this._displayProfiles) return;
         Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
             'org.gnome.Mutter.DisplayConfig', 'GetCurrentState', null, null,
             Gio.DBusCallFlags.NONE, 3000, this._cancellable, (bus, result) => {
@@ -545,16 +560,13 @@ export class Presentation {
                     const state = bus.call_finish(result).deep_unpack();
                     if (this._destroyed || serial !== this._displayGeometrySerial) return;
                     const monitor = Main.layoutManager.primaryMonitor;
-                    const logical = state[2].find(entry => entry[0] === monitor?.x && entry[1] === monitor?.y);
-                    const connector = logical?.[5]?.[0]?.[0];
-                    const native = state[1].find(entry => entry[0][0] === connector);
-                    const builtIn = native?.[2]?.['is-builtin']?.deep_unpack?.() ?? false;
-                    const profile = selectDisplayProfile(this._displayProfiles, connector, builtIn, logical?.[3] ?? 0);
+                    const profile = displayProfileFromState(this._displayProfiles, state, monitor);
                     if (JSON.stringify(profile) === JSON.stringify(this._displayGeometry)) return;
                     this._displayGeometry = profile;
-                    this._queueRebuild();
+                    this._displayGeometryChanged();
                 } catch (error) {
-                    if (!this._destroyed) console.warn(`Display exclusion transform unavailable: ${error.message}`);
+                    if (!this._destroyed && serial === this._displayGeometrySerial)
+                        console.warn(`Display exclusion transform unavailable: ${error.message}`);
                 }
             });
     }
@@ -1362,7 +1374,19 @@ export class Presentation {
         // when its application asked. LumaUI drops its frame on that word; a
         // Shell that makes every window fullscreen does not say it.
         const clientFullscreen = typeof Meta.Window.prototype.get_client_fullscreen === 'function';
-        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom, clientFullscreen})}\n`;
+        // Keep the visible bar heights unchanged. Optional safe heights let
+        // Android's existing top/bottom ABI clear a rotated camera without
+        // redefining the portal's status-height and gesture-height keys.
+        let safeTop = top, safeBottom = bottom;
+        const display = Main.layoutManager.primaryMonitor;
+        if (this.mode !== 'desktop' && display) {
+            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            const edges = edgeInsets(this._displayGeometry,
+                {width: display.width / scale, height: display.height / scale}, 8);
+            safeTop = Math.max(top, Math.ceil(edges.top));
+            safeBottom = Math.max(bottom, Math.ceil(edges.bottom));
+        }
+        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom, safeTop, safeBottom, clientFullscreen})}\n`;
         if (text === this._publishedBars) return;
         try {
             const directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'luma-shell']);
@@ -1503,12 +1527,20 @@ export class Presentation {
             lip._place();
         }
         this._setHandheldQuickOptions(true);
+        const displayLogical = {width: display.width / scale, height: display.height / scale};
+        const gestureSafe = surfaceInsets(this._displayGeometry, displayLogical,
+            {x: 0, y: displayLogical.height - GESTURE_HEIGHT, width: displayLogical.width,
+                height: GESTURE_HEIGHT}, 0, 8);
         this._gestureBar.set_position(display.x, display.y + display.height - GESTURE_HEIGHT * scale);
         this._gestureBar.set_size(display.width, GESTURE_HEIGHT * scale);
+        this._gestureBar.set_style(this._displayGeometry?.cutouts.length
+            ? `padding: 0 ${Math.ceil(gestureSafe.right)}px 0 ${Math.ceil(gestureSafe.left)}px;` : null);
         this._publishBars(STATUS_HEIGHT, GESTURE_HEIGHT);
         this._apps = this._catalog();
+        const safeArea = {profile: this._displayGeometry, monitor: displayLogical,
+            offset: {x: (monitor.x - display.x) / scale, y: (monitor.y - display.y) / scale}};
         this._layout = homeLayout(monitor.width / scale, monitor.height / scale,
-            this.mode, this._apps.length, {}, this._homePreferences(), this._density);
+            this.mode, this._apps.length, {}, this._homePreferences(), this._density, safeArea);
         this._homeIconSize = this._layout.iconSize ?? 60;
         if (this._layout.compact) this._home.add_style_class_name('compact-home');
         else this._home.remove_style_class_name('compact-home');
@@ -1531,7 +1563,7 @@ export class Presentation {
             homeLayout(display.width / scale, display.height / scale, this.mode, this._apps.length, metrics,
                 this._homePreferences(), this._density).inset;
         const layout = homeLayout(monitor.width / scale, monitor.height / scale,
-            this.mode, this._apps.length, metrics, this._homePreferences(), this._density);
+            this.mode, this._apps.length, metrics, this._homePreferences(), this._density, safeArea);
         this._layout = layout;
         this._homeIconSize = layout.iconSize ?? 60;
         const safe = statusInsets(this._displayGeometry, display, STATUS_HEIGHT * scale,
@@ -1583,7 +1615,7 @@ export class Presentation {
                     item.set_style(`font-size: ${layout.widgetFontSize}px;`);
                 pageView.add_child(item);
                 const inset = record.kind === 'widget' ? (layout.compact ? 3 : (host.gap ?? 12) / 2) : 0;
-                item.set_position((layout.inset + (rtl ? layout.columns - record.x - record.w : record.x) * cellWidth + inset) * scale,
+                item.set_position(((layout.contentX ?? layout.inset) + (rtl ? layout.columns - record.x - record.w : record.x) * cellWidth + inset) * scale,
                     (gridTop + record.y * layout.rowHeight + inset) * scale);
                 item.set_size((cellWidth * record.w - inset * 2) * scale,
                     (layout.rowHeight * record.h - 8 - inset * 2) * scale);
@@ -1596,7 +1628,7 @@ export class Presentation {
         this._strip.connect('notify::translation-x', () => this._syncPageViews(this._paintedPage()));
         this._strip.translation_x = this._pageOffset(this._page);
         this._syncPageViews(this._page);
-        this._buildDock({...monitor, x: 0, y: 0});
+        this._buildDock({...monitor, x: 0, y: 0}, this._home, false, safeArea);
         this._buildPageIndicators(monitor);
         this._pageSwipe.enabled = this._home.visible && layout.pages > 1;
         this._editor.setEditing(this._editor.editing);
@@ -1657,10 +1689,18 @@ export class Presentation {
             page.set_position((rtl ? this._layout.pages - 1 - index : index) * monitor.width, 0));
     }
 
-    _buildDock(monitor, host = this._home, draggable = false) {
+    _buildDock(monitor, host = this._home, draggable = false, safeArea = null) {
         const scale = this._scale;
         const ids = this._state?.favorites ?? [];
-        const available = Math.max(46, monitor.width / scale - 40);
+        const local = {width: monitor.width / scale, height: monitor.height / scale};
+        const area = safeArea ?? {profile: this._displayGeometry, monitor: local};
+        const bottomBand = this._layout?.compact ? this._layout.bottom : 156;
+        const safe = areaSurfaceInsets(area,
+            {x: 0, y: Math.max(0, local.height - bottomBand), width: local.width,
+                height: Math.min(local.height, bottomBand)}, local, 0, 8);
+        const edgeLeft = Math.max(20, Math.ceil(safe.left));
+        const edgeRight = Math.max(20, Math.ceil(safe.right));
+        const available = Math.max(46, local.width - edgeLeft - edgeRight);
         // Keep targets at least 44px on narrow devices. Extra favorites remain
         // available on Home; every visible tile has the same surrounding gap.
         const slots = Math.max(1, Math.min(5, Math.floor((available - 8) / 52)));
@@ -1690,7 +1730,8 @@ export class Presentation {
         dock.add_child(search);
         host.add_child(dock);
         dock.set_size(width * scale, height * scale);
-        dock.set_position((monitor.width - width * scale) / 2, monitor.height - (height + (compact ? this._layout.dockBottom : 20)) * scale);
+        dock.set_position((edgeLeft + (available - width) / 2) * scale,
+            monitor.height - (height + (compact ? this._layout.dockBottom : 20)) * scale);
     }
 
     _changePage(delta) {

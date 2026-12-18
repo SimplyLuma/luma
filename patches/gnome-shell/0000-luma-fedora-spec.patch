@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,486 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,489 @@
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -410,6 +410,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1442:      0442-dates-follow-the-locale.patch
 +Patch1443:      0443-dash-auto-hide.patch
 +Patch1444:      0444-maximized-fill-screen.patch
++Patch1445:      0445-greeter-display-exclusions-all-rotations.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -498,10 +499,12 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9102:     window-carry.js
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source9103:     luma-po-pt_BR.po
++Source9104:     panelProfile.js
++Source9105:     cutout-greeter-policy.js
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,6 +551,9 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,6 +554,9 @@
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -511,7 +514,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  # for rst2man
  BuildRequires:  python3-docutils
-@@ -90,6 +573,18 @@ Conflicts: %{name} < 48~rc-5
+@@ -90,6 +576,18 @@
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -530,7 +533,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +683,74 @@ BuildArch: noarch
+@@ -189,8 +687,75 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -558,6 +561,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9026} js/ui/lumaPresentation/launcherFolders.css
 +cp %{SOURCE9027} js/ui/lumaPresentation/launcher.svg
 +cp %{SOURCE9028} js/ui/lumaPresentation/safeAreas.js
++cp %{SOURCE9104} js/ui/lumaPresentation/panelProfile.js
 +cp %{SOURCE9029} js/ui/lumaPresentation/powerButton.js
 +cp %{SOURCE9097} js/ui/lumaPresentation/powerButtonModel.js
 +cp %{SOURCE9035} js/ui/lumaPresentation/incomingCall.js
@@ -605,7 +609,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +768,50 @@ BuildArch: noarch
+@@ -208,9 +773,51 @@
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -629,6 +633,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9005} js/ui/lumaAndroidActivation.js
 +gjs -m %{SOURCE9006} js/ui/shellDBus.js
 +gjs -m %{SOURCE9033} js/ui/lumaPresentation/keycap.js js/ui/keyboard.js js/gdm/loginDialog.js js/gdm/authPrompt.js
++gjs -m %{SOURCE9105} js/ui/lumaPresentation/safeAreas.js js/ui/lumaPresentation/panelProfile.js js/ui/keyboard.js js/ui/panel.js js/ui/prairieLogin.js js/gdm/loginDialog.js js/ui/unlockDialog.js js/js-resources.gresource.xml js/ui/lumaPresentation/presentation.js
 +gjs -m %{SOURCE9041} js/ui/lumaPresentation/tvKeyboard.js js/ui/lumaPresentation/tvTokens.js js/ui/keyboard.js
 +gjs -m %{SOURCE9044} js/ui/lumaPresentation/tvInputModel.js js/ui/lumaPresentation/tvTokens.js js/ui/lumaPresentation/tvInput.js js/ui/lumaPresentation/tv.js js/ui/lumaPresentation/tvPointer.js
 +gjs -m %{SOURCE9047} js/ui/lumaPresentation/tvDialogsModel.js js/ui/lumaPresentation/tvTokens.js js/ui/lumaPresentation/tvDialogs.js js/ui/lumaPresentation/tv.js js/ui/lumaPresentation/tvInput.js
@@ -656,7 +661,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +819,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +825,7 @@
  %endif
  
  %files -f %{name}.lang
@@ -665,7 +670,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +851,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +857,11 @@
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -677,10 +682,14 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +878,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +884,40 @@
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
++* Fri Dec 18 2026 Project Luma <builds@project-luma.local> - 50.3-@RELEASE@
++- Keep Home, Quick Options, notifications, the greeter and Android window
++  insets clear of the Realme 6 Pro dual-camera cutout in every rotation.
++
 +* Tue Dec 15 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.253
 +- Quick Options: a Torch toggle with a brightness slider on devices with a torch or flash LED.
 +

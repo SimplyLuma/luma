@@ -24,7 +24,7 @@ export async function testEditor(presentation, mode, check, sleep) {
         return item;
     };
     const point = (x, y) => ({
-        x: (presentation._layout.inset + (x + .5) *
+        x: ((presentation._layout.contentX ?? presentation._layout.inset) + (x + .5) *
             presentation._layout.contentWidth / presentation._grid.columns) * presentation._scale,
         y: (presentation._layout.top + (y + .5) * presentation._layout.rowHeight) * presentation._scale,
     });
