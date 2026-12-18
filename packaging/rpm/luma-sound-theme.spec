@@ -1,6 +1,6 @@
 Name:           luma-sound-theme
 Version:        0.1.0
-Release:        2.luma.1%{?dist}
+Release:        2.luma.2%{?dist}
 Summary:        Project Luma event sound theme
 License:        MPL-2.0 AND Apache-2.0 AND CC-BY-SA-4.0
 BuildArch:      noarch
@@ -98,7 +98,7 @@ fi
 %{_datadir}/glib-2.0/schemas/10_luma-sound-theme.gschema.override
 
 %changelog
-* Thu Dec 17 2026 Davide Ariel Rossolato <arielrossolato@gmail.com> - 0.1.0-@RELEASE@
+* Thu Dec 17 2026 Davide Ariel Rossolato <arielrossolato@gmail.com> - 0.1.0-2.luma.2
 - Add original button press and release sounds to the Luma theme.
 - Refresh the theme and GLib schema caches on install and removal.
 * Thu Sep 17 2026 Project Luma <builds@project-luma.local> - 0.1.0-2.luma.1
