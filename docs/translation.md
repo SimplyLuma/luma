@@ -21,7 +21,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Component | Domain | Languages |
 |---|---|---|
 | First-time setup (`src/luma-setup`) | `luma-setup` | pt_BR (draft, unreviewed) |
-| Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pt_BR (draft, unreviewed) |
+| Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pl, pt_BR (draft, unreviewed) |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pt_BR (draft, unreviewed) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
