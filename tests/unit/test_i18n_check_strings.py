@@ -58,6 +58,17 @@ class CheckStrings(unittest.TestCase):
         self.assertEqual(unmarked, ["Choose a photo", "Done"])
         self.assertEqual(marked, ["Password for {network}", "Set up this Luma", "Time zone"])
 
+    def test_python_fstring_is_read_whole(self):
+        source = ('def page(n, account):\n'
+                  '    label(f"{n} app{\'s\' if n != 1 else \'\'}")\n'
+                  '    label(f"@{account}")\n'
+                  '    log.info(f"{n} apps chosen")\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "page.py"
+            path.write_text(source, encoding="utf-8")
+            found = check.python_strings(path)
+        self.assertEqual([(line, marked) for line, _text, marked in found], [(2, False)])
+
     def test_patch_added_js_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "0001-x.patch"

@@ -395,6 +395,13 @@ msgstr ""
 msgid "Your files, photos and messages, on every device."
 msgstr ""
 
+#: luma_setup/sheet.py:1521 luma_setup/welcome.py:312 luma_setup/welcome.py:331
+#, python-brace-format
+msgid "{count} app"
+msgid_plural "{count} apps"
+msgstr[0] ""
+msgstr[1] ""
+
 #: luma_setup/sheet.py:1511 luma_setup/welcome.py:314
 msgid "Clear"
 msgstr ""

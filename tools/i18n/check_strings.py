@@ -107,10 +107,17 @@ def python_strings(path: Path) -> list[tuple[int, str, bool]]:
                 docstrings.add(body[0].value)
     found = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or node in docstrings:
-            continue
-        text = node.value
-        if not looks_human(text):
+        if isinstance(node, ast.JoinedStr):
+            # an f-string reads as one text: f"{n} app{s}" is "{n} app{n}", a count a person sees
+            text = "".join(v.value if isinstance(v, ast.Constant) else "{n}" for v in node.values)
+            if not (looks_human(text) or re.search(r"\{n\} [A-Za-z]{2,}", text)):
+                continue
+        elif (isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in docstrings
+              and not isinstance(parents.get(node), ast.JoinedStr)):
+            text = node.value
+            if not looks_human(text):
+                continue
+        else:
             continue
         line = lines[node.lineno - 1] if node.lineno <= len(lines) else ""
         if line.rstrip().endswith("# i18n: ignore"):

@@ -399,6 +399,13 @@ msgstr "Entrar com um código"
 msgid "Your files, photos and messages, on every device."
 msgstr "Seus arquivos, fotos e mensagens em todos os dispositivos."
 
+#: luma_setup/sheet.py:1521 luma_setup/welcome.py:312 luma_setup/welcome.py:331
+#, python-brace-format
+msgid "{count} app"
+msgid_plural "{count} apps"
+msgstr[0] "{count} app"
+msgstr[1] "{count} apps"
+
 #: luma_setup/sheet.py:1511 luma_setup/welcome.py:314
 msgid "Clear"
 msgstr "Limpar"

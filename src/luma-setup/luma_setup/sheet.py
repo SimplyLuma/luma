@@ -1518,8 +1518,8 @@ class SetupWindow(Gtk.ApplicationWindow):
             ids = [a["id"] for a in group["apps"]]
             every = all(i in self.chosen for i in ids)
             head = box(box(label(group["name"], "su-gn"),
-                           label(f"{len(ids)} app{'s' if len(ids) != 1 else ''}", "su-ge"), vertical=True,
-                           hexpand=True),
+                           label(ngettext("{count} app", "{count} apps", len(ids)).format(count=len(ids)), "su-ge"),
+                           vertical=True, hexpand=True),
                        button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all_apps(ids, every)),
                        spacing=10, css=("su-ghead",))
