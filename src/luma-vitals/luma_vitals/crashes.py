@@ -66,6 +66,14 @@ LAUNCH_FAILURE_MESSAGE_ID = "5b3c0f1e9d7a4c2b8e6f41a07d93c2e5"
 LAUNCH_FAILURE_FIELDS = ("LUMA_APPLICATION_ID", "LUMA_APPLICATION_NAME", "LUMA_LAUNCH_FAILURE", "LUMA_MISSING",
                          "LUMA_EXIT_STATUS", "LUMA_SIGNAL", "LUMA_SECONDS", "LUMA_STDERR")
 CHECK_SECONDS = 120
+#: luma-vitals-lid-guard's record of the last time it hibernated or powered off
+#: a computer that could not stay asleep with its lid closed.
+LID_GUARD_RECORD = Path("/var/lib/luma-vitals-lid-guard/last-action.json")
+#: An older record is history, not news.
+LID_GUARD_MAX_AGE = 7 * 86400
+LID_GUARD_REASONS = {"wake-loop": "it kept waking up instead of sleeping",
+                     "no-sleep": "it could not go to sleep",
+                     "heat": "it was getting too hot"}
 
 Runner = Callable[[list[str]], str]
 
@@ -229,13 +237,14 @@ class CrashWatch:
 
     def __init__(self, state, runner: Runner = run, uid: int | None = None,
                  pstore_root: Path = PSTORE_ARCHIVE, firmware_root: Path = FIRMWARE_ARCHIVE,
-                 boot_id: str | None = None, wtmp: Path = WTMP) -> None:
+                 boot_id: str | None = None, wtmp: Path = WTMP, lid_guard_record: Path = LID_GUARD_RECORD) -> None:
         self.state = state          # get(key) -> str | None, set(key, value)
         self.runner = runner
         self.uid = os.getuid() if uid is None else uid
         self.pstore_root = pstore_root
         self.firmware_root = firmware_root
         self.wtmp = wtmp
+        self.lid_guard_record = lid_guard_record
         if boot_id is None:
             try:
                 boot_id = BOOT_ID.read_text().strip().replace("-", "")
@@ -322,6 +331,26 @@ class CrashWatch:
                 f"{self.pstore_root}", {"boot_id": verdict.boot_id, "records": records}))
         return events
 
+    def lid_guard_events(self) -> list[Event]:
+        """The lid guard hibernated or powered off the computer: told once, at the next look."""
+        try:
+            record = json.loads(self.lid_guard_record.read_text())
+        except (OSError, ValueError):
+            return []
+        stamp = record.get("time") if isinstance(record, dict) else None
+        if not isinstance(stamp, (int, float)) or self.state.get("lid-guard-seen") == f"{stamp:.3f}":
+            return []
+        self.state.set("lid-guard-seen", f"{stamp:.3f}")
+        if time.time() - stamp > LID_GUARD_MAX_AGE:
+            return []
+        action = "hibernated" if record.get("action") == "hibernate" else "turned off"
+        why = LID_GUARD_REASONS.get(record.get("reason"), "it could not stay asleep")
+        when = time.strftime("%H:%M on %d %b", time.localtime(stamp))
+        return [Event("lid-guard-acted", "machine",
+                      f"The lid was closed and {why}, so Luma {action} the computer at {when}",
+                      {"action": record.get("action"), "reason": record.get("reason"), "time": stamp,
+                       "message": record.get("message"), "details": record.get("details")})]
+
     def crash_events(self) -> list[Event]:
         cursor = self.state.get("coredump-cursor")
         query = ["journalctl", f"MESSAGE_ID={COREDUMP_MESSAGE_ID}", "-o", "json", "--no-pager",
@@ -381,3 +410,10 @@ class CrashWatch:
         return Event("crash", unit, f"{name} crashed ({cause}); `coredumpctl info` has the backtrace",
                      {"executable": Path(_field(entry, "COREDUMP_EXE")).name, "signal": cause,
                       "cursor": _field(entry, "__CURSOR")})
+
+
+def lid_guard_notice(event: Event) -> tuple[str, str]:
+    """The notification for a lid guard event: title and body."""
+    hibernated = event.details.get("action") == "hibernate"
+    title = "Your computer hibernated to stay cool" if hibernated else "Your computer was turned off to stay cool"
+    return title, f"{event.summary}."

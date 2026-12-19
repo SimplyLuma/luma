@@ -28,6 +28,15 @@ install_data('power-guard/luma-vitals-power-guard', install_dir: get_option('lib
              install_mode: 'rwxr-xr-x')
 install_data('power-guard/luma-vitals-power-guard.service',
              install_dir: get_option('prefix') / 'lib/systemd/system')
+# Lid guard, in the same package: a computer that cannot stay asleep with its
+# lid closed (failed or instant-wake sleeps, no sleep, over its temperature
+# limit) hibernates, or powers off cleanly.
+install_data('power-guard/luma-vitals-lid-guard', install_dir: get_option('libexecdir'),
+             install_mode: 'rwxr-xr-x')
+install_data('power-guard/luma-vitals-lid-guard.service',
+             install_dir: get_option('prefix') / 'lib/systemd/system')
+install_data('power-guard/luma-vitals-lid-guard.catalog',
+             install_dir: get_option('prefix') / 'lib/systemd/catalog')
 
 # Wi-Fi power: system-wide, packaged as luma-vitals-wifi-power. 802.11 power
 # save off on mains power and while a latency hold is held (Glide, Hop, Beam,

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma Vitals: hibernate or power off a computer that cannot stay asleep with its lid closed
+Documentation=https://projectluma.org/vitals
+After=dbus.service systemd-logind.service
+
+[Service]
+ExecStart=/usr/libexec/luma-vitals-lid-guard
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUWeight=10
+MemoryMax=64M
+# The record the person's next login reads (luma-vitals, lid-guard-acted).
+StateDirectory=luma-vitals-lid-guard
+StateDirectoryMode=0755
+# Root only so logind accepts the hibernate or power-off request without a
+# session; it needs no capability and reaches nothing but the system bus.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

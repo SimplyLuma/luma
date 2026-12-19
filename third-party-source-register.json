@@ -5448,6 +5448,15 @@
     "src/luma-vitals/power-guard/luma-vitals-power-guard.service": [
       "MPL-2.0"
     ],
+    "src/luma-vitals/power-guard/luma-vitals-lid-guard": [
+      "MPL-2.0"
+    ],
+    "src/luma-vitals/power-guard/luma-vitals-lid-guard.service": [
+      "MPL-2.0"
+    ],
+    "src/luma-vitals/power-guard/luma-vitals-lid-guard.catalog": [
+      "MPL-2.0"
+    ],
     "src/luma-vitals/crash-evidence/luma-crash-evidence-intel": [
       "MPL-2.0"
     ],
@@ -9605,6 +9614,12 @@
     ],
     "tests/luma-vitals/test_power.py": [
       "Apache-2.0"
+    ],
+    "tests/luma-vitals/fake_logind.py": [
+      "MPL-2.0"
+    ],
+    "tests/luma-vitals/test_lid_guard.py": [
+      "MPL-2.0"
     ],
     "tests/luma-vitals/test_power_guard.py": [
       "MPL-2.0"

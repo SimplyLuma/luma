@@ -10,7 +10,7 @@ import time
 
 from . import power, sampler
 from .agents import RunawayAgents
-from .crashes import CHECK_SECONDS, CrashWatch
+from .crashes import CHECK_SECONDS, CrashWatch, lid_guard_notice
 from .detectors import Detectors, PowerDetectors
 from .memory_feedback import MemoryFeedback, MemoryWatch
 from .memory_policy import MemoryPolicy
@@ -61,6 +61,10 @@ def main() -> int:
             found += crashes.firmware_events()
             found += crashes.crash_events()
             found += crashes.launch_failure_events()
+            lid = crashes.lid_guard_events()
+            for event in lid:
+                bus.notify(*lid_guard_notice(event), icon="computer-symbolic")
+            found += lid
             store.add_events(found)
             for event in found:
                 journal(event)
