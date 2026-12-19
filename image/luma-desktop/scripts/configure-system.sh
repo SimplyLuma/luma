@@ -52,12 +52,15 @@ dconf update
 # log when PID 1 labels the socket itself (a phone's busybox initramfs).
 # luma_tuned runs bootc from TuneD in bootc's own domain (install_t); luma_snapd
 # grants what snapd needs to install a snap. A fresh install logs no denial.
+# luma_wine labels Wine's WoW64 tree as Fedora labels Wine's own, so 32-bit
+# Windows programs can relocate their code on the /usr overlay.
 # The rebuild regenerates the home-directory contexts from useradd's HOME; give
 # it /var/home so the image ships /var/home rules (luma-selinux-homedirs repairs
 # the same thing at boot for later local rebuilds).
 sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd
 semodule -i "$src/config/desktop/selinux/luma_esim.cil" "$src/config/desktop/selinux/luma_journal.cil" \
-  "$src/config/desktop/selinux/luma_tuned.cil" "$src/config/desktop/selinux/luma_snapd.cil"
+  "$src/config/desktop/selinux/luma_tuned.cil" "$src/config/desktop/selinux/luma_snapd.cil" \
+  "$src/config/desktop/selinux/luma_wine.cil"
 install -D -m 0644 "$src/config/desktop/useradd" /etc/default/useradd
 grep -q '^/var/home' /etc/selinux/targeted/contexts/files/file_contexts.homedirs ||
   fail 'the policy rebuild lost the /var/home home-directory contexts'
