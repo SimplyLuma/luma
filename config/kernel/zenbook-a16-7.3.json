@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-14.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-15.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -205,9 +205,13 @@
       {
         "path": "0054-drm-msm-Add-KUnit-tests-for-DisplayPort-link-failure.patch",
         "sha256": "af79b53a118020e649bf7297e8d58960ae475ca09fca169aa110e357c911b8d3"
+      },
+      {
+        "path": "0055-drm-msm-dp-Keep-the-sink-link-caps-while-they-are-re.patch",
+        "sha256": "f7b7a51ce551aa1f789ba6121af8fba74d4df63b42a41692034d176894ae428b"
       }
     ],
-    "result_tree": "2b455459bd0d447f0863a91efb652f81cf2c528b"
+    "result_tree": "b695464517cd0b55cfb87d04eb4ccd5e854aa536"
   },
   "base_config": {
     "source": "a16",

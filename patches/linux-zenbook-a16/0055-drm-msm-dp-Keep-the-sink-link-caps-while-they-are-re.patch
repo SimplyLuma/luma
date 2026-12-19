@@ -1,0 +1,300 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Fri, 18 Dec 2026 23:10:00 -0500
+Subject: [PATCH] drm/msm/dp: Keep the sink link caps while they are read again
+
+msm_dp_panel_read_dpcd() clears panel->link_info before it reads the
+DPCD, and fills it in as the reads go. msm_dp_display_check_mode() reads
+link_info without a lock from every atomic check that sets a mode on the
+output, through the bridge's mode_valid and the DPU topology. A check
+that runs while an HPD pulse has the caps read again sees no lanes and
+no rate, finds that no mode fits the link and returns MODE_BAD, and
+drm_atomic_helper_check_modeset() fails the commit with -EINVAL. A read
+that fails, as AUX reads do while a sink bounces its HPD line, leaves
+the caps cleared until the next read that succeeds, and every modeset
+of the output fails meanwhile.
+
+Read the caps into a copy and replace link_info only with complete and
+valid caps. A failed read keeps the caps of the sink read last, as an
+unplug does, so a commit that races an unplug or a replug is checked
+against them. A new sink still replaces every field.
+
+msm_dp_panel_link_caps tests a read, a failed read, the caps seen from
+the AUX transfers of a second read, and a new sink with fewer lanes and
+a lower rate.
+---
+ drivers/gpu/drm/msm/dp/dp_panel.c      |  41 +++++--
+ drivers/gpu/drm/msm/dp/dp_panel_test.c | 154 +++++++++++++++++++++++++
+ 2 files changed, 183 insertions(+), 12 deletions(-)
+ create mode 100644 drivers/gpu/drm/msm/dp/dp_panel_test.c
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+index 35d1d6361..04288d7c0 100644
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -224,12 +224,12 @@ static int msm_dp_panel_read_rate_table(struct msm_dp_panel_private *panel,
+  * LINK_BW_SET up to a valid MAX_LINK_RATE, so take whichever of the two
+  * reaches the higher rate, preferring LINK_BW_SET.
+  */
+-static int msm_dp_panel_read_link_rates(struct msm_dp_panel_private *panel)
++static int msm_dp_panel_read_link_rates(struct msm_dp_panel_private *panel,
++					struct msm_dp_link_info *link_info)
+ {
+ 	static const u8 bw_codes[] = {
+ 		DP_LINK_BW_1_62, DP_LINK_BW_2_7, DP_LINK_BW_5_4, DP_LINK_BW_8_1,
+ 	};
+-	struct msm_dp_link_info *link_info = &panel->msm_dp_panel.link_info;
+ 	const u8 *dpcd = panel->msm_dp_panel.dpcd;
+ 	struct msm_dp_link *link = panel->link;
+ 	unsigned int bw_rates[ARRAY_SIZE(bw_codes)];
+@@ -314,19 +314,21 @@ static int msm_dp_panel_read_link_rates(struct msm_dp_panel_private *panel)
+ 	return 0;
+ }
+ 
+-static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel, bool is_edp)
++/*
++ * Read the sink's link caps into @link_info, which starts out empty, so
++ * nothing read from an earlier sink carries over to this one.
++ */
++static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel, bool is_edp,
++				  struct msm_dp_link_info *link_info)
+ {
+ 	int rc, max_lttpr_lanes;
+ 	struct msm_dp_panel_private *panel;
+-	struct msm_dp_link_info *link_info;
+ 	struct msm_dp_link *link;
+ 	u8 *dpcd, major, minor;
+ 
+ 	panel = container_of(msm_dp_panel, struct msm_dp_panel_private, msm_dp_panel);
+ 	dpcd = msm_dp_panel->dpcd;
+-	link_info = &msm_dp_panel->link_info;
+ 
+-	/* Nothing read from an earlier sink may carry over to this one */
+ 	memset(link_info, 0, sizeof(*link_info));
+ 
+ 	rc = drm_dp_read_dpcd_caps(panel->aux, dpcd);
+@@ -343,7 +345,7 @@ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel, bool is_edp
+ 		   link->max_dp_lanes, link->max_dp_link_rate);
+ 
+ 	max_lttpr_lanes = drm_dp_lttpr_max_lane_count(link->lttpr_common_caps);
+-	rc = msm_dp_panel_read_link_rates(panel);
++	rc = msm_dp_panel_read_link_rates(panel, link_info);
+ 	if (rc)
+ 		return rc;
+ 
+@@ -396,6 +398,7 @@ static u32 msm_dp_panel_get_supported_bpp(struct msm_dp_panel *msm_dp_panel,
+ int msm_dp_panel_read_link_caps(struct msm_dp_panel *msm_dp_panel,
+ 				struct drm_connector *connector)
+ {
++	struct msm_dp_link_info link_info;
+ 	int rc, bw_code;
+ 	int count;
+ 	struct msm_dp_panel_private *panel;
+@@ -408,21 +411,32 @@ int msm_dp_panel_read_link_caps(struct msm_dp_panel *msm_dp_panel,
+ 	panel = container_of(msm_dp_panel, struct msm_dp_panel_private, msm_dp_panel);
+ 
+ 	rc = msm_dp_panel_read_dpcd(msm_dp_panel,
+-				    connector->connector_type == DRM_MODE_CONNECTOR_eDP);
++				    connector->connector_type == DRM_MODE_CONNECTOR_eDP,
++				    &link_info);
+ 	if (rc) {
+ 		DRM_ERROR("read dpcd failed %d\n", rc);
+ 		return rc;
+ 	}
+ 
+-	bw_code = drm_dp_link_rate_to_bw_code(msm_dp_panel->link_info.rate);
++	bw_code = drm_dp_link_rate_to_bw_code(link_info.rate);
+ 	if (!is_link_rate_valid(bw_code) ||
+-			!is_lane_count_valid(msm_dp_panel->link_info.num_lanes) ||
++			!is_lane_count_valid(link_info.num_lanes) ||
+ 			(bw_code > msm_dp_panel->max_bw_code)) {
+-		DRM_ERROR("Illegal link rate=%d lane=%d\n", msm_dp_panel->link_info.rate,
+-				msm_dp_panel->link_info.num_lanes);
++		DRM_ERROR("Illegal link rate=%d lane=%d\n", link_info.rate,
++				link_info.num_lanes);
+ 		return -EINVAL;
+ 	}
+ 
++	/*
++	 * Mode checks read link_info at any time, without a lock: an atomic
++	 * check that runs while an HPD pulse has the caps read again must see
++	 * the last complete caps, never cleared or half read ones, or it
++	 * rejects every mode of the output. So a read fills a copy, and only a
++	 * complete and valid one replaces them. A failed read keeps the caps
++	 * of the sink last read, as for an unplugged sink.
++	 */
++	msm_dp_panel->link_info = link_info;
++
+ 	if (drm_dp_is_branch(msm_dp_panel->dpcd)) {
+ 		count = drm_dp_read_sink_count(panel->aux);
+ 		if (!count) {
+@@ -1316,3 +1330,6 @@ struct msm_dp_panel *msm_dp_panel_get(struct device *dev, struct drm_dp_aux *aux
+ 	return msm_dp_panel;
+ }
+ 
++#if IS_ENABLED(CONFIG_DRM_MSM_KUNIT_TEST)
++#include "dp_panel_test.c"
++#endif
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel_test.c b/drivers/gpu/drm/msm/dp/dp_panel_test.c
+new file mode 100644
+index 000000000..b980b5775
+--- /dev/null
++++ b/drivers/gpu/drm/msm/dp/dp_panel_test.c
+@@ -0,0 +1,154 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * KUnit: the link caps that mode checks read while the sink caps are read
++ * again, as at every HPD pulse. Included at the end of dp_panel.c.
++ */
++
++#include <kunit/test.h>
++
++struct dp_panel_test {
++	struct drm_dp_aux aux;
++	struct msm_dp_panel_private panel;
++	struct msm_dp_link link;
++	struct drm_connector connector;
++	u8 dpcd[0x3000];
++	bool fail;		/* AUX reads time out, as on a sink going away */
++	bool watch;		/* check link_info at every AUX transfer */
++	unsigned int transfers;
++	unsigned int cleared;	/* transfers that saw no lanes or no rate */
++};
++
++static ssize_t dp_panel_test_transfer(struct drm_dp_aux *aux, struct drm_dp_aux_msg *msg)
++{
++	struct dp_panel_test *t = container_of(aux, struct dp_panel_test, aux);
++	const struct msm_dp_link_info *info = &t->panel.msm_dp_panel.link_info;
++
++	t->transfers++;
++	if (t->watch && (!info->rate || !info->num_lanes))
++		t->cleared++;
++
++	if (t->fail)
++		return -ETIMEDOUT;
++
++	switch (msg->request & ~DP_AUX_I2C_MOT) {
++	case DP_AUX_NATIVE_READ:
++		if (msg->address + msg->size <= sizeof(t->dpcd))
++			memcpy(msg->buffer, &t->dpcd[msg->address], msg->size);
++		else
++			memset(msg->buffer, 0, msg->size);
++		msg->reply = DP_AUX_NATIVE_REPLY_ACK;
++		return msg->size;
++	case DP_AUX_NATIVE_WRITE:
++		msg->reply = DP_AUX_NATIVE_REPLY_ACK;
++		return msg->size;
++	default:
++		return -EIO;
++	}
++}
++
++/* A DP 1.4 sink: @bw (LINK_BW_SET code) and @lanes */
++static void dp_panel_test_sink(struct dp_panel_test *t, u8 bw, u8 lanes)
++{
++	memset(t->dpcd, 0, sizeof(t->dpcd));
++	t->dpcd[DP_DPCD_REV] = DP_DPCD_REV_14;
++	t->dpcd[DP_MAX_LINK_RATE] = bw;
++	t->dpcd[DP_MAX_LANE_COUNT] = DP_ENHANCED_FRAME_CAP | lanes;
++}
++
++static struct dp_panel_test *dp_panel_test_alloc(struct kunit *test)
++{
++	struct dp_panel_test *t;
++
++	t = kunit_kzalloc(test, sizeof(*t), GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, t);
++
++	t->aux.name = "msm-dp-panel-test";
++	t->aux.transfer = dp_panel_test_transfer;
++	drm_dp_aux_init(&t->aux);
++
++	t->link.max_dp_lanes = 4;
++	t->link.max_dp_link_rate = 810000;
++	t->connector.connector_type = DRM_MODE_CONNECTOR_DisplayPort;
++
++	t->panel.aux = &t->aux;
++	t->panel.link = &t->link;
++	t->panel.msm_dp_panel.max_bw_code = DP_LINK_BW_8_1;
++
++	dp_panel_test_sink(t, DP_LINK_BW_8_1, 4);
++	return t;
++}
++
++static int dp_panel_test_read(struct dp_panel_test *t)
++{
++	return msm_dp_panel_read_link_caps(&t->panel.msm_dp_panel, &t->connector);
++}
++
++static void dp_panel_test_caps(struct kunit *test)
++{
++	struct dp_panel_test *t = dp_panel_test_alloc(test);
++	const struct msm_dp_link_info *info = &t->panel.msm_dp_panel.link_info;
++
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++	KUNIT_EXPECT_EQ(test, info->rate, 810000);
++	KUNIT_EXPECT_EQ(test, info->num_lanes, 4);
++	KUNIT_EXPECT_EQ(test, info->num_supported_rates, 4);
++}
++
++/* A read that fails keeps the caps of the sink read last. */
++static void dp_panel_test_failed_read(struct kunit *test)
++{
++	struct dp_panel_test *t = dp_panel_test_alloc(test);
++	const struct msm_dp_link_info *info = &t->panel.msm_dp_panel.link_info;
++
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++
++	t->fail = true;
++	KUNIT_EXPECT_LT(test, dp_panel_test_read(t), 0);
++	KUNIT_EXPECT_GT(test, t->transfers, 0);
++	KUNIT_EXPECT_EQ(test, info->rate, 810000);
++	KUNIT_EXPECT_EQ(test, info->num_lanes, 4);
++}
++
++/* While the caps are read again, a mode check finds the complete old caps. */
++static void dp_panel_test_read_again(struct kunit *test)
++{
++	struct dp_panel_test *t = dp_panel_test_alloc(test);
++
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++
++	t->watch = true;
++	t->transfers = 0;
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++	KUNIT_EXPECT_GT(test, t->transfers, 0);
++	KUNIT_EXPECT_EQ(test, t->cleared, 0);
++}
++
++/* A new sink replaces all the caps, the rates of the old one included. */
++static void dp_panel_test_new_sink(struct kunit *test)
++{
++	struct dp_panel_test *t = dp_panel_test_alloc(test);
++	const struct msm_dp_link_info *info = &t->panel.msm_dp_panel.link_info;
++
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++
++	dp_panel_test_sink(t, DP_LINK_BW_5_4, 2);
++	KUNIT_ASSERT_EQ(test, dp_panel_test_read(t), 0);
++	KUNIT_EXPECT_EQ(test, info->rate, 540000);
++	KUNIT_EXPECT_EQ(test, info->num_lanes, 2);
++	KUNIT_EXPECT_EQ(test, info->num_supported_rates, 3);
++}
++
++static struct kunit_case dp_panel_caps_cases[] = {
++	KUNIT_CASE(dp_panel_test_caps),
++	KUNIT_CASE(dp_panel_test_failed_read),
++	KUNIT_CASE(dp_panel_test_read_again),
++	KUNIT_CASE(dp_panel_test_new_sink),
++	{}
++};
++
++static struct kunit_suite dp_panel_caps_suite = {
++	.name = "msm_dp_panel_link_caps",
++	.test_cases = dp_panel_caps_cases,
++};
++
++kunit_test_suite(dp_panel_caps_suite);
+-- 
+2.55.0
+
