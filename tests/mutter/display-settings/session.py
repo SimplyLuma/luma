@@ -71,6 +71,28 @@ def apply_panel_scale(method, scale):
                       (serial, method, [(0, 0, scale, 0, True, [(connector, mode[0], {})])], {})))
 
 
+def primary():
+    """The connector of the primary display."""
+    _serial, _monitors, logical, _properties = call(*DISPLAY_CONFIG, 'GetCurrentState')
+    return next(specs[0][0] for _x, _y, _s, _t, is_primary, specs, _p in logical if is_primary)
+
+
+def make_primary(connector):
+    """Keep the displays as they are, with another primary one, as Settings does."""
+    serial, monitors, logical, _properties = call(*DISPLAY_CONFIG, 'GetCurrentState')
+    modes = {m[0][0]: next(x[0] for x in m[1] if x[6].get('is-current')) for m in monitors}
+    call(*DISPLAY_CONFIG, 'ApplyMonitorsConfig',
+         GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+                      (serial, PERSISTENT,
+                       [(x, y, scale, transform, specs[0][0] == connector,
+                         [(specs[0][0], modes[specs[0][0]], {})])
+                        for x, y, scale, transform, _p, specs, _props in logical], {})))
+    subprocess.run(['gdbus', 'call', '--session', '-d', 'org.gnome.Shell',
+                    '-o', '/org/gnome/Shell', '-m', 'org.gnome.Shell.Eval',
+                    'global.window_manager.complete_display_change(true)'],
+                   stdout=subprocess.DEVNULL, check=True)
+
+
 class Session:
     def __init__(self, name, *sizes):
         args = [a for w, h in sizes for a in ('--virtual-monitor', f'{w}x{h}')]
@@ -169,6 +191,18 @@ def main():
         check('start with another display', state(),
               [(0, 0, 1.5, PANEL), (1920, 0, 1.0, OTHER)])
         session.screenshot('3-start-with-both')
+
+    # The other display made the primary one, then unplugged and plugged in again.
+    with Session('primary', PANEL, OTHER) as session:
+        check('panel primary at first', primary(), 'Meta-0')
+        make_primary('Meta-1')
+        run_loop(2)
+        check('other display made primary', primary(), 'Meta-1')
+    with Session('primary-unplugged', PANEL):
+        check('panel primary alone', primary(), 'Meta-0')
+    with Session('primary-replugged', PANEL, OTHER) as session:
+        check('primary after plugging in again', primary(), 'Meta-1')
+        session.screenshot('4-primary-replugged')
 
     for service in services:
         service.terminate()

@@ -706,8 +706,8 @@ index 0000000..502e3a9
 +        }
 +
 +        try {
-+            global.backend.connectObject('lid-is-closed-changed', () => {
-+                if (global.backend.is_lid_closed())
++            global.backend.connectObject('lid-is-closed-changed', (_backend, lidIsClosed) => {
++                if (lidIsClosed)
 +                    this.snapshot('lid').catch(logError);
 +            }, this);
 +        } catch (e) {
