@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Session test of patches/mutter 0063 and 0064: the scale of a display follows
-# the display, and keeping a preview saves it whatever window has the focus.
+# Session test of patches/mutter 0063, 0064 and 0068: the scale of a display follows
+# the display, keeping a preview saves it whatever window has the focus, and the
+# primary display stays the one chosen after unplugging and plugging in again.
 # GNOME Shell runs headless on virtual monitors, one session after the other
 # with the same monitors.xml; the second display is an org.gnome.Mutter.ScreenCast
 # RecordVirtual monitor plugged in while the session runs, then one that is
