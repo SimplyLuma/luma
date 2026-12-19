@@ -72,7 +72,8 @@ G_DEFINE_ENUM_TYPE (LumaSyncError, luma_sync_error,
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_FOUND, "not-found"),
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_BAD_DESCRIPTOR, "bad-descriptor"),
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_TIMED_OUT, "timed-out"),
-  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_SUPPORTED, "not-supported"))
+  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_SUPPORTED, "not-supported"),
+  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_ACCOUNT_CHANGED, "account-changed"))
 
 static const GDBusErrorEntry sync_error_entries[] = {
   { LUMA_SYNC_ERROR_FAILED, LUMA_SYNC_DBUS_ERROR ".Failed" },
@@ -85,6 +86,7 @@ static const GDBusErrorEntry sync_error_entries[] = {
   { LUMA_SYNC_ERROR_BAD_DESCRIPTOR, LUMA_SYNC_DBUS_ERROR ".BadDescriptor" },
   { LUMA_SYNC_ERROR_TIMED_OUT, LUMA_SYNC_DBUS_ERROR ".TimedOut" },
   { LUMA_SYNC_ERROR_NOT_SUPPORTED, LUMA_SYNC_DBUS_ERROR ".NotSupported" },
+  { LUMA_SYNC_ERROR_ACCOUNT_CHANGED, LUMA_SYNC_DBUS_ERROR ".AccountChanged" },
 };
 
 /**
@@ -610,6 +612,12 @@ const char *luma_sync_changes_get_token (LumaSyncChanges *self) { g_return_val_i
  * Returns: whether there is more to fetch now
  */
 gboolean luma_sync_changes_get_more (LumaSyncChanges *self) { g_return_val_if_fail (LUMA_IS_SYNC_CHANGES (self), FALSE); return self->more; }
+/**
+ * luma_sync_changes_get_reset:
+ * @self: changes
+ * Returns: whether the token was from before the zone was reset, so the app starts over
+ */
+gboolean luma_sync_changes_get_reset (LumaSyncChanges *self) { g_return_val_if_fail (LUMA_IS_SYNC_CHANGES (self), FALSE); return self->more && *self->token == '\0'; }
 
 /* ------------------------------------------------------------------ lease */
 

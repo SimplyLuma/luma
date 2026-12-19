@@ -6,8 +6,8 @@ The count is the record "count" in the zone "counter". Pressing the button
 writes the next number over the version this app last saw. Another device's
 write arrives as a "changed" nudge; the app fetches from its saved token. When
 two devices counted at once, both versions are kept and the person picks one.
-When another Luma account signs in, the app asks for the status and starts over
-with that account's count.
+Each Luma account has its own token here: when another one signs in, the app
+drops the record it shows, takes that account's token and fetches.
 """
 import sys
 from pathlib import Path
@@ -58,7 +58,7 @@ class Counter(Adw.Application):
         super().__init__(application_id=APP_ID)
         self.store = None
         self.record = None
-        self.token_file = Path(GLib.get_user_data_dir()) / 'sync-counter.token'
+        self.account = None
 
     def do_activate(self):
         if self.get_active_window():
@@ -68,9 +68,10 @@ class Counter(Adw.Application):
         self.store.connect('changed', lambda _store: self.apply_changes())
         self.store.connect('siblings', lambda _store, _name: self.show_record())
         self.store.connect('notify::status', lambda *_: self.on_status_changed())
+        self.store.connect('notify::account', lambda *_: self.on_status_changed())
         self.build_window()
-        self.show_record()
-        self.store.refresh_status(None, self.on_status)
+        self.apply_changes()
+        self.show_status()
         self.store.subscribe(None, self.on_subscribed)
 
     def build_window(self):
@@ -101,14 +102,7 @@ class Counter(Adw.Application):
 
     def on_status_changed(self):
         self.show_status()
-        self.apply_changes()                # fails if it is another account's: start_over
-
-    def on_status(self, store, result):
-        try:
-            store.refresh_status_finish(result)
-        except GLib.Error as error:
-            print(f'status: {error.message}', file=sys.stderr)
-        self.show_status()
+        self.apply_changes()
 
     def on_subscribed(self, store, result):
         try:
@@ -116,34 +110,32 @@ class Counter(Adw.Application):
         except GLib.Error as error:
             print(f'subscribe: {error.message}', file=sys.stderr)
 
-    def start_over(self):
-        """Another account may be signed in: calls fail until the app asks for the status. Nothing kept of the last
-        one, its token and the version on screen, counts for this one."""
-        self.token_file.unlink(missing_ok=True)
-        self.record = None
+    def open_account(self):
+        """What the app shows belongs to the account it came from: another one's starts with nothing shown."""
+        self.store.refresh_status_sync(None)
+        account = self.store.get_account() or ''        # '': no portal, or nobody has signed in
+        if account != self.account:
+            self.account, self.record = account, None
+        return Path(GLib.get_user_data_dir()) / f'sync-counter{"-" * bool(account)}{account}.token'
 
-        def asked(store, result):
-            self.on_status(store, result)
-            self.apply_changes(asked_status=True)
-        self.store.refresh_status(None, asked)
-
-    def apply_changes(self, asked_status=False):
+    def apply_changes(self):
         """Fetch what changed since the saved token; save the next token only after applying it."""
-        token = self.token_file.read_text() if self.token_file.exists() else None
         try:
+            token_file = self.open_account()
+            token = token_file.read_text() if token_file.exists() else None
             while True:
                 changes = self.store.fetch_changes(token, None)
+                if changes.get_reset():
+                    token_file = self.open_account()
                 # This app has one record and reads it fresh below; a real app applies each record here.
                 token = changes.get_token()
                 if not changes.get_more():
                     break
         except GLib.Error as error:
             print(f'fetch: {error.message}', file=sys.stderr)
-            if not asked_status and error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
-                self.start_over()
             return
-        self.token_file.parent.mkdir(parents=True, exist_ok=True)
-        self.token_file.write_text(token or '')
+        token_file.parent.mkdir(parents=True, exist_ok=True)
+        token_file.write_text(token or '')
         self.show_record()
 
     def show_record(self):
