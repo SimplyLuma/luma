@@ -142,6 +142,12 @@ async function savePhase(session) {
     records.push({expected, stacking});
     GLib.file_set_contents(`${out}/expected.json`, JSON.stringify({expected, stacking, keyed}, null, 1));
 
+    // Mutter passes the lid state with the signal; MetaBackend has no getter for it.
+    const lastWrite = session._lastWrite;
+    global.backend.emit('lid-is-closed-changed', true);
+    await sleep(1000);
+    check('snapshot on lid close', session._lastWrite !== lastWrite, String(session._lastWrite));
+
     const snapshot = await session.finalSnapshot('logout');
     check('snapshot taken', snapshot && snapshot.windows.length === 8,
         `${snapshot?.windows.length} windows`);
