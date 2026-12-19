@@ -156,6 +156,13 @@ less and discharging for a minute while plugged in, on a charger that gives
 less than the machine draws. UPower acts only on battery, so without this the
 battery runs flat and the machine loses power without shutting down.
 
+The lid guard stops a computer from running with its lid closed: when three
+sleeps in a row end within 10 seconds, when it stays awake for two minutes
+without a sleep starting, or when a thermal zone or battery passes its limit,
+it hibernates (where hibernation is configured) or powers off cleanly, logs
+why, and the next login says so. An external display, a lid-switch
+inhibitor, a lid action of ignore or lock, and an OS update keep it away.
+
 %package charger
 Summary:        Charge a phone that was off instead of starting it
 License:        MPL-2.0
@@ -214,6 +221,7 @@ install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-crash-evidence.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-crash-evidence.service
 ln -s ../luma-vitals-energy.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-energy.service
 ln -s ../luma-vitals-power-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-power-guard.service
+ln -s ../luma-vitals-lid-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-lid-guard.service
 ln -s ../luma-vitals-wifi-power.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-wifi-power.service
 
 %check
@@ -223,6 +231,8 @@ cat unit.log
 # against a fake UPower and profiles service, must each have passed.
 guard_ok=$(grep -c '(test_power_guard\.PowerGuardTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
 [ "$guard_ok" -eq 12 ] || { echo "power guard: 12 tests must pass, $guard_ok did" >&2; exit 1; }
+lid_ok=$(grep -c '(test_lid_guard\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
+[ "$lid_ok" -eq 26 ] || { echo "lid guard: 26 tests must pass, $lid_ok did" >&2; exit 1; }
 wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
 [ "$wifi_ok" -eq 14 ] || { echo "wifi power: 14 tests must pass, $wifi_ok did" >&2; exit 1; }
 grep -q '(test_charger\.ChargerTest\.test_charger_removed_powers_off_after_ten_seconds) \.\.\. ok$' unit.log
@@ -267,6 +277,13 @@ grep -qx 'RuntimeDirectory=luma-vitals' %{buildroot}%{_unitdir}/luma-vitals-ener
 test -x %{buildroot}%{_libexecdir}/luma-vitals-power-guard
 grep -qx 'ExecStart=/usr/libexec/luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
 grep -qx 'StateDirectory=luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
+%{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/luma-vitals-lid-guard
+test -x %{buildroot}%{_libexecdir}/luma-vitals-lid-guard
+grep -qx 'ExecStart=/usr/libexec/luma-vitals-lid-guard' %{buildroot}%{_unitdir}/luma-vitals-lid-guard.service
+grep -qx 'StateDirectoryMode=0755' %{buildroot}%{_unitdir}/luma-vitals-lid-guard.service
+grep -q '^-- 9806f2d68f0547588ac0f27ff6a1a62e$' %{buildroot}%{_prefix}/lib/systemd/catalog/luma-vitals-lid-guard.catalog
+# Clean only: never a forced power-off.
+if grep -nE -- "--force|'-f'|\"-f\"|poweroff -f|reboot -f" %{buildroot}%{_libexecdir}/luma-vitals-lid-guard; then exit 1; fi
 # It switches through the profiles API; it must never drive tuned itself.
 if grep -nE 'tuned-adm|com\.redhat\.tuned|/sys/firmware/acpi/platform_profile|energy_performance_preference' %{buildroot}%{_libexecdir}/luma-vitals-power-guard; then exit 1; fi
 for helper in luma-vitals-wifi-power; do
@@ -312,13 +329,13 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_unitdir}/multi-user.target.wants/luma-vitals-energy.service
 
 %post power-guard
-%systemd_post luma-vitals-power-guard.service
+%systemd_post luma-vitals-power-guard.service luma-vitals-lid-guard.service
 
 %preun power-guard
-%systemd_preun luma-vitals-power-guard.service
+%systemd_preun luma-vitals-power-guard.service luma-vitals-lid-guard.service
 
 %postun power-guard
-%systemd_postun_with_restart luma-vitals-power-guard.service
+%systemd_postun_with_restart luma-vitals-power-guard.service luma-vitals-lid-guard.service
 
 %post wifi-power
 %tmpfiles_create luma-vitals-wifi-power.conf
@@ -347,6 +364,10 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_libexecdir}/luma-vitals-power-guard
 %{_unitdir}/luma-vitals-power-guard.service
 %{_unitdir}/multi-user.target.wants/luma-vitals-power-guard.service
+%{_libexecdir}/luma-vitals-lid-guard
+%{_unitdir}/luma-vitals-lid-guard.service
+%{_unitdir}/multi-user.target.wants/luma-vitals-lid-guard.service
+%{_prefix}/lib/systemd/catalog/luma-vitals-lid-guard.catalog
 
 %files memory-guard
 %license LICENSE.md
@@ -388,6 +409,13 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Sat Dec 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- power-guard: add luma-vitals-lid-guard. With the lid closed and no external
+  display, lid inhibitor or update, three sleeps in a row that end within
+  10 s, 120 s awake without a sleep starting, or a thermal zone or battery
+  over its limit hibernates the computer (CanHibernate=yes and a resume
+  device) or powers it off cleanly; the next login is told why.
+
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.20
 - Add luma-vitals-wifi-power: 802.11 power save off on mains power and while
   a service holds low latency (org.projectluma.WifiPower1, luma-wifi-latency),

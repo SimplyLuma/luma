@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+# Luma lid guard: journal catalog (journalctl -x shows this text).
+
+-- 9806f2d68f0547588ac0f27ff6a1a62e
+Subject: The computer could not stay asleep with its lid closed and was hibernated or powered off
+Defined-By: Luma
+Support: https://projectluma.org/vitals
+
+The lid was closed, no external display was in use and nothing had asked to
+keep the computer awake, but it did not stay asleep: three sleeps in a row
+ended within 10 seconds (LUMA_VITALS_DETAILS reason "wake-loop"), it stayed
+awake for 120 seconds without a sleep starting ("no-sleep"), or a thermal zone
+or battery stayed over its limit ("heat"). A laptop in a bag that keeps
+running overheats, so luma-vitals-lid-guard hibernated it when hibernation is
+configured, and otherwise powered it off cleanly through logind.
+
+The message names the cause. Earlier entries from the same service
+(journalctl -t luma-vitals LUMA_VITALS_KIND=lid-guard) show each short sleep
+and each reading over its limit. The kernel's own messages around the failed
+sleeps (journalctl -k) usually show which device woke the computer or
+refused to suspend.

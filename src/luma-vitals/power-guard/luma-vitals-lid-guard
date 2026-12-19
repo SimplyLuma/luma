@@ -1,0 +1,571 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MPL-2.0
+"""luma-vitals-lid-guard: a laptop with its lid closed sleeps, or it stops.
+
+A laptop whose lid is closed is assumed to be in a bag. If it cannot stay
+asleep it runs hot with no airflow and nobody watching. Measured on a laptop
+whose Wi-Fi chip had died after a resume: every later suspend ended after
+about a second, logind suspended again 30 s later (it re-checks a closed lid
+after each resume), and that repeated 99 times in 47 minutes with the lid
+shut. logind has no back-off and should not get one: waiting longer between
+attempts only means staying awake longer. A machine that cannot sleep needs
+a different action, not a slower retry.
+
+One rule for every laptop: the machine's chassis (hostnamed's, from DMI, ACPI
+or the device tree) is laptop or convertible. Phones and tablets also report
+a lid (a cover's hall sensor) but wake often by design and are left alone.
+While the lid is closed it is a fault when
+  - three sleeps in a row end within 10 s (a failed suspend ends at once), or
+  - the computer stays awake for 120 s without logind starting a sleep, or
+  - after 60 s awake with the lid closed, a thermal zone or a battery is
+    over its limit on two readings at least 20 s apart.
+On a fault the guard hibernates when hibernation really works (logind says
+CanHibernate=yes and a resume device is configured) and has not just failed,
+otherwise it powers off cleanly: both through logind as `systemctl` asks,
+skipping block inhibitors as logind's own lid handling does, never forced.
+
+It does nothing while
+  - the lid is open, or there is no lid;
+  - an external display is in use (logind's Docked, or an enabled external
+    connector by logind's own rule), so docked and clamshell use are alone;
+  - something holds a handle-lid-switch block inhibitor (the person, the
+    installer, a tool), except the desktop's own external-display one, which
+    only says what the display check already measures;
+  - logind's lid action is ignore or lock, an owner's choice to stay awake;
+  - an OS update is being written (an rpm-ostree transaction, or the Luma
+    updater checking or downloading): the fault is logged and the action
+    waits until it ends.
+
+Temperature limits come from the platform: a zone's lowest passive or hot
+trip point, else its critical trip minus 20 °C, else 80 °C; never below
+50 °C, so a firmware's placeholder trip cannot trigger it. A battery's limit
+is its own temp_alert_max or temp_max, else 55 °C. Readings outside -30 to
+150 °C are a sensor's "no reading" and are ignored.
+
+Every action is logged with MESSAGE_ID 9806f2d68f0547588ac0f27ff6a1a62e
+(`journalctl MESSAGE_ID=9806f2d68f0547588ac0f27ff6a1a62e`, `journalctl -t
+luma-vitals LUMA_VITALS_KIND=lid-guard` for everything) and kept in
+/var/lib/luma-vitals-lid-guard/last-action.json, which Luma Vitals reads at the
+next login to tell the person what happened and why.
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: A sleep that ends sooner than this did not sleep: a failure, or a wake at once.
+SHORT_SLEEP_SECONDS = 10.0
+#: This many short sleeps in a row with the lid closed is a wake loop.
+WAKE_LOOP_COUNT = 3
+#: Awake this long with the lid closed and no sleep started: suspend was refused.
+#: logind re-checks a closed lid 30 s after a resume; this is four times that.
+AWAKE_GRACE_SECONDS = 120.0
+#: Heat counts only after this long awake with the lid closed...
+HEAT_GRACE_SECONDS = 60.0
+#: ...and only when two readings this far apart are both over the limit.
+HEAT_CONFIRM_SECONDS = 20.0
+#: Zone limits (°C): see the module text.
+ZONE_FLOOR_C = 50.0
+ZONE_FIXED_C = 80.0
+CRITICAL_MARGIN_C = 20.0
+BATTERY_FIXED_C = 55.0
+PLAUSIBLE_C = (-30.0, 150.0)
+#: How often to look while the lid is closed, and while it is open.
+CLOSED_POLL_SECONDS = 10
+OPEN_POLL_SECONDS = 30
+#: A failed request is tried again after this long; a hibernation that was
+#: asked for gets longer to start, since writing the image takes a while. A
+#: resume with the lid still closed ends either wait at once.
+RETRY_SECONDS = 30.0
+HIBERNATE_WAIT_SECONDS = 120.0
+
+MESSAGE_ID = "9806f2d68f0547588ac0f27ff6a1a62e"
+#: gnome-settings-daemon's inhibitor while an external monitor is attached.
+DESKTOP_EXTERNAL_DISPLAY_WHY = "External monitor attached or configuration changed recently"
+#: logind's own list of external connector types (manager_count_external_displays).
+EXTERNAL_CONNECTORS = ("VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "Component", "DIN", "DP",
+                       "HDMI-A", "HDMI-B", "TV")
+#: logind lid actions that keep the computer awake on purpose.
+STAY_AWAKE_ACTIONS = ("ignore", "lock")
+#: hostnamed chassis types the guard watches: clamshells that go into bags.
+LAPTOP_CHASSIS = ("laptop", "convertible")
+#: SMBIOS chassis types (DSP0134 7.4.1) as hostnamed names them, for when it is not there.
+DMI_CHASSIS = {8: "laptop", 9: "laptop", 10: "laptop", 14: "laptop", 31: "convertible", 30: "tablet",
+               32: "tablet", 3: "desktop", 4: "desktop", 6: "desktop", 7: "desktop", 13: "desktop",
+               15: "desktop", 16: "desktop", 17: "server", 23: "server", 28: "server", 29: "server"}
+#: Luma updater states in which it is writing to the system.
+UPDATER_BUSY = ("checking", "downloading")
+
+HOSTNAME = ("org.freedesktop.hostname1", "/org/freedesktop/hostname1", "org.freedesktop.hostname1")
+LOGIN = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+RPM_OSTREE = ("org.projectatomic.rpmostree1", "/org/projectatomic/rpmostree1/Sysroot",
+              "org.projectatomic.rpmostree1.Sysroot")
+PROPERTIES = "org.freedesktop.DBus.Properties"
+
+
+def log(message: str, priority: int = 5, message_id: str | None = None, **details) -> None:
+    """One Vitals event, straight to the journal's native socket (no python3-systemd needed)."""
+    fields = {"MESSAGE": message, "PRIORITY": str(priority), "SYSLOG_IDENTIFIER": "luma-vitals",
+              "LUMA_VITALS_KIND": "lid-guard", "LUMA_VITALS_UNIT": "luma-vitals-lid-guard.service",
+              "LUMA_VITALS_DETAILS": json.dumps(details, sort_keys=True)}
+    if message_id:
+        fields["MESSAGE_ID"] = message_id
+    if os.environ.get("LUMA_VITALS_LOG") != "stderr":
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as journal:
+                journal.sendto("".join(f"{k}={str(v).replace(chr(10), ' ')}\n" for k, v in fields.items()).encode(),
+                               "/run/systemd/journal/socket")
+            return
+        except OSError:
+            pass
+    tag = f" [{message_id}]" if message_id else ""
+    print(f"<{priority}>lid-guard{tag}: {message} {fields['LUMA_VITALS_DETAILS']}", file=sys.stderr, flush=True)
+
+
+@dataclass
+class Reading:
+    name: str
+    celsius: float
+    limit: float
+    source: str  # how the limit was chosen
+
+
+@dataclass
+class Facts:
+    """Everything one look gathers; the policy reads nothing else."""
+    lid_closed: bool
+    chassis: str = "laptop"
+    docked: bool = False
+    external_displays: list[str] = field(default_factory=list)
+    lid_inhibitors: list[str] = field(default_factory=list)  # "who: why" of each one that counts
+    lid_action: str = "suspend"   # logind's action for a closed lid right now
+    updating: str | None = None   # what is writing the system, if anything
+    hibernate: bool = False       # hibernation really usable
+    temperatures: list[Reading] = field(default_factory=list)
+
+
+@dataclass
+class Decision:
+    action: str      # "hibernate" or "poweroff"
+    reason: str      # "wake-loop", "no-sleep" or "heat"
+    message: str
+    details: dict
+
+
+def lid_inhibitors(rows) -> list[str]:
+    """ListInhibitors rows that keep the lid from sleeping on purpose: every
+    handle-lid-switch block, except the desktop's external-display one."""
+    found = []
+    for what, who, why, mode, *_ in rows:
+        if "handle-lid-switch" in what.split(":") and mode in ("block", "block-weak") \
+                and why != DESKTOP_EXTERNAL_DISPLAY_WHY:
+            found.append(f"{who}: {why}")
+    return found
+
+
+def lid_action(handle: str, handle_external_power: str, on_external_power: bool) -> str:
+    """logind's action for a closed lid (not docked): HandleLidSwitchExternalPower
+    on mains power when it is set, HandleLidSwitch otherwise."""
+    return (handle_external_power if on_external_power and handle_external_power else handle) or "suspend"
+
+
+class Sysfs:
+    """Displays, temperatures, power supplies and the resume device, read from /sys and /proc."""
+
+    def __init__(self, sys_root: str | Path = "/sys", proc_root: str | Path = "/proc") -> None:
+        self.sys = Path(sys_root)
+        self.proc = Path(proc_root)
+
+    @staticmethod
+    def _read(path: Path) -> str | None:
+        try:
+            return path.read_text().strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def _number(self, path: Path) -> float | None:
+        text = self._read(path)
+        try:
+            return float(text) if text is not None else None
+        except ValueError:
+            return None
+
+    def chassis(self) -> str:
+        """hostnamed's rule without hostnamed: DMI's chassis type, else the device tree's."""
+        dmi = self._number(self.sys / "class/dmi/id/chassis_type")
+        if dmi is not None and int(dmi) in DMI_CHASSIS:
+            return DMI_CHASSIS[int(dmi)]
+        tree = self._read(self.sys / "firmware/devicetree/base/chassis-type")
+        return tree.strip("\0") if tree else ""
+
+    def external_displays(self) -> list[str]:
+        """Enabled external connectors that are not disconnected: logind's Docked rule."""
+        found = []
+        for connector in sorted((self.sys / "class/drm").glob("card*-*")):
+            # card0-HDMI-A-1: the type is between the card and the number.
+            kind = connector.name.split("-", 1)[1].rsplit("-", 1)[0]
+            if kind not in EXTERNAL_CONNECTORS:
+                continue
+            if self._read(connector / "enabled") != "enabled":
+                continue
+            if self._read(connector / "status") in (None, "disconnected"):
+                continue
+            found.append(connector.name.split("-", 1)[1])
+        return found
+
+    def on_external_power(self) -> bool:
+        """logind's manager_is_on_external_power: any non-battery supply online."""
+        for supply in (self.sys / "class/power_supply").glob("*"):
+            if self._read(supply / "type") in ("Battery", None):
+                continue
+            if self._read(supply / "scope") == "Device":
+                continue
+            if self._read(supply / "online") == "1":
+                return True
+        return False
+
+    @staticmethod
+    def zone_limit(trips: list[tuple[str, float]]) -> tuple[float, str]:
+        passive = [t for kind, t in trips if kind in ("passive", "hot")]
+        critical = [t for kind, t in trips if kind == "critical"]
+        if passive:
+            limit, source = min(passive), "passive/hot trip"
+        elif critical:
+            limit, source = min(critical) - CRITICAL_MARGIN_C, f"critical trip - {CRITICAL_MARGIN_C:.0f}"
+        else:
+            limit, source = ZONE_FIXED_C, "fixed cap"
+        if limit < ZONE_FLOOR_C:
+            limit, source = ZONE_FLOOR_C, f"floor (trip {limit:.0f})"
+        return limit, source
+
+    def temperatures(self) -> list[Reading]:
+        low, high = PLAUSIBLE_C
+        found = []
+        for zone in sorted((self.sys / "class/thermal").glob("thermal_zone*")):
+            if self._read(zone / "mode") == "disabled":
+                continue
+            milli = self._number(zone / "temp")
+            if milli is None or not low <= milli / 1000 <= high:
+                continue
+            trips = []
+            for trip in zone.glob("trip_point_*_type"):
+                kind = self._read(trip)
+                value = self._number(trip.with_name(trip.name.replace("_type", "_temp")))
+                if kind and value is not None and 0 < value / 1000 < high:
+                    trips.append((kind, value / 1000))
+            limit, source = self.zone_limit(trips)
+            name = f"{zone.name} ({self._read(zone / 'type') or '?'})"
+            found.append(Reading(name, milli / 1000, limit, source))
+        for supply in sorted((self.sys / "class/power_supply").glob("*")):
+            if self._read(supply / "type") != "Battery" or self._read(supply / "scope") == "Device":
+                continue
+            tenths = self._number(supply / "temp")
+            if tenths is None or not low <= tenths / 10 <= high:
+                continue
+            own = [self._number(supply / n) for n in ("temp_alert_max", "temp_max")]
+            own = [v / 10 for v in own if v is not None and 0 < v / 10 < high]
+            limit, source = (own[0], "battery's own limit") if own else (BATTERY_FIXED_C, "fixed cap")
+            found.append(Reading(f"battery {supply.name}", tenths / 10, limit, source))
+        return found
+
+    def resume_configured(self) -> bool:
+        cmdline = (self._read(self.proc / "cmdline") or "").split()
+        if any(arg in ("noresume", "nohibernate", "hibernate=no") for arg in cmdline):
+            return False
+        if any(arg.startswith("resume=") and len(arg) > len("resume=") for arg in cmdline):
+            return True
+        return (self._read(self.sys / "power/resume") or "0:0") not in ("", "0:0")
+
+
+class LidGuard:
+    """The whole policy. ``clock()`` returns (monotonic, boottime) seconds:
+    monotonic stops while asleep, boottime does not, so their difference
+    grows by exactly the time spent asleep."""
+
+    def __init__(self, clock=None) -> None:
+        self.clock = clock or (lambda: (time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)))
+        mono, boot = self.clock()
+        self.asleep_mark = boot - mono  # total time asleep so far, at the last resume
+        self.episode = False
+        self.closed_at = 0.0     # monotonic: when this lid-closed episode began
+        self.activity_at = 0.0   # monotonic: the episode start or logind's last sleep or resume
+        self.short_sleeps = 0
+        self.hot_since: float | None = None
+        self.tried: str | None = None  # the action asked for in this episode
+        self.retry_at = float("-inf")  # monotonic: no new request before this
+        self.deferred: str | None = None
+        self.quiet: str | None = None
+
+    def _end(self, why: str) -> None:
+        if self.episode:
+            log(f"Lid guard stands down: {why}", 7, reason=why)
+        self.episode = False
+        self.short_sleeps = 0
+        self.hot_since = None
+        self.tried = None
+        self.retry_at = float("-inf")
+        self.deferred = None
+
+    def sleeping(self) -> None:
+        """logind announced a sleep (PrepareForSleep true)."""
+        if self.episode:
+            self.activity_at = self.clock()[0]
+
+    def resumed(self) -> float:
+        """logind announced the end of a sleep (PrepareForSleep false); returns the time asleep."""
+        mono, boot = self.clock()
+        asleep, self.asleep_mark = max(0.0, (boot - mono) - self.asleep_mark), boot - mono
+        if not self.episode:
+            return asleep
+        self.activity_at = mono
+        if asleep < SHORT_SLEEP_SECONDS:
+            self.short_sleeps += 1
+            self.retry_at = float("-inf")  # what was asked for, if anything, did not hold
+            log(f"Sleep with the lid closed ended after {asleep:.1f} s "
+                f"({self.short_sleeps} in a row)", 4, asleep=round(asleep, 1), count=self.short_sleeps)
+        else:
+            self.short_sleeps = 0
+            self.tried = None  # whatever was asked for worked, or the person woke it
+            self.retry_at = float("-inf")
+        return asleep
+
+    def exempt(self, facts: Facts) -> str | None:
+        if not facts.lid_closed:
+            return "lid open"
+        if facts.chassis not in LAPTOP_CHASSIS:
+            return f"not a laptop (chassis {facts.chassis or 'unknown'})"
+        if facts.docked or facts.external_displays:
+            return "external display in use: " + (", ".join(facts.external_displays) or "logind reports docked")
+        if facts.lid_inhibitors:
+            return "lid switch inhibited by " + "; ".join(facts.lid_inhibitors)
+        if facts.lid_action in STAY_AWAKE_ACTIONS:
+            return f"logind's lid action is {facts.lid_action}"
+        return None
+
+    def evaluate(self, facts: Facts) -> Decision | None:
+        mono, _boot = self.clock()
+        why_not = self.exempt(facts)
+        if why_not:
+            if why_not != self.quiet and facts.lid_closed:
+                log(f"Lid closed; guard not watching: {why_not}", 6, reason=why_not)
+            self.quiet = why_not
+            self._end(why_not)
+            return None
+        self.quiet = None
+        if not self.episode:
+            self.episode = True
+            self.closed_at = self.activity_at = mono
+            log("Lid closed: watching that the computer sleeps", 6)
+
+        fault = self._fault(facts, mono)
+        if fault is None:
+            return None
+        reason, message, details = fault
+        if facts.updating:
+            if self.deferred != reason:
+                log(f"{message}; waiting for the update to finish ({facts.updating})", 4,
+                    reason=reason, updating=facts.updating, **details)
+            self.deferred = reason
+            return None
+        self.deferred = None
+        if mono < self.retry_at:
+            return None
+        # A hibernation that was asked for and the fault is still here: it did not work.
+        failed_hibernate = self.tried == "hibernate"
+        action = "hibernate" if facts.hibernate and not failed_hibernate else "poweroff"
+        details = dict(details, hibernate_usable=facts.hibernate, hibernate_failed=failed_hibernate)
+        self.tried = action
+        self.retry_at = mono + (HIBERNATE_WAIT_SECONDS if action == "hibernate" else RETRY_SECONDS)
+        return Decision(action, reason, message, details)
+
+    def failed(self) -> None:
+        """The request itself was refused; try again soon."""
+        self.retry_at = min(self.retry_at, self.clock()[0] + RETRY_SECONDS)
+
+    def _fault(self, facts: Facts, mono: float):
+        awake = mono - self.closed_at
+        if self.short_sleeps >= WAKE_LOOP_COUNT:
+            return ("wake-loop", f"{self.short_sleeps} sleeps in a row ended within {SHORT_SLEEP_SECONDS:.0f} s "
+                    "with the lid closed", {"short_sleeps": self.short_sleeps, "awake_seconds": round(awake)})
+        idle = mono - self.activity_at
+        if idle >= AWAKE_GRACE_SECONDS:
+            return ("no-sleep", f"awake for {idle:.0f} s with the lid closed and no sleep started",
+                    {"awake_seconds": round(idle)})
+        over = [r for r in facts.temperatures if r.celsius >= r.limit]
+        if not over or awake < HEAT_GRACE_SECONDS:
+            self.hot_since = None
+            return None
+        if self.hot_since is None:
+            self.hot_since = mono
+            log("Over the temperature limit with the lid closed: " + ", ".join(
+                f"{r.name} {r.celsius:.0f} °C (limit {r.limit:.0f}, {r.source})" for r in over), 4,
+                readings=[r.__dict__ for r in over])
+            return None
+        if mono - self.hot_since < HEAT_CONFIRM_SECONDS:
+            return None
+        hottest = max(over, key=lambda r: r.celsius - r.limit)
+        return ("heat", f"{hottest.name} at {hottest.celsius:.0f} °C, over its limit of {hottest.limit:.0f} °C "
+                f"({hottest.source}), with the lid closed", {"readings": [r.__dict__ for r in over]})
+
+
+def record_path() -> Path:
+    directory = os.environ.get("STATE_DIRECTORY", "/var/lib/luma-vitals-lid-guard").split(":")[0]
+    return Path(directory) / "last-action.json"
+
+
+def keep_record(decision: Decision, path: Path | None = None) -> None:
+    """What the next login reads; on disk before the action is asked for."""
+    path = path or record_path()
+    record = {"time": time.time(), "action": decision.action, "reason": decision.reason,
+              "message": decision.message, "details": decision.details}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, prefix=".lid-guard.") as out:
+        json.dump(record, out, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    os.chmod(out.name, 0o644)
+    os.replace(out.name, path)
+
+
+def act(decision: Decision, systemctl: str | None = None) -> bool:
+    """Log, keep the record, then ask logind through systemctl. Clean, never forced:
+    services stop in order and delay inhibitors still get their time."""
+    verb = "Hibernating" if decision.action == "hibernate" else "Powering off"
+    log(f"{verb}: {decision.message}", 2, MESSAGE_ID, action=decision.action, reason=decision.reason,
+        **decision.details)
+    try:
+        keep_record(decision)
+    except OSError as error:
+        log(f"Could not keep the record for the next login: {error}", 3)
+    command = [systemctl or os.environ.get("LUMA_LID_GUARD_SYSTEMCTL", "systemctl"), "--no-ask-password",
+               "--check-inhibitors=no", decision.action]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"{verb} failed: {error}", 3, action=decision.action)
+        return False
+    if done.returncode != 0:
+        log(f"{verb} failed: {(done.stderr or done.stdout).strip()}", 3, action=decision.action)
+        return False
+    return True
+
+
+class Bus:
+    """Gio glue: logind's facts and sleep signals in, one action out."""
+
+    def __init__(self) -> None:
+        from gi.repository import Gio, GLib  # python3-gobject
+        self.Gio, self.GLib = Gio, GLib
+        self.conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self.sysfs = Sysfs(os.environ.get("LUMA_LID_GUARD_SYSFS", "/sys"),
+                           os.environ.get("LUMA_LID_GUARD_PROC", "/proc"))
+        self.updater_status = Path(os.environ.get("LUMA_UPDATE_STATUS_FILE", "/run/luma-update/status.json"))
+        self.guard = LidGuard()
+        self.chassis: str | None = None
+        self.loop = GLib.MainLoop()
+        self.timer = 0
+        self.stopping = False
+
+    def _call(self, target, method, args=None, reply="(v)"):
+        name, path, iface = target
+        return self.conn.call_sync(name, path, iface, method, args, self.GLib.VariantType(reply),
+                                   self.Gio.DBusCallFlags.NO_AUTO_START, 5000, None).unpack()
+
+    def _get(self, target, prop):
+        name, path, iface = target
+        return self._call((name, path, PROPERTIES), "Get", self.GLib.Variant("(ss)", (iface, prop)))[0]
+
+    def updating(self) -> str | None:
+        try:
+            transaction = self._get(RPM_OSTREE, "ActiveTransaction")
+            if any(transaction):
+                return f"rpm-ostree {transaction[0] or 'transaction'}"
+        except self.GLib.Error:
+            pass  # rpm-ostreed not running: no transaction
+        try:
+            state = json.loads(self.updater_status.read_text()).get("state")
+        except (OSError, ValueError, AttributeError):
+            state = None
+        return f"Luma updater {state}" if state in UPDATER_BUSY else None
+
+    def facts(self) -> Facts | None:
+        try:
+            closed = bool(self._get(LOGIN, "LidClosed"))
+        except self.GLib.Error:
+            return None
+        if not closed:
+            return Facts(lid_closed=False)
+        if self.chassis is None:
+            try:
+                self.chassis = str(self.conn.call_sync(
+                    HOSTNAME[0], HOSTNAME[1], PROPERTIES, "Get", self.GLib.Variant("(ss)", (HOSTNAME[2], "Chassis")),
+                    self.GLib.VariantType("(v)"), self.Gio.DBusCallFlags.NONE, 5000, None).unpack()[0])
+            except self.GLib.Error:
+                self.chassis = ""
+            self.chassis = self.chassis or self.sysfs.chassis()
+            log(f"Chassis: {self.chassis or 'unknown'}", 6, chassis=self.chassis)
+        if self.chassis not in LAPTOP_CHASSIS:
+            return Facts(lid_closed=True, chassis=self.chassis)
+        docked = bool(self._get(LOGIN, "Docked"))
+        inhibitors = lid_inhibitors(self._call(LOGIN, "ListInhibitors", reply="(a(ssssuu))")[0])
+        action = lid_action(str(self._get(LOGIN, "HandleLidSwitch")),
+                            str(self._get(LOGIN, "HandleLidSwitchExternalPower")), self.sysfs.on_external_power())
+        hibernate = str(self._call(LOGIN, "CanHibernate", reply="(s)")[0]) == "yes" and self.sysfs.resume_configured()
+        return Facts(lid_closed=True, chassis=self.chassis, docked=docked, external_displays=self.sysfs.external_displays(),
+                     lid_inhibitors=inhibitors, lid_action=action, updating=self.updating(),
+                     hibernate=hibernate, temperatures=self.sysfs.temperatures())
+
+    def check(self, why: str) -> bool:
+        if self.timer:
+            self.GLib.source_remove(self.timer)
+            self.timer = 0
+        if self.stopping:
+            return False
+        try:
+            facts = self.facts()
+        except self.GLib.Error as error:
+            log(f"Could not read logind ({why}): {error.message}", 4)
+            facts = None
+        decision = self.guard.evaluate(facts) if facts else None
+        if decision:
+            if act(decision):
+                self.stopping = decision.action == "poweroff"
+            else:
+                self.guard.failed()
+        closed = bool(facts and facts.lid_closed)
+        self.timer = self.GLib.timeout_add_seconds(CLOSED_POLL_SECONDS if closed else OPEN_POLL_SECONDS,
+                                                   self.check, "timer")
+        return False
+
+    def run(self) -> int:
+        def sleep(_c, _s, _p, _i, _m, params):
+            if params.unpack()[0]:
+                self.check("sleep starting")
+                self.guard.sleeping()
+            else:
+                self.guard.resumed()
+                self.check("resumed")
+
+        self.conn.signal_subscribe(LOGIN[0], LOGIN[2], "PrepareForSleep", LOGIN[1], None,
+                                   self.Gio.DBusSignalFlags.NONE, sleep)
+        self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.loop.quit)
+        self.GLib.unix_signal_add(self.GLib.PRIORITY_DEFAULT, signal.SIGINT, self.loop.quit)
+        self.GLib.idle_add(self.check, "started")
+        self.loop.run()
+        return 0
+
+
+def main() -> int:
+    return Bus().run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
