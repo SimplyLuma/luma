@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.21%{?dist}
+Release:        1.luma.22%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -409,7 +409,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
-* Sat Dec 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sat Dec 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - power-guard: add luma-vitals-lid-guard. With the lid closed and no external
   display, lid inhibitor or update, three sleeps in a row that end within
   10 s, 120 s awake without a sleep starting, or a thermal zone or battery
