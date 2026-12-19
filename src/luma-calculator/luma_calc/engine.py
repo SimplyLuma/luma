@@ -449,15 +449,17 @@ class Calculator:
                 self.expression = ""
                 self.fresh = False
                 self._repeat = None
-            if key == "." and re.search(r"\d+\.\d*$", self.expression):
+            if key == "." and re.search(r"(?:\d+\.\d*|E−?\d+)$", self.expression):
                 return
             if key != "." and self.expression in ("0", "−0"):
                 self.expression = ("−" if self.expression.startswith("−") else "") + key
             elif key != "." and self.expression.endswith("−0") and (
                     len(self.expression) == 2 or self.expression[-3] in "+−×÷^("):
                 self.expression = self.expression[:-1] + key
+            elif key == "." and not re.search(r"[0-9]$", self.expression):
+                self.expression += ("×" if self._ends_value() else "") + "0."
             else:
-                self.expression += "0." if key == "." and (not self.expression or not self.expression[-1].isdigit()) else key
+                self.expression += key
         elif key in _BINARY:
             self.fresh = False
             if not self.expression:
@@ -498,7 +500,7 @@ class Calculator:
             self.expression += str(Decimal(random.randrange(0, 1_000_000)) / 1_000_000)
             self.fresh = False
         elif key == "neg":
-            match = re.search(r"\d+(?:\.\d*)?$", self.expression)
+            match = re.search(r"\d+(?:\.\d*)?(?:E[+-]\d+)?$", self.expression)
             if match:
                 prefix, number = self.expression[:match.start()], match.group()
                 unary = prefix.endswith("−") and (len(prefix) == 1 or prefix[-2] in "+−×÷^(E")
@@ -535,34 +537,23 @@ class Calculator:
             if self._repeat is None:
                 return
             operation, operand, percent = self._repeat
-            base = Decimal(self.expression)
-            right = base * operand if percent else operand
-            with localcontext() as context:
-                context.prec = PRECISION
-                if operation == "+":
-                    answer = base + right
-                elif operation == "−":
-                    answer = base - right
-                elif operation == "×":
-                    answer = base * right
-                elif operation == "÷":
-                    if right == 0:
-                        self.error = "Can’t divide by 0"
-                        return
-                    answer = base / right
-                else:
-                    return
+            right = f"({operand * 100})%" if percent else f"({operand})"
+            source = f"({self.expression}){operation}{right}"
             original = f"{self.expression}{operation}{format_decimal(operand)}{'%' if percent else ''}"
         else:
             original = self.expression
             missing = original.count("(") - original.count(")")
-            parser = _Parser(original + ")" * max(0, missing), degrees=self.degrees)
-            try:
-                answer = parser.parse()
-            except CalculationError as error:
-                self.error = str(error)
-                return
+            source = original + ")" * max(0, missing)
+        parser = _Parser(source, degrees=self.degrees)
+        try:
+            answer = parser.parse()
+        except CalculationError as error:
+            self.error = str(error)
+            return
+        if not self.fresh:
             self._repeat = parser.repeat
+        if answer.as_tuple().exponent > 0 and answer.adjusted() < 15:
+            answer = answer.quantize(Decimal(1))
         self.tape.insert(0, (original, answer))
         self.expression = str(answer)
         self.fresh = True
