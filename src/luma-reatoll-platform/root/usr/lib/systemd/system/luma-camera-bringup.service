@@ -1,0 +1,11 @@
+[Unit]
+Description=Luma reatoll camera bring-up (titan_top power + CCI/camss bind)
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-camera-bringup.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+# iio-sensor-proxy with libssc: libssc reports gravity with the opposite
+# sign to what iio-sensor-proxy expects on the horizontal axes (upright
+# reads Y = +g, flat reads Z = +g), so negate X and Y and keep Z: the
+# proxy then reports the normal orientation upright and face-up flat.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}+="-1, 0, 0; 0, -1, 0; 0, 0, 1"

@@ -21,3 +21,9 @@
 /devices/raspberrypi/rpi5/ @nmcmil
 /socs/google/zuma/       @Joshndroid
 /devices/google/husky/   @Joshndroid
+/socs/qcom/sm7125/        @arielrossolato
+/devices/realme/reatoll/ @arielrossolato
+/socs/qcom/sm7125/        @libbin-256
+/devices/realme/reatoll/ @libbin-256
+/socs/qcom/sm7125/        @arielrossolato
+/devices/realme/reatoll/ @arielrossolato

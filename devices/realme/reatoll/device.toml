@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "realme"
+codename = "reatoll"
+name = "Realme 6 Pro"
+marketing_name = "Realme 6 Pro"
+form_factor = "phone"
+year = 2020
+soc = "qcom/sm7125"
+tier = "experimental"
+maintainers = ["@arielrossolato"]
+fastboot_product = "RMX2061"
+
+[kernel]
+# The first kernel release that will carry the sm7125 family branch (the
+# Realme 6 Pro device tree and the SM7125 config fragment). The tag below
+# still predates that merge: the branch lives in the port fork
+# (arielrossolato/linux, sm7125); re-pin it to the release that actually
+# carries the branch before the first image ships.
+tag = "luma-kernel-7.2.15-luma1"
+release = "7.2.15-luma1"
+config = "luma/config/sm7125.fragment"
+dtb = "qcom/sm7125-realme-reatoll.dtb"
+# The device repository layers these verified modules on the phone kernel
+# without touching the boot image.
+package = "kernel-modules-luma-reatoll"
+
+[boot]
+config = "boot.toml"
+
+[firmware]
+manifest = "firmware.manifest"
+# Collected read-only from this phone's firmware store (usb0 survey,
+# 2026-12-04): every file, directory and symlink the store holds, with
+# real SHA-256 digests. Modes follow the store contract (644 files, 755
+# directories); the phone's one root-owned 600 file is recorded at 644.
+manifest_sha256 = "b5e5812fe1f106eb715eac855471a70472754d7f70a3adff96fd7788f70d7f20"
+files = 188
+store = "/usr/lib/firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "fastboot"
+# Identity, calibration and rollback partitions, never written by Luma:
+# modemst1/modemst2 hold the modem settings including the IMEI, fsg/fsc/
+# persist hold carrier and sensor data, the oppo* partitions hold Oplus
+# calibration and reserves, and bootbak/dtbobak are the stock rollback pair.
+preserve = [
+  "modemst1", "modemst2", "fsg", "fsc", "persist",
+  "oppodycnvbk", "oppostanvbk", "opporeserve1", "opporeserve2", "opporeserve3",
+  "spunvm", "ssd", "keystore", "frp", "toolsfv", "limits",
+  "metadata", "devinfo", "bootbak", "dtbobak",
+]
+
+[updates]
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+# Signed rpm-md repository with the Realme 6 Pro platform: kernel modules,
+# the Adreno firmware, the remoteproc services, the postmarketOS
+# msm-firmware-loader that reads the stock vendor partition, and the
+# SSC/fingerprint/sensor stack.
+# Pre-adoption the repository is development-signed; the first boot applies
+# it only after its key is added to /etc/pki/ostree/luma-release.gpg (see
+# INSTALL.md).
+# Notes on the package sets:
+# - no pd-mapper: the reatoll kernel carries CONFIG_QCOM_PD_MAPPER=y, the
+#   userspace daemon is redundant and the base qrtr already provides its name;
+# - no protobuf-c: the base already ships protobuf-c 1.5.2 and libssc only
+#   needs libprotobuf-c.so.1;
+# - the base iio-sensor-proxy already enables Qualcomm SSC through the
+#   generic recipe; libfprint and fprintd replace the base versions for
+#   GF3626 support;
+# - fprintd-pam is replaced by a stub because the kit fprintd ships
+#   pam_fprintd.so itself and the base fprintd-pam pins fprintd = 1.94.5.
+id = "luma-realme-reatoll"
+url = "https://dl.simplyluma.com/os/devices/aarch64/realme-reatoll/"
+replace = ["libfprint", "fprintd", "fprintd-pam"]
+install = [
+  "kernel-modules-luma-reatoll",
+  "luma-reatoll-firmware",
+  "luma-reatoll-platform",
+  "rmtfs-reatoll",
+  "diag",
+  "qcom-efsd",
+  "make-dynpart-mappings",
+  "hexagonrpcd",
+  "tqftpserv",
+  "libssc",
+]
+
+[kit]
+compatible = ["realme,reatoll"]
+# No A/B slots: boot and dtbo are written in place, the stock bootbak and
+# dtbobak stay untouched as the rollback, and the first start is always
+# "fastboot boot", never a reboot from the bootloader.
+flash = [
+  "flash userdata {userdata}",
+  "flash userdata {kit}",
+  "flash boot {boot}",
+  "flash dtbo {dtbo}",
+  "boot {boot}",
+]

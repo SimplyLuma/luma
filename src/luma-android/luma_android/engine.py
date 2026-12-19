@@ -196,6 +196,28 @@ def host_bar_logical_px(path: Path | None = None) -> tuple[int, int]:
     return HOST_TOP_BAR_LOGICAL_PX, HOST_GESTURE_STRIP_LOGICAL_PX
 
 
+def host_safe_bar_logical_px(path: Path | None = None) -> tuple[int, int]:
+    """Return top/bottom insets including optional display-cutout clearance.
+
+    The top and bottom values remain the visible Shell chrome heights. Schema-1
+    writers may add safeTop and safeBottom when a rotated exclusion needs a
+    larger conservative band; missing or invalid extensions preserve the old
+    behaviour and can never reduce the visible-bar reservation.
+    """
+    top, bottom = host_bar_logical_px(path)
+    try:
+        value = json.loads((path or host_bars_path()).read_text(encoding="utf-8"))
+        safe_top = value.get("safeTop", top)
+        safe_bottom = value.get("safeBottom", bottom)
+        if value.get("schema") == 1 and all(
+                isinstance(height, int) and not isinstance(height, bool) and 0 <= height <= 256
+                for height in (safe_top, safe_bottom)):
+            return max(top, safe_top), max(bottom, safe_bottom)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return top, bottom
+
+
 def host_status_bar_px(runtime_device_class: str, display_scale: str,
                        logical_px: int = HOST_TOP_BAR_LOGICAL_PX) -> int:
     """Return the physical height of a Luma bar over Android task windows.
@@ -709,11 +731,13 @@ class WaydroidEngine:
             self._run("prop", "set", "persist.luma.forced_density", value, timeout=30)
 
     def sync_host_bar_insets(self, runtime_device_class: str) -> None:
-        # Android uses these as its status and navigation bar heights and keeps
-        # SystemUI's bars hidden (patches/android-frameworks-base/0002).
+        # Android uses these as its status and navigation inset heights and
+        # keeps SystemUI's bars hidden (patches/android-frameworks-base/0002).
+        # Safe heights may include a rotated cutout band; the visible Shell
+        # chrome keeps the separate top/bottom values in bars.json.
         scale = self._run("prop", "get", "waydroid.display_scale",
                           timeout=15, check=False).stdout.strip()
-        top, bottom = host_bar_logical_px()
+        top, bottom = host_safe_bar_logical_px()
         for prop, logical_px in (
             ("persist.luma.status_bar_px", top),
             ("persist.luma.nav_bar_px", bottom),

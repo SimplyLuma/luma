@@ -1,0 +1,12 @@
+[Unit]
+Description=Luma reatoll M6: load q6voice port modules (call audio)
+After=local-fs.target
+Before=luma-adsp-start.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/q6voice-modules.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Create the persistent gdm-greeter XDG_DATA_HOME directory
+# gdm-greeter is a systemd DynamicUser: it does not exist at early-boot
+# tmpfiles time, only while the greeter session is open. The script waits
+# for the user, then creates the seat data dir with the right ownership.
+After=gdm.service
+Wants=gdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-greeter-data-dir.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target

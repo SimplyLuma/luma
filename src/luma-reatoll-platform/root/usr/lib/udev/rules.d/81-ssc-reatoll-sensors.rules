@@ -1,0 +1,5 @@
+# SSC accelerometer and proximity for reatoll: the upstream
+# 80-iio-sensor-proxy.rules only lists ssc-light and ssc-compass, the
+# binary also supports ssc-accel and ssc-proximity.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"
+

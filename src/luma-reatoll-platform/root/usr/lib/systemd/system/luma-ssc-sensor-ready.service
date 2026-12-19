@@ -1,0 +1,12 @@
+[Unit]
+Description=Wait for the reatoll SSC sensors before the greeter starts
+Requires=iio-sensor-proxy.service
+After=iio-sensor-proxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-ssc-sensor-ready.sh
+TimeoutStartSec=120
+
+[Install]
+WantedBy=graphical.target

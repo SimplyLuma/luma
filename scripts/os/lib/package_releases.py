@@ -28,7 +28,14 @@ EXTRA = {'luma-developer-platform': (['src/luma-platform/', 'assets/icon-theme/P
                                      'packaging/rpm/luma-developer-platform.spec'),
          # Built from a folder inside the toolkit's, which would otherwise own it.
          'luma-portal': (['packaging/rpm/luma-portal.spec', 'scripts/packages/build-luma-portal.sh',
-                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec')}
+                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec'),
+         # This native mobile build is outside scripts/packages/, so automatic
+         # script discovery cannot attribute its sources or canonical profile.
+         'luma-reatoll-platform': (['packaging/rpm/luma-reatoll-platform.spec',
+                                    'scripts/mobile/build-reatoll-platform.sh',
+                                    'src/luma-reatoll-platform/',
+                                    'config/mobile/display-geometry/realme-reatoll.json'],
+                                   'packaging/rpm/luma-reatoll-platform.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
 # A release commit carries these trailers; Release-through names the last

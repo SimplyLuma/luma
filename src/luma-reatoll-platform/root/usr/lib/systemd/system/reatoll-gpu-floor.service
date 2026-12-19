@@ -1,0 +1,10 @@
+[Unit]
+Description=Pin the GPU devfreq floor to 430 MHz (display underrun mitigation, sm7125)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 430000000 > /sys/class/devfreq/5000000.gpu/min_freq'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

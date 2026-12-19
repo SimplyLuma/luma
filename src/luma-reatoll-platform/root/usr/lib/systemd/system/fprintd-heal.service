@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# gqreheal pattern: a fresh fprintd process clears per-process accept/
+# reject epochs and recreates the goodixfp TA session, healing reject-
+# sticking and the cold-boot dead table without a reboot. try-restart is
+# a no-op while fprintd is inactive (D-Bus activation gives a fresh
+# process anyway), and a restart aborts at most one in-flight verify.
+[Unit]
+Description=Restart fprintd to heal the goodixfp session state
+ConditionPathExists=/dev/goodix_fp
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart fprintd.service

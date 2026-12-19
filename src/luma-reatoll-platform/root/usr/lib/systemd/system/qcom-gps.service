@@ -1,0 +1,17 @@
+[Unit]
+Description=Luma GNSS NMEA stream (ADSP LOC via QRTR)
+After=multi-user.target
+
+[Service]
+# nmea-sock creates /var/run/gps-nmea.sock; world-connectable so the geoclue user can read NMEA
+UMask=0000
+Type=simple
+ExecStart=/usr/sbin/luma-gps.sh
+Restart=always
+RestartSec=5
+# kit 0.7.0: the 1 Hz "pos report status" stream was ~20% of all journal
+# traffic; fixed at the source - gnssmon now logs the status only on change.
+# The NMEA socket stream (gnssmon stdout into nmea-sock) is unaffected.
+
+[Install]
+WantedBy=multi-user.target
