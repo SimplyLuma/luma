@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 18 Dec 2026 22:30:00 -0600
+Subject: [PATCH] kms: Read the device state again after a failed mode set
+
+The state an update sets is predicted once it is processed, whether the
+commit passed or not. After a rejected commit the cached state is the
+one asked for, not the kernel's: a CRTC the update turned off is taken
+as off while it still scans out. Later mode sets leave it out of the
+CRTCs they turn off but take its connectors, which the kernel rejects
+as well (an enabled CRTC without connectors), and so on until a hotplug
+reads the state again.
+
+This happens after a resume where fbcon modeset the outputs during the
+VT switch and a monitor bounced its hotplug line: the first mode set
+failed and every later one was built on the predicted state.
+
+Predict only from updates that passed. After a failed mode set, read the
+CRTC and connector state from the kernel; the first failed mode set in
+a row also reports a full resource change, so the monitor configuration
+is applied once more on the state just read. A mode set that fails
+again only reports what the read found, so a configuration the kernel
+keeps rejecting is not retried in a loop. A commit refused for lack of
+DRM master changes nothing here: the state is read on resume.
+
+Test: kms-update /backends/native/kms/update/failed-mode-set (VKMS, a
+mode set made to fail through drm-mock).
+---
+ src/backends/native/meta-kms-impl-device.c |  59 +++++++++++-
+ src/backends/native/meta-kms-update.h      |   1 +
+ src/tests/native-kms-updates.c             | 106 +++++++++++++++++++++
+ 3 files changed, 165 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
+index 1ecbf03..e4b401a 100644
+--- a/src/backends/native/meta-kms-impl-device.c
++++ b/src/backends/native/meta-kms-impl-device.c
+@@ -128,6 +128,8 @@ typedef struct _MetaKmsImplDevicePrivate
+ 
+   gboolean realtime_inhibited_pending_mode_set;
+ 
++  gboolean mode_set_failed;
++
+   MetaDeadlineTimerState deadline_timer_state;
+ 
+   gboolean sync_file_retrieved;
+@@ -1598,6 +1600,49 @@ queue_result_feedback (MetaKmsImplDevice *impl_device,
+     }
+ }
+ 
++/*
++ * A failed commit changed nothing, so the state it asked for is not
++ * predicted. After a failed mode set the state is read from the kernel
++ * again instead: another DRM client, such as fbcon after a VT switch, may
++ * have changed it since it was last read, and an update built on the old
++ * state keeps failing. The first failed mode set in a row reports a full
++ * change, so the monitor configuration is applied once more on the state
++ * just read. A mode set that fails again only reports what the read found,
++ * so a configuration the kernel rejects is not retried in a loop.
++ */
++static MetaKmsResourceChanges
++resync_after_failed_update (MetaKmsImplDevice *impl_device,
++                            MetaKmsUpdate     *update,
++                            MetaKmsFeedback   *feedback)
++{
++  MetaKmsImplDevicePrivate *priv =
++    meta_kms_impl_device_get_instance_private (impl_device);
++  const GError *error = meta_kms_feedback_get_error (feedback);
++  MetaKmsResourceChanges changes;
++
++  if (!meta_kms_update_get_mode_sets (update))
++    return META_KMS_RESOURCE_CHANGE_NONE;
++
++  /* Not DRM master: the state is read again when the session resumes. */
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
++      g_error_matches (error, META_KMS_ERROR, META_KMS_ERROR_DISCARDED))
++    return META_KMS_RESOURCE_CHANGE_NONE;
++
++  meta_topic (META_DEBUG_KMS,
++              "Mode set on %s failed (%s), reading the device state again",
++              priv->path, error ? error->message : "no error");
++
++  changes = meta_kms_impl_device_update_states (impl_device, 0, 0);
++
++  if (!priv->mode_set_failed)
++    {
++      priv->mode_set_failed = TRUE;
++      changes = META_KMS_RESOURCE_CHANGE_FULL;
++    }
++
++  return changes;
++}
++
+ static MetaKmsFeedback *
+ do_process (MetaKmsImplDevice *impl_device,
+             MetaKmsCrtc       *latch_crtc,
+@@ -1664,7 +1709,19 @@ do_process (MetaKmsImplDevice *impl_device,
+     }
+ 
+   if (!(flags & META_KMS_UPDATE_FLAG_TEST_ONLY))
+-    changes = meta_kms_impl_device_predict_states (impl_device, update);
++    {
++      if (meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED)
++        {
++          if (meta_kms_update_get_mode_sets (update))
++            priv->mode_set_failed = FALSE;
++
++          changes = meta_kms_impl_device_predict_states (impl_device, update);
++        }
++      else
++        {
++          changes = resync_after_failed_update (impl_device, update, feedback);
++        }
++    }
+ 
+   queue_result_feedback (impl_device, update, feedback);
+ 
+diff --git a/src/backends/native/meta-kms-update.h b/src/backends/native/meta-kms-update.h
+index 7243a62..e0648e7 100644
+--- a/src/backends/native/meta-kms-update.h
++++ b/src/backends/native/meta-kms-update.h
+@@ -82,6 +82,7 @@ MetaKmsFeedback * meta_kms_feedback_ref (MetaKmsFeedback *feedback);
+ META_EXPORT_TEST
+ void meta_kms_feedback_unref (MetaKmsFeedback *feedback);
+ 
++META_EXPORT_TEST
+ MetaKmsFeedbackResult meta_kms_feedback_get_result (const MetaKmsFeedback *feedback);
+ 
+ gboolean meta_kms_feedback_did_pass (const MetaKmsFeedback *feedback);
+diff --git a/src/tests/native-kms-updates.c b/src/tests/native-kms-updates.c
+index d0af845..8211704 100644
+--- a/src/tests/native-kms-updates.c
++++ b/src/tests/native-kms-updates.c
+@@ -23,11 +23,14 @@
+ #include "backends/native/meta-backend-native.h"
+ #include "backends/native/meta-kms-connector.h"
+ #include "backends/native/meta-kms-crtc.h"
++#include "backends/native/meta-kms-device-private.h"
+ #include "backends/native/meta-kms-device.h"
++#include "backends/native/meta-kms-impl-device-atomic.h"
+ #include "backends/native/meta-kms-mode.h"
+ #include "backends/native/meta-kms-update-private.h"
+ #include "backends/native/meta-kms.h"
+ #include "meta-test/meta-context-test.h"
++#include "tests/drm-mock/drm-mock.h"
+ #include "tests/meta-kms-test-utils.h"
+ 
+ static MetaContext *test_context;
+@@ -851,6 +854,107 @@ meta_test_kms_update_feedback (void)
+   g_main_loop_unref (data.main_thread_loop);
+ }
+ 
++
++static void
++on_resources_changed (MetaKms                *kms,
++                      MetaKmsResourceChanges  changes,
++                      gpointer                user_data)
++{
++  int *n_full_changes = user_data;
++
++  if (changes == META_KMS_RESOURCE_CHANGE_FULL)
++    (*n_full_changes)++;
++}
++
++static void
++queue_commit_error (MetaKmsDevice *device,
++                    int            error_number)
++{
++  MetaKmsImplDevice *impl_device = meta_kms_device_get_impl_device (device);
++
++  if (META_IS_KMS_IMPL_DEVICE_ATOMIC (impl_device))
++    drm_mock_queue_error (DRM_MOCK_CALL_ATOMIC_COMMIT, error_number);
++  else
++    drm_mock_queue_error (DRM_MOCK_CALL_SET_CRTC, error_number);
++}
++
++static MetaKmsFeedbackResult
++post_crtc_off (MetaKmsDevice *device,
++               MetaKmsCrtc   *crtc)
++{
++  MetaKmsUpdate *update;
++  g_autoptr (MetaKmsFeedback) feedback = NULL;
++
++  update = meta_kms_update_new (device);
++  meta_kms_update_mode_set (update, crtc, NULL, NULL);
++  feedback = meta_kms_device_process_update_sync (device, update,
++                                                  META_KMS_UPDATE_FLAG_MODE_SET);
++  return meta_kms_feedback_get_result (feedback);
++}
++
++/*
++ * A mode set the kernel rejects leaves the state as it was: the CRTC stays
++ * on with its connector. The first failure asks for the configuration to be
++ * applied again (a full resource change), a second one in a row does not.
++ */
++static void
++meta_test_kms_update_failed_mode_set (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaKms *kms = meta_backend_native_get_kms (META_BACKEND_NATIVE (backend));
++  MetaKmsDevice *device;
++  MetaKmsCrtc *crtc;
++  MetaKmsConnector *connector;
++  MetaKmsUpdate *update;
++  g_autoptr (MetaDrmBuffer) buffer = NULL;
++  g_autoptr (MetaKmsFeedback) feedback = NULL;
++  int n_full_changes = 0;
++  gulong handler_id;
++
++  device = meta_get_test_kms_device (test_context);
++  crtc = meta_get_test_kms_crtc (device);
++  connector = meta_get_test_kms_connector (device);
++
++  update = meta_kms_update_new (device);
++  populate_update (update, &buffer, POPULATE_UPDATE_FLAG_MODE);
++  feedback = meta_kms_device_process_update_sync (device, update,
++                                                  META_KMS_UPDATE_FLAG_MODE_SET);
++  g_assert_cmpint (meta_kms_feedback_get_result (feedback),
++                   ==,
++                   META_KMS_FEEDBACK_PASSED);
++  g_assert_true (meta_kms_crtc_get_current_state (crtc)->is_active);
++  g_assert_cmpuint (meta_kms_connector_get_current_state (connector)->current_crtc_id,
++                    ==,
++                    meta_kms_crtc_get_id (crtc));
++
++  handler_id = g_signal_connect (kms, "resources-changed",
++                                 G_CALLBACK (on_resources_changed),
++                                 &n_full_changes);
++
++  queue_commit_error (device, EINVAL);
++  g_assert_cmpint (post_crtc_off (device, crtc),
++                   ==,
++                   META_KMS_FEEDBACK_FAILED);
++  meta_thread_flush_callbacks (META_THREAD (kms));
++
++  g_assert_true (meta_kms_crtc_get_current_state (crtc)->is_active);
++  g_assert_cmpuint (meta_kms_connector_get_current_state (connector)->current_crtc_id,
++                    ==,
++                    meta_kms_crtc_get_id (crtc));
++  g_assert_cmpint (n_full_changes, ==, 1);
++
++  queue_commit_error (device, EINVAL);
++  g_assert_cmpint (post_crtc_off (device, crtc),
++                   ==,
++                   META_KMS_FEEDBACK_FAILED);
++  meta_thread_flush_callbacks (META_THREAD (kms));
++
++  g_assert_true (meta_kms_crtc_get_current_state (crtc)->is_active);
++  g_assert_cmpint (n_full_changes, ==, 1);
++
++  g_signal_handler_disconnect (kms, handler_id);
++}
++
+ static void
+ init_tests (void)
+ {
+@@ -870,6 +974,8 @@ init_tests (void)
+                    meta_test_kms_update_off_thread_page_flip);
+   g_test_add_func ("/backends/native/kms/update/feedback",
+                    meta_test_kms_update_feedback);
++  g_test_add_func ("/backends/native/kms/update/failed-mode-set",
++                   meta_test_kms_update_failed_mode_set);
+ }
+ 
+ int
+-- 
+2.55.0
+
