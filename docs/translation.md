@@ -55,7 +55,8 @@ Strings that Luma's patches add to a GNOME component use the component's own
 domain (`gnome-shell` for the shell), but upstream catalogs don't have them.
 `patches/<component>/po/` holds a supplemental template, `luma-<component>.pot`,
 and one catalog per language; the spec merges each catalog into the upstream
-`po/<lang>.po` in `%prep` (`msgcat --use-first`, so upstream translations win).
+`po/<lang>.po` in `%prep` (`msgcat --use-first`, so upstream translations win;
+upstream's obsolete `#~` entries are dropped first, or they would win too).
 
 The checker reads the lines a patch adds to `.js` files, so a new shell string
 must be marked like any other. To refresh the template after patches changed,
