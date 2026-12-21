@@ -1126,6 +1126,37 @@ class DataCallTests(unittest.TestCase):
                          {'dns6': ['fd00:976a::9', 'fd00:976a::10']})
         ind = FakeReader(act=(0, {0x0108: b'\x01', 0x0113: bytes(16), 0x0114: b'\x01'}))
         self.assertEqual(modemd.DataCalls(2).connect(ind, 'wholesale', 'ipv4v6')[2], {'dns6': []})
+    # IPv4-only grant as a UK network confirms it (addresses replaced by
+    # documentation ranges): no 0x0108, interface in 0x0125.
+    IPV4_GRANT = {0x0000: bytes(4), 0x0100: b'\x00', 0x0102: b'\x01', 0x0103: b'\x01',
+                  0x0104: bytes([192, 0, 2, 147]), 0x010d: b'\x01', 0x010e: bytes([198, 51, 100, 31]),
+                  0x0121: bytes([192, 0, 2, 145]), 0x0123: struct.pack('<I', 1500), 0x0125: struct.pack('<I', 1),
+                  0x7ffe: bytes([198, 51, 100, 31]), 0x7fff: bytes([192, 0, 2, 147])}
+    def test_ipv4_only_grant_gives_a_static_address(self):
+        ind = FakeReader(act=(0, dict(self.IPV4_GRANT)))
+        self.assertEqual(modemd.DataCalls(1).connect(ind, 'internet', 'ipv4v6'),
+                         ('ccmni1', 2, {'dns6': [], 'ip-type': 'ipv4', 'mtu': 1500, 'address4': '192.0.2.147',
+                                        'prefix4': 32, 'dns4': ['198.51.100.31']}))
+    def test_interface_id_wins_over_the_net_port_index(self):
+        fields = {**self.IPV4_GRANT, 0x0108: b'\x01'}
+        self.assertEqual(modemd.data_call_interface(fields), 'ccmni2')
+        self.assertIsNone(modemd.data_call_interface({0x0125: b'\x01'}))
+    def test_ipv6_grant_reports_no_ipv4(self):
+        fields = {0x0108: b'\x01', 0x0103: b'\x02', 0x0104: bytes([192, 0, 2, 1]), 0x0123: struct.pack('<I', 0)}
+        self.assertEqual(modemd.data_call_settings(fields), {'dns6': [], 'ip-type': 'ipv6'})
+    def test_settings_have_dbus_types(self):
+        settings = modemd.data_call_settings(dict(self.IPV4_GRANT))
+        self.assertLessEqual(set(settings), set(modemd.DATA_SETTING_TYPES))
+    def test_unbound_confirmation_is_refused_and_forgotten(self):
+        fields = dict(self.IPV4_GRANT)
+        del fields[0x0125]
+        data = modemd.DataCalls(1)
+        with self.assertRaises(OSError):
+            data.connect(FakeReader(act=(0, fields)), 'internet', 'ipv4v6')
+        self.assertEqual(data.active, set())
+        ind = FakeReader(act=(0, dict(self.IPV4_GRANT)))
+        self.assertEqual(data.connect(ind, 'internet', 'ipv4v6')[0], 'ccmni1')   # activates again
+        self.assertIn(('AT', 'AT+CGACT=1,2', 1), ind.sent)
     def test_quick_reconnect_waits_after_deactivation(self):
         now = [100.0]
         data = modemd.DataCalls(2, clock=lambda: now[0])
