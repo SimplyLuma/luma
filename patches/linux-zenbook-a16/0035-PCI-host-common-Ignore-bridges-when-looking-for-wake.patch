@@ -1,0 +1,44 @@
+From aaa2efe57da6f8464e47e7f233d5c809dd90a8ea Mon Sep 17 00:00:00 2001
+From: Xilin Wu <sophon@radxa.com>
+Date: Tue, 8 Dec 2026 10:09:14 +0800
+Subject: [PATCH] PCI: host-common: Ignore bridges when looking for wakeup
+ devices
+
+pci_host_common_d3cold_possible() reports pme_capable when any
+wakeup-enabled device on the bus supports PME from D3cold, and DWC host
+drivers then keep the downstream devices powered in system suspend.
+Since commit 071e245ab749 ("PCI: Add support for PCIe WAKE# interrupt"),
+a Root Port with a WAKE# GPIO is wakeup-enabled by default. The Root Port
+supports PME from D3cold, so the power stays on even when no device below
+it can wake the system.
+
+On Radxa boards with a QPS615 PCIe switch behind such a Root Port, the
+switch stayed powered during s2idle: a Dragon Q8B drew 983 mW instead
+of 289 mW.
+
+A bridge only forwards the wake events of the devices below it. Consider
+endpoints only, as the kernel-doc of the helper describes.
+
+Fixes: 1d2a29ccd3a1 ("PCI: host-common: Add pci_host_common_d3cold_possible() helper")
+Signed-off-by: Xilin Wu <sophon@radxa.com>
+---
+ drivers/pci/controller/pci-host-common.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pci/controller/pci-host-common.c b/drivers/pci/controller/pci-host-common.c
+--- a/drivers/pci/controller/pci-host-common.c
++++ b/drivers/pci/controller/pci-host-common.c
+@@ -277,7 +277,12 @@
+ 	if (pdev->current_state != PCI_D3hot)
+ 		goto exit;
+ 
+-	if (device_may_wakeup(&pdev->dev)) {
++	/*
++	 * A bridge, e.g. a Root Port with a WAKE# GPIO, only forwards the wake
++	 * events of the devices below it. Whether those need power is decided
++	 * by the devices themselves.
++	 */
++	if (!pci_is_bridge(pdev) && device_may_wakeup(&pdev->dev)) {
+ 		if (!pci_pme_capable(pdev, PCI_D3cold))
+ 			goto exit;
+ 		else
