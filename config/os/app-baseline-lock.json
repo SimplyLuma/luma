@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "5eb0bed3fd69a87a5e65bf86b1fd283c2fb0a9f1790990fa127a0f486a52f1d3"
+      "manifest_sha256": "b26329d024a55d85814b074aaeac4dc24f534ed3a2619973b10da5798028c70a"
     },
     "x86_64": {
-      "manifest_sha256": "5280c02bc50f1bd6c344a78feb55df5fb9cf00dd8bec2503aafe558a3b7292c3"
+      "manifest_sha256": "39b7283c768fcd1eede5abe7eb03a49a4e61ae3beeeb137508f2da21f9294332"
     }
   },
   "applications": {
@@ -27,16 +27,11 @@
     },
     "org.gnome.Nautilus": {
       "commits": {
-        "aarch64": "115ee25f5f95a5e0aa5e50cb7f33a27dbc94250daf2f7daf672cdd4d114ef2e1",
-        "x86_64": "9fa20274175a9a0f9805f6c84be3b5afeeffb74e2600f1b0768d1c4e24c13255"
+        "aarch64": "30748b4c85e7687a3413c94ae0441f4f2affcef0e7fceaa35e1abf8607aa98df",
+        "x86_64": "277ec9dd334025ef9d30609017a6d19223d3bc7ddbc253694868e47330f225ba"
       },
-      "source_sha256": "e6956ab96537d226639d6d368c5e37809c156072648fa030b0d73dcfa9da57ec",
-      "version": "50.2.2.78",
-      "pending": {
-        "reason": "shell-state maximized-fill-screen key in the sealed schema; rebuild and reseal after merge",
-        "expires": "2026-12-23",
-        "source_sha256": "5bd02facde44dca7a892ad7ffecd522b895f0935c21bafab8be7a69878434409"
-      }
+      "source_sha256": "012fa53bddc3029a58205f9ed7962785ce7089e84576b8c223a79f5eab1115e6",
+      "version": "50.2.2.79"
     },
     "org.projectluma.Ari": {
       "commits": {
@@ -96,16 +91,11 @@
     },
     "org.projectluma.Depot": {
       "commits": {
-        "aarch64": "b061442f98576d4a14cf1d904a8e3abfa4c0bc9ba6a62422f498a4552c2f82e6",
-        "x86_64": "8696d294cd2f74493c403752f2b4dc4aeb136f2d51011b308261cbbd7b1e4e26"
+        "aarch64": "e4901180997ced7ac9e30c3302a904c83d5cd5cd0df2827f627de295e543b1e5",
+        "x86_64": "02fc437e40ac079e82d6a361d13c2daa2f1509a562e00a01a2455e746711f214"
       },
-      "source_sha256": "66dbc57ded6ff2dfa9284c063b76bc54b28f5e8e980860901c60a9b75da7e131",
-      "version": "0.1.23",
-      "pending": {
-        "reason": "luma-application-installer 1.luma.125 (SUPPORTED_INSTALLER_RELEASE); rebuild and reseal after merge",
-        "expires": "2026-12-23",
-        "source_sha256": "33fad380e87136c50f2f492673a00b3e810b6c380d94467d1c4204dc17cd65e9"
-      }
+      "source_sha256": "df3bd9857e0774f327840970b87cb06ed70e81a74e0ec34b1da293d21b0d288c",
+      "version": "0.1.24"
     },
     "org.projectluma.Imager": {
       "commits": {
