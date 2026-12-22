@@ -1,0 +1,17 @@
+{
+  "comment": "Ordering of the Fedora 44 units the vitals units name, read from their unit files.",
+  "units": {
+    "power-profiles-daemon.service": {"After": ["multi-user.target", "display-manager.target"], "WantedBy": ["graphical.target"]},
+    "upower.service": {"WantedBy": ["graphical.target"]},
+    "NetworkManager.service": {"After": ["network-pre.target", "dbus.service"], "Before": ["network.target"], "WantedBy": ["multi-user.target"]},
+    "systemd-logind.service": {"After": ["nss-user-lookup.target", "user.slice", "dbus.socket"]},
+    "dbus.service": {"DefaultDependencies": false, "After": ["dbus.socket"], "Before": ["basic.target", "shutdown.target"]},
+    "systemd-pstore.service": {"DefaultDependencies": false, "Before": ["sysinit.target", "shutdown.target"], "WantedBy": ["sysinit.target"]},
+    "plymouth-start.service": {"DefaultDependencies": false, "After": ["systemd-vconsole-setup.service", "systemd-udev-trigger.service", "systemd-udevd.service"]},
+    "display-manager.service": {"After": ["plymouth-start.service", "systemd-user-sessions.service"]},
+    "sysinit.target": {"DefaultDependencies": false},
+    "basic.target": {"After": ["sysinit.target"]},
+    "multi-user.target": {"After": ["basic.target"]},
+    "graphical.target": {"After": ["multi-user.target", "display-manager.service"], "Wants": ["display-manager.service"]}
+  }
+}

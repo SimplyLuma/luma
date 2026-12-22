@@ -220,9 +220,11 @@ ln -s ../luma-vitals.service %{buildroot}%{_userunitdir}/graphical-session.targe
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-crash-evidence.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-crash-evidence.service
 ln -s ../luma-vitals-energy.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-energy.service
-ln -s ../luma-vitals-power-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-power-guard.service
 ln -s ../luma-vitals-lid-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-lid-guard.service
 ln -s ../luma-vitals-wifi-power.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-wifi-power.service
+# After power-profiles-daemon, which is after multi-user.target.
+install -d %{buildroot}%{_unitdir}/graphical.target.wants
+ln -s ../luma-vitals-power-guard.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-vitals-power-guard.service
 
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v >unit.log 2>&1 || { cat unit.log; exit 1; }
@@ -236,6 +238,10 @@ lid_ok=$(grep -c '(test_lid_guard\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' u
 wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
 [ "$wifi_ok" -eq 14 ] || { echo "wifi power: 14 tests must pass, $wifi_ok did" >&2; exit 1; }
 grep -q '(test_charger\.ChargerTest\.test_charger_removed_powers_off_after_ten_seconds) \.\.\. ok$' unit.log
+order_ok=$(grep -c '(test_unit_order\.UnitOrderTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
+[ "$order_ok" -eq 4 ] || { echo "unit order: 4 tests must pass, $order_ok did" >&2; exit 1; }
+sysctl_ok=$(grep -c '(test_sysctl_defaults\.InotifyTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
+[ "$sysctl_ok" -eq 2 ] || { echo "sysctl defaults: 2 tests must pass, $sysctl_ok did" >&2; exit 1; }
 grep -q '(test_charger\.GeneratorTest\.test_charger_boot_defaults_to_the_charger_target) \.\.\. ok$' unit.log
 test -x %{buildroot}%{_prefix}/lib/systemd/system-generators/luma-charger-generator
 test -x %{buildroot}%{_libexecdir}/luma-charger
@@ -252,6 +258,7 @@ grep -qx 'compression-algorithm = zstd' %{buildroot}%{_prefix}/lib/systemd/zram-
 grep -qx 'zram-size = min(ram, 16384)' %{buildroot}%{_prefix}/lib/systemd/zram-generator.conf.d/60-luma-zram-zstd.conf
 grep -qx 'vm.swappiness = 180' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-memory.conf
 grep -qx 'vm.page-cluster = 0' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-memory.conf
+grep -qx 'fs.inotify.max_user_instances = 1024' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-inotify.conf
 # A soft ceiling only, named below set-property's 50- so a run-time ceiling wins.
 grep -qx 'MemoryHigh=60%%' %{buildroot}%{_userunitdir}/app-.scope.d/40-luma-app-memory.conf
 grep -qx 'MemoryHigh=60%%' %{buildroot}%{_userunitdir}/libpod-.scope.d/40-luma-app-memory.conf
@@ -277,6 +284,8 @@ grep -qx 'RuntimeDirectory=luma-vitals' %{buildroot}%{_unitdir}/luma-vitals-ener
 test -x %{buildroot}%{_libexecdir}/luma-vitals-power-guard
 grep -qx 'ExecStart=/usr/libexec/luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
 grep -qx 'StateDirectory=luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
+grep -qx 'WantedBy=graphical.target' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
+test -L %{buildroot}%{_unitdir}/graphical.target.wants/luma-vitals-power-guard.service
 %{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/luma-vitals-lid-guard
 test -x %{buildroot}%{_libexecdir}/luma-vitals-lid-guard
 grep -qx 'ExecStart=/usr/libexec/luma-vitals-lid-guard' %{buildroot}%{_unitdir}/luma-vitals-lid-guard.service
@@ -307,6 +316,9 @@ grep -q '^-- e6f1229b2154445eaaf8f207d149fb1f$' %{buildroot}%{_prefix}/lib/syste
 %post crash-evidence
 %sysctl_apply 60-luma-crash-evidence.conf
 
+%post
+%sysctl_apply 60-luma-inotify.conf
+
 %post memory-guard
 %sysctl_apply 60-luma-memory.conf
 /usr/sbin/semodule -i %{_datadir}/selinux/packages/luma_oomd.cil
@@ -321,6 +333,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{python3_sitelib}/luma_vitals/
 %{_userunitdir}/luma-vitals.service
 %{_userunitdir}/graphical-session.target.wants/luma-vitals.service
+%{_prefix}/lib/sysctl.d/60-luma-inotify.conf
 
 %files energy
 %license LICENSE.md
@@ -363,7 +376,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %license LICENSE.md
 %{_libexecdir}/luma-vitals-power-guard
 %{_unitdir}/luma-vitals-power-guard.service
-%{_unitdir}/multi-user.target.wants/luma-vitals-power-guard.service
+%{_unitdir}/graphical.target.wants/luma-vitals-power-guard.service
 %{_libexecdir}/luma-vitals-lid-guard
 %{_unitdir}/luma-vitals-lid-guard.service
 %{_unitdir}/multi-user.target.wants/luma-vitals-lid-guard.service
@@ -409,6 +422,14 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- power-guard: luma-vitals-power-guard is wanted by graphical.target.
+  power-profiles-daemon is ordered after multi-user.target, so the guard
+  wanted by that target was in an ordering cycle and systemd dropped its
+  start job at boot.
+- 60-luma-inotify.conf: fs.inotify.max_user_instances = 1024. The default of
+  128 per user ran out at login, and a user path unit failed with EMFILE.
+
 * Sat Dec 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - power-guard: add luma-vitals-lid-guard. With the lid closed and no external
   display, lid inhibitor or update, three sleeps in a row that end within

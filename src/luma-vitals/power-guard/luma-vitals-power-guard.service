@@ -41,4 +41,6 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
 [Install]
-WantedBy=multi-user.target
+# Not multi-user.target: power-profiles-daemon is ordered after it, so that
+# target waiting for the guard is an ordering cycle and systemd drops the start.
+WantedBy=graphical.target

@@ -90,4 +90,5 @@ endforeach
 install_data('memory-guard/40-luma-app-memory-service.conf', install_dir: prefix_lib / 'systemd/user/app-.service.d',
              rename: '40-luma-app-memory.conf')
 install_data('memory-guard/60-luma-memory.sysctl', install_dir: prefix_lib / 'sysctl.d', rename: '60-luma-memory.conf')
+install_data('data/60-luma-inotify.sysctl', install_dir: prefix_lib / 'sysctl.d', rename: '60-luma-inotify.conf')
 install_data('memory-guard/luma_oomd.cil', install_dir: get_option('datadir') / 'selinux/packages')

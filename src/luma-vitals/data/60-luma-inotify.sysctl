@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Luma Vitals: inotify instances per user.
+#
+# Every process that watches files holds an instance, and the kernel default
+# of 128 is per user across the whole session: the user's systemd manager
+# (about 15 alone, one per path unit and its own watches), the portals,
+# GNOME services, file indexing and each Electron or Chromium app. A signed-in
+# desktop with a few such apps already holds 80 to 90; a login that starts
+# them together passes 128, and whatever asks next fails with EMFILE, which a
+# path unit reports as "Failed to enter waiting state: Too many open files"
+# and never retries. An instance costs a few hundred bytes of kernel memory,
+# and the watches themselves stay bounded by fs.inotify.max_user_watches.
+fs.inotify.max_user_instances = 1024
