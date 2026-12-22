@@ -62,7 +62,7 @@ class CapsuleLaunchArguments(unittest.TestCase):
              patch('luma_installer.launcher._person_folders', return_value=[]), \
              patch('luma_installer.launcher.host_time_zone', return_value=zone), \
              patch('luma_installer.launcher._follow_time_zone', side_effect=lambda *a: followed.append(a)), \
-             patch('luma_installer.launcher._guarded', side_effect=lambda record, argv, env=None: launched.append(argv) or 0):
+             patch('luma_installer.launcher._guarded', side_effect=lambda record, argv, **_options: launched.append(argv) or 0):
             self.assertEqual(launcher._launch_deb(dict(RECORD)), 0)
         argv = launched[0]
         return argv[:argv.index(RECORD['image'])], followed
@@ -102,7 +102,7 @@ class CapsuleLaunchArguments(unittest.TestCase):
         with patch('luma_installer.launcher._running_capsule', return_value=True), \
              patch('luma_installer.launcher.runtime_policy.primary_argument_count', return_value=0), \
              patch('luma_installer.launcher._follow_time_zone') as follow, \
-             patch('luma_installer.launcher._guarded', side_effect=lambda record, argv, env=None: launched.append(argv) or 0):
+             patch('luma_installer.launcher._guarded', side_effect=lambda record, argv, **_options: launched.append(argv) or 0):
             launcher._launch_deb(dict(RECORD))
         self.assertEqual(launched[0][:3], ['podman', 'exec', 'luma-run-rpm-google-chrome-abc'])
         self.assertFalse([value for value in launched[0] if value.startswith('--tz')])

@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, permission_views, sandbox_permissions
+from . import capsule_display, capsule_identity, capsule_name, capsule_refresh, capsule_scope, capsule_secrets, permission_views, sandbox_permissions
 from . import app_identity, sandbox_seccomp, session_boundary
 from . import capsule_runtime as runtime_policy
 from . import launch_guard
@@ -272,17 +272,7 @@ def _desktop_id(record: dict[str, object]) -> str:
 
 
 def _running_capsule(name: str) -> bool:
-    try:
-        state = subprocess.run(["podman", "container", "inspect", "--format", "{{.State.Running}}", name],
-                               capture_output=True, text=True, check=False)
-    except FileNotFoundError:
-        return False
-    if state.returncode != 0:
-        return False
-    if state.stdout.strip() == "true":
-        return True
-    subprocess.run(["podman", "rm", "-f", "--time=0", name], capture_output=True, check=False)
-    return False
+    return capsule_name.running(name)
 
 
 def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> int:
@@ -294,13 +284,29 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     # different /tmp and PID namespace, treat it as stale, and start apart
     # from the window the person is looking at.
     instance = "luma-run-" + str(record.get("application_id") or record["sha256"])[:60]
-    if _running_capsule(instance):
+
+    def handoff() -> list[str]:
         wayland_now = bool(os.environ.get("WAYLAND_DISPLAY"))
         primary = runtime_policy.primary_argument_count(instance) if record.get("chromium") else 0
-        return _guarded(record, ["podman", "exec", instance, *shlex.split(str(record["command"])),
-                                 *runtime_policy.handoff_arguments(record, wayland_now, primary, list(extra or []))])
+        return ["podman", "exec", instance, *shlex.split(str(record["command"])),
+                *runtime_policy.handoff_arguments(record, wayland_now, primary, list(extra or []))]
+
+    if _running_capsule(instance):
+        return _guarded(record, handoff())
     uid = os.getuid()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
+    # A second click while the first is still opening waits for that capsule
+    # and joins it; the name is this launch's alone until the application ends.
+    claim = capsule_name.claim(runtime, instance, lambda: _running_capsule(instance))
+    if claim is None and _running_capsule(instance):
+        return _guarded(record, handoff())
+
+    def name_taken() -> list[str] | None:
+        """What to run once the engine has refused the name; None to report the refusal."""
+        if _running_capsule(instance):
+            return handoff()
+        return arguments if claim is not None and capsule_name.clear_leftover(instance) else None
+
     capsule_runtime = Path(f"/run/user/{uid}")
     data = _private_home(record)
     # The bus proxy is the capsule's caller of every portal request: in the
@@ -405,12 +411,14 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
         _follow_time_zone(instance, zone)
     watched = capsule_refresh.unconfirmed(record)
     try:
-        status = _guarded(record, arguments, watched=True) if watched else _guarded(record, arguments)
+        status = _guarded(record, arguments, watched=watched, name_taken=name_taken)
     finally:
         access.close()
         _stop_bus_proxy(proxy, bus_socket)
         if display is not None:
             display.stop()
+        if claim is not None:
+            claim.close()
     if watched:
         return _after_watched_start(record, status, extra)
     return status
@@ -527,8 +535,11 @@ _watched_failure: launch_guard.Failure | None = None
 
 
 def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str] | None = None,
-             watched: bool = False) -> int:
+             watched: bool = False, name_taken: Callable[[], list[str] | None] | None = None) -> int:
     """Run the application; if it fails while opening, stop the spinner and say so.
+
+    `name_taken` is asked once, when the engine refused the capsule's name,
+    for the command to run instead.
 
     A watched start is the first on a refreshed capsule. Its failure is not
     reported and Luma's own switches are not blamed for it: the caller goes
@@ -537,6 +548,10 @@ def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str
     global _watched_failure
     capture = launch_guard.should_capture() and not record.get("terminal")
     status, seconds, stderr = launch_guard.run(arguments, env=env, capture=capture)
+    refused = name_taken is not None and capsule_name.refused(status, stderr, capture)
+    if refused and (instead := name_taken()) is not None:
+        arguments, refused = instead, False
+        status, seconds, stderr = launch_guard.run(arguments, env=env, capture=capture)
     failure = launch_guard.classify(status, seconds, stderr)
     if failure is None:
         return status
@@ -553,7 +568,8 @@ def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str
     # learn a flag existed. So try again at once, the publisher's own way,
     # before saying anything to anybody. If that works they simply see their
     # application, a beat later than usual.
-    ours = [a for a in arguments if runtime_policy.is_luma_flag(a)]
+    # A name still in use is none of their doing.
+    ours = [] if refused and capture else [a for a in arguments if runtime_policy.is_luma_flag(a)]
     if ours:
         runtime_policy.record_flag_backoff(application_id)
         launch_guard.journal_backoff(name, application_id, ours, failure)
