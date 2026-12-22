@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.22%{?dist}
+Release:        1.luma.23%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -422,7 +422,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
-* Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
 - power-guard: luma-vitals-power-guard is wanted by graphical.target.
   power-profiles-daemon is ordered after multi-user.target, so the guard
   wanted by that target was in an ordering cycle and systemd dropped its
