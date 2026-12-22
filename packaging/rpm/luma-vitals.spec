@@ -236,6 +236,8 @@ lid_ok=$(grep -c '(test_lid_guard\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' u
 wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
 [ "$wifi_ok" -eq 14 ] || { echo "wifi power: 14 tests must pass, $wifi_ok did" >&2; exit 1; }
 grep -q '(test_charger\.ChargerTest\.test_charger_removed_powers_off_after_ten_seconds) \.\.\. ok$' unit.log
+wdt_ok=$(grep -c '(test_watchdog_default\.WatchdogDefaultTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
+[ "$wdt_ok" -eq 3 ] || { echo "watchdog default: 3 tests must pass, $wdt_ok did" >&2; exit 1; }
 grep -q '(test_charger\.GeneratorTest\.test_charger_boot_defaults_to_the_charger_target) \.\.\. ok$' unit.log
 test -x %{buildroot}%{_prefix}/lib/systemd/system-generators/luma-charger-generator
 test -x %{buildroot}%{_libexecdir}/luma-charger
@@ -297,6 +299,7 @@ grep -qx 'SyncIntervalSec=15s' %{buildroot}%{_prefix}/lib/systemd/journald.conf.
 grep -qx 'kernel.softlockup_panic = 0' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-crash-evidence.conf
 grep -qx 'kernel.hardlockup_panic = 1' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-crash-evidence.conf
 grep -q 'efi_pstore.pstore_disable=0' %{buildroot}%{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
+grep -qx 'RuntimeWatchdogSec=30s' %{buildroot}%{_prefix}/lib/systemd/system.conf.d/60-luma-crash-evidence-watchdog.conf
 # Parse only: py_compile would leave a __pycache__ beside it in the buildroot.
 for helper in luma-crash-evidence luma-crash-evidence-intel; do
   %{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/$helper
@@ -407,8 +410,13 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %dir %{_prefix}/lib/bootc
 %dir %{_prefix}/lib/bootc/kargs.d
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
+%{_prefix}/lib/systemd/system.conf.d/60-luma-crash-evidence-watchdog.conf
 
 %changelog
+* Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- crash-evidence: RuntimeWatchdogSec=30s, so systemd arms and feeds the
+  hardware watchdog and a machine whose CPUs have all stopped is reset.
+
 * Sat Dec 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - power-guard: add luma-vitals-lid-guard. With the lid closed and no external
   display, lid inhibitor or update, three sleeps in a row that end within

@@ -74,6 +74,8 @@ install_data('crash-evidence/60-luma-crash-evidence-sysctl.conf', install_dir: p
              rename: '60-luma-crash-evidence.conf')
 install_data('crash-evidence/60-luma-crash-evidence-kargs.toml', install_dir: prefix_lib / 'bootc/kargs.d',
              rename: '60-luma-crash-evidence.toml')
+install_data('crash-evidence/60-luma-crash-evidence-watchdog.conf', install_dir: prefix_lib / 'systemd/system.conf.d',
+             rename: '60-luma-crash-evidence-watchdog.conf')
 
 # Memory guard (ADR-026 §7): system-wide, packaged as luma-vitals-memory-guard.
 foreach slice : ['app.slice', 'luma-background.slice']
