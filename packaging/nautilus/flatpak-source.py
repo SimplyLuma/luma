@@ -84,6 +84,11 @@ def prepare(root):
             root / 'patches/nautilus' / name for name in names]:
         subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(patch)],
                        cwd=target, check=True)
+    # Luma's strings join upstream's catalogs as in the RPM's %prep.
+    for catalog in sorted((root / 'patches/nautilus/po').glob('*.po')):
+        upstream = f'po/{catalog.name}'
+        subprocess.run(['msgattrib', '--no-obsolete', '-o', upstream, upstream], cwd=target, check=True)
+        subprocess.run(['msgcat', '--use-first', '-o', upstream, upstream, str(catalog)], cwd=target, check=True)
     print(f'Filer canonical source preparation PASS: {len(names)} maintained patches', flush=True)
 
 

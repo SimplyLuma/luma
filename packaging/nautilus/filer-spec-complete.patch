@@ -1,6 +1,6 @@
 --- a/nautilus.spec
 +++ b/nautilus.spec
-@@ -20,7 +20,9 @@
+@@ -20,16 +20,197 @@
  
  Name:           nautilus
  Version:        50.2.2
@@ -11,7 +11,8 @@
  Summary:        File manager for GNOME
  
  # Sources are GPL-3.0-or-later and Appdata is CC0-1.0.
-@@ -29,7 +31,184 @@
+ License:        GPL-3.0-or-later AND CC0-1.0
+ URL:            https://apps.gnome.org/Nautilus/
  Source0:        https://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
 +Source9004:     org.project_luma.shell-state.gschema.xml
  # https://pagure.io/fedora-workstation/issue/442
@@ -181,6 +182,8 @@
 +Patch1162:      0160-filer-run-programs-outside-the-sandbox.patch
 +Patch1163:      0162-filer-standard-sidebar.patch
 +Patch1164:      0163-filer-nearby-share-target.patch
++# Luma's strings in upstream's catalogs (patches/nautilus/po)
++Source9005:     luma-po-pl.po
 +
 +BuildRequires:  luma-ui-reorder-feedback >= 1
 +Requires:       luma-ui-reorder-feedback >= 1
@@ -197,7 +200,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -74,6 +253,7 @@
+@@ -74,6 +255,7 @@
  # don't depend on soname, rather on exact version
  Requires:       %{name}-extensions%{_isa} = %{version}-%{release}
  # For the org.freedesktop.Tracker3.Miner.Files GSettings schema
@@ -205,8 +208,14 @@
  Requires:       localsearch
  
  Recommends:     glycin-thumbnailer%{_isa}
-@@ -117,12 +297,25 @@
+@@ -115,14 +297,31 @@
+ # Remove -Werror from compiler flags
+ sed -i '/-Werror/d' meson.build
  
++# Upstream's obsolete (#~) entries would otherwise win under --use-first.
++msgattrib --no-obsolete -o po/pl.po po/pl.po
++msgcat --use-first -o po/pl.po po/pl.po %{SOURCE9005}
++
  %build
  %meson \
 +  -Dtests=all \
@@ -231,7 +240,7 @@
  %meson_build
  
  %install
-@@ -131,9 +324,18 @@
+@@ -131,9 +330,18 @@
  %find_lang %{name}
  
  %check

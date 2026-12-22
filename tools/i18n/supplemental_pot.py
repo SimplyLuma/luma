@@ -7,11 +7,11 @@
 Both trees are unpacked sources of the component: UPSTREAM_TREE as released,
 PATCHED_TREE with Luma's patches applied and %prep's copied sources in place
 (for example rpmbuild -bp). Strings are extracted from the same kinds of files
-in both (.js, .c, .ui); the template keeps the ones only the patched tree has
-and no upstream catalog (UPSTREAM_TREE/po/*.po) knows.
-Upstream catalogs never carry those, so the component's supplemental catalogs
-(patches/<component>/po/<lang>.po) translate them and the spec merges them into
-po/<lang>.po before the build.
+in both (.js, .c, .blp, .ui); the template keeps the ones only the patched tree
+has. The component's supplemental catalogs (patches/<component>/po/<lang>.po)
+translate them and the spec merges them into po/<lang>.po before the build.
+Upstream's catalogs are not consulted: an unmaintained one still lists strings
+upstream dropped years ago, and the merge prefers upstream's translation anyway.
 """
 from __future__ import annotations
 
@@ -26,9 +26,10 @@ KINDS = {
             "--keyword=ngettext:1,2", "--keyword=pgettext:1c,2"],
     ".c": ["-L", "C", "--keyword=_", "--keyword=N_", "--keyword=C_:1c,2", "--keyword=NC_:1c,2",
            "--keyword=Q_:1g", "--keyword=g_dngettext:2,3"],
+    ".blp": ["-L", "C", "--keyword=_", "--keyword=C_:1c,2"],
     ".ui": ["-L", "Glade"],
 }
-SKIP = {"subprojects", "tests", "build", ".git"}
+SKIP = {"subprojects", "test", "tests", "build", ".git"}
 
 
 def extract(tree: Path, out: Path) -> None:
@@ -75,9 +76,6 @@ def main(argv: list[str]) -> int:
         extract(args.upstream, upstream)
         extract(args.patched, patched)
         known = {key for key, _ in entries(upstream)}
-        # Upstream catalogs also know strings from sources this does not read (.desktop, schemas).
-        for catalog in sorted(args.upstream.glob("po/*.po")):
-            known |= {key for key, _ in entries(catalog)}
         rows = entries(patched)
     header = rows[0][1].replace("PACKAGE VERSION", args.domain or args.out.stem)
     added = [block for key, block in rows[1:] if key not in known]
