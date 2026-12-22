@@ -31,7 +31,12 @@
         "x86_64": "277ec9dd334025ef9d30609017a6d19223d3bc7ddbc253694868e47330f225ba"
       },
       "source_sha256": "012fa53bddc3029a58205f9ed7962785ce7089e84576b8c223a79f5eab1115e6",
-      "version": "50.2.2.79"
+      "version": "50.2.2.79",
+      "pending": {
+        "reason": "nautilus 1.luma.82 (Polish catalog in the sealed sources, filer-spec-complete.patch, flatpak-source.py, build-nautilus.sh); rebuild and reseal after merge",
+        "expires": "2027-01-05",
+        "source_sha256": "a3ae1410dd226562971654e248a76cfb6bb751fd491d5f086677e5d2cc305b7a"
+      }
     },
     "org.projectluma.Ari": {
       "commits": {
