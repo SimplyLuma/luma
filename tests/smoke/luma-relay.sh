@@ -39,5 +39,9 @@ check 'Relay Wine override is source-owned and scoped' bash -c \
    test -x /usr/lib64/wine-wow64/wine/x86_64-unix/luma_relay.so && \
    strings /usr/libexec/luma-relay/wine/x86_64-windows/explorer.exe | \
      grep -q LUMA_RELAY_NOTIFY_SOCKET'
+check 'Wine WoW64 PE files may be relocated (#611)' bash -c \
+  'for f in /usr/lib64/wine-wow64/wine/i386-windows/ntdll.dll /usr/lib64/wine-wow64/wine/x86_64-unix/ntdll.so; do
+     stat -c %C "$f" | grep -q ":textrel_shlib_t:" || exit 1
+   done'
 
 exit "$failures"

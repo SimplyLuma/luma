@@ -1,0 +1,12 @@
+; SPDX-License-Identifier: Apache-2.0
+; Wine's WoW64 tree gets the contexts Fedora gives Wine's own tree.
+;
+; Fedora's policy labels /usr/lib/wine/.+\.so and the PE files under
+; /usr/lib/wine/*-windows textrel_shlib_t. Fedora 44's Wine installs to
+; /usr/lib64/wine-wow64, which no rule names, so its files are lib_t. Wine
+; relocates a 32-bit image's .text and makes it executable again; on Luma's
+; /usr overlay SELinux refuses execmod on a lib_t file, so every 32-bit
+; Windows program failed to start (SimplyLuma/luma#611). The same write and
+; mprotect on a textrel_shlib_t file of that overlay is allowed.
+(filecon "/usr/lib/wine-wow64/.+\.so" file (system_u object_r textrel_shlib_t ((s0) (s0))))
+(filecon "/usr/lib/wine-wow64/.+-windows/.+\.(exe|dll|acm|drv|sys)" file (system_u object_r textrel_shlib_t ((s0) (s0))))
