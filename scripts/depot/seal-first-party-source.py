@@ -32,6 +32,7 @@ def repo_inputs(repo, app):
     paths = [repo / 'LICENSE.md'] + sorted(source.rglob('*'))
     if app_id == 'org.gnome.Nautilus':
         paths += sorted((repo / 'patches/nautilus').glob('0[0-9][0-9][0-9]-*.patch'))
+        paths += sorted((repo / 'patches/nautilus/po').glob('*.po'))
         paths += [repo / 'config/desktop/inputs.env',
                   repo / 'scripts/packages/build-nautilus.sh',
                   repo / 'scripts/packages/run-in-rpm-builder.sh',

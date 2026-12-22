@@ -1,0 +1,836 @@
+# Polish additions for Luma's Filer strings, merged into
+# nautilus's po/pl.po at build time (upstream entries win).
+# SPDX-License-Identifier: GPL-3.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: nautilus (Luma additions)\n"
+"PO-Revision-Date: 2026-12-23 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: src/nautilus-application.c:783
+msgid "Quit Filer."
+msgstr "Kończy działanie programu Filer."
+
+#: src/nautilus-column-view.c:477
+msgid "Open in New Tab"
+msgstr "Otwórz w nowej karcie"
+
+#: src/nautilus-column-view.c:478 src/nautilus-sidebar.c:1289
+msgid "Add to Favorites"
+msgstr "Dodaj do ulubionych"
+
+#: src/nautilus-column-view.c:845 src/nautilus-column-view.c:888
+#: src/nautilus-window.c:3610
+msgid "Location"
+msgstr "Położenie"
+
+#: src/nautilus-column-view.c:897
+msgid "Parent"
+msgstr "Folder nadrzędny"
+
+#: src/nautilus-column-view.c:1046
+msgid "Column view of the current location"
+msgstr "Widok kolumn bieżącego położenia"
+
+#: src/nautilus-column-view.c:1047
+msgid "Files and folders"
+msgstr "Pliki i foldery"
+
+#: src/nautilus-dnd.c:246
+#, c-format
+msgid "The application installer could not be opened: %s"
+msgstr "Nie udało się otworzyć instalatora aplikacji: %s"
+
+#: src/nautilus-dnd.c:247 src/nautilus-dnd.c:308 src/nautilus-files-view.c:1452
+msgid "Installation unavailable"
+msgstr "Instalacja jest niedostępna"
+
+#: src/nautilus-dnd.c:309
+msgid "The application installer is unavailable because there is no session bus."
+msgstr "Instalator aplikacji jest niedostępny, ponieważ brakuje magistrali sesji."
+
+#: src/nautilus-file-chooser.c:746 src/nautilus-main.c:114
+#: src/nautilus-portal.c:582 src/nautilus-window.c:3869
+msgid "Filer"
+msgstr "Filer"
+
+#: src/nautilus-file-chooser.c:751
+msgid "Save your document"
+msgstr "Zapisz dokument"
+
+#: src/nautilus-file-chooser.c:754
+msgid "Save your documents"
+msgstr "Zapisz dokumenty"
+
+#: src/nautilus-file-chooser.c:757
+msgid "Choose a folder"
+msgstr "Wybierz folder"
+
+#: src/nautilus-file-chooser.c:760
+msgid "Choose folders"
+msgstr "Wybierz foldery"
+
+#: src/nautilus-file-chooser.c:763
+msgid "Open files"
+msgstr "Otwórz pliki"
+
+#: src/nautilus-file-chooser.c:766
+msgid "Open a file"
+msgstr "Otwórz plik"
+
+#: src/nautilus-file-chooser.c:848 src/nautilus-sidebar.c:438
+msgid "Places"
+msgstr "Miejsca"
+
+#: src/nautilus-file-chooser.c:853 src/nautilus-sidebar.c:741
+msgid "Downloads"
+msgstr "Pobrane"
+
+#: src/nautilus-file-chooser.c:855 src/nautilus-sidebar.c:742
+msgid "Pictures"
+msgstr "Obrazy"
+
+#: src/nautilus-file-chooser.c:856
+msgid "Videos"
+msgstr "Wideo"
+
+#: src/nautilus-file-chooser.c:871 src/nautilus-file-chooser.c:980
+msgid "File type"
+msgstr "Typ pliku"
+
+#: src/nautilus-file-chooser.c:876
+msgid "Show"
+msgstr "Pokaż"
+
+#: src/nautilus-file-chooser.c:924
+msgid "Save"
+msgstr "Zapisz"
+
+#: src/nautilus-file-chooser.c:932
+msgid "Choose"
+msgstr "Wybierz"
+
+#: src/nautilus-file-chooser.c:936
+#, c-format
+msgid "Choose “%s”"
+msgstr "Wybierz „%s”"
+
+#: src/nautilus-file-chooser.c:936
+#, c-format
+msgid "Open “%s”"
+msgstr "Otwórz „%s”"
+
+#: src/nautilus-file-chooser.c:951
+msgid "Where you're looking"
+msgstr "Przeglądane miejsce"
+
+#: src/nautilus-file-chooser.c:955
+msgid "Grid or list"
+msgstr "Siatka lub lista"
+
+#. Translators: %s is a locally resolved application display name.
+#: src/nautilus-file-chooser.c:1411
+#, c-format
+msgid "%s is asking"
+msgstr "Prośba od aplikacji %s"
+
+#: src/nautilus-filer-nearby.c:104
+msgid "Unnamed device"
+msgstr "Urządzenie bez nazwy"
+
+#: src/nautilus-filer-nearby.c:480
+msgid "Not verified"
+msgstr "Niezweryfikowane"
+
+#: src/nautilus-filer-nearby.c:482
+#, c-format
+msgid "%s · nearby"
+msgstr "%s · w pobliżu"
+
+#: src/nautilus-filer-nearby.c:482 src/nautilus-filer-nearby.c:483
+#: src/nautilus-window.c:1222 src/nautilus-window.c:1301
+#: src/nautilus-window.c:1339
+msgid "Nearby"
+msgstr "W pobliżu"
+
+#: src/nautilus-filer-nearby.c:483
+msgid "Over the internet"
+msgstr "Przez internet"
+
+#: src/nautilus-files-view.c:1284 src/nautilus-files-view.c:1303
+msgid "Could not open application"
+msgstr "Nie udało się otworzyć aplikacji"
+
+#: src/nautilus-files-view.c:1285
+msgid "The application did not accept the request"
+msgstr "Aplikacja nie przyjęła żądania"
+
+#: src/nautilus-files-view.c:1286 src/nautilus-files-view.c:1304
+#: src/nautilus-mime-actions.c:750
+msgid "Close"
+msgstr "Zamknij"
+
+#: src/nautilus-files-view.c:1450
+#, c-format
+msgid "The application installer request could not be confirmed: %s"
+msgstr "Nie udało się potwierdzić żądania instalatora aplikacji: %s"
+
+#: src/nautilus-files-view.c:3838
+#, c-format
+msgid "%'u of %'u item shown"
+msgid_plural "%'u of %'u items shown"
+msgstr[0] "Pokazano %'u z %'u elementu"
+msgstr[1] "Pokazano %'u z %'u elementów"
+msgstr[2] "Pokazano %'u z %'u elementów"
+
+#: src/nautilus-files-view.c:3847
+#, c-format
+msgid "%'u selected"
+msgid_plural "%'u selected"
+msgstr[0] "Zaznaczono: %'u"
+msgstr[1] "Zaznaczono: %'u"
+msgstr[2] "Zaznaczono: %'u"
+
+#: src/nautilus-files-view.c:3854 src/nautilus-files-view.c:3858
+#, c-format
+msgid "%s · %s"
+msgstr "%s · %s"
+
+#: src/nautilus-files-view.c:4007
+msgid "No results found"
+msgstr "Brak wyników"
+
+#: src/nautilus-files-view.c:4012
+msgid "Trash is empty"
+msgstr "Kosz jest pusty"
+
+#: src/nautilus-files-view.c:4018
+msgid "No starred files"
+msgstr "Brak plików oznaczonych jako ulubione"
+
+#: src/nautilus-files-view.c:4024
+msgid "No recent files"
+msgstr "Brak ostatnio używanych plików"
+
+#: src/nautilus-files-view.c:4030
+msgid "No applications found"
+msgstr "Nie znaleziono aplikacji"
+
+#: src/nautilus-files-view.c:4036
+msgid "No known connections"
+msgstr "Brak znanych połączeń"
+
+#: src/nautilus-files-view.c:4044
+msgid "Nothing here this app can open"
+msgstr "Nie ma tu nic, co ta aplikacja może otworzyć"
+
+#: src/nautilus-files-view.c:4045
+msgid "Only files it understands are shown. Try another folder."
+msgstr "Widać tylko pliki, które aplikacja obsługuje. Spróbuj w innym folderze."
+
+#: src/nautilus-files-view.c:4050
+#, c-format
+msgid "%s is empty"
+msgstr "Folder %s jest pusty"
+
+#: src/nautilus-files-view.c:7261
+msgid "Unable to open Install"
+msgstr "Nie udało się otworzyć instalatora"
+
+#: src/nautilus-files-view.c:8460
+msgid "Open With"
+msgstr "Otwórz za pomocą"
+
+#: src/nautilus-internal-place-file.c:175 src/nautilus-pathbar.c:1273
+#: src/nautilus-sidebar.c:906
+msgid "Applications"
+msgstr "Aplikacje"
+
+#: src/nautilus-list-view.c:789
+#, c-format
+msgid "In %s"
+msgstr "W folderze %s"
+
+#: src/nautilus-list-view.c:789
+msgid "this folder"
+msgstr "bieżącym"
+
+#: src/nautilus-list-view.c:1248 src/nautilus-window.c:728
+#: src/nautilus-window.c:745 src/nautilus-window.c:954
+msgid "Kind"
+msgstr "Typ"
+
+#: src/nautilus-location-banner.c:102 src/nautilus-location-banner.c:258
+msgid "Items in Trash"
+msgstr "Elementy w koszu"
+
+#: src/nautilus-location-banner.c:105 src/nautilus-location-banner.c:107
+msgid "Trash Settings"
+msgstr "Ustawienia kosza"
+
+#: src/nautilus-location-banner.c:258
+msgid "Automatic cleanup is on"
+msgstr "Automatyczne opróżnianie jest włączone"
+
+#: src/nautilus-mime-actions.c:749
+msgid "Could not run the program"
+msgstr "Nie udało się uruchomić programu"
+
+#: src/nautilus-pathbar.c:342
+msgid "Path"
+msgstr "Ścieżka"
+
+#: src/nautilus-pathbar.c:410
+msgid "Current Path"
+msgstr "Bieżąca ścieżka"
+
+#: src/nautilus-properties.c:1493
+msgid "Unavailable"
+msgstr "Niedostępne"
+
+#: src/nautilus-properties.c:4103
+msgid "Enter a valid file name without a slash."
+msgstr "Wpisz poprawną nazwę pliku bez ukośnika."
+
+#: src/nautilus-properties.c:4108
+msgid "This item cannot be renamed here."
+msgstr "Nie można tu zmienić nazwy tego elementu."
+
+#: src/nautilus-properties.c:4133
+#, c-format
+msgid "About %s"
+msgstr "Właściwości: %s"
+
+#: src/nautilus-properties.c:4133 src/nautilus-properties.c:4145
+#: src/nautilus-sidebar.c:1013
+msgid "Luma"
+msgstr "Luma"
+
+#: src/nautilus-properties.c:4134
+#, c-format
+msgid "About %u item"
+msgid_plural "About %u items"
+msgstr[0] "Właściwości %u elementu"
+msgstr[1] "Właściwości %u elementów"
+msgstr[2] "Właściwości %u elementów"
+
+#: src/nautilus-properties.c:4153
+msgid "You can edit"
+msgstr "Możesz edytować"
+
+#: src/nautilus-properties.c:4154
+msgid "No access"
+msgstr "Brak dostępu"
+
+#: src/nautilus-properties.c:4154
+msgid "You can view"
+msgstr "Możesz wyświetlać"
+
+#: src/nautilus-properties.c:4159
+msgid "Multiple items"
+msgstr "Wiele elementów"
+
+#: src/nautilus-properties.c:4161
+msgid "Contents"
+msgstr "Zawartość"
+
+#: src/nautilus-properties.c:4161
+msgid "File size"
+msgstr "Rozmiar pliku"
+
+#: src/nautilus-properties.c:4265
+#, c-format
+msgid "Could not apply changes to %s: %s"
+msgstr "Nie udało się zastosować zmian elementu %s: %s"
+
+#: src/nautilus-properties.c:4304
+msgid "Permissions updated."
+msgstr "Zmieniono uprawnienia."
+
+#: src/nautilus-properties.c:4390
+msgid "The item changed while you were editing, or its permissions are unavailable. Cancel and reopen the editor to review its current permissions."
+msgstr "Element zmienił się podczas edycji albo jego uprawnienia są niedostępne. Anuluj i otwórz edytor ponownie, żeby sprawdzić bieżące uprawnienia."
+
+#: src/nautilus-properties.c:4424
+msgid "The item changed while you were editing. Cancel and reopen the editor to review its current permissions."
+msgstr "Element zmienił się podczas edycji. Anuluj i otwórz edytor ponownie, żeby sprawdzić bieżące uprawnienia."
+
+#: src/nautilus-properties.c:4448
+msgid "Applying permissions…"
+msgstr "Zmienianie uprawnień…"
+
+#: src/nautilus-sidebar.c:443
+msgid "Cloud"
+msgstr "Chmura"
+
+#: src/nautilus-sidebar.c:448
+msgid "Devices"
+msgstr "Urządzenia"
+
+#: src/nautilus-sidebar.c:456
+msgid "Favorites"
+msgstr "Ulubione"
+
+#: src/nautilus-sidebar.c:743
+msgid "Projects"
+msgstr "Projekty"
+
+#: src/nautilus-sidebar.c:744
+msgid "Fable SSD"
+msgstr "Fable SSD"
+
+#: src/nautilus-sidebar.c:908
+msgid "Browse Installed Applications"
+msgstr "Zainstalowane aplikacje"
+
+#: src/nautilus-sidebar.c:1015
+msgid "Open the system disk"
+msgstr "Otwórz dysk systemowy"
+
+#: src/nautilus-sidebar.c:1291
+msgid "Drop folders here to add shortcuts to Favorites"
+msgstr "Upuść tu foldery, żeby dodać je do ulubionych"
+
+#: src/nautilus-sidebar.c:3230
+msgid "Move Up"
+msgstr "Przesuń w górę"
+
+#: src/nautilus-sidebar.c:3231
+msgid "Move Down"
+msgstr "Przesuń w dół"
+
+#: src/nautilus-sidebar.c:3232
+msgid "Restore Default Favorites"
+msgstr "Przywróć domyślne ulubione"
+
+#: src/nautilus-sidebar.c:3237
+msgid "_Remove from Favorites"
+msgstr "_Usuń z ulubionych"
+
+#: src/nautilus-toolbar.c:124
+msgid "Column View"
+msgstr "Widok kolumn"
+
+#: src/nautilus-toolbar.c:127 src/nautilus-window.c:942
+msgid "View"
+msgstr "Widok"
+
+#: src/nautilus-toolbar.c:142
+msgid "Sort"
+msgstr "Sortowanie"
+
+#: src/nautilus-toolbar.c:146
+msgid "Show Hidden Files"
+msgstr "Pokaż ukryte pliki"
+
+#: src/nautilus-toolbar.c:147
+msgid "Visible Columns…"
+msgstr "Widoczne kolumny…"
+
+#: src/nautilus-view-controls.c:298
+msgid "View mode"
+msgstr "Tryb widoku"
+
+#: src/nautilus-view-controls.c:300 src/nautilus-window.c:944
+#: src/nautilus-window.c:1710
+msgid "Grid"
+msgstr "Siatka"
+
+#: src/nautilus-view-controls.c:301 src/nautilus-window.c:946
+#: src/nautilus-window.c:1711
+msgid "List"
+msgstr "Lista"
+
+#: src/nautilus-view-controls.c:302 src/nautilus-window.c:1712
+msgid "Columns"
+msgstr "Kolumny"
+
+#: src/nautilus-window-slot.c:261
+msgid "This is where Luma lives"
+msgstr "Tu są pliki systemowe Lumy"
+
+#: src/nautilus-window-slot.c:264
+msgid "Don’t show this again"
+msgstr "Nie pokazuj tego więcej"
+
+#: src/nautilus-window-slot.c:268
+msgid "Take me to Home"
+msgstr "Przejdź do katalogu domowego"
+
+#: src/nautilus-window-slot.c:269
+msgid "Show the files"
+msgstr "Pokaż pliki"
+
+#: src/nautilus-window-slot.c:1056
+msgid "Changes to system files can stop Luma from starting."
+msgstr "Po zmianie plików systemowych Luma może się nie uruchomić."
+
+#: src/nautilus-window-slot.c:1063
+msgid "Go to Home"
+msgstr "Przejdź do katalogu domowego"
+
+#: src/nautilus-window.c:442
+msgid "Search in"
+msgstr "Szukaj w"
+
+#: src/nautilus-window.c:445 src/nautilus-window.c:1002
+msgid "Everywhere"
+msgstr "Wszędzie"
+
+#: src/nautilus-window.c:546 src/nautilus-window.c:1001
+#: src/nautilus-window.c:3617
+msgid "Here"
+msgstr "Tutaj"
+
+#: src/nautilus-window.c:614
+#, c-format
+msgid "%u result"
+msgid_plural "%u results"
+msgstr[0] "%u wynik"
+msgstr[1] "%u wyniki"
+msgstr[2] "%u wyników"
+
+#: src/nautilus-window.c:615
+msgid "No results"
+msgstr "Brak wyników"
+
+#: src/nautilus-window.c:616
+#, c-format
+msgid "for “%s”"
+msgstr "dla „%s”"
+
+#: src/nautilus-window.c:627 src/nautilus-window.c:1467
+#: src/nautilus-window.c:1637
+#, c-format
+msgid "%u item"
+msgid_plural "%u items"
+msgstr[0] "%u element"
+msgstr[1] "%u elementy"
+msgstr[2] "%u elementów"
+
+#: src/nautilus-window.c:718
+msgid "Contains"
+msgstr "Zawiera"
+
+#: src/nautilus-window.c:720
+msgid "Size on disk"
+msgstr "Rozmiar na dysku"
+
+#: src/nautilus-window.c:722 src/nautilus-window.c:774
+msgid "Where"
+msgstr "Położenie"
+
+#: src/nautilus-window.c:723
+msgid "Shared with"
+msgstr "Udostępniono"
+
+#: src/nautilus-window.c:725
+msgid "Length"
+msgstr "Czas trwania"
+
+#: src/nautilus-window.c:726
+msgid "Tags"
+msgstr "Etykiety"
+
+#: src/nautilus-window.c:949
+msgid "Sort by"
+msgstr "Sortuj według"
+
+#: src/nautilus-window.c:952
+msgid "Date"
+msgstr "Data"
+
+#: src/nautilus-window.c:1075
+msgid "Link copied"
+msgstr "Skopiowano link"
+
+#: src/nautilus-window.c:1143
+msgid "Only files on this device can go to Nearby"
+msgstr "Przez Nearby można wysłać tylko pliki z tego urządzenia"
+
+#: src/nautilus-window.c:1168
+msgid "Waiting for them to accept"
+msgstr "Oczekiwanie na przyjęcie"
+
+#: src/nautilus-window.c:1170
+#, c-format
+msgid "Sending · %d%%"
+msgstr "Wysyłanie · %d%%"
+
+#: src/nautilus-window.c:1172
+msgid "Sent"
+msgstr "Wysłano"
+
+#: src/nautilus-window.c:1174
+msgid "They said no"
+msgstr "Odrzucono"
+
+#: src/nautilus-window.c:1176
+msgid "Didn't send"
+msgstr "Nie wysłano"
+
+#: src/nautilus-window.c:1224
+msgid "Looking for devices…"
+msgstr "Wyszukiwanie urządzeń…"
+
+#: src/nautilus-window.c:1224 src/nautilus-window.c:1296
+msgid "Nearby is off"
+msgstr "Nearby jest wyłączone"
+
+#: src/nautilus-window.c:1231
+msgid "My devices"
+msgstr "Moje urządzenia"
+
+#: src/nautilus-window.c:1233
+msgid "Everyone"
+msgstr "Wszyscy"
+
+#: src/nautilus-window.c:1265
+#, c-format
+msgid "Sent to %s"
+msgstr "Wysłano do: %s"
+
+#: src/nautilus-window.c:1266
+#, c-format
+msgid "%s said no"
+msgstr "%s: odrzucono"
+
+#: src/nautilus-window.c:1267
+#, c-format
+msgid "Didn't send to %s"
+msgstr "Nie wysłano do: %s"
+
+#: src/nautilus-window.c:1336
+#, c-format
+msgid "Sent %s to %s"
+msgstr "Wysłano: %s, odbiorca: %s"
+
+#: src/nautilus-window.c:1337
+#, c-format
+msgid "Sharing %s with %s"
+msgstr "Udostępnianie: %s, sposób: %s"
+
+#: src/nautilus-window.c:1338
+msgid "Messages"
+msgstr "Wiadomości"
+
+#: src/nautilus-window.c:1339
+msgid "Email"
+msgstr "E-mail"
+
+#: src/nautilus-window.c:1350
+msgid "Sharing there isn't connected yet"
+msgstr "Ten sposób udostępniania jeszcze nie działa"
+
+#: src/nautilus-window.c:1375 src/nautilus-window.c:1617
+msgid "Details"
+msgstr "Szczegóły"
+
+#: src/nautilus-window.c:1398
+msgid "Open in…"
+msgstr "Otwórz w…"
+
+#: src/nautilus-window.c:1400
+msgid "Rename"
+msgstr "Zmień nazwę"
+
+#: src/nautilus-window.c:1401
+msgid "Duplicate"
+msgstr "Utwórz kopię"
+
+#: src/nautilus-window.c:1404
+msgid "Compress"
+msgstr "Kompresuj"
+
+#: src/nautilus-window.c:1405
+msgid "Move to Trash"
+msgstr "Przenieś do kosza"
+
+#: src/nautilus-window.c:1426
+msgid "Move here"
+msgstr "Przenieś tutaj"
+
+#: src/nautilus-window.c:1428
+msgid "Move to"
+msgstr "Przenieś do"
+
+#: src/nautilus-window.c:1471
+msgid "Moving"
+msgstr "Przenoszenie"
+
+#: src/nautilus-window.c:1490 src/nautilus-window.c:1516
+#, c-format
+msgid "Moved %u item to %s"
+msgid_plural "Moved %u items to %s"
+msgstr[0] "Przeniesiono %u element do: %s"
+msgstr[1] "Przeniesiono %u elementy do: %s"
+msgstr[2] "Przeniesiono %u elementów do: %s"
+
+#: src/nautilus-window.c:1568
+#, c-format
+msgid "Search %s"
+msgstr "Szukaj w: %s"
+
+#: src/nautilus-window.c:1601 src/nautilus-window.c:1602
+msgid "Share"
+msgstr "Udostępnij"
+
+#: src/nautilus-window.c:1605
+msgid "More"
+msgstr "Więcej"
+
+#: src/nautilus-window.c:1613 src/nautilus-window.c:1660
+msgid "Copy"
+msgstr "Kopiuj"
+
+#: src/nautilus-window.c:1615
+msgid "Move"
+msgstr "Przenieś"
+
+#: src/nautilus-window.c:1620
+msgid "Clear selection"
+msgstr "Usuń zaznaczenie"
+
+#: src/nautilus-window.c:1662 src/nautilus-window.c:1724
+#: src/nautilus-window.c:3622
+msgid "Information"
+msgstr "Informacje"
+
+#: src/nautilus-window.c:1688 src/nautilus-window.c:1728
+msgid "New folder"
+msgstr "Nowy folder"
+
+#: src/nautilus-window.c:1690
+msgid "View and sort"
+msgstr "Widok i sortowanie"
+
+#: src/nautilus-window.c:1808
+#, c-format
+msgid "Back to %s"
+msgstr "Wróć do: %s"
+
+#: src/nautilus-window.c:3838 src/nautilus-window.c:3844
+#: src/nautilus-window.c:3870
+msgid "Project Luma"
+msgstr "Project Luma"
+
+#: src/nautilus-window.c:3872
+msgid "Filer is Project Luma's file manager, built from GNOME Files (Nautilus). Project Luma gratefully preserves and credits the work of the Nautilus and GNOME contributors."
+msgstr "Filer to menedżer plików Project Luma, zbudowany na bazie Plików GNOME (Nautilus). Project Luma z wdzięcznością zachowuje i docenia pracę współtwórców Nautilusa i GNOME."
+
+#: src/resources/menu/nautilus-files-view-context-menus.ui:25
+msgid "_Uninstall…"
+msgstr "_Odinstaluj…"
+
+#: src/resources/menu/nautilus-files-view-context-menus.ui:35
+msgid "Show Application _File"
+msgstr "Pokaż _plik aplikacji"
+
+#: src/resources/menu/nautilus-files-view-context-menus.ui:58
+#: src/resources/menu/nautilus-files-view-context-menus.ui:147
+#: src/resources/menu/nautilus-pathbar-context-menu.ui:34
+msgid "Open in _Terminal"
+msgstr "Otwórz w _terminalu"
+
+#: src/resources/menu/nautilus-files-view-context-menus.ui:152
+msgid "Choose _Application…"
+msgstr "Wybierz _aplikację…"
+
+#: src/resources/menu/nautilus-files-view-context-menus.ui:165
+msgid "_Pin to Dock"
+msgstr "_Przypnij do Docka"
+
+#: src/resources/ui/nautilus-file-chooser.blp:79
+msgid "_Name"
+msgstr "_Nazwa"
+
+#: src/resources/ui/nautilus-new-folder-dialog.blp:28
+msgid "_Folder name"
+msgstr "_Nazwa folderu"
+
+#: src/resources/ui/nautilus-properties-widget.blp:23
+#: src/resources/ui/nautilus-properties-widget.blp:28
+msgid "About"
+msgstr "Właściwości"
+
+#: src/resources/ui/nautilus-properties-widget.blp:134
+msgid "File name"
+msgstr "Nazwa pliku"
+
+#: src/resources/ui/nautilus-properties-widget.blp:148
+msgid "Dimensions · pixels"
+msgstr "Wymiary · piksele"
+
+#: src/resources/ui/nautilus-properties-widget.blp:180
+msgid "Color space"
+msgstr "Przestrzeń barw"
+
+#: src/resources/ui/nautilus-properties-widget.blp:336
+msgid "Access &amp; advanced"
+msgstr "Uprawnienia i zaawansowane"
+
+#: src/resources/ui/nautilus-properties-widget.blp:402
+msgid "Modified (exact)"
+msgstr "Modyfikacja (dokładnie)"
+
+#: src/resources/ui/nautilus-properties-widget.blp:408
+msgid "Created (exact)"
+msgstr "Utworzono (dokładnie)"
+
+#: src/resources/ui/nautilus-properties-widget.blp:414
+msgid "Full location"
+msgstr "Pełne położenie"
+
+#: src/resources/ui/nautilus-properties-widget.blp:446
+msgid "Edit permissions…"
+msgstr "Zmień uprawnienia…"
+
+#: src/resources/ui/nautilus-properties-widget.blp:591
+msgid "Owner can execute"
+msgstr "Właściciel może uruchamiać"
+
+#: src/resources/ui/nautilus-properties-widget.blp:592
+msgid "Group can execute"
+msgstr "Grupa może uruchamiać"
+
+#: src/resources/ui/nautilus-properties-widget.blp:593
+msgid "Others can execute"
+msgstr "Inni mogą uruchamiać"
+
+#: src/resources/ui/nautilus-properties-widget.blp:603
+msgid "Apply"
+msgstr "Zastosuj"
+
+#: src/resources/ui/nautilus-toolbar.blp:132
+msgid "More Options"
+msgstr "Więcej opcji"
+
+#: src/resources/ui/nautilus-view-controls.blp:6
+msgid "Larger Icons"
+msgstr "Większe ikony"
+
+#: src/resources/ui/nautilus-view-controls.blp:7
+msgid "Smaller Icons"
+msgstr "Mniejsze ikony"
+
+#: src/resources/ui/nautilus-window.blp:7
+msgid "New _Folder"
+msgstr "_Nowy folder"
+
+#: src/resources/ui/nautilus-window.blp:30
+msgid "Go"
+msgstr "Przejdź"
+
+#: src/resources/ui/nautilus-window.blp:109
+msgid "_About Filer"
+msgstr "_O programie Filer"
+
+#: src/resources/ui/nautilus-window.blp:115
+msgid "_Quit Filer"
+msgstr "Za_kończ program Filer"

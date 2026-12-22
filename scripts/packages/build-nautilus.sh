@@ -102,6 +102,7 @@ fi
 install -m 0644 "$platform_rpm" "$platform_devel_rpm" "$rpmbuild_dir/SOURCES/"
 # Private package-test appearance schema; no installed Shell build dependency.
 install -m 0644 "$repo_root/src/luma-shell-state/org.project_luma.shell-state.gschema.xml" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/nautilus/po/pl.po" "$rpmbuild_dir/SOURCES/luma-po-pl.po"
 # Filer's stylesheet tests need the pinned Luma Figtree build (BuildRequires
 # google-figtree-fonts), which no Fedora repository carries.
 figtree_rpm="$repo_root/build/packages/figtree-fonts/RPMS/noarch/$FIGTREE_NEVRA.rpm"
