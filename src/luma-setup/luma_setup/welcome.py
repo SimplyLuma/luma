@@ -37,7 +37,7 @@ log = logging.getLogger("luma-setup")
 
 from .session import (  # noqa: E402,F401 - the first session's helpers, without GTK
     SYSTEM_WELCOME, LEAVE, TILING_UUID, SHELL_STATE, DASH_PRESETS, _state_dir, pending, mark_done, carry_accessibility, _shell_settings, current_dash, apply_dash, tiling_on, set_tiling, collections, start_installs, open_connect, connect_account, page_names, first_session, _set_tiling_setting, _notify)
-from .i18n import _
+from .i18n import _, ngettext
 
 class WelcomeWindow(Gtk.ApplicationWindow):
     """The post-login sheet over their desktop."""
@@ -309,8 +309,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             ids = [a["id"] for a in group["apps"]]
             every = all(i in self.chosen for i in ids)
             head = box(box(label(group["name"], "su-gn"),
-                           label(f"{len(ids)} app{'s' if len(ids) != 1 else ''}", "su-ge"), vertical=True,
-                           hexpand=True),
+                           label(ngettext("{count} app", "{count} apps", len(ids)).format(count=len(ids)), "su-ge"),
+                           vertical=True, hexpand=True),
                        button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all(ids, every)),
                        spacing=10, css=("su-ghead",))
@@ -328,7 +328,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             card = box(head, tiles, vertical=True, css=("su-group",), hexpand=True)
             groups.append(card)
         count = len(self.chosen)
-        summary = label(f"{count} app{'s' if count != 1 else ''}" if count else "", "su-sum", xalign=0.5)
+        summary = label(ngettext("{count} app", "{count} apps", count).format(count=count) if count else "", "su-sum",
+                        xalign=0.5)
         summary.set_visible(bool(count))
         return _("Add apps"), _("Free tools for your next project."), box(groups, summary, vertical=True), \
             "org.projectluma.Depot"

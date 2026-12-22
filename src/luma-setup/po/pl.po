@@ -1,0 +1,530 @@
+# Polish translation of luma-setup.
+# SPDX-License-Identifier: Apache-2.0
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-setup\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2026-12-19 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
+"|| n%100>=20) ? 1 : 2);\n"
+
+#: luma_setup/apply.py:310 luma_setup/system.py:416
+msgid "The account could not be created."
+msgstr "Nie udało się utworzyć konta."
+
+#: luma_setup/catalog.py:187
+msgid "Central Time"
+msgstr "Czas centralny (USA)"
+
+#: luma_setup/catalog.py:187
+msgid "Eastern Time"
+msgstr "Czas wschodni (USA)"
+
+#: luma_setup/catalog.py:187 luma_setup/catalog.py:188
+msgid "Mountain Time"
+msgstr "Czas górski (USA)"
+
+#: luma_setup/catalog.py:188
+msgid "Pacific Time"
+msgstr "Czas pacyficzny (USA)"
+
+#: luma_setup/catalog.py:188
+msgid "Alaska Time"
+msgstr "Czas alaskański"
+
+#: luma_setup/catalog.py:189
+msgid "Hawaii Time"
+msgstr "Czas hawajski"
+
+#: luma_setup/catalog.py:189
+msgid "British Time"
+msgstr "Czas brytyjski"
+
+#: luma_setup/catalog.py:189
+msgid "Irish Time"
+msgstr "Czas irlandzki"
+
+#: luma_setup/catalog.py:190 luma_setup/catalog.py:191
+msgid "Central European Time"
+msgstr "Czas środkowoeuropejski"
+
+#: luma_setup/catalog.py:192
+msgid "Japan Time"
+msgstr "Czas japoński"
+
+#: luma_setup/catalog.py:192
+msgid "Australian Eastern Time"
+msgstr "Czas wschodnioaustralijski"
+
+#: luma_setup/catalog.py:192
+msgid "Coordinated Universal Time"
+msgstr "Uniwersalny czas koordynowany"
+
+#: luma_setup/connect.py:86 luma_setup/connect.py:118 luma_setup/sheet.py:1479
+msgid "Sign in to Luma Connect from your desktop once Luma starts."
+msgstr "Zaloguj się do Luma Connect na pulpicie, gdy Luma się uruchomi."
+
+#: luma_setup/connect.py:114
+msgid "That code has run out. Sign in from your desktop once Luma starts."
+msgstr "Ten kod wygasł. Zaloguj się na pulpicie, gdy Luma się uruchomi."
+
+#: luma_setup/model.py:64
+msgid "Weak. Try 8 or more characters."
+msgstr "Słabe. Użyj co najmniej 8 znaków."
+
+#: luma_setup/model.py:66
+msgid "Fair. Add a number or a symbol."
+msgstr "Średnie. Dodaj cyfrę albo symbol."
+
+#: luma_setup/model.py:68
+msgid "Good."
+msgstr "Dobre."
+
+#: luma_setup/model.py:69
+msgid "Strong."
+msgstr "Silne."
+
+#: luma_setup/model.py:80
+msgid "Pick a username."
+msgstr "Wybierz nazwę użytkownika."
+
+#: luma_setup/model.py:82
+msgid "A username starts with a letter."
+msgstr "Nazwa użytkownika musi zaczynać się od litery."
+
+#: luma_setup/model.py:84
+msgid "That username belongs to the system. Try another."
+msgstr "Ta nazwa jest zarezerwowana dla systemu. Wybierz inną."
+
+#: luma_setup/model.py:86
+msgid "That username is taken. Try another."
+msgstr "Ta nazwa jest już zajęta. Wybierz inną."
+
+#: luma_setup/model.py:119
+#, python-brace-format
+msgid "{name}’s Luma"
+msgstr "Luma {name}"
+
+#: luma_setup/session.py:25
+msgid "I don’t want to do this."
+msgstr "Nie chcę tego robić."
+
+#: luma_setup/session.py:207
+msgid "Sign in to keep your files, photos and messages on every device."
+msgstr ""
+"Zaloguj się, aby mieć dostęp do swoich plików, zdjęć i wiadomości na każdym "
+"urządzeniu."
+
+#: luma_setup/sheet.py:44
+msgid "Set up this Luma"
+msgstr "Skonfiguruj tę Lumę"
+
+#: luma_setup/sheet.py:45
+msgid "You’re this Luma’s owner. Signing in also unlocks your saved passwords."
+msgstr ""
+"Ta Luma należy do Ciebie. Po zalogowaniu odblokujesz też zapisane hasła."
+
+#: luma_setup/sheet.py:348
+msgid "QR code to sign in to Luma Connect"
+msgstr "Kod QR do logowania w Luma Connect"
+
+#: luma_setup/sheet.py:733 luma_setup/sheet.py:735
+msgid "Accessibility"
+msgstr "Ułatwienia dostępu"
+
+#: luma_setup/sheet.py:746
+msgid "Screen reader"
+msgstr "Czytnik ekranu"
+
+#: luma_setup/sheet.py:746
+msgid "Larger text"
+msgstr "Większy tekst"
+
+#: luma_setup/sheet.py:746
+msgid "Zoom"
+msgstr "Powiększenie"
+
+#: luma_setup/sheet.py:773
+#, python-brace-format
+msgid "Step {number} of {count}"
+msgstr "Krok {number} z {count}"
+
+#: luma_setup/sheet.py:986
+msgid "Language"
+msgstr "Język"
+
+#: luma_setup/sheet.py:990 luma_setup/sheet.py:996 luma_setup/sheet_tv.py:296
+msgid "Keyboard"
+msgstr "Klawiatura"
+
+#: luma_setup/sheet.py:994
+msgid "Type here to try it"
+msgstr "Wpisz coś, żeby sprawdzić"
+
+#: luma_setup/sheet.py:1009 luma_setup/sheet_tv.py:304
+msgid "Choose your language and keyboard."
+msgstr "Wybierz język i klawiaturę."
+
+#: luma_setup/sheet.py:1043 luma_setup/sheet_tv.py:357
+msgid ""
+"You can do this later in Settings. The time zone is set for you once you’re "
+"online."
+msgstr ""
+"Możesz to zrobić później w Ustawieniach. Strefa czasowa ustawi się sama, gdy "
+"połączysz się z internetem."
+
+#: luma_setup/sheet.py:1046 luma_setup/sheet_tv.py:361
+msgid "Get online"
+msgstr "Połącz się z internetem"
+
+#: luma_setup/sheet.py:1046 luma_setup/sheet_tv.py:361
+msgid "No cable found. Pick a Wi-Fi network."
+msgstr "Nie wykryto kabla. Wybierz sieć Wi-Fi."
+
+#: luma_setup/sheet.py:1058 luma_setup/sheet_tv.py:331
+msgid "Connected"
+msgstr "Połączono"
+
+#: luma_setup/sheet.py:1065
+#, python-brace-format
+msgid "{network}, secured"
+msgstr "{network}, zabezpieczona"
+
+#: luma_setup/sheet.py:1065
+#, python-brace-format
+msgid "{network}, open"
+msgstr "{network}, otwarta"
+
+#: luma_setup/sheet.py:1066
+msgid ", connected"
+msgstr ", połączona"
+
+#: luma_setup/sheet.py:1071 luma_setup/sheet_tv.py:349
+#, python-brace-format
+msgid "Password for {network}"
+msgstr "Hasło do sieci {network}"
+
+#: luma_setup/sheet.py:1087 luma_setup/sheet_tv.py:335
+msgid "Other network"
+msgstr "Inna sieć"
+
+#: luma_setup/sheet.py:1093 luma_setup/sheet_tv.py:347
+msgid "Network name"
+msgstr "Nazwa sieci"
+
+#: luma_setup/sheet.py:1094 luma_setup/sheet_tv.py:350
+msgid "Password (leave empty if open)"
+msgstr "Hasło (dla sieci otwartej zostaw puste)"
+
+#: luma_setup/sheet.py:1110
+msgid "Joining"
+msgstr "Łączenie"
+
+#: luma_setup/sheet.py:1112 luma_setup/sheet_tv.py:351
+msgid "Join"
+msgstr "Połącz"
+
+#: luma_setup/sheet.py:1184
+msgid "Choose a photo"
+msgstr "Wybierz zdjęcie"
+
+#: luma_setup/sheet.py:1208 luma_setup/sheet_tv.py:410
+msgid "Full name"
+msgstr "Imię i nazwisko"
+
+#: luma_setup/sheet.py:1210 luma_setup/sheet_tv.py:412
+msgid "Username"
+msgstr "Nazwa użytkownika"
+
+#: luma_setup/sheet.py:1213 luma_setup/sheet_tv.py:413
+msgid "Password"
+msgstr "Hasło"
+
+#: luma_setup/sheet.py:1215 luma_setup/sheet_tv.py:415
+msgid "Password again"
+msgstr "Powtórz hasło"
+
+#: luma_setup/sheet.py:1239 luma_setup/sheet_tv.py:430
+msgid "About you"
+msgstr "Twoje konto"
+
+#: luma_setup/sheet.py:1239 luma_setup/sheet_tv.py:430
+msgid "You’ll sign in to this Luma with these."
+msgstr "Dane do logowania w systemie Luma."
+
+#: luma_setup/sheet.py:1249
+msgid "Your initial"
+msgstr "Twój inicjał"
+
+#: luma_setup/sheet.py:1307 luma_setup/sheet_tv.py:457
+msgid "The passwords don’t match."
+msgstr "Hasła się nie zgadzają."
+
+#: luma_setup/sheet.py:1307 luma_setup/sheet_tv.py:457
+msgid "Pick something only you know."
+msgstr "Wybierz coś, o czym wiesz tylko Ty."
+
+#: luma_setup/sheet.py:1317 luma_setup/sheet_tv.py:466
+msgid "Device name"
+msgstr "Nazwa urządzenia"
+
+#: luma_setup/sheet.py:1321 luma_setup/sheet_tv.py:473
+msgid " · set automatically"
+msgstr " · ustawiona automatycznie"
+
+#: luma_setup/sheet.py:1330 luma_setup/sheet.py:1351 luma_setup/sheet.py:1643
+#: luma_setup/sheet_tv.py:474 luma_setup/sheet_tv.py:592
+msgid "Time zone"
+msgstr "Strefa czasowa"
+
+#: luma_setup/sheet.py:1334 luma_setup/sheet_tv.py:278
+#: luma_setup/sheet_tv.py:415 luma_setup/sheet_tv.py:466
+msgid "Done"
+msgstr "Gotowe"
+
+#: luma_setup/sheet.py:1334
+msgid "Change"
+msgstr "Zmień"
+
+#: luma_setup/sheet.py:1345 luma_setup/sheet_tv.py:485
+msgid "Name this Luma"
+msgstr "Nazwij tę Lumę"
+
+#: luma_setup/sheet.py:1345 luma_setup/sheet_tv.py:485
+msgid "Your other devices and your network will see it by this name."
+msgstr "Pod tą nazwą zobaczą ją Twoje urządzenia i sieć."
+
+#: luma_setup/sheet.py:1348 luma_setup/sheet_tv.py:480
+msgid "Search for a city"
+msgstr "Wyszukaj miasto"
+
+#: luma_setup/sheet.py:1365 luma_setup/sheet_tv.py:496
+msgid "No city by that name."
+msgstr "Nie znaleziono miasta o tej nazwie."
+
+#: luma_setup/sheet.py:1435 luma_setup/welcome.py:269
+msgid "Windows"
+msgstr "Okna"
+
+#: luma_setup/sheet.py:1435 luma_setup/welcome.py:269
+msgid "Stacking"
+msgstr "Swobodne"
+
+#: luma_setup/sheet.py:1435 luma_setup/welcome.py:269
+msgid "Overlap freely"
+msgstr "Mogą na siebie nachodzić"
+
+#: luma_setup/sheet.py:1436 luma_setup/welcome.py:270
+msgid "Tiling"
+msgstr "Kafelkowe"
+
+#: luma_setup/sheet.py:1436 luma_setup/welcome.py:270
+msgid "Side by side"
+msgstr "Obok siebie"
+
+#: luma_setup/sheet.py:1437 luma_setup/welcome.py:271
+msgid "Dash"
+msgstr "Panel"
+
+#: luma_setup/sheet.py:1437 luma_setup/welcome.py:271
+msgid "Islands"
+msgstr "Wyspy"
+
+#: luma_setup/sheet.py:1438 luma_setup/welcome.py:272
+msgid "Cupertino"
+msgstr "Cupertino"
+
+#: luma_setup/sheet.py:1438 luma_setup/welcome.py:272
+msgid "One dock"
+msgstr "Jeden pasek"
+
+#: luma_setup/sheet.py:1439 luma_setup/welcome.py:273
+msgid "Redmond"
+msgstr "Redmond"
+
+#: luma_setup/sheet.py:1439 luma_setup/welcome.py:273
+msgid "Taskbar"
+msgstr "Pasek zadań"
+
+#: luma_setup/sheet.py:1447 luma_setup/welcome.py:281
+msgid "Make it yours."
+msgstr "Urządź Lumę po swojemu."
+
+#: luma_setup/sheet.py:1447 luma_setup/welcome.py:281
+msgid "How should Luma feel?"
+msgstr "Jaka ma być Twoja Luma?"
+
+#: luma_setup/sheet.py:1457
+msgid "Signed in"
+msgstr "Zalogowano"
+
+#: luma_setup/sheet.py:1458 luma_setup/welcome.py:294
+msgid "Your Luma Connect account"
+msgstr "Twoje konto Luma Connect"
+
+#: luma_setup/sheet.py:1464
+msgid "Scan with your phone's camera"
+msgstr "Zeskanuj kod aparatem telefonu"
+
+#: luma_setup/sheet.py:1466
+#, python-brace-format
+msgid "or open {address} and enter"
+msgstr "albo otwórz {address} i wpisz"
+
+#: luma_setup/sheet.py:1468
+msgid "On your phone or another device, open"
+msgstr "Na telefonie lub innym urządzeniu otwórz"
+
+#: luma_setup/sheet.py:1470
+msgid "and enter this code"
+msgstr "i wpisz ten kod"
+
+#: luma_setup/sheet.py:1476
+msgid "Waiting for you to approve it"
+msgstr "Oczekiwanie na Twoje potwierdzenie"
+
+#: luma_setup/sheet.py:1482
+msgid "Sign in with a code"
+msgstr "Zaloguj się kodem"
+
+#: luma_setup/sheet.py:1485 luma_setup/welcome.py:299
+msgid "Your files, photos and messages, on every device."
+msgstr "Twoje pliki, zdjęcia i wiadomości na każdym urządzeniu."
+
+#: luma_setup/sheet.py:1521 luma_setup/welcome.py:312 luma_setup/welcome.py:331
+#, python-brace-format
+msgid "{count} app"
+msgid_plural "{count} apps"
+msgstr[0] "{count} aplikacja"
+msgstr[1] "{count} aplikacje"
+msgstr[2] "{count} aplikacji"
+
+#: luma_setup/sheet.py:1511 luma_setup/welcome.py:314
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: luma_setup/sheet.py:1511 luma_setup/welcome.py:314
+msgid "Add all"
+msgstr "Dodaj wszystkie"
+
+#: luma_setup/sheet.py:1527
+#, python-brace-format
+msgid "{count} app, installed once Luma starts"
+msgid_plural "{count} apps, installed once Luma starts"
+msgstr[0] "{count} aplikacja do zainstalowania po uruchomieniu Lumy"
+msgstr[1] "{count} aplikacje do zainstalowania po uruchomieniu Lumy"
+msgstr[2] "{count} aplikacji do zainstalowania po uruchomieniu Lumy"
+
+#: luma_setup/sheet.py:1531 luma_setup/welcome.py:333
+msgid "Add apps"
+msgstr "Dodaj aplikacje"
+
+#: luma_setup/sheet.py:1531 luma_setup/welcome.py:333
+msgid "Free tools for your next project."
+msgstr "Bezpłatne narzędzia do Twojego kolejnego projektu."
+
+#: luma_setup/sheet.py:1555 luma_setup/sheet_tv.py:540
+#: luma_setup/welcome.py:177
+msgid "Back"
+msgstr "Wstecz"
+
+#: luma_setup/sheet.py:1558 luma_setup/sheet.py:1562 luma_setup/sheet_tv.py:544
+#: luma_setup/welcome.py:181
+msgid "Skip"
+msgstr "Pomiń"
+
+#: luma_setup/sheet.py:1560 luma_setup/welcome.py:184
+msgid "Start using Luma"
+msgstr "Zacznij korzystać z Lumy"
+
+#: luma_setup/sheet.py:1560 luma_setup/sheet_tv.py:547
+#: luma_setup/welcome.py:186
+msgid "Continue"
+msgstr "Dalej"
+
+#: luma_setup/sheet.py:1641 luma_setup/sheet_tv.py:590
+msgid "Creating your account"
+msgstr "Tworzenie konta"
+
+#: luma_setup/sheet.py:1642 luma_setup/sheet_tv.py:591
+msgid "Language and keyboard"
+msgstr "Język i klawiatura"
+
+#: luma_setup/sheet.py:1644 luma_setup/sheet_tv.py:593
+msgid "Naming this Luma"
+msgstr "Nadawanie nazwy tej Lumie"
+
+#: luma_setup/sheet.py:1645 luma_setup/sheet_tv.py:594
+msgid "Signing you in"
+msgstr "Logowanie"
+
+#: luma_setup/sheet.py:1689 luma_setup/sheet_tv.py:611
+#, python-brace-format
+msgid "Welcome, {name}."
+msgstr "Cześć, {name}."
+
+#: luma_setup/sheet.py:1690 luma_setup/sheet_tv.py:614
+msgid "Getting Luma ready for you."
+msgstr "Przygotowujemy Lumę specjalnie dla Ciebie."
+
+#: luma_setup/sheet_tv.py:347 luma_setup/sheet_tv.py:410
+#: luma_setup/sheet_tv.py:412 luma_setup/sheet_tv.py:413
+msgid "Next"
+msgstr "Dalej"
+
+#: luma_setup/sheet_tv.py:480
+msgid "Search"
+msgstr "Szukaj"
+
+#: luma_setup/sheet_tv.py:547
+msgid "Finish"
+msgstr "Zakończ"
+
+#: luma_setup/system.py:204 luma_setup/system.py:267 luma_setup/system.py:288
+msgid "That password didn’t work."
+msgstr "Nieprawidłowe hasło."
+
+#: luma_setup/system.py:210
+msgid "There is no Wi-Fi on this device."
+msgstr "To urządzenie nie ma Wi-Fi."
+
+#: luma_setup/system.py:267 luma_setup/system.py:271 luma_setup/system.py:288
+msgid "Luma couldn’t join that network."
+msgstr "Luma nie mogła połączyć się z tą siecią."
+
+#: luma_setup/system.py:438
+#, python-brace-format
+msgid "GDM is not available: {error}"
+msgstr "GDM jest niedostępny: {error}"
+
+#: luma_setup/welcome.py:48 luma_setup/welcome.py:130
+msgid "Welcome"
+msgstr "Witaj"
+
+#: luma_setup/welcome.py:130
+#, python-brace-format
+msgid "Welcome, {name}"
+msgstr "Witaj, {name}"
+
+#: luma_setup/welcome.py:182
+msgid "Sign in"
+msgstr "Zaloguj się"
+
+#: luma_setup/welcome.py:296
+msgid ""
+"Sign in with your Luma Connect account, or make one. It opens in your "
+"browser."
+msgstr ""
+"Zaloguj się kontem Luma Connect albo załóż nowe. Strona otworzy się w "
+"przeglądarce."
+
+#: luma_setup/welcome.py:298
+msgid "Create an account"
+msgstr "Załóż konto"
