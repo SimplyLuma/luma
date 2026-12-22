@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Periodic fprintd heal for the goodixfp session state
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

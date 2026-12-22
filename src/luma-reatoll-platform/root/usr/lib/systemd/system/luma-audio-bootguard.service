@@ -1,0 +1,13 @@
+[Unit]
+Description=Luma audio boot guard: recover the missing-soundcard boot condition
+Documentation=https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
+After=hexagonrpcd-adsp-rootpd.service hexagonrpcd-ssc.service luma-audio-amp.service
+Wants=hexagonrpcd-adsp-rootpd.service hexagonrpcd-ssc.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-audio-bootguard.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import {areaSurfaceInsets} from './safeAreas.js';
+
 // Logical geometry adapts presentation; it never chooses the presentation mode.
 export function formOf(width, height) {
     const short = Math.min(width, height);
@@ -8,6 +10,12 @@ export function formOf(width, height) {
     if (short >= 760 && long >= 1024)
         return 'tablet';
     return short >= 560 ? 'fold' : 'phone';
+}
+
+// A profiled phone keeps Quick Options full-page in landscape as well: an
+// anchored desktop-sized menu cannot give its body a reliable cutout inset.
+export function handheldOptionsCompact(width, mode, profile = null) {
+    return width <= 700 || (mode === 'mobile' && (profile?.cutouts.length ?? 0) > 0);
 }
 
 // User density is a preference, not permission to create undersized targets.
@@ -71,7 +79,8 @@ export function displayDensity(state, resources, x, y) {
     return {mmPerPx: mmPerNative * scale, zoom};
 }
 
-export function homeLayout(width, height, mode, count, metrics = {}, preferences = {}, density = null) {
+export function homeLayout(width, height, mode, count, metrics = {}, preferences = {}, density = null,
+    safeArea = null) {
     // Widgets and apps share the same whole icon-cell grid.
     // Density depends on usable geometry, independently of device or mode.
     // Logical px for a physical size at the user's zoom, and back.
@@ -83,8 +92,15 @@ export function homeLayout(width, height, mode, count, metrics = {}, preferences
         let dockHeight = 56;
         const dockBottom = 6;
         const dotsHeight = 16;
-        const contentWidth = width - 2 * inset;
         const reserved = () => dockHeight + dockBottom + dotsHeight + 4;
+        // Only the grid box participates here. Bottom corners belong to the
+        // dock/gesture band and must not remove columns from the whole page.
+        const safe = areaSurfaceInsets(safeArea,
+            {x: 0, y: top, width, height: Math.max(0, height - top - reserved())}, {width, height}, 0, 8);
+        const leftInset = Math.max(inset, safe.left);
+        const rightInset = Math.max(inset, safe.right);
+        const contentX = leftInset;
+        const contentWidth = Math.max(1, width - leftInset - rightInset);
         let automaticColumns, roomy = false;
         if (density) {
             // Four columns on any phone whose cells stay PHONE_CELL_MM wide,
@@ -127,7 +143,7 @@ export function homeLayout(width, height, mode, count, metrics = {}, preferences
         const columns = iconColumns;
         const capacity = rows * iconColumns;
         return {width, height, form: formOf(width, height), compact: true, roomy, widgetFontSize, inset,
-            contentWidth, columns, iconColumns, appColumns: 1,
+            contentX, leftInset, rightInset, contentWidth, columns, iconColumns, appColumns: 1,
             widgetColumns: Math.floor(iconColumns / 2), top, bottom, dockHeight, dockBottom,
             dotsHeight, iconSize, labelSize, cellHeight: rowHeight - 4, rowHeight,
             firstRows: rows, otherRows: rows, firstCapacity: capacity,
@@ -135,13 +151,18 @@ export function homeLayout(width, height, mode, count, metrics = {}, preferences
     }
     const tablet = mode === 'tablet';
     const inset = tablet ? Math.min(56, width / 16) : 20;
-    const contentWidth = Math.max(1, width - 2 * inset);
+    const top = height < 440 ? 44 : 64;
+    const safe = areaSurfaceInsets(safeArea,
+        {x: 0, y: top, width, height: Math.max(0, height - top - 156)}, {width, height}, 0, 8);
+    const leftInset = Math.max(inset, safe.left);
+    const rightInset = Math.max(inset, safe.right);
+    const contentX = leftInset;
+    const contentWidth = Math.max(1, width - leftInset - rightInset);
     // Wider screens keep their cell proportions around a physical icon.
     const automaticIcon = density ? Math.max(48, Math.min(72, Math.round(px(WIDE_ICON_MM)))) : 60;
     const cellWidth = Math.max(Math.round((tablet ? 112 : 84) * automaticIcon / 60), metrics.minimumCellWidth ?? 0);
     const columns = preferredCount(preferences.columns, Math.max(1, Math.floor(contentWidth / cellWidth)),
         contentWidth, 56, 3);
-    const top = height < 440 ? 44 : 64;
     const bottom = 156;
     const cellHeight = Math.max(WIDE_CELL, metrics.cellHeight ?? 0);
     let rowHeight = cellHeight + 8;
@@ -155,7 +176,8 @@ export function homeLayout(width, height, mode, count, metrics = {}, preferences
     const laterCapacity = otherRows * columns;
     const pages = Math.max(1, 1 + Math.ceil(Math.max(0, count - firstCapacity) / laterCapacity));
     const iconSize = preferredIcon(preferences.iconSize, automaticIcon, contentWidth / columns, rowHeight, preferences.showLabels !== false);
-    return {width, height, form: formOf(width, height), inset, contentWidth, columns, top, bottom, cellHeight, rowHeight, iconSize, firstRows, otherRows,
+    return {width, height, form: formOf(width, height), inset, contentX, leftInset, rightInset,
+        contentWidth, columns, top, bottom, cellHeight, rowHeight, iconSize, firstRows, otherRows,
         firstCapacity, laterCapacity, pages};
 }
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Luma reatoll deterministic modem bring-up (qrtr-smd before modem start, no-auto-boot era)
+After=msm-firmware-loader.service rmtfs.service tqftpserv.service
+Before=luma-uim-select.service hexagonrpcd-ssc.service ModemManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-modem-bringup.sh
+TimeoutStartSec=300
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

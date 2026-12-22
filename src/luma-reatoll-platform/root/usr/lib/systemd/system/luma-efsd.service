@@ -1,0 +1,12 @@
+[Unit]
+Description=Luma qcom-efsd (EFS JSON server on the abstract qcom_efsd socket)
+After=luma-diag-router.service
+Wants=luma-diag-router.service
+
+[Service]
+ExecStart=/usr/sbin/qcom-efsd -uid 0
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

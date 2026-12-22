@@ -10,6 +10,7 @@ from luma_android.engine import (
     CommandResult,
     WaydroidEngine,
     host_bar_logical_px,
+    host_safe_bar_logical_px,
     host_status_bar_px,
 )
 
@@ -44,6 +45,31 @@ class ShellPublishedBarHeights(unittest.TestCase):
     def test_published_heights_are_used(self):
         self.assertEqual(self.read(json.dumps({"schema": 1, "mode": "mobile", "top": 44, "bottom": 28})), (44, 28))
 
+    def read_safe(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bars.json"
+            path.write_text(text, encoding="utf-8")
+            return host_safe_bar_logical_px(path)
+
+    def test_safe_heights_include_cutout_clearance(self):
+        self.assertEqual(self.read_safe(json.dumps({
+            "schema": 1, "top": 44, "bottom": 28, "safeTop": 93, "safeBottom": 39,
+        })), (93, 39))
+
+    def test_safe_heights_never_shrink_the_visible_bar_reservation(self):
+        self.assertEqual(self.read_safe(json.dumps({
+            "schema": 1, "top": 44, "bottom": 28, "safeTop": 20, "safeBottom": 10,
+        })), (44, 28))
+        self.assertEqual(self.read_safe(json.dumps({
+            "schema": 1, "top": 44, "bottom": 28,
+        })), (44, 28))
+
+    def test_invalid_safe_heights_fall_back_to_visible_bars(self):
+        for key, value in (("safeTop", "93"), ("safeTop", True),
+                           ("safeBottom", -1), ("safeBottom", 257)):
+            published = {"schema": 1, "top": 44, "bottom": 28, key: value}
+            self.assertEqual(self.read_safe(json.dumps(published)), (44, 28))
+
     def test_desktop_publishes_no_chrome_over_apps(self):
         self.assertEqual(self.read(json.dumps({"schema": 1, "mode": "desktop", "top": 0, "bottom": 0})), (0, 0))
 
@@ -71,7 +97,7 @@ class StatusBarInsetProperty(unittest.TestCase):
             return CommandResult("", "", 0)
 
         with patch.object(engine, "_run", side_effect=fake_run) as run, \
-                patch("luma_android.engine.host_bar_logical_px", return_value=published):
+                patch("luma_android.engine.host_safe_bar_logical_px", return_value=published):
             engine.sync_host_bar_insets(device_class)
         return [c for c in run.call_args_list if c.args[:2] == ("prop", "set")]
 
@@ -93,6 +119,12 @@ class StatusBarInsetProperty(unittest.TestCase):
     def test_the_shells_published_heights_reach_android(self):
         self.assertEqual(self.run_sync("handheld", "3.000000", "102", "84", published=(44, 28)), [
             call("prop", "set", "persist.luma.status_bar_px", "132", timeout=30),
+        ])
+
+    def test_safe_cutout_insets_reach_android_without_changing_the_shell_bar(self):
+        self.assertEqual(self.run_sync("handheld", "3.000000", "132", "84", published=(93, 39)), [
+            call("prop", "set", "persist.luma.status_bar_px", "279", timeout=30),
+            call("prop", "set", "persist.luma.nav_bar_px", "117", timeout=30),
         ])
 
     def test_only_the_changed_height_is_written(self):

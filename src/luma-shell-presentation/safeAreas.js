@@ -48,6 +48,30 @@ export function selectDisplayProfile(profiles, connector, builtIn, transform = 0
     return profile ? {...profile, transform} : null;
 }
 
+// Select the profile for a logical monitor from Mutter DisplayConfig's
+// GetCurrentState reply. The public Meta.Monitor API does not expose the
+// logical transform, so both the session and the greeter fallback use this
+// same selector rather than guessing rotation from width and height.
+export function displayProfileFromState(profiles, state, monitor) {
+    if (!profiles || !monitor || !Array.isArray(state))
+        return null;
+    const logical = state[2]?.find(entry => entry[0] === monitor.x && entry[1] === monitor.y);
+    if (!logical)
+        return null;
+    const connector = logical[5]?.[0]?.[0];
+    const transform = Number.isInteger(logical[3]) && logical[3] >= 0 && logical[3] <= 7
+        ? logical[3] : 0;
+    const native = state[1]?.find(entry => entry[0]?.[0] === connector);
+    const builtInValue = native?.[2]?.['is-builtin'];
+    const builtIn = builtInValue?.deep_unpack ? builtInValue.deep_unpack() : builtInValue;
+    return selectDisplayProfile(profiles, connector, builtIn === true, transform);
+}
+
+export function sameDisplayMonitor(a, b) {
+    return !!a && !!b && a.x === b.x && a.y === b.y &&
+        a.width === b.width && a.height === b.height;
+}
+
 export function displayExclusions(profile, monitor) {
     if (!profile || (profile.connector && monitor.connector && profile.connector !== monitor.connector)) return [];
     const transform = profile.transform ?? 0;
@@ -63,6 +87,22 @@ export function displayExclusions(profile, monitor) {
         return {x: x * monitor.width / rw, y: y * monitor.height / rh,
             width: w * monitor.width / rw, height: h * monitor.height / rh};
     });
+}
+
+// Logical clearance from each physical display edge. Unlike surfaceInsets,
+// this describes the exclusion itself, not the content anchored inside a box:
+// Android's existing top/bottom inset ABI consumes the vertical values.
+export function edgeInsets(profile, monitor, gap = 8) {
+    const insets = {left: 0, right: 0, top: 0, bottom: 0};
+    for (const r of displayExclusions(profile, monitor)) {
+        if (r.x <= 0.5) insets.left = Math.max(insets.left, r.x + r.width + gap);
+        if (r.x + r.width >= monitor.width - 0.5)
+            insets.right = Math.max(insets.right, monitor.width - r.x + gap);
+        if (r.y <= 0.5) insets.top = Math.max(insets.top, r.y + r.height + gap);
+        if (r.y + r.height >= monitor.height - 0.5)
+            insets.bottom = Math.max(insets.bottom, monitor.height - r.y + gap);
+    }
+    return insets;
 }
 
 // Logical pixels the panel outline takes from the bottom edge at its sides:
@@ -106,15 +146,46 @@ export function avoidDisplayExclusions(profile, monitor, box, gap = 8) {
 
 // Insets for content inside a surface whose edge/center anchor stays fixed.
 export function surfaceInsets(profile, monitor, box, edge = 16, gap = 8) {
-    const insets = {left: edge, right: edge, top: edge};
+    const insets = {left: edge, right: edge, top: edge, bottom: 0};
     for (const r of displayExclusions(profile, monitor)) {
         if (r.x >= box.x + box.width || r.x + r.width <= box.x ||
             r.y >= box.y + box.height || r.y + r.height <= box.y) continue;
-        if (r.x < monitor.width / 3)
+        const left = r.x < monitor.width / 3;
+        const right = !left && r.x + r.width > monitor.width * 2 / 3;
+        if (left)
             insets.left = Math.max(insets.left, r.x + r.width + gap - box.x);
-        else if (r.x + r.width > monitor.width * 2 / 3)
+        else if (right)
             insets.right = Math.max(insets.right, box.x + box.width - r.x + gap);
-        else insets.top = Math.max(insets.top, r.y + r.height + gap - box.y);
+        // A bottom-edge exclusion shortens the usable surface even when it is
+        // also in a side third (the opposite landscape camera is one case).
+        if (r.y + r.height >= box.y + box.height - 0.5 &&
+            r.y >= box.y + box.height / 2)
+            insets.bottom = Math.max(insets.bottom, box.y + box.height - r.y + gap);
+        else if (!left && !right)
+            insets.top = Math.max(insets.top, r.y + r.height + gap - box.y);
     }
     return insets;
+}
+
+// Insets for a surface nested inside the profiled display (a split-picker
+// Home pane, for example). Box coordinates stay local to that surface; the
+// offset places it in the full-display coordinate system used by the profile.
+export function areaSurfaceInsets(safeArea, box, fallbackMonitor, edge = 16, gap = 8) {
+    const offset = safeArea?.offset ?? {x: 0, y: 0};
+    return surfaceInsets(safeArea?.profile ?? null, safeArea?.monitor ?? fallbackMonitor,
+        {...box, x: box.x + (offset.x ?? 0), y: box.y + (offset.y ?? 0)}, edge, gap);
+}
+
+// Clamp a content box inside its surface after applying logical insets. The
+// surface itself keeps its allocation; only its content moves clear of an
+// exclusion. Degenerate boxes collapse to an edge instead of becoming
+// negative-width allocations.
+export function insetBox(box, insets) {
+    const x1 = Math.max(box.x, Math.min(box.x + box.width, box.x + (insets.left ?? 0)));
+    const y1 = Math.max(box.y, Math.min(box.y + box.height, box.y + (insets.top ?? 0)));
+    const x2 = Math.max(x1, Math.min(box.x + box.width,
+        box.x + box.width - (insets.right ?? 0)));
+    const y2 = Math.max(y1, Math.min(box.y + box.height,
+        box.y + box.height - (insets.bottom ?? 0)));
+    return {x: x1, y: y1, width: x2 - x1, height: y2 - y1};
 }

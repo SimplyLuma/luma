@@ -1,0 +1,12 @@
+[Unit]
+Description=Disable 88c000.serial UART wakeup (spurious instant s2idle wakes, seen 2026-12-16: wake IRQ 144 = msmgpio 41 88c000.serial:wakeup fired ~0.5-1.2 s after every suspend entry)
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for p in /sys/devices/platform/*/88c000.serial/power/wakeup /sys/devices/platform/*/*.geniqup/88c000.serial/power/wakeup; do if [ -w "$p" ]; then echo disabled > "$p"; fi; done'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

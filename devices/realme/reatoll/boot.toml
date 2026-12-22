@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Boot policy for the Realme 6 Pro. Format, page size, slots and offsets
+# come from socs/qcom/sm7125/soc.toml. The board has a single boot and dtbo
+# pair; the stock bootbak/dtbobak partitions stay untouched as the rollback.
+schema = 1
+partition = "boot"
+partition_size = 67108864
+os_version = "99.87.36"
+os_patch_level = "2099-12-31"
+
+[cmdline]
+# Fixed arguments, in order.
+args = [
+  "quiet",
+  "splash",
+  "console=tty0",
+  "pmos_rootfsopts=defaults",
+  "rootwait",
+  "ro",
+  "init=/init",
+  "enforcing=1",
+  # LumaBoot passes the image's command line through unchanged and the
+  # initramfs boot flow requires exactly one slot suffix; with a single
+  # boot partition, slot a is the only slot link.
+  "androidboot.slot_suffix=_a",
+  # The stock ramoops region (reserved-memory ramoops@b7e00000, 4 MiB)
+  # survives warm resets only partially: scattered single-bit errors
+  # land in the preserved bytes (measured on hardware: a deflate-
+  # compressed oops record and the persistent console both came back
+  # with single-byte flips). Deflate streams do not survive that, so
+  # keep oops and panic records uncompressed: the plaintext stays
+  # readable despite the flips, and the 256 KiB record zones dwarf
+  # the 10 KiB kmsg dump anyway.
+  "pstore.compress=none",
+]
+# Filled in per image and per deployment by the image builder and libostree.
+generated = ["pmos_root_uuid", "pmos_boot_uuid", "ostree"]
+# Release images keep SELinux enforcing; these may never appear.
+forbidden = ["selinux=0", "enforcing=0", "lsm="]
+
+[avb]
+# An unsigned AVB hash footer (algorithm NONE): an integrity envelope for an
+# unlocked bootloader, not verified boot. Realme's vbmeta is never changed.
+footer = "hash"
+algorithm = "NONE"
+hash_algorithm = "sha256"
+vbmeta = "untouched"
+
+[dtbo]
+# Luma ships a complete device tree in the boot image. Stock overlays
+# written for Android must not apply to it, so dtbo is flashed blank and
+# the stock dtbobak rollback partition is never written.
+policy = "blank"
+size = 25165824
+partitions = ["dtbo"]

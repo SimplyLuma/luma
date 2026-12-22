@@ -1,0 +1,4 @@
+# reatoll power policy (user decision 2026-12-16): suspend s2idle is ENABLED.
+# nosuspend.service (the luma-base dev guard that blocks sleep) must stay
+# disabled - do not let any preset-all re-enable it.
+disable nosuspend.service

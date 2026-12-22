@@ -1,0 +1,13 @@
+[Unit]
+Description=Luma reatoll: set WCN3990 BT public address (unconfigured-controller fix)
+After=systemd-modules-load.service
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-bt-addr.sh
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Create the luma-mobile NetworkManager profile at run time, on first boot,
+# and only when none exists. No carrier setting is committed: the profile
+# carries no APN and no SIM pin, so ModemManager resolves the operator APN
+# from the inserted SIM when the connection activates (auto-APN via
+# mobile-broadband-provider-info). docs/devices.md: "Mobile data profiles
+# are created from the SIM at run time." A user-edited profile always wins:
+# an existing file is never touched.
+set -eu
+PROFILE=${LUMA_MOBILE_PROFILE:-/etc/NetworkManager/system-connections/luma-mobile.nmconnection}
+[ -e "$PROFILE" ] && exit 0
+umask 077
+mkdir -p "$(dirname "$PROFILE")"
+cat > "$PROFILE" <<'EOF'
+[connection]
+id=luma-mobile
+uuid=4fc6e391-0830-474b-8c54-10be52d5fd94
+type=gsm
+autoconnect=true
+autoconnect-priority=-100
+
+[gsm]
+home-only=false
+
+[ipv4]
+method=auto
+
+[ipv6]
+addr-gen-mode=default
+method=auto
+
+[proxy]
+EOF
+chmod 0600 "$PROFILE"

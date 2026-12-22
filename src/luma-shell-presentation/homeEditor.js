@@ -276,7 +276,7 @@ export class HomeEditor {
                 if (!actor) continue;
                 const host = p._widgetHosts.get(record.id);
                 const inset = record.kind === 'widget' ? (layout.compact ? 3 : (host.gap ?? 12) / 2) : 0;
-                const x = (layout.inset + (rtl ? grid.columns - record.x - record.w : record.x) * cell + inset) * scale;
+                const x = ((layout.contentX ?? layout.inset) + (rtl ? grid.columns - record.x - record.w : record.x) * cell + inset) * scale;
                 const y = (layout.top + record.y * layout.rowHeight + inset) * scale;
                 const width = (cell * record.w - 2 * inset) * scale;
                 const height = (layout.rowHeight * record.h - 8 - 2 * inset) * scale;
@@ -357,7 +357,7 @@ export class HomeEditor {
         if (y < layout.top || y >= layout.top + p._grid.rows * layout.rowHeight)
             return null;
         const offset = this._grabOffset ?? {x: 0, y: 0};
-        let column = Math.round((x - layout.inset - offset.x) / (layout.contentWidth / layout.columns));
+        let column = Math.round((x - (layout.contentX ?? layout.inset) - offset.x) / (layout.contentWidth / layout.columns));
         if (Clutter.get_default_text_direction() === Clutter.TextDirection.RTL)
             column = layout.columns - current.w - column;
         return {page: p._page,
@@ -420,7 +420,7 @@ export class HomeEditor {
         const item = findItem(p._grid, id);
         const cellWidth = p._layout.contentWidth / p._grid.columns;
         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
-        this._indicator.set_position((p._layout.inset + (rtl ? p._grid.columns - target.x - item.w : target.x) * cellWidth) * p._scale,
+        this._indicator.set_position(((p._layout.contentX ?? p._layout.inset) + (rtl ? p._grid.columns - target.x - item.w : target.x) * cellWidth) * p._scale,
             (p._layout.top + target.y * p._layout.rowHeight) * p._scale);
         this._indicator.set_size(cellWidth * item.w * p._scale, p._layout.rowHeight * item.h * p._scale);
         this._indicator.show();
