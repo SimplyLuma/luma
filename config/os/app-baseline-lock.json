@@ -95,7 +95,12 @@
         "x86_64": "02fc437e40ac079e82d6a361d13c2daa2f1509a562e00a01a2455e746711f214"
       },
       "source_sha256": "df3bd9857e0774f327840970b87cb06ed70e81a74e0ec34b1da293d21b0d288c",
-      "version": "0.1.24"
+      "version": "0.1.24",
+      "pending": {
+        "reason": "luma-application-installer 1.luma.126 (launcher.py, capsule_name.py, SUPPORTED_INSTALLER_RELEASE); rebuild and reseal after merge",
+        "expires": "2027-01-05",
+        "source_sha256": "e27df7276a6b1d952496d9f11f59288a6708e32f6fae0d9323bf50557a7599d8"
+      }
     },
     "org.projectluma.Imager": {
       "commits": {
