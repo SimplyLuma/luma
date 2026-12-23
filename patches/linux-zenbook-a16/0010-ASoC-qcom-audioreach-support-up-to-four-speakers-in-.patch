@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: audioreach: support up to four speakers in
+ speaker protection VI
+
+The speaker protection VI module handles up to four speakers, but the
+driver refuses more than two channels and derives the VI channel map from
+the PCM channel map, so a board with four amplifiers cannot use it.
+
+Take the number of speakers from a new module token,
+AR_TKN_U32_MODULE_SP_NUM_SPEAKERS, falling back to the number of channels,
+and accept one to four. Send a default channel map of V and I of each
+speaker in order (1, 2, ..., 2n) before the module's tuning, so that a
+board whose feedback arrives in another order can override it with
+PARAM_ID_SP_VI_CHANNEL_MAP_CFG from its calibration. The operating mode
+follows the tuning.
+
+Luma: carry; upstream candidate (not sent)
+---
+ include/uapi/sound/snd_ar_tokens.h         |   4 +
+ sound/soc/qcom/qdsp6/audioreach-lib-test.c |  19 +++
+ sound/soc/qcom/qdsp6/audioreach-lib.c      |  25 +++
+ sound/soc/qcom/qdsp6/audioreach-lib.h      |   5 +
+ sound/soc/qcom/qdsp6/audioreach.c          | 190 ++++++++++-----------
+ sound/soc/qcom/qdsp6/audioreach.h          |   3 +
+ sound/soc/qcom/qdsp6/topology.c            |  11 ++
+ 7 files changed, 161 insertions(+), 96 deletions(-)
+
+diff --git a/include/uapi/sound/snd_ar_tokens.h b/include/uapi/sound/snd_ar_tokens.h
+index b4701f2..52db7d3 100644
+--- a/include/uapi/sound/snd_ar_tokens.h
++++ b/include/uapi/sound/snd_ar_tokens.h
+@@ -323,6 +323,9 @@ enum ar_event_types {
+  * %AR_TKN_U32_MODULE_CTRL_INTENT_ID:	intent of the control link
+  * %AR_TKN_U32_MODULE_CTRL_PROP_ID:	optional extra u32 link property id
+  * %AR_TKN_U32_MODULE_CTRL_PROP_VALUE:	value of that property
++ *
++ * %AR_TKN_U32_MODULE_SP_NUM_SPEAKERS:	speaker protection VI: number of
++ *					speakers (default: number of channels)
+  */
+ #define AR_TKN_U32_MODULE_CAL_REQUIRED		277
+ #define AR_TKN_U32_MODULE_CTRL_SRC_PORT_ID	278
+@@ -331,6 +334,7 @@ enum ar_event_types {
+ #define AR_TKN_U32_MODULE_CTRL_INTENT_ID	281
+ #define AR_TKN_U32_MODULE_CTRL_PROP_ID		282
+ #define AR_TKN_U32_MODULE_CTRL_PROP_VALUE	283
++#define AR_TKN_U32_MODULE_SP_NUM_SPEAKERS	284
+ 
+ #define AR_AUDIO_IF_SYNC_SRC_EXTERNAL		0
+ #define AR_AUDIO_IF_SYNC_SRC_INTERNAL		1
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib-test.c b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+index f7c3a50..9ac5b1f 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib-test.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+@@ -205,12 +205,31 @@ static void ar_ctrl_link(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, audioreach_ctrl_link_check(&link), -EINVAL);
+ }
+ 
++static void ar_sp_vi_chmap(struct kunit *test)
++{
++	u32 map[2 * AR_SP_MAX_SPEAKERS + 1];
++	int i;
++
++	memset(map, 0, sizeof(map));
++	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(4, map), 8);
++	for (i = 0; i < 8; i++)
++		KUNIT_EXPECT_EQ(test, map[i], i + 1);
++	KUNIT_EXPECT_EQ(test, map[8], 0);
++
++	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(2, map), 4);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(1, map), 2);
++	KUNIT_EXPECT_EQ(test, map[1], 2);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(0, map), -EINVAL);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(5, map), -EINVAL);
++}
++
+ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_blob_good),
+ 	KUNIT_CASE(ar_blob_bad),
+ 	KUNIT_CASE(ar_cal_good),
+ 	KUNIT_CASE(ar_cal_bad),
+ 	KUNIT_CASE(ar_ctrl_link),
++	KUNIT_CASE(ar_sp_vi_chmap),
+ 	{}
+ };
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.c b/sound/soc/qcom/qdsp6/audioreach-lib.c
+index 7b2e366..a3fcfd9 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.c
+@@ -279,5 +279,30 @@ size_t audioreach_ctrl_link_pack(const struct audioreach_ctrl_link *link,
+ }
+ EXPORT_SYMBOL_GPL(audioreach_ctrl_link_pack);
+ 
++/**
++ * audioreach_sp_vi_default_chmap() - default speaker protection VI map
++ * @num_speakers: number of speakers, 1 to AR_SP_MAX_SPEAKERS
++ * @map: receives 2 * @num_speakers entries
++ *
++ * The VI module expects, for each input channel, which speaker's voltage
++ * (odd values) or current (even values) it carries. By default the channels
++ * carry V and I of each speaker in order: 1, 2, ..., 2 * @num_speakers.
++ *
++ * Return: number of map entries, or -EINVAL.
++ */
++int audioreach_sp_vi_default_chmap(u32 num_speakers, u32 *map)
++{
++	u32 i;
++
++	if (!num_speakers || num_speakers > AR_SP_MAX_SPEAKERS)
++		return -EINVAL;
++
++	for (i = 0; i < 2 * num_speakers; i++)
++		map[i] = i + 1;
++
++	return 2 * num_speakers;
++}
++EXPORT_SYMBOL_GPL(audioreach_sp_vi_default_chmap);
++
+ MODULE_DESCRIPTION("Qualcomm AudioReach helpers");
+ MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.h b/sound/soc/qcom/qdsp6/audioreach-lib.h
+index f08a237..95a824c 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.h
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.h
+@@ -64,4 +64,9 @@ size_t audioreach_ctrl_link_size(const struct audioreach_ctrl_link *link);
+ size_t audioreach_ctrl_link_pack(const struct audioreach_ctrl_link *link,
+ 				 void *buf);
+ 
++/* Speaker protection: the VI module handles up to four speakers */
++#define AR_SP_MAX_SPEAKERS		4
++
++int audioreach_sp_vi_default_chmap(u32 num_speakers, u32 *map);
++
+ #endif /* __AUDIOREACH_LIB_H__ */
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+index ca983c3..14332f7 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.c
++++ b/sound/soc/qcom/qdsp6/audioreach.c
+@@ -224,31 +224,6 @@ struct apm_display_port_module_intf_cfg {
+ } __packed;
+ #define APM_DP_INTF_CFG_PSIZE ALIGN(sizeof(struct apm_display_port_module_intf_cfg), 8)
+ 
+-struct apm_module_sp_vi_op_mode_cfg {
+-	struct apm_module_param_data param_data;
+-	struct param_id_sp_vi_op_mode_cfg cfg;
+-} __packed;
+-
+-#define APM_SP_VI_OP_MODE_CFG_PSIZE(ch) ALIGN( \
+-				sizeof(struct apm_module_sp_vi_op_mode_cfg) + \
+-				(ch) * sizeof(uint32_t), 8)
+-
+-struct apm_module_sp_vi_ex_mode_cfg {
+-	struct apm_module_param_data param_data;
+-	struct param_id_sp_vi_ex_mode_cfg cfg;
+-} __packed;
+-
+-#define APM_SP_VI_EX_MODE_CFG_PSIZE ALIGN(sizeof(struct apm_module_sp_vi_ex_mode_cfg), 8)
+-
+-struct apm_module_sp_vi_channel_map_cfg {
+-	struct apm_module_param_data param_data;
+-	struct param_id_sp_vi_channel_map_cfg cfg;
+-} __packed;
+-
+-#define APM_SP_VI_CH_MAP_CFG_PSIZE(ch) ALIGN( \
+-				sizeof(struct apm_module_sp_vi_channel_map_cfg) + \
+-				(ch) * sizeof(uint32_t), 8)
+-
+ static void *__audioreach_alloc_pkt(int payload_size, uint32_t opcode, uint32_t token,
+ 				    uint32_t src_port, uint32_t dest_port, bool has_cmd_hdr)
+ {
+@@ -1560,88 +1535,117 @@ static int audioreach_speaker_protection(struct q6apm_graph *graph,
+ 					 operation_mode);
+ }
+ 
+-static int audioreach_speaker_protection_vi(struct q6apm_graph *graph,
+-					    const struct audioreach_module *module,
+-					    const struct audioreach_module_config *mcfg)
++static int audioreach_send_param(struct q6apm_graph *graph, u32 iid, u32 pid,
++				 const void *data, size_t size)
+ {
+-	u32 num_channels = mcfg->num_channels;
+-	struct apm_module_sp_vi_op_mode_cfg *op_cfg;
+-	struct apm_module_sp_vi_channel_map_cfg *cm_cfg;
+-	struct apm_module_sp_vi_ex_mode_cfg *ex_cfg;
+-	int op_sz, cm_sz, ex_sz;
+ 	struct apm_module_param_data *param_data;
+-	int rc, i, payload_size, j;
+-	struct gpr_pkt *pkt;
+-	void *p;
+ 
+-	if (num_channels > 2) {
+-		dev_err(graph->dev, "Error: Invalid channels (%d)!\n", num_channels);
+-		return -EINVAL;
+-	}
++	struct gpr_pkt *pkt __free(kfree) =
++		audioreach_alloc_apm_cmd_pkt(APM_MODULE_PARAM_DATA_SIZE + ALIGN(size, 8),
++					     APM_CMD_SET_CFG, 0);
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
+ 
+-	op_sz = APM_SP_VI_OP_MODE_CFG_PSIZE(num_channels);
+-	/* Channel mapping for Isense and Vsense, thus twice number of speakers. */
+-	cm_sz = APM_SP_VI_CH_MAP_CFG_PSIZE(num_channels * 2);
+-	ex_sz = APM_SP_VI_EX_MODE_CFG_PSIZE;
++	param_data = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
++	param_data->module_instance_id = iid;
++	param_data->error_code = 0;
++	param_data->param_id = pid;
++	param_data->param_size = size;
++	memcpy((void *)param_data + APM_MODULE_PARAM_DATA_SIZE, data, size);
+ 
+-	payload_size = op_sz + cm_sz + ex_sz;
++	return q6apm_send_cmd_sync(graph->apm, pkt, 0);
++}
+ 
+-	pkt = audioreach_alloc_apm_cmd_pkt(payload_size, APM_CMD_SET_CFG, 0);
+-	if (IS_ERR(pkt))
+-		return PTR_ERR(pkt);
++static int audioreach_sp_vi_num_speakers(struct q6apm_graph *graph,
++					 const struct audioreach_module *module,
++					 const struct audioreach_module_config *mcfg)
++{
++	u32 num = module->sp_num_speakers ?: mcfg->num_channels;
+ 
+-	p = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
++	if (!num || num > AR_SP_MAX_SPEAKERS) {
++		dev_err(graph->dev, "Invalid number of speakers (%u) on module 0x%08x\n",
++			num, module->instance_id);
++		return -EINVAL;
++	}
+ 
+-	op_cfg = p;
+-	param_data = &op_cfg->param_data;
+-	param_data->module_instance_id = module->instance_id;
+-	param_data->error_code = 0;
+-	param_data->param_id = PARAM_ID_SP_VI_OP_MODE_CFG;
+-	param_data->param_size = op_sz - APM_MODULE_PARAM_DATA_SIZE;
++	return num;
++}
+ 
+-	op_cfg->cfg.num_channels = num_channels;
+-	op_cfg->cfg.operation_mode = PARAM_ID_SP_VI_OP_MODE_NORMAL;
+-	p += op_sz;
++/*
++ * Default VI channel map: V and I of each speaker in order. A board whose
++ * feedback arrives in another order supplies PARAM_ID_SP_VI_CHANNEL_MAP_CFG
++ * in its calibration file, which is sent after this.
++ */
++static int audioreach_sp_vi_set_chmap(struct q6apm_graph *graph,
++				      const struct audioreach_module *module,
++				      u32 num_speakers)
++{
++	struct {
++		u32 num_channels;
++		u32 map[AR_SP_MAX_SPEAKERS * 2];
++	} __packed cm;
++	int n;
++
++	n = audioreach_sp_vi_default_chmap(num_speakers, cm.map);
++	if (n < 0)
++		return n;
++	cm.num_channels = n;
++
++	return audioreach_send_param(graph, module->instance_id,
++				     PARAM_ID_SP_VI_CHANNEL_MAP_CFG, &cm,
++				     sizeof(u32) * (n + 1));
++}
+ 
+-	cm_cfg = p;
+-	param_data = &cm_cfg->param_data;
+-	param_data->module_instance_id = module->instance_id;
+-	param_data->error_code = 0;
+-	param_data->param_id = PARAM_ID_SP_VI_CHANNEL_MAP_CFG;
+-	param_data->param_size = cm_sz - APM_MODULE_PARAM_DATA_SIZE;
++static int audioreach_sp_vi_set_mode(struct q6apm_graph *graph,
++				     const struct audioreach_module *module,
++				     u32 num_speakers)
++{
++	struct param_id_sp_vi_ex_mode_cfg ex = { .factory_mode = 0 };
++	/* struct param_id_sp_vi_op_mode_cfg with room for every speaker */
++	struct {
++		u32 num_channels;
++		u32 operation_mode;
++		u32 quick_calibration;
++		u32 r0_t0_selection[AR_SP_MAX_SPEAKERS];
++	} __packed op = { 0 };
++	int rc;
+ 
+-	cm_cfg->cfg.num_channels = num_channels * 2;
+-	/* Convert the physical mapping to a logical mapping of the channels */
+-	for (i = 0, j = 0; i < PCM_MAX_NUM_CHANNEL && j < num_channels; i++) {
+-		if (!mcfg->channel_map[i])
+-			continue;
+-		/*
+-		 * Map speakers into Vsense and then Isense of each channel.
+-		 * E.g. for PCM_CHANNEL_FL and PCM_CHANNEL_FR to:
+-		 * [1, 2, 3, 4]
+-		 */
+-		cm_cfg->cfg.channel_mapping[2 * j] = (mcfg->channel_map[i] - 1) * 2 + 1;
+-		cm_cfg->cfg.channel_mapping[2 * j + 1] = (mcfg->channel_map[i] - 1) * 2 + 2;
++	op.num_channels = num_speakers;
++	op.operation_mode = PARAM_ID_SP_VI_OP_MODE_NORMAL;
+ 
+-		++j;
+-	}
++	rc = audioreach_send_param(graph, module->instance_id,
++				   PARAM_ID_SP_VI_OP_MODE_CFG, &op,
++				   (3 + num_speakers) * sizeof(u32));
++	if (rc)
++		return rc;
+ 
+-	p += cm_sz;
++	return audioreach_send_param(graph, module->instance_id,
++				     PARAM_ID_SP_VI_EX_MODE_CFG, &ex, sizeof(ex));
++}
+ 
+-	ex_cfg = p;
+-	param_data = &ex_cfg->param_data;
+-	param_data->module_instance_id = module->instance_id;
+-	param_data->error_code = 0;
+-	param_data->param_id = PARAM_ID_SP_VI_EX_MODE_CFG;
+-	param_data->param_size = ex_sz - APM_MODULE_PARAM_DATA_SIZE;
++static int audioreach_speaker_protection_vi(struct q6apm_graph *graph,
++					    const struct audioreach_module *module,
++					    const struct audioreach_module_config *mcfg)
++{
++	int num_speakers, rc;
+ 
+-	ex_cfg->cfg.factory_mode = 0;
++	num_speakers = audioreach_sp_vi_num_speakers(graph, module, mcfg);
++	if (num_speakers < 0)
++		return num_speakers;
+ 
+-	rc = q6apm_send_cmd_sync(graph->apm, pkt, 0);
++	rc = audioreach_sp_vi_set_chmap(graph, module, num_speakers);
++	if (rc)
++		return rc;
+ 
+-	kfree(pkt);
++	rc = audioreach_send_module_tuning(graph, module);
++	if (rc)
++		return rc;
+ 
+-	return rc;
++	rc = audioreach_sp_vi_set_mode(graph, module, num_speakers);
++	if (rc)
++		return rc;
++
++	return audioreach_module_enable(graph, module, true);
+ }
+ 
+ int audioreach_set_media_format(struct q6apm_graph *graph,
+@@ -1703,13 +1707,7 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 
+ 		return rc;
+ 	case MODULE_ID_SPEAKER_PROTECTION_VI:
+-		rc = audioreach_send_module_tuning(graph, module);
+-		if (!rc)
+-			rc = audioreach_speaker_protection_vi(graph, module, cfg);
+-		if (!rc)
+-			rc = audioreach_module_enable(graph, module, true);
+-
+-		return rc;
++		return audioreach_speaker_protection_vi(graph, module, cfg);
+ 	case MODULE_ID_AUDIO_IF_SOURCE:
+ 	case MODULE_ID_AUDIO_IF_SINK:
+ 		rc = audioreach_audio_if_set_media_format(graph, module, cfg);
+diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
+index 0b00194..86d1479 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.h
++++ b/sound/soc/qcom/qdsp6/audioreach.h
+@@ -984,6 +984,9 @@ struct audioreach_module {
+ 	/* Control link from this module to a peer, peer2_iid 0 if none */
+ 	struct audioreach_ctrl_link ctrl_link;
+ 
++	/* Speaker protection VI: number of speakers, 0 = number of channels */
++	u32 sp_num_speakers;
++
+ 	/* bookkeeping */
+ 	struct list_head node;
+ 	struct audioreach_container *container;
+diff --git a/sound/soc/qcom/qdsp6/topology.c b/sound/soc/qcom/qdsp6/topology.c
+index e5cd202..857f663 100644
+--- a/sound/soc/qcom/qdsp6/topology.c
++++ b/sound/soc/qcom/qdsp6/topology.c
+@@ -468,6 +468,7 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 	uint32_t src_mod_inst_id = 0;
+ 	struct audioreach_ctrl_link ctrl_link = { 0 };
+ 	bool cal_required = false;
++	u32 sp_num_speakers = 0;
+ 
+ 	int module_id = 0, instance_id = 0, tkn_count = 0;
+ 	const struct snd_soc_tplg_vendor_value_elem *mod_elem;
+@@ -602,6 +603,9 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 		case AR_TKN_U32_MODULE_CTRL_PROP_VALUE:
+ 			ctrl_link.prop_value = le32_to_cpu(mod_elem->value);
+ 			break;
++		case AR_TKN_U32_MODULE_SP_NUM_SPEAKERS:
++			sp_num_speakers = le32_to_cpu(mod_elem->value);
++			break;
+ 		default:
+ 			break;
+ 
+@@ -619,6 +623,13 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 		mod->src_mod_inst_id = src_mod_inst_id;
+ 		mod->cal_required = cal_required;
+ 
++		if (sp_num_speakers > AR_SP_MAX_SPEAKERS) {
++			dev_err(apm->dev, "Too many speakers (%u) on module 0x%08x\n",
++				sp_num_speakers, mod->instance_id);
++			return ERR_PTR(-EINVAL);
++		}
++		mod->sp_num_speakers = sp_num_speakers;
++
+ 		if (ctrl_link.peer2_iid) {
+ 			ctrl_link.peer1_iid = mod->instance_id;
+ 			if (audioreach_ctrl_link_check(&ctrl_link)) {

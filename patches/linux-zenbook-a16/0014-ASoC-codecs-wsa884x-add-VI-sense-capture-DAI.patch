@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: codecs: wsa884x: add VI sense capture DAI
+
+The VISENSE port carries the voltage and current feedback from the
+amplifier to the host, but the driver declares it as a sink port and can
+only add it to the playback stream, so the feedback cannot be captured.
+
+Declare VISENSE as a source port, leave it out of the playback stream,
+and add a capture DAI that adds it to its own SoundWire stream.
+
+Luma: carry; replace with Qualcomm's WSA884x speaker protection feedback series once posted
+---
+ sound/soc/codecs/wsa884x.c | 85 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 83 insertions(+), 2 deletions(-)
+
+diff --git a/sound/soc/codecs/wsa884x.c b/sound/soc/codecs/wsa884x.c
+index acf32af..a4def6e 100644
+--- a/sound/soc/codecs/wsa884x.c
++++ b/sound/soc/codecs/wsa884x.c
+@@ -734,6 +734,9 @@ struct wsa884x_priv {
+ 	struct sdw_stream_config sconfig;
+ 	struct sdw_stream_runtime *sruntime;
+ 	struct sdw_port_config port_config[WSA884X_MAX_SWR_PORTS];
++	/* Speaker protection feedback (VISENSE source port) capture stream */
++	struct sdw_stream_config vi_sconfig;
++	struct sdw_stream_runtime *vi_sruntime;
+ 	struct gpio_desc *sd_n;
+ 	struct reset_control *sd_reset;
+ 	bool port_prepared[WSA884X_MAX_SWR_PORTS];
+@@ -873,6 +876,18 @@ static struct sdw_dpn_prop wsa884x_sink_dpn_prop[WSA884X_MAX_SWR_PORTS] = {
+ 	}
+ };
+ 
++/* VISENSE carries the voltage and current feedback from the amplifier */
++static struct sdw_dpn_prop wsa884x_src_dpn_prop[] = {
++	{
++		.num = WSA884X_PORT_VISENSE + 1,
++		.type = SDW_DPN_SIMPLE,
++		.min_ch = 1,
++		.max_ch = 2,
++		.simple_ch_prep_sm = true,
++		.read_only_wordlength = true,
++	},
++};
++
+ static const struct sdw_port_config wsa884x_pconfig[WSA884X_MAX_SWR_PORTS] = {
+ 	[WSA884X_PORT_DAC] = {
+ 		.num = WSA884X_PORT_DAC + 1,
+@@ -1728,6 +1743,8 @@ static int wsa884x_spkr_event(struct snd_soc_dapm_widget *w,
+ static const struct snd_soc_dapm_widget wsa884x_dapm_widgets[] = {
+ 	SND_SOC_DAPM_INPUT("IN"),
+ 	SND_SOC_DAPM_SPK("SPKR", wsa884x_spkr_event),
++	SND_SOC_DAPM_INPUT("VISENSE"),
++	SND_SOC_DAPM_AIF_OUT("VI", "SPKR VI Capture", 0, SND_SOC_NOPM, 0, 0),
+ };
+ 
+ static const DECLARE_TLV_DB_SCALE(pa_gain, -900, 150, -900);
+@@ -1754,6 +1771,7 @@ static const struct snd_kcontrol_new wsa884x_snd_controls[] = {
+ 
+ static const struct snd_soc_dapm_route wsa884x_audio_map[] = {
+ 	{"SPKR", NULL, "IN"},
++	{"VI", NULL, "VISENSE"},
+ };
+ 
+ static const struct snd_soc_component_driver wsa884x_component_drv = {
+@@ -1776,7 +1794,8 @@ static int wsa884x_hw_params(struct snd_pcm_substream *substream,
+ 
+ 	wsa884x->active_ports = 0;
+ 	for (i = 0; i < WSA884X_MAX_SWR_PORTS; i++) {
+-		if (!wsa884x->port_enable[i])
++		/* VISENSE is a source port, it belongs to the VI capture stream */
++		if (!wsa884x->port_enable[i] || i == WSA884X_PORT_VISENSE)
+ 			continue;
+ 
+ 		wsa884x->port_config[wsa884x->active_ports] = wsa884x_pconfig[i];
+@@ -1842,6 +1861,45 @@ static const struct snd_soc_dai_ops wsa884x_dai_ops = {
+ 	.mute_unmute_on_trigger = true,
+ };
+ 
++static int wsa884x_vi_hw_params(struct snd_pcm_substream *substream,
++				struct snd_pcm_hw_params *params,
++				struct snd_soc_dai *dai)
++{
++	struct wsa884x_priv *wsa884x = dev_get_drvdata(dai->dev);
++	struct sdw_port_config pconfig = wsa884x_pconfig[WSA884X_PORT_VISENSE];
++
++	wsa884x->vi_sconfig.frame_rate = params_rate(params);
++
++	return sdw_stream_add_slave(wsa884x->slave, &wsa884x->vi_sconfig,
++				    &pconfig, 1, wsa884x->vi_sruntime);
++}
++
++static int wsa884x_vi_hw_free(struct snd_pcm_substream *substream,
++			      struct snd_soc_dai *dai)
++{
++	struct wsa884x_priv *wsa884x = dev_get_drvdata(dai->dev);
++
++	sdw_stream_remove_slave(wsa884x->slave, wsa884x->vi_sruntime);
++
++	return 0;
++}
++
++static int wsa884x_vi_set_stream(struct snd_soc_dai *dai,
++				 void *stream, int direction)
++{
++	struct wsa884x_priv *wsa884x = dev_get_drvdata(dai->dev);
++
++	wsa884x->vi_sruntime = stream;
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops wsa884x_vi_dai_ops = {
++	.hw_params = wsa884x_vi_hw_params,
++	.hw_free = wsa884x_vi_hw_free,
++	.set_stream = wsa884x_vi_set_stream,
++};
++
+ static struct snd_soc_dai_driver wsa884x_dais[] = {
+ 	{
+ 		.name = "SPKR",
+@@ -1856,6 +1914,22 @@ static struct snd_soc_dai_driver wsa884x_dais[] = {
+ 		},
+ 		.ops = &wsa884x_dai_ops,
+ 	},
++	{
++		.name = "SPKR VI",
++		.id = 1,
++		.capture = {
++			.stream_name = "SPKR VI Capture",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_24000 | SNDRV_PCM_RATE_32000 |
++				 SNDRV_PCM_RATE_48000,
++			.formats = WSA884X_FORMATS,
++			.rate_min = 8000,
++			.rate_max = 48000,
++			.channels_min = 1,
++			.channels_max = 2,
++		},
++		.ops = &wsa884x_vi_dai_ops,
++	},
+ };
+ 
+ static int wsa884x_get_temp(struct wsa884x_priv *wsa884x, long *temp)
+@@ -2082,6 +2156,10 @@ static int wsa884x_probe(struct sdw_slave *pdev,
+ 	wsa884x->sconfig.bps = 1;
+ 	wsa884x->sconfig.direction = SDW_DATA_DIR_RX;
+ 	wsa884x->sconfig.type = SDW_STREAM_PDM;
++	wsa884x->vi_sconfig.ch_count = 1;
++	wsa884x->vi_sconfig.bps = 1;
++	wsa884x->vi_sconfig.direction = SDW_DATA_DIR_TX;
++	wsa884x->vi_sconfig.type = SDW_STREAM_PDM;
+ 
+ 	/*
+ 	 * Port map index starts with 0, however the data port for this codec
+@@ -2091,9 +2169,12 @@ static int wsa884x_probe(struct sdw_slave *pdev,
+ 					WSA884X_MAX_SWR_PORTS))
+ 		dev_dbg(dev, "Static Port mapping not specified\n");
+ 
+-	pdev->prop.sink_ports = GENMASK(WSA884X_MAX_SWR_PORTS - 1, 0);
++	pdev->prop.sink_ports = GENMASK(WSA884X_MAX_SWR_PORTS - 1, 0) &
++				~BIT(WSA884X_PORT_VISENSE + 1);
++	pdev->prop.source_ports = BIT(WSA884X_PORT_VISENSE + 1);
+ 	pdev->prop.simple_clk_stop_capable = true;
+ 	pdev->prop.sink_dpn_prop = wsa884x_sink_dpn_prop;
++	pdev->prop.src_dpn_prop = wsa884x_src_dpn_prop;
+ 	pdev->prop.scp_int1_mask = SDW_SCP_INT1_BUS_CLASH | SDW_SCP_INT1_PARITY;
+ 
+ 	wsa884x_reset_deassert(wsa884x);

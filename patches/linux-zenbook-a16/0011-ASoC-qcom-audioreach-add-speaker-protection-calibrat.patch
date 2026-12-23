@@ -1,0 +1,827 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: audioreach: add speaker protection calibration
+ controls
+
+The VI module's operating mode carries, per speaker, whether to use the
+calibrated R0/T0 (coil resistance at a reference temperature) or the safe
+values from its tuning. The driver sends zero, which selects calibrated
+values, but never sends any, so the module runs on its built-in defaults.
+
+Select the safe values unless a calibration is stored. Store a per-unit
+calibration through a bytes control and send it as
+PARAM_ID_SP_TH_VI_R0T0_CFG before the operating mode, selecting it for
+every speaker. Add calibration mode, in which the VI module runs in
+calibration mode and the speaker protection module it feeds runs in its
+calibration mode as well, and read the calibration result back with
+APM_CMD_GET_CFG, which the driver did not support so far.
+
+Controls per VI module, named after its instance id:
+  "SP VI <iid> R0T0"          u32 count, then per speaker s32 R0 (ohm,
+                              Q24) and s16 T0 (degrees C, Q6), s16 zero;
+                              0 < R0 < 64 ohm, -30 <= T0 <= 80; a count of
+                              zero clears the calibration
+  "SP VI <iid> Mode"          Normal or Calibration
+  "SP VI <iid> Calib Result"  u32 count, u32 state, s32 R0 (Q24) per
+                              speaker; state 1 (inactive) while not running
+R0T0 and Mode can only change while the VI graph is not running. The mode
+returns to Normal when the VI graph closes.
+
+Luma: carry; upstream candidate (not sent)
+---
+ sound/soc/qcom/qdsp6/audioreach-lib-test.c |  63 ++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.c      |  48 ++++
+ sound/soc/qcom/qdsp6/audioreach-lib.h      |  12 +
+ sound/soc/qcom/qdsp6/audioreach.c          |  46 +++-
+ sound/soc/qcom/qdsp6/audioreach.h          |  23 ++
+ sound/soc/qcom/qdsp6/q6apm.c               | 134 +++++++++++
+ sound/soc/qcom/qdsp6/q6apm.h               |  10 +
+ sound/soc/qcom/qdsp6/topology.c            | 244 ++++++++++++++++++++-
+ 8 files changed, 577 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib-test.c b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+index 9ac5b1f..9b6b1a1 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib-test.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+@@ -223,6 +223,68 @@ static void ar_sp_vi_chmap(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, audioreach_sp_vi_default_chmap(5, map), -EINVAL);
+ }
+ 
++static void put_r0t0(u8 *e, s32 r0, s16 t0, s16 res)
++{
++	put_unaligned_le32(r0, e);
++	put_unaligned_le16(t0, e + 4);
++	put_unaligned_le16(res, e + 6);
++}
++
++static void ar_sp_r0t0(struct kunit *test)
++{
++	u8 buf[AR_SP_R0T0_SIZE(AR_SP_MAX_SPEAKERS)];
++	int i;
++
++	memset(buf, 0, sizeof(buf));
++	put_unaligned_le32(4, buf);
++	for (i = 0; i < 4; i++)
++		put_r0t0(buf + AR_SP_R0T0_SIZE(i), (6 << 24) + i, 25 * 64, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), 4);
++
++	/* count must match the speakers, zero clears */
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 2), -EINVAL);
++	put_unaligned_le32(5, buf);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 5), -EINVAL);
++	put_unaligned_le32(4, buf);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf) - 1, 4), -EINVAL);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, 3, 4), -EINVAL);
++
++	/* R0 bounds: 0 < R0 < 64 ohm */
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 0, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), -1, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 64 << 24, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), (64 << 24) - 1, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), 4);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 1, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), 4);
++
++	/* T0 bounds: -30 to 80 degrees C, reserved zero */
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 6 << 24, -30 * 64, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), 4);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 6 << 24, -30 * 64 - 1, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 6 << 24, 80 * 64, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), 4);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 6 << 24, 80 * 64 + 1, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(3), 6 << 24, 0, 1);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 4), -EINVAL);
++
++	/* two speakers: trailing bytes must be zero; clearing */
++	memset(buf, 0, sizeof(buf));
++	put_unaligned_le32(2, buf);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(0), 7 << 24, 0, 0);
++	put_r0t0(buf + AR_SP_R0T0_SIZE(1), 7 << 24, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 2), 2);
++	buf[sizeof(buf) - 1] = 1;
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 2), -EINVAL);
++	memset(buf, 0, sizeof(buf));
++	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 2), 0);
++}
++
+ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_blob_good),
+ 	KUNIT_CASE(ar_blob_bad),
+@@ -230,6 +292,7 @@ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_cal_bad),
+ 	KUNIT_CASE(ar_ctrl_link),
+ 	KUNIT_CASE(ar_sp_vi_chmap),
++	KUNIT_CASE(ar_sp_r0t0),
+ 	{}
+ };
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.c b/sound/soc/qcom/qdsp6/audioreach-lib.c
+index a3fcfd9..fc08a49 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.c
+@@ -304,5 +304,53 @@ int audioreach_sp_vi_default_chmap(u32 num_speakers, u32 *map)
+ }
+ EXPORT_SYMBOL_GPL(audioreach_sp_vi_default_chmap);
+ 
++/**
++ * audioreach_sp_r0t0_check() - validate a speaker R0/T0 calibration
++ * @buf: R0T0 control data
++ * @size: size of @buf in bytes, at least AR_SP_R0T0_SIZE(num_speakers)
++ * @num_speakers: number of speakers of the VI module
++ *
++ * A calibration holds one entry per speaker with 0 < R0 < 64 ohm and
++ * -30 <= T0 <= 80 degrees C. A count of zero clears the calibration. Bytes
++ * after the last entry must be zero.
++ *
++ * Return: number of entries (0 to clear), or -EINVAL.
++ */
++int audioreach_sp_r0t0_check(const void *buf, size_t size, u32 num_speakers)
++{
++	const u8 *p = buf;
++	u32 n, i;
++	size_t j;
++
++	if (size < 4)
++		return -EINVAL;
++
++	n = get_unaligned_le32(p);
++	if (n && n != num_speakers)
++		return -EINVAL;
++	if (n > AR_SP_MAX_SPEAKERS || size < AR_SP_R0T0_SIZE(n))
++		return -EINVAL;
++
++	for (i = 0; i < n; i++) {
++		const u8 *e = p + AR_SP_R0T0_SIZE(i);
++		s32 r0 = get_unaligned_le32(e);
++		s16 t0 = get_unaligned_le16(e + 4);
++
++		if (r0 <= 0 || r0 >= AR_SP_R0_MAX_Q24)
++			return -EINVAL;
++		if (t0 < AR_SP_T0_MIN_Q6 || t0 > AR_SP_T0_MAX_Q6)
++			return -EINVAL;
++		if (get_unaligned_le16(e + 6))
++			return -EINVAL;
++	}
++
++	for (j = AR_SP_R0T0_SIZE(n); j < size; j++)
++		if (p[j])
++			return -EINVAL;
++
++	return n;
++}
++EXPORT_SYMBOL_GPL(audioreach_sp_r0t0_check);
++
+ MODULE_DESCRIPTION("Qualcomm AudioReach helpers");
+ MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.h b/sound/soc/qcom/qdsp6/audioreach-lib.h
+index 95a824c..b036d9a 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.h
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.h
+@@ -69,4 +69,16 @@ size_t audioreach_ctrl_link_pack(const struct audioreach_ctrl_link *link,
+ 
+ int audioreach_sp_vi_default_chmap(u32 num_speakers, u32 *map);
+ 
++/*
++ * R0T0 control: u32 number of speakers, then per speaker s32 R0 (ohm, Q24),
++ * s16 T0 (degrees C, Q6), s16 zero. Little endian.
++ */
++#define AR_SP_R0T0_ENTRY_SIZE		8
++#define AR_SP_R0T0_SIZE(n)		(4 + (n) * AR_SP_R0T0_ENTRY_SIZE)
++#define AR_SP_R0_MAX_Q24		(64 << 24)	/* exclusive */
++#define AR_SP_T0_MIN_Q6			(-30 * 64)
++#define AR_SP_T0_MAX_Q6			(80 * 64)
++
++int audioreach_sp_r0t0_check(const void *buf, size_t size, u32 num_speakers);
++
+ #endif /* __AUDIOREACH_LIB_H__ */
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+index 14332f7..4725284 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.c
++++ b/sound/soc/qcom/qdsp6/audioreach.c
+@@ -4,6 +4,7 @@
+ #include <linux/firmware.h>
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
++#include <linux/unaligned.h>
+ #include <linux/soc/qcom/apr.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dai.h>
+@@ -1596,6 +1597,13 @@ static int audioreach_sp_vi_set_chmap(struct q6apm_graph *graph,
+ 				     sizeof(u32) * (n + 1));
+ }
+ 
++/*
++ * Run-time state of the VI module: the per-unit R0/T0 calibration if one is
++ * stored, and the operating mode. Without a stored calibration every
++ * speaker uses the safe R0/T0 from the module's tuning; selecting the
++ * calibrated values without having sent any would leave the module with
++ * its built-in defaults.
++ */
+ static int audioreach_sp_vi_set_mode(struct q6apm_graph *graph,
+ 				     const struct audioreach_module *module,
+ 				     u32 num_speakers)
+@@ -1608,10 +1616,43 @@ static int audioreach_sp_vi_set_mode(struct q6apm_graph *graph,
+ 		u32 quick_calibration;
+ 		u32 r0_t0_selection[AR_SP_MAX_SPEAKERS];
+ 	} __packed op = { 0 };
++	u8 r0t0[AR_SP_R0T0_SIZE(AR_SP_MAX_SPEAKERS)] = { 0 };
++	struct q6apm *apm = graph->apm;
++	bool calibration = false;
++	u32 n = 0, i;
+ 	int rc;
+ 
++	if (module->sp_vi) {
++		mutex_lock(&apm->lock);
++		memcpy(r0t0, module->sp_vi->r0t0, sizeof(r0t0));
++		calibration = module->sp_vi->calibration;
++		module->sp_vi->num_speakers = num_speakers;
++		mutex_unlock(&apm->lock);
++		n = get_unaligned_le32(r0t0);
++	}
++
++	if (n && n != num_speakers) {
++		dev_warn(graph->dev, "Ignoring R0T0 for %u speakers on module 0x%08x (%u speakers)\n",
++			 n, module->instance_id, num_speakers);
++		n = 0;
++	}
++
++	if (n) {
++		rc = audioreach_send_param(graph, module->instance_id,
++					   PARAM_ID_SP_TH_VI_R0T0_CFG, r0t0,
++					   AR_SP_R0T0_SIZE(n));
++		if (rc)
++			return rc;
++	}
++
+ 	op.num_channels = num_speakers;
+-	op.operation_mode = PARAM_ID_SP_VI_OP_MODE_NORMAL;
++	op.operation_mode = calibration ? PARAM_ID_SP_VI_OP_MODE_CALIBRATION :
++					  PARAM_ID_SP_VI_OP_MODE_NORMAL;
++	op.quick_calibration = 0;
++	for (i = 0; i < num_speakers; i++)
++		op.r0_t0_selection[i] = (n && !calibration) ?
++					SP_VI_R0T0_SELECT_CALIBRATED :
++					SP_VI_R0T0_SELECT_SAFE;
+ 
+ 	rc = audioreach_send_param(graph, module->instance_id,
+ 				   PARAM_ID_SP_VI_OP_MODE_CFG, &op,
+@@ -1701,7 +1742,8 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 		rc = audioreach_send_module_tuning(graph, module);
+ 		if (!rc)
+ 			rc = audioreach_speaker_protection(graph, module,
+-							   PARAM_ID_SP_OP_MODE_NORMAL);
++							   q6apm_sp_rx_op_mode(graph->apm,
++									       module));
+ 		if (!rc)
+ 			rc = audioreach_module_enable(graph, module, true);
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
+index 86d1479..26423f5 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.h
++++ b/sound/soc/qcom/qdsp6/audioreach.h
+@@ -714,6 +714,14 @@ struct param_id_sp_vi_ex_mode_cfg {
+ 	uint32_t factory_mode;
+ } __packed;
+ 
++#define PARAM_ID_SP_TH_VI_R0T0_CFG		0x080011f5
++#define PARAM_ID_SP_TH_VI_CALIB_RES_CFG		0x080011f8
++/* r0_t0_selection of PARAM_ID_SP_VI_OP_MODE_CFG */
++#define SP_VI_R0T0_SELECT_CALIBRATED		0
++#define SP_VI_R0T0_SELECT_SAFE			1
++/* state of PARAM_ID_SP_TH_VI_CALIB_RES_CFG */
++#define SP_VI_CALIB_STATE_INACTIVE		1
++
+ #define PARAM_ID_SP_VI_CHANNEL_MAP_CFG		0x08001203
+ struct param_id_sp_vi_channel_map_cfg {
+ 	uint32_t num_channels;
+@@ -872,6 +880,20 @@ struct sh_mem_pull_push_mode_position_buffer {
+ 	uint32_t timestamp_us_msw;
+ } __packed;
+ 
++/*
++ * Speaker protection VI run-time state, kept across graph opens.
++ * @r0t0: stored per-unit calibration in the format of the R0T0 control,
++ *	  a zero count means none (the module then uses its safe R0/T0)
++ * @calibration: calibration mode requested; cleared when the graph closes
++ * @num_speakers: number of speakers last configured
++ */
++struct audioreach_sp_vi_state {
++	u8 r0t0[AR_SP_R0T0_SIZE(AR_SP_MAX_SPEAKERS)];
++	bool calibration;
++	u32 num_speakers;
++	struct snd_kcontrol *kctl[3];
++};
++
+ /* Graph */
+ struct audioreach_connection {
+ 	/* Connections */
+@@ -986,6 +1008,7 @@ struct audioreach_module {
+ 
+ 	/* Speaker protection VI: number of speakers, 0 = number of channels */
+ 	u32 sp_num_speakers;
++	struct audioreach_sp_vi_state *sp_vi;
+ 
+ 	/* bookkeeping */
+ 	struct list_head node;
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index 2fe3564..192071d 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -231,6 +231,21 @@ static int audioreach_graph_mgmt_cmd(struct audioreach_graph *graph, uint32_t op
+ 	return q6apm_send_cmd_sync(apm, pkt, 0);
+ }
+ 
++/* Calibration mode lasts one stream: back to normal when the graph closes */
++static void q6apm_graph_reset_sp_mode(struct q6apm *apm, struct audioreach_graph_info *info)
++{
++	struct audioreach_container *container;
++	struct audioreach_sub_graph *sgs;
++	struct audioreach_module *module;
++
++	guard(mutex)(&apm->lock);
++	list_for_each_entry(sgs, &info->sg_list, node)
++		list_for_each_entry(container, &sgs->container_list, node)
++			list_for_each_entry(module, &container->modules_list, node)
++				if (module->sp_vi)
++					module->sp_vi->calibration = false;
++}
++
+ static void q6apm_put_audioreach_graph(struct kref *ref)
+ {
+ 	struct audioreach_graph *graph;
+@@ -240,6 +255,7 @@ static void q6apm_put_audioreach_graph(struct kref *ref)
+ 	apm = graph->apm;
+ 
+ 	audioreach_graph_mgmt_cmd(graph, APM_CMD_GRAPH_CLOSE);
++	q6apm_graph_reset_sp_mode(apm, graph->info);
+ 
+ 	mutex_lock(&apm->lock);
+ 	graph = idr_remove(&apm->graph_idr, graph->id);
+@@ -251,6 +267,118 @@ static void q6apm_put_audioreach_graph(struct kref *ref)
+ }
+ 
+ 
++/**
++ * q6apm_module_graph_started() - is the graph holding a module running
++ * @apm: APM
++ * @module: module
++ *
++ * Return: true if the graph that contains @module is open and started.
++ */
++bool q6apm_module_graph_started(struct q6apm *apm, const struct audioreach_module *module)
++{
++	struct audioreach_graph *graph;
++
++	guard(mutex)(&apm->lock);
++	graph = idr_find(&apm->graph_idr, module->container->sub_graph->info->id);
++
++	return graph && READ_ONCE(graph->start_count) > 0;
++}
++
++/**
++ * q6apm_sp_rx_op_mode() - operating mode for a speaker protection module
++ * @apm: APM
++ * @sp: speaker protection (RX) module
++ *
++ * The RX module runs in calibration mode while a VI module linked to it is
++ * set to calibrate, otherwise in normal mode.
++ */
++u32 q6apm_sp_rx_op_mode(struct q6apm *apm, const struct audioreach_module *sp)
++{
++	struct audioreach_module *module;
++	int id;
++
++	guard(mutex)(&apm->lock);
++	idr_for_each_entry(&apm->modules_idr, module, id)
++		if (module->sp_vi && module->sp_vi->calibration &&
++		    module->ctrl_link.peer2_iid == sp->instance_id)
++			return PARAM_ID_SP_OP_MODE_CALIBRATION;
++
++	return PARAM_ID_SP_OP_MODE_NORMAL;
++}
++
++/**
++ * q6apm_get_module_param() - read a parameter from a module
++ * @apm: APM
++ * @iid: module instance id
++ * @pid: parameter id
++ * @data: buffer for the parameter
++ * @size: size of @data, and the size requested from the DSP
++ *
++ * Return: number of bytes read, or a negative error code.
++ */
++int q6apm_get_module_param(struct q6apm *apm, u32 iid, u32 pid, void *data, size_t size)
++{
++	struct apm_module_param_data *param_data;
++	unsigned long flags;
++	int ret;
++
++	struct gpr_pkt *pkt __free(kfree) =
++		audioreach_alloc_apm_cmd_pkt(APM_MODULE_PARAM_DATA_SIZE + ALIGN(size, 8),
++					     APM_CMD_GET_CFG, 0);
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++
++	param_data = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
++	param_data->module_instance_id = iid;
++	param_data->param_id = pid;
++	param_data->param_size = ALIGN(size, 8);
++	param_data->error_code = 0;
++
++	guard(mutex)(&apm->get_cfg_lock);
++
++	spin_lock_irqsave(&apm->get_cfg_slock, flags);
++	apm->get_cfg_buf = data;
++	apm->get_cfg_size = size;
++	apm->get_cfg_len = 0;
++	spin_unlock_irqrestore(&apm->get_cfg_slock, flags);
++
++	ret = q6apm_send_cmd_sync(apm, pkt, APM_CMD_RSP_GET_CFG);
++
++	spin_lock_irqsave(&apm->get_cfg_slock, flags);
++	apm->get_cfg_buf = NULL;
++	if (!ret)
++		ret = apm->get_cfg_len;
++	spin_unlock_irqrestore(&apm->get_cfg_slock, flags);
++
++	return ret;
++}
++
++static void q6apm_get_cfg_rsp(struct q6apm *apm, const struct gpr_resp_pkt *data)
++{
++	const struct apm_module_param_data *param_data;
++	size_t hdr = sizeof(u32) + sizeof(*param_data);
++	unsigned long flags;
++	u32 status = 1;
++	size_t len;
++
++	if (data->payload_size >= sizeof(u32))
++		status = *(u32 *)data->payload;
++
++	spin_lock_irqsave(&apm->get_cfg_slock, flags);
++	if (!status && apm->get_cfg_buf && data->payload_size >= hdr) {
++		param_data = data->payload + sizeof(u32);
++		len = min3((size_t)param_data->param_size,
++			   (size_t)data->payload_size - hdr, apm->get_cfg_size);
++		memcpy(apm->get_cfg_buf, data->payload + hdr, len);
++		apm->get_cfg_len = len;
++	}
++	spin_unlock_irqrestore(&apm->get_cfg_slock, flags);
++
++	apm->result.opcode = APM_CMD_RSP_GET_CFG;
++	apm->result.status = status;
++	wake_up(&apm->wait);
++}
++
+ static int q6apm_get_apm_state(struct q6apm *apm)
+ {
+ 	int ret, retries = 50;
+@@ -1020,6 +1148,8 @@ static int apm_probe(gpr_device_t *gdev)
+ 		return -ENOMEM;
+ 
+ 	mutex_init(&apm->lock);
++	mutex_init(&apm->get_cfg_lock);
++	spin_lock_init(&apm->get_cfg_slock);
+ 	apm->dev = dev;
+ 	apm->gdev = gdev;
+ 	init_waitqueue_head(&apm->wait);
+@@ -1100,6 +1230,7 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 		case APM_CMD_GRAPH_FLUSH:
+ 		case APM_CMD_GRAPH_STOP:
+ 		case APM_CMD_SET_CFG:
++		case APM_CMD_GET_CFG:
+ 			apm->result.opcode = result->opcode;
+ 			apm->result.status = result->status;
+ 			if (result->status)
+@@ -1131,6 +1262,9 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 			break;
+ 		}
+ 		break;
++	case APM_CMD_RSP_GET_CFG:
++		q6apm_get_cfg_rsp(apm, data);
++		break;
+ 	case APM_CMD_RSP_SHARED_MEM_MAP_REGIONS:
+ 		apm->result.opcode = hdr->opcode;
+ 		apm->result.status = 0;
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+index 012eb03..a23e501 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.h
++++ b/sound/soc/qcom/qdsp6/q6apm.h
+@@ -73,6 +73,13 @@ struct q6apm {
+ 
+ 	/* Board calibration file, named after the topology */
+ 	char *cal_fw_name;
++
++	/* APM_CMD_GET_CFG response buffer */
++	struct mutex get_cfg_lock;
++	spinlock_t get_cfg_slock;
++	void *get_cfg_buf;
++	size_t get_cfg_size;
++	size_t get_cfg_len;
+ };
+ 
+ struct audio_buffer {
+@@ -163,6 +170,9 @@ int q6apm_send_cmd_sync(struct q6apm *apm, const struct gpr_pkt *pkt,
+ struct audioreach_module *q6apm_find_module_by_mid(struct q6apm_graph *graph,
+ 						    uint32_t mid);
+ bool q6apm_is_adsp_ready(void);
++bool q6apm_module_graph_started(struct q6apm *apm, const struct audioreach_module *module);
++int q6apm_get_module_param(struct q6apm *apm, u32 iid, u32 pid, void *data, size_t size);
++u32 q6apm_sp_rx_op_mode(struct q6apm *apm, const struct audioreach_module *sp);
+ 
+ int q6apm_enable_compress_module(struct device *dev, struct q6apm_graph *graph, bool en);
+ int q6apm_remove_initial_silence(struct device *dev, struct q6apm_graph *graph, uint32_t samples);
+diff --git a/sound/soc/qcom/qdsp6/topology.c b/sound/soc/qcom/qdsp6/topology.c
+index 857f663..d26eeb3 100644
+--- a/sound/soc/qcom/qdsp6/topology.c
++++ b/sound/soc/qcom/qdsp6/topology.c
+@@ -12,6 +12,7 @@
+ #include <sound/soc-dpcm.h>
+ #include <uapi/sound/snd_ar_tokens.h>
+ #include <linux/kernel.h>
++#include <linux/unaligned.h>
+ #include <linux/wait.h>
+ #include "q6apm.h"
+ #include "audioreach.h"
+@@ -630,6 +631,12 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 		}
+ 		mod->sp_num_speakers = sp_num_speakers;
+ 
++		if (module_id == MODULE_ID_SPEAKER_PROTECTION_VI) {
++			mod->sp_vi = kzalloc_obj(*mod->sp_vi);
++			if (!mod->sp_vi)
++				return ERR_PTR(-ENOMEM);
++		}
++
+ 		if (ctrl_link.peer2_iid) {
+ 			ctrl_link.peer1_iid = mod->instance_id;
+ 			if (audioreach_ctrl_link_check(&ctrl_link)) {
+@@ -1119,6 +1126,223 @@ static int audioreach_widget_ready(struct snd_soc_component *component,
+ 	return 0;
+ }
+ 
++/*
++ * Speaker protection VI controls, one set per VI module, named after the
++ * module instance id:
++ *   "SP VI <iid> R0T0"         per-unit calibration, see audioreach-lib.h
++ *   "SP VI <iid> Mode"         Normal or Calibration, for the next stream
++ *   "SP VI <iid> Calib Result" PARAM_ID_SP_TH_VI_CALIB_RES_CFG: number of
++ *                              speakers, state, R0 (Q24) per speaker
++ * The calibration and mode only change while the VI graph is not running.
++ */
++#define SP_VI_CALIB_RES_SIZE	(2 * sizeof(u32) + AR_SP_MAX_SPEAKERS * sizeof(s32))
++
++static const char * const audioreach_sp_vi_modes[] = { "Normal", "Calibration" };
++
++static struct audioreach_module *audioreach_sp_vi_kcontrol_module(struct snd_kcontrol *kcontrol)
++{
++	return (struct audioreach_module *)kcontrol->private_value;
++}
++
++static u32 audioreach_sp_vi_speakers(const struct audioreach_module *mod)
++{
++	return mod->sp_num_speakers ?: mod->sp_vi->num_speakers;
++}
++
++static int audioreach_sp_vi_r0t0_info(struct snd_kcontrol *kcontrol,
++				      struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_BYTES;
++	uinfo->count = AR_SP_R0T0_SIZE(AR_SP_MAX_SPEAKERS);
++
++	return 0;
++}
++
++static int audioreach_sp_vi_r0t0_get(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct audioreach_module *mod = audioreach_sp_vi_kcontrol_module(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++
++	guard(mutex)(&apm->lock);
++	memcpy(ucontrol->value.bytes.data, mod->sp_vi->r0t0, sizeof(mod->sp_vi->r0t0));
++
++	return 0;
++}
++
++static int audioreach_sp_vi_r0t0_put(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct audioreach_module *mod = audioreach_sp_vi_kcontrol_module(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++	const u8 *data = ucontrol->value.bytes.data;
++	int n;
++
++	if (q6apm_module_graph_started(apm, mod))
++		return -EBUSY;
++
++	n = audioreach_sp_r0t0_check(data, sizeof(mod->sp_vi->r0t0),
++				     audioreach_sp_vi_speakers(mod));
++	if (n < 0)
++		return n;
++
++	guard(mutex)(&apm->lock);
++	if (!memcmp(mod->sp_vi->r0t0, data, sizeof(mod->sp_vi->r0t0)))
++		return 0;
++
++	memcpy(mod->sp_vi->r0t0, data, sizeof(mod->sp_vi->r0t0));
++
++	return 1;
++}
++
++static int audioreach_sp_vi_mode_info(struct snd_kcontrol *kcontrol,
++				      struct snd_ctl_elem_info *uinfo)
++{
++	return snd_ctl_enum_info(uinfo, 1, ARRAY_SIZE(audioreach_sp_vi_modes),
++				 audioreach_sp_vi_modes);
++}
++
++static int audioreach_sp_vi_mode_get(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct audioreach_module *mod = audioreach_sp_vi_kcontrol_module(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++
++	guard(mutex)(&apm->lock);
++	ucontrol->value.enumerated.item[0] = mod->sp_vi->calibration;
++
++	return 0;
++}
++
++static int audioreach_sp_vi_mode_put(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct audioreach_module *mod = audioreach_sp_vi_kcontrol_module(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++
++	if (item >= ARRAY_SIZE(audioreach_sp_vi_modes))
++		return -EINVAL;
++
++	if (q6apm_module_graph_started(apm, mod))
++		return -EBUSY;
++
++	guard(mutex)(&apm->lock);
++	if (mod->sp_vi->calibration == !!item)
++		return 0;
++
++	mod->sp_vi->calibration = !!item;
++
++	return 1;
++}
++
++static int audioreach_sp_vi_result_info(struct snd_kcontrol *kcontrol,
++					struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_BYTES;
++	uinfo->count = SP_VI_CALIB_RES_SIZE;
++
++	return 0;
++}
++
++static int audioreach_sp_vi_result_get(struct snd_kcontrol *kcontrol,
++				       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct audioreach_module *mod = audioreach_sp_vi_kcontrol_module(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++	u8 *data = ucontrol->value.bytes.data;
++	u32 n = audioreach_sp_vi_speakers(mod);
++	int ret;
++
++	memset(data, 0, SP_VI_CALIB_RES_SIZE);
++
++	/* Only a running module has a result; report it as inactive */
++	if (!n || !q6apm_module_graph_started(apm, mod)) {
++		put_unaligned_le32(n, data);
++		put_unaligned_le32(SP_VI_CALIB_STATE_INACTIVE, data + 4);
++		return 0;
++	}
++
++	ret = q6apm_get_module_param(apm, mod->instance_id,
++				     PARAM_ID_SP_TH_VI_CALIB_RES_CFG, data,
++				     2 * sizeof(u32) + n * sizeof(s32));
++
++	return ret < 0 ? ret : 0;
++}
++
++static const struct snd_kcontrol_new audioreach_sp_vi_controls[] = {
++	{
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.access = SNDRV_CTL_ELEM_ACCESS_READWRITE,
++		.info = audioreach_sp_vi_r0t0_info,
++		.get = audioreach_sp_vi_r0t0_get,
++		.put = audioreach_sp_vi_r0t0_put,
++	}, {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.access = SNDRV_CTL_ELEM_ACCESS_READWRITE,
++		.info = audioreach_sp_vi_mode_info,
++		.get = audioreach_sp_vi_mode_get,
++		.put = audioreach_sp_vi_mode_put,
++	}, {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.access = SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE,
++		.info = audioreach_sp_vi_result_info,
++		.get = audioreach_sp_vi_result_get,
++	},
++};
++
++static const char * const audioreach_sp_vi_control_names[] = {
++	"R0T0", "Mode", "Calib Result",
++};
++
++static void audioreach_sp_vi_remove_controls(struct snd_soc_component *component,
++					     struct audioreach_module *mod)
++{
++	int i;
++
++	if (!mod->sp_vi || !component->card)
++		return;
++
++	for (i = 0; i < ARRAY_SIZE(mod->sp_vi->kctl); i++) {
++		if (mod->sp_vi->kctl[i])
++			snd_ctl_remove(component->card->snd_card, mod->sp_vi->kctl[i]);
++		mod->sp_vi->kctl[i] = NULL;
++	}
++}
++
++static int audioreach_sp_vi_add_controls(struct snd_soc_component *component,
++					 struct audioreach_module *mod)
++{
++	struct snd_kcontrol_new tmpl;
++	struct snd_kcontrol *kctl;
++	char name[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(audioreach_sp_vi_controls); i++) {
++		tmpl = audioreach_sp_vi_controls[i];
++		tmpl.private_value = (unsigned long)mod;
++		snprintf(name, sizeof(name), "SP VI %08x %s", mod->instance_id,
++			 audioreach_sp_vi_control_names[i]);
++
++		kctl = snd_soc_cnew(&tmpl, component, name, NULL);
++		if (!kctl)
++			return -ENOMEM;
++
++		ret = snd_ctl_add(component->card->snd_card, kctl);
++		if (ret < 0)
++			return ret;
++
++		mod->sp_vi->kctl[i] = kctl;
++	}
++
++	return 0;
++}
++
+ static int audioreach_widget_unload(struct snd_soc_component *scomp,
+ 				    struct snd_soc_dobj *dobj)
+ {
+@@ -1141,11 +1365,14 @@ static int audioreach_widget_unload(struct snd_soc_component *scomp,
+ 
+ 	cont = mod->container;
+ 
++	audioreach_sp_vi_remove_controls(scomp, mod);
++
+ 	mutex_lock(&apm->lock);
+ 	idr_remove(&apm->modules_idr, mod->instance_id);
+ 	cont->num_modules--;
+ 
+ 	list_del(&mod->node);
++	kfree(mod->sp_vi);
+ 	kfree(mod->data);
+ 	kfree(mod);
+ 	/* Graph Info has N sub-graphs, sub-graph has N containers, Container has N Modules */
+@@ -1257,7 +1484,22 @@ static int audioreach_route_unload(struct snd_soc_component *scomp,
+ 
+ static int audioreach_tplg_complete(struct snd_soc_component *component)
+ {
+-	/* TBD */
++	struct q6apm *apm = dev_get_drvdata(component->dev);
++	struct audioreach_module *mod;
++	int id, ret;
++
++	idr_for_each_entry(&apm->modules_idr, mod, id) {
++		if (!mod->sp_vi || mod->sp_vi->kctl[0])
++			continue;
++
++		ret = audioreach_sp_vi_add_controls(component, mod);
++		if (ret) {
++			dev_err(component->dev, "Failed to add controls for module 0x%08x: %d\n",
++				mod->instance_id, ret);
++			return ret;
++		}
++	}
++
+ 	return 0;
+ }
+ 

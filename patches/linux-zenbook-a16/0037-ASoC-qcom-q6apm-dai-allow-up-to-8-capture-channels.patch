@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Thu, 10 Dec 2026 12:00:00 -0500
+Subject: [PATCH] ASoC: qcom: q6apm-dai: allow up to 8 capture channels
+
+The speaker protection VI feedback of a four-amplifier board is 8 channels
+(voltage and current per speaker). The front end that taps it is limited
+to 4 capture channels, so soc-pcm intersects the topology's 8..8 with 2..4
+and the stream cannot be configured. Allow 2..8, like playback.
+---
+ sound/soc/qcom/qdsp6/q6apm-dai.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
+index eb09c98..2d35038 100644
+--- a/sound/soc/qcom/qdsp6/q6apm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
+@@ -100,7 +100,7 @@ static const struct snd_pcm_hardware q6apm_dai_hardware_capture = {
+ 	.rate_min =             8000,
+ 	.rate_max =             48000,
+ 	.channels_min =         2,
+-	.channels_max =         4,
++	.channels_max =         8,
+ 	.buffer_bytes_max =     CAPTURE_MAX_NUM_PERIODS * CAPTURE_MAX_PERIOD_SIZE,
+ 	.period_bytes_min =	CAPTURE_MIN_PERIOD_SIZE,
+ 	.period_bytes_max =     CAPTURE_MAX_PERIOD_SIZE,

@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] arm64: dts: qcom: glymur-asus-zenbook-a16: add speaker VI
+ feedback link
+
+Add the speaker protection feedback link: the VI sense DAIs of the four
+WSA8845 amplifiers, the SoundWire capture DAIs of both WSA masters and
+the VI DAIs of both WSA macros, on WSA_CODEC_DMA_TX_0. The SoundWire
+capture DAIs follow the 11 data out ports of each master (data in ports
+12 to 17, VI sense on 12 and 13).
+
+Luma: carry; upstream candidate with the board (not sent)
+---
+ .../qcom/glymur-asus-zenbook-a16-ux3607oa.dts | 36 +++++++++++++++----
+ 1 file changed, 30 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts b/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
+index 4826ce5..840f013 100644
+--- a/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
++++ b/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
+@@ -312,9 +312,9 @@
+ 			link-name = "WSA Playback";
+ 
+ 			codec {
+-				sound-dai = <&left_woofer>, <&left_tweeter>,
++				sound-dai = <&left_woofer 0>, <&left_tweeter 0>,
+ 					    <&swr0 0>, <&lpass_wsamacro 0>,
+-					    <&right_woofer>, <&right_tweeter>,
++					    <&right_woofer 0>, <&right_tweeter 0>,
+ 					    <&swr3 0>, <&lpass_wsa2macro 0>;
+ 			};
+ 
+@@ -327,6 +327,30 @@
+ 			};
+ 		};
+ 
++		/*
++		 * Speaker protection feedback: VI sense of the four amplifiers
++		 * through the VI paths of both WSA macros. SoundWire capture
++		 * DAIs follow the 11 data out ports of each WSA master.
++		 */
++		wsa-vi-dai-link {
++			link-name = "WSA VI Capture";
++
++			codec {
++				sound-dai = <&left_woofer 1>, <&left_tweeter 1>,
++					    <&swr0 11>, <&lpass_wsamacro 2>,
++					    <&right_woofer 1>, <&right_tweeter 1>,
++					    <&swr3 11>, <&lpass_wsa2macro 2>;
++			};
++
++			cpu {
++				sound-dai = <&q6apmbedai WSA_CODEC_DMA_TX_0>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
++
+ 		dp0-dai-link {
+ 			link-name = "DP0 Playback";
+ 
+@@ -1202,7 +1226,7 @@
+ 		compatible = "sdw20217020400";
+ 		reg = <0 0>;
+ 		reset-gpios = <&lpass_tlmm 12 GPIO_ACTIVE_LOW>;
+-		#sound-dai-cells = <0>;
++		#sound-dai-cells = <1>;
+ 		sound-name-prefix = "WooferLeft";
+ 		vdd-1p8-supply = <&vreg_l15b_e0>;
+ 		vdd-io-supply = <&vreg_l18b_e0>;
+@@ -1214,7 +1238,7 @@
+ 		compatible = "sdw20217020400";
+ 		reg = <0 1>;
+ 		reset-gpios = <&lpass_tlmm 12 GPIO_ACTIVE_LOW>;
+-		#sound-dai-cells = <0>;
++		#sound-dai-cells = <1>;
+ 		sound-name-prefix = "TweeterLeft";
+ 		vdd-1p8-supply = <&vreg_l15b_e0>;
+ 		vdd-io-supply = <&vreg_l18b_e0>;
+@@ -1233,7 +1257,7 @@
+ 		compatible = "sdw20217020400";
+ 		reg = <0 0>;
+ 		reset-gpios = <&lpass_tlmm 13 GPIO_ACTIVE_LOW>;
+-		#sound-dai-cells = <0>;
++		#sound-dai-cells = <1>;
+ 		sound-name-prefix = "WooferRight";
+ 		vdd-1p8-supply = <&vreg_l15b_e0>;
+ 		vdd-io-supply = <&vreg_l18b_e0>;
+@@ -1245,7 +1269,7 @@
+ 		compatible = "sdw20217020400";
+ 		reg = <0 1>;
+ 		reset-gpios = <&lpass_tlmm 13 GPIO_ACTIVE_LOW>;
+-		#sound-dai-cells = <0>;
++		#sound-dai-cells = <1>;
+ 		sound-name-prefix = "TweeterRight";
+ 		vdd-1p8-supply = <&vreg_l15b_e0>;
+ 		vdd-io-supply = <&vreg_l18b_e0>;
