@@ -1,0 +1,87 @@
+# Polish translation of luma-background.
+# SPDX-License-Identifier: MPL-2.0
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-background\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2026-12-23 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: luma_background/categories.py:56
+#, python-brace-format
+msgid "Get messages and calls when {app} is closed"
+msgstr "Odbieraj wiadomości i połączenia po zamknięciu programu {app}"
+
+#: luma_background/categories.py:57
+#, python-brace-format
+msgid "You won’t get messages or calls while {app} is closed"
+msgstr ""
+"Po zamknięciu programu {app} nie będziesz otrzymywać wiadomości ani połączeń"
+
+#: luma_background/categories.py:61
+#, python-brace-format
+msgid "Get event reminders when {app} is closed"
+msgstr "Otrzymuj przypomnienia o wydarzeniach po zamknięciu programu {app}"
+
+#: luma_background/categories.py:62
+#, python-brace-format
+msgid "You won’t get event reminders while {app} is closed"
+msgstr ""
+"Po zamknięciu programu {app} nie będziesz otrzymywać przypomnień o "
+"wydarzeniach"
+
+#: luma_background/categories.py:66
+#, python-brace-format
+msgid "Alarms and timers go off when {app} is closed"
+msgstr "Alarmy i minutniki dzwonią także po zamknięciu programu {app}"
+
+#: luma_background/categories.py:67
+#, python-brace-format
+msgid "Alarms and timers won’t go off while {app} is closed"
+msgstr "Po zamknięciu programu {app} alarmy i minutniki nie zadzwonią"
+
+#: luma_background/categories.py:71
+#, python-brace-format
+msgid "Get new mail when {app} is closed"
+msgstr "Odbieraj nową pocztę po zamknięciu programu {app}"
+
+#: luma_background/categories.py:72
+#, python-brace-format
+msgid "You won’t get new mail while {app} is closed"
+msgstr "Po zamknięciu programu {app} nie będziesz otrzymywać nowej poczty"
+
+#: luma_background/categories.py:76
+#, python-brace-format
+msgid "Keep {app} up to date when it is closed"
+msgstr "Aktualizuj dane po zamknięciu programu {app}"
+
+#: luma_background/categories.py:77
+#, python-brace-format
+msgid "{app} won’t stay up to date while it is closed"
+msgstr "Po zamknięciu programu {app} dane nie będą aktualizowane"
+
+#: luma_background/categories.py:81
+#, python-brace-format
+msgid "Keep {app}’s live information current when it is closed"
+msgstr "Aktualizuj informacje na żywo po zamknięciu programu {app}"
+
+#: luma_background/categories.py:82
+#, python-brace-format
+msgid "{app}’s live information won’t update while it is closed"
+msgstr "Po zamknięciu programu {app} informacje na żywo nie będą aktualizowane"
+
+#: luma_background/categories.py:86
+#, python-brace-format
+msgid "Let {app} work when it is closed"
+msgstr "Pozwól programowi {app} działać po zamknięciu"
+
+#: luma_background/categories.py:87
+#, python-brace-format
+msgid "{app} won’t work while it is closed"
+msgstr "Po zamknięciu program {app} nie będzie działać"

@@ -9,6 +9,7 @@ URL:            https://projectluma.org/developer/kit/background-agents
 Source0:        luma-background.tar.gz
 
 BuildArch:      noarch
+BuildRequires:  gettext
 BuildRequires:  python3-devel >= 3.11
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3-gobject-base
@@ -56,6 +57,12 @@ who may, and systemd arms the RTC alarm as a transient timer.
 %install
 install -d -m 0755 %{buildroot}%{python3_sitelib}/luma_background
 install -m 0644 luma_background/*.py %{buildroot}%{python3_sitelib}/luma_background/
+for catalog in po/*.po; do
+  language=$(basename "$catalog" .po)
+  install -d -m 0755 %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES
+  msgfmt --check -o %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES/luma-background.mo "$catalog"
+done
+%find_lang luma-background
 install -D -m 0755 bin/luma-background-service %{buildroot}%{_libexecdir}/luma-background-service
 install -D -m 0755 bin/luma-background %{buildroot}%{_bindir}/luma-background
 install -D -m 0644 data/luma-background.service %{buildroot}%{_userunitdir}/luma-background.service
@@ -89,7 +96,7 @@ install -D -m 0644 data/org.projectluma.background.policy \
 
 %check
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest -v test_declaration test_registry_units test_manager test_wake test_login \
-  test_session_autostart test_native_service test_session_providers
+  test_session_autostart test_native_service test_session_providers test_translations
 cd .. && %{python3} -m py_compile luma_background/*.py
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Background.desktop || :
 for entry in Calendar Charlie Connect Messages Phone; do
@@ -113,7 +120,7 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 %postun
 %systemd_postun luma-background-wake.service
 
-%files
+%files -f luma-background.lang
 %license LICENSE
 %{python3_sitelib}/luma_background/
 %{_libexecdir}/luma-background-service
