@@ -314,13 +314,14 @@ index 0000000..df6b928
 +}
 diff --git a/LumaInputMethod/src/org/projectluma/inputmethod/LumaInputMethodService.java b/LumaInputMethod/src/org/projectluma/inputmethod/LumaInputMethodService.java
 new file mode 100644
-index 0000000..27c2ec0
+index 0000000..055f170
 --- /dev/null
 +++ b/LumaInputMethod/src/org/projectluma/inputmethod/LumaInputMethodService.java
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,302 @@
 +// SPDX-License-Identifier: Apache-2.0
 +package org.projectluma.inputmethod;
 +
++import android.content.Context;
 +import android.graphics.drawable.ColorDrawable;
 +import android.inputmethodservice.InputMethodService;
 +import android.os.Handler;
@@ -328,7 +329,6 @@ index 0000000..27c2ec0
 +import android.os.ResultReceiver;
 +import android.text.InputType;
 +import android.view.View;
-+import android.view.ViewGroup;
 +import android.view.inputmethod.EditorInfo;
 +import android.view.inputmethod.InputConnection;
 +
@@ -384,10 +384,24 @@ index 0000000..27c2ec0
 +
 +    @Override
 +    public View onCreateInputView() {
-+        inset = new View(this);
-+        inset.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-+                keyboardHeight));
++        inset = new KeyboardSpace(this);
 +        return inset;
++    }
++
++    // As tall as the host keyboard over the task, and 0 until the host reports
++    // one. The framework replaces the input view's layout params with
++    // WRAP_CONTENT, for which a plain View takes the whole display: apps that
++    // resize for the keyboard then have no room left.
++    private final class KeyboardSpace extends View {
++        KeyboardSpace(Context context) {
++            super(context);
++        }
++
++        @Override
++        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            setMeasuredDimension(getDefaultSize(0, widthMeasureSpec),
++                    resolveSize(keyboardHeight, heightMeasureSpec));
++        }
 +    }
 +
 +    @Override
@@ -459,10 +473,7 @@ index 0000000..27c2ec0
 +    @Override
 +    public void onHostInset(int height) {
 +        keyboardHeight = height;
-+        if (inset == null) return;
-+        final ViewGroup.LayoutParams params = inset.getLayoutParams();
-+        params.height = height;
-+        inset.setLayoutParams(params);
++        if (inset != null) inset.requestLayout();
 +    }
 +
 +    @Override
