@@ -20,6 +20,28 @@ class AppearanceTests(unittest.TestCase):
                 settings.get_string.return_value = preference
                 self.assertEqual(appearance.color_scheme(), expected)
 
+    def test_clock_format_maps_the_host_choice(self):
+        interface = mock.Mock()
+        with mock.patch.object(appearance, "clock_settings", return_value=interface):
+            for host, android in (("12h", "12"), ("24h", "24"), ("other", None)):
+                interface.get_string.return_value = host
+                self.assertEqual(appearance.clock_format(), android)
+        with mock.patch.object(appearance, "clock_settings", return_value=None):
+            self.assertIsNone(appearance.clock_format())
+
+    @unittest.skipIf(Service is None, "requires GObject introspection")
+    def test_clock_format_change_never_wakes_android(self):
+        service = Service.__new__(Service)
+        service.clock_lock = threading.Lock()
+        service.clock_worker = None
+        service.engine = mock.Mock()
+        with mock.patch("luma_android.service.fp6_gate_closed", return_value=False):
+            for state in ("FROZEN", "STOPPED", "RUNNING"):
+                service.engine.status.return_value = {"session": "RUNNING", "container": state}
+                service.clock_pending = True
+                service.sync_clock_format_changes()
+                self.assertEqual(service.engine.sync_host_clock_format.called, state == "RUNNING")
+
     def test_surface_treatment_uses_shell_authority_with_color_fallback(self):
         treatment = mock.Mock()
         treatment.get_boolean.return_value = False

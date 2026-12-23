@@ -60,7 +60,7 @@ class FakePlatform:
         self.value, self.accept, self.writes = value, accept, []
 
     def settingsGetString(self, mode, key):
-        assert (mode, key) == (android_settings.SETTINGS_GLOBAL, "force_resizable_activities")
+        assert (mode, key) in ((2, "force_resizable_activities"), (1, "time_12_24"))
         return self.value
 
     def settingsPutString(self, mode, key, value):
@@ -87,7 +87,12 @@ class AndroidGlobalSetting(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "rejected"):
             android_settings.put(FakePlatform("0", accept=False), "force_resizable_activities", "1")
 
+    def test_the_clock_format_is_a_system_setting(self):
+        platform = FakePlatform(None)
+        self.assertTrue(android_settings.put(platform, "time_12_24", "24"))
+        self.assertEqual(platform.writes, [(1, "time_12_24", "24")])
+
     def test_only_admitted_settings_reach_android(self):
-        for arguments in (["adb_enabled", "1"], ["force_resizable_activities", "2"]):
+        for arguments in (["adb_enabled", "1"], ["time_12_24", "13"], ["force_resizable_activities", "2"]):
             with self.assertRaises(SystemExit):
                 android_settings.main(arguments)

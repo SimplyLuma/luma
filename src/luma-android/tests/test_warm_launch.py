@@ -17,7 +17,8 @@ class WarmLaunch(unittest.TestCase):
                        patch("luma_android.engine._prepare_interactive_windowing"),
                        patch("luma_android.engine.require_android_page_size"),
                        patch("luma_android.engine.device_class", return_value="handheld"),
-                       patch("luma_android.engine.surface_treatment", return_value="dark")):
+                       patch("luma_android.engine.surface_treatment", return_value="dark"),
+                       patch("luma_android.engine.clock_format", return_value="12")):
             target.start()
             self.addCleanup(target.stop)
 

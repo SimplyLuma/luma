@@ -27,6 +27,16 @@ def accessibility_settings():
     return _settings("org.gnome.desktop.a11y.interface", "high-contrast")
 
 
+def clock_settings():
+    return _settings("org.gnome.desktop.interface", "clock-format")
+
+
+def clock_format():
+    """The host's clock as Android's time_12_24 value; None when unknown."""
+    interface = clock_settings()
+    return {"12h": "12", "24h": "24"}.get(interface.get_string("clock-format")) if interface else None
+
+
 def android_settings():
     """Luma's own Android settings; None before the schema is installed."""
     return _settings("org.projectluma.android", "screen-off-freeze")

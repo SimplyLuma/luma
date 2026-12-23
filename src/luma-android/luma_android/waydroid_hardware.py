@@ -313,6 +313,10 @@ def main():
     install_guard(IHardware)
     install_video_node_policy(tools.helpers.lxc, tools.actions.container_manager)
     install_container_policy(tools.helpers.run, container_defines(profile_limits(os.environ)))
+    from . import time_zone
+    follower = time_zone.TimeZoneFollower()
+    time_zone.install(tools.actions.container_manager, follower)
+    _host_changes = time_zone.watch_host(follower)
     sys.argv = ['waydroid', 'container', 'start']
     os.umask(0o022)
     return tools.main()

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .apk import native_abis_for_apk
-from .appearance import surface_treatment
+from .appearance import clock_format, surface_treatment
 from .config import device_class, load_device_profile, load_runtime_config
 from .errors import LumaAndroidError, RuntimeUnavailableError
 from .presentation import current_presentation, presentation_density
@@ -227,7 +227,10 @@ def _ready_key(idle_freeze: bool, multi_window: bool, tv: bool = False) -> str |
         return None
     # TV posture changes Android's window policy, so it is part of the key: a
     # launch after the posture changed applies the new policy.
-    return json.dumps([identity, idle_freeze, device_class(), multi_window, surface_treatment(), tv])
+    # The clock format is too: a change made while Android was frozen is
+    # applied by the next launch.
+    return json.dumps([identity, idle_freeze, device_class(), multi_window, surface_treatment(), tv,
+                       clock_format()])
 
 
 def _ready_stamp() -> str | None:
@@ -673,6 +676,7 @@ class WaydroidEngine:
         self.sync_host_bar_insets("desktop" if tv else runtime_device_class)
         self.sync_presentation_density()
         self.sync_host_appearance()
+        self.sync_host_clock_format()
         # Android already exposes its soft keyboard alongside Waydroid's
         # virtual hardware keyboard on touch-first profiles. Only a desktop
         # needs the privileged secure-setting override that suppresses it.
@@ -791,21 +795,30 @@ class WaydroidEngine:
         if current.stdout.strip() != expected:
             self._run("prop", "set", "persist.waydroid.multi_windows", expected, timeout=30)
 
+    def sync_host_clock_format(self) -> None:
+        # Android otherwise picks 12 or 24 hours from its language alone.
+        value = clock_format()
+        if value is not None:
+            self._put_android_setting("time_12_24", value)
+
     def set_force_resizable(self) -> None:
         # A fixed-size or fixed-orientation activity otherwise keeps a small
         # letterboxed freeform task, and its phone window follows that size
         # instead of filling the screen. The desktop helper sets this too, but
         # touch profiles cannot use it; Android keeps the setting in /data.
+        self._put_android_setting("force_resizable_activities", "1")
+
+    def _put_android_setting(self, key: str, value: str) -> None:
         if Path(self.executable).name != "waydroid":
             return
         try:
             subprocess.run(
                 [sys.executable, "-I", "-m", "luma_android.android_settings",
-                 "force_resizable_activities", "1"],
+                 key, value],
                 check=True, capture_output=True, text=True, timeout=30,
             )
         except (OSError, subprocess.SubprocessError) as error:
-            LOGGER.warning("Android resizable-window policy is not applied: %s", error)
+            LOGGER.warning("Android's %s setting is not applied: %s", key, error)
 
     def list_apps(self) -> str:
         return self._run("app", "list", timeout=30).stdout
