@@ -678,7 +678,7 @@ class BarProgress:
         well.add_overlay(self._text)
         well.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.VALUE_MIN,
                               Gtk.AccessibleProperty.VALUE_MAX, Gtk.AccessibleProperty.VALUE_NOW],
-                             [self.name, 0, 100, self.fraction * 100])
+                             [self.name, 0.0, 100.0, self.fraction * 100])
         row.append(well)
         if self.on_cancel is not None:
             from .action_center import BarAction, make_control

@@ -201,8 +201,8 @@ class ValetPhone(Gtk.Box):
         if bar_key != self._bar_key:
             self._bar_key = bar_key
             self._draw_bar()
-        self.progress.set_fraction(t.progress_line.fraction)
-        self.progress.set_label(t.progress_text.get_label())
+        self.progress.set_fraction(t.progress.fraction)
+        self.progress.set_label(t.progress.label)
 
     def hide_bar(self) -> None:
         self.bar.hide_bar()
