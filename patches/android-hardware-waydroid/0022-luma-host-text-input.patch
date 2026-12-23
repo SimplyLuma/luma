@@ -19,15 +19,18 @@ index 0000000..1c3322c
 +}
 diff --git a/LumaInputMethod/AndroidManifest.xml b/LumaInputMethod/AndroidManifest.xml
 new file mode 100644
-index 0000000..4f38146
+index 0000000..3e1c67f
 --- /dev/null
 +++ b/LumaInputMethod/AndroidManifest.xml
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,32 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- SPDX-License-Identifier: Apache-2.0 -->
-+<!-- The system UID is the composer channel's admission identity. -->
++<!-- The system UID is the composer channel's admission identity. Raise the
++     version with each image that changes this app: Android then drops an
++     update installed over an older image's copy. -->
 +<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 +    package="org.projectluma.inputmethod"
++    android:versionCode="34"
 +    android:sharedUserId="android.uid.system">
 +
 +    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

@@ -62,7 +62,9 @@ or pan above the keyboard as on a phone, while the window stays anchored at its
 top. With no host keyboard on screen (a computer with a real keyboard) the
 view is 0 high: the framework adds input views with `WRAP_CONTENT`, for which a
 plain `View` took the whole display and left apps no room while a field had
-focus. `tests/android/keyboard-space.py` checks both cases on an emulator. That Android window is not mapped while the input method is connected.
+focus. `tests/android/keyboard-space.py` checks both cases on an emulator. The app's
+`versionCode` rises with each image that changes it, so Android drops an update
+installed over an older image's copy. That Android window is not mapped while the input method is connected.
 Handheld task windows map maximized at the full work area: mapped at Android's
 default freeform size, the shell centred them and kept them off to the side
 once the task grew (an app's first launch, a browser tab it opens).
