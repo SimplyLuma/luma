@@ -1,6 +1,5 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Reuse the provider's existing entrypoint type and domain transition.
-; This module adds no allow rules.
 (filecon "/usr/libexec/luma-waydroid-container" file
     (system_u object_r waydroid_exec_t ((s0) (s0))))
 ; Built-in Binder devices (no binderfs) are devtmpfs nodes and default to
@@ -9,3 +8,8 @@
 ; their own label: this context matches character devices only.
 (filecon "/dev/(hw|vnd)?binder" char
     (system_u object_r binder_device_t ((s0) (s0))))
+; systemd-timedated announces a new host time zone on the system bus. Let that
+; reach the container service, which passes the zone to Android. One way only:
+; the service cannot call timedated.
+(optional luma_android_time_zone
+    (allow systemd_timedated_t waydroid_t (dbus (send_msg))))

@@ -17,7 +17,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
 from .appearance import accessibility_settings, android_settings, surface_treatment
-from .appearance import treatment_settings
+from .appearance import clock_settings, treatment_settings
 from .config import device_class, load_runtime_config
 from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path, warm_start_wanted
 from .activation import activate_for_caller
@@ -91,6 +91,10 @@ class Service:
         self.appearance_settings = appearance_settings()
         self.treatment_settings = treatment_settings()
         self.accessibility_settings = accessibility_settings()
+        self.clock_settings = clock_settings()
+        self.clock_lock = threading.Lock()
+        self.clock_pending = False
+        self.clock_worker = None
         self.activation_slots = threading.BoundedSemaphore(2)
         self.activation_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="android-activation")
         self.appearance_lock = threading.Lock()
@@ -122,6 +126,10 @@ class Service:
             self.treatment_settings.connect("changed::reduce-transparency", self.on_appearance_changed)
         if self.accessibility_settings is not None:
             self.accessibility_settings.connect("changed::high-contrast", self.on_appearance_changed)
+        if self.clock_settings is not None:
+            self.clock_settings.connect("changed::clock-format", self.on_clock_format_changed)
+            # GSettings only reports changes to a key read since connecting.
+            self.clock_settings.get_string("clock-format")
         self.engine.synchronize_launchers()
         self.monitor_launchers()
         self.monitor_host_bars()
@@ -289,6 +297,31 @@ class Service:
             try:
                 if self.session_running():
                     self.engine.sync_host_appearance(appearance)
+            except (LumaAndroidError, OSError):
+                pass
+
+    def on_clock_format_changed(self, _settings, _key) -> None:
+        with self.clock_lock:
+            self.clock_pending = True
+            if self.clock_worker is None:
+                self.clock_worker = threading.Thread(
+                    target=self.sync_clock_format_changes, daemon=True,
+                    name="android-clock-format")
+                self.clock_worker.start()
+
+    def sync_clock_format_changes(self) -> None:
+        while True:
+            with self.clock_lock:
+                if not self.clock_pending:
+                    self.clock_worker = None
+                    return
+                self.clock_pending = False
+            try:
+                # Waydroid thaws a frozen Android to change a setting; leave
+                # that one asleep, its next launch applies the format.
+                if (not fp6_gate_closed()
+                        and str(self.engine.status().get("container", "")).upper() == "RUNNING"):
+                    self.engine.sync_host_clock_format()
             except (LumaAndroidError, OSError):
                 pass
 
