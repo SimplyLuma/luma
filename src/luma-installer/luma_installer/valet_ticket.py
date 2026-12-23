@@ -19,7 +19,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from luma_appkit import AppIcon, BarAction, Card, ContentLitHeader, ProgressLine, apply_type, icons, install_lumaui
+from luma_appkit import AppIcon, BarAction, BarProgress, Card, ContentLitHeader, apply_type, icons, install_lumaui
 from luma_appkit.action_center import make_control
 from luma_appkit.lumaui import mobile_form_factor, oklch_rgba, tv_posture
 from luma_appkit.structure_adapt import WidthWatch
@@ -43,7 +43,8 @@ _STYLE = """
 .valet-secondary { min-width: 0; padding: 0 4px; border: 0; box-shadow: none;
   background: transparent; color: @luma_ink_secondary; }
 .valet-advanced-button { background: @luma_control_fill; color: @luma_ink_secondary; border-radius: var(--lumaui-ac-tool-radius); }
-.valet-progress { background: @luma_well; border-radius: var(--lumaui-field-radius); }
+.valet-progress { --lumaui-ac-control-height: 42px; }  /* the bar's progress, as tall as the ticket's primary button */
+.luma-treatment-dark .valet-progress progressbar.lumaui-bar-progress-fill > trough { background: @luma_well_control_fill; }  /* the ticket is as dark as a well */
 .valet-advanced-panel.in-bar { background: none; box-shadow: none; }
 .valet-advanced-panel { background: @luma_menu; border-radius: 0; box-shadow: 0 -1px 0 @luma_hairline, 0 -20px 40px -20px alpha(@luma_media_shadow, .5); }
 .valet-home { padding: calc(var(--lumaui-card-padding-top) * 2) calc(var(--lumaui-card-padding-x) * 2); }
@@ -275,14 +276,13 @@ class ValetTicket(Gtk.Overlay):
         self.secondary.add_css_class("valet-secondary")
         self.secondary.set_size_request(66, 38)
         self.actions.append(self.secondary)
-        self.progress_bar = Gtk.Overlay()
+        # The bar's own progress (the phone page's too): the fill is the whole control, the words sit on it.
+        self.progress = BarProgress(name="Installation progress")
+        self.progress_bar = make_control(self.progress)
         self.progress_bar.add_css_class("valet-progress")
         self.progress_bar.set_name("vl-progress")
+        self.progress_bar.set_hexpand(False)
         self.progress_bar.set_size_request(260, 42)
-        self.progress_line = ProgressLine(0, size="hero", label="Installation progress")
-        self.progress_bar.set_child(self.progress_line)
-        self.progress_text = _label("", "body", xalign=0.5, weight=600)
-        self.progress_bar.add_overlay(self.progress_text)
         self.actions.append(self.progress_bar)
         self.progress_bar.set_visible(False)
 
@@ -483,7 +483,7 @@ class ValetTicket(Gtk.Overlay):
         for widget, names in ((self.primary, ("sensitive", "visible")), (self.primary_label, ("label",)),
                               (self.secondary, ("sensitive", "visible", "label")),
                               (self.phase_label, ("label",)), (self.progress_bar, ("visible",)),
-                              (self.progress_text, ("label",)), (self.advanced, ("sensitive", "visible")),
+                              (self.advanced, ("sensitive", "visible")),
                               (self.keep, ("active", "sensitive")), (self.keep_choices, ("visible",)),
                               (self.stamp, ("visible",)), (self.stamp_label, ("label",)),
                               (self.name, ("label",)), (self.file_label, ("label",)),
@@ -823,9 +823,9 @@ class ValetTicket(Gtk.Overlay):
         self._queue_phone()
 
     def set_fraction(self, fraction: float | None) -> None:
-        self.progress_line.set_fraction(0 if fraction is None else fraction)
+        self.progress.set_fraction(0 if fraction is None else fraction)
         self._queue_phone()
 
     def set_progress_label(self, label: str) -> None:
-        self.progress_text.set_label(label)
-        self.progress_line.set_label(label)
+        self.progress.set_label(label)
+        self._queue_phone()
