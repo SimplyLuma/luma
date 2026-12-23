@@ -49,7 +49,7 @@ install -m 0644 "$repo_root/packaging/rpm/luma-background.spec" "$rpmbuild_dir/S
   "$rpmbuild_dir" "$builder_container" "
     set -euo pipefail
     dnf5 -q -y install \
-      desktop-file-utils python3-devel python3-gobject-base rpm-build systemd-rpm-macros
+      desktop-file-utils gettext python3-devel python3-gobject-base rpm-build systemd-rpm-macros
     rpmbuild -ba --define \"_topdir \$PWD\" SPECS/luma-background.spec
   "
 

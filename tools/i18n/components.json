@@ -6,6 +6,13 @@
       "catalogs": ["patches/gnome-shell/po/*.po"],
       "baseline": "patches/gnome-shell/po/unmarked.txt"
     },
+    "luma-background": {
+      "domain": "luma-background",
+      "sources": ["src/luma-background/luma_background/categories.py"],
+      "potfiles": "src/luma-background/po/POTFILES.in",
+      "catalogs": ["src/luma-background/po/*.po"],
+      "baseline": "src/luma-background/po/unmarked.txt"
+    },
     "luma-installer-atlas": {
       "domain": "luma-installer-atlas",
       "sources": ["src/luma-installer-atlas/src/atlas/*.js*", "src/luma-installer-atlas/src/steps/*.js*",
