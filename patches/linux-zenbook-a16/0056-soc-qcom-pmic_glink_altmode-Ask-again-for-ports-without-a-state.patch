@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Wed, 23 Dec 2026 12:00:00 -0600
+Subject: [PATCH] soc: qcom: pmic_glink_altmode: Ask again for ports without a
+ state
+
+The firmware reports the state of every port in answer to PAN_EN, which
+the driver sends when the pmic_glink service comes up. On an ASUS Zenbook
+A16, a DisplayPort monitor that was already connected at boot stayed dark
+on one boot: the DP controller only saw disconnect events until the cable
+was plugged in again, while the same setup was detected about 9 s after
+boot on the previous boot.
+
+Log one line when the reported state of a port changes (SVID, mux state,
+DP pin assignment, HPD), so the journal shows what the firmware sent. If a
+port has not been reported 10 s after PAN_EN, send PAN_EN once more
+instead of waiting for the next plug event. The repeat happens at most
+once per service start.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 82 +++++++++++++++++++++++++-
+ 1 file changed, 80 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index af9b9ae..ccd9494 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -139,6 +139,11 @@ struct pmic_glink_altmode_port {
+ 
+ 	bool has_host_router;
+ 	bool tunnel_unserved;
++
++	/* a notification arrived since the last PAN_EN request */
++	bool notified;
++	/* last state written to the log: svid, mux_ctrl, mode, hpd_state */
++	u32 logged_state;
+ };
+ 
+ #define work_to_altmode(w) container_of((w), struct pmic_glink_altmode, enable_work)
+@@ -155,10 +160,14 @@ struct pmic_glink_altmode {
+ 	struct pmic_glink_client *client;
+ 
+ 	struct work_struct enable_work;
++	struct delayed_work recheck_work;
++	bool rechecked;
+ 
+ 	struct pmic_glink_altmode_port ports[PMIC_GLINK_MAX_PORTS];
+ };
+ 
++#define PMIC_GLINK_ALTMODE_RECHECK_DELAY	(10 * HZ)
++
+ static int pmic_glink_altmode_request(struct pmic_glink_altmode *altmode, u32 cmd, u32 arg)
+ {
+ 	struct usbc_write_req req = {};
+@@ -396,6 +405,22 @@ static void pmic_glink_altmode_report_tunnel(struct pmic_glink_altmode *altmode,
+ 	kobject_uevent_env(&altmode->dev->kobj, KOBJ_CHANGE, envp);
+ }
+ 
++static void pmic_glink_altmode_log_state(struct pmic_glink_altmode *altmode,
++					struct pmic_glink_altmode_port *port)
++{
++	u32 state = (u32)port->svid << 16 | (u32)port->mux_ctrl << 8 |
++		    (port->mode & 0x7f) << 1 | (port->hpd_state & 1);
++
++	port->notified = true;
++	if (state == port->logged_state)
++		return;
++	port->logged_state = state;
++
++	dev_info(altmode->dev, "port %u: svid %#06x mux %u orientation %d mode %u hpd %u\n",
++		 port->index, port->svid, port->mux_ctrl, port->orientation,
++		 port->mode, port->hpd_state);
++}
++
+ static void pmic_glink_altmode_worker(struct work_struct *work)
+ {
+ 	struct pmic_glink_altmode_port *alt_port = work_to_altmode_port(work);
+@@ -503,6 +528,7 @@ static void pmic_glink_altmode_sc8180xp_notify(struct pmic_glink_altmode *altmod
+ 	alt_port->mode = mode;
+ 	alt_port->hpd_state = hpd_state;
+ 	alt_port->hpd_irq = hpd_irq;
++	pmic_glink_altmode_log_state(altmode, alt_port);
+ 	queue_work(system_freezable_wq, &alt_port->work);
+ }
+ 
+@@ -559,6 +585,7 @@ static void pmic_glink_altmode_sc8280xp_notify(struct pmic_glink_altmode *altmod
+ 		alt_port->tbt_data = *tbt;
+ 	}
+ 
++	pmic_glink_altmode_log_state(altmode, alt_port);
+ 	queue_work(system_freezable_wq, &alt_port->work);
+ }
+ 
+@@ -603,6 +630,7 @@ static void pmic_glink_altmode_put_switch(void *data)
+ static void pmic_glink_altmode_enable_worker(struct work_struct *work)
+ {
+ 	struct pmic_glink_altmode *altmode = work_to_altmode(work);
++	unsigned int port;
+ 	u32 arg;
+ 	int ret;
+ 
+@@ -615,17 +643,62 @@ static void pmic_glink_altmode_enable_worker(struct work_struct *work)
+ 
+ 	dev_info(altmode->dev, "PAN_EN argument %#x\n", arg);
+ 
++	for (port = 0; port < ARRAY_SIZE(altmode->ports); port++)
++		altmode->ports[port].notified = false;
++
+ 	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN, arg);
+-	if (ret)
++	if (ret) {
+ 		dev_err(altmode->dev, "failed to request altmode notifications: %d\n", ret);
++		return;
++	}
++
++	if (!altmode->rechecked)
++		schedule_delayed_work(&altmode->recheck_work,
++				      PMIC_GLINK_ALTMODE_RECHECK_DELAY);
++}
++
++/*
++ * The firmware answers PAN_EN with the current state of every port. If a
++ * port has not been reported some time later, for instance a cable that was
++ * already plugged in at boot, ask once more instead of waiting for the next
++ * plug event.
++ */
++static void pmic_glink_altmode_recheck_worker(struct work_struct *work)
++{
++	struct pmic_glink_altmode *altmode =
++		container_of(to_delayed_work(work), struct pmic_glink_altmode, recheck_work);
++	unsigned long missing = 0;
++	unsigned int port;
++
++	for (port = 0; port < ARRAY_SIZE(altmode->ports); port++) {
++		if (altmode->ports[port].altmode && !altmode->ports[port].notified)
++			missing |= BIT(port);
++	}
++
++	if (!missing)
++		return;
++
++	altmode->rechecked = true;
++	dev_info(altmode->dev, "no state for ports %#lx after PAN_EN, requesting it again\n",
++		 missing);
++	schedule_work(&altmode->enable_work);
++}
++
++static void pmic_glink_altmode_cancel_recheck(void *data)
++{
++	struct pmic_glink_altmode *altmode = data;
++
++	cancel_delayed_work_sync(&altmode->recheck_work);
+ }
+ 
+ static void pmic_glink_altmode_pdr_notify(void *priv, int state)
+ {
+ 	struct pmic_glink_altmode *altmode = priv;
+ 
+-	if (state == SERVREG_SERVICE_STATE_UP)
++	if (state == SERVREG_SERVICE_STATE_UP) {
++		altmode->rechecked = false;
+ 		schedule_work(&altmode->enable_work);
++	}
+ }
+ 
+ /* USB4 host routers that take TBT3/USB4 links from the connector's SS port */
+@@ -683,9 +756,14 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 		altmode->owner_id = PMIC_GLINK_OWNER_USBC_PAN;
+ 
+ 	INIT_WORK(&altmode->enable_work, pmic_glink_altmode_enable_worker);
++	INIT_DELAYED_WORK(&altmode->recheck_work, pmic_glink_altmode_recheck_worker);
+ 	init_completion(&altmode->pan_ack);
+ 	mutex_init(&altmode->lock);
+ 
++	ret = devm_add_action_or_reset(dev, pmic_glink_altmode_cancel_recheck, altmode);
++	if (ret)
++		return ret;
++
+ 	device_for_each_child_node(dev, fwnode) {
+ 		ret = fwnode_property_read_u32(fwnode, "reg", &port);
+ 		if (ret < 0) {
+-- 
+2.47.0
