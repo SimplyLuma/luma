@@ -603,10 +603,9 @@ msgstr "Agora"
 msgid "Your devices"
 msgstr "Seus dispositivos"
 
-#: js/ui/lumaBeamPanel.js:381 js/ui/lumaHop.js:121 js/ui/lumaNearby.js:522
-#: js/ui/lumaNearby.js:543 js/ui/lumaNearby.js:630 js/ui/lumaNearby.js:884
-#: js/ui/lumaNearby.js:891 js/ui/lumaNearby.js:892 js/ui/lumaNearby.js:983
+#: js/ui/lumaBeamPanel.js:381 js/ui/lumaHop.js:121
 #: js/ui/status/bluetooth.js:517
+msgctxt "close to this device"
 msgid "Nearby"
 msgstr "Por perto"
 
@@ -1428,6 +1427,12 @@ msgstr "Salvo em %s."
 #, javascript-format
 msgid "Receiving %s from %s"
 msgstr "Recebendo %s de %s"
+
+#: js/ui/lumaNearby.js:522 js/ui/lumaNearby.js:543 js/ui/lumaNearby.js:630
+#: js/ui/lumaNearby.js:884 js/ui/lumaNearby.js:891 js/ui/lumaNearby.js:892
+#: js/ui/lumaNearby.js:983
+msgid "Nearby"
+msgstr "Por perto"
 
 #: js/ui/lumaNearby.js:561
 #, javascript-format

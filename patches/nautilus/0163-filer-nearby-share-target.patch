@@ -507,8 +507,8 @@ index 0000000..704497e
 +    if (g_str_equal (peer->trust, "everyone"))
 +        return g_strdup (_("Not verified"));
 +    if (g_str_equal (peer->trust, "contact"))
-+        return *peer->contact != '\0' ? g_strdup_printf (_("%s · nearby"), peer->name) : g_strdup (_("Nearby"));
-+    return g_strdup (peer->away ? _("Over the internet") : _("Nearby"));
++        return *peer->contact != '\0' ? g_strdup_printf (_("%s · nearby"), peer->name) : g_strdup (C_("close to this device", "Nearby"));
++    return g_strdup (peer->away ? _("Over the internet") : C_("close to this device", "Nearby"));
 +}
 +
 +const char *
