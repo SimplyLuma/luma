@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:37:10 -0500
+Subject: [PATCH 27/29] ASoC: qcom: x1e80100: Allow 2 to 8 channels on the WSA
+ VI backend
+
+The speaker protection VI feed carries a voltage and a current channel
+per speaker on one CODEC_DMA TX, so four speakers need 8 channels. Keep
+an even channel count from 2 to 8 and fall back to 2.
+---
+ sound/soc/qcom/x1e80100.c | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/sound/soc/qcom/x1e80100.c b/sound/soc/qcom/x1e80100.c
+index c65678a64..06b108749 100644
+--- a/sound/soc/qcom/x1e80100.c
++++ b/sound/soc/qcom/x1e80100.c
+@@ -216,14 +216,17 @@ static int x1e80100_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 	case WSA_CODEC_DMA_TX_1:
+ 	case WSA_CODEC_DMA_TX_2:
+ 		/*
+-		 * Speaker protection feedback: one 32-bit word per speaker
+-		 * (voltage in the upper, current in the lower half), two
+-		 * speakers per WSA macro. The rate follows the stream within
+-		 * what the VI path supports, 48 kHz by default.
++		 * Speaker protection feedback: 32-bit words, a voltage and a
++		 * current channel per speaker, so 2, 4, 6 or 8 channels for
++		 * one to four speakers on one VI DMA (2 by default). The rate
++		 * follows the stream within what the VI path supports, 48 kHz
++		 * by default.
+ 		 */
+ 		if (!x1e80100_vi_rate_valid(rate->min) || rate->min != rate->max)
+ 			rate->min = rate->max = 48000;
+-		channels->min = channels->max = 2;
++		if (channels->min != channels->max || channels->min < 2 ||
++		    channels->min > 8 || channels->min % 2)
++			channels->min = channels->max = 2;
+ 		snd_mask_none(fmt);
+ 		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
+ 		return 0;

@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: x1e80100: require speaker protection where the
+ board asks for it
+
+On boards with qcom,speaker-protection-required, refuse to prepare a WSA
+playback backend unless its graph holds speaker protection with
+calibration and a VI feedback link, and stop playback with an xrun if the
+feedback does not start within 500 ms of playback starting, or stops
+while playback runs. The speakers stay silent rather than unprotected.
+
+Luma: carry until speaker protection is upstream (RFC candidate, not sent)
+---
+ sound/soc/qcom/x1e80100.c | 150 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 149 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/qcom/x1e80100.c b/sound/soc/qcom/x1e80100.c
+index 08de3c2..c65678a 100644
+--- a/sound/soc/qcom/x1e80100.c
++++ b/sound/soc/qcom/x1e80100.c
+@@ -10,20 +10,138 @@
+ #include <sound/jack.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
++#include <sound/soc-dpcm.h>
+ 
+ #include "common.h"
++#include "qdsp6/audioreach-lib.h"
+ #include "qdsp6/q6afe.h"
++#include "qdsp6/q6apm.h"
+ #include "qdsp6/q6dsp-common.h"
+ #include "sdw.h"
+ 
++/*
++ * Speaker protection interlock for one speaker backend. Once playback
++ * starts, the protection feedback (VI) has to start within a deadline and
++ * keep running, otherwise playback is stopped with an xrun.
++ */
++struct x1e80100_sp_guard {
++	struct delayed_work work;
++	struct snd_soc_pcm_runtime *rtd;	/* speaker backend */
++	spinlock_t lock;
++	unsigned long start;
++	bool armed;
++	bool vi_seen;
++};
++
+ struct x1e80100_snd_data {
+ 	bool stream_prepared[AFE_PORT_MAX];
+ 	struct snd_soc_card *card;
+ 	struct snd_soc_jack jack;
+ 	struct snd_soc_jack dp_jack[8];
+ 	bool jack_setup;
++	/* Board must not play through its speakers without protection */
++	bool sp_required;
++	struct x1e80100_sp_guard sp_guard[2];
+ };
+ 
++static struct x1e80100_sp_guard *x1e80100_sp_guard(struct x1e80100_snd_data *data,
++						   int cpu_dai_id)
++{
++	if (!data->sp_required)
++		return NULL;
++
++	switch (cpu_dai_id) {
++	case WSA_CODEC_DMA_RX_0:
++		return &data->sp_guard[0];
++	case WSA_CODEC_DMA_RX_1:
++		return &data->sp_guard[1];
++	default:
++		return NULL;
++	}
++}
++
++static void x1e80100_sp_guard_stop_playback(struct x1e80100_sp_guard *g)
++{
++	struct snd_soc_pcm_runtime *be = g->rtd;
++	struct snd_soc_dpcm *dpcm;
++
++	snd_soc_dpcm_mutex_lock(be);
++	for_each_dpcm_fe(be, SNDRV_PCM_STREAM_PLAYBACK, dpcm)
++		snd_pcm_stop_xrun(snd_soc_dpcm_get_substream(dpcm->fe,
++							     SNDRV_PCM_STREAM_PLAYBACK));
++	snd_soc_dpcm_mutex_unlock(be);
++}
++
++static void x1e80100_sp_guard_work(struct work_struct *work)
++{
++	struct x1e80100_sp_guard *g = container_of(work, struct x1e80100_sp_guard,
++						   work.work);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(g->rtd, 0);
++	enum audioreach_sp_guard action;
++	unsigned long flags;
++	unsigned int elapsed;
++	bool running;
++
++	running = q6apm_sp_vi_running(cpu_dai->dev, cpu_dai->id);
++
++	spin_lock_irqsave(&g->lock, flags);
++	if (!g->armed) {
++		spin_unlock_irqrestore(&g->lock, flags);
++		return;
++	}
++	elapsed = jiffies_to_msecs(jiffies - g->start);
++	action = audioreach_sp_guard_decide(running, &g->vi_seen, elapsed,
++					    AR_SP_GUARD_DEADLINE_MS);
++	if (action == AR_SP_GUARD_STOP)
++		g->armed = false;
++	else
++		schedule_delayed_work(&g->work,
++				      msecs_to_jiffies(AR_SP_GUARD_PERIOD_MS));
++	spin_unlock_irqrestore(&g->lock, flags);
++
++	if (action != AR_SP_GUARD_STOP)
++		return;
++
++	dev_err_ratelimited(g->rtd->dev,
++			    "Speaker protection feedback %s, stopping %s\n",
++			    g->vi_seen ? "stopped" : "did not start",
++			    g->rtd->dai_link->name);
++	x1e80100_sp_guard_stop_playback(g);
++}
++
++static int x1e80100_snd_trigger(struct snd_pcm_substream *substream, int cmd)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct x1e80100_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++	struct x1e80100_sp_guard *g = x1e80100_sp_guard(data, cpu_dai->id);
++	unsigned long flags;
++
++	if (!g)
++		return 0;
++
++	spin_lock_irqsave(&g->lock, flags);
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		g->rtd = rtd;
++		g->start = jiffies;
++		g->vi_seen = false;
++		g->armed = true;
++		mod_delayed_work(system_wq, &g->work,
++				 msecs_to_jiffies(AR_SP_GUARD_PERIOD_MS));
++		break;
++	default:
++		g->armed = false;
++		cancel_delayed_work(&g->work);
++		break;
++	}
++	spin_unlock_irqrestore(&g->lock, flags);
++
++	return 0;
++}
++
+ static int x1e80100_snd_init(struct snd_soc_pcm_runtime *rtd)
+ {
+ 	struct x1e80100_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+@@ -165,6 +283,16 @@ static int x1e80100_snd_prepare(struct snd_pcm_substream *substream)
+ 	unsigned int rx_slot[4];
+ 	int ret;
+ 
++	if (x1e80100_sp_guard(data, cpu_dai->id)) {
++		ret = q6apm_sp_rx_check(cpu_dai->dev, cpu_dai->id);
++		if (ret) {
++			dev_err_ratelimited(rtd->dev,
++					    "%s: no speaker protection in the playback graph\n",
++					    rtd->dai_link->name);
++			return ret;
++		}
++	}
++
+ 	switch (cpu_dai->id) {
+ 	case WSA_CODEC_DMA_RX_0:
+ 	case WSA_CODEC_DMA_RX_1:
+@@ -198,8 +326,18 @@ static const struct snd_soc_ops x1e80100_be_ops = {
+ 	.shutdown = qcom_snd_sdw_shutdown,
+ 	.hw_free = x1e80100_snd_hw_free,
+ 	.prepare = x1e80100_snd_prepare,
++	.trigger = x1e80100_snd_trigger,
+ };
+ 
++static void x1e80100_sp_guard_cancel(void *arg)
++{
++	struct x1e80100_snd_data *data = arg;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(data->sp_guard); i++)
++		cancel_delayed_work_sync(&data->sp_guard[i].work);
++}
++
+ static void x1e80100_add_be_ops(struct snd_soc_card *card)
+ {
+ 	struct snd_soc_dai_link *link;
+@@ -219,7 +357,7 @@ static int x1e80100_platform_probe(struct platform_device *pdev)
+ 	struct snd_soc_card *card;
+ 	struct x1e80100_snd_data *data;
+ 	struct device *dev = &pdev->dev;
+-	int ret;
++	int i, ret;
+ 
+ 	card = devm_kzalloc(dev, sizeof(*card), GFP_KERNEL);
+ 	if (!card)
+@@ -241,6 +379,16 @@ static int x1e80100_platform_probe(struct platform_device *pdev)
+ 	card->driver_name = of_device_get_match_data(dev);
+ 	x1e80100_add_be_ops(card);
+ 
++	data->sp_required = of_property_read_bool(dev->of_node,
++						  "qcom,speaker-protection-required");
++	for (i = 0; i < ARRAY_SIZE(data->sp_guard); i++) {
++		spin_lock_init(&data->sp_guard[i].lock);
++		INIT_DELAYED_WORK(&data->sp_guard[i].work, x1e80100_sp_guard_work);
++	}
++	ret = devm_add_action(dev, x1e80100_sp_guard_cancel, data);
++	if (ret)
++		return ret;
++
+ 	return devm_snd_soc_register_card(dev, card);
+ }
+ 

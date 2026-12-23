@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: x1e80100: configure the WSA VI feedback backend
+
+All backends are fixed to 48 kHz. For the WSA VI feedback backends keep
+the stream's rate if the VI path supports it (8, 16, 24, 32 or 48 kHz)
+and use 48 kHz otherwise, and fix the format to two S32_LE channels: one
+word per speaker, two speakers per WSA macro.
+
+Luma: carry; upstream candidate (not sent)
+---
+ sound/soc/qcom/x1e80100.c | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/sound/soc/qcom/x1e80100.c b/sound/soc/qcom/x1e80100.c
+index c81df41..08de3c2 100644
+--- a/sound/soc/qcom/x1e80100.c
++++ b/sound/soc/qcom/x1e80100.c
+@@ -6,6 +6,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/soundwire/sdw.h>
+ #include <sound/pcm.h>
++#include <sound/pcm_params.h>
+ #include <sound/jack.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+@@ -68,6 +69,20 @@ static int x1e80100_snd_init(struct snd_soc_pcm_runtime *rtd)
+ 	return qcom_snd_wcd_jack_setup(rtd, &data->jack, &data->jack_setup);
+ }
+ 
++static bool x1e80100_vi_rate_valid(unsigned int rate)
++{
++	switch (rate) {
++	case 8000:
++	case 16000:
++	case 24000:
++	case 32000:
++	case 48000:
++		return true;
++	default:
++		return false;
++	}
++}
++
+ static int x1e80100_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 				     struct snd_pcm_hw_params *params)
+ {
+@@ -76,6 +91,27 @@ static int x1e80100_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 						      SNDRV_PCM_HW_PARAM_RATE);
+ 	struct snd_interval *channels = hw_param_interval(params,
+ 							  SNDRV_PCM_HW_PARAM_CHANNELS);
++	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
++
++	switch (cpu_dai->id) {
++	case WSA_CODEC_DMA_TX_0:
++	case WSA_CODEC_DMA_TX_1:
++	case WSA_CODEC_DMA_TX_2:
++		/*
++		 * Speaker protection feedback: one 32-bit word per speaker
++		 * (voltage in the upper, current in the lower half), two
++		 * speakers per WSA macro. The rate follows the stream within
++		 * what the VI path supports, 48 kHz by default.
++		 */
++		if (!x1e80100_vi_rate_valid(rate->min) || rate->min != rate->max)
++			rate->min = rate->max = 48000;
++		channels->min = channels->max = 2;
++		snd_mask_none(fmt);
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
++		return 0;
++	default:
++		break;
++	}
+ 
+ 	rate->min = rate->max = 48000;
+ 	switch (cpu_dai->id) {
