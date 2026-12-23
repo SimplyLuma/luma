@@ -146,6 +146,43 @@ class KeyStateTests(unittest.TestCase):
         calculator.use_tape(0)
         self.assertEqual(calculator.display, "4×5+5")
 
+    def test_decimal_point_after_an_exponent_or_a_value_symbol(self):
+        calculator = Calculator()
+        self.press(calculator, "1 E 2 . 5")
+        self.assertEqual(calculator.display, "1E25")
+        calculator.press("ac")
+        self.press(calculator, "π . 5")
+        self.assertEqual(calculator.display, "π×0.5")
+        calculator.press("ac")
+        self.press(calculator, "2 ² . 5 =")
+        self.assertEqual(evaluate(calculator.tape[0][0]), Decimal(2))
+        self.assertEqual(calculator.tape[0][0], "2²×0.5")
+
+    def test_repeated_equals_for_every_binary_operator(self):
+        for sequence, display, tape in (
+            ("2 ^ 3 = =", "512", "8^3"),
+            ("2 9 mod 1 0 = =", "9", "9mod10"),
+            ("2 5 6 root 2 = =", "4", "16root2"),
+        ):
+            with self.subTest(sequence=sequence):
+                calculator = Calculator()
+                self.press(calculator, sequence)
+                self.assertEqual(calculator.display, display)
+                self.assertEqual(calculator.tape[0][0], tape)
+
+    def test_repeated_equals_keeps_long_integers_exact(self):
+        calculator = Calculator()
+        self.press(calculator, "1 " * 70 + "+ 1 = =")
+        self.assertEqual(calculator.display, "1" * 68 + "13")
+
+    def test_answer_in_exponent_form(self):
+        calculator = Calculator()
+        self.press(calculator, "5 E 2 =")
+        self.assertEqual(calculator.display, "500")
+        calculator.press("ac")
+        self.press(calculator, "0 . 0 0 0 0 0 0 1 2 ÷ 1 = neg")
+        self.assertEqual(evaluate(calculator.display), Decimal("-0.00000012"))
+
     def test_implicit_value_keys_and_unmatched_close(self):
         calculator = Calculator()
         self.press(calculator, "2 π")
