@@ -1,0 +1,284 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Fri, 18 Dec 2026 14:36:36 -0500
+Subject: [PATCH] drm/msm/dp: Turn an external output off when its link does
+ not train
+
+When link training fails in .atomic_enable() the stream is never
+started, but the CRTC, encoder and DPU interface stay enabled and
+userspace is not told: it keeps committing to an output that shows
+nothing, and the interface, which has no pixel clock, never completes a
+flush or a vblank. The existing TODO in msm_dp_display_prepare_link()
+says as much.
+
+Mark the link failed and send a hotplug event from a work item. While
+the link is failed, detect() reports the connector disconnected, so the
+compositor turns the output off; the HPD state is left as the source
+reported it. The output is offered again after 2, 5 and 15 s (plug
+handling as on an HPD event, then a hotplug event); after that it stays
+off until the HPD source reports an unplug. A successful enable clears
+the count. eDP is not changed.
+
+msm.dp_fail_link_training=N fails the next N external link trainings
+without touching the link, for testing the recovery on hardware.
+
+Luma: backported to the 7.3.6-4 base without the USB4 router stack
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 153 +++++++++++++++++++++++++++-
+ 1 file changed, 150 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index eebb275df..1c781d663 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -32,6 +32,18 @@ static bool psr_enabled = false;
+ module_param(psr_enabled, bool, 0);
+ MODULE_PARM_DESC(psr_enabled, "enable PSR for eDP and DP displays");
+ 
++static unsigned int fail_link_training;
++module_param_named(dp_fail_link_training, fail_link_training, uint, 0600);
++MODULE_PARM_DESC(dp_fail_link_training,
++		 "Fail the next N external DisplayPort link trainings (fault injection, default 0)");
++
++/*
++ * After a failed link training the output is reported disconnected, then
++ * offered again after these delays. Once they are used up it stays off
++ * until the sink is unplugged or plugged again.
++ */
++static const unsigned int msm_dp_link_retry_ms[] = { 2000, 5000, 15000 };
++
+ #define HPD_STRING_SIZE 30
+ 
+ enum {
+@@ -56,6 +68,16 @@ struct msm_dp_display_private {
+ 	struct mutex plugged_lock;
+ 	bool plugged;
+ 
++	/*
++	 * Link training failed in .atomic_enable(): no stream runs on the
++	 * interface. The output is reported disconnected until
++	 * link_retry_work offers it again or the HPD source reports an unplug.
++	 */
++	bool link_failed;
++	unsigned int link_retries;
++	struct work_struct link_fail_work;
++	struct delayed_work link_retry_work;
++
+ 	struct drm_device *drm_dev;
+ 
+ 	struct drm_dp_aux *aux;
+@@ -202,6 +224,9 @@ void msm_dp_display_signal_audio_complete(struct msm_dp *msm_dp_display)
+ 	complete_all(&dp->audio_comp);
+ }
+ 
++static void msm_dp_link_fail_work(struct work_struct *work);
++static void msm_dp_link_retry_work(struct work_struct *work);
++
+ static int msm_dp_display_bind(struct device *dev, struct device *master,
+ 			   void *data)
+ {
+@@ -221,6 +246,9 @@ static int msm_dp_display_bind(struct device *dev, struct device *master,
+ 		goto end;
+ 	}
+ 
++	enable_work(&dp->link_fail_work);
++	enable_delayed_work(&dp->link_retry_work);
++
+ 	return 0;
+ end:
+ 	return rc;
+@@ -232,6 +260,10 @@ static void msm_dp_display_unbind(struct device *dev, struct device *master,
+ 	struct msm_dp_display_private *dp = dev_get_dp_display_private(dev);
+ 	struct msm_drm_private *priv = dev_get_drvdata(master);
+ 
++	/* No link failure work may run on the objects released below. */
++	disable_delayed_work_sync(&dp->link_retry_work);
++	disable_work_sync(&dp->link_fail_work);
++
+ 	of_dp_aux_depopulate_bus(dp->aux);
+ 
+ 	msm_dp_aux_unregister(dp->aux);
+@@ -651,6 +683,24 @@ static void msm_dp_display_fit_trained_link(struct msm_dp_display_private *dp)
+ 	panel->msm_dp_mode.bpp = bpp;
+ }
+ 
++/* dp_fail_link_training: fail this training without touching the link. */
++static bool msm_dp_display_inject_link_failure(struct msm_dp_display_private *dp)
++{
++	unsigned int n = READ_ONCE(fail_link_training);
++
++	if (dp->msm_dp_display.is_edp)
++		return false;
++
++	do {
++		if (!n)
++			return false;
++	} while (!try_cmpxchg(&fail_link_training, &n, n - 1));
++
++	dev_info(&dp->msm_dp_display.pdev->dev,
++		 "failing link training on request (dp_fail_link_training)\n");
++	return true;
++}
++
+ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ {
+ 	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+@@ -675,10 +725,12 @@ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ 		force_link_train = true;
+ 	}
+ 
+-	rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
++	if (msm_dp_display_inject_link_failure(dp))
++		rc = -ECONNRESET;
++	else
++		rc = msm_dp_ctrl_on_link(dp->ctrl, dp->panel);
+ 	if (rc) {
+ 		DRM_ERROR("Failed link training (rc=%d)\n", rc);
+-		// TODO: schedule drm_connector_set_link_status_property()
+ 		goto error;
+ 	}
+ 
+@@ -949,6 +1001,10 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 
+ 	priv = container_of(dp, struct msm_dp_display_private, msm_dp_display);
+ 
++	/* The link did not train: off until link_retry_work or a new plug. */
++	if (READ_ONCE(priv->link_failed))
++		return status;
++
+ 	guard(mutex)(&priv->plugged_lock);
+ 	ret = pm_runtime_resume_and_get(&dp->pdev->dev);
+ 	if (ret) {
+@@ -1267,6 +1323,11 @@ static int msm_dp_display_probe(struct platform_device *pdev)
+ 	dp->hpd_isr_status = 0;
+ 
+ 	mutex_init(&dp->plugged_lock);
++	INIT_WORK(&dp->link_fail_work, msm_dp_link_fail_work);
++	INIT_DELAYED_WORK(&dp->link_retry_work, msm_dp_link_retry_work);
++	/* They use the DRM objects, so they may only run while bound. */
++	disable_work(&dp->link_fail_work);
++	disable_delayed_work(&dp->link_retry_work);
+ 
+ 	rc = msm_dp_display_get_io(dp);
+ 	if (rc)
+@@ -1528,6 +1589,78 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
+ 	msm_dp_display_set_mode(msm_dp_display, &crtc_state->adjusted_mode, dp->panel);
+ }
+ 
++/*
++ * The stream on an external output did not start. Its DPU interface then has
++ * no pixel clock, and userspace would keep committing to an output that shows
++ * nothing. Report the output disconnected so userspace turns it off, and offer
++ * it again later. Runs in the commit; the hotplug event needs a work item.
++ */
++static void msm_dp_display_link_failed(struct msm_dp_display_private *dp)
++{
++	if (dp->msm_dp_display.is_edp)
++		return;
++
++	WRITE_ONCE(dp->link_failed, true);
++	queue_work(system_long_wq, &dp->link_fail_work);
++}
++
++static void msm_dp_link_fail_work(struct work_struct *work)
++{
++	struct msm_dp_display_private *dp =
++		container_of(work, struct msm_dp_display_private, link_fail_work);
++	struct device *dev = &dp->msm_dp_display.pdev->dev;
++	unsigned int n = READ_ONCE(dp->link_retries);
++
++	if (!READ_ONCE(dp->link_failed))
++		return;
++
++	if (n < ARRAY_SIZE(msm_dp_link_retry_ms)) {
++		WRITE_ONCE(dp->link_retries, n + 1);
++		dev_warn(dev, "link training failed: output off, retry %u in %u ms\n",
++			 n + 1, msm_dp_link_retry_ms[n]);
++		mod_delayed_work(system_long_wq, &dp->link_retry_work,
++				 msecs_to_jiffies(msm_dp_link_retry_ms[n]));
++	} else {
++		dev_warn(dev, "link training failed %u times: output off until the next plug\n",
++			 n + 1);
++	}
++
++	if (dp->msm_dp_display.connector)
++		drm_kms_helper_connector_hotplug_event(dp->msm_dp_display.connector);
++}
++
++static void msm_dp_link_retry_work(struct work_struct *work)
++{
++	struct msm_dp_display_private *dp =
++		container_of(to_delayed_work(work), struct msm_dp_display_private,
++			     link_retry_work);
++	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
++	bool plugged = false;
++
++	if (!xchg(&dp->link_failed, false))
++		return;
++
++	if (pm_runtime_resume_and_get(&msm_dp_display->pdev->dev)) {
++		DRM_ERROR("failed to pm_runtime_resume\n");
++		return;
++	}
++
++	/*
++	 * Plug again as on an HPD event: sink caps and EDID, then the event.
++	 * plugged is cleared when the HPD source reports an unplug.
++	 */
++	scoped_guard(mutex, &dp->plugged_lock) {
++		plugged = dp->plugged;
++		if (plugged)
++			msm_dp_display_process_hpd_high(dp);
++	}
++
++	pm_runtime_put_sync(&msm_dp_display->pdev->dev);
++
++	if (plugged && msm_dp_display->connector)
++		drm_kms_helper_connector_hotplug_event(msm_dp_display->connector);
++}
++
+ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 				  struct drm_atomic_commit *state)
+ {
+@@ -1539,19 +1672,28 @@ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 	rc = msm_dp_display_prepare_link(dp);
+ 	if (rc) {
+ 		DRM_ERROR("DP display prepare failed, rc=%d\n", rc);
++		msm_dp_display_link_failed(dp);
+ 		return;
+ 	}
+ 
+ 	rc = msm_dp_display_enable(dp, dp->panel);
+-	if (rc)
++	if (rc) {
+ 		DRM_ERROR("DP display enable failed, rc=%d\n", rc);
++		msm_dp_display_link_failed(dp);
++		return;
++	}
+ 
+ 	rc = msm_dp_display_post_enable(msm_dp_display);
+ 	if (rc) {
+ 		DRM_ERROR("DP display post enable failed, rc=%d\n", rc);
+ 		msm_dp_display_disable(dp, dp->panel);
++		msm_dp_display_link_failed(dp);
++		return;
+ 	}
+ 
++	WRITE_ONCE(dp->link_failed, false);
++	WRITE_ONCE(dp->link_retries, 0);
++
+ 	drm_dbg_dp(msm_dp_display->drm_dev, "type=%d Done\n", msm_dp_display->connector_type);
+ }
+ 
+@@ -1667,6 +1809,11 @@ void msm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
+ 			msm_dp_hpd_plug_handle(dp);
+ 		}
+ 	} else {
++		/* A new plug trains again, with all retries. */
++		cancel_delayed_work(&dp->link_retry_work);
++		WRITE_ONCE(dp->link_failed, false);
++		WRITE_ONCE(dp->link_retries, 0);
++
+ 		msm_dp_hpd_unplug_handle(dp);
+ 	}
+ 
