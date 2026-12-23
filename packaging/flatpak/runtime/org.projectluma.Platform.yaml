@@ -84,7 +84,8 @@ cleanup-replace:
   # links to an empty Locale extension. Luma moves them there instead, and the
   # publisher splits share/runtime/locale into org.projectluma.Platform.Locale.
   - from: "find $d -delete"
-    to: "mkdir -p /usr/share/runtime/locale/$l/lib && mv $d /usr/share/runtime/locale/$l/lib/"
+    # Many locales link LC_CTYPE to ../C.utf8, which stays behind; link it beside them.
+    to: "mkdir -p /usr/share/runtime/locale/$l/lib && mv $d /usr/share/runtime/locale/$l/lib/\n    ln -sfn ../../../../../lib/locale/C.utf8 /usr/share/runtime/locale/$l/lib/C.utf8"
   - from: "rm -f $f\n    ln -sf ../runtime/locale/$l/hunspell/$f ."
     to: "mkdir -p /usr/share/runtime/locale/$l/hunspell && mv $f /usr/share/runtime/locale/$l/hunspell/\n    ln -sf ../runtime/locale/$l/hunspell/$f ."
   - from: "rm -f $f\n    ln -sf ../runtime/locale/$l/hyphen/$f ."
