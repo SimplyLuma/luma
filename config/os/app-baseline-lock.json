@@ -104,7 +104,7 @@
       "pending": {
         "reason": "luma-application-installer 1.luma.126 (launcher.py, capsule_name.py, SUPPORTED_INSTALLER_RELEASE); rebuild and reseal after merge",
         "expires": "2027-01-05",
-        "source_sha256": "e27df7276a6b1d952496d9f11f59288a6708e32f6fae0d9323bf50557a7599d8"
+        "source_sha256": "1af289e0ef72c996979c7537639859f12f74484ea522851dfdb2c0c3bcca5fb9"
       }
     },
     "org.projectluma.Imager": {
