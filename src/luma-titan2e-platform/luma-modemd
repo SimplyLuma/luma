@@ -851,7 +851,11 @@ def modem_boot_config():
 # for its IA APN (NW_IA_IND); without one LTE attach is denied with no cause.
 # Stock's RIL answers with APN_SET_IA on the subscription's protocol, then
 # allows data on it (DATA_SET_DATA_ALLOW). Field layout as stock sends it:
-# 0x8106/0x8105 empty, 0x0101 APN, 0x0102 2, 0x0103 1, 0x0104 0.
+# 0x8106/0x8105 empty, 0x0101 APN, 0x0102 PDP type, 0x0103 1, 0x0104 0.
+# PDP type: 1 IPv4, 2 IPv6, 3 both (as in PDP_TYPES). An IPv4-only network can
+# refuse an IPv6 attach (Vodafone UK: ESM cause 28, EMM cause 19), which leaves
+# the phone on 2G; asked for both, it grants what it has.
+IA_PDP_TYPE = b'\x03'
 APN_SET_IA = 0x0101
 DATA_SET_DATA_ALLOW = 0x020d
 NW_SET_RADIO_STATE = 0x0403
@@ -872,7 +876,7 @@ SIM_IDENTITY = {}           # protocol -> (ICCID, IMSI, SPN) of the subscription
 
 
 def ia_tlvs(apn):
-    return [(0x8106, b'\0'), (0x0101, apn.encode() + b'\0'), (0x0102, b'\x02'),
+    return [(0x8106, b'\0'), (0x0101, apn.encode() + b'\0'), (0x0102, IA_PDP_TYPE),
             (0x0103, b'\x01'), (0x0104, b'\x00'), (0x8105, b'\0')]
 
 

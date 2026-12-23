@@ -739,7 +739,7 @@ class IaApnTests(unittest.TestCase):
         self.providers.unlink()
         self.assertEqual(modemd.ia_apn(self.ICCID, self.IMSI), ('fast.t-mobile.com', 'built-in'))
         self.assertEqual(modemd.ia_apn(self.ICCID, '208010000000000'), (None, None))
-    def test_attach_config_sends_stock_ia_request_then_allows_data_and_restarts_radio(self):
+    def test_attach_config_asks_for_ipv4v6_then_allows_data_and_restarts_radio(self):
         sent = []
         class Mipc:
             def command(inner, command, timeout=5, sim=2):
@@ -750,7 +750,7 @@ class IaApnTests(unittest.TestCase):
                 sent.append((request, tlvs, sim));return 0
         self.assertTrue(modemd.attach_config(Mipc(), 2))
         self.assertEqual(sent, [(0x0101, [(0x8106, b'\0'), (0x0101, b'fast.t-mobile.com\0'),
-                                          (0x0102, b'\x02'), (0x0103, b'\x01'), (0x0104, b'\x00'),
+                                          (0x0102, b'\x03'), (0x0103, b'\x01'), (0x0104, b'\x00'),
                                           (0x8105, b'\0')], 2),
                                 (0x020d, [], 2),
                                 (0x0403, [(0x0100, b'\x00')], 2),
