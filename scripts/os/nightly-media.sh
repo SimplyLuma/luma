@@ -244,8 +244,9 @@ fi
 atlas_rpms="$LUMA_OS_ROOT/rpms/media/$LUMA_MEDIA_ATLAS_NEVRA"
 if [ "$(sha256sum "$atlas_rpms/$LUMA_MEDIA_ATLAS_NEVRA.rpm" 2>/dev/null | cut -d' ' -f1)" != "$LUMA_MEDIA_ATLAS_SHA256" ]; then
   # Its own name: $candidate is the build id of --candidate.
-  atlas_rpm=$(find "$LUMA_OS_ROOT/../incoming" /srv/luma-build/incoming -name "$LUMA_MEDIA_ATLAS_NEVRA.rpm" 2>/dev/null |
-    while read -r file; do [ "$(sha256sum "$file" | cut -d' ' -f1)" = "$LUMA_MEDIA_ATLAS_SHA256" ] && echo "$file"; done | head -n 1)
+  # Either folder may be missing: find then fails, and under pipefail the script ended here without a message.
+  atlas_rpm=$({ find "$LUMA_OS_ROOT/../incoming" /srv/luma-build/incoming -name "$LUMA_MEDIA_ATLAS_NEVRA.rpm" 2>/dev/null || :; } |
+    while read -r file; do if [ "$(sha256sum "$file" | cut -d' ' -f1)" = "$LUMA_MEDIA_ATLAS_SHA256" ]; then echo "$file"; fi; done | head -n 1)
   [ -n "$atlas_rpm" ] || fail "no $LUMA_MEDIA_ATLAS_NEVRA.rpm with the pinned SHA-256 in incoming"
   rm -rf "$atlas_rpms"
   install -d -m 0755 "$atlas_rpms"
