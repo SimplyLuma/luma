@@ -12,6 +12,14 @@ subframes, repeated URLs and gestures. The unchanged decision must fail with
 exit42. All callback values are synthetic; this does not qualify actual Android
 intent resolution, account authentication or native window activation.
 
+`JAVA_HOME=/jdk keyboard-space.py --sdk /android-sdk --serial emulator-5580`
+builds `LumaInputMethod` from hardware/waydroid `0022` and an app with a native
+field and a web page, then clicks, tabs, types, resizes and presses Escape on
+an Android emulator (API 33 or later). The app must keep its height while a
+field has focus and no host keyboard is on screen, and give up only the host
+keyboard's height when there is one. The height reaches the service through a
+test broadcast, so this does not qualify the composer channel.
+
 `idle-runtime-check.py --minutes 30 --notify` runs as root on a booted Luma
 machine with Android started and unused. It posts one notification from
 Android's shell user, then fails on any framework restart, more than one
