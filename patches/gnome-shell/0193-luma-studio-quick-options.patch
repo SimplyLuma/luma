@@ -662,7 +662,7 @@ diff --git a/js/ui/status/bluetooth.js b/js/ui/status/bluetooth.js
 +
 +    _setupNearby() {
 +        this._nearHeading = new PopupMenu.PopupBaseMenuItem({reactive: false});
-+        this._nearHeading.add_child(new St.Label({text: _('Nearby'), x_expand: true}));
++        this._nearHeading.add_child(new St.Label({text: C_('close to this device', 'Nearby'), x_expand: true}));
 +        this._nearStatus = new St.Label({style_class: 'luma-options-looking'});
 +        this._nearHeading.add_child(this._nearStatus);
 +        this._lookAgain = new St.Button({label: _('Look again'), can_focus: true});

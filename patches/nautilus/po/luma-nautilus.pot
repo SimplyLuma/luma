@@ -152,8 +152,7 @@ msgid "%s · nearby"
 msgstr ""
 
 #: src/nautilus-filer-nearby.c:482 src/nautilus-filer-nearby.c:483
-#: src/nautilus-window.c:1222 src/nautilus-window.c:1301
-#: src/nautilus-window.c:1339
+msgctxt "close to this device"
 msgid "Nearby"
 msgstr ""
 
@@ -566,6 +565,11 @@ msgstr ""
 
 #: src/nautilus-window.c:1176
 msgid "Didn't send"
+msgstr ""
+
+#: src/nautilus-window.c:1222 src/nautilus-window.c:1301
+#: src/nautilus-window.c:1339
+msgid "Nearby"
 msgstr ""
 
 #: src/nautilus-window.c:1224

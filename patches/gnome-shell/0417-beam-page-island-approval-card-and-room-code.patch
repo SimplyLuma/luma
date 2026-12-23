@@ -2655,7 +2655,7 @@ index 0000000..25e132c
 +        this._mine.actor.add_style_class_name('luma-options-list luma-bm-list');
 +        menu.addMenuItem(this._mine);
 +
-+        this._nearHead = heading(_('Nearby'));
++        this._nearHead = heading(C_('close to this device', 'Nearby'));
 +        // Looking: a ring that pings while discovery is held.
 +        this._looking = new St.BoxLayout({style_class: 'luma-bm-scan', y_align: Clutter.ActorAlign.CENTER});
 +        this._scanRing = new St.Widget({style_class: 'luma-bm-scan-ring', y_align: Clutter.ActorAlign.CENTER,

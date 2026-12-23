@@ -609,7 +609,7 @@ index 0000000..b44484e
 +// The one small line under a device's name.
 +export function deviceLine(d) {
 +    if (d.near)
-+        return _('Nearby');
++        return C_('close to this device', 'Nearby');
 +    if (d.online) {
 +        // The target's own state (locked, signed out) is known only inside an
 +        // authenticated tunnel (api.md), so the box says it, not the list.
