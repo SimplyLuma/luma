@@ -1,0 +1,2101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 22 Dec 2026 23:30:00 -0600
+Subject: [PATCH] kms: Recover from mode sets the kernel keeps rejecting
+
+A failed mode set leaves the views of the configuration it was meant to
+set. Page flips carry no mode set, but they assign planes for CRTC
+configurations the kernel never accepted, so each one fails as well,
+until something applies a configuration again. 0069 applied it once
+more, right after the first failure; a mode set that failed again was
+not retried, and resuming the session went through the same single try.
+
+Seen with a display bouncing its hotplug line at login: two mode sets
+failed 0.27 s apart while the connector came and went, the retry was
+spent on the first one, and every page flip after the second failed
+with EINVAL. A VT switch did not bring the desktop back either.
+
+Report failed mode sets instead of retrying in KMS: after a failed mode
+set the device state is read again as before, but what the read finds
+is no longer reported as a resource change, which reapplied the
+configuration at once, maybe while the connector was still bouncing.
+MetaKms emits "mode-set-result" for every committed mode set, except
+commits refused for lack of DRM master.
+
+The native monitor manager owns the recovery:
+
+ - after a failed mode set, read the state and apply the configuration
+   again once hotplug events have been quiet for 250 ms, up to three
+   times, 0.25, 1 and 2 s after the failure (a bouncing hotplug line
+   delays a try by at most 2 s more);
+ - then find a configuration the kernel accepts with test-only commits:
+   the built-in panel first (unless the lid is closed), then the other
+   displays added back one by one, each in its configured mode, the mode
+   the kernel scans out, or its preferred mode. It is applied
+   temporarily; the next hotplug starts over from the usual
+   configuration. Without test-only mode sets (legacy KMS, which now
+   says so) only the first display is used, in the mode the kernel
+   scans out.
+ - a mode set that passes ends the recovery; resuming the session starts
+   it over, so a failure after a VT switch takes the same path.
+
+Tests: kms-render /backends/native/kms/render/mode-set-hotplug-bounce
+(a mode set fails twice 0.27 s apart with a hotplug in between; nothing
+reports the end of the bounce; the outputs must present in the mode
+that was set) and /backends/native/kms/render/mode-set-fallback (the
+configured mode is rejected for good; the outputs must present in a mode
+the kernel accepts). drm-mock fails every commit, test-only or not, that
+sets a given mode. kms-update /backends/native/kms/update/failed-mode-set
+now expects a failure report per failed mode set and no resource change.
+---
+ src/backends/meta-monitor-config-manager.c    |  57 ++
+ src/backends/meta-monitor-config-manager.h    |   4 +
+ .../native/meta-kms-impl-device-simple.c      |   9 +
+ src/backends/native/meta-kms-impl-device.c    | 108 ++-
+ src/backends/native/meta-kms-private.h        |   4 +
+ src/backends/native/meta-kms.c                |  24 +
+ .../native/meta-monitor-manager-native.c      | 721 ++++++++++++++++++
+ src/tests/drm-mock/drm-mock.c                 | 294 ++++++-
+ src/tests/drm-mock/drm-mock.h                 |  11 +
+ src/tests/native-kms-render.c                 | 436 +++++++++++
+ src/tests/native-kms-updates.c                |  42 +-
+ 11 files changed, 1650 insertions(+), 60 deletions(-)
+
+diff --git a/src/backends/meta-monitor-config-manager.c b/src/backends/meta-monitor-config-manager.c
+index 49ad9bd..249ede7 100644
+--- a/src/backends/meta-monitor-config-manager.c
++++ b/src/backends/meta-monitor-config-manager.c
+@@ -1382,6 +1382,63 @@ meta_monitor_config_manager_create_linear (MetaMonitorConfigManager *config_mana
+                                  META_MONITORS_CONFIG_FLAG_NONE);
+ }
+ 
++/*
++ * A configuration of the given monitors in the given modes, side by side in
++ * the order given; the first one is primary. Other monitors stay off.
++ */
++MetaMonitorsConfig *
++meta_monitor_config_manager_create_for_monitor_modes (MetaMonitorConfigManager *config_manager,
++                                                      GList                    *monitors,
++                                                      GList                    *modes)
++{
++  MetaMonitorManager *monitor_manager = config_manager->monitor_manager;
++  g_autolist (MetaLogicalMonitorConfig) logical_monitor_configs = NULL;
++  MetaLogicalMonitorLayoutMode layout_mode;
++  MetaMonitor *primary_monitor;
++  GList *l, *k;
++  int x = 0;
++
++  g_return_val_if_fail (monitors, NULL);
++  g_return_val_if_fail (g_list_length (monitors) == g_list_length (modes),
++                        NULL);
++
++  layout_mode = meta_monitor_manager_get_default_layout_mode (monitor_manager);
++  primary_monitor = monitors->data;
++
++  for (l = monitors, k = modes; l && k; l = l->next, k = k->next)
++    {
++      MetaMonitor *monitor = l->data;
++      MetaMonitorMode *mode = k->data;
++      MetaLogicalMonitorConfig *logical_monitor_config;
++      MtkMonitorTransform transform;
++      MetaColorMode color_mode;
++      float scale;
++
++      transform = get_last_transform_for_monitor (config_manager, monitor);
++      scale = compute_scale_for_monitor (config_manager, monitor, mode,
++                                         primary_monitor);
++      if (!get_last_color_mode_for_monitor (config_manager, monitor,
++                                            &color_mode))
++        color_mode = META_COLOR_MODE_DEFAULT;
++
++      logical_monitor_config =
++        create_logical_monitor_config (monitor, mode, transform,
++                                       x, 0, scale,
++                                       color_mode,
++                                       layout_mode);
++      logical_monitor_config->is_primary = (monitor == primary_monitor);
++      logical_monitor_configs = g_list_append (logical_monitor_configs,
++                                               logical_monitor_config);
++
++      x += logical_monitor_config->layout.width;
++    }
++
++  return meta_monitors_config_new (monitor_manager,
++                                   g_steal_pointer (&logical_monitor_configs),
++                                   layout_mode,
++                                   META_MONITORS_CONFIG_FLAG_NONE);
++}
++
+ MetaMonitorsConfig *
+ meta_monitor_config_manager_create_fallback (MetaMonitorConfigManager *config_manager)
+ {
+diff --git a/src/backends/meta-monitor-config-manager.h b/src/backends/meta-monitor-config-manager.h
+index 73458f7..3a77b34 100644
+--- a/src/backends/meta-monitor-config-manager.h
++++ b/src/backends/meta-monitor-config-manager.h
+@@ -100,6 +100,10 @@ MetaMonitorsConfig * meta_monitor_config_manager_get_stored (MetaMonitorConfigMa
+ META_EXPORT_TEST
+ MetaMonitorsConfig * meta_monitor_config_manager_create_linear (MetaMonitorConfigManager *config_manager);
+ 
++MetaMonitorsConfig * meta_monitor_config_manager_create_for_monitor_modes (MetaMonitorConfigManager *config_manager,
++                                                                           GList                    *monitors,
++                                                                           GList                    *modes);
++
+ META_EXPORT_TEST
+ MetaMonitorsConfig * meta_monitor_config_manager_create_fallback (MetaMonitorConfigManager *config_manager);
+ 
+diff --git a/src/backends/native/meta-kms-impl-device-simple.c b/src/backends/native/meta-kms-impl-device-simple.c
+index 4435d5d..aaf289d 100644
+--- a/src/backends/native/meta-kms-impl-device-simple.c
++++ b/src/backends/native/meta-kms-impl-device-simple.c
+@@ -1622,6 +1622,15 @@ perform_update_test (MetaKmsImplDevice *impl_device,
+   GList *failed_planes = NULL;
+   GList *l;
+ 
++  /* drmModeSetCrtc() has no test-only mode. */
++  if (meta_kms_update_get_mode_sets (update))
++    {
++      return meta_kms_feedback_new_failed (NULL,
++                                           g_error_new (G_IO_ERROR,
++                                                        G_IO_ERROR_NOT_SUPPORTED,
++                                                        "Mode sets can't be tested"));
++    }
++
+   for (l = meta_kms_update_get_plane_assignments (update); l; l = l->next)
+     {
+       MetaKmsPlaneAssignment *plane_assignment = l->data;
+diff --git a/src/backends/native/meta-kms-impl-device.c b/src/backends/native/meta-kms-impl-device.c
+index e4b401a..c0bd9af 100644
+--- a/src/backends/native/meta-kms-impl-device.c
++++ b/src/backends/native/meta-kms-impl-device.c
+@@ -128,8 +128,6 @@ typedef struct _MetaKmsImplDevicePrivate
+ 
+   gboolean realtime_inhibited_pending_mode_set;
+ 
+-  gboolean mode_set_failed;
+-
+   MetaDeadlineTimerState deadline_timer_state;
+ 
+   gboolean sync_file_retrieved;
+@@ -1600,47 +1598,71 @@ queue_result_feedback (MetaKmsImplDevice *impl_device,
+     }
+ }
+ 
++typedef struct _ModeSetResult
++{
++  MetaKmsDevice *device;
++  gboolean passed;
++} ModeSetResult;
++
++static void
++emit_mode_set_result_callback (MetaThread *thread,
++                               gpointer    user_data)
++{
++  ModeSetResult *result = user_data;
++
++  meta_kms_emit_mode_set_result (META_KMS (thread),
++                                 result->device,
++                                 result->passed);
++}
++
+ /*
+- * A failed commit changed nothing, so the state it asked for is not
+- * predicted. After a failed mode set the state is read from the kernel
+- * again instead: another DRM client, such as fbcon after a VT switch, may
+- * have changed it since it was last read, and an update built on the old
+- * state keeps failing. The first failed mode set in a row reports a full
+- * change, so the monitor configuration is applied once more on the state
+- * just read. A mode set that fails again only reports what the read found,
+- * so a configuration the kernel rejects is not retried in a loop.
++ * The result of a committed mode set is reported, unless the commit was
++ * refused because the session is not DRM master: the state is read again
++ * when the session resumes.
+  */
+-static MetaKmsResourceChanges
+-resync_after_failed_update (MetaKmsImplDevice *impl_device,
+-                            MetaKmsUpdate     *update,
+-                            MetaKmsFeedback   *feedback)
++static gboolean
++should_report_mode_set_result (MetaKmsUpdate   *update,
++                               MetaKmsFeedback *feedback)
+ {
+-  MetaKmsImplDevicePrivate *priv =
+-    meta_kms_impl_device_get_instance_private (impl_device);
+   const GError *error = meta_kms_feedback_get_error (feedback);
+-  MetaKmsResourceChanges changes;
+ 
+   if (!meta_kms_update_get_mode_sets (update))
+-    return META_KMS_RESOURCE_CHANGE_NONE;
++    return FALSE;
++
++  if (meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED)
++    return TRUE;
+ 
+-  /* Not DRM master: the state is read again when the session resumes. */
+   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
+       g_error_matches (error, META_KMS_ERROR, META_KMS_ERROR_DISCARDED))
+-    return META_KMS_RESOURCE_CHANGE_NONE;
++    return FALSE;
++
++  return TRUE;
++}
++
++/*
++ * A failed commit changed nothing, so the state it asked for is not
++ * predicted. After a failed mode set the state is read from the kernel
++ * again: another DRM client, such as fbcon after a VT switch, may have
++ * changed it, or a connector may have come and gone, and an update built on
++ * the old state keeps failing. What the read finds is not reported as a
++ * resource change, which would apply the configuration again at once, maybe
++ * while a connector is still bouncing; the failure is reported instead
++ * ("mode-set-result"), and the monitor manager decides when to apply a
++ * configuration again.
++ */
++static void
++resync_after_failed_mode_set (MetaKmsImplDevice *impl_device,
++                              MetaKmsFeedback   *feedback)
++{
++  MetaKmsImplDevicePrivate *priv =
++    meta_kms_impl_device_get_instance_private (impl_device);
++  const GError *error = meta_kms_feedback_get_error (feedback);
+ 
+   meta_topic (META_DEBUG_KMS,
+               "Mode set on %s failed (%s), reading the device state again",
+               priv->path, error ? error->message : "no error");
+ 
+-  changes = meta_kms_impl_device_update_states (impl_device, 0, 0);
+-
+-  if (!priv->mode_set_failed)
+-    {
+-      priv->mode_set_failed = TRUE;
+-      changes = META_KMS_RESOURCE_CHANGE_FULL;
+-    }
+-
+-  return changes;
++  meta_kms_impl_device_update_states (impl_device, 0, 0);
+ }
+ 
+ static MetaKmsFeedback *
+@@ -1710,16 +1732,28 @@ do_process (MetaKmsImplDevice *impl_device,
+ 
+   if (!(flags & META_KMS_UPDATE_FLAG_TEST_ONLY))
+     {
+-      if (meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED)
+-        {
+-          if (meta_kms_update_get_mode_sets (update))
+-            priv->mode_set_failed = FALSE;
++      gboolean passed =
++        meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED;
+ 
+-          changes = meta_kms_impl_device_predict_states (impl_device, update);
+-        }
+-      else
++      if (passed)
++        changes = meta_kms_impl_device_predict_states (impl_device, update);
++
++      if (should_report_mode_set_result (update, feedback))
+         {
+-          changes = resync_after_failed_update (impl_device, update, feedback);
++          ModeSetResult *result;
++
++          if (!passed)
++            resync_after_failed_mode_set (impl_device, feedback);
++
++          result = g_new0 (ModeSetResult, 1);
++          *result = (ModeSetResult) {
++            .device = priv->device,
++            .passed = passed,
++          };
++          meta_kms_queue_callback (kms,
++                                   NULL,
++                                   emit_mode_set_result_callback,
++                                   result, g_free);
+         }
+     }
+ 
+diff --git a/src/backends/native/meta-kms-private.h b/src/backends/native/meta-kms-private.h
+index c223877..0f6fe82 100644
+--- a/src/backends/native/meta-kms-private.h
++++ b/src/backends/native/meta-kms-private.h
+@@ -49,6 +49,10 @@ gboolean meta_kms_is_waiting_for_impl_task (MetaKms *kms);
+ void meta_kms_emit_resources_changed (MetaKms                *kms,
+                                       MetaKmsResourceChanges  changes);
+ 
++void meta_kms_emit_mode_set_result (MetaKms       *kms,
++                                    MetaKmsDevice *device,
++                                    gboolean       passed);
++
+ #define meta_assert_in_kms_impl(kms) \
+   g_assert (meta_kms_in_impl_task (kms))
+ #define meta_assert_not_in_kms_impl(kms) \
+diff --git a/src/backends/native/meta-kms.c b/src/backends/native/meta-kms.c
+index 74cf277..ba3e70e 100644
+--- a/src/backends/native/meta-kms.c
++++ b/src/backends/native/meta-kms.c
+@@ -36,6 +36,7 @@ enum
+   RESOURCES_CHANGED,
+   DEVICE_ADDED,
+   LEASE_CHANGED,
++  MODE_SET_RESULT,
+ 
+   N_SIGNALS
+ };
+@@ -559,6 +560,21 @@ meta_kms_class_init (MetaKmsClass *klass)
+                   NULL, NULL, NULL,
+                   G_TYPE_NONE, 0);
+ 
++  /*
++   * Emitted after a mode set was committed, passed or not. Not emitted for
++   * test-only commits, nor for commits refused because the session is not
++   * DRM master.
++   */
++  signals[MODE_SET_RESULT] =
++    g_signal_new ("mode-set-result",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST,
++                  0,
++                  NULL, NULL, NULL,
++                  G_TYPE_NONE, 2,
++                  META_TYPE_KMS_DEVICE,
++                  G_TYPE_BOOLEAN);
++
+   meta_thread_class_register_impl_type (thread_class, META_TYPE_KMS_IMPL);
+ }
+ 
+@@ -569,6 +585,14 @@ meta_kms_emit_resources_changed (MetaKms                *kms,
+   g_signal_emit (kms, signals[RESOURCES_CHANGED], 0, changes);
+ }
+ 
++void
++meta_kms_emit_mode_set_result (MetaKms       *kms,
++                               MetaKmsDevice *device,
++                               gboolean       passed)
++{
++  g_signal_emit (kms, signals[MODE_SET_RESULT], 0, device, passed);
++}
++
+ void
+ meta_kms_inhibit_kernel_thread (MetaKms *kms)
+ {
+diff --git a/src/backends/native/meta-monitor-manager-native.c b/src/backends/native/meta-monitor-manager-native.c
+index e5a5c0b..0db9c1a 100644
+--- a/src/backends/native/meta-monitor-manager-native.c
++++ b/src/backends/native/meta-monitor-manager-native.c
+@@ -37,6 +37,8 @@
+ #include "backends/native/meta-monitor-manager-native.h"
+ 
+ #include <drm.h>
++#include <drm_fourcc.h>
++#include <math.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -46,10 +48,20 @@
+ #include "backends/meta-monitor-config-manager.h"
+ #include "backends/meta-monitor-private.h"
+ #include "backends/meta-output.h"
++#include "backends/meta-udev.h"
++#include "backends/native/meta-backend-native-private.h"
+ #include "backends/native/meta-backend-native.h"
+ #include "backends/native/meta-crtc-kms.h"
++#include "backends/native/meta-crtc-mode-kms.h"
++#include "backends/native/meta-device-pool.h"
++#include "backends/native/meta-drm-buffer-dumb.h"
+ #include "backends/native/meta-gpu-kms.h"
++#include "backends/native/meta-kms-connector.h"
++#include "backends/native/meta-kms-crtc.h"
+ #include "backends/native/meta-kms-device.h"
++#include "backends/native/meta-kms-private.h"
++#include "backends/native/meta-kms-update.h"
++#include "backends/native/meta-kms-utils.h"
+ #include "backends/native/meta-kms.h"
+ #include "backends/native/meta-output-kms.h"
+ #include "backends/native/meta-renderer-native.h"
+@@ -59,6 +71,18 @@
+ 
+ #include "meta-dbus-display-config.h"
+ 
++/*
++ * A failed mode set is applied again once hotplug events have been quiet
++ * this long ...
++ */
++#define MODE_SET_RETRY_QUIET_MS 250
++/* ... but a bouncing hotplug line delays a retry by this much at most. */
++#define MODE_SET_RETRY_MAX_QUIET_WAIT_MS 2000
++
++/* Delay of each retry after the mode set that failed; then the fallback. */
++static const int mode_set_retry_delays_ms[] = { 250, 1000, 2000 };
++#define N_MODE_SET_RETRIES ((int) G_N_ELEMENTS (mode_set_retry_delays_ms))
++
+ enum
+ {
+   PROP_0,
+@@ -75,12 +99,25 @@ typedef struct _MetaMonitorManagerNativePrivate
+   MetaMonitorManager parent_instance;
+ 
+   gulong kms_resources_changed_handler_id;
++  gulong kms_mode_set_result_handler_id;
++  gulong udev_hotplug_handler_id;
+ 
+   GHashTable *crtc_gamma_cache;
+ 
+   gboolean needs_outputs;
+ 
+   guint rebuild_virtual_idle_id;
++
++  struct {
++    /* Devices whose last mode set failed. */
++    GHashTable *failed_devices;
++    int n_retries;
++    gboolean fallback_applied;
++    gboolean gave_up;
++    int64_t last_hotplug_us;
++    int64_t retry_due_us;
++    guint timeout_id;
++  } recovery;
+ } MetaMonitorManagerNativePrivate;
+ 
+ static void
+@@ -379,6 +416,671 @@ out:
+     meta_monitor_manager_maybe_emit_privacy_screen_change (manager);
+ }
+ 
++
++/*
++ * Recovery from failed mode sets.
++ *
++ * The kernel may reject a mode set, for example while a display bounces its
++ * hotplug line and its link can't be trained, or after another DRM client
++ * changed the state. A rejected mode set changes nothing, but the views of
++ * the configuration it was meant to set stay, and their page flips keep
++ * failing against the state the kernel still has. So:
++ *
++ *  - after a failed mode set the KMS device state has been read again
++ *    (meta-kms-impl-device.c), and the configuration is applied again once
++ *    hotplug events have been quiet for MODE_SET_RETRY_QUIET_MS, at most
++ *    N_MODE_SET_RETRIES times, backing off, reading the state again before
++ *    each try;
++ *  - if it still fails, a configuration the kernel accepts is looked for
++ *    with test-only commits, built-in panel first, adding the other displays
++ *    back one by one, and applied temporarily. The next hotplug or session
++ *    resume starts over from the configuration chosen as usual.
++ *
++ * A mode set that passes ends the recovery. Resuming the session (VT switch
++ * back) starts it over: the state is read and the configuration applied
++ * again, and a failure takes the same path.
++ */
++
++typedef enum _ConfigTestResult
++{
++  CONFIG_TEST_ACCEPTED,
++  CONFIG_TEST_REJECTED,
++  CONFIG_TEST_UNTESTABLE,
++} ConfigTestResult;
++
++static void
++reset_mode_set_recovery (MetaMonitorManagerNative *manager_native)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++
++  g_clear_handle_id (&priv->recovery.timeout_id, g_source_remove);
++  if (priv->recovery.failed_devices)
++    g_hash_table_remove_all (priv->recovery.failed_devices);
++  priv->recovery.n_retries = 0;
++  priv->recovery.fallback_applied = FALSE;
++  priv->recovery.gave_up = FALSE;
++  priv->recovery.retry_due_us = 0;
++}
++
++static gboolean on_mode_set_recovery_timeout (gpointer user_data);
++
++static void
++schedule_mode_set_recovery (MetaMonitorManagerNative *manager_native)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  int64_t now_us = g_get_monotonic_time ();
++  int64_t quiet_due_us;
++  int64_t due_us;
++
++  quiet_due_us = priv->recovery.last_hotplug_us +
++                 MODE_SET_RETRY_QUIET_MS * 1000;
++  due_us = MAX (priv->recovery.retry_due_us,
++                MIN (quiet_due_us,
++                     priv->recovery.retry_due_us +
++                     MODE_SET_RETRY_MAX_QUIET_WAIT_MS * 1000));
++  due_us = MAX (due_us, now_us);
++
++  g_clear_handle_id (&priv->recovery.timeout_id, g_source_remove);
++  priv->recovery.timeout_id =
++    g_timeout_add ((guint) ((due_us - now_us + 999) / 1000),
++                   on_mode_set_recovery_timeout,
++                   manager_native);
++}
++
++static MetaKms *
++kms_from_manager (MetaMonitorManager *manager)
++{
++  MetaBackend *backend = meta_monitor_manager_get_backend (manager);
++
++  return meta_backend_native_get_kms (META_BACKEND_NATIVE (backend));
++}
++
++static MetaDrmBuffer *
++create_test_buffer (MetaMonitorManager  *manager,
++                    MetaKmsDevice       *kms_device,
++                    GPtrArray           *device_files,
++                    int                  width,
++                    int                  height,
++                    GError             **error)
++{
++  MetaBackend *backend = meta_monitor_manager_get_backend (manager);
++  MetaDevicePool *device_pool =
++    meta_backend_native_get_device_pool (META_BACKEND_NATIVE (backend));
++  MetaDeviceFile *device_file;
++  MetaDrmBufferDumb *buffer_dumb;
++
++  device_file = meta_device_pool_open (device_pool,
++                                       meta_kms_device_get_path (kms_device),
++                                       META_DEVICE_FILE_FLAG_TAKE_CONTROL,
++                                       error);
++  if (!device_file)
++    return NULL;
++
++  g_ptr_array_add (device_files, device_file);
++
++  buffer_dumb = meta_drm_buffer_dumb_new (device_file, width, height,
++                                          DRM_FORMAT_XRGB8888, error);
++  if (!buffer_dumb)
++    return NULL;
++
++  return META_DRM_BUFFER (buffer_dumb);
++}
++
++/*
++ * Tests a configuration with test-only commits: a mode set per CRTC with a
++ * primary plane covering it, and the CRTCs it doesn't use turned off.
++ */
++static ConfigTestResult
++test_monitors_config (MetaMonitorManager *manager,
++                      MetaMonitorsConfig *config)
++{
++  g_autoptr (GPtrArray) crtc_assignments = NULL;
++  g_autoptr (GPtrArray) output_assignments = NULL;
++  g_autoptr (GHashTable) updates = NULL;
++  /* Released after the buffers, which are freed first. */
++  g_autoptr (GPtrArray) device_files = NULL;
++  g_autoptr (GPtrArray) buffers = NULL;
++  g_autoptr (GList) assigned_kms_crtcs = NULL;
++  g_autoptr (GError) error = NULL;
++  ConfigTestResult result = CONFIG_TEST_ACCEPTED;
++  GHashTableIter iter;
++  gpointer key, value;
++  unsigned int i;
++
++  if (!meta_monitor_config_manager_assign (manager, config,
++                                           &crtc_assignments,
++                                           &output_assignments,
++                                           &error))
++    {
++      meta_topic (META_DEBUG_KMS, "Fallback configuration not assignable: %s",
++                  error->message);
++      return CONFIG_TEST_REJECTED;
++    }
++
++  updates = g_hash_table_new (NULL, NULL);
++  device_files =
++    g_ptr_array_new_with_free_func ((GDestroyNotify) meta_device_file_release);
++  buffers = g_ptr_array_new_with_free_func (g_object_unref);
++
++  for (i = 0; i < crtc_assignments->len; i++)
++    {
++      MetaCrtcAssignment *crtc_assignment =
++        g_ptr_array_index (crtc_assignments, i);
++      const MetaCrtcModeInfo *mode_info;
++      MetaCrtcKms *crtc_kms;
++      MetaKmsCrtc *kms_crtc;
++      MetaKmsDevice *kms_device;
++      MetaKmsPlane *primary_plane;
++      MetaKmsMode *kms_mode;
++      MetaKmsUpdate *kms_update;
++      MetaDrmBuffer *buffer;
++      GList *connectors = NULL;
++      unsigned int j;
++
++      if (!META_IS_CRTC_KMS (crtc_assignment->crtc))
++        continue;
++
++      crtc_kms = META_CRTC_KMS (crtc_assignment->crtc);
++      kms_crtc = meta_crtc_kms_get_kms_crtc (crtc_kms);
++      kms_device = meta_kms_crtc_get_device (kms_crtc);
++      primary_plane = meta_crtc_kms_get_assigned_primary_plane (crtc_kms);
++      if (!primary_plane)
++        {
++          result = CONFIG_TEST_REJECTED;
++          break;
++        }
++
++      mode_info = meta_crtc_mode_get_info (crtc_assignment->mode);
++      kms_mode =
++        meta_crtc_mode_kms_get_kms_mode (META_CRTC_MODE_KMS (crtc_assignment->mode));
++
++      buffer = create_test_buffer (manager, kms_device, device_files,
++                                   mode_info->width, mode_info->height,
++                                   &error);
++      if (!buffer)
++        {
++          meta_topic (META_DEBUG_KMS, "No test buffer: %s", error->message);
++          result = CONFIG_TEST_UNTESTABLE;
++          break;
++        }
++      g_ptr_array_add (buffers, buffer);
++
++      for (j = 0; j < crtc_assignment->outputs->len; j++)
++        {
++          MetaOutput *output = g_ptr_array_index (crtc_assignment->outputs, j);
++
++          connectors =
++            g_list_append (connectors,
++                           meta_output_kms_get_kms_connector (META_OUTPUT_KMS (output)));
++        }
++
++      kms_update = g_hash_table_lookup (updates, kms_device);
++      if (!kms_update)
++        {
++          kms_update = meta_kms_update_new (kms_device);
++          g_hash_table_insert (updates, kms_device, kms_update);
++        }
++
++      meta_kms_update_mode_set (kms_update, kms_crtc, connectors, kms_mode);
++      meta_kms_update_assign_plane (kms_update, kms_crtc, primary_plane, buffer,
++                                    META_FIXED_16_RECTANGLE_INIT_INT (0, 0,
++                                                                      mode_info->width,
++                                                                      mode_info->height),
++                                    MTK_RECTANGLE_INIT (0, 0,
++                                                        mode_info->width,
++                                                        mode_info->height),
++                                    META_KMS_ASSIGN_PLANE_FLAG_NONE);
++      assigned_kms_crtcs = g_list_prepend (assigned_kms_crtcs, kms_crtc);
++    }
++
++  g_hash_table_iter_init (&iter, updates);
++  while (g_hash_table_iter_next (&iter, &key, &value))
++    {
++      MetaKmsDevice *kms_device = key;
++      MetaKmsUpdate *kms_update = value;
++      g_autoptr (MetaKmsFeedback) feedback = NULL;
++      const GError *feedback_error;
++      GList *l;
++
++      g_hash_table_iter_steal (&iter);
++
++      if (result != CONFIG_TEST_ACCEPTED)
++        {
++          meta_kms_update_free (kms_update);
++          continue;
++        }
++
++      for (l = meta_kms_device_get_crtcs (kms_device); l; l = l->next)
++        {
++          MetaKmsCrtc *kms_crtc = l->data;
++
++          if (g_list_find (assigned_kms_crtcs, kms_crtc))
++            continue;
++
++          if (meta_kms_crtc_is_active (kms_crtc))
++            meta_kms_update_mode_set (kms_update, kms_crtc, NULL, NULL);
++        }
++
++      feedback = meta_kms_device_process_update_sync (kms_device, kms_update,
++                                                      META_KMS_UPDATE_FLAG_TEST_ONLY);
++      if (meta_kms_feedback_get_result (feedback) == META_KMS_FEEDBACK_PASSED)
++        continue;
++
++      feedback_error = meta_kms_feedback_get_error (feedback);
++      if (g_error_matches (feedback_error,
++                           G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
++        {
++          result = CONFIG_TEST_UNTESTABLE;
++        }
++      else
++        {
++          meta_topic (META_DEBUG_KMS,
++                      "Fallback configuration rejected by %s: %s",
++                      meta_kms_device_get_path (kms_device),
++                      feedback_error ? feedback_error->message : "unknown");
++          result = CONFIG_TEST_REJECTED;
++        }
++    }
++
++  return result;
++}
++
++static void
++add_fallback_mode (GList           **modes,
++                   MetaMonitorMode  *mode)
++{
++  if (mode && !g_list_find (*modes, mode))
++    *modes = g_list_append (*modes, mode);
++}
++
++/*
++ * The mode the kernel scans out on the display now, as read after the failed
++ * mode set. Not meta_monitor_get_current_mode(): that is the mode of the
++ * configuration applied last, which the kernel rejected.
++ */
++static MetaMonitorMode *
++get_scanned_out_mode (MetaMonitor *monitor)
++{
++  MetaOutput *output = meta_monitor_get_main_output (monitor);
++  MetaKmsConnector *kms_connector =
++    meta_output_kms_get_kms_connector (META_OUTPUT_KMS (output));
++  const MetaKmsConnectorState *connector_state =
++    meta_kms_connector_get_current_state (kms_connector);
++  MetaKmsDevice *kms_device = meta_kms_connector_get_device (kms_connector);
++  const MetaKmsCrtcState *crtc_state = NULL;
++  MetaMonitorMode *best_mode = NULL;
++  float refresh_rate;
++  GList *l;
++
++  if (!connector_state || !connector_state->current_crtc_id)
++    return NULL;
++
++  for (l = meta_kms_device_get_crtcs (kms_device); l; l = l->next)
++    {
++      MetaKmsCrtc *kms_crtc = l->data;
++
++      if (meta_kms_crtc_get_id (kms_crtc) == connector_state->current_crtc_id)
++        crtc_state = meta_kms_crtc_get_current_state (kms_crtc);
++    }
++
++  if (!crtc_state || !crtc_state->is_active || !crtc_state->is_drm_mode_valid)
++    return NULL;
++
++  refresh_rate = meta_calculate_drm_mode_refresh_rate (&crtc_state->drm_mode);
++
++  for (l = meta_monitor_get_modes (monitor); l; l = l->next)
++    {
++      MetaMonitorMode *mode = l->data;
++      int width, height;
++
++      meta_monitor_mode_get_resolution (mode, &width, &height);
++      if (width != crtc_state->drm_mode.hdisplay ||
++          height != crtc_state->drm_mode.vdisplay)
++        continue;
++
++      if (!best_mode ||
++          fabsf (meta_monitor_mode_get_refresh_rate (mode) - refresh_rate) <
++          fabsf (meta_monitor_mode_get_refresh_rate (best_mode) - refresh_rate))
++        best_mode = mode;
++    }
++
++  return best_mode;
++}
++
++/*
++ * The modes to try for a display, in order: the configured one, the one the
++ * kernel scans out now (it accepted that one), the preferred one.
++ */
++static GList *
++get_fallback_modes (MetaMonitorManager *manager,
++                    MetaMonitor        *monitor)
++{
++  MetaMonitorConfigManager *config_manager =
++    meta_monitor_manager_get_config_manager (manager);
++  MetaMonitorsConfig *config =
++    meta_monitor_config_manager_get_current (config_manager);
++  MetaMonitorSpec *monitor_spec = meta_monitor_get_spec (monitor);
++  GList *modes = NULL;
++  GList *l, *k;
++
++  for (l = config ? config->logical_monitor_configs : NULL; l; l = l->next)
++    {
++      MetaLogicalMonitorConfig *logical_monitor_config = l->data;
++
++      for (k = logical_monitor_config->monitor_configs; k; k = k->next)
++        {
++          MetaMonitorConfig *monitor_config = k->data;
++
++          if (meta_monitor_spec_equals (monitor_config->monitor_spec,
++                                        monitor_spec))
++            {
++              add_fallback_mode (&modes,
++                                 meta_monitor_get_mode_from_spec (monitor,
++                                                                  monitor_config->mode_spec));
++            }
++        }
++    }
++
++  add_fallback_mode (&modes, get_scanned_out_mode (monitor));
++  add_fallback_mode (&modes, meta_monitor_get_preferred_mode (monitor));
++
++  return modes;
++}
++
++static gboolean
++is_kms_monitor (MetaMonitor *monitor)
++{
++  return META_IS_OUTPUT_KMS (meta_monitor_get_main_output (monitor));
++}
++
++/*
++ * Built-in panel first (unless the lid is closed), then the other displays
++ * as the monitor manager lists them.
++ */
++static GList *
++get_fallback_monitors (MetaMonitorManager *manager)
++{
++  MetaBackend *backend = meta_monitor_manager_get_backend (manager);
++  gboolean lid_closed = meta_backend_is_lid_closed (backend);
++  GList *builtin = NULL;
++  GList *others = NULL;
++  GList *l;
++
++  for (l = meta_monitor_manager_get_monitors (manager); l; l = l->next)
++    {
++      MetaMonitor *monitor = l->data;
++
++      if (!is_kms_monitor (monitor) || meta_monitor_is_for_lease (monitor))
++        continue;
++
++      if (meta_monitor_is_builtin (monitor))
++        {
++          if (!lid_closed)
++            builtin = g_list_append (builtin, monitor);
++        }
++      else
++        {
++          others = g_list_append (others, monitor);
++        }
++    }
++
++  return g_list_concat (builtin, others);
++}
++
++static MetaMonitorsConfig *
++find_accepted_config (MetaMonitorManager *manager)
++{
++  MetaMonitorConfigManager *config_manager =
++    meta_monitor_manager_get_config_manager (manager);
++  g_autoptr (GList) monitors = NULL;
++  g_autoptr (GList) accepted_monitors = NULL;
++  g_autoptr (GList) accepted_modes = NULL;
++  gboolean untestable = FALSE;
++  GList *l;
++
++  monitors = get_fallback_monitors (manager);
++
++  for (l = monitors; l && !untestable; l = l->next)
++    {
++      MetaMonitor *monitor = l->data;
++      g_autoptr (GList) modes = NULL;
++      GList *k;
++
++      modes = get_fallback_modes (manager, monitor);
++
++      for (k = modes; k; k = k->next)
++        {
++          MetaMonitorMode *mode = k->data;
++          g_autoptr (MetaMonitorsConfig) config = NULL;
++          g_autoptr (GList) try_monitors = NULL;
++          g_autoptr (GList) try_modes = NULL;
++          ConfigTestResult result;
++
++          try_monitors = g_list_append (g_list_copy (accepted_monitors),
++                                        monitor);
++          try_modes = g_list_append (g_list_copy (accepted_modes), mode);
++
++          config =
++            meta_monitor_config_manager_create_for_monitor_modes (config_manager,
++                                                                  try_monitors,
++                                                                  try_modes);
++          if (!config)
++            continue;
++
++          result = test_monitors_config (manager, config);
++
++          meta_topic (META_DEBUG_KMS,
++                      "Fallback: %s in %s with %u other displays: %s",
++                      meta_monitor_get_connector (monitor),
++                      meta_monitor_mode_get_id (mode),
++                      g_list_length (accepted_monitors),
++                      result == CONFIG_TEST_ACCEPTED ? "accepted" :
++                      result == CONFIG_TEST_REJECTED ? "rejected" :
++                      "untestable");
++
++          if (result == CONFIG_TEST_REJECTED)
++            continue;
++
++          /*
++           * Without test-only mode sets, only one display is used, in the
++           * mode the kernel scans out if it scans one out: it accepted that.
++           */
++          if (result == CONFIG_TEST_UNTESTABLE)
++            {
++              untestable = TRUE;
++              if (accepted_monitors)
++                break;
++
++              if (get_scanned_out_mode (monitor))
++                mode = get_scanned_out_mode (monitor);
++            }
++
++          accepted_monitors = g_list_append (accepted_monitors, monitor);
++          accepted_modes = g_list_append (accepted_modes, mode);
++          break;
++        }
++    }
++
++  if (!accepted_monitors)
++    return NULL;
++
++  /* Virtual monitors need no mode set. */
++  for (l = meta_monitor_manager_get_monitors (manager); l; l = l->next)
++    {
++      MetaMonitor *monitor = l->data;
++      MetaMonitorMode *mode;
++
++      if (is_kms_monitor (monitor) || meta_monitor_is_for_lease (monitor))
++        continue;
++
++      mode = meta_monitor_get_current_mode (monitor);
++      if (!mode)
++        mode = meta_monitor_get_preferred_mode (monitor);
++      if (!mode)
++        continue;
++
++      accepted_monitors = g_list_append (accepted_monitors, monitor);
++      accepted_modes = g_list_append (accepted_modes, mode);
++    }
++
++  return meta_monitor_config_manager_create_for_monitor_modes (config_manager,
++                                                               accepted_monitors,
++                                                               accepted_modes);
++}
++
++static void
++apply_fallback_config (MetaMonitorManagerNative *manager_native)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  MetaMonitorManager *manager = META_MONITOR_MANAGER (manager_native);
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  g_autoptr (GError) error = NULL;
++
++  priv->recovery.fallback_applied = TRUE;
++
++  meta_kms_update_states_sync (kms_from_manager (manager));
++  meta_monitor_manager_read_current_state (manager);
++
++  config = find_accepted_config (manager);
++  if (!config)
++    {
++      g_warning ("Display configuration rejected by the kernel, "
++                 "no configuration it accepts was found");
++      priv->recovery.gave_up = TRUE;
++      return;
++    }
++
++  g_message ("Display configuration rejected by the kernel %d times, "
++             "using a fallback with %u displays",
++             priv->recovery.n_retries + 1,
++             g_list_length (config->logical_monitor_configs));
++
++  if (!meta_monitor_manager_apply_monitors_config (manager, config,
++                                                   META_MONITORS_CONFIG_METHOD_TEMPORARY,
++                                                   &error))
++    {
++      g_warning ("Failed to apply the fallback display configuration: %s",
++                 error->message);
++      priv->recovery.gave_up = TRUE;
++    }
++}
++
++static gboolean
++on_mode_set_recovery_timeout (gpointer user_data)
++{
++  MetaMonitorManagerNative *manager_native = user_data;
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  MetaMonitorManager *manager = META_MONITOR_MANAGER (manager_native);
++
++  priv->recovery.timeout_id = 0;
++
++  if (priv->recovery.n_retries < N_MODE_SET_RETRIES)
++    {
++      priv->recovery.n_retries++;
++
++      meta_topic (META_DEBUG_KMS,
++                  "Applying the monitor configuration again after a failed "
++                  "mode set (try %d of %d)",
++                  priv->recovery.n_retries,
++                  N_MODE_SET_RETRIES);
++
++      meta_kms_update_states_sync (kms_from_manager (manager));
++      meta_monitor_manager_reload (manager);
++    }
++  else
++    {
++      apply_fallback_config (manager_native);
++    }
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++on_kms_mode_set_result (MetaKms                  *kms,
++                        MetaKmsDevice            *kms_device,
++                        gboolean                  passed,
++                        MetaMonitorManagerNative *manager_native)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++  int n_retries = priv->recovery.n_retries;
++
++  if (passed)
++    {
++      if (!g_hash_table_remove (priv->recovery.failed_devices, kms_device))
++        return;
++
++      if (g_hash_table_size (priv->recovery.failed_devices) == 0)
++        {
++          meta_topic (META_DEBUG_KMS,
++                      "Mode set on %s passed after %d retries%s",
++                      meta_kms_device_get_path (kms_device),
++                      n_retries,
++                      priv->recovery.fallback_applied ? " and the fallback" : "");
++          reset_mode_set_recovery (manager_native);
++        }
++      return;
++    }
++
++  g_hash_table_add (priv->recovery.failed_devices, kms_device);
++
++  if (priv->recovery.gave_up)
++    return;
++
++  /* A retry is due already; this was a configuration applied meanwhile. */
++  if (priv->recovery.timeout_id)
++    return;
++
++  if (priv->recovery.fallback_applied)
++    {
++      g_warning ("The fallback display configuration was rejected too");
++      priv->recovery.gave_up = TRUE;
++      return;
++    }
++
++  if (n_retries < N_MODE_SET_RETRIES)
++    priv->recovery.retry_due_us = g_get_monotonic_time () +
++                                  mode_set_retry_delays_ms[n_retries] * 1000;
++  else
++    priv->recovery.retry_due_us = g_get_monotonic_time ();
++
++  meta_topic (META_DEBUG_KMS,
++              "Mode set on %s failed, %s",
++              meta_kms_device_get_path (kms_device),
++              n_retries < N_MODE_SET_RETRIES ?
++              "retrying" : "looking for a fallback configuration");
++
++  schedule_mode_set_recovery (manager_native);
++}
++
++static void
++on_udev_hotplug (MetaUdev                 *udev,
++                 GUdevDevice              *device,
++                 MetaMonitorManagerNative *manager_native)
++{
++  MetaMonitorManagerNativePrivate *priv =
++    meta_monitor_manager_native_get_instance_private (manager_native);
++
++  priv->recovery.last_hotplug_us = g_get_monotonic_time ();
++
++  /* After a fallback or giving up, a hotplug brings a fresh start. */
++  if (priv->recovery.gave_up || priv->recovery.fallback_applied)
++    {
++      g_clear_handle_id (&priv->recovery.timeout_id, g_source_remove);
++      priv->recovery.n_retries = 0;
++      priv->recovery.fallback_applied = FALSE;
++      priv->recovery.gave_up = FALSE;
++      return;
++    }
++
++  if (priv->recovery.timeout_id)
++    schedule_mode_set_recovery (manager_native);
++}
++
+ static void
+ meta_monitor_manager_native_connect_hotplug_handler (MetaMonitorManagerNative *manager_native)
+ {
+@@ -392,6 +1094,12 @@ meta_monitor_manager_native_connect_hotplug_handler (MetaMonitorManagerNative *m
+   priv->kms_resources_changed_handler_id =
+     g_signal_connect (kms, "resources-changed",
+                       G_CALLBACK (on_kms_resources_changed), manager);
++  priv->kms_mode_set_result_handler_id =
++    g_signal_connect (kms, "mode-set-result",
++                      G_CALLBACK (on_kms_mode_set_result), manager_native);
++  priv->udev_hotplug_handler_id =
++    g_signal_connect (meta_backend_get_udev (backend), "hotplug",
++                      G_CALLBACK (on_udev_hotplug), manager_native);
+ }
+ 
+ static void
+@@ -405,17 +1113,27 @@ meta_monitor_manager_native_disconnect_hotplug_handler (MetaMonitorManagerNative
+   MetaKms *kms = meta_backend_native_get_kms (backend_native);
+ 
+   g_clear_signal_handler (&priv->kms_resources_changed_handler_id, kms);
++  g_clear_signal_handler (&priv->kms_mode_set_result_handler_id, kms);
++  g_clear_signal_handler (&priv->udev_hotplug_handler_id,
++                          meta_backend_get_udev (backend));
+ }
+ 
+ void
+ meta_monitor_manager_native_pause (MetaMonitorManagerNative *manager_native)
+ {
+   meta_monitor_manager_native_disconnect_hotplug_handler (manager_native);
++  reset_mode_set_recovery (manager_native);
+ }
+ 
++/*
++ * The backend reads the KMS state again after this and applies the monitor
++ * configuration on it; a mode set that fails then is recovered from as any
++ * other.
++ */
+ void
+ meta_monitor_manager_native_resume (MetaMonitorManagerNative *manager_native)
+ {
++  reset_mode_set_recovery (manager_native);
+   meta_monitor_manager_native_connect_hotplug_handler (manager_native);
+ }
+ 
+@@ -600,6 +1318,8 @@ meta_monitor_manager_native_dispose (GObject *object)
+     meta_monitor_manager_native_get_instance_private (manager_native);
+ 
+   g_clear_handle_id (&priv->rebuild_virtual_idle_id, g_source_remove);
++  g_clear_handle_id (&priv->recovery.timeout_id, g_source_remove);
++  g_clear_pointer (&priv->recovery.failed_devices, g_hash_table_unref);
+   g_clear_pointer (&priv->crtc_gamma_cache, g_hash_table_unref);
+ 
+   G_OBJECT_CLASS (meta_monitor_manager_native_parent_class)->dispose (object);
+@@ -673,6 +1393,7 @@ meta_monitor_manager_native_init (MetaMonitorManagerNative *manager_native)
+     meta_monitor_manager_native_get_instance_private (manager_native);
+ 
+   priv->needs_outputs = TRUE;
++  priv->recovery.failed_devices = g_hash_table_new (NULL, NULL);
+ }
+ 
+ static void
+diff --git a/src/tests/drm-mock/drm-mock.c b/src/tests/drm-mock/drm-mock.c
+index 0f18fd7..0df61aa 100644
+--- a/src/tests/drm-mock/drm-mock.c
++++ b/src/tests/drm-mock/drm-mock.c
+@@ -28,6 +28,7 @@
+ #include <dlfcn.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#include <string.h>
+ 
+ typedef struct _DrmMockResourceFilter
+ {
+@@ -38,6 +39,28 @@ typedef struct _DrmMockResourceFilter
+ static GList *queued_errors[DRM_MOCK_N_CALLS];
+ static DrmMockResourceFilter *resource_filters[DRM_MOCK_N_CALL_FILTERS];
+ 
++/*
++ * A mode the kernel rejects: any commit, test-only or not, that sets a mode
++ * of this size fails, as when the driver's atomic check rejects it. Mode blobs
++ * and the properties added to each atomic request are tracked to see which
++ * mode an atomic commit sets.
++ */
++static GMutex rejected_mode_mutex;
++static struct {
++  int hdisplay;
++  int vdisplay;
++  int error_number;
++  int n_rejected;
++} rejected_mode;
++static GHashTable *mode_blobs;
++static GHashTable *atomic_reqs;
++
++typedef struct _DrmMockAtomicProp
++{
++  uint32_t property_id;
++  uint64_t value;
++} DrmMockAtomicProp;
++
+ static int
+ maybe_mock_error (DrmMockCall call)
+ {
+@@ -95,13 +118,206 @@ FunctionName args_type \
+   return ret; \
+ }
+ 
+-MOCK_FUNCTION (drmModeAtomicCommit,
+-               DRM_MOCK_CALL_ATOMIC_COMMIT,
+-               (int                  fd,
+-                drmModeAtomicReqPtr  req,
+-                uint32_t             flags,
+-                void                *user_data),
+-               (fd, req, flags, user_data))
++static gboolean
++is_rejected_mode_size (int hdisplay,
++                       int vdisplay)
++{
++  return rejected_mode.error_number != 0 &&
++         rejected_mode.hdisplay == hdisplay &&
++         rejected_mode.vdisplay == vdisplay;
++}
++
++static gboolean
++is_mode_id_property (int      fd,
++                     uint32_t property_id)
++{
++  static drmModePropertyPtr (* real_get_property) (int, uint32_t);
++  static void (* real_free_property) (drmModePropertyPtr);
++  drmModePropertyPtr prop;
++  gboolean is_mode_id;
++
++  if (G_UNLIKELY (!real_get_property))
++    {
++      real_get_property = dlsym (RTLD_NEXT, "drmModeGetProperty");
++      real_free_property = dlsym (RTLD_NEXT, "drmModeFreeProperty");
++    }
++
++  prop = real_get_property (fd, property_id);
++  if (!prop)
++    return FALSE;
++
++  is_mode_id = strcmp (prop->name, "MODE_ID") == 0;
++  real_free_property (prop);
++
++  return is_mode_id;
++}
++
++static int
++maybe_reject_atomic_commit (int                 fd,
++                            drmModeAtomicReqPtr req)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&rejected_mode_mutex);
++  GArray *props;
++  unsigned int i;
++
++  if (rejected_mode.error_number == 0 || !atomic_reqs || !mode_blobs)
++    return 0;
++
++  props = g_hash_table_lookup (atomic_reqs, req);
++  if (!props)
++    return 0;
++
++  for (i = 0; i < props->len; i++)
++    {
++      DrmMockAtomicProp *prop = &g_array_index (props, DrmMockAtomicProp, i);
++      drmModeModeInfo *mode;
++
++      if (prop->value == 0 || prop->value > G_MAXUINT32)
++        continue;
++
++      mode = g_hash_table_lookup (mode_blobs,
++                                  GUINT_TO_POINTER ((uint32_t) prop->value));
++      if (!mode || !is_rejected_mode_size (mode->hdisplay, mode->vdisplay))
++        continue;
++
++      if (!is_mode_id_property (fd, prop->property_id))
++        continue;
++
++      rejected_mode.n_rejected++;
++      errno = rejected_mode.error_number;
++      return -rejected_mode.error_number;
++    }
++
++  return 0;
++}
++
++DRM_MOCK_EXPORT int
++drmModeAtomicCommit (int                  fd,
++                     drmModeAtomicReqPtr  req,
++                     uint32_t             flags,
++                     void                *user_data)
++{
++  static int (* real_function) (int, drmModeAtomicReqPtr, uint32_t, void *);
++  int ret;
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeAtomicCommit");
++
++  ret = maybe_mock_error (DRM_MOCK_CALL_ATOMIC_COMMIT);
++  if (ret != 0)
++    return ret;
++
++  ret = maybe_reject_atomic_commit (fd, req);
++  if (ret != 0)
++    return ret;
++
++  return real_function (fd, req, flags, user_data);
++}
++
++DRM_MOCK_EXPORT int
++drmModeAtomicAddProperty (drmModeAtomicReqPtr req,
++                          uint32_t            object_id,
++                          uint32_t            property_id,
++                          uint64_t            value)
++{
++  static int (* real_function) (drmModeAtomicReqPtr, uint32_t, uint32_t,
++                                uint64_t);
++  int ret;
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeAtomicAddProperty");
++
++  ret = real_function (req, object_id, property_id, value);
++  if (ret >= 0)
++    {
++      g_autoptr (GMutexLocker) locker =
++        g_mutex_locker_new (&rejected_mode_mutex);
++      DrmMockAtomicProp prop = { property_id, value };
++      GArray *props;
++
++      if (!atomic_reqs)
++        atomic_reqs = g_hash_table_new_full (NULL, NULL, NULL,
++                                             (GDestroyNotify) g_array_unref);
++
++      props = g_hash_table_lookup (atomic_reqs, req);
++      if (!props)
++        {
++          props = g_array_new (FALSE, FALSE, sizeof (DrmMockAtomicProp));
++          g_hash_table_insert (atomic_reqs, req, props);
++        }
++      g_array_append_val (props, prop);
++    }
++
++  return ret;
++}
++
++DRM_MOCK_EXPORT void
++drmModeAtomicFree (drmModeAtomicReqPtr req)
++{
++  static void (* real_function) (drmModeAtomicReqPtr);
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeAtomicFree");
++
++  if (req)
++    {
++      g_autoptr (GMutexLocker) locker =
++        g_mutex_locker_new (&rejected_mode_mutex);
++
++      if (atomic_reqs)
++        g_hash_table_remove (atomic_reqs, req);
++    }
++
++  real_function (req);
++}
++
++DRM_MOCK_EXPORT int
++drmModeCreatePropertyBlob (int         fd,
++                           const void *data,
++                           size_t      size,
++                           uint32_t   *id)
++{
++  static int (* real_function) (int, const void *, size_t, uint32_t *);
++  int ret;
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeCreatePropertyBlob");
++
++  ret = real_function (fd, data, size, id);
++  if (ret == 0 && size == sizeof (drmModeModeInfo))
++    {
++      g_autoptr (GMutexLocker) locker =
++        g_mutex_locker_new (&rejected_mode_mutex);
++
++      if (!mode_blobs)
++        mode_blobs = g_hash_table_new_full (NULL, NULL, NULL, g_free);
++
++      g_hash_table_replace (mode_blobs, GUINT_TO_POINTER (*id),
++                            g_memdup2 (data, size));
++    }
++
++  return ret;
++}
++
++DRM_MOCK_EXPORT int
++drmModeDestroyPropertyBlob (int      fd,
++                            uint32_t id)
++{
++  static int (* real_function) (int, uint32_t);
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeDestroyPropertyBlob");
++
++  {
++    g_autoptr (GMutexLocker) locker =
++      g_mutex_locker_new (&rejected_mode_mutex);
++
++    if (mode_blobs)
++      g_hash_table_remove (mode_blobs, GUINT_TO_POINTER (id));
++  }
++
++  return real_function (fd, id);
++}
+ 
+ MOCK_FUNCTION (drmModePageFlip,
+                DRM_MOCK_CALL_PAGE_FLIP,
+@@ -112,17 +328,42 @@ MOCK_FUNCTION (drmModePageFlip,
+                 void     *user_data),
+                (fd, crtc_id, fb_id, flags, user_data))
+ 
+-MOCK_FUNCTION (drmModeSetCrtc,
+-               DRM_MOCK_CALL_SET_CRTC,
+-               (int                 fd,
++DRM_MOCK_EXPORT int
++drmModeSetCrtc (int                 fd,
+                 uint32_t            crtc_id,
+                 uint32_t            fb_id,
+                 uint32_t            x,
+                 uint32_t            y,
+                 uint32_t           *connectors,
+                 int                 count,
+-                drmModeModeInfoPtr  mode),
+-               (fd, crtc_id, fb_id, x, y, connectors, count, mode))
++                drmModeModeInfoPtr  mode)
++{
++  static int (* real_function) (int, uint32_t, uint32_t, uint32_t, uint32_t,
++                                uint32_t *, int, drmModeModeInfoPtr);
++  int ret;
++
++  if (G_UNLIKELY (!real_function))
++    real_function = dlsym (RTLD_NEXT, "drmModeSetCrtc");
++
++  ret = maybe_mock_error (DRM_MOCK_CALL_SET_CRTC);
++  if (ret != 0)
++    return ret;
++
++  if (mode)
++    {
++      g_autoptr (GMutexLocker) locker =
++        g_mutex_locker_new (&rejected_mode_mutex);
++
++      if (is_rejected_mode_size (mode->hdisplay, mode->vdisplay))
++        {
++          rejected_mode.n_rejected++;
++          errno = rejected_mode.error_number;
++          return -rejected_mode.error_number;
++        }
++    }
++
++  return real_function (fd, crtc_id, fb_id, x, y, connectors, count, mode);
++}
+ 
+ MOCK_FILTER_FUNCTION (drmModeGetConnector,
+                       DRM_MOCK_CALL_FILTER_GET_CONNECTOR,
+@@ -165,3 +406,32 @@ drm_mock_unset_resource_filter (DrmMockCallFilter call_filter)
+   old_filter = resource_filters[call_filter];
+   g_atomic_pointer_set (&resource_filters[call_filter], NULL);
+ }
++
++void
++drm_mock_set_rejected_mode (int hdisplay,
++                            int vdisplay,
++                            int error_number)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&rejected_mode_mutex);
++
++  rejected_mode.hdisplay = hdisplay;
++  rejected_mode.vdisplay = vdisplay;
++  rejected_mode.error_number = error_number;
++  rejected_mode.n_rejected = 0;
++}
++
++void
++drm_mock_unset_rejected_mode (void)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&rejected_mode_mutex);
++
++  rejected_mode.error_number = 0;
++}
++
++int
++drm_mock_get_n_rejected_mode_commits (void)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&rejected_mode_mutex);
++
++  return rejected_mode.n_rejected;
++}
+diff --git a/src/tests/drm-mock/drm-mock.h b/src/tests/drm-mock/drm-mock.h
+index 3bc111f..8ad319f 100644
+--- a/src/tests/drm-mock/drm-mock.h
++++ b/src/tests/drm-mock/drm-mock.h
+@@ -60,3 +60,14 @@ void drm_mock_set_resource_filter (DrmMockCallFilter         call_filter,
+ 
+ DRM_MOCK_EXPORT
+ void drm_mock_unset_resource_filter (DrmMockCallFilter call_filter);
++
++DRM_MOCK_EXPORT
++void drm_mock_set_rejected_mode (int hdisplay,
++                                 int vdisplay,
++                                 int error_number);
++
++DRM_MOCK_EXPORT
++void drm_mock_unset_rejected_mode (void);
++
++DRM_MOCK_EXPORT
++int drm_mock_get_n_rejected_mode_commits (void);
+diff --git a/src/tests/native-kms-render.c b/src/tests/native-kms-render.c
+index 672679c..6896971 100644
+--- a/src/tests/native-kms-render.c
++++ b/src/tests/native-kms-render.c
+@@ -18,8 +18,13 @@
+ 
+ #include "config.h"
+ 
++#include <errno.h>
++#include <string.h>
+ #include <xf86drmMode.h>
+ 
++#include "backends/meta-monitor-config-manager.h"
++#include "backends/meta-monitor-config-utils.h"
++#include "backends/meta-monitor-private.h"
+ #include "backends/native/meta-backend-native-private.h"
+ #include "backends/native/meta-crtc-kms.h"
+ #include "backends/native/meta-device-pool.h"
+@@ -676,6 +681,433 @@ meta_test_kms_render_empty_config (void)
+   g_assert_cmpuint (g_list_length (logical_monitors), ==, 1);
+ }
+ 
++
++/*
++ * Failed mode sets. The kernel rejects a mode (drm-mock fails every commit,
++ * test-only or not, that sets it), as a driver does when its atomic check
++ * finds the link of a display that is bouncing its hotplug line unusable.
++ */
++
++typedef struct
++{
++  GLogLevelFlags old_always_fatal;
++  guint handler_id;
++  int n_kms_failures;
++  int n_unexpected;
++} KmsFailureLog;
++
++static gboolean
++is_kms_failure_message (const char *message)
++{
++  const char *kms_failure_messages[] = {
++    "Failed to post KMS update",
++    "Page flip failed",
++    "Page flip discarded",
++    "Unexpected non-NULL onscreen_native->next_frame",
++  };
++  int i;
++
++  for (i = 0; i < G_N_ELEMENTS (kms_failure_messages); i++)
++    {
++      if (strstr (message, kms_failure_messages[i]))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static void
++kms_failure_log_handler (const char     *log_domain,
++                         GLogLevelFlags  log_level,
++                         const char     *message,
++                         gpointer        user_data)
++{
++  KmsFailureLog *log = user_data;
++
++  if (is_kms_failure_message (message))
++    {
++      log->n_kms_failures++;
++      return;
++    }
++
++  log->n_unexpected++;
++  g_log_default_handler (log_domain, log_level, message, NULL);
++}
++
++/*
++ * Rejected commits log warnings, as many as there are frames until the
++ * picture comes back. Count them instead of failing on them; any other
++ * warning still fails the test.
++ */
++static void
++kms_failure_log_begin (KmsFailureLog *log)
++{
++  *log = (KmsFailureLog) { 0 };
++  log->old_always_fatal =
++    g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
++  log->handler_id = g_log_set_handler ("libmutter", G_LOG_LEVEL_WARNING,
++                                       kms_failure_log_handler, log);
++}
++
++static void
++kms_failure_log_end (KmsFailureLog *log)
++{
++  g_log_remove_handler ("libmutter", log->handler_id);
++  g_log_set_always_fatal (log->old_always_fatal);
++  g_assert_cmpint (log->n_kms_failures, >, 0);
++  g_assert_cmpint (log->n_unexpected, ==, 0);
++}
++
++typedef struct
++{
++  int width;
++  int height;
++  uint32_t mm_width;
++  gboolean found;
++} OnlyModeFilter;
++
++static void
++only_mode_connector_filter (gpointer resource,
++                            gpointer user_data)
++{
++  drmModeConnector *drm_connector = resource;
++  OnlyModeFilter *filter = user_data;
++  int i;
++
++  if (!drm_connector || drm_connector->connection != DRM_MODE_CONNECTED)
++    return;
++
++  for (i = 0; i < drm_connector->count_modes; i++)
++    {
++      drmModeModeInfo mode = drm_connector->modes[i];
++
++      if (mode.hdisplay != filter->width || mode.vdisplay != filter->height)
++        continue;
++
++      mode.type |= DRM_MODE_TYPE_PREFERRED;
++      drm_connector->modes[0] = mode;
++      drm_connector->count_modes = 1;
++      drm_connector->mmWidth = filter->mm_width;
++      filter->found = TRUE;
++      return;
++    }
++}
++
++static void
++emulate_udev_hotplug (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaUdev *udev = meta_backend_get_udev (backend);
++  g_autoptr (GUdevDevice) udev_device = NULL;
++
++  udev_device = meta_get_test_udev_device (udev);
++  g_signal_emit_by_name (udev, "hotplug", udev_device);
++}
++
++static gboolean
++set_true_cb (gpointer user_data)
++{
++  gboolean *done = user_data;
++
++  *done = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++static void
++iterate_for (int64_t timeout_us)
++{
++  int64_t end_us = g_get_monotonic_time () + timeout_us;
++  guint timeout_id;
++  gboolean timed_out = FALSE;
++
++  timeout_id = g_timeout_add (timeout_us / 1000, set_true_cb,
++                              &timed_out);
++  while (!timed_out && g_get_monotonic_time () < end_us)
++    g_main_context_iteration (NULL, TRUE);
++  if (!timed_out)
++    g_source_remove (timeout_id);
++}
++
++static gboolean
++wait_for_rejected_commits (int     n_rejected,
++                           int64_t timeout_us)
++{
++  int64_t end_us = g_get_monotonic_time () + timeout_us;
++
++  while (drm_mock_get_n_rejected_mode_commits () < n_rejected)
++    {
++      if (g_get_monotonic_time () > end_us)
++        return FALSE;
++      iterate_for (10 * G_USEC_PER_SEC / 1000);
++    }
++
++  return TRUE;
++}
++
++typedef struct
++{
++  gboolean presented;
++} PresentWatch;
++
++static void
++on_presented_vsync (ClutterStage     *stage,
++                    ClutterStageView *stage_view,
++                    ClutterFrameInfo *frame_info,
++                    PresentWatch     *watch)
++{
++  if (frame_info->flags & CLUTTER_FRAME_INFO_FLAG_VSYNC)
++    watch->presented = TRUE;
++}
++
++static void
++get_kernel_crtc_mode (MetaKmsCrtc *kms_crtc,
++                      int         *width,
++                      int         *height)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaBackendNative *backend_native = META_BACKEND_NATIVE (backend);
++  MetaDevicePool *device_pool =
++    meta_backend_native_get_device_pool (backend_native);
++  MetaKmsDevice *kms_device = meta_kms_crtc_get_device (kms_crtc);
++  g_autoptr (GError) error = NULL;
++  MetaDeviceFile *device_file;
++  drmModeCrtc *drm_crtc;
++
++  device_file = meta_device_pool_open (device_pool,
++                                       meta_kms_device_get_path (kms_device),
++                                       META_DEVICE_FILE_FLAG_TAKE_CONTROL,
++                                       &error);
++  g_assert_no_error (error);
++
++  drm_crtc = drmModeGetCrtc (meta_device_file_get_fd (device_file),
++                             meta_kms_crtc_get_id (kms_crtc));
++  g_assert_nonnull (drm_crtc);
++  *width = drm_crtc->mode_valid ? drm_crtc->mode.hdisplay : 0;
++  *height = drm_crtc->mode_valid ? drm_crtc->mode.vdisplay : 0;
++  drmModeFreeCrtc (drm_crtc);
++
++  meta_device_file_release (device_file);
++}
++
++/*
++ * The outputs present again: the one view scans out through a CRTC whose
++ * mode in the kernel is the mode mutter configured for it, and frames are
++ * presented on vsync.
++ */
++static gboolean
++is_presenting_configured_mode (int *width,
++                               int *height)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaRenderer *renderer = meta_backend_get_renderer (backend);
++  ClutterActor *stage = meta_backend_get_stage (backend);
++  GList *views = meta_renderer_get_views (renderer);
++  CoglFramebuffer *framebuffer;
++  MetaCrtc *crtc;
++  const MetaCrtcConfig *crtc_config;
++  const MetaCrtcModeInfo *mode_info;
++  MetaKmsCrtc *kms_crtc;
++  PresentWatch watch = { 0 };
++  gulong handler_id;
++  int64_t end_us;
++  int kernel_width, kernel_height;
++
++  if (g_list_length (views) != 1)
++    return FALSE;
++
++  framebuffer = clutter_stage_view_get_onscreen (views->data);
++  crtc = meta_onscreen_native_get_crtc (META_ONSCREEN_NATIVE (framebuffer));
++  crtc_config = meta_crtc_get_config (crtc);
++  if (!crtc_config)
++    return FALSE;
++
++  mode_info = meta_crtc_mode_get_info (crtc_config->mode);
++  kms_crtc = meta_crtc_kms_get_kms_crtc (META_CRTC_KMS (crtc));
++
++  handler_id = g_signal_connect (stage, "presented",
++                                 G_CALLBACK (on_presented_vsync), &watch);
++  clutter_actor_queue_redraw (stage);
++  end_us = g_get_monotonic_time () + G_USEC_PER_SEC / 2;
++  while (!watch.presented && g_get_monotonic_time () < end_us)
++    iterate_for (10 * G_USEC_PER_SEC / 1000);
++  g_signal_handler_disconnect (stage, handler_id);
++
++  get_kernel_crtc_mode (kms_crtc, &kernel_width, &kernel_height);
++  *width = kernel_width;
++  *height = kernel_height;
++
++  return watch.presented &&
++         kernel_width == mode_info->width &&
++         kernel_height == mode_info->height;
++}
++
++static gboolean
++wait_until_presenting_configured_mode (int64_t  timeout_us,
++                                       int     *width,
++                                       int     *height)
++{
++  int64_t end_us = g_get_monotonic_time () + timeout_us;
++
++  while (g_get_monotonic_time () < end_us)
++    {
++      if (is_presenting_configured_mode (width, height))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++/*
++ * A display bounces its hotplug line: each time it comes back, the mode set
++ * that adds it fails, twice 0.27 s apart, with a hotplug in between. When
++ * the bounce is over no further hotplug comes. The mode set must be retried
++ * and pass, and the outputs must present again in the mode that was set.
++ */
++static void
++meta_test_kms_render_mode_set_hotplug_bounce (void)
++{
++  OnlyModeFilter filter = {
++    .width = 1280,
++    .height = 720,
++    .mm_width = 300,
++  };
++  KmsFailureLog failure_log;
++  int n_rejected;
++  int width, height;
++
++  g_assert_true (wait_until_presenting_configured_mode (2 * G_USEC_PER_SEC,
++                                                        &width, &height));
++  g_assert_false (width == filter.width && height == filter.height);
++
++  kms_failure_log_begin (&failure_log);
++
++  drm_mock_set_rejected_mode (filter.width, filter.height, EINVAL);
++  drm_mock_set_resource_filter (DRM_MOCK_CALL_FILTER_GET_CONNECTOR,
++                                only_mode_connector_filter, &filter);
++
++  emulate_udev_hotplug ();
++  g_assert_true (filter.found);
++  g_assert_true (wait_for_rejected_commits (1, G_USEC_PER_SEC));
++
++  iterate_for (270 * G_USEC_PER_SEC / 1000);
++
++  n_rejected = drm_mock_get_n_rejected_mode_commits ();
++  filter.mm_width += 10;
++  emulate_udev_hotplug ();
++  g_assert_true (wait_for_rejected_commits (n_rejected + 1, G_USEC_PER_SEC));
++
++  /* The link is usable again; nothing reports it. */
++  drm_mock_unset_rejected_mode ();
++
++  g_assert_true (wait_until_presenting_configured_mode (6 * G_USEC_PER_SEC,
++                                                        &width, &height));
++  g_assert_cmpint (width, ==, filter.width);
++  g_assert_cmpint (height, ==, filter.height);
++
++  drm_mock_unset_resource_filter (DRM_MOCK_CALL_FILTER_GET_CONNECTOR);
++  emulate_udev_hotplug ();
++  g_assert_true (wait_until_presenting_configured_mode (2 * G_USEC_PER_SEC,
++                                                        &width, &height));
++
++  kms_failure_log_end (&failure_log);
++}
++
++static MetaMonitorMode *
++find_other_monitor_mode (MetaMonitor *monitor,
++                         int          not_width,
++                         int          not_height)
++{
++  const int sizes[][2] = { { 800, 600 }, { 1024, 768 } };
++  int i;
++
++  for (i = 0; i < G_N_ELEMENTS (sizes); i++)
++    {
++      GList *l;
++
++      if (sizes[i][0] == not_width && sizes[i][1] == not_height)
++        continue;
++
++      for (l = meta_monitor_get_modes (monitor); l; l = l->next)
++        {
++          MetaMonitorMode *mode = l->data;
++          int width, height;
++
++          meta_monitor_mode_get_resolution (mode, &width, &height);
++          if (width == sizes[i][0] && height == sizes[i][1])
++            return mode;
++        }
++    }
++
++  return NULL;
++}
++
++/*
++ * The kernel keeps rejecting the configured mode. After the bounded retries,
++ * a configuration the kernel accepts is found with test-only commits and
++ * used: the mode the output still scans out.
++ */
++static void
++meta_test_kms_render_mode_set_fallback (void)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (backend);
++  MetaMonitorConfigManager *config_manager =
++    meta_monitor_manager_get_config_manager (monitor_manager);
++  g_autoptr (MetaMonitorsConfig) config = NULL;
++  MetaLogicalMonitorConfig *logical_monitor_config;
++  MetaMonitorConfig *monitor_config;
++  MetaMonitor *monitor;
++  MetaMonitorMode *rejected_mode;
++  g_autoptr (GError) error = NULL;
++  KmsFailureLog failure_log;
++  int width, height;
++  int rejected_width, rejected_height;
++
++  g_assert_true (wait_until_presenting_configured_mode (2 * G_USEC_PER_SEC,
++                                                        &width, &height));
++
++  monitor = meta_monitor_manager_get_monitors (monitor_manager)->data;
++  rejected_mode = find_other_monitor_mode (monitor, width, height);
++  g_assert_nonnull (rejected_mode);
++  meta_monitor_mode_get_resolution (rejected_mode,
++                                    &rejected_width, &rejected_height);
++
++  config =
++    meta_monitors_config_copy (meta_monitor_config_manager_get_current (config_manager));
++  g_assert_cmpuint (g_list_length (config->logical_monitor_configs), ==, 1);
++  logical_monitor_config = config->logical_monitor_configs->data;
++  logical_monitor_config->scale = 1.0f;
++  logical_monitor_config->layout.width = rejected_width;
++  logical_monitor_config->layout.height = rejected_height;
++  monitor_config = logical_monitor_config->monitor_configs->data;
++  g_free (monitor_config->mode_spec);
++  monitor_config->mode_spec =
++    g_memdup2 (meta_monitor_mode_get_spec (rejected_mode),
++               sizeof (MetaMonitorModeSpec));
++
++  kms_failure_log_begin (&failure_log);
++
++  drm_mock_set_rejected_mode (rejected_width, rejected_height, EINVAL);
++
++  meta_monitor_manager_apply_monitors_config (monitor_manager, config,
++                                              META_MONITORS_CONFIG_METHOD_TEMPORARY,
++                                              &error);
++  g_assert_no_error (error);
++  g_assert_true (wait_for_rejected_commits (1, G_USEC_PER_SEC));
++
++  g_assert_true (wait_until_presenting_configured_mode (8 * G_USEC_PER_SEC,
++                                                        &width, &height));
++  g_assert_false (width == rejected_width && height == rejected_height);
++
++  drm_mock_unset_rejected_mode ();
++  meta_monitor_manager_reload (monitor_manager);
++  g_assert_true (wait_until_presenting_configured_mode (2 * G_USEC_PER_SEC,
++                                                        &width, &height));
++
++  kms_failure_log_end (&failure_log);
++}
++
+ static void
+ init_tests (void)
+ {
+@@ -691,6 +1123,10 @@ init_tests (void)
+                    meta_test_kms_render_client_scanout_inhibit);
+   g_test_add_func ("/backends/native/kms/render/empty-config",
+                    meta_test_kms_render_empty_config);
++  g_test_add_func ("/backends/native/kms/render/mode-set-hotplug-bounce",
++                   meta_test_kms_render_mode_set_hotplug_bounce);
++  g_test_add_func ("/backends/native/kms/render/mode-set-fallback",
++                   meta_test_kms_render_mode_set_fallback);
+ }
+ 
+ int
+diff --git a/src/tests/native-kms-updates.c b/src/tests/native-kms-updates.c
+index 8211704..d5f9eff 100644
+--- a/src/tests/native-kms-updates.c
++++ b/src/tests/native-kms-updates.c
+@@ -855,15 +855,29 @@ meta_test_kms_update_feedback (void)
+ }
+ 
+ 
++typedef struct
++{
++  int n_full_changes;
++  int n_failed_mode_sets;
++} FailedModeSetCounts;
++
+ static void
+ on_resources_changed (MetaKms                *kms,
+                       MetaKmsResourceChanges  changes,
+-                      gpointer                user_data)
++                      FailedModeSetCounts    *counts)
+ {
+-  int *n_full_changes = user_data;
+-
+   if (changes == META_KMS_RESOURCE_CHANGE_FULL)
+-    (*n_full_changes)++;
++    counts->n_full_changes++;
++}
++
++static void
++on_mode_set_result (MetaKms             *kms,
++                    MetaKmsDevice       *device,
++                    gboolean             passed,
++                    FailedModeSetCounts *counts)
++{
++  if (!passed)
++    counts->n_failed_mode_sets++;
+ }
+ 
+ static void
+@@ -894,8 +908,8 @@ post_crtc_off (MetaKmsDevice *device,
+ 
+ /*
+  * A mode set the kernel rejects leaves the state as it was: the CRTC stays
+- * on with its connector. The first failure asks for the configuration to be
+- * applied again (a full resource change), a second one in a row does not.
++ * on with its connector. Each failure is reported as such; none is reported
++ * as a resource change, which would apply the configuration again at once.
+  */
+ static void
+ meta_test_kms_update_failed_mode_set (void)
+@@ -908,8 +922,8 @@ meta_test_kms_update_failed_mode_set (void)
+   MetaKmsUpdate *update;
+   g_autoptr (MetaDrmBuffer) buffer = NULL;
+   g_autoptr (MetaKmsFeedback) feedback = NULL;
+-  int n_full_changes = 0;
+-  gulong handler_id;
++  FailedModeSetCounts counts = { 0 };
++  gulong handler_id, result_handler_id;
+ 
+   device = meta_get_test_kms_device (test_context);
+   crtc = meta_get_test_kms_crtc (device);
+@@ -929,7 +943,10 @@ meta_test_kms_update_failed_mode_set (void)
+ 
+   handler_id = g_signal_connect (kms, "resources-changed",
+                                  G_CALLBACK (on_resources_changed),
+-                                 &n_full_changes);
++                                 &counts);
++  result_handler_id = g_signal_connect (kms, "mode-set-result",
++                                        G_CALLBACK (on_mode_set_result),
++                                        &counts);
+ 
+   queue_commit_error (device, EINVAL);
+   g_assert_cmpint (post_crtc_off (device, crtc),
+@@ -941,7 +958,8 @@ meta_test_kms_update_failed_mode_set (void)
+   g_assert_cmpuint (meta_kms_connector_get_current_state (connector)->current_crtc_id,
+                     ==,
+                     meta_kms_crtc_get_id (crtc));
+-  g_assert_cmpint (n_full_changes, ==, 1);
++  g_assert_cmpint (counts.n_failed_mode_sets, ==, 1);
++  g_assert_cmpint (counts.n_full_changes, ==, 0);
+ 
+   queue_commit_error (device, EINVAL);
+   g_assert_cmpint (post_crtc_off (device, crtc),
+@@ -950,9 +968,11 @@ meta_test_kms_update_failed_mode_set (void)
+   meta_thread_flush_callbacks (META_THREAD (kms));
+ 
+   g_assert_true (meta_kms_crtc_get_current_state (crtc)->is_active);
+-  g_assert_cmpint (n_full_changes, ==, 1);
++  g_assert_cmpint (counts.n_failed_mode_sets, ==, 2);
++  g_assert_cmpint (counts.n_full_changes, ==, 0);
+ 
+   g_signal_handler_disconnect (kms, handler_id);
++  g_signal_handler_disconnect (kms, result_handler_id);
+ }
+ 
+ static void
