@@ -25,7 +25,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Background activity (`src/luma-background`) | `luma-background` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
-| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Windows & Workspaces) |
+| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Appearance, Windows & Workspaces) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.
