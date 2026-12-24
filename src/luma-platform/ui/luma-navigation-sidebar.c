@@ -336,6 +336,18 @@ static void speak(LumaNavigationRow *self) {
   g_autofree char *text = subtitle != NULL && *subtitle ? g_strdup_printf("%s, %s", title, subtitle) : g_strdup(title);
   luma_ui_set_accessible_label(GTK_WIDGET(self), text);
 }
+/* A text that doesn't fit is told in full on hover; otherwise the row's own tooltip, if any, shows. */
+static gboolean cut_text_tooltip(GtkLabel *label, int x G_GNUC_UNUSED, int y G_GNUC_UNUSED, gboolean keyboard G_GNUC_UNUSED,
+                                 GtkTooltip *tooltip, LumaNavigationRow *self) {
+  if (self->tv || !pango_layout_is_ellipsized(gtk_label_get_layout(label))) return FALSE;
+  gtk_tooltip_set_text(tooltip, gtk_label_get_text(label));
+  return TRUE;
+}
+static void shorten(LumaNavigationRow *self, GtkWidget *label) {
+  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  gtk_widget_set_has_tooltip(label, TRUE);
+  g_signal_connect(label, "query-tooltip", G_CALLBACK(cut_text_tooltip), self);
+}
 static void luma_navigation_row_init(LumaNavigationRow *self) {
   gtk_widget_add_css_class(GTK_WIDGET(self), "luma-navigation-row");
   gtk_widget_add_css_class(GTK_WIDGET(self), "lumaui-row");
@@ -351,7 +363,7 @@ static void luma_navigation_row_init(LumaNavigationRow *self) {
   gtk_widget_add_css_class(first, "lumaui-row-first");
   self->title = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(self->title), 0);
-  gtk_label_set_ellipsize(GTK_LABEL(self->title), PANGO_ELLIPSIZE_END);
+  shorten(self, self->title);
   gtk_widget_set_hexpand(self->title, TRUE);
   gtk_widget_add_css_class(self->title, "luma-navigation-title");
   gtk_widget_add_css_class(self->title, "lumaui-row-title");
@@ -359,7 +371,7 @@ static void luma_navigation_row_init(LumaNavigationRow *self) {
   self->meta = gtk_label_new("");
   gtk_widget_add_css_class(self->meta, "lumaui-row-meta");
   /* A value at the row's end is short (v70 .cfside .si em: at most 92 wide) and ellipsizes. */
-  gtk_label_set_ellipsize(GTK_LABEL(self->meta), PANGO_ELLIPSIZE_END);
+  shorten(self, self->meta);
   gtk_label_set_max_width_chars(GTK_LABEL(self->meta), 16);
   gtk_widget_set_visible(self->meta, FALSE);
   gtk_box_append(GTK_BOX(first), self->meta);
@@ -367,6 +379,7 @@ static void luma_navigation_row_init(LumaNavigationRow *self) {
   gtk_widget_add_css_class(second, "lumaui-row-second");
   self->subtitle = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(self->subtitle), 0);
+  shorten(self, self->subtitle);
   gtk_widget_set_hexpand(self->subtitle, TRUE);
   gtk_widget_add_css_class(self->subtitle, "luma-navigation-subtitle");
   gtk_widget_add_css_class(self->subtitle, "lumaui-row-subtitle");
