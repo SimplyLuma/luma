@@ -196,6 +196,7 @@ class PhoneWindow(AppWindow):
         self.pending_search = os.environ.get("LUMA_PHONE_FIXTURE_SEARCH", "") if self.fixture else ""
         self.capability_ready = bool(self.fixture)
         self.requested_address = ""
+        self.failed_emergency = ("", "")  # the number and what to do now; stays on the pad with it
         self.capability = PhoneCapability(bool(self.fixture), "Connecting to phone…")
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-read")
         super().__init__(application=application, app_id=APP_ID, title="Phone", icon_name="org.projectluma.Phone",
@@ -891,7 +892,10 @@ class PhoneWindow(AppWindow):
         slot.set_center_widget(delete)
         actions.attach(slot, 2, 0, 1, 1)
         page.append(actions)
-        if not self.fixture and not self.capability.available and self.capability.no_modem:
+        if self.number and self.number == self.failed_emergency[0]:
+            page.append(named(label(self.failed_emergency[1], "body", weight=600, wrap=True, margin_top=14,
+                                    justify=Gtk.Justification.CENTER), "pn-emergency-failed"))
+        elif not self.fixture and not self.capability.available and self.capability.no_modem:
             readiness = named(label("", "caption", muted=True, wrap=True, justify=Gtk.Justification.CENTER),
                               "pn-call-readiness")
             readiness.set_markup('To make calls, <a href="luma-connect:">pair your phone in Connect</a>.')
@@ -1149,6 +1153,7 @@ class PhoneWindow(AppWindow):
             if not address:
                 self._toast("This contact has no telephone number", error=True)
                 return
+            self.failed_emergency = ("", "")
             self.voice.dial(address)
             return
         self.self_preview.set_halign(Gtk.Align.END)
@@ -1163,6 +1168,10 @@ class PhoneWindow(AppWindow):
 
     def _native_state(self, session):
         if session.phase in {CallPhase.ENDED, CallPhase.FAILED}:
+            if session.phase is CallPhase.FAILED and is_emergency(session.address):
+                self.failed_emergency = (session.address, session.reason)
+                self.number, self.tab, self.drill = session.address, "pad", False
+                self.places.set_current("pad")
             self._end_view("Call failed" if session.phase is CallPhase.FAILED else "Call ended")
             self._reload()
             return
