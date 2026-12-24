@@ -8,8 +8,8 @@
         {
           "event-name": "key-pressed",
           "type": "VibraRumble",
-          "magnitude": 0.35,
-          "duration": 10
+          "magnitude": 0.7,
+          "duration": 16
         },
         {
           "event-name": "key-released",
@@ -19,8 +19,8 @@
         {
           "event-name": "button-pressed",
           "type": "VibraRumble",
-          "magnitude": 0.5,
-          "duration": 10
+          "magnitude": 1.0,
+          "duration": 16
         },
         {
           "event-name": "button-released",

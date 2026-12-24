@@ -2,8 +2,9 @@
 # Pixel 9 device files on the shared ARM image, installed from the boot image
 # every boot so the OS commit is the same on every ARM device: Wi-Fi power
 # saving, the AoC quantum floor, thermal and CPU-cap rules, the IMS and AoC
-# audio watchdogs, Mutter's frame-thread floor, and an update policy that
-# never downloads on its own (this boot image names one deployment).
+# audio watchdogs, Mutter's frame-thread floor, vibration, the sleep guard and
+# the USB-C power rule. Updates follow the shared default: this boot image
+# serves every nightly.
 d=/luma-fold/tokay-system; e=/sysroot/etc
 [ -d $d ] && [ -d $e ] || exit 0
 put() { mkdir -p "$(dirname "$2")"; cmp -s "$1" "$2" || install -m "$3" "$1" "$2"; }
@@ -31,6 +32,15 @@ for u in guard notify mark; do
 	mkdir -p $e/systemd/system/$w.target.wants
 	ln -sfn ../luma-tokay-sleep-$u.service $e/systemd/system/$w.target.wants/luma-tokay-sleep-$u.service
 done
-put $d/update.conf $e/luma/update.conf 0644
+# USB-C: power accessories, not laptops
+put $d/luma-tokay-usb-power.sh /sysroot/var/lib/luma-tokay/usb-power.sh 0755
+put $d/72-luma-tokay-usb-power.rules $e/udev/rules.d/72-luma-tokay-usb-power.rules 0644
+for t in service timer; do put $d/luma-tokay-usb-power.$t $e/systemd/system/luma-tokay-usb-power.$t 0644; done
+mkdir -p $e/systemd/system/timers.target.wants
+ln -sfn ../luma-tokay-usb-power.timer $e/systemd/system/timers.target.wants/luma-tokay-usb-power.timer
+# Older boot images turned automatic downloads off here; the owner's own
+# choice is a different file content and stays
+u=$e/luma/update.conf
+[ -e $u ] && grep -q "^# Phones download updates only when asked" $u && rm -f $u
 echo "luma-tokay: device files installed" > /dev/kmsg
 exit 0

@@ -1,0 +1,2 @@
+# Partner attached or removed, or a role change: luma-tokay-usb-power.sh
+SUBSYSTEM=="typec", KERNEL=="port0*", RUN+="/usr/bin/systemctl --no-block restart luma-tokay-usb-power.service"

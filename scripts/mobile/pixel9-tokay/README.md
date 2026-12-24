@@ -160,7 +160,7 @@ Tests: `CONFIG_BATTERY_MAX77779_KUNIT_TEST` (a register model of the gauge).
   Suspend itself is still masked on the command line.
 - Modem: a crashed CP goes offline and is reported instead of being nudged for two minutes.
 
-## arm5 (test only so far)
+## arm5
 
 `build-tokay-arm5-dev.sh` = arm4 on kernel branch `luma/tokay-arm5` (`luma/tokay-arm4` + `patches/linux-zumapro/tokay-arm5`),
 without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup is missing.
@@ -176,3 +176,17 @@ without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup
   in `usr/lib/firmware`, taken from this phone's own vendor image: Comet's `.bin` files are tuned for another motor.
   `luma-tokay-haptics.sh` reads the factory calibration from persist (read only) and hands it to the driver;
   `google,tokay.json` is feedbackd's theme for this phone.
+- `luma-tokay-sleep-guard.sh enter`: a line that never registered on this phone does not wake it (the modem retries every
+  5 to 15 s); its radio stays on for emergency calls. Needs patch 0015.
+- `luma-tokay-usb-power.sh`: the USB-C port powers accessories it can see on the bus, not a switched-off laptop.
+- A panic restarts the installed OS (`luma.diag_panic=0`) and a hard hang is ended by the 60 s watchdog; both used to wait
+  in fastboot or forever.
+
+### Slots
+
+The first bootloader stage picks the slot from the UFS boot LUN (`bBootLunEn`, 1 = A, 2 = B) and moves the `active` bit
+in devinfo to match; writing devinfo alone switches nothing. A slot that is not marked successful has its `retry_count`
+taken down before each boot. At zero the bootloader goes back to the other slot if that one is marked successful (boot
+LUN included), else to fastboot. One try of a new image without a computer: write it to the other `boot_x`, set that
+slot to retry 1 and not successful, switch the boot LUN, restart. `/var/lib/luma-tokay/slot-hold` keeps hook 78 from
+marking the slot good while it is on trial.

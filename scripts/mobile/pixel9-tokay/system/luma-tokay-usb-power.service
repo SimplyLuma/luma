@@ -1,0 +1,6 @@
+[Unit]
+Description=Pixel 9: power USB accessories, not laptops
+
+[Service]
+Type=oneshot
+ExecStart=/var/lib/luma-tokay/usb-power.sh

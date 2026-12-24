@@ -1,0 +1,79 @@
+From 3130d8e76407590dbc2913ebdc265495f2e9b9d8 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 11:52:19 -0500
+Subject: [PATCH] net: wwan: s5xxx: let user space stop the CP from waking the
+ system
+
+A line the network refuses keeps the CP retrying, and every retry asks for
+the PCIe link and ends the sleep after 5 to 15 s. power/wakeup of the modem
+device now says whether CP2AP_WAKEUP wakes the system; the default is on.
+---
+ drivers/net/wwan/s5xxx_modem.c | 38 ++++++++++++++++++++++++++++++++--
+ 1 file changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wwan/s5xxx_modem.c b/drivers/net/wwan/s5xxx_modem.c
+index 931913020..7c2122f70 100644
+--- a/drivers/net/wwan/s5xxx_modem.c
++++ b/drivers/net/wwan/s5xxx_modem.c
+@@ -624,6 +624,7 @@ struct s5xxx_modem {
+ 	struct device		*rc_dev;
+ 	struct pci_dev		*pdev;
+ 	struct gpio_desc	*cp2ap_wakeup;
++	bool			cp_wake_off;	/* not a wakeup source this sleep */
+ 	struct gpio_desc	*cp_active;	/* CP2AP_PHONE_ACTIVE (crash detect) */
+ 	struct gpio_desc	*cp_partial_rst; /* AP2CP_PARTIAL_RST_N (drive high) */
+ 
+@@ -5838,6 +5839,8 @@ static int s5xxx_probe(struct platform_device *pdev)
+ 		goto err_cp2ap_irq;
+ 	}
+ 	sm->cp_ws = wakeup_source_register(dev, "s5xxx-cp-wakelock");
++	/* power/wakeup: off while no network takes the line, see s5xxx_suspend() */
++	device_init_wakeup(dev, true);
+ 
+ 	/*
+ 	 * Armed from the start (unlike the wakeup IRQ): logs the CP coming
+@@ -6018,8 +6021,39 @@ static int s5xxx_resume_noirq(struct device *dev)
+ 	return ret;
+ }
+ 
+-static DEFINE_NOIRQ_DEV_PM_OPS(s5xxx_pm_ops, s5xxx_suspend_noirq,
+-			       s5xxx_resume_noirq);
++/*
++ * A CP that is refused by the network keeps asking for the link, every few
++ * seconds for as long as it retries.  Nothing can arrive on such a line, so
++ * user space may clear power/wakeup: the CP then waits, its radio still on,
++ * until something else wakes the AP.  Before suspend_device_irqs(), which
++ * decides what wakes the system.
++ */
++static int s5xxx_suspend(struct device *dev)
++{
++	struct s5xxx_modem *sm = dev_get_drvdata(dev);
++
++	if (!device_may_wakeup(dev))
++		sm->cp_wake_off = !disable_irq_wake(sm->cp2ap_irq);
++
++	return 0;
++}
++
++static int s5xxx_resume(struct device *dev)
++{
++	struct s5xxx_modem *sm = dev_get_drvdata(dev);
++
++	if (sm->cp_wake_off) {
++		enable_irq_wake(sm->cp2ap_irq);
++		sm->cp_wake_off = false;
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops s5xxx_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(s5xxx_suspend, s5xxx_resume)
++	NOIRQ_SYSTEM_SLEEP_PM_OPS(s5xxx_suspend_noirq, s5xxx_resume_noirq)
++};
+ 
+ static const struct of_device_id s5xxx_of_match[] = {
+ 	{ .compatible = "samsung,s5300-modem", .data = &s5xxx_variant_s5300 },
+-- 
+2.55.0
+

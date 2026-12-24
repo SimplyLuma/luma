@@ -5,7 +5,18 @@
 s=/var/lib/luma-tokay/sleep; mkdir -p $s
 n=$(cat $s/failed 2>/dev/null || echo 0)
 case $1 in
-enter) date -u +%FT%TZ > $s/asleep; sync -d $s/asleep ;;
+enter)
+	date -u +%FT%TZ > $s/asleep; sync -d $s/asleep
+	# A line the network refuses keeps the modem retrying and ends the sleep
+	# every few seconds, and nothing can arrive on it. The radio stays on for
+	# emergency calls. Once a line has registered here, the modem always
+	# wakes the phone: out of coverage must not cost a call.
+	w=enabled
+	case $(timeout 5 mmcli -m any -K 2>/dev/null | sed -n 's/^modem.3gpp.registration-state *: *//p') in
+	home*|roaming*) touch $s/line-ok ;;
+	idle|denied) [ -e $s/line-ok ] || w=disabled ;;
+	esac
+	m=/sys/bus/platform/devices/modem/power/wakeup; [ ! -w $m ] || echo $w > $m ;;
 leave) rm -f $s/asleep; echo 0 > $s/failed ;;
 boot)
 	if [ -e $s/asleep ]; then
