@@ -65,6 +65,24 @@ static void test_island_height_at_need(void) {
   g_test_trap_assert_passed();
 }
 
+/* The label with this text inside a row, and the tooltip it gives (NULL: none). */
+static GtkWidget *find_label(GtkWidget *widget, const char *text) {
+  if (GTK_IS_LABEL(widget) && g_str_equal(gtk_label_get_text(GTK_LABEL(widget)), text)) return widget;
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    GtkWidget *found = find_label(child, text);
+    if (found != NULL) return found;
+  }
+  return NULL;
+}
+static gboolean tells_in_full(GtkWidget *row, const char *text) {
+  GtkWidget *label = find_label(row, text);
+  g_assert_nonnull(label);
+  g_autoptr(GObject) tooltip = g_object_new(GTK_TYPE_TOOLTIP, NULL);
+  gboolean shown = FALSE;
+  g_signal_emit_by_name(label, "query-tooltip", 0, 0, FALSE, tooltip, &shown);
+  return shown;
+}
+
 static void test_sidebar(void) {
   GtkWidget *sidebar = g_object_ref_sink(luma_navigation_sidebar_new("destinations", NULL));
   int width;
@@ -96,6 +114,26 @@ static void test_sidebar(void) {
   GtkWidget *wifi = luma_navigation_row_new("Wi-Fi", NULL);
   luma_navigation_row_set_lead(LUMA_NAVIGATION_ROW(wifi), glyph);
   g_assert_true(gtk_widget_has_css_class(glyph, "lumaui-row-lead"));
+  /* A long name, as translations have, shortens instead of pushing the list past its width. */
+  GtkWidget *privacy = luma_navigation_row_new("Prywatność i bezpieczeństwo na tym komputerze", NULL);
+  luma_navigation_row_set_meta(LUMA_NAVIGATION_ROW(privacy), "Wyłączone");
+  luma_navigation_sidebar_append_row(LUMA_NAVIGATION_SIDEBAR(sidebar), GTK_LIST_BOX_ROW(privacy));
+  gtk_widget_measure(sidebar, GTK_ORIENTATION_HORIZONTAL, -1, &width, NULL, NULL, NULL);
+  g_assert_cmpint(width, ==, 236);
+  /* So does a long second line; what is cut is told in full on hover, what fits is not repeated. */
+  luma_navigation_row_set_subtitle(LUMA_NAVIGATION_ROW(privacy), "Aparat, mikrofon, lokalizacja i nagrywanie ekranu");
+  luma_navigation_sidebar_append_row(LUMA_NAVIGATION_SIDEBAR(sidebar), GTK_LIST_BOX_ROW(wifi));
+  for (int rtl = 0; rtl < 2; rtl++) {
+    gtk_widget_set_default_direction(rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
+    gtk_widget_measure(sidebar, GTK_ORIENTATION_HORIZONTAL, -1, &width, NULL, NULL, NULL);
+    g_assert_cmpint(width, ==, 236);
+    gtk_widget_allocate(sidebar, 236, 400, -1, NULL);
+    g_assert_true(tells_in_full(privacy, "Prywatność i bezpieczeństwo na tym komputerze"));
+    g_assert_true(tells_in_full(privacy, "Aparat, mikrofon, lokalizacja i nagrywanie ekranu"));
+    g_assert_false(tells_in_full(privacy, "Wyłączone"));
+    g_assert_false(tells_in_full(wifi, "Wi-Fi"));
+  }
+  gtk_widget_set_default_direction(GTK_TEXT_DIR_LTR);
   luma_navigation_sidebar_clear(LUMA_NAVIGATION_SIDEBAR(sidebar));
   g_assert_null(gtk_list_box_get_row_at_index(list, 0));
   g_object_unref(sidebar);

@@ -360,9 +360,18 @@ def _widgets_navigation_row() -> type:
     return NavigationRow
 
 
+def _cut_text_tooltip(label: Gtk.Label, _x: int, _y: int, _keyboard: bool, tooltip: Gtk.Tooltip) -> bool:
+    """A text that doesn't fit is told in full on hover, as in C's LumaNavigationRow."""
+    if not label.get_layout().is_ellipsized():
+        return False
+    tooltip.set_text(label.get_text())
+    return True
+
+
 def _label(text: str, css: str) -> Gtk.Label:
-    label = Gtk.Label(label=text, xalign=0)
+    label = Gtk.Label(label=text, xalign=0, has_tooltip=True)
     label.set_ellipsize(Pango.EllipsizeMode.END)
+    label.connect("query-tooltip", _cut_text_tooltip)
     label.add_css_class(css)
     return label
 
