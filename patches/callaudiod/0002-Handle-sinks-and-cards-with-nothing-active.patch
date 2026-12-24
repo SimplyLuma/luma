@@ -1,0 +1,292 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 24 Dec 2026 11:03:32 -0600
+Subject: [PATCH] Handle sinks and cards with nothing active
+
+A sink can list ports and have none of them active, and a card can have no
+active profile: PulseAudio then passes a null pointer. Switching the speaker
+or the mode read the name through it. Add a test that feeds such a sink to
+the callbacks, together with the routing of a sink that has an active port.
+---
+ meson.build            |   1 +
+ src/cad-pulse.c        |  14 ++-
+ tests/meson.build      |  12 +++
+ tests/test-cad-pulse.c | 192 +++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 215 insertions(+), 4 deletions(-)
+ create mode 100644 tests/meson.build
+ create mode 100644 tests/test-cad-pulse.c
+
+diff --git a/meson.build b/meson.build
+index b1b8a22..119b819 100644
+--- a/meson.build
++++ b/meson.build
+@@ -109,5 +109,6 @@ config_h = configure_file (
+ subdir('data')
+ subdir('libcallaudio')
+ subdir('src')
++subdir('tests')
+ subdir('tools')
+ subdir('doc')
+diff --git a/src/cad-pulse.c b/src/cad-pulse.c
+index 6ea4ea6..3d30382 100644
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -564,7 +564,7 @@ static void init_server_info(pa_context *ctx, const pa_server_info *info, void *
+     CadPulse *self = data;
+     static void *wireplumber_dll;
+ 
+-    if (g_strrstr(info->server_name, "Pipewire") == NULL)
++    if (!info || !info->server_name || g_strrstr(info->server_name, "Pipewire") == NULL)
+         return;
+ 
+     if (!wireplumber_dll)
+@@ -873,7 +873,9 @@ static void set_card_profile(pa_context *ctx, const pa_card_info *info, int eol,
+ 
+     profile = info->active_profile2;
+ 
+-    if (g_str_has_prefix(profile->name, SND_USE_CASE_VERB_VOICECALL) && operation->value == 0) {
++    if (!profile) {
++        g_debug("card has no active profile");
++    } else if (g_str_has_prefix(profile->name, SND_USE_CASE_VERB_VOICECALL) && operation->value == 0) {
+         g_debug("switching to default profile");
+         target_verb = SND_USE_CASE_VERB_HIFI;
+     } else if (g_str_has_prefix(profile->name, SND_USE_CASE_VERB_HIFI) && operation->value == 1) {
+@@ -917,6 +919,7 @@ static void set_output_port(pa_context *ctx, const pa_sink_info *info, int eol,
+     CadPulseOperation *operation = data;
+     pa_operation *op = NULL;
+     const gchar *target_port;
++    const gchar *active_port;
+ 
+     if (eol != 0)
+         return;
+@@ -954,9 +957,12 @@ static void set_output_port(pa_context *ctx, const pa_sink_info *info, int eol,
+             target_port = get_available_sink_port(info, operation->pulse->speaker_port);
+     }
+ 
+-    g_debug("active port is '%s', target port is '%s'", info->active_port->name, target_port);
++    /* A sink can have ports and none of them active. */
++    active_port = info->active_port ? info->active_port->name : NULL;
++    g_debug("active port is '%s', target port is '%s'",
++            active_port ? active_port : "none", target_port ? target_port : "none");
+ 
+-    if (target_port && g_strcmp0(info->active_port->name, target_port) != 0) {
++    if (target_port && g_strcmp0(active_port, target_port) != 0) {
+         g_debug("switching to target port '%s'", target_port);
+         op = pa_context_set_sink_port_by_index(ctx, operation->pulse->sink_id,
+                                                target_port,
+diff --git a/tests/meson.build b/tests/meson.build
+new file mode 100644
+index 0000000..941868b
+--- /dev/null
++++ b/tests/meson.build
+@@ -0,0 +1,12 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++test_cad_pulse = executable(
++    'test-cad-pulse',
++    config_h,
++    generated_dbus_sources,
++    libcallaudio_enum_sources,
++    ['test-cad-pulse.c', '../src/cad-manager.c'],
++    dependencies : cad_deps,
++    include_directories : include_directories('..', '../libcallaudio', '../src'),
++)
++test('cad-pulse', test_cad_pulse)
+diff --git a/tests/test-cad-pulse.c b/tests/test-cad-pulse.c
+new file mode 100644
+index 0000000..f75853f
+--- /dev/null
++++ b/tests/test-cad-pulse.c
+@@ -0,0 +1,192 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Feeds sink descriptions to the PulseAudio callbacks. The calls that would
++ * reach a sound server are replaced below, and only record what was asked for.
++ */
++
++#include "cad-pulse.c"
++
++static gchar *port_set;
++static guint default_sinks;
++
++int pa_context_connect(pa_context *c, const char *server, pa_context_flags_t flags,
++                       const pa_spawn_api *api)
++{
++    return 0;
++}
++
++pa_operation *pa_context_set_default_sink(pa_context *c, const char *name,
++                                          pa_context_success_cb_t cb, void *userdata)
++{
++    default_sinks++;
++    return NULL;
++}
++
++pa_operation *pa_context_set_sink_port_by_index(pa_context *c, uint32_t idx, const char *port,
++                                                pa_context_success_cb_t cb, void *userdata)
++{
++    g_free(port_set);
++    port_set = g_strdup(port);
++    return NULL;
++}
++
++/* A phone's card without a voice profile: earpiece and speaker on one sink. */
++static pa_sink_port_info earpiece = {
++    .name = "[Out] Earpiece", .priority = 200,
++    .available = PA_PORT_AVAILABLE_UNKNOWN, .type = PA_DEVICE_PORT_TYPE_EARPIECE,
++};
++static pa_sink_port_info speaker = {
++    .name = "[Out] Speaker", .priority = 100,
++    .available = PA_PORT_AVAILABLE_UNKNOWN, .type = PA_DEVICE_PORT_TYPE_SPEAKER,
++};
++static pa_sink_port_info *ports[] = { &earpiece, &speaker, NULL };
++
++typedef struct {
++    CadPulse *pulse;
++    pa_proplist *properties;
++    pa_sink_info sink;
++} Fixture;
++
++static void set_up(Fixture *f, gconstpointer data)
++{
++    f->pulse = g_object_new(CAD_TYPE_PULSE, NULL);
++    f->pulse->manager = G_OBJECT(cad_manager_get_default());
++    f->pulse->card_id = 1;
++    f->pulse->sink_id = f->pulse->source_id = -1;
++    f->pulse->audio_mode = CALL_AUDIO_MODE_UNKNOWN;
++    f->pulse->speaker_state = CALL_AUDIO_SPEAKER_UNKNOWN;
++    f->properties = pa_proplist_new();
++    f->sink = (pa_sink_info) {
++        .name = "sink", .index = 7, .card = 1, .proplist = f->properties,
++        .n_ports = 2, .ports = ports,
++    };
++    g_clear_pointer(&port_set, g_free);
++    default_sinks = 0;
++}
++
++static void tear_down(Fixture *f, gconstpointer data)
++{
++    pa_proplist_free(f->properties);
++}
++
++static void switch_speaker(Fixture *f, gboolean on)
++{
++    CadPulseOperation *operation = g_new0(CadPulseOperation, 1);
++
++    operation->pulse = f->pulse;
++    operation->op = g_new0(CadOperation, 1);
++    operation->op->type = CAD_OPERATION_ENABLE_SPEAKER;
++    operation->value = on;
++    set_output_port(NULL, &f->sink, 0, operation);
++}
++
++/* Nothing plays through the sink yet, so none of its ports is active. */
++static void test_no_active_port(Fixture *f, gconstpointer data)
++{
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++
++    g_assert_cmpint(f->pulse->sink_id, ==, 7);
++    g_assert_cmpuint(default_sinks, ==, 1);
++    g_assert_cmpint(f->pulse->audio_mode, ==, CALL_AUDIO_MODE_DEFAULT);
++    g_assert_cmpint(f->pulse->speaker_state, ==, CALL_AUDIO_SPEAKER_OFF);
++    g_assert_cmpstr(port_set, ==, earpiece.name);
++}
++
++static void test_no_active_port_in_call(Fixture *f, gconstpointer data)
++{
++    f->pulse->audio_mode = CALL_AUDIO_MODE_CALL;
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++
++    g_assert_cmpint(f->pulse->audio_mode, ==, CALL_AUDIO_MODE_CALL);
++    g_assert_cmpint(f->pulse->speaker_state, ==, CALL_AUDIO_SPEAKER_OFF);
++}
++
++static void test_no_active_port_speaker(Fixture *f, gconstpointer data)
++{
++    f->pulse->sink_id = 7;
++    f->pulse->speaker_port = g_strdup(speaker.name);
++    switch_speaker(f, TRUE);
++    g_assert_cmpstr(port_set, ==, speaker.name);
++}
++
++static void test_no_ports(Fixture *f, gconstpointer data)
++{
++    f->sink.n_ports = 0;
++    f->sink.ports = NULL;
++    g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "no available output found!");
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++    g_test_assert_expected_messages();
++    g_assert_cmpint(f->pulse->audio_mode, ==, CALL_AUDIO_MODE_DEFAULT);
++    g_assert_null(port_set);
++}
++
++static void test_no_server_name(Fixture *f, gconstpointer data)
++{
++    pa_server_info server = { 0 };
++
++    init_server_info(NULL, &server, f->pulse);
++    init_server_info(NULL, NULL, f->pulse);
++}
++
++/* With an active port, routing is what it always was. */
++static void test_active_earpiece(Fixture *f, gconstpointer data)
++{
++    f->sink.active_port = &earpiece;
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++
++    g_assert_cmpint(f->pulse->audio_mode, ==, CALL_AUDIO_MODE_CALL);
++    g_assert_null(port_set);
++}
++
++static void test_active_speaker(Fixture *f, gconstpointer data)
++{
++    f->sink.active_port = &speaker;
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++
++    g_assert_cmpint(f->pulse->audio_mode, ==, CALL_AUDIO_MODE_DEFAULT);
++    g_assert_cmpstr(port_set, ==, earpiece.name);
++}
++
++static void test_active_speaker_in_call(Fixture *f, gconstpointer data)
++{
++    f->pulse->audio_mode = CALL_AUDIO_MODE_CALL;
++    f->sink.active_port = &speaker;
++    init_sink_info(NULL, &f->sink, 0, f->pulse);
++
++    g_assert_cmpint(f->pulse->speaker_state, ==, CALL_AUDIO_SPEAKER_ON);
++    g_assert_null(port_set);
++}
++
++static void test_active_switch(Fixture *f, gconstpointer data)
++{
++    f->pulse->sink_id = 7;
++    f->pulse->speaker_port = g_strdup(speaker.name);
++    f->sink.active_port = &earpiece;
++    switch_speaker(f, FALSE);
++    g_assert_null(port_set);
++    switch_speaker(f, TRUE);
++    g_assert_cmpstr(port_set, ==, speaker.name);
++    f->sink.active_port = &speaker;
++    switch_speaker(f, FALSE);
++    g_assert_cmpstr(port_set, ==, earpiece.name);
++}
++
++#define ADD(path, func) g_test_add(path, Fixture, NULL, set_up, func, tear_down)
++
++int main(int argc, char *argv[])
++{
++    g_test_init(&argc, &argv, NULL);
++
++    ADD("/active-port/earpiece", test_active_earpiece);
++    ADD("/active-port/speaker", test_active_speaker);
++    ADD("/active-port/speaker-in-call", test_active_speaker_in_call);
++    ADD("/active-port/switch", test_active_switch);
++    ADD("/no-active-port/start", test_no_active_port);
++    ADD("/no-active-port/start-in-call", test_no_active_port_in_call);
++    ADD("/no-active-port/speaker", test_no_active_port_speaker);
++    ADD("/no-active-port/no-ports", test_no_ports);
++    ADD("/no-active-port/no-server-name", test_no_server_name);
++
++    return g_test_run();
++}

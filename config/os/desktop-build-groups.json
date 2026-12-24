@@ -358,6 +358,12 @@
         "patches/gnome-remote-desktop/"
       ]
     },
+    "callaudiod": {
+      "recipe": "scripts/packages/build-callaudiod.sh",
+      "paths": [
+        "patches/callaudiod/"
+      ]
+    },
     "libmanette": {
       "recipe": "scripts/packages/build-libmanette.sh",
       "paths": [

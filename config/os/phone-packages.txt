@@ -5,8 +5,7 @@
 # Device files (kernel, firmware, device services) come from the device's
 # boot image, never from this image.
 
-# Call audio routing (earpiece, speaker, headset during a call)
-callaudiod
+# Call audio routing is Luma's callaudiod, pinned in config/desktop/packages.txt.
 
 # Haptic and LED feedback for calls, texts and notifications
 feedbackd

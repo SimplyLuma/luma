@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "b26329d024a55d85814b074aaeac4dc24f534ed3a2619973b10da5798028c70a"
+      "manifest_sha256": "9ddc6ef856abb3621268b09d073958591161b828abc1b51be7de5200d592e694"
     },
     "x86_64": {
-      "manifest_sha256": "39b7283c768fcd1eede5abe7eb03a49a4e61ae3beeeb137508f2da21f9294332"
+      "manifest_sha256": "bcfc24256cbd551b063d8aa48b8c6a2eabbcd2165e84c04b4aceb332312e4209"
     }
   },
   "applications": {
@@ -27,29 +27,19 @@
     },
     "org.gnome.Nautilus": {
       "commits": {
-        "aarch64": "30748b4c85e7687a3413c94ae0441f4f2affcef0e7fceaa35e1abf8607aa98df",
-        "x86_64": "277ec9dd334025ef9d30609017a6d19223d3bc7ddbc253694868e47330f225ba"
+        "aarch64": "4c3307e9aa776151585a014ef5d840efbc42746d6b2f10d4cbcdda2bf9b9abec",
+        "x86_64": "80aacecb878b63634a394237aae1991d49cc4ba382db4f0142db894ee44e284f"
       },
-      "source_sha256": "012fa53bddc3029a58205f9ed7962785ce7089e84576b8c223a79f5eab1115e6",
-      "version": "50.2.2.79",
-      "pending": {
-        "reason": "nautilus 1.luma.83 (0163 Nearby context, Polish catalog, filer-spec-complete.patch, flatpak-source.py, build-nautilus.sh); rebuild and reseal after merge",
-        "expires": "2027-01-05",
-        "source_sha256": "62f227c4fdfb0786b210dbe19e271139263eca480081b77f88140ed4a3501046"
-      }
+      "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
+      "version": "50.2.2.80"
     },
     "org.projectluma.Ari": {
       "commits": {
-        "aarch64": "f13421106ad008754c5eea9c6facf968ff00c423a7eec2f14fa441b955948cff",
-        "x86_64": "17d529ed9ca2ee85d8ec796d5e12abb49f90a3fcd73e8043e795335575b50dc0"
+        "aarch64": "d9d4922a827d38de929cf86b325d4dc373b3139efe5f719266f1c219857100d6",
+        "x86_64": "b2e99562dfd2621fc36e5985c86ad0eb02f7b8ed01956ae3c9f87bb62059e858"
       },
-      "source_sha256": "6a0602f272f160e195f20b9dbb82c9e417474e05b45d5fe8c9081d9d561e821a",
-      "version": "0.2.2",
-      "pending": {
-        "reason": "Ari's own-server sheet and picker (ari_ui); rebuild and reseal after merge",
-        "expires": "2027-01-05",
-        "source_sha256": "fc4b503094294b6525b9d41a7cf7fb52d17be32b190d8d24c3b9ab792bae67a6"
-      }
+      "source_sha256": "51192da4caa8573b2b884177ebd28f89fe1f3f9aaf72bcb52242ac6b9efec780",
+      "version": "0.2.3"
     },
     "org.projectluma.Calendar": {
       "commits": {
@@ -101,16 +91,11 @@
     },
     "org.projectluma.Depot": {
       "commits": {
-        "aarch64": "e4901180997ced7ac9e30c3302a904c83d5cd5cd0df2827f627de295e543b1e5",
-        "x86_64": "02fc437e40ac079e82d6a361d13c2daa2f1509a562e00a01a2455e746711f214"
+        "aarch64": "5191546fe352626136f2bce28e8558332624e105163ec7e8be16feeb8044239a",
+        "x86_64": "bbb6c89f8cd155bed4219e54b082c2972b745c33f60da4ea7fcc3167606436e4"
       },
-      "source_sha256": "df3bd9857e0774f327840970b87cb06ed70e81a74e0ec34b1da293d21b0d288c",
-      "version": "0.1.24",
-      "pending": {
-        "reason": "luma-application-installer 1.luma.126 (launcher.py, capsule_name.py, SUPPORTED_INSTALLER_RELEASE); rebuild and reseal after merge",
-        "expires": "2027-01-05",
-        "source_sha256": "1af289e0ef72c996979c7537639859f12f74484ea522851dfdb2c0c3bcca5fb9"
-      }
+      "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
+      "version": "0.1.25"
     },
     "org.projectluma.Imager": {
       "commits": {
