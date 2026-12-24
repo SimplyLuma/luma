@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,169 @@
+@@ -28,14 +28,171 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.103%{?dist}
++Release:        1.luma.104%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -158,6 +158,8 @@
 +Patch1137:      0138-lumaui-sidebar-translatable.patch
 +Patch1138:      0139-lumaui-appearance-translatable.patch
 +Patch1139:      0140-lumaui-vibration-on-sound.patch
++Patch1140:      0141-lumaui-toast-kinds.patch
++Patch1141:      0142-lumaui-toasts-translatable.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -171,7 +173,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +240,15 @@
+@@ -85,6 +242,15 @@
  %endif
  
  # Versioned library deps
@@ -187,7 +189,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +331,16 @@
+@@ -167,19 +333,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -212,7 +214,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +361,59 @@
+@@ -200,6 +363,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
