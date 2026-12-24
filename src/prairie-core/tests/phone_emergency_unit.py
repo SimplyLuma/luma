@@ -47,8 +47,9 @@ def refuse_real_modem(devices=("/sys/class/wwan/*", "/dev/cdc-wdm*", "/dev/wwan*
 
 
 refuse_real_modem()
-from prairie_apps import phone_backend, phone_control  # noqa: E402
+from prairie_apps import phone_backend, phone_control, phone_emergency  # noqa: E402
 from prairie_apps.phone_backend import CallPhase  # noqa: E402
+from prairie_apps.phone_emergency import State  # noqa: E402
 
 IMS = "net.catcrafts.IMS1"
 XML = f"""<node>
@@ -99,6 +100,8 @@ class Phone:
         self.ims_outcomes = []     # the same, and "hang": taken, then nothing
         self.calls, self.ims_calls, self.dialled, self.log = {}, {}, [], []
         self.together = 0          # the most calls that were ever live at once
+        self.stuck = 0             # hang-ups that change nothing
+        self.unreadable = False    # nobody can read or end a call
         self.appears, self.create_delay, self.numbers = 0.0, 0, {}
         self.__dict__.update(values)
 
@@ -126,6 +129,10 @@ class Phone:
             os.write(2, f"REFUSED: {name} belongs to somebody else on this bus\n".encode())
             os._exit(1)
 
+    def forget(self):
+        """The calls are gone from the bus, as after a restart of the service."""
+        self.calls.clear()
+
     def ims_service(self, present):
         self._name("RequestName" if present else "ReleaseName", IMS)
 
@@ -141,7 +148,11 @@ class Phone:
 
     def _get(self, _bus, _sender, path, _interface, name):
         if name == "State":
-            return GLib.Variant("i", self.calls.get(path, 7))
+            if self.unreadable:
+                return None
+            if path not in self.calls:
+                return None  # GDBus answers with an error
+            return GLib.Variant("i", self.calls[path])
         return {"AirplaneMode": GLib.Variant("b", self.airplane), "EmergencyNumbers": GLib.Variant("as", self.sim_numbers),
                 "OperatorIdentifier": GLib.Variant("s", self.mcc)}[name]
 
@@ -205,12 +216,17 @@ class Phone:
             answer()
             self._call_state(path, 1)
             outcome = "drop" if self.power != 3 or self.airplane else self.outcomes.pop(0) if self.outcomes else "answer"
-            for state in {"drop": (7,), "answer": (2, 4), "ring-drop": (2, 7), "ring": (2,)}[outcome]:
+            for state in {"drop": (7,), "answer": (2, 4), "ring-drop": (2, 7), "ring": (2,), "silent": ()}[outcome]:
                 self._later(.7 if outcome == "ring-drop" and state == 7 else .05, self._call_state, path, state)
             return None
         if method == "Hangup":
             self.log.append("hangup " + path.rsplit("/", 1)[1])
+            if self.unreadable:
+                return refuse("org.freedesktop.DBus.Error.Failed")
             answer()
+            if self.stuck:
+                self.stuck -= 1
+                return None
             return self._call_state(path, 7)
         return refuse("org.freedesktop.DBus.Error.UnknownMethod")
 
@@ -260,6 +276,244 @@ class Phone:
 
 
 phone = Phone()
+
+
+class Route:
+    """One way to call, for the table: it does what the test says and counts what it dialled."""
+    patience, transport = 15, "transport"
+
+    def __init__(self, *script):
+        self.script = list(script)     # what each place() does: "refuse", "hung-up" or how the call goes
+        self.calls, self.told = {}, []
+        self.obeys, self.unreadable, self.pressed = True, False, []
+
+    def place(self, number, pressed=True):
+        step = self.script.pop(0) if self.script else "dialing"
+        if step == "refuse":
+            raise RuntimeError("refused")
+        if step == "hung-up":
+            raise phone_emergency.HungUp
+        self.pressed.append(pressed)
+        self.calls[f"call-{len(self.calls)}"] = step
+        return f"call-{len(self.calls) - 1}"
+
+    def name(self, call_id):
+        return call_id
+
+    def state(self, call_id):
+        if self.unreadable:
+            raise RuntimeError("no answer")
+        return self.calls[call_id]
+
+    def hangup(self, call_id):
+        self.told.append(call_id)
+        if self.obeys:
+            self.calls[call_id] = "terminated"
+
+
+class Table(unittest.TestCase):
+    """Every row of the table in EmergencyCall, by its number. Time is made up here."""
+
+    def machine(self, route, at=(), **options):
+        """Run one call; `at` is what happens when: ((seconds, function), ...). It ends after 400 s."""
+        self.now, self.states, self.said, self.outcome = 0.0, [], [], None
+        events = sorted([*at, (400, self.stop)], key=lambda event: event[0])
+        def pause(seconds):
+            self.now += seconds
+            while events and events[0][0] <= self.now:
+                events.pop(0)[1]()
+        call = self.call = phone_emergency.EmergencyCall(
+            "112", on_status=self.said.append, clock=lambda: self.now, pause=pause, **options)
+        call._routes = lambda attempt: [route] if isinstance(route, Route) else route
+        call.has_radio = True
+        self.states.append(call.state)
+        enter = call._enter
+        def entered(state):
+            enter(state)
+            self.states.append(state)
+        call._enter = entered
+        try:
+            self.outcome = call.run()
+        except RuntimeError as error:
+            self.outcome = str(error)
+        return self.outcome
+
+    def stop(self):
+        self.call.cancel()
+        self.call.finish_attempt()
+
+    def turn(self, route, call="call-0", state="terminated"):
+        return lambda: route.calls.__setitem__(call, state)
+
+    def went(self, *names):
+        """These states, one right after the other, somewhere along the way."""
+        want = [State[name] for name in names]
+        self.assertTrue(any(self.states[i:i + len(want)] == want for i in range(len(self.states))), self.states)
+
+    def test_1_and_7_over_is_followed_by_another_attempt(self):
+        route = Route("terminated", "active")
+        self.assertEqual(self.machine(route), ("transport", "call-1"))
+        self.went("READY", "PLACING", "CALLING", "READY", "PLACING", "CALLING")
+        self.assertEqual(route.pressed, [True, False])  # the second one only because nothing is out
+
+    def test_2_hung_up_or_closed_between_attempts(self):
+        for end in ("cancel", "finish_attempt"):
+            route = Route(*["terminated"] * 90)
+            self.assertIsNone(self.machine(route, [(20, lambda: getattr(self.call, end)())]))
+            self.assertLess(self.now, 26)
+            self.assertIs(self.call.state, State.OVER)
+
+    def test_3_refused_goes_to_the_next_route(self):
+        first, second = Route("refuse"), Route("active")
+        self.assertEqual(self.machine([first, second]), ("transport", "call-0"))
+        self.went("PLACING", "READY", "PLACING", "CALLING")
+        self.assertEqual((first.calls, second.pressed), ({}, [True]))
+
+    def test_4_and_6_answered(self):
+        route = Route("dialing")
+        self.assertEqual(self.machine(route, [(3, self.turn(route, state="ringing")), (9, self.turn(route, state="active"))]),
+                         ("transport", "call-0"))
+        self.assertIn("ringing", self.said)
+
+    def test_5_hung_up_before_it_was_started(self):
+        route = Route("hung-up")
+        place = route.place
+        route.place = lambda *a: self.call.cancel() or place(*a)
+        self.assertIsNone(self.machine(route))
+        self.assertEqual(route.calls, {})
+
+    def test_8_and_11_a_silent_call_is_ended_and_another_follows(self):
+        route = Route("dialing", "active")
+        self.assertEqual(self.machine(route), ("transport", "call-1"))
+        self.went("CALLING", "STOPPING", "READY", "PLACING")
+        self.assertEqual(route.told, ["call-0"])
+
+    def test_9_13_16_a_call_that_cannot_be_read_is_never_followed(self):
+        route = Route("dialing")
+        route.unreadable = True
+        self.assertIsNone(self.machine(route))  # after 400 s
+        self.went("CALLING", "UNSURE")
+        self.assertEqual(len(route.calls), 1)
+        self.assertNotIn(State.STOPPING, self.states)
+        self.assertIn("unsure", self.said)
+
+    def test_9_one_failed_reading_is_no_verdict(self):
+        route = Route("dialing")
+        def unreadable(value):
+            return lambda: setattr(route, "unreadable", value)
+        self.assertEqual(self.machine(route, [(2, unreadable(True)), (3, unreadable(False)),
+                                              (8, self.turn(route, state="active"))]), ("transport", "call-0"))
+        self.assertNotIn(State.UNSURE, self.states)
+
+    def test_10_answered_after_it_was_told_to_end(self):
+        route = Route("dialing")
+        route.obeys = False
+        self.assertEqual(self.machine(route, [(17, self.turn(route, state="active"))]), ("transport", "call-0"))
+        self.went("CALLING", "STOPPING")
+        self.assertNotIn(State.UNSURE, self.states)
+
+    def test_12_13_a_call_that_does_not_end_is_left_alone(self):
+        route = Route("dialing")
+        route.obeys = False
+        told = []
+        self.assertIsNone(self.machine(route, [(30, lambda: told.append(len(route.told))),
+                                               (390, lambda: told.append(len(route.told)))]))
+        self.went("CALLING", "STOPPING", "UNSURE")
+        self.assertEqual(len(route.calls), 1)
+        self.assertEqual(told[0], told[1], "somebody may be talking on it")
+
+    def test_14_answered_while_unsure(self):
+        route = Route("dialing")
+        route.obeys = False
+        self.assertEqual(self.machine(route, [(200, self.turn(route, state="active"))]), ("transport", "call-0"))
+        self.went("STOPPING", "UNSURE")
+
+    def test_15_over_while_unsure_calls_nobody(self):
+        route = Route("dialing")
+        route.obeys = False
+        self.assertEqual(self.machine(route, [(100, self.turn(route))]), phone_emergency.text("over"))
+        self.assertLess(self.now, 101)
+        self.assertEqual(len(route.calls), 1)
+        self.assertFalse(self.call.again("112"))
+
+    def test_16_17_the_call_key_ends_the_old_one_and_calls_once(self):
+        route = Route("dialing", "terminated", "active")
+        route.obeys = False
+        def press():
+            route.obeys = True
+            self.answers = [self.call.again("112") for _ in range(3)]
+            self.told = len(route.told)
+        self.assertEqual(self.machine(route, [(60, press)]), ("transport", "call-2"))
+        self.went("UNSURE", "CLEARING", "READY", "PLACING", "CALLING")
+        self.assertEqual(self.answers, [True, False, False])
+        self.assertEqual(route.calls["call-0"], "terminated")
+        self.assertEqual(route.pressed, [True, True, False])
+
+    def test_17_one_call_beside_an_old_one_that_does_not_end_and_no_second(self):
+        route = Route("dialing", "dialing")
+        route.obeys = False
+        self.assertIsNone(self.machine(route, [(60, lambda: self.call.again("112")),
+                                               (80, self.turn(route, "call-1"))]))
+        self.went("UNSURE", "CLEARING", "READY", "PLACING", "CALLING")
+        self.assertEqual(len(route.calls), 2)  # the new one is over, the old one may be up: nobody dials
+        self.assertGreater(len(route.told), 2)
+
+    def test_18_hung_up_while_the_old_one_is_ended(self):
+        route = Route("dialing")
+        route.obeys = False
+        self.assertIsNone(self.machine(route, [(60, lambda: self.call.again("112")), (62, lambda: self.call.cancel()),
+                                               (90, self.turn(route))]))
+        self.went("CLEARING", "ENDING")
+        self.assertTrue(90 <= self.now < 92, self.now)
+        self.assertEqual(len(route.calls), 1)
+
+    def test_19_20_hung_up_is_over_when_the_modem_says_so(self):
+        for when in (5, 16, 60):  # calling, stopping, unsure
+            route = Route("dialing")
+            route.obeys = False
+            self.assertIsNone(self.machine(route, [(when, lambda: self.call.cancel()), (120, self.turn(route))]))
+            self.assertTrue(120 <= self.now < 122, self.now)
+            self.assertEqual(len(route.calls), 1)
+            self.assertEqual(self.said[-2:], ["ending", "unsure"])
+
+    def test_21_hung_up_and_answered_is_still_ended(self):
+        route = Route("dialing")
+        route.obeys = False
+        self.assertIsNone(self.machine(route, [(5, lambda: self.call.cancel()), (6, self.turn(route, state="active")),
+                                               (40, lambda: setattr(route, "obeys", True))]))
+        self.assertTrue(40 <= self.now < 43, self.now)
+
+    def test_22_the_call_key_after_hanging_up(self):
+        route = Route("dialing", "active")
+        route.obeys = False
+        self.assertEqual(self.machine(route, [(5, lambda: self.call.cancel()), (9, lambda: self.call.again("112"))]),
+                         ("transport", "call-1"))
+        self.went("ENDING", "CLEARING", "READY", "PLACING")
+
+    def test_23_the_call_key_while_a_call_is_made(self):
+        route = Route("dialing")
+        answers = []
+        self.machine(route, [(when, lambda: answers.append(self.call.again("112"))) for when in (1, 2, 3)]
+                     + [(4, self.turn(route, state="active"))])
+        self.assertEqual((answers, len(route.calls)), ([False] * 3, 1))
+
+    def test_24_closed(self):
+        for hang_up, limit in ((False, 30), (True, 100)):
+            route = Route("dialing", "dialing")
+            route.obeys = False
+            def close():
+                if hang_up:
+                    self.call.cancel()
+                self.call.finish_attempt()
+            self.assertIsNone(self.machine(route, [(20, close)]))
+            self.assertLess(self.now, limit)
+            self.assertEqual(len(route.calls), 1)
+
+    def test_an_answered_call_that_was_hung_up_is_only_ended(self):
+        route = Route()
+        route.calls["old"], route.obeys = "active", False
+        self.assertIsNone(self.machine(route, [(50, self.turn(route, "old"))], out=lambda: (route, "old"), hung_up=True))
+        self.assertEqual((list(route.calls), self.said), (["old"], ["ending", "unsure"]))
 
 
 class EmergencyDial(unittest.TestCase):
@@ -530,9 +784,110 @@ class EmergencyDial(unittest.TestCase):
 
     def test_ims_call_whose_answer_was_lost_is_ended_first(self):
         self.line(ims={"registered": True}, ims_outcomes=["lost"])
-        self.answered("911")
+        self.answered("911", 30)
         self.assertEqual(phone.dialled, [("ims", "911"), ("modem", "911")])
         self.assertIn("ims hangup", phone.log)
+
+    def unsure(self, seconds=15):
+        self.assertTrue(self.until(lambda: self.voice.unsure, seconds), self.voice.status)
+        self.assertIn("The call may still be connected.", self.statuses)
+
+    def test_a_call_that_does_not_end_waits_for_the_caller(self):
+        self.enterContext(mock.patch.object(phone_emergency._ModemRoute, "patience", 1))
+        self.line(state=7, registration=3, outcomes=["silent"], stuck=999)
+        self.voice.dial("911")
+        self.unsure()
+        self.quiet(35)
+        self.assertEqual(len(phone.dialled), 1)
+        phone.stuck = 0
+        for _ in range(3):
+            self.voice.dial("911")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ACTIVE, 12))
+        self.quiet(3)
+        self.assertEqual(len(phone.dialled), 2)  # tearDown: never two at once
+
+    def test_hanging_up_is_over_when_the_modem_says_so(self):
+        self.line(state=7, registration=3, outcomes=["ring"], stuck=999)
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: "Ringing…" in self.statuses, 5))
+        self.voice.control("hangup")
+        self.unsure(8)
+        self.assertNotIn(CallPhase.ENDED, self.phases)
+        phone.stuck = 0
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+        self.assertEqual(set(phone.calls.values()), {7})
+        self.quiet(2)
+        self.assertEqual(self.phases.count(CallPhase.ENDED), 1)
+
+    def test_hanging_up_an_answered_call_is_over_when_the_modem_says_so(self):
+        self.line(stuck=999)
+        self.answered("911")
+        self.voice.control("hangup")
+        self.unsure(8)
+        self.assertNotIn(CallPhase.ENDED, self.phases)
+        phone.stuck = 0
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+        self.quiet(2)
+        self.assertEqual(self.phases.count(CallPhase.ENDED), 1)
+
+    def test_a_call_nobody_can_read_or_end(self):
+        self.line(state=7, registration=3, outcomes=["ring"])
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: "Ringing…" in self.statuses, 5))
+        phone.unreadable = True
+        self.unsure()
+        self.quiet(4)
+        phone.unreadable = False
+        phone._later(0, phone._call_state, list(phone.calls)[-1], 4)
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ACTIVE, 5))
+        self.assertEqual((len(phone.dialled), self.voice.unsure), (1, False))
+
+    def test_modemmanager_started_anew_knows_nothing_of_the_call(self):
+        self.line(state=7, registration=3, outcomes=["ring"])
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: "Ringing…" in self.statuses, 5))
+        with mock.patch.object(phone_emergency, "_owner", return_value=":1.999"):
+            phone.forget()
+            self.unsure()
+            self.quiet(4)
+            self.voice.control("hangup")
+            self.quiet(8)
+            self.assertNotIn(CallPhase.ENDED, self.phases)
+
+    def test_a_call_the_modem_no_longer_lists_is_over(self):
+        self.line(state=7, registration=3, outcomes=["ring"])
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: "Ringing…" in self.statuses, 5))
+        self.voice.control("hangup")
+        phone.forget()
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+
+    # -- the call key before Phone is ready ----------------------------------------------------
+    def test_the_call_key_before_the_line_was_read(self):
+        for presses in (1, 3):
+            with self.subTest(presses=presses):
+                self.voice.close()
+                self.setUp()
+                phone.outcomes = ["ring"]
+                for _ in range(presses):
+                    self.voice.dial("911")
+                self.assertEqual(self.phases[0], CallPhase.PREPARING)
+                self.voice.start(None)
+                self.assertTrue(self.until(lambda: phone.dialled, 8))
+                self.quiet(2)
+                self.assertEqual(len(phone.dialled), 1)
+
+    def test_hanging_up_or_leaving_before_the_line_was_read(self):
+        self.enterContext(mock.patch.object(phone_emergency, "_airplane_off", lambda: time.sleep(1)))
+        for leave in (lambda: self.voice.control("hangup"), lambda: self.voice.close()):
+            with self.subTest():
+                self.voice.close()
+                self.setUp()
+                self.voice.dial("911")
+                leave()
+                self.voice.start(None)
+                self.quiet(4)
+                self.assertEqual(phone.dialled, [])
 
     def test_starting_phone_dials_nothing(self):
         self.line(ims={"registered": True})

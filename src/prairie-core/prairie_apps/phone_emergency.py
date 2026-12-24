@@ -6,6 +6,8 @@ refused or locked one, in airplane mode or with mobile switched off, the radio i
 the call is offered to each route in turn: Luma's IMS service when it is registered, then every
 modem through ModemManager, again and again until one answers or the caller ends it. A route that
 takes the call and then drops it before it is answered counts as failed, and the next one gets it.
+A call that may still be connected is never followed by another one that nobody asked for: the
+table in EmergencyCall says what may dial, and when.
 
 Nothing here writes a number to the journal or into process arguments.
 """
@@ -16,6 +18,7 @@ import re
 import threading
 import time
 import unicodedata
+from enum import Enum
 
 from . import phone_backend as backend
 
@@ -135,6 +138,11 @@ _TEXT = {
     "ringing": ("Ringing…", "Dzwoni…"),
     "retry": ("The call did not go through. Trying again…", "Nie udało się połączyć. Próbuję ponownie…"),
     "search": ("No network has taken the call yet. Still trying…", "Brak odpowiedzi sieci. Próbuję dalej…"),
+    "ending": ("Ending the call…", "Kończenie połączenia…"),
+    "unsure": ("The call may still be connected.", "Połączenie może nadal trwać."),
+    "again": ("Call again", "Zadzwoń ponownie"),
+    "over": ("The call has ended. Press the call key to call again.",
+             "Połączenie zakończone. Naciśnij słuchawkę, aby zadzwonić ponownie."),
     "missing": ("No mobile radio found. Use another phone.", "Nie znaleziono modemu. Użyj innego telefonu."),
     "failed": ("The emergency call could not be placed. Use another phone or ask someone nearby to call.",
                "Nie udało się nawiązać połączenia alarmowego. Użyj innego telefonu lub poproś kogoś obok."),
@@ -172,12 +180,35 @@ def _airplane_off() -> None:
         pass
 
 
+def _owner(name: str) -> str:
+    """Which process has this name on the system bus; "" for none. A service that was started anew
+    knows nothing of the calls of the one before it."""
+    from gi.repository import Gio, GLib
+    try:
+        return Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+            GLib.Variant("(s)", (name,)), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+    except GLib.Error:
+        return ""
+
+
+def _refused(error: Exception) -> bool:
+    """The service answered no. Anything else (no answer, connection gone) leaves open what it did."""
+    name = re.search(r"GDBus\.Error:([\w.]+)", str(error))
+    return bool(name) and name[1].rpartition(".")[2] not in {"NoReply", "Timeout", "TimedOut", "Disconnected"}
+
+
+# A route places a call, reads it and ends it. place() raises when for certain nothing went out, and
+# returns the call otherwise. state() is "terminated" only when the service that placed the call says
+# so, and raises when that can't be told.
+
 class _ImsRoute:
     """Luma's IMS service. Its emergency methods work without a session and check the number."""
     patience = 15  # seconds without ringing before the modem gets the call
 
     def __init__(self, transport) -> None:
         self.transport, self._restricted, self._before = transport, set(), set()
+        self._service = _owner(backend.ImsVoiceTransport.BUS_NAME)
 
     def registered(self) -> bool:
         try:
@@ -185,50 +216,61 @@ class _ImsRoute:
         except Exception:
             return False
 
-    def place(self, number: str) -> str:
-        from gi.repository import GLib
+    def place(self, number: str, pressed: bool = True) -> str:
         self._before = {call.call_id for call in self.transport.calls()}
         try:
             call_id = str(self.transport._call("DialEmergency", "(s)", (number,))[0])
-        except GLib.Error as error:
-            remote = str(error)
-            if "NotEmergencyNumber" not in remote and "UnknownMethod" not in remote:
+        except Exception as error:
+            if not _refused(error):
+                return ""  # it may be under way without a name: _find looks for it
+            if "NotEmergencyNumber" not in str(error) and "UnknownMethod" not in str(error):
                 raise
-            return self.transport.dial(number)  # a national number; the network redirects it
-        if not call_id:
-            raise RuntimeError("The IMS service did not return a call identifier.")
-        self._restricted.add(call_id)
+            try:
+                return self.transport.dial(number)  # a national number; the network redirects it
+            except Exception as error:
+                if _refused(error):
+                    raise
+                return ""
+        if call_id:
+            self._restricted.add(call_id)
         return call_id
 
-    def clear(self) -> None:
-        """End a call that a failed place() may have left behind (its answer was lost, not the call)."""
+    def _find(self, call_id: str):
         for call in self.transport.calls():
-            if call.call_id not in self._before and call.direction == "outgoing":
-                self.transport.hangup(call.call_id)
+            if call.call_id == call_id or (not call_id and call.direction == "outgoing"
+                                           and call.call_id not in self._before):
+                return call
+        if _owner(backend.ImsVoiceTransport.BUS_NAME) != self._service:
+            raise RuntimeError("The IMS service was started anew.")
+        return None
+
+    def name(self, call_id: str) -> str:
+        return call_id or self._find("").call_id
 
     def state(self, call_id: str) -> str:
         if call_id in self._restricted:
             return str(self.transport._call("GetEmergencyCallState", "(s)", (call_id,))[0])
-        return next((call.phase.value for call in self.transport.calls() if call.call_id == call_id), "terminated")
+        call = self._find(call_id)
+        return call.phase.value if call else "terminated"
 
     def hangup(self, call_id: str) -> None:
         if call_id in self._restricted:
             self.transport._call("HangUpEmergency", "(s)", (call_id,))
-        else:
-            self.transport.hangup(call_id)
+        elif (call := self._find(call_id)) is not None:
+            self.transport.hangup(call.call_id)
 
 
 class _ModemRoute:
     """One ModemManager modem, whatever its state."""
     patience = 60
-    STATES = {1: "dialing", 2: "ringing", 4: "active", 5: "active", 7: "terminated"}
+    STATES = {0: "created", 1: "dialing", 2: "ringing", 4: "active", 5: "active", 7: "terminated"}
 
-    def __init__(self, transport, modem: str, interfaces: dict, hung_up=lambda: False) -> None:
+    def __init__(self, transport, modem: str = "", interfaces: dict = {}, hung_up=lambda: False) -> None:
         self.transport, self.modem, self.hung_up = transport, modem, hung_up
         self.calls = interfaces.get(backend.MM_VOICE, {}).get("Calls") or ()
+        self._service = _owner(backend.MM_BUS)
 
     def _start(self, number: str) -> str:
-        from gi.repository import Gio, GLib
         if self.hung_up():
             raise HungUp
         path = self.transport.create(self.modem, number)
@@ -236,84 +278,253 @@ class _ModemRoute:
             raise HungUp  # created is not dialled: nothing has gone out
         try:
             self.transport.start(path)
-        except GLib.Error as error:
-            if not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
-                EmergencyCall._end(self, path)
+        except Exception as error:
+            if _refused(error) and self._quietly(path) in {"created", "terminated"}:
                 raise
-        return path  # after a timeout the call may well be under way: its state decides
+        return path
 
-    def place(self, number: str) -> str:
-        from gi.repository import GLib
-        for path in self.calls:  # an emergency call takes the line from any other call
+    def _quietly(self, path: str) -> str:
+        try:
+            return self.state(path)
+        except Exception:
+            return ""
+
+    def place(self, number: str, pressed: bool = True) -> str:
+        """A press takes the line from any other call. A repeated attempt leaves one that is
+        connected alone: somebody may have answered the emergency service calling back."""
+        others = [path for path in self.calls if self._quietly(path) not in {"created", "terminated"}]
+        if not pressed and any(self._quietly(path) == "active" for path in others):
+            raise RuntimeError("Another call is connected.")
+        for path in others:
             try:
-                if self.state(path) != "terminated":
-                    self.hangup(path)
-            except (GLib.Error, ValueError):
-                pass
+                self.hangup(path)
+            except Exception:
+                continue
+            for _ in range(30):
+                if self.hung_up() or self._quietly(path) == "terminated":
+                    break
+                time.sleep(.1)
         try:
             return self._start(number)
-        except GLib.Error as error:
+        except HungUp:
+            raise
+        except Exception as error:
             # Without service ModemManager takes only 112, 911 and the SIM's own numbers, so a
             # national number goes out as 112, which every network connects to the same place.
             if number in ALWAYS or "Unauthorized" not in str(error):
                 raise
             return self._start("112")
 
-    def clear(self) -> None:
-        pass  # place() returns the call as soon as one may be under way
+    def name(self, call_id: str) -> str:
+        return call_id
 
     def state(self, call_id: str) -> str:
         from gi.repository import GLib
-        value = self.transport.bus(self.transport._call(call_id), "org.freedesktop.DBus.Properties", "Get",
-                                   GLib.Variant("(ss)", (backend.MM_CALL, "State")), "(v)")[0]
+        try:
+            value = self.transport.bus(self.transport._call(call_id), "org.freedesktop.DBus.Properties", "Get",
+                                       GLib.Variant("(ss)", (backend.MM_CALL, "State")), "(v)")[0]
+        except GLib.Error:
+            # A modem that is still there and no longer lists the call is done with it.
+            modems = {path: values[backend.MM_VOICE].get("Calls") or () for path, values
+                      in backend._modem_objects().items() if backend.MM_VOICE in values}
+            if (self.modem in modems if self.modem else modems) and self._service == _owner(backend.MM_BUS) and not any(
+                    call_id in calls for calls in modems.values()):
+                return "terminated"
+            raise
         return self.STATES.get(value, "dialing")
 
     def hangup(self, call_id: str) -> None:
         self.transport.hangup(call_id)
 
 
+class State(Enum):
+    READY = "ready"            # no call is out: before the first attempt and between attempts
+    PLACING = "placing"        # a route was asked to dial
+    CALLING = "calling"        # one call is out
+    STOPPING = "stopping"      # Phone told it to end, because nothing came of it
+    UNSURE = "unsure"          # it may be connected: shown as such, left alone
+    ENDING = "ending"          # the caller hung up; told to end until the modem says it is over
+    CLEARING = "clearing"      # the caller pressed call again; the old one is told to end first
+    OVER = "over"              # done; nothing dials any more
+
+
 class EmergencyCall:
-    """One emergency call, from the radio to the moment it is answered. run() blocks its thread."""
+    """One emergency call, from the press of the call key to an answer or the end.
+
+    What is out there and not confirmed over is kept in `_out`. One rule decides about dialling
+    (`_may_dial`): Phone dials by itself only while `_out` is empty, and a press of the call key is
+    good for exactly one call beside it.
+
+        state      event                                       becomes     dials
+     1  READY      an attempt is due                           PLACING     yes: the press, or _out is empty
+     2  READY      hung up, or Phone closed                    over        no
+     3  PLACING    the route refuses, nothing went out         READY       next route or attempt
+     4  PLACING    a call is out, or may be                    CALLING     -
+     5  PLACING    hung up before it was started               over        no
+     6  CALLING    answered                                    connected   -
+     7  CALLING    the modem says it is over                   READY       next route or attempt
+     8  CALLING    no ringing within the route's patience      STOPPING    no
+     9  CALLING    can't be read, three times                  UNSURE      no
+    10  STOPPING   answered after all                          connected   -
+    11  STOPPING   the modem says it is over                   READY       next route or attempt
+    12  STOPPING   still there after GRACE, or can't be read   UNSURE      no
+    13  UNSURE     time passes                                 UNSURE      never
+    14  UNSURE     answered                                    connected   -
+    15  UNSURE     the modem says it is over                   over        no: Phone says so and stops
+    16  UNSURE     call key                                    CLEARING    not yet
+    17  CLEARING   over, or GRACE has passed                   READY       one call
+    18  CLEARING   hung up                                     ENDING      no
+    19  CALLING, STOPPING, UNSURE   hung up                    ENDING      no
+    20  ENDING     the modem says it is over                   over        no
+    21  ENDING     answered, can't be read, or doesn't end     ENDING      no: "may still be connected"
+    22  ENDING     call key                                    CLEARING    not yet
+    23  READY, PLACING, CALLING, STOPPING, CLEARING  call key  same        no: a call is being made
+    24  any        Phone closed                                a call that is out is left or ended as
+                                                               asked; no other is started
+    """
 
     LIMIT = 300  # seconds of trying
+    GRACE = 5  # seconds a call has to end once it was told to
+    CLOSED = 60  # seconds a closed Phone keeps telling a call to end
 
-    def __init__(self, number: str, *, on_status=lambda key: None, radio_wait: float = 60,
-                 modem_transport=None, ims_transport=None, clock=time.monotonic, pause=None) -> None:
+    def __init__(self, number: str, *, on_status=lambda key: None, radio_wait=lambda: 60, out=None,
+                 hung_up: bool = False, modem_transport=None, ims_transport=None, clock=time.monotonic,
+                 pause=None) -> None:
+        """`out` gives (route, call id) of a call that is up already; it is ended first. With `hung_up`
+        that is all there is to do."""
         self.number, self.on_status, self.radio_wait = number, on_status, radio_wait
         self.modem_transport = modem_transport or backend.ModemVoiceTransport()
         self._ims_transport = ims_transport or self._find_ims
-        self.clock = clock
-        self._ended = threading.Event()
-        self.pause = pause or self._ended.wait
+        self.clock, self._wake = clock, threading.Event()
+        self.pause = pause or self._pause
         self._raising: dict[str, threading.Thread] = {}
-        self._last_attempt = False
+        self._lock = threading.RLock()
+        self._out, self._up = [], out
+        self._pressed, self.cancelled, self.closing = not hung_up, hung_up, False
+        self.has_radio = False
+        self._enter(State.ENDING if hung_up else State.CLEARING if out else State.READY)
 
     @staticmethod
     def _find_ims():
         """The transport of a running IMS service, else None. Over D-Bus: Phone's Flatpak has no busctl."""
-        from gi.repository import Gio, GLib
-        from .background_agent import name_has_owner
-        try:
-            if name_has_owner(Gio.bus_get_sync(Gio.BusType.SYSTEM, None), backend.ImsVoiceTransport.BUS_NAME):
-                return backend.ImsVoiceTransport()
-        except GLib.Error:
-            pass
-        return None
+        return backend.ImsVoiceTransport() if _owner(backend.ImsVoiceTransport.BUS_NAME) else None
 
+    # -- the caller: from any thread ---------------------------------------------------------
     def cancel(self) -> None:
         """The caller hung up."""
-        self._ended.set()
+        with self._lock:
+            self.cancelled = True
+        self._wake.set()
+
+    def again(self, number: str) -> bool:
+        """The call key while this one is not over; True when it starts a new call."""
+        with self._lock:
+            if self.state not in {State.UNSURE, State.ENDING}:
+                return False
+            self.number, self.cancelled, self._pressed = number, False, True
+            self._enter(State.CLEARING)
+        self._wake.set()
+        return True
 
     def finish_attempt(self) -> None:
         """Nobody is watching any more: keep the attempt under way, start no other."""
-        self._last_attempt = True
+        self.closing = True
+        self._wake.set()
 
-    @property
-    def cancelled(self) -> bool:
-        return self._ended.is_set()
+    # -- the machine: one thread --------------------------------------------------------------
+    def _pause(self, seconds: float) -> None:
+        self._wake.wait(seconds)
+        self._wake.clear()
+
+    def _enter(self, state: State) -> None:
+        self.state, self._since, self._told, self._warned = state, self.clock(), None, False
+
+    def _move(self, before: State, after: State) -> bool:
+        with self._lock:
+            if self.state is not before:
+                return False  # the caller did something in the meantime
+            self._enter(after)
+            return True
 
     def _stopped(self) -> bool:
-        return self.cancelled or self._last_attempt
+        return self.cancelled or self.closing
+
+    def _may_dial(self) -> bool:
+        return not self._stopped() and (self._pressed or not self._out)
+
+    def _place(self, route) -> bool:
+        """Ask one route for one call; True when a call is, or may be, out."""
+        with self._lock:
+            if not self._may_dial():
+                return False
+            self._enter(State.PLACING)
+        try:
+            call_id = route.place(self.number, self._pressed)
+        except Exception:  # HungUp included
+            self._move(State.PLACING, State.READY)
+            return False
+        self._pressed = False
+        self._out.append((route, call_id))
+        self._move(State.PLACING, State.CALLING)
+        return True
+
+    def _read(self):
+        """Forget the calls that are over; the newest one: (its answer, ringing, unreadable)."""
+        result = None, False, False
+        for call in list(self._out):
+            route, call_id = call
+            try:
+                state = route.state(call_id)
+                if state in {"terminated", "ended", "failed"}:
+                    self._out.remove(call)
+                    continue
+                result = ((route.transport, route.name(call_id)) if state == "active" else None,
+                          state.startswith("ringing"), False)
+            except Exception:
+                result = None, False, True
+        return result
+
+    def _watch(self):
+        """Follow what is out until it is answered (returned), over, or a press has waited GRACE."""
+        failures, rang, patience = 0, False, self._out[-1][0].patience
+        while True:
+            with self._lock:
+                if self.cancelled and self.state is not State.ENDING:
+                    self._enter(State.ENDING)
+                    self.on_status("ending")
+            answered, ringing, unreadable = self._read()
+            state, waited = self.state, self.clock() - self._since
+            if answered and state in {State.CALLING, State.STOPPING, State.UNSURE} and not self.cancelled:
+                return answered
+            if not self._out:
+                return None
+            failures = failures + 1 if unreadable else 0
+            if state is State.CALLING:
+                if ringing and not rang:
+                    rang = True
+                    self.on_status("ringing")
+                if failures >= 3:
+                    self._move(state, State.UNSURE) and self.on_status("unsure")
+                elif not rang and waited >= patience:
+                    self._move(state, State.STOPPING)
+            elif state is State.STOPPING and (waited >= self.GRACE or failures >= 3):
+                self._move(state, State.UNSURE) and self.on_status("unsure")
+            elif state is State.CLEARING and waited >= self.GRACE:
+                return None
+            elif state is State.ENDING and waited >= self.GRACE and not self._warned:
+                self._warned = True
+                self.on_status("unsure")
+            if self.closing and (state is State.UNSURE or (state is State.ENDING and waited >= self.CLOSED)):
+                return None
+            if self.state in {State.STOPPING, State.CLEARING, State.ENDING} and (
+                    self._told is None or self.clock() - self._told >= 2):
+                self._told = self.clock()
+                for route, call_id in self._out:
+                    try:
+                        route.hangup(call_id)
+                    except Exception:
+                        pass  # reading it says whether it is over
+            self.pause(.1 if self.state in {State.ENDING, State.CLEARING} and not self._warned else .5)
 
     def raise_radio(self) -> bool:
         """Power up every modem that is not on. Never waits: a slow modem must not hold up the call."""
@@ -354,74 +565,63 @@ class EmergencyCall:
             routes.insert(0 if attempt == 0 and ims.registered() else len(routes), ims)
         return routes
 
-    def _supervise(self, route, call_id: str) -> bool:
-        """True once the call is answered, False when it is over without that. It is always ended here
-        before another one may start, so that two never run at once."""
-        begun, shown, unreadable, ended = self.clock(), "", 0, None
+    def run(self):
+        """(transport, call id) of the answered call, or None when the caller hung up. Blocks its thread."""
+        while self._up:
+            try:
+                self._out, self._up = [self._up()], None
+            except Exception:  # not even the bus is there
+                if self.closing or not self.cancelled:
+                    self._up = None
+                    break
+                self.on_status("unsure")
+                self.pause(2)
         while True:
             try:
-                state, unreadable = route.state(call_id), 0
-            except Exception:
-                # Gone from the bus, or a service that restarts: one failed read is no verdict.
-                unreadable += 1
-                state = "terminated" if unreadable >= 3 else shown
-            if state in {"terminated", "ended", "failed"}:
-                if unreadable:
-                    self._end(route, call_id)
-                return False
-            if state == "active" and not self.cancelled and ended is None:
-                return True
-            if state.startswith("ringing") and shown != "ringing" and ended is None:
-                shown = "ringing"
-                self.on_status("ringing")
-            if ended is None:
-                if self.cancelled or (not shown and self.clock() - begun >= route.patience):
-                    ended = self.clock()
-                    self._end(route, call_id)
-            elif self.clock() - ended >= 5:
-                return False  # told to end and still there: help matters more than a clean line
-            (time.sleep if self.cancelled else self.pause)(.1 if ended is not None else .5)
+                result, failure = self._attempts(), None
+            except RuntimeError as error:
+                result, failure = None, error
+            if result:
+                return result
+            with self._lock:  # a press of the call key at this very moment is not lost: see `again`
+                if self.closing or not (self._out or self.state is State.CLEARING and not self.cancelled):
+                    self.state = State.OVER
+                    if failure and not self._stopped():
+                        raise failure
+                    return None
 
-    @staticmethod
-    def _end(route, call_id: str) -> None:
-        try:
-            route.hangup(call_id)
-        except Exception:
-            pass
-
-    def run(self):
-        """(transport, call id) of the answered call, or None when the caller hung up."""
+    def _attempts(self):
+        """What one press of the call key is worth: the answered call, or None."""
+        if self._out:
+            self.on_status("ending" if self.cancelled else "calling")
+            self._watch()
+        if self._stopped():
+            return None
         begun, seen_radio, tried, attempt = self.clock(), False, False, 0
+        self._move(self.state, State.READY)
         _airplane_off()
         self.on_status("radio" if self.raise_radio() else "calling")
-        while not self._stopped() and self.clock() - begun < self.LIMIT:
+        while self.clock() - begun < self.LIMIT:
             for route in self._routes(attempt):
-                if self._stopped():
-                    return None
-                try:
-                    call_id = route.place(self.number)
-                except HungUp:
-                    return None
-                except Exception:
-                    try:
-                        route.clear()
-                    except Exception:
-                        pass
+                if not self._place(route):
                     continue
                 self.on_status("retry" if tried else "calling")
                 tried = True
-                if self._supervise(route, call_id):
-                    return route.transport, call_id
+                answered = self._watch()
+                if answered or self._stopped():
+                    return answered
+                if not self._move(State.CALLING, State.READY) and not self._move(State.STOPPING, State.READY):
+                    raise RuntimeError(text("over"))  # it was UNSURE: only a press of the call key calls again
             seen_radio = seen_radio or self.has_radio
             if self._stopped():
                 return None
-            if not seen_radio and self.clock() - begun >= self.radio_wait:
+            if not seen_radio and self.clock() - begun >= self.radio_wait():
                 raise NoRadio(text("no-radio"))
             attempt += 1
             if attempt == 3:  # a modem may still come back, but nobody should wait for it
                 self.on_status("search" if seen_radio else "missing")
             self.pause(min(attempt, 5))
+            if self._stopped():
+                return None
             self.raise_radio()
-        if self._stopped():
-            return None
         raise RuntimeError(text("failed"))

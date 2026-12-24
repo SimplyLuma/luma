@@ -296,7 +296,7 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x900x24" \
   python3 tests/notes_creator_followup_runtime.py
 # Current creator workflows execute against the staged installed payload.
 # Replies/contacts and synthetic audio remain explicit private fixtures.
-for regression in messages_recipient_runtime messages_details_runtime messages_host_lifecycle_runtime messages_host_startup_runtime phone_navigation_runtime phone_emergency_window_runtime voice_memos_audio; do
+for regression in messages_recipient_runtime messages_details_runtime messages_host_lifecycle_runtime messages_host_startup_runtime phone_navigation_runtime voice_memos_audio; do
   timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session -- \
     env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
       LUMA_CREATOR_SCHEMA_FILE=%{SOURCE3} \
@@ -305,6 +305,12 @@ for regression in messages_recipient_runtime messages_details_runtime messages_h
       PYTHONPATH=%{buildroot}%{python3_sitelib} \
     python3 "tests/$regression.py"
 done
+# Phone's window and program against a simulated modem on a private bus.
+timeout 600s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session -- \
+  env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+    LUMA_PHONE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/phone.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/phone_emergency_window_runtime.py
 # Composer drafts and conversation-avatar rendering against the staged payload.
 timeout 120s xvfb-run -a --server-args="-screen 0 1920x1200x24" dbus-run-session -- \
   env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
