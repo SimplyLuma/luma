@@ -316,12 +316,12 @@ class Cloud(unittest.TestCase):
         stream = io.BytesIO(b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n'
                             b'data: {"choices":[],"usage":{"cost":0.0042}}\n'
                             b'data: [DONE]\n')
-        with mock.patch("urllib.request.urlopen", return_value=stream):
+        with mock.patch("ari.providers._opener.open", return_value=stream):
             events = list(OpenAICompatible("https://example.invalid", "k", "m").chat([]))
         self.assertIn({"type": "cost", "cost": 0.0042}, events)
         error = urllib.error.HTTPError("https://example.invalid", 402, "Payment Required", {}, None)
         self.addCleanup(error.close)
-        with mock.patch("urllib.request.urlopen", side_effect=error):
+        with mock.patch("ari.providers._opener.open", side_effect=error):
             events = list(OpenAICompatible("https://example.invalid", "k", "m").chat([]))
         self.assertIn("credit", events[0]["message"])
 

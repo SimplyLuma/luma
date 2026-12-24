@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The rules for a server the person added, against real sockets on this computer."""
+import json
+import socket
+import unittest
+from unittest.mock import patch
+
+from ari import custom_endpoint
+from ari.providers import OpenAICompatible, OwnServer as Provider
+
+from own_server import OwnServer, stream
+
+KEY = "fake-test-key-123456"
+PUBLIC = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+
+
+def chat(server, key=KEY, model="test-chat", **options):
+    provider = Provider(server.url + "/v1", key, model, allow_remote=False)
+    return list(provider.chat([{"role": "user", "content": "hi"}], **options))
+
+
+class Address(unittest.TestCase):
+    def test_normalise_url_accepts_base_or_chat_completions_url(self):
+        for given, wanted in {
+                "https://example.test": "https://example.test/v1",
+                "https://example.test/v1": "https://example.test/v1",
+                "https://example.test/v1/": "https://example.test/v1",
+                "https://example.test/v1/chat/completions": "https://example.test/v1",
+                "https://example.test/v1/models": "https://example.test/v1",
+                "https://example.test/api/chat/completions": "https://example.test/api",
+                "https://example.test/openai": "https://example.test/openai/v1",
+                "localhost:11434": "http://localhost:11434/v1",
+                "127.0.0.1:1234/v1": "http://127.0.0.1:1234/v1",
+                "http://0.0.0.0:8080": "http://127.0.0.1:8080/v1",
+                "http://[::1]:8080": "http://[::1]:8080/v1",
+                "192.168.1.20:11434": "http://192.168.1.20:11434/v1"}.items():
+            self.assertEqual(custom_endpoint.normalise_url(given), wanted, given)
+
+    def test_a_bare_public_name_means_https(self):
+        with patch("ari.custom_endpoint.socket.getaddrinfo", return_value=PUBLIC):
+            self.assertEqual(custom_endpoint.normalise_url("example.test"), "https://example.test/v1")
+
+    def test_other_schemes_credentials_and_noise_are_refused(self):
+        for value in ("", "ftp://example.test", "file:///etc/passwd", "https://me:pass@example.test", "http://a b", "http://",
+                      "http://x\r\nHost: y", "https://example.test:99999"):
+            with self.assertRaises(custom_endpoint.EndpointError, msg=value):
+                custom_endpoint.normalise_url(value)
+
+    def test_local_addresses(self):
+        for address in ("127.0.0.1", "::1", "10.1.2.3", "172.16.0.1", "172.31.9.9", "192.168.0.9", "fd00::1", "fe80::1%eth0",
+                        "169.254.1.1", "::ffff:192.168.1.2"):
+            self.assertTrue(custom_endpoint.is_local(address), address)
+        for address in ("8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:4860::8888", "::ffff:8.8.8.8", "64:ff9b::808:808", "0.0.0.0", "nonsense"):
+            self.assertFalse(custom_endpoint.is_local(address), address)
+
+
+class Connection(unittest.TestCase):
+    def test_http_to_a_public_address_is_refused_before_connecting(self):
+        with patch("ari.custom_endpoint.socket.getaddrinfo", return_value=PUBLIC), \
+                patch("ari.custom_endpoint.socket.socket", side_effect=AssertionError("connected")):
+            with self.assertRaises(custom_endpoint.EndpointError) as refused:
+                custom_endpoint.discover("http://printer.local/v1", KEY)  # the name decides nothing
+            events = list(Provider("http://printer.local/v1", KEY, "m", allow_remote=True).chat([]))
+        self.assertEqual(str(refused.exception), custom_endpoint.PLAIN_REFUSED)
+        self.assertEqual(events, [{"type": "error", "message": custom_endpoint.PLAIN_REFUSED}])
+
+    def test_the_connected_peer_decides_not_the_lookup(self):
+        with OwnServer() as server, patch("ari.custom_endpoint.is_local", side_effect=[True, False]):
+            with self.assertRaises(custom_endpoint.EndpointError) as refused:
+                custom_endpoint.discover(server.url + "/v1", KEY)
+        self.assertEqual(str(refused.exception), custom_endpoint.PLAIN_REFUSED)
+        self.assertEqual(server.seen, [])
+
+    def test_a_local_server_that_moved_outside_needs_agreement(self):
+        with patch("ari.custom_endpoint.socket.getaddrinfo", return_value=PUBLIC), \
+                patch("ari.custom_endpoint.socket.socket", side_effect=AssertionError("connected")):
+            events = list(Provider("https://home.example.test/v1", KEY, "m", allow_remote=False).chat([]))
+        self.assertEqual(events, [{"type": "error", "message": custom_endpoint.OUTSIDE}])
+
+    def test_environment_proxy_never_sees_the_key(self):
+        with OwnServer() as proxy, OwnServer() as server, \
+                patch.dict("os.environ", {"http_proxy": proxy.url, "HTTP_PROXY": proxy.url, "no_proxy": ""}):
+            custom_endpoint.discover(server.url + "/v1", KEY)
+            chat(server)
+        self.assertEqual((len(proxy.seen), len(server.seen)), (0, 2))
+
+    def test_redirects_are_refused_for_models_and_chat(self):
+        with OwnServer() as other:
+            def away(_request):
+                return 307, {"Location": other.url + "/v1/models"}, b""
+            with OwnServer(models=away, chat=away) as server:
+                with self.assertRaises(custom_endpoint.EndpointError) as refused:
+                    custom_endpoint.discover(server.url + "/v1", KEY)
+                events = chat(server)
+        self.assertEqual(str(refused.exception), custom_endpoint.REDIRECTED)
+        self.assertEqual(events, [{"type": "error", "message": custom_endpoint.REDIRECTED}])
+        self.assertEqual(other.seen, [])
+
+    def test_the_shared_adapter_does_not_follow_redirects_with_a_key(self):
+        with OwnServer() as other, OwnServer(chat=lambda _r: (302, {"Location": other.url + "/v1/models"}, b"")) as server:
+            events = list(OpenAICompatible(server.url + "/v1", KEY, "m").chat([]))
+        self.assertEqual([event["type"] for event in events], ["error"])
+        self.assertEqual(other.seen, [])
+
+
+class Key(unittest.TestCase):
+    def test_a_server_without_a_key_gets_no_authorization_header(self):
+        with OwnServer() as server:
+            found = custom_endpoint.discover(server.url + "/v1", "")
+            events = chat(server, key="")
+        self.assertEqual([row["id"] for row in found.models], ["test-chat", "test-small", "test-embed"])
+        self.assertTrue(found.local)
+        self.assertEqual([request["key"] for request in server.seen], [None, None])
+        self.assertEqual("".join(event.get("text", "") for event in events), "Hello")
+
+    def test_a_refused_key_is_never_in_the_message(self):
+        quoted = lambda _r: (200, {}, f'data: {json.dumps({"error": {"message": "Incorrect key " + KEY}})}\n\n'.encode())
+        with OwnServer(key="other") as server, OwnServer(chat=quoted) as quoting:
+            with self.assertRaises(custom_endpoint.EndpointError) as refused:
+                custom_endpoint.discover(server.url + "/v1", KEY)
+            events = chat(server) + chat(quoting) + list(OpenAICompatible(quoting.url + "/v1", KEY, "m").chat([]))
+        self.assertEqual(len(events), 3)
+        self.assertNotIn(KEY, str(refused.exception) + json.dumps(events))
+
+    def test_a_key_that_cannot_be_a_header_is_refused_without_quoting_it(self):
+        with self.assertRaises(custom_endpoint.EndpointError) as refused:
+            custom_endpoint.check_key("fake\r\nX-Other: 1")
+        self.assertNotIn("fake", str(refused.exception))
+
+
+class Bounds(unittest.TestCase):
+    def test_too_much_too_slow_and_odd_model_lists(self):
+        endless = lambda _r: (200, {}, (b" " * 65536 for _ in range(200)))
+        with OwnServer(models=endless) as server, self.assertRaisesRegex(custom_endpoint.EndpointError, "too large"):
+            custom_endpoint.discover(server.url + "/v1", "")
+        with OwnServer() as server, patch.object(custom_endpoint, "LIST_DEADLINE", -1), \
+                self.assertRaisesRegex(custom_endpoint.EndpointError, "too long"):
+            custom_endpoint.discover(server.url + "/v1", "")
+        for body in (b"<html>", b"null", b"7", b'{"data": 7}', b'{"data": [null, 3, {"id": 4}, {"id": ""}]}', b"[" * 100000):
+            with OwnServer(models=lambda _r, body=body: (200, {}, body)) as server, self.assertRaises(custom_endpoint.EndpointError):
+                custom_endpoint.discover(server.url + "/v1", "")
+        many = [{"id": f"m{n}", "name": ["odd"]} for n in range(2000)] + [{"id": "x" * 5000}]
+        self.assertEqual(len(custom_endpoint.parse_models({"data": many})), custom_endpoint.MAX_MODELS)
+        self.assertEqual(custom_endpoint.parse_models({"models": [{"model": "a"}, {"model": "a"}]}), [{"id": "a", "name": "a"}])
+
+    def test_odd_chunks_do_not_break_an_answer(self):
+        odd = [b"data: 7\n\n", b"data: [1]\n\n", b'data: {"choices": null, "usage": []}\n\n', b'data: {"choices": [null, {"delta": 3}]}\n\n',
+               b'data: {"choices": [{"delta": {"content": ["x"], "tool_calls": [null, {"function": null}]}}]}\n\n', b": ping\n\n"]
+        with OwnServer(chat=lambda _r: (200, {}, [*odd, stream({"content": "ok"})])) as server:
+            events = chat(server)
+        self.assertEqual([event["text"] for event in events if event["type"] == "text"], ["ok"])
+
+    def test_an_endless_answer_is_stopped(self):
+        endless = lambda _r: (200, {}, (b"data: " + b"x" * 65536 for _ in range(400)))
+        with OwnServer(chat=endless) as server:
+            events = chat(server)
+        self.assertEqual(events, [{"type": "error", "message": "The model's answer was too long, so I stopped it."}])
+
+    def test_tool_call_pieces_join(self):
+        pieces = stream({"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "look", "arguments": '{"a"'}}]},
+                        {"tool_calls": [{"index": 0, "function": {"arguments": ": 1}"}}]})
+        with OwnServer(chat=lambda _r: (200, {}, pieces)) as server:
+            events = chat(server, tools=[{"type": "function"}])
+        self.assertIn({"type": "tool_call", "id": "c1", "name": "look", "arguments": {"a": 1}}, events)
+
+    def test_a_model_without_tools_is_explained(self):
+        with OwnServer(chat=lambda _r: (400, {}, b'{"error": {"message": "test-chat does not support tools"}}')) as server:
+            self.assertIn("can't use Ari's tools", chat(server)[0]["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()
