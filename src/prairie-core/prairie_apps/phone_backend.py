@@ -537,6 +537,38 @@ def _voice_modems(objects: dict) -> dict:
             if MM_VOICE in interfaces or interfaces[MM_MODEM].get("State", 0) < 3}
 
 
+# The emergency numbers a phone knows without a SIM (3GPP TS 22.101, 10.1).
+EMERGENCY_NUMBERS = frozenset({"000", "08", "110", "112", "118", "119", "911", "999"})
+MODEM_REST = "org.projectluma.ModemRest1"
+
+
+def is_emergency(address: str) -> bool:
+    return re.sub(r"[^0-9+*#]", "", address) in EMERGENCY_NUMBERS
+
+
+def wake_modem(reason: str, *, bus=None) -> bool:
+    """End the rest of a modem whose line was refused (luma-modem-rest); True if that service
+    answered. For an emergency the modem is powered up from here first, so the call does not
+    depend on the service."""
+    from gi.repository import Gio, GLib
+    bus = bus or _mm_call
+    if reason == "emergency":
+        for modem in _modem_objects():
+            for method, value in (("SetPowerState", GLib.Variant("(u)", (3,))),
+                                  ("Enable", GLib.Variant("(b)", (True,)))):
+                try:
+                    bus(modem, MM_MODEM, method, value)
+                except GLib.Error:
+                    pass
+    try:
+        return Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+            MODEM_REST, "/org/projectluma/ModemRest1", MODEM_REST, "Wake",
+            GLib.Variant("(s)", (reason,)), GLib.VariantType("(b)"),
+            Gio.DBusCallFlags.NO_AUTO_START, 50_000, None).unpack()[0]
+    except GLib.Error:
+        return False  # not installed or not running: then nothing rests the modem
+
+
 class ModemVoiceTransport:
     """Calls through ModemManager's Modem.Voice and Call D-Bus interfaces."""
 
@@ -544,18 +576,46 @@ class ModemVoiceTransport:
         self.bus = bus or _mm_call
 
     def dial(self, address: str) -> str:
-        from gi.repository import GLib
+        address = normalize_address(address)
+        if is_emergency(address):
+            return self._dial_emergency(address)
+        woken = wake_modem("call", bus=self.bus)
         capability = inspect_phone_capability()
+        for _ in range(25 if woken else 0):  # a rested modem needs a moment to register
+            if capability.available:
+                break
+            time.sleep(1)
+            capability = inspect_phone_capability()
         if not capability.available:
             raise RuntimeError(capability.reason)
-        address = normalize_address(address)
         _indexes, modem, _status = choose_modem(*_modem_text(_voice_modems(_modem_objects())))
         if modem is None:
             raise RuntimeError("No cellular modem is ready.")
-        path = self.bus(f"{MM_ROOT}/Modem/{modem}", MM_VOICE, "CreateCall",
+        return self._start(f"{MM_ROOT}/Modem/{modem}", address)
+
+    def _start(self, modem: str, address: str) -> str:
+        from gi.repository import GLib
+        path = self.bus(modem, MM_VOICE, "CreateCall",
                         GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", address)},)), "(o)")[0]
         self.bus(self._call(path), MM_CALL, "Start")
         return path
+
+    def _dial_emergency(self, address: str, *, tries: int = 30, pause=time.sleep) -> str:
+        """An emergency call asks nobody whether the line is good: a refused line, a missing SIM
+        and mobile switched off all still allow it. Power every modem up, then place the call on
+        the first one that takes it, again and again until one does."""
+        from gi.repository import GLib
+        problem: Exception = RuntimeError("No cellular modem is ready.")
+        for attempt in range(tries):
+            if attempt % 5 == 0:
+                wake_modem("emergency", bus=self.bus)
+            for modem in _modem_objects():
+                try:
+                    return self._start(modem, address)
+                except (GLib.Error, RuntimeError) as error:
+                    problem = error
+            pause(1)
+        raise problem
 
     def hangup(self, path: str) -> None:
         self.bus(self._call(path), MM_CALL, "Hangup")
@@ -1075,6 +1135,20 @@ def _run(arguments: list[str]) -> str:
         ).stdout
     except subprocess.SubprocessError:
         return ""
+
+
+def dial_emergency(address: str):
+    """(transport, call id) of an emergency call. The radio goes up before anything else; Luma's
+    IMS service gets the call only if it takes it, ModemManager otherwise."""
+    wake_modem("emergency")
+    try:
+        transport = preferred_voice_transport()
+        if not isinstance(transport, ModemVoiceTransport):
+            return transport, transport.dial(address)
+    except Exception:
+        pass
+    transport = ModemVoiceTransport()
+    return transport, transport.dial(address)
 
 
 def inspect_phone_capability() -> PhoneCapability:

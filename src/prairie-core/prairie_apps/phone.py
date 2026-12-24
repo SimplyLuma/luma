@@ -36,7 +36,7 @@ from luma_appkit import (AZIndex, ActionCenter, AppWindow, BarAction, BarModes, 
 from luma_appkit.action_bubble import MenuItem
 from luma_appkit.action_center import BarChip, SEPARATOR, make_control
 from luma_appkit.structure_adapt import window_tier
-from .phone_backend import CallPhase, CallSession, PhoneCapability
+from .phone_backend import CallPhase, CallSession, PhoneCapability, is_emergency
 from .phone_fixture import FixtureSource, PhonePerson, dial_display, digits, matching_person, search_people, source_from_environment, visible_people
 
 
@@ -870,7 +870,7 @@ class PhoneWindow(AppWindow):
                                  halign=Gtk.Align.CENTER), "pn-pad-actions")
         actions.set_margin_top(22)
         for column, (kind, icon, title) in enumerate((("video", "video", "Video call"), ("voice", "phone", "Call"))):
-            available = bool(self.number) and (bool(self.fixture) or (self.capability.available and kind == "voice"))
+            available = bool(self.number) and (bool(self.fixture) or ((self.capability.available or is_emergency(self.number)) and kind == "voice"))
             control = named(DialKey(icon=icon, label=title,
                                     variant="call" if kind == "voice" else "action", phone=self.is_phone,
                                     on_activate=lambda kind=kind: self._start_call(kind)), "pn-call-" + kind)
@@ -1142,7 +1142,7 @@ class PhoneWindow(AppWindow):
             person = self._person(people[0])
             address = person.phone if person else recent.number if recent else ""
         if not self.fixture:
-            if kind != "voice" or not self.capability.available:
+            if kind != "voice" or not (self.capability.available or is_emergency(address)):
                 self._toast("Video calls unavailable" if kind != "voice" else self.capability.reason, error=True)
                 return
             if not address:
@@ -1700,7 +1700,7 @@ class PhoneWindow(AppWindow):
 
     def start_dial_address(self, value):
         self.set_dial_address(value)
-        if not self.capability_ready:
+        if not self.capability_ready and not is_emergency(self.number):
             self.requested_address = self.number
         else:
             self._start_call("voice")

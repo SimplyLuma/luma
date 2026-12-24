@@ -14,7 +14,8 @@ import time
 
 from .phone_backend import (CallPhase, CallSession, CallStore, ImsVoiceTransport, NativeCall,
                             IncomingCallMonitor, ModemCallMonitor, PhoneCapability, classify_call_outcome,
-                            ims_present, inspect_phone_capability, is_modem_call, preferred_voice_transport,
+                            ims_present, dial_emergency, inspect_phone_capability, is_emergency, is_modem_call,
+                            preferred_voice_transport, wake_modem,
                             set_audio_input_muted, set_audio_output_route, voice_transport_for)
 from .phone_fixture import digits
 from .phone_data import back_up_call_log
@@ -41,6 +42,8 @@ class VoiceController:
         self._recorded = set()
         self._generation = 0
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-voice")
+        # Waking a rested modem takes a while; an emergency call must not queue behind it.
+        self.modem_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-modem")
 
     def _publish(self, session) -> None:
         key = (session.call_id, session.address)
@@ -76,10 +79,10 @@ class VoiceController:
             return
         self._on_state(session)
 
-    def _task(self, operation, then, *, on_failure=None) -> None:
+    def _task(self, operation, then, *, on_failure=None, executor=None) -> None:
         if self.closed:
             return
-        future = self.executor.submit(operation)
+        future = (executor or self.executor).submit(operation)
         def finished(result):
             def publish():
                 if self.closed:
@@ -106,6 +109,24 @@ class VoiceController:
                 provider = selected_provider(dispatch=self.dispatch)
             return provider, inspect_phone_capability() if provider is None else PhoneCapability(False, "Connecting to phone…")
         self._task(discover, self._discovered)
+        if supplied is _DISCOVER_PROVIDER:
+            self._task(self._wake_line, self._line_back, executor=self.modem_executor)
+
+    @staticmethod
+    def _wake_line():
+        """Opening Phone ends the rest of a refused line; its state once that line is back."""
+        if not wake_modem("dialer"):
+            return None
+        for _ in range(25):
+            capability = inspect_phone_capability()
+            if capability.available:
+                return capability
+            time.sleep(1)
+        return None
+
+    def _line_back(self, capability) -> None:
+        if capability is not None and self.provider is None:
+            self.on_capability(capability)
 
     def _discovered(self, found) -> None:
         self.provider, capability = found
@@ -219,7 +240,11 @@ class VoiceController:
         self._task(lambda: provider.start_audio(call_id), finished, on_failure=finished)
 
     def dial(self, address: str) -> None:
-        if self.pending or self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED}:
+        emergency = is_emergency(address)
+        busy = self.pending or self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED}
+        # An emergency call does not wait for an ordinary one that is still being placed.
+        if busy and not (emergency and self.session.phase is CallPhase.PREPARING
+                         and not is_emergency(self.session.address)):
             return
         try:
             preparing = CallSession.preparing(address)
@@ -232,6 +257,8 @@ class VoiceController:
         self.session = preparing
         self.on_state(self.session)
         def dial():
+            if self.provider is None and emergency:
+                return dial_emergency(address)
             transport = self.provider or preferred_voice_transport()
             return transport, transport.dial(address)
         def dialled(result):
@@ -253,7 +280,8 @@ class VoiceController:
             self.pending = False
             if self._generation == attempt and self.session.phase is CallPhase.PREPARING:
                 self.session = self.session.deleted(str(error))
-        self._task(dial, dialled, on_failure=failed)
+        self._task(dial, dialled, on_failure=failed,
+                   executor=self.modem_executor if emergency else None)
 
     def control(self, operation: str) -> None:
         if self.pending or not self.session.call_id or self.session.input_locked:
@@ -345,3 +373,4 @@ class VoiceController:
         if self.ringer:
             self.ringer.stop()
         self.executor.shutdown(wait=False, cancel_futures=True)
+        self.modem_executor.shutdown(wait=False)
