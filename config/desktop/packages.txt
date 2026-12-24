@@ -184,6 +184,10 @@ mesa-libgbm-26.2.5-1.luma.5.fc44.x86_64
 mesa-vulkan-drivers-26.2.5-1.luma.5.fc44.x86_64
 libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 
+# Call audio routing on phones (earpiece, speaker, headset), ARM images only
+# (config/os/desktop-targets.json hardware_packages). Idle without a phone card.
+callaudiod-0.1.99-3.luma.1.fc44.aarch64
+
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json
 # hardware_targets): the Luma Pi kernel replaces Fedora's, platform support,
 # Bluetooth patch RAM, GStreamer with the Pi HEVC decoder fix.

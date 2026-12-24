@@ -16,11 +16,18 @@ spec.loader.exec_module(target)
 
 
 class DesktopTargets(unittest.TestCase):
+    @staticmethod
+    def arm_only():
+        """Packages for ARM images only (desktop-targets.json hardware_packages), such as the phones' call audio."""
+        scoped = target.target(ROOT, 'aarch64')[1]
+        return {name for name, architectures in scoped.items() if architectures == ['aarch64']}
+
     def test_existing_x86_selection_is_unchanged(self):
         # Hardware-target packages (desktop-targets.json) are never in a generic image.
-        owned = target.device_package_names(ROOT)
+        owned = target.device_package_names(ROOT) | self.arm_only()
         self.assertEqual(target.packages(ROOT, 'x86_64'),
                          [p for p in target.lines(ROOT / 'config/desktop/packages.txt') if target.package_name(p) not in owned])
+        self.assertFalse(any(p.endswith('.aarch64') for p in target.packages(ROOT, 'x86_64')))
         self.assertEqual(target.packages(ROOT, 'x86_64', fedora=True), target.lines(ROOT / 'config/os/fedora-packages.txt'))
         old = dict(line.split('=', 1) for line in target.lines(ROOT / 'config/os/release.env'))
         # New installations use the arch URL; every other x86 contract field stays identical.
@@ -29,11 +36,14 @@ class DesktopTargets(unittest.TestCase):
 
     def test_arm_uses_same_releases_and_noarch_packages(self):
         original = target.packages(ROOT, 'x86_64')
-        actual = target.packages(ROOT, 'aarch64')
+        everything = target.packages(ROOT, 'aarch64')
+        arm_only = self.arm_only()
+        self.assertIn('callaudiod', {target.package_name(p) for p in everything})
+        actual = [p for p in everything if target.package_name(p) not in arm_only]
         self.assertEqual(actual, [p.removesuffix('.x86_64') + '.aarch64' if p.endswith('.x86_64') else p
                                   for p in original
                                   if target.package_name(p) not in ('intel-crashlog', 'libva-intel-media-driver')])
-        self.assertFalse(any(p.endswith('.x86_64') for p in actual))
+        self.assertFalse(any(p.endswith('.x86_64') for p in everything))
         self.assertFalse(any('surfacepreview' in p for p in actual))
 
     def test_arm_fedora_exact_pins_follow_target(self):
