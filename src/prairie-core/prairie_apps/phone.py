@@ -1141,13 +1141,14 @@ class PhoneWindow(AppWindow):
     def _may_call(self, address):
         return self.capability.available or is_emergency(address)
 
-    # Call and End take each other's place on the screen: the second tap of a double tap is not meant for the other.
+    # Call and End take each other's place on the screen. The second tap of a double tap is not meant
+    # for the other: it must neither drop an emergency call nor place one.
     def _tap_call(self, kind):
-        if time.monotonic() - self.call_closed >= .8:
+        if time.monotonic() - self.call_closed >= .8 or not is_emergency(self.number):
             self._start_call(kind)
 
     def _tap_end(self):
-        if time.monotonic() - self.call_opened >= .4:
+        if time.monotonic() - self.call_opened >= .4 or not (self.voice and is_emergency(self.voice.session.address)):
             self._end_call()
 
     def _start_call(self, kind):
