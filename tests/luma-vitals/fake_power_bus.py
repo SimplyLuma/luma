@@ -30,6 +30,7 @@ XML = """
     <method name="EnumerateDevices"><arg type="ao" direction="out"/></method>
   </interface>
   <interface name="org.freedesktop.UPower.Device">
+    <property name="NativePath" type="s" access="read"/>
     <property name="Type" type="u" access="read"/>
     <property name="PowerSupply" type="b" access="read"/>
     <property name="IsPresent" type="b" access="read"/>
@@ -91,7 +92,7 @@ class Fake:
 
     def get(self, _c, _s, path, iface, prop):
         if iface == "org.freedesktop.UPower.Device":
-            return {"Type": GLib.Variant("u", 2), "PowerSupply": GLib.Variant("b", True),
+            return {"NativePath": GLib.Variant("s", "BAT0"), "Type": GLib.Variant("u", 2), "PowerSupply": GLib.Variant("b", True),
                     "IsPresent": GLib.Variant("b", True), "Percentage": GLib.Variant("d", self.percentage),
                     "State": GLib.Variant("u", self.state)}.get(prop)
         if prop == "OnBattery":
