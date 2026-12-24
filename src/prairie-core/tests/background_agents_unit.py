@@ -145,6 +145,29 @@ class CalendarWordsTests(unittest.TestCase):
         self.assertTrue(describe_time(int(now - 1500), int(now + 300), now, all_day=False).startswith("Started 25 minutes ago"))
         self.assertTrue(describe_time(int(now - 7200), int(now - 3600), now, all_day=False).startswith("Ended at"))
 
+    def test_a_reminder_wakes_a_phone_and_not_a_computer(self):
+        from unittest import mock
+        from prairie_apps import calendar_agent
+
+        class Wake:
+            def __init__(self, name=""):
+                self.name, self.calls = name, []
+
+            def set(self, at):
+                self.calls.append(at)
+
+        with mock.patch.object(calendar_agent, "SystemWake", Wake):
+            with mock.patch.object(calendar_agent, "device_class", return_value="handheld"):
+                phone = calendar_agent.CalendarReminders(clock=lambda: 1000.0)
+            with mock.patch.object(calendar_agent, "device_class", return_value="computer"):
+                computer = calendar_agent.CalendarReminders(clock=lambda: 1000.0)
+        self.assertEqual(phone.system_wake.name, "org.projectluma.Calendar")
+        self.assertIsNone(computer.system_wake)
+        for at in (4600, 1005):
+            phone._arm_system_wake(at)
+            computer._arm_system_wake(at)
+        self.assertEqual(phone.system_wake.calls, [4600])
+
 
 class FakeNotifier:
     def __init__(self):

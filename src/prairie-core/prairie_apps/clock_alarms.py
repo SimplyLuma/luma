@@ -838,6 +838,8 @@ class SessionInhibitor:
 class SystemWake:
     """Wakes a sleeping computer shortly before Clock's next alarm or timer.
 
+    Calendar's agent uses it too, on phones, for its next reminder.
+
     Only the system can arm the RTC; luma-background's helper
     org.projectluma.BackgroundWake1 does it for the active session, with polkit
     deciding. There is one wake-up, named by Clock's application ID: setting a
@@ -866,7 +868,7 @@ class SystemWake:
     def _report(self, key: str, message: str) -> None:
         if key not in self._reported:
             self._reported.add(key)
-            LOG.info("The computer will not be woken for alarms (%s): %s", key, message)
+            LOG.info("The computer will not be woken for %s (%s): %s", self.name, key, message)
 
     def set(self, at: float | None, *, wait: bool = False) -> None:
         at = None if at is None else int(at)
@@ -884,8 +886,8 @@ class SystemWake:
         def finished(error: GLib.Error | None) -> None:
             if error is None:
                 if at is not None:
-                    LOG.info("The computer will wake at %s for Clock",
-                             datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"))
+                    LOG.info("The computer will wake at %s for %s",
+                             datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds"), self.name)
                 return
             self._report(Gio.DBusError.get_remote_error(error) or "error", error.message)
             if self.at == at:
