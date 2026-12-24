@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 08:04+0100\n"
+"POT-Creation-Date: 2026-12-24 10:57+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -310,7 +310,7 @@ msgstr ""
 msgid "Top"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:826
+#: panels/dash/cc-dash-panel.c:826 shell/cc-luma-window.c:30
 msgid "Dash"
 msgstr ""
 
@@ -354,7 +354,8 @@ msgstr ""
 msgid "Place islands anywhere along an edge, not only beside another island or at its start, center or end"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:876
+#: panels/dash/cc-dash-panel.c:876 shell/cc-luma-view-appearance.c:409
+#: shell/cc-luma-window.c:28 shell/cc-luma-window.c:62
 msgid "Appearance"
 msgstr ""
 
@@ -646,7 +647,7 @@ msgstr ""
 msgid "Display hardware"
 msgstr ""
 
-#: panels/display/cc-display-panel.c:685
+#: panels/display/cc-display-panel.c:685 shell/cc-luma-window.c:60
 msgid "Display"
 msgstr ""
 
@@ -741,6 +742,56 @@ msgstr ""
 msgid "Your password has been changed. The keyring holding saved Wi-Fi passwords and website logins could not be changed with it, so you will be asked for the old one when you log in. Saved Passwords can put that right."
 msgstr ""
 
+#: shell/cc-luma-live-appearance.c:204
+msgid "That wallpaper isn’t installed"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
+msgid "Dark"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
+msgid "Light"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:265
+msgid "Choose a picture in Filer"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:386
+msgid "Add a picture"
+msgstr ""
+
+#. Translators: %s is a color, as in "Blue accent".
+#: shell/cc-luma-view-appearance.c:406
+#, c-format
+msgid "%s accent"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:414
+msgid "Accent"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:414
+msgid "Accent color"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:415
+msgid "Background wallpaper"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:417
+msgid "Tint windows with what they hold"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:417 shell/cc-luma-view-windows.c:265
+msgid "Windows"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:418
+msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
 #: shell/cc-luma-view-windows.c:71
 #, c-format
 msgid "%d workspace"
@@ -765,12 +816,8 @@ msgstr ""
 msgid "Workspaces come and go"
 msgstr ""
 
-#: shell/cc-luma-view-windows.c:257
+#: shell/cc-luma-view-windows.c:257 shell/cc-luma-window.c:31
 msgid "Windows & Workspaces"
-msgstr ""
-
-#: shell/cc-luma-view-windows.c:265
-msgid "Windows"
 msgstr ""
 
 #: shell/cc-luma-view-windows.c:266
@@ -907,6 +954,74 @@ msgstr ""
 
 #: shell/cc-luma-view-windows.c:307
 msgid "Apps on every workspace"
+msgstr ""
+
+#: shell/cc-luma-window.c:23 shell/cc-luma-window.c:58
+msgid "Wi‑Fi"
+msgstr ""
+
+#: shell/cc-luma-window.c:24
+msgid "Mobile Network"
+msgstr ""
+
+#: shell/cc-luma-window.c:27
+msgid "Nearby"
+msgstr ""
+
+#: shell/cc-luma-window.c:29
+msgid "Home Screen"
+msgstr ""
+
+#: shell/cc-luma-window.c:36
+msgid "Power"
+msgstr ""
+
+#: shell/cc-luma-window.c:37
+msgid "Mouse & Touchpad"
+msgstr ""
+
+#: shell/cc-luma-window.c:39
+msgid "Printers"
+msgstr ""
+
+#: shell/cc-luma-window.c:41
+msgid "Online Accounts"
+msgstr ""
+
+#: shell/cc-luma-window.c:43
+msgid "Wellbeing"
+msgstr ""
+
+#: shell/cc-luma-window.c:45
+msgid "Sharing"
+msgstr ""
+
+#: shell/cc-luma-window.c:63
+msgid "Idle & Sleep"
+msgstr ""
+
+#: shell/cc-luma-window.c:65
+msgid "Remotes"
+msgstr ""
+
+#: shell/cc-luma-window.c:68
+msgid "Account"
+msgstr ""
+
+#: shell/cc-luma-window.c:372
+msgid "Personalization"
+msgstr ""
+
+#: shell/cc-luma-window.c:372
+msgid "You"
+msgstr ""
+
+#: shell/cc-luma-window.c:569
+msgid "About Settings"
+msgstr ""
+
+#: shell/cc-luma-window.c:580
+msgid "Luma account"
 msgstr ""
 
 #: shell/cc-panel-list.c:431

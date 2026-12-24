@@ -134,6 +134,16 @@ static void test_sidebar(void) {
     g_assert_false(tells_in_full(wifi, "Wi-Fi"));
   }
   gtk_widget_set_default_direction(GTK_TEXT_DIR_LTR);
+  /* A state with room beside it is never cut, whatever its width in fractions of a pixel. */
+  luma_navigation_row_set_title(LUMA_NAVIGATION_ROW(privacy), "Power");
+  luma_navigation_row_set_subtitle(LUMA_NAVIGATION_ROW(privacy), NULL);
+  for (int percent = 0; percent <= 100; percent++) {
+    g_autofree char *state = g_strdup_printf("%d%%", percent);
+    luma_navigation_row_set_meta(LUMA_NAVIGATION_ROW(privacy), state);
+    gtk_widget_measure(sidebar, GTK_ORIENTATION_HORIZONTAL, -1, &width, NULL, NULL, NULL);
+    gtk_widget_allocate(sidebar, 236, 400, -1, NULL);
+    g_assert_false(tells_in_full(privacy, state));
+  }
   luma_navigation_sidebar_clear(LUMA_NAVIGATION_SIDEBAR(sidebar));
   g_assert_null(gtk_list_box_get_row_at_index(list, 0));
   g_object_unref(sidebar);

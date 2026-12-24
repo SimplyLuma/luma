@@ -27,7 +27,6 @@
         "shell/cc-luma-live-airplane.c",
         "shell/cc-luma-live-app-options.c",
         "shell/cc-luma-live-app-permissions.c",
-        "shell/cc-luma-live-appearance.c",
         "shell/cc-luma-live-applications.c",
         "shell/cc-luma-live-beam.c",
         "shell/cc-luma-live-bluetooth.c",
@@ -70,7 +69,6 @@
         "shell/cc-luma-sound.c",
         "shell/cc-luma-view-app-permissions.c",
         "shell/cc-luma-view-app-windows.c",
-        "shell/cc-luma-view-appearance.c",
         "shell/cc-luma-view-application-options.c",
         "shell/cc-luma-view-beam.c",
         "shell/cc-luma-view-bluetooth.c",
@@ -93,7 +91,6 @@
         "shell/cc-luma-view-system.c",
         "shell/cc-luma-view-tv.c",
         "shell/cc-luma-view.c",
-        "shell/cc-luma-window.c",
         "shell/luma-live-conn-probe.c"
       ]
     },

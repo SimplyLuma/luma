@@ -373,6 +373,11 @@ static void luma_navigation_row_init(LumaNavigationRow *self) {
   /* A value at the row's end is short (v70 .cfside .si em: at most 92 wide) and ellipsizes. */
   shorten(self, self->meta);
   gtk_label_set_max_width_chars(GTK_LABEL(self->meta), 16);
+  /* The label's own width is what Pango measures, without the letter-spacing at the text's two ends;
+   * its ellipsizing counts them, so some values ("78%") were cut in a row with room to spare. The
+   * state takes part of the free width, with its text at the end. */
+  gtk_widget_set_hexpand(self->meta, TRUE);
+  gtk_label_set_xalign(GTK_LABEL(self->meta), 1);
   gtk_widget_set_visible(self->meta, FALSE);
   gtk_box_append(GTK_BOX(first), self->meta);
   GtkWidget *second = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
