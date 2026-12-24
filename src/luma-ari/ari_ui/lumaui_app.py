@@ -2301,6 +2301,9 @@ class AriWindow(AppWindow):
             sheet.append(box(self.icon_button("chevron-left", "Back", lambda: self.provider_sheet(), size="small"),
                              self.model_mark(provider, 28), ari_text(provider["n"], "sheet-title", "title-1", expand=True),
                              self.icon_button("x", "Close", self.close_sheet, size="small"), spacing=metrics["header_gap"] if metrics else 8))
+            # Only the middle scrolls: a server can list hundreds of models, and the title and buttons
+            # stay in reach in the smallest window.
+            body = named(box(vertical=True, spacing=0 if metrics else 12), "provider-sheet-body")
             own = provider["id"] == "own"
             live_own = own and not self.fixture
             field = TextField("Server address" if own else "API key", value=state["url"] if own else state["key"],
@@ -2315,7 +2318,7 @@ class AriWindow(AppWindow):
                 if "ari_field_label" in lumaui_tokens.TYPE_SCALE:
                     apply_type(field.label, "ari-field-label")
             named(field.entry, "provider-key")
-            sheet.append(field)
+            body.append(field)
             key_field = None
             if live_own:
                 saved = self.own_server.get("key_set") and state["url"].strip() == self.own_server.get("url")
@@ -2329,18 +2332,18 @@ class AriWindow(AppWindow):
                     if "ari_field_label" in lumaui_tokens.TYPE_SCALE:
                         apply_type(key_field.label, "ari-field-label")
                 named(key_field.entry, "provider-own-key")
-                sheet.append(key_field)
+                body.append(key_field)
                 hint = ari_text("The key stays in Luma’s keyring on this computer." if state["test"] != "ok" else self.own_privacy(),
                                 "subtitle", "caption", wrap=True)
                 named(hint, "provider-own-privacy")
                 if metrics:
                     hint.set_margin_top(metrics["hint_top"])
-                sheet.append(hint)
+                body.append(hint)
             if not own:
                 hint = ari_text(f'Get one at {provider["where"]}. It stays in Luma’s keyring on this computer.', "subtitle", "caption", wrap=True)
                 if metrics:
                     hint.set_margin_top(metrics["hint_top"])
-                sheet.append(hint)
+                body.append(hint)
             if state["test"] == "ok":
                 status_label = ari_text("Connected. 1 model available" if own and len(provider["models"]) == 1 else
                                         f'Connected. {len(provider["models"])} models available', "status")
@@ -2350,12 +2353,12 @@ class AriWindow(AppWindow):
                 if metrics:
                     status.set_margin_top(metrics["status_top"])
                     status.set_size_request(-1, metrics["status_height"])
-                sheet.append(status)
+                body.append(status)
                 heading = ari_text("Choose a model" if live_own else "Show in the picker", "field-label", "label")
                 if metrics:
                     heading.set_margin_top(metrics["models_heading_top"])
                     heading.set_margin_bottom(metrics["models_heading_bottom"])
-                sheet.append(heading)
+                body.append(heading)
                 models = box(vertical=True, spacing=metrics["models_gap"] if metrics else 0)
                 for key, label, subtitle in provider["models"]:
                     checked = state["sel"].get(key, True)
@@ -2376,13 +2379,7 @@ class AriWindow(AppWindow):
                                                     valign=Gtk.Align.CENTER),
                                          spacing=metrics["model_gap"] if metrics else 10))
                     models.append(button)
-                if live_own and len(provider["models"]) > 4:
-                    # A server can list hundreds; the sheet keeps its size and its buttons.
-                    scroller = named(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
-                                                       min_content_height=120, max_content_height=220), "provider-own-models")
-                    scroller.set_child(models)
-                    models = scroller
-                sheet.append(models)
+                body.append(models)
             elif state["test"] == "run":
                 status = box(Gtk.Spinner(spinning=True, width_request=metrics["status_spinner"] if metrics else 12,
                                          height_request=metrics["status_spinner"] if metrics else 12),
@@ -2390,7 +2387,7 @@ class AriWindow(AppWindow):
                 if metrics:
                     status.set_margin_top(metrics["status_top"])
                     status.set_size_request(-1, metrics["status_height"])
-                sheet.append(status)
+                body.append(status)
             elif state["test"] == "bad":
                 status = box(icons.image("x", pixel_size=metrics["status_check"] if metrics else 14),
                              ari_text((live_own and state["error"]) or "That key didn’t work. Check it and try again", "status", wrap=True),
@@ -2399,10 +2396,14 @@ class AriWindow(AppWindow):
                 if metrics:
                     status.set_margin_top(metrics["status_top"])
                     status.set_size_request(-1, metrics["status_height"])
-                sheet.append(status)
+                body.append(status)
             elif metrics:
                 # v70 keeps the empty aptest slot before checking starts.
-                sheet.append(box(height_request=metrics["status_height"], margin_top=metrics["status_top"]))
+                body.append(box(height_request=metrics["status_height"], margin_top=metrics["status_top"]))
+            scroller = named(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                               min_content_height=72, max_content_height=470), "provider-sheet-scroll")
+            scroller.set_child(body)
+            sheet.append(scroller)
             lead = Gtk.Box(hexpand=True)
             if live_own and self.own_server.get("connected"):
                 lead.append(self.button("Disconnect", self._own_disconnect, size="bar", name="provider-disconnect"))
@@ -2422,6 +2423,8 @@ class AriWindow(AppWindow):
         else:
             card = Card(sheet, padded=False)
             card.set_size_request(min(460, max(1, self.get_width() - 32)), -1)
+            card.set_margin_top(16)
+            card.set_margin_bottom(16)
             named(card, "provider-sheet-card")
             layer_host = LayerHost.window_host(self)
             # ari-05: the top-anchored sheet API is not available yet.

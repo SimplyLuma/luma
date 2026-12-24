@@ -691,7 +691,7 @@ Other computers have no such rows. They write feedbackd's
 `max-haptic-strength` (0 is off; `org.gnome.Settings vibration-strength` keeps
 the strength to return to) and `org.gnome.shell.keyboard haptics`. The slider
 plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
-`0141-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
+`0144-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
 eSIM (`org.projectluma.ESim1`, src/luma-esim-broker), one row each: carrier,
 name and last digits, with a switch. ⋯ on a row grows the action bar into the
 plan's name and Delete, which always asks with the plan's name; Add plan, the

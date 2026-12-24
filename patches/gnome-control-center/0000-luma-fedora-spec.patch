@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,174 @@
+@@ -28,14 +28,176 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.103%{?dist}
++Release:        1.luma.104%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -158,7 +158,9 @@
 +Patch1137:      0138-lumaui-sidebar-translatable.patch
 +Patch1138:      0139-lumaui-appearance-translatable.patch
 +Patch1139:      0140-lumaui-vibration-on-sound.patch
-+Patch1140:      0141-lumaui-esim-page.patch
++Patch1140:      0141-lumaui-toast-kinds.patch
++Patch1141:      0142-lumaui-toasts-translatable.patch
++Patch1143:      0144-lumaui-esim-page.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -176,7 +178,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +245,15 @@ BuildRequires:  pkgconfig(libwacom)
+@@ -85,6 +247,15 @@
  %endif
  
  # Versioned library deps
@@ -192,7 +194,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +336,16 @@ utilities.
+@@ -167,19 +338,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -217,7 +219,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +366,59 @@ rm -rf $RPM_BUILD_ROOT%{_datadir}/gnome/cursor-fonts
+@@ -200,6 +368,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
