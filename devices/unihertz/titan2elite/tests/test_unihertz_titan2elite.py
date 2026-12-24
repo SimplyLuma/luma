@@ -52,7 +52,7 @@ class UnihertzTitan2Elite(unittest.TestCase):
         self.assertEqual(pins["dtb"], kernel["dtb"])
         self.assertEqual(pins["config"], kernel["config"])
         self.assertEqual(pins["boot_partition_size"], self.boot["partition_size"])
-        self.assertEqual(len(list((ROOT / pins["patches"]).glob("[0-9][0-9][0-9][0-9]-*.patch"))), 64)
+        self.assertEqual(len(list((ROOT / pins["patches"]).glob("[0-9][0-9][0-9][0-9]-*.patch"))), 67)
 
     def test_kernel_config_has_no_bring_up_options(self):
         config = (ROOT / self.device["kernel"]["config"]).read_text()
