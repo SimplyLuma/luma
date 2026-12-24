@@ -1,0 +1,1334 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 24 Dec 2026 07:00:00 +0000
+Subject: [PATCH] Settings: eSIM page
+
+Lists the plans on the phone's eSIM with the carrier's name, turns them on
+and off, renames and deletes them, and adds one from a code, the camera or
+a picture, through org.projectluma.ESim1. Listed after Mobile Network once
+a chip has answered; without a modem the service is not started. Codes stay
+in locked memory and reach the service through a pipe.
+---
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index a3233ee..5c2fdcd 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -294,6 +294,8 @@ panels/wwan/cc-wwan-sim-lock-dialog.c
+ panels/wwan/gnome-wwan-panel.desktop.in
+ shell/appdata/org.gnome.Settings.metainfo.xml.in.in
+ shell/cc-application.c
++shell/cc-luma-live-esim.c
++shell/cc-luma-view-esim.c
+ shell/cc-panel-list.blp
+ shell/cc-panel-loader.c
+ shell/cc-window.blp
+diff --git a/shell/cc-luma-esim.h b/shell/cc-luma-esim.h
+new file mode 100644
+index 0000000..1d2f316
+--- /dev/null
++++ b/shell/cc-luma-esim.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include "cc-luma-fixture.h"
++#include "luma-activation-code.h"
++/* Commands are asynchronous. Completion republishes the broker's state. */
++gboolean cc_luma_esim_action (CcLumaFixture *model, const char *method,
++                              const char *generation, const char *id,
++                              const char *name, gboolean flag, GError **error);
++/* Activation text never enters the model, drafts, arguments or error strings. */
++gboolean cc_luma_esim_download (CcLumaFixture *model, LumaActivationCode *activation,
++                                GError **error);
++
++void cc_luma_esim_refresh (CcLumaFixture *model);
++void cc_luma_esim_cancel_operation (CcLumaFixture *model);
++
++/* Settings-local manual fields; protected secret, never a raw string getter. */
++LumaActivationCode *cc_luma_esim_manual_code (const char *address, const char *code, GError **error);
+diff --git a/shell/cc-luma-live-esim.c b/shell/cc-luma-live-esim.c
+new file mode 100644
+index 0000000..87bf882
+--- /dev/null
++++ b/shell/cc-luma-live-esim.c
+@@ -0,0 +1,301 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-esim.h"
++#include "cc-luma-live.h"
++#include <gio/gunixfdlist.h>
++#include <glib/gi18n.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <string.h>
++#define ADAPTER "esim"
++#define BUS "org.projectluma.ESim1"
++#define PATH "/org/projectluma/ESim1"
++typedef struct {
++  gint refs;
++  CcLumaFixture *model; /* model owns state; callbacks must check stopped */
++  GDBusProxy *proxy;
++  GCancellable *cancel;
++  gboolean stopped, busy, refreshing, refresh_again, present;
++  gulong modem_signal;
++  gulong owner_signal, changed_signal;
++  guint64 epoch;
++  guint retry_source, busy_retries, ready_retries;
++  gint64 last_autostart; /* monotonic; bounds restarts after the service exits */
++  char *operation_error;
++} Esim;
++static Esim *retain (Esim *s) { g_atomic_int_inc (&s->refs); return s; }
++static void release (Esim *s) {
++  if (!g_atomic_int_dec_and_test (&s->refs)) return;
++  g_clear_object (&s->proxy); g_clear_object (&s->cancel); g_free(s->operation_error); g_free (s);
++}
++static void refresh (Esim *s);
++static gboolean has_owner (Esim *s);
++static void remote_cancel (Esim *s) {
++  if (s->proxy && s->busy && has_owner (s))
++    g_dbus_proxy_call (s->proxy, "CancelOperation", NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, NULL, NULL, NULL);
++}
++
++static gboolean has_owner (Esim *s) {
++  g_autofree char *owner = s->proxy ? g_dbus_proxy_get_name_owner(s->proxy) : NULL;
++  return owner != NULL;
++}
++static void publish (Esim *s, gboolean available, const char *message) {
++  if (s->stopped) return;
++  /* The page is listed only once a chip has answered; it then stays through a
++   * later failure, so the message has a place to be read. */
++  if (available && !s->present) { s->present = TRUE; cc_luma_fixture_publish_boolean (s->model, "esimPresent", TRUE); }
++  cc_luma_fixture_publish_boolean (s->model, "esim.available", available);
++  cc_luma_fixture_publish_boolean (s->model, "esim.busy", s->busy);
++  cc_luma_fixture_publish_string (s->model, "esim.message", message);
++  cc_luma_live_ready (s->model, ADAPTER);
++}
++static void clear_profiles (Esim *s) {
++  g_autoptr (JsonNode) profiles = json_node_new (JSON_NODE_ARRAY);
++  json_node_take_array (profiles, json_array_new ());
++  cc_luma_fixture_publish_data (s->model, "esim_profiles", profiles);
++  cc_luma_fixture_publish_string (s->model, "esim.generation", "");
++}
++static gboolean retry_refresh (gpointer data) {
++  Esim *s=data; s->retry_source=0; refresh(s); return G_SOURCE_REMOVE;
++}
++/* Phone ownership is not available yet (early boot while the modem and IMS
++ * services start, or during a call). Older brokers report it only in the text. */
++static gboolean typed_not_ready (GError *error) {
++  g_autofree char *name=error?g_dbus_error_get_remote_error(error):NULL;
++  return g_strcmp0(name,"org.projectluma.ESim1.NotReady")==0 ||
++         (error && strstr(error->message,"native phone ownership") != NULL);
++}
++static gboolean typed_busy (GError *error) {
++  g_autofree char *name=error?g_dbus_error_get_remote_error(error):NULL;
++  return g_strcmp0(name,"org.projectluma.ESim1.Busy")==0;
++}
++typedef struct { Esim *state; guint64 epoch; } Reading;
++static void listed (GObject *object, GAsyncResult *result, gpointer data) {
++  Reading *r = data; Esim *s = r->state;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (object), result, &error);
++  if (!s->stopped && r->epoch == s->epoch) {
++    s->refreshing = FALSE;
++    if (reply && g_variant_is_of_type (reply, G_VARIANT_TYPE ("(saa{sv})"))) {
++      const char *generation;
++      g_autoptr (GVariant) rows = NULL;
++      g_variant_get (reply, "(&s@aa{sv})", &generation, &rows);
++      g_autoptr (JsonNode) node = json_node_new (JSON_NODE_ARRAY);
++      JsonArray *array = json_array_new (); json_node_take_array (node, array);
++      g_autoptr (GHashTable) ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++      gboolean valid = *generation && strlen (generation) <= 128 && g_variant_n_children (rows) <= 256;
++      for (gsize i = 0; valid && i < g_variant_n_children (rows); i++) {
++        g_autoptr (GVariant) row = g_variant_get_child_value (rows, i);
++        const char *id, *name, *provider, *suffix = ""; gboolean enabled;
++        valid = g_variant_lookup (row, "id", "&s", &id) &&
++                g_variant_lookup (row, "name", "&s", &name) &&
++                g_variant_lookup (row, "provider", "&s", &provider) &&
++                g_variant_lookup (row, "enabled", "b", &enabled);
++        if (!valid) break;
++        valid = *id && strlen (id) <= 128 && strlen (name) <= 256 && strlen (provider) <= 256 &&
++                !g_hash_table_contains (ids, id);
++        if (!valid) break;
++        /* Optional display hint from newer brokers; never a plan selector. */
++        g_variant_lookup (row, "identifier-suffix", "&s", &suffix);
++        if (strlen (suffix) != 4 || !g_ascii_isxdigit (suffix[0]) ||
++            !g_ascii_isxdigit (suffix[1]) || !g_ascii_isxdigit (suffix[2]) ||
++            !g_ascii_isxdigit (suffix[3])) suffix = "";
++        g_hash_table_add (ids, g_strdup (id));
++        JsonObject *p = json_object_new ();
++        json_object_set_string_member (p, "id", id);
++        json_object_set_string_member (p, "name", name);
++        json_object_set_string_member (p, "provider", provider);
++        json_object_set_string_member (p, "identifier_suffix", suffix);
++        json_object_set_boolean_member (p, "enabled", enabled);
++        json_array_add_object_element (array, p);
++      }
++      if (valid) {
++        s->busy_retries=0; s->ready_retries=0;
++        cc_luma_fixture_publish_data (s->model, "esim_profiles", node);
++        cc_luma_fixture_publish_string (s->model, "esim.generation", generation);
++        publish (s, TRUE, s->operation_error ? s->operation_error : "");
++      } else { clear_profiles (s); publish (s, FALSE, _("The mobile plan service returned an invalid list.")); }
++    } else if (typed_busy(error)) {
++      publish(s,FALSE,_("Mobile plan service is busy. Refresh to read its latest state."));
++      if (!s->retry_source && s->busy_retries++ < 3)
++        s->retry_source=g_timeout_add_full(G_PRIORITY_DEFAULT,1000,retry_refresh,retain(s),(GDestroyNotify)release);
++    } else if (typed_not_ready(error) && s->ready_retries < (s->present ? 40u : 12u)) {
++      /* Wait for ownership instead of reporting a failure: 1, 2, ... 5 s apart,
++       * about three minutes in all (one while no chip has answered yet), then fall
++       * back to the error below. */
++      publish(s,FALSE,_("Waiting for the phone to be ready…"));
++      if (!s->retry_source) {
++        guint delay=1000*MIN(++s->ready_retries,5);
++        s->retry_source=g_timeout_add_full(G_PRIORITY_DEFAULT,delay,retry_refresh,retain(s),(GDestroyNotify)release);
++      }
++    } else { clear_profiles (s); publish (s, FALSE, _("Could not read mobile plans. Refresh to try again.")); }
++    if (s->refresh_again) { s->refresh_again = FALSE; refresh (s); }
++  }
++  release (s); g_free (r);
++}
++static void refresh (Esim *s) {
++  if (s->stopped) return;
++  if (s->refreshing) { s->refresh_again = TRUE; return; }
++  if (!s->proxy) return;
++  Reading *r = g_new0 (Reading, 1); r->state = retain (s); r->epoch = s->epoch;
++  s->refreshing = TRUE;
++  g_dbus_proxy_call (s->proxy, "ListProfiles", NULL, G_DBUS_CALL_FLAGS_NONE,
++                     30000, s->cancel, listed, r);
++}
++static void owner_changed (GObject *proxy, GParamSpec *spec, Esim *s) {
++  if (s->stopped) return;
++  s->epoch++; s->busy=FALSE; s->refreshing = FALSE; s->refresh_again = FALSE;
++  if(s->retry_source){g_source_remove(s->retry_source);s->retry_source=0;}
++  s->busy_retries=0; s->ready_retries=0;
++  g_clear_pointer(&s->operation_error,g_free);
++  clear_profiles (s);
++  /* The service is bus-activated: reading starts it. An owner that vanishes
++   * (crash, update) is started again, but at most once a minute so a service
++   * that keeps failing cannot loop with Settings. */
++  gint64 now = g_get_monotonic_time ();
++  if (has_owner (s) || !s->last_autostart || now - s->last_autostart >= 60 * G_USEC_PER_SEC) {
++    if (!has_owner (s)) s->last_autostart = now;
++    publish (s, FALSE, _("Reading mobile plans…")); refresh (s);
++  } else publish (s, FALSE, _("Mobile plan service is unavailable. Refresh to start it."));
++}
++static void changed (GDBusProxy *proxy, const char *sender, const char *signal,
++                     GVariant *parameters, Esim *s) {
++  if (g_str_equal (signal, "ProfilesChanged")) refresh (s);
++}
++static void proxy_ready (GObject *source, GAsyncResult *result, gpointer data) {
++  Esim *s = data; g_autoptr (GError) error = NULL;
++  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
++  if (s->stopped) g_clear_object (&proxy);
++  else if (!proxy) publish (s, FALSE, _("Mobile plan service is unavailable."));
++  else {
++    s->proxy = proxy;
++    s->owner_signal = g_signal_connect (proxy, "notify::g-name-owner", G_CALLBACK (owner_changed), s);
++    s->changed_signal = g_signal_connect (proxy, "g-signal", G_CALLBACK (changed), s);
++    if (!has_owner (s)) s->last_autostart = g_get_monotonic_time ();
++    refresh (s); /* starts the service when it is not running */
++  }
++  release (s);
++}
++/* Without a modem there is no chip to ask, and the service stays off. */
++static void modem_changed (CcLumaFixture *model, Esim *s) {
++  JsonNode *modem = cc_luma_fixture_get (model, "modem");
++  if (!modem || !JSON_NODE_HOLDS_VALUE (modem) || json_node_get_value_type (modem) != G_TYPE_BOOLEAN ||
++      !json_node_get_boolean (modem)) return;
++  g_clear_signal_handler (&s->modem_signal, model);
++  /* Only construction must not start the service: with DO_NOT_AUTO_START GLib
++   * also refuses calls while the name has no owner, so ListProfiles could never
++   * activate org.projectluma.ESim1 on a fresh boot. CancelOperation passes
++   * NO_AUTO_START itself. */
++  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION,
++    NULL, BUS, PATH, BUS, s->cancel, proxy_ready, retain (s));
++}
++static gpointer start (CcLumaFixture *model) {
++  Esim *s = g_new0 (Esim, 1); s->refs = 1; s->model = model; s->cancel = g_cancellable_new ();
++  g_object_set_data (G_OBJECT (model), "cc-luma-esim", s);
++  clear_profiles (s); publish (s, FALSE, _("Reading mobile plans…"));
++  s->modem_signal = g_signal_connect (model, "changed", G_CALLBACK (modem_changed), s);
++  modem_changed (model, s);
++  return s;
++}
++static void stop (gpointer state) {
++  Esim *s = state; remote_cancel(s); s->stopped = TRUE;
++  if(s->retry_source){g_source_remove(s->retry_source);s->retry_source=0;}
++  g_object_set_data (G_OBJECT (s->model), "cc-luma-esim", NULL);
++  g_clear_signal_handler (&s->modem_signal, s->model);
++  g_cancellable_cancel (s->cancel);
++  if (s->proxy) {
++    if (s->owner_signal) g_signal_handler_disconnect (s->proxy, s->owner_signal);
++    if (s->changed_signal) g_signal_handler_disconnect (s->proxy, s->changed_signal);
++  }
++  s->model = NULL; release (s);
++}
++static void completed (GObject *object, GAsyncResult *result, gpointer data) {
++  Reading *r=data; Esim *s=r->state; g_autoptr (GError) error = NULL; g_autoptr (GUnixFDList) returned = NULL;
++  g_autoptr (GVariant) reply = g_dbus_proxy_call_with_unix_fd_list_finish (
++    G_DBUS_PROXY (object), &returned, result, &error);
++  if (!s->stopped && r->epoch==s->epoch) {
++    if (g_error_matches(error,G_IO_ERROR,G_IO_ERROR_TIMED_OUT) || g_error_matches(error,G_DBUS_ERROR,G_DBUS_ERROR_TIMEOUT)) remote_cancel(s);
++    s->busy = FALSE;
++    g_free(s->operation_error); s->operation_error=reply?NULL:g_strdup(_("Could not change the mobile plan. Refresh the list and try again."));
++    publish (s, reply != NULL, reply ? "" : _("Could not change the mobile plan. Refresh the list and try again."));
++    refresh (s);
++  }
++  release (s); g_free(r);
++}
++static gboolean request (CcLumaFixture *model, const char *method, GVariant *args,
++                         GUnixFDList *fds, GError **error) {
++  Esim *s = g_object_get_data (G_OBJECT (model), "cc-luma-esim");
++  if (!s || s->stopped || s->busy || !has_owner (s)) {
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_BUSY, _("Mobile plan service is busy or unavailable."));
++    return FALSE;
++  }
++  g_clear_pointer(&s->operation_error,g_free);
++  s->busy = TRUE; publish (s, TRUE, _("Changing mobile plan…"));
++  Reading *r=g_new0(Reading,1);r->state=retain(s);r->epoch=s->epoch;
++  g_dbus_proxy_call_with_unix_fd_list (s->proxy, method, args, G_DBUS_CALL_FLAGS_NONE,
++    180000, fds, s->cancel, completed, r);
++  return TRUE;
++}
++gboolean cc_luma_esim_action (CcLumaFixture *model, const char *method,
++  const char *generation, const char *id, const char *name, gboolean flag, GError **error) {
++  if (!generation || !*generation || !id || !*id) {
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Refresh mobile plans before changing one.")); return FALSE;
++  }
++  if (g_str_equal (method, "SetEnabled") || g_str_equal (method, "Delete"))
++    return request (model, method, g_variant_new ("(ssb)", generation, id, flag), NULL, error);
++  if (g_str_equal (method, "Rename") && name)
++    return request (model, method, g_variant_new ("(sss)", generation, id, name), NULL, error);
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Unsupported mobile plan action.")); return FALSE;
++}
++gboolean cc_luma_esim_download (CcLumaFixture *model, LumaActivationCode *activation, GError **error) {
++  g_return_val_if_fail (LUMA_IS_ACTIVATION_CODE (activation), FALSE);
++  int fd = luma_activation_code_open_pipe (activation, error);
++  if (fd < 0) return FALSE;
++  g_autoptr (GUnixFDList) fds = g_unix_fd_list_new ();
++  gint index = g_unix_fd_list_append (fds, fd, error); close (fd);
++  if (index < 0) return FALSE;
++  return request (model, "Download", g_variant_new ("(h)", index), fds, error);
++}
++static const char * const pages[] = { "esim", NULL };
++const CcLumaAdapter cc_luma_adapter_esim = { ADAPTER, pages, start, NULL, stop };
++
++void cc_luma_esim_refresh (CcLumaFixture *model) {
++  Esim *s=g_object_get_data(G_OBJECT(model),"cc-luma-esim");
++  if(s&&!s->stopped){s->busy_retries=0;s->ready_retries=0;refresh(s);}
++}
++void cc_luma_esim_cancel_operation (CcLumaFixture *model) {
++  Esim *s=g_object_get_data(G_OBJECT(model),"cc-luma-esim");
++  if(!s||s->stopped||!s->busy)return;
++  remote_cancel(s);
++  publish(s,has_owner(s),_("Cancellation requested. Refresh to check whether the change completed."));
++}
++
++LumaActivationCode *
++cc_luma_esim_manual_code (const char *address, const char *code, GError **error)
++{
++  guint8 combined[4096] = {0};
++  LumaActivationCode *secret = NULL;
++  gsize a = address ? strnlen (address, 4097) : 0;
++  gsize c = code ? strnlen (code, 4097) : 0;
++  if (!code || !c || a > 4096 || c > 4096) goto invalid;
++  if (!a) {
++    secret = luma_activation_code_new ((const guint8 *) code, c, error);
++    goto out;
++  }
++  /* No delimiter injection or ambiguous full payload plus separate address. */
++  if (g_str_has_prefix (code, "LPA:") || memchr (code, '$', c) ||
++      strstr (address, "://") || a + c + 7 > sizeof combined) goto invalid;
++  for (gsize i = 0; i < a; i++)
++    if ((guint8) address[i] <= 0x20 || (guint8) address[i] >= 0x7f || address[i] == '$') goto invalid;
++  memcpy (combined, "LPA:1$", 6);
++  memcpy (combined + 6, address, a);
++  combined[6 + a] = '$';
++  memcpy (combined + 7 + a, code, c);
++  secret = luma_activation_code_new (combined, a + c + 7, error);
++  goto out;
++invalid:
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
++                      _("Enter a carrier SM-DP+ address and activation code, or paste a complete LPA code with the address empty"));
++out:
++  for (gsize i = 0; i < sizeof combined; i++) ((volatile guint8 *) combined)[i] = 0;
++  return secret;
++}
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index bacdafd..88bebfa 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -10,7 +10,7 @@ extern const CcLumaAdapter cc_luma_adapter_home, cc_luma_adapter_shelf, cc_luma_
+ 
+ /* Adapters, one per owning service. Each lives in its own file. */
+ extern const CcLumaAdapter cc_luma_adapter_network, cc_luma_adapter_airplane,
+-  cc_luma_adapter_proxy, cc_luma_adapter_bluetooth, cc_luma_adapter_modem;
++  cc_luma_adapter_proxy, cc_luma_adapter_bluetooth, cc_luma_adapter_modem, cc_luma_adapter_esim;
+ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma_adapter_ssh, cc_luma_adapter_datetime,
+   cc_luma_adapter_sharing, cc_luma_adapter_region, cc_luma_adapter_privacy, cc_luma_adapter_accounts,
+   cc_luma_adapter_wellbeing, cc_luma_adapter_security;
+@@ -23,7 +23,7 @@ static const CcLumaAdapter *adapters[] = {
+   /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
+   &cc_luma_adapter_bluetooth,
+   /* Whether ModemManager has a modem: Mobile Network is listed only then. */
+-  &cc_luma_adapter_modem,
++  &cc_luma_adapter_modem, &cc_luma_adapter_esim,
+   &cc_luma_adapter_gsettings,
+   &cc_luma_adapter_nightlight,
+   &cc_luma_adapter_pointer,
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index 61004ac..d1d8588 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -40,7 +40,7 @@ enum { PROP_0, PROP_ACTIVE_PANEL };
+ /* v70 page ↔ the GNOME panel that owns the same settings. */
+ static const struct { const char *page; const char *panel; } routes[] = {
+   { "wifi", "wifi" }, { "wifi-net", "wifi" }, { "wifi-known", "wifi" }, { "hotspot", "wifi" },
+-  { "mobile", "wwan" }, { "network", "network" }, { "bluetooth", "bluetooth" },
++  { "mobile", "wwan" }, { "esim", "wwan" }, { "network", "network" }, { "bluetooth", "bluetooth" },
+   { "appearance", "background" }, { "home-screen", "background" }, { "shelf", "dash" }, { "windows", "multitasking" },
+   { "notifications", "notifications" }, { "search", "search" }, { "search-places", "search" },
+   { "displays", "display" }, { "nightlight", "display" },
+diff --git a/shell/cc-luma-view-esim.c b/shell/cc-luma-view-esim.c
+new file mode 100644
+index 0000000..22d3982
+--- /dev/null
++++ b/shell/cc-luma-view-esim.c
+@@ -0,0 +1,361 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-esim.h"
++#include "cc-luma-view-esim.h"
++#include "cc-luma-rows.h"
++#include <string.h>
++#include <glib/gi18n.h>
++#include "luma-qr-scanner.h"
++#include <gdk-pixbuf/gdk-pixbuf.h>
++typedef struct { char *generation, *id, *name; gboolean enabled; } Plan;
++static void plan_free (gpointer data) {
++  Plan *p = data; g_free (p->generation); g_free (p->id); g_free (p->name); g_free (p);
++}
++static Plan *plan_copy (Plan *p) {
++  Plan *q = g_new0 (Plan, 1); q->generation=g_strdup(p->generation); q->id=g_strdup(p->id);
++  q->name=g_strdup(p->name); q->enabled=p->enabled; return q;
++}
++static View *view (GtkWidget *root) { return g_object_get_data (G_OBJECT (root), "cf-view"); }
++static void error (View *v, GError *e) { if (e) { cc_luma_view_report_error (v, e); g_error_free(e); } }
++static void release_secret_input (gpointer data) {
++  GtkWidget *input=data; gtk_editable_set_text(GTK_EDITABLE(input),""); g_object_unref(input);
++}
++static void clear_secret (LumaActionEditor *editor, GtkWidget *input) {
++  gtk_editable_set_text (GTK_EDITABLE (input), "");
++}
++static void dismissed (LumaActionEditor *e, GtkWidget *root) {
++  cc_luma_view_esim_stop_transients(root);
++  View *v=view(root); if(v) {
++    luma_action_center_hide_bar(v->center);
++    /* Refreshes kept the editor, but invalidated the underlying commands. */
++    cc_luma_view_queue_refresh(v);
++  }
++}
++static void editor_unmapped(GtkWidget*ed,GtkWidget*root){
++  if(g_object_get_data(G_OBJECT(root),"esim-editor")!=ed)return;
++  cc_luma_view_esim_stop_transients(root);
++  /* Form Cancel/Escape folds the editor; it does not emit discarded. Rebuild
++   * stale background commands after the actual editor leaves the screen. */
++  View*v=view(root);if(v)cc_luma_view_queue_refresh(v);
++}
++/* A model refresh can come from any Settings adapter. Keep an in-progress
++ * carrier entry while the same eUICC snapshot is current; owner loss, a new
++ * inventory, operation start, navigation and search still invalidate it. */
++static void remember_generation (View *v) {
++  g_object_set_data_full (G_OBJECT (v->root), "esim-editor-generation",
++    g_strdup (cc_luma_view_text (v, "esim.generation")), g_free);
++}
++gboolean cc_luma_view_esim_keep_transient (View *v) {
++  if (g_strcmp0 (v->page, "esim") || g_strcmp0 (v->drawn_page, "esim") ||
++      (v->query && *v->query) || !cc_luma_view_flag (v, "esim.available") ||
++      cc_luma_view_flag (v, "esim.busy")) return FALSE;
++  const char *generation = g_object_get_data (G_OBJECT (v->root), "esim-editor-generation");
++  if (!generation || !*generation ||
++      g_strcmp0 (generation, cc_luma_view_text (v, "esim.generation"))) return FALSE;
++  LumaActionEditor *tracked = g_object_get_data (G_OBJECT (v->root), "esim-editor");
++  return g_object_get_data (G_OBJECT (v->root), "esim-image-cancel") != NULL ||
++    (tracked && luma_action_center_get_editor (v->center) == tracked &&
++     g_str_equal (luma_action_center_get_state (v->center), "editor"));
++}
++static LumaActionEditor *editor (View *v, const char *title) {
++  LumaActionEditor *e = LUMA_ACTION_EDITOR (luma_action_editor_new (title, "smartphone"));
++  luma_action_editor_set_form (e, _("Cancel"));
++  g_object_set_data(G_OBJECT(v->root),"esim-editor",e);
++  g_signal_connect_object(e,"unmap",G_CALLBACK(editor_unmapped),v->root,0);
++  g_signal_connect_object(e,"discarded",G_CALLBACK(dismissed),v->root,0);
++  luma_action_center_set_editor (v->center, e); luma_action_center_grow (v->center);
++  remember_generation (v);
++  return e;
++}
++static void submitted (LumaBarItem *action, GtkWidget *root) {
++  View *v=view(root); if (!v) return;
++  const char *method=g_object_get_data(G_OBJECT(action),"esim-method");
++  Plan *p=g_object_get_data(G_OBJECT(action),"esim-plan");
++  GtkWidget *input=g_object_get_data(G_OBJECT(action),"esim-input");
++  GtkWidget *address=g_object_get_data(G_OBJECT(action),"esim-address");
++  GError *e=NULL; gboolean ok;
++  if (g_str_equal(method,"Download")) {
++    const char *text=gtk_editable_get_text(GTK_EDITABLE(input));
++    g_autoptr(LumaActivationCode) secret=cc_luma_esim_manual_code(
++      address?gtk_editable_get_text(GTK_EDITABLE(address)):"",text,&e);
++    if(address)gtk_editable_set_text(GTK_EDITABLE(address),"");
++    gtk_editable_set_text(GTK_EDITABLE(input),"");
++    ok=secret && cc_luma_esim_download(v->model,secret,&e);
++    /* Clear on every submission, including refused submission. */
++    gtk_editable_set_text(GTK_EDITABLE(input),"");
++  } else ok=cc_luma_esim_action(v->model,method,p->generation,p->id,
++    input?gtk_editable_get_text(GTK_EDITABLE(input)):NULL,
++    g_str_equal(method,"SetEnabled")?!p->enabled:TRUE,&e);
++  error(v,e); if(ok)luma_action_center_hide_bar(v->center);
++}
++static void form (View *v, Plan *p, const char *method) {
++  /* Clear the prior transient editor before replacing it, including hidden sheets. */
++  cc_luma_view_esim_stop_transients(v->root);
++  gboolean download=g_str_equal(method,"Download"), rename=g_str_equal(method,"Rename"), sw=g_str_equal(method,"SetEnabled");
++  LumaActionEditor *ed=editor(v,download?_("Add eSIM"):rename?_("Rename mobile plan"):!sw?_("Delete mobile plan"):p->enabled?_("Turn off mobile plan"):_("Turn on mobile plan"));
++  GtkWidget *input=NULL, *address=NULL;
++  if(download) {
++    address=gtk_entry_new();
++    gtk_widget_set_name(address,"esim-transient-smdp-address");
++    gtk_entry_set_max_length(GTK_ENTRY(address),255);
++    luma_action_editor_add_field(ed,_("SM-DP+ address"),address);
++    g_object_set_data_full(G_OBJECT(v->root),"esim-transient-address",g_object_ref(address),release_secret_input);
++    g_signal_connect_object(ed,"discarded",G_CALLBACK(clear_secret),address,0);
++  }
++  if(download||rename) {
++    input=download?gtk_password_entry_new():gtk_entry_new();
++    gtk_widget_set_name(input,download?"esim-transient-activation":"esim-plan-name");
++    if(rename)gtk_editable_set_text(GTK_EDITABLE(input),p->name);
++    luma_action_editor_add_field(ed,download?_("Activation code"):_("Plan name"),input);
++    if(download) {
++      g_object_set_data_full(G_OBJECT(v->root),"esim-transient-input",g_object_ref(input),release_secret_input);
++      g_signal_connect_object(ed,"discarded",G_CALLBACK(clear_secret),input,0);
++    }
++  }
++  luma_action_editor_set_summary(ed,download?_("Fill in both, or paste a whole LPA code as the activation code."):rename?_("Choose a name for this plan."):sw?(p->enabled?_("Calls, messages and data on this plan stop until you turn it on."):_("Replaces the plan that is on. Calls and data pause meanwhile.")):_("This removes the plan. You may need a new code to add it again."),NULL);
++  g_autoptr(LumaBarItem) primary=luma_bar_item_new_action(NULL,download?_("Add"):rename?_("Rename"):!sw?_("Delete"):p->enabled?_("Turn off"):_("Turn on"),NULL);
++  luma_bar_item_set_primary(primary,TRUE);
++  g_object_set_data_full(G_OBJECT(primary),"esim-method",g_strdup(method),g_free);
++  if(p)g_object_set_data_full(G_OBJECT(primary),"esim-plan",plan_copy(p),plan_free);
++  if(input)g_object_set_data_full(G_OBJECT(primary),"esim-input",g_object_ref(input),g_object_unref);
++  if(address)g_object_set_data_full(G_OBJECT(primary),"esim-address",g_object_ref(address),g_object_unref);
++  g_signal_connect_object(primary,"activated",G_CALLBACK(submitted),v->root,0);
++  luma_action_editor_set_primary(ed,primary);
++}
++static void scanner_release (gpointer data) {
++  LumaQrScanner *scanner=data; luma_qr_scanner_stop(scanner); g_object_unref(scanner);
++}
++static void preview_release (gpointer data) {
++  gtk_picture_set_paintable(GTK_PICTURE(data),NULL); g_object_unref(data);
++}
++static void cancel_release (gpointer data) { g_cancellable_cancel(data); g_object_unref(data); }
++void cc_luma_view_esim_stop_transients (GtkWidget *root) {
++  g_object_set_data (G_OBJECT (root), "esim-editor-generation", NULL);
++  guint epoch=GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(root),"esim-import-epoch"));
++  g_object_set_data(G_OBJECT(root),"esim-import-epoch",GUINT_TO_POINTER(epoch+1));
++  g_object_set_data(G_OBJECT(root),"esim-scanner",NULL);
++  g_object_set_data(G_OBJECT(root),"esim-preview",NULL);
++  g_object_set_data(G_OBJECT(root),"esim-image-cancel",NULL);
++  g_object_set_data(G_OBJECT(root),"esim-confirm-secret",NULL);
++  g_object_set_data(G_OBJECT(root),"esim-transient-input",NULL);
++  g_object_set_data(G_OBJECT(root),"esim-transient-address",NULL);
++}
++void cc_luma_view_esim_invalidate_editor (GtkWidget *root) {
++  View *v=view(root);
++  LumaActionEditor *tracked=g_object_get_data(G_OBJECT(root),"esim-editor");
++  gboolean owns=v && tracked && luma_action_center_get_editor(v->center)==tracked;
++  /* Clear before hide: state/unmap callbacks may re-enter cleanup. */
++  g_object_set_data(G_OBJECT(root),"esim-editor",NULL);
++  cc_luma_view_esim_stop_transients(root);
++  if(owns && g_str_equal(luma_action_center_get_state(v->center),"editor"))
++    luma_action_center_hide_bar(v->center);
++}
++static void unmap_cleanup (GtkWidget *root, gpointer unused) { cc_luma_view_esim_stop_transients(root); }
++static void center_changed(LumaActionCenter*center,const char*state,GtkWidget*root){if(!g_str_equal(state,"editor"))cc_luma_view_esim_stop_transients(root);}
++static void confirm_download (LumaBarItem *action, GtkWidget *root) {
++  View *v=view(root); if(!v)return;
++  LumaActivationCode *secret=g_object_get_data(G_OBJECT(root),"esim-confirm-secret");
++  if(!secret)return;
++  GError *e=NULL; gboolean ok=cc_luma_esim_download(v->model,secret,&e);
++  cc_luma_view_esim_stop_transients(root); error(v,e);
++  if(ok)luma_action_center_hide_bar(v->center);
++}
++static void confirm_code (GtkWidget *root, LumaActivationCode *secret) {
++  View *v=view(root); if(!v)return;
++  g_object_ref(secret); cc_luma_view_esim_stop_transients(root);
++  g_object_set_data_full(G_OBJECT(root),"esim-confirm-secret",secret,g_object_unref);
++  LumaActionEditor *ed=editor(v,_("Add eSIM"));
++  luma_action_editor_set_summary(ed,_("A carrier activation code was found. Add this plan? It stays off until you turn it on."),NULL);
++  g_autoptr(LumaBarItem)primary=luma_bar_item_new_action(NULL,_("Add"),NULL);
++  luma_bar_item_set_primary(primary,TRUE);
++  g_signal_connect_object(primary,"activated",G_CALLBACK(confirm_download),root,0);
++  luma_action_editor_set_primary(ed,primary);
++}
++static void scanner_frame (LumaQrScanner *scanner, GdkTexture *texture, GtkWidget *root) {
++  if(g_object_get_data(G_OBJECT(root),"esim-scanner")!=scanner)return;
++  GtkWidget *picture=g_object_get_data(G_OBJECT(root),"esim-preview");
++  if(picture)gtk_picture_set_paintable(GTK_PICTURE(picture),GDK_PAINTABLE(texture));
++}
++static void scanner_found (LumaQrScanner *scanner, LumaActivationCode *code, GtkWidget *root) {
++  if(g_object_get_data(G_OBJECT(root),"esim-scanner")==scanner)confirm_code(root,code);
++}
++static void scanner_failed (LumaQrScanner *scanner, const char *message, GtkWidget *root) {
++  if(g_object_get_data(G_OBJECT(root),"esim-scanner")!=scanner)return;
++  View *v=view(root); if(!v)return;
++  cc_luma_view_esim_stop_transients(root); form(v,NULL,"Download");
++  GError *e=g_error_new_literal(G_IO_ERROR,G_IO_ERROR_FAILED,message); error(v,e);
++}
++static void scan (GtkButton *button, View *v) {
++  cc_luma_view_esim_stop_transients(v->root);
++  LumaActionEditor *ed=editor(v,_("Scan carrier QR code"));
++  GtkWidget *picture=gtk_picture_new(); gtk_picture_set_can_shrink(GTK_PICTURE(picture),TRUE);
++  gtk_widget_set_size_request(picture,-1,200);
++  luma_action_editor_add_field(ed,_("Camera preview"),picture);
++  g_object_set_data_full(G_OBJECT(v->root),"esim-preview",g_object_ref(picture),preview_release);
++  LumaQrScanner *scanner=luma_qr_scanner_new();
++  g_object_set_data_full(G_OBJECT(v->root),"esim-scanner",scanner,scanner_release);
++  g_signal_connect_object(scanner,"frame",G_CALLBACK(scanner_frame),v->root,0);
++  g_signal_connect_object(scanner,"found",G_CALLBACK(scanner_found),v->root,0);
++  g_signal_connect_object(scanner,"failed",G_CALLBACK(scanner_failed),v->root,0);
++  luma_action_editor_set_summary(ed,_("Keep the carrier QR code in view. You will confirm before adding the plan."),NULL);
++  luma_qr_scanner_start(scanner);
++}
++typedef struct { GtkWidget *root; guint epoch; } Import;
++static void import_free(Import*i){g_object_unref(i->root);g_free(i);}
++static gboolean import_current(Import*i){return view(i->root)&&i->epoch==GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(i->root),"esim-import-epoch"));}
++static void image_clear(guint8*p,gsize n){volatile guint8*v=p;while(n--)*v++=0;}
++typedef GdkPixbufLoader SecretImageLoader;
++static void image_loader_cleanup(SecretImageLoader*loader){
++ if(!loader)return;
++ /* Do not start lazy decoding while disposing failed or invalid input.
++  * Only an already acquired, validated pixbuf is app-owned memory. */
++ GdkPixbuf*pixbuf=g_object_get_data(G_OBJECT(loader),"esim-validated-pixbuf");
++ if(pixbuf)image_clear(gdk_pixbuf_get_pixels(pixbuf),gdk_pixbuf_get_byte_length(pixbuf));
++ g_object_unref(loader);
++}
++G_DEFINE_AUTOPTR_CLEANUP_FUNC(SecretImageLoader,image_loader_cleanup)
++static void image_size(GdkPixbufLoader*l,int w,int h,gpointer data){
++ gboolean*valid=data;*valid=w>0&&h>0&&(guint64)w*h<=4000000;
++ if(!*valid)gdk_pixbuf_loader_set_size(l,1,1);
++}
++static gboolean image_same(GFileInfo*a,GFileInfo*b){
++ return a&&b&&g_file_info_get_file_type(a)==G_FILE_TYPE_REGULAR&&g_file_info_get_file_type(b)==G_FILE_TYPE_REGULAR&&
++  g_file_info_get_attribute_uint32(a,"unix::device")==g_file_info_get_attribute_uint32(b,"unix::device")&&
++  g_file_info_get_attribute_uint64(a,"unix::inode")==g_file_info_get_attribute_uint64(b,"unix::inode")&&
++  g_file_info_get_size(a)==g_file_info_get_size(b)&&
++  g_file_info_get_attribute_uint64(a,"time::modified")==g_file_info_get_attribute_uint64(b,"time::modified")&&
++  g_file_info_get_attribute_uint32(a,"time::modified-nsec")==g_file_info_get_attribute_uint32(b,"time::modified-nsec");
++}
++#define IMAGE_INFO "standard::type,standard::size,unix::device,unix::inode,time::modified,time::modified-nsec"
++static void image_decode(GTask*task,gpointer source,gpointer task_data,GCancellable*cancel){
++ GFile*file=task_data;GError*e=NULL;
++ if(!g_file_is_native(file)){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_NOT_SUPPORTED,_("Choose an image stored on this device."));return;}
++ g_autoptr(GFileInfo)named=g_file_query_info(file,IMAGE_INFO,G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,cancel,&e);
++ if(!named){g_task_return_error(task,e);return;}
++ if(g_file_info_get_file_type(named)!=G_FILE_TYPE_REGULAR||!g_file_info_has_attribute(named,"unix::inode")||!g_file_info_has_attribute(named,"unix::device")){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("Choose a regular image file on this device."));return;}
++ g_autoptr(GFileInputStream)stream=g_file_read(file,cancel,&e);
++ if(!stream){g_task_return_error(task,e);return;}
++ g_autoptr(GFileInfo)info=g_file_input_stream_query_info(stream,IMAGE_INFO,cancel,&e);
++ if(!info){g_task_return_error(task,e);return;}
++ if(!image_same(named,info)||g_file_info_get_size(info)<=0||g_file_info_get_size(info)>8*1024*1024){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("Choose a QR image smaller than 8 MB."));return;}
++ g_autoptr(GByteArray)body=g_byte_array_new();guint8 chunk[4096]={0};gssize n;
++ while((n=g_input_stream_read(G_INPUT_STREAM(stream),chunk,sizeof chunk,cancel,&e))>0){
++  if(body->len+(gsize)n>8*1024*1024){g_set_error_literal(&e,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("The QR image is too large."));image_clear(chunk,sizeof chunk);break;}
++  g_byte_array_append(body,chunk,n);image_clear(chunk,sizeof chunk);
++ }
++ image_clear(chunk,sizeof chunk);
++ if(e){image_clear(body->data,body->len);g_task_return_error(task,e);return;}
++ g_autoptr(GFileInfo)held_after=g_file_input_stream_query_info(stream,IMAGE_INFO,cancel,&e);
++ g_autoptr(GFileInfo)named_after=e?NULL:g_file_query_info(file,IMAGE_INFO,G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,cancel,&e);
++ if(e||!image_same(info,held_after)||!image_same(info,named_after)||body->len!=(gsize)g_file_info_get_size(info)){
++  image_clear(body->data,body->len);g_clear_error(&e);g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("The QR image changed while being read. Choose it again."));return;
++ }
++ gboolean valid=FALSE;g_autoptr(SecretImageLoader)loader=gdk_pixbuf_loader_new();
++ g_signal_connect(loader,"size-prepared",G_CALLBACK(image_size),&valid);
++ gboolean decoded=gdk_pixbuf_loader_write(loader,body->data,body->len,&e);
++ GError*close_error=NULL;gboolean closed=gdk_pixbuf_loader_close(loader,&close_error);
++ if(!e)e=g_steal_pointer(&close_error);g_clear_error(&close_error);decoded=decoded&&closed;
++ image_clear(body->data,body->len);
++ if(!decoded||!valid){g_clear_error(&e);g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("Use a supported QR image with at most 4 million pixels."));return;}
++ GdkPixbuf*pixbuf=gdk_pixbuf_loader_get_pixbuf(loader);
++ if(!pixbuf){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("The QR image could not be decoded."));return;}
++ g_object_set_data(G_OBJECT(loader),"esim-validated-pixbuf",pixbuf);
++ int w=gdk_pixbuf_get_width(pixbuf),h=gdk_pixbuf_get_height(pixbuf),stride=gdk_pixbuf_get_rowstride(pixbuf),channels=gdk_pixbuf_get_n_channels(pixbuf);
++ gsize gray_size=0,row_bytes=0,required_bytes=0,byte_length=gdk_pixbuf_get_byte_length(pixbuf);
++ gboolean layout_ok=w>0&&h>0&&stride>0&&(channels==3||channels==4)&&gdk_pixbuf_get_bits_per_sample(pixbuf)==8&&gdk_pixbuf_get_colorspace(pixbuf)==GDK_COLORSPACE_RGB;
++ if(layout_ok){
++  layout_ok=(gsize)w<=G_MAXSIZE/(gsize)h&&(gsize)w<=G_MAXSIZE/(gsize)channels;
++  if(layout_ok){gray_size=(gsize)w*(gsize)h;row_bytes=(gsize)w*(gsize)channels;layout_ok=gray_size<=4*1024*1024&&(gsize)stride>=row_bytes&&(gsize)(h-1)<=(G_MAXSIZE-row_bytes)/(gsize)stride;}
++  if(layout_ok){required_bytes=(gsize)(h-1)*(gsize)stride+row_bytes;layout_ok=byte_length>=required_bytes;}
++ }
++ if(!layout_ok){g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("The QR image has an unsupported pixel layout."));return;}
++ if(g_cancellable_is_cancelled(cancel)){image_clear(gdk_pixbuf_get_pixels(pixbuf),byte_length);g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_CANCELLED,_("QR import cancelled."));return;}
++ guint8*gray=g_malloc(gray_size);const guint8*pixels=gdk_pixbuf_read_pixels(pixbuf);
++ for(int y=0;y<h;y++)for(int x=0;x<w;x++){const guint8*p=pixels+(gsize)y*(gsize)stride+(gsize)x*(gsize)channels;gray[(gsize)y*(gsize)w+(gsize)x]=(77*p[0]+150*p[1]+29*p[2])>>8;}
++ LumaActivationCode*code=luma_activation_code_scan_gray(gray,w,h,&e);image_clear(gray,(gsize)w*h);g_free(gray);image_clear(gdk_pixbuf_get_pixels(pixbuf),gdk_pixbuf_get_byte_length(pixbuf));
++ if(code)g_task_return_pointer(task,code,g_object_unref);else g_task_return_error(task,e);
++}
++static void image_done(GObject*source,GAsyncResult*result,gpointer data){
++ Import*i=data;GError*e=NULL;g_autoptr(LumaActivationCode)code=g_task_propagate_pointer(G_TASK(result),&e);
++ if(import_current(i)){if(code)confirm_code(i->root,code);else if(!g_error_matches(e,G_IO_ERROR,G_IO_ERROR_CANCELLED)){View*v=view(i->root);if(v){cc_luma_view_esim_stop_transients(i->root);error(v,g_steal_pointer(&e));}}}
++ g_clear_error(&e);import_free(i);
++}
++static void image_selected(GObject*object,GAsyncResult*result,gpointer data){
++ Import*i=data;GError*e=NULL;g_autoptr(GFile)file=gtk_file_dialog_open_finish(GTK_FILE_DIALOG(object),result,&e);
++ if(!import_current(i)){g_clear_error(&e);import_free(i);return;}
++ if(!file){
++  View*v=view(i->root);
++  cc_luma_view_esim_stop_transients(i->root);
++  if(e && !g_error_matches(e,GTK_DIALOG_ERROR,GTK_DIALOG_ERROR_DISMISSED) &&
++     !g_error_matches(e,GTK_DIALOG_ERROR,GTK_DIALOG_ERROR_CANCELLED) &&
++     !g_error_matches(e,G_IO_ERROR,G_IO_ERROR_CANCELLED))
++    error(v,g_error_new_literal(G_IO_ERROR,G_IO_ERROR_FAILED,_("The image picker could not open. Try again or enter the carrier code manually.")));
++  cc_luma_view_queue_refresh(v);
++  g_clear_error(&e);import_free(i);return;
++ }
++ if(!g_file_is_native(file)){View*v=view(i->root);cc_luma_view_esim_stop_transients(i->root);error(v,g_error_new_literal(G_IO_ERROR,G_IO_ERROR_NOT_SUPPORTED,_("Choose an image stored on this device.")));import_free(i);return;}
++ GCancellable*cancel=g_object_get_data(G_OBJECT(i->root),"esim-image-cancel");
++ GTask*task=g_task_new(NULL,cancel,image_done,i);g_task_set_task_data(task,g_object_ref(file),g_object_unref);g_task_run_in_thread(task,image_decode);g_object_unref(task);
++}
++static void image_import(GtkButton*button,View*v){
++ cc_luma_view_esim_stop_transients(v->root);
++ remember_generation (v);
++ GCancellable*cancel=g_cancellable_new();g_object_set_data_full(G_OBJECT(v->root),"esim-image-cancel",cancel,cancel_release);
++ Import*i=g_new0(Import,1);i->root=g_object_ref(v->root);i->epoch=GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(v->root),"esim-import-epoch"));
++ g_autoptr(GtkFileDialog)dialog=gtk_file_dialog_new();gtk_file_dialog_set_title(dialog,_("Import carrier QR image"));
++ GtkRoot*root=gtk_widget_get_root(v->root);gtk_file_dialog_open(dialog,GTK_IS_WINDOW(root)?GTK_WINDOW(root):NULL,cancel,image_selected,i);
++}
++static void add (GtkButton *button, View *v) { form(v,NULL,"Download"); }
++static void plan_clicked (GtkButton *button, View *v) {
++  Plan *p=g_object_get_data(G_OBJECT(button),"esim-plan");
++  const char *method=g_object_get_data(G_OBJECT(button),"esim-method");
++  form(v,p,method);
++}
++static void command (View *v, GtkBox *card, const char *label, const char *method, Plan *p, gboolean enabled) {
++  GtkWidget *row=cf_button(label,"fill",TRUE);
++  cc_luma_view_bind_command(v,row,G_CALLBACK(plan_clicked));
++  cf_row(card,NULL,label,g_str_equal(method,"Delete")&&p->enabled?_("Turn this plan off before deleting it."):NULL,row,FALSE);
++  g_object_set_data_full(G_OBJECT(row),"esim-plan",plan_copy(p),plan_free);
++  g_object_set_data_full(G_OBJECT(row),"esim-method",g_strdup(method),g_free);
++  gtk_widget_set_sensitive(row,enabled);
++}
++static void refresh_plans(GtkWidget *widget, gpointer data){View*v=data;cc_luma_esim_refresh(v->model);}
++static void cancel_operation(GtkWidget *widget, gpointer data){View*v=data;cc_luma_esim_cancel_operation(v->model);}
++void cc_luma_view_esim_render (View *v) {
++  if(!g_object_get_data(G_OBJECT(v->root),"esim-unmap-connected")){g_signal_connect(v->root,"unmap",G_CALLBACK(unmap_cleanup),NULL);g_signal_connect_object(v->center,"state-changed",G_CALLBACK(center_changed),v->root,0);g_object_set_data(G_OBJECT(v->root),"esim-unmap-connected",GINT_TO_POINTER(1));}
++  gboolean available=cc_luma_view_flag(v,"esim.available"), busy=cc_luma_view_flag(v,"esim.busy");
++  cf_header(v,"eSIM",busy?_("Changing mobile plan…"):NULL,NULL);
++  const char *message=cc_luma_view_text(v,"esim.message");
++  if(message&&*message)cf_row(cf_group(v,NULL,NULL),NULL,message,NULL,NULL,FALSE);
++  GtkBox *service=cf_group(v,NULL,NULL);
++  GtkWidget *refresh_button=cf_button(_("Refresh"),"fill",TRUE);
++  cc_luma_view_bind_command(v,refresh_button,G_CALLBACK(refresh_plans));
++  cf_row(service,NULL,_("Read mobile plans"),NULL,refresh_button,FALSE);
++  if(busy){GtkWidget *cancel_button=cf_button(_("Cancel operation"),"fill",TRUE);
++    cc_luma_view_bind_command(v,cancel_button,G_CALLBACK(cancel_operation));
++    cf_row(service,NULL,_("Request cancellation"),_("The change may already have completed"),cancel_button,FALSE);}
++  JsonObject *data=cc_luma_fixture_get_data(v->model);
++  JsonArray *profiles=json_object_has_member(data,"esim_profiles")?json_object_get_array_member(data,"esim_profiles"):NULL;
++  const char *generation=cc_luma_view_text(v,"esim.generation");
++  if(available&&!busy&&(!profiles||json_array_get_length(profiles)==0))
++    cf_row(cf_group(v,NULL,NULL),cf_lead_icon("smartphone"),_("No eSIM plans yet"),_("Add a plan with an activation code, scan a carrier QR code, or import a QR image."),NULL,FALSE);
++  if(profiles)for(guint i=0;i<json_array_get_length(profiles);i++) {
++    JsonObject *p=json_array_get_object_element(profiles,i);
++    Plan plan={(char*)generation,(char*)json_object_get_string_member(p,"id"),(char*)json_object_get_string_member(p,"name"),json_object_get_boolean_member(p,"enabled")};
++    const char *suffix=json_object_has_member(p,"identifier_suffix")?json_object_get_string_member(p,"identifier_suffix"):"";
++    g_autofree char *title=*suffix?g_strdup_printf("%s · …%s",plan.name,suffix):g_strdup(plan.name);
++    GtkBox *card=cf_group(v,title,NULL);
++    cf_row(card,cf_lead_icon("smartphone"),json_object_get_string_member(p,"provider"),plan.enabled?_("On"):_("Off"),NULL,FALSE);
++    command(v,card,plan.enabled?_("Turn off"):_("Turn on"),"SetEnabled",&plan,available&&!busy);
++    command(v,card,_("Rename"),"Rename",&plan,available&&!busy);
++    command(v,card,_("Delete"),"Delete",&plan,available&&!busy&&!plan.enabled);
++  }
++  GtkWidget *add_button=cf_button(_("Add"),"fill",TRUE);
++  cc_luma_view_bind_command(v,add_button,G_CALLBACK(add));
++  cf_row(cf_group(v,NULL,NULL),NULL,_("Add eSIM"),_("Use the activation code from your carrier"),add_button,FALSE);
++  gtk_widget_set_sensitive(add_button,available&&!busy);
++  GtkBox *import=cf_group(v,NULL,NULL);
++  GtkWidget *camera=cf_button(_("Scan"), "fill", TRUE);cc_luma_view_bind_command(v,camera,G_CALLBACK(scan));
++  cf_row(import,NULL,_("Scan carrier QR code"),NULL,camera,FALSE);gtk_widget_set_sensitive(camera,available&&!busy);
++  GtkWidget *image=cf_button(_("Import"), "fill", TRUE);cc_luma_view_bind_command(v,image,G_CALLBACK(image_import));
++  cf_row(import,NULL,_("Import QR image"),NULL,image,FALSE);gtk_widget_set_sensitive(image,available&&!busy);
++}
+diff --git a/shell/cc-luma-view-esim.h b/shell/cc-luma-view-esim.h
+new file mode 100644
+index 0000000..1e061a8
+--- /dev/null
++++ b/shell/cc-luma-view-esim.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include "cc-luma-view-private.h"
++void cc_luma_view_esim_render (View *v);
++void cc_luma_view_esim_stop_transients (GtkWidget *root);
++void cc_luma_view_esim_invalidate_editor (GtkWidget *root);
++gboolean cc_luma_view_esim_keep_transient (View *v);
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index f991415..083fdb6 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-view-private.h"
+ #include "cc-luma-rows.h"
++#include "cc-luma-view-esim.h"
+ #include "cc-luma-bluetooth.h"
+ #include "cc-luma-desktop.h"
+ #include "cc-luma-discovery.h"
+@@ -101,7 +102,7 @@ static gboolean page_supported (const char *page)
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+   if (cc_luma_view_tv_page (page)) return TRUE;
+   if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE;
+-  const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
++  const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network", "esim",
+     "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions" };
+   for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
+     if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
+@@ -1353,6 +1354,7 @@ static void render_page (View *v)
+   else if (g_str_equal (v->page, "wifi-known")) known_networks (v);
+   else if (g_str_equal (v->page, "hotspot")) hotspot (v);
+   else if (g_str_equal (v->page, "network")) network (v);
++  else if (g_str_equal (v->page, "esim")) cc_luma_view_esim_render (v);
+   else if (g_str_equal (v->page, "bluetooth")) cc_luma_view_bluetooth_render (v);
+   else if (g_str_equal (v->page, "windows")) cc_luma_view_windows_render (v);
+   else if (g_str_equal (v->page, "home-screen")) cc_luma_view_home_render (v);
+@@ -1394,6 +1396,9 @@ static void scroll_back (View *v);
+ static void render (View *v)
+ {
+   GtkWidget *child;
++  /* A typed or scanned code outlives other pages' news, never this page. */
++  if (cc_luma_view_esim_keep_transient (v)) return;
++  cc_luma_view_esim_invalidate_editor (v->root);
+   if (v->images_cancel) g_cancellable_cancel (v->images_cancel);
+   g_clear_object (&v->images_cancel);
+   v->images_cancel = g_cancellable_new ();
+@@ -1594,6 +1599,7 @@ static gboolean valid_wifi_model (CcLumaFixture *model)
+ static gboolean page_valid (CcLumaFixture *model, const char *page)
+ {
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
++  if (g_str_equal (page, "esim")) return TRUE; /* no chip, or no answer yet: the page says so */
+   if (cc_luma_view_tv_page (page)) return TRUE;
+   if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE; /* drawn from what CFBEAM / CFNEARBY hold, or none */
+   if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
+index 6aac39c..2c96d51 100644
+--- a/shell/cc-luma-window.c
++++ b/shell/cc-luma-window.c
+@@ -21,6 +21,7 @@ typedef struct {
+ static const Destination destinations[] = {
+   { "wifi", "Wi‑Fi", "wifi" },
+   { "mobile", "Mobile Network", "radio-tower", "modem" },
++  { "esim", "eSIM", "smartphone", "esimPresent" },
+   { "network", "Network", "ethernet-port" },
+   { "bluetooth", "Bluetooth", "bluetooth" },
+   { "nearby", "Nearby", "radio-tower", "nearbyOwned" },
+diff --git a/shell/luma-activation-code.c b/shell/luma-activation-code.c
+new file mode 100644
+index 0000000..d466660
+--- /dev/null
++++ b/shell/luma-activation-code.c
+@@ -0,0 +1,53 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "luma-activation-code.h"
++#include <sys/mman.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <glib/gi18n.h>
++#include <string.h>
++#include <zbar.h>
++struct _LumaActivationCode {GObject parent;guint8 *secret;gsize size;};
++G_DEFINE_TYPE(LumaActivationCode,luma_activation_code,G_TYPE_OBJECT)
++static void clear_secret(guint8*p,gsize n){volatile guint8*v=p;while(n--)*v++=0;}
++static void dispose(GObject*object){LumaActivationCode*self=LUMA_ACTIVATION_CODE(object);if(self->secret){clear_secret(self->secret,4096);munlock(self->secret,4096);g_free(self->secret);self->secret=NULL;self->size=0;}G_OBJECT_CLASS(luma_activation_code_parent_class)->dispose(object);}
++static void luma_activation_code_class_init(LumaActivationCodeClass*c){G_OBJECT_CLASS(c)->dispose=dispose;}
++static void luma_activation_code_init(LumaActivationCode*self){(void)self;}
++LumaActivationCode*luma_activation_code_new(const guint8*data,gsize size,GError**error){
++ if(!data || size<9 || size>4096 || memcmp(data,"LPA:1$",6)!=0 || memchr(data,0,size) || memchr(data,'\r',size) || memchr(data,'\n',size))goto bad;
++ const guint8*sep=memchr(data+6,'$',size-6);if(!sep || sep==data+6 || sep==data+size-1)goto bad;
++ /* The pinned lpac parser is the authority for optional GSMA fields. Validate
++  * envelope/length here; never echo rejected payloads into an error. */
++ for(gsize i=0;i<size;i++)if(data[i]<0x20 || data[i]==0x7f)goto bad;
++ LumaActivationCode*self=g_object_new(LUMA_TYPE_ACTIVATION_CODE,NULL);self->secret=g_malloc0(4096);
++ if(mlock(self->secret,4096)!=0){g_object_unref(self);g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_FAILED,_("The activation code could not be kept in protected memory"));return NULL;}
++ memcpy(self->secret,data,size);self->size=size;return self;
++bad:g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("This is not a supported eSIM activation code"));return NULL;
++}
++int luma_activation_code_open_pipe(LumaActivationCode*self,GError**error){
++ g_return_val_if_fail(LUMA_IS_ACTIVATION_CODE(self),-1);
++ int fds[2];if(!self->secret || pipe(fds)!=0)goto fail;
++ if(fcntl(fds[0],F_SETFD,FD_CLOEXEC)!=0 || fcntl(fds[1],F_SETFD,FD_CLOEXEC)!=0){close(fds[0]);close(fds[1]);goto fail;}
++ /* Linux anonymous pipes hold at least PIPE_BUF (4096) bytes, and this bounded
++  * write runs before any external consumer. EOF terminates the lpac line. */
++ ssize_t n=write(fds[1],self->secret,self->size);close(fds[1]);
++ if(n!=(ssize_t)self->size){close(fds[0]);goto fail;}
++ clear_secret(self->secret,4096);munlock(self->secret,4096);g_clear_pointer(&self->secret,g_free);self->size=0;return fds[0];
++fail:g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_FAILED,_("The activation code could not be sent securely"));return -1;
++}
++LumaActivationCode*luma_activation_code_scan_gray(const guint8*pixels,guint width,guint height,GError**error){
++ if(!pixels || width==0 || height==0 || width>4096 || height>4096 || (guint64)width*height>4000000){g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,_("This image is too large to scan"));return NULL;}
++ zbar_image_scanner_t*scanner=zbar_image_scanner_create();zbar_image_t*image=zbar_image_create();
++ if(!scanner || !image){if(scanner)zbar_image_scanner_destroy(scanner);if(image)zbar_image_destroy(image);g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_FAILED,_("The QR scanner is unavailable"));return NULL;}
++ zbar_image_scanner_set_config(scanner,ZBAR_NONE,ZBAR_CFG_ENABLE,0);zbar_image_scanner_set_config(scanner,ZBAR_QRCODE,ZBAR_CFG_ENABLE,1);
++ zbar_image_set_format(image,zbar_fourcc('Y','8','0','0'));zbar_image_set_size(image,width,height);zbar_image_set_data(image,pixels,(gsize)width*height,NULL);
++ int count=zbar_scan_image(scanner,image);LumaActivationCode*result=NULL;guint valid=0;
++ if(count>0)for(const zbar_symbol_t*s=zbar_image_first_symbol(image);s;s=zbar_symbol_next(s)){
++  if(zbar_symbol_get_type(s)!=ZBAR_QRCODE)continue;
++  const char*data=zbar_symbol_get_data(s);guint n=zbar_symbol_get_data_length(s);
++  LumaActivationCode*code=luma_activation_code_new((const guint8*)data,n,NULL);
++  if(code){valid++;if(!result)result=code;else g_object_unref(code);}
++ }
++ zbar_image_destroy(image);zbar_image_scanner_destroy(scanner);
++ if(valid!=1){g_clear_object(&result);g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,valid>1?_("More than one eSIM code was found; scan one code at a time"):_("No eSIM activation code was found"));}
++ return result;
++}
+diff --git a/shell/luma-activation-code.h b/shell/luma-activation-code.h
+new file mode 100644
+index 0000000..f47a07c
+--- /dev/null
++++ b/shell/luma-activation-code.h
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include <gio/gio.h>
++G_BEGIN_DECLS
++#define LUMA_TYPE_ACTIVATION_CODE (luma_activation_code_get_type())
++G_DECLARE_FINAL_TYPE(LumaActivationCode,luma_activation_code,LUMA,ACTIVATION_CODE,GObject)
++/**
++ * luma_activation_code_new:
++ * @data: (array length=size) (element-type guint8): transient activation bytes
++ * @size: number of bytes, at most 4096
++ * @error: return location for a redacted error
++ *
++ * Keeps a transient locked activation secret with no raw-string getter.
++ * Returns: (transfer full) (nullable): the secret, or %NULL
++ */
++LumaActivationCode *luma_activation_code_new(const guint8 *data,gsize size,GError **error);
++/**
++ * luma_activation_code_open_pipe:
++ * @self: an activation code
++ * @error: return location for a redacted error
++ *
++ * Consumes the secret and clears its locked buffer after making one anonymous
++ * read pipe. The caller owns and must close the returned FD. No newline is
++ * needed before EOF. Repeated use requires a new explicitly supplied code.
++ * Returns: a caller-owned read FD, or -1
++ */
++int luma_activation_code_open_pipe(LumaActivationCode *self,GError **error);
++/**
++ * luma_activation_code_scan_gray: (skip)
++ * @pixels: tightly packed 8-bit grayscale frame
++ * @width: pixel width
++ * @height: pixel height
++ * @error: return location for a redacted error
++ *
++ * C-only bounded frame decoder. Camera acquisition and permission remain with
++ * the native camera portal. Input has at most 4 million pixels.
++ * Returns: (transfer full) (nullable): an opaque activation code, or %NULL
++ */
++LumaActivationCode *luma_activation_code_scan_gray(const guint8 *pixels,guint width,guint height,GError **error);
++G_END_DECLS
+diff --git a/shell/luma-qr-scanner.c b/shell/luma-qr-scanner.c
+new file mode 100644
+index 0000000..1fe20c7
+--- /dev/null
++++ b/shell/luma-qr-scanner.c
+@@ -0,0 +1,119 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "luma-qr-scanner.h"
++#include <gst/gst.h>
++#include <gst/app/gstappsink.h>
++#include <gst/video/video.h>
++#include <gio/gunixfdlist.h>
++#include <unistd.h>
++#include <glib/gi18n.h>
++#include <string.h>
++#define PORTAL "org.freedesktop.portal.Desktop"
++#define PORTAL_PATH "/org/freedesktop/portal/desktop"
++struct _LumaQrScanner{GObject parent;GDBusConnection*bus;GCancellable*cancel;char*request;guint subscription,timeout,bus_watch;gint generation;GstElement*pipeline;int remote;gint active,frame_pending,scan_pending;gint64 last_scan;};
++G_DEFINE_TYPE(LumaQrScanner,luma_qr_scanner,G_TYPE_OBJECT)
++static guint signals[3];
++typedef struct{guint8*data;gsize size;}Pixels;
++static void pixels_free(gpointer data){Pixels*p=data;volatile guint8*b=p->data;for(gsize i=0;i<p->size;i++)b[i]=0;g_free(p->data);g_free(p);}
++
++typedef struct{LumaQrScanner*self;guint generation;}Epoch;
++static Epoch*epoch_new(LumaQrScanner*self){Epoch*e=g_new(Epoch,1);e->self=g_object_ref(self);e->generation=(guint)g_atomic_int_get(&self->generation);return e;}
++static void epoch_free(gpointer data){Epoch*e=data;g_object_unref(e->self);g_free(e);}
++static gboolean epoch_current(Epoch*e){return g_atomic_int_get(&e->self->active) && e->generation==(guint)g_atomic_int_get(&e->self->generation);}
++static void epoch_closure_free(gpointer data,GClosure*closure){(void)closure;epoch_free(data);}
++
++typedef struct{LumaQrScanner*self;guint generation;GBytes*rgba;guint width,height;LumaActivationCode*code;}Frame;
++static void frame_free(Frame*f){g_clear_object(&f->code);g_bytes_unref(f->rgba);g_object_unref(f->self);g_free(f);}
++void luma_qr_scanner_stop(LumaQrScanner*self){
++ g_return_if_fail(LUMA_IS_QR_SCANNER(self));g_atomic_int_set(&self->active,FALSE);g_atomic_int_inc(&self->generation);
++ if(self->cancel)g_cancellable_cancel(self->cancel);
++ if(self->subscription){g_dbus_connection_signal_unsubscribe(self->bus,self->subscription);self->subscription=0;}
++ if(self->request && self->bus)g_dbus_connection_call(self->bus,PORTAL,self->request,"org.freedesktop.portal.Request","Close",NULL,NULL,G_DBUS_CALL_FLAGS_NONE,1000,NULL,NULL,NULL);
++ g_clear_pointer(&self->request,g_free);
++ if(self->timeout){g_source_remove(self->timeout);self->timeout=0;}
++ if(self->bus_watch){g_source_remove(self->bus_watch);self->bus_watch=0;}
++ if(self->pipeline){gst_element_set_state(self->pipeline,GST_STATE_NULL);gst_object_unref(self->pipeline);self->pipeline=NULL;}
++ if(self->remote>=0){close(self->remote);self->remote=-1;}
++ g_clear_object(&self->cancel);g_clear_object(&self->bus);
++}
++static void failed(LumaQrScanner*self,const char*message){g_object_ref(self);luma_qr_scanner_stop(self);g_signal_emit(self,signals[2],0,message);g_object_unref(self);}
++static gboolean timeout_cb(gpointer data){Epoch*e=data;LumaQrScanner*self=e->self;if(!epoch_current(e))return G_SOURCE_REMOVE;self->timeout=0;failed(self,_("Camera access timed out. You can import a QR image or enter the activation code."));return G_SOURCE_REMOVE;}
++static gboolean deliver_frame(gpointer data){Frame*f=data;LumaQrScanner*self=f->self;g_atomic_int_set(&self->frame_pending,FALSE);
++ if(g_atomic_int_get(&self->active) && (guint)g_atomic_int_get(&self->generation)==f->generation){GdkTexture*t=gdk_memory_texture_new(f->width,f->height,GDK_MEMORY_R8G8B8A8,f->rgba,f->width*4);g_signal_emit(self,signals[0],0,t);g_object_unref(t);}frame_free(f);return G_SOURCE_REMOVE;}
++static void decode_worker(GTask*task,gpointer source,gpointer data,GCancellable*cancel){(void)source;Frame*f=data;if(g_cancellable_is_cancelled(cancel)){g_task_return_pointer(task,NULL,NULL);return;}
++ gsize n;const guint8*rgba=g_bytes_get_data(f->rgba,&n);gsize count=(gsize)f->width*f->height;guint8*gray=g_malloc(count);
++ for(gsize i=0;i<count;i++)gray[i]=(77u*rgba[i*4]+150u*rgba[i*4+1]+29u*rgba[i*4+2])>>8;
++ LumaActivationCode*code=luma_activation_code_scan_gray(gray,f->width,f->height,NULL);volatile guint8*p=gray;for(gsize i=0;i<count;i++)p[i]=0;g_free(gray);
++ g_task_return_pointer(task,code,code?(GDestroyNotify)g_object_unref:NULL);
++}
++static void decode_done(GObject*source,GAsyncResult*result,gpointer data){(void)source;(void)data;GTask*t=G_TASK(result);Frame*f=g_task_get_task_data(t);LumaQrScanner*self=f->self;
++ GError*error=NULL;LumaActivationCode*code=g_task_propagate_pointer(t,&error);g_clear_error(&error);g_atomic_int_set(&self->scan_pending,FALSE);
++ if(code){if(g_atomic_int_get(&self->active) && (guint)g_atomic_int_get(&self->generation)==f->generation){luma_qr_scanner_stop(self);g_signal_emit(self,signals[1],0,code);}g_object_unref(code);}
++}
++static GstFlowReturn sample(GstAppSink*sink,gpointer data){Epoch*e=data;LumaQrScanner*self=e->self;GstSample*s=gst_app_sink_pull_sample(sink);if(!s)return GST_FLOW_EOS;
++ if(!epoch_current(e) || !g_atomic_int_compare_and_exchange(&self->frame_pending,FALSE,TRUE)){gst_sample_unref(s);return GST_FLOW_OK;}
++ GstVideoInfo info;GstVideoFrame video;gboolean mapped=FALSE;GBytes*bytes=NULL;
++ if(gst_video_info_from_caps(&info,gst_sample_get_caps(s)) && GST_VIDEO_INFO_FORMAT(&info)==GST_VIDEO_FORMAT_RGBA && info.width>0 && info.height>0 && (guint64)info.width*info.height<=4000000){
++  mapped=gst_video_frame_map(&video,&info,gst_sample_get_buffer(s),GST_MAP_READ);
++  if(mapped && GST_VIDEO_FRAME_PLANE_STRIDE(&video,0)>=(gint)info.width*4){gsize size=(gsize)info.width*info.height*4;guint8*copy=g_malloc(size);
++   for(gint y=0;y<info.height;y++)memcpy(copy+(gsize)y*info.width*4,(guint8*)GST_VIDEO_FRAME_PLANE_DATA(&video,0)+(gsize)y*GST_VIDEO_FRAME_PLANE_STRIDE(&video,0),info.width*4);
++   Pixels*pixels=g_new(Pixels,1);pixels->data=copy;pixels->size=size;bytes=g_bytes_new_with_free_func(copy,size,pixels_free,pixels);
++  }
++ }
++ if (mapped) {
++  gst_video_frame_unmap(&video);
++ }
++ gst_sample_unref(s);
++ if(!bytes){g_atomic_int_set(&self->frame_pending,FALSE);return GST_FLOW_OK;}
++ Frame*f=g_new0(Frame,1);f->self=g_object_ref(self);f->generation=e->generation;f->rgba=bytes;f->width=info.width;f->height=info.height;
++ gint64 now=g_get_monotonic_time();
++ if(now-self->last_scan>=250000 && g_atomic_int_compare_and_exchange(&self->scan_pending,FALSE,TRUE)){
++  self->last_scan=now;Frame*work=g_new0(Frame,1);work->self=g_object_ref(self);work->generation=f->generation;work->rgba=g_bytes_ref(bytes);work->width=f->width;work->height=f->height;
++  GTask*t=g_task_new(self,self->cancel,decode_done,NULL);g_task_set_task_data(t,work,(GDestroyNotify)frame_free);g_task_set_return_on_cancel(t,FALSE);g_task_run_in_thread(t,decode_worker);g_object_unref(t);
++ }
++ g_idle_add_full(G_PRIORITY_DEFAULT,deliver_frame,f,NULL);return GST_FLOW_OK;
++}
++static gboolean pipeline_bus(GstBus*bus,GstMessage*message,gpointer data){(void)bus;Epoch*e=data;LumaQrScanner*self=e->self;if(!epoch_current(e))return G_SOURCE_REMOVE;
++ if(GST_MESSAGE_TYPE(message)==GST_MESSAGE_ERROR || GST_MESSAGE_TYPE(message)==GST_MESSAGE_EOS){self->bus_watch=0;failed(self,_("The camera could not provide a preview. Import a QR image or enter the activation code."));return G_SOURCE_REMOVE;}return G_SOURCE_CONTINUE;}
++static void remote_ready(GObject*source,GAsyncResult*result,gpointer data){Epoch*e=data;LumaQrScanner*self=e->self;GUnixFDList*fds=NULL;GError*error=NULL;
++ GVariant*answer=g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(source),&fds,result,&error);
++ if(!epoch_current(e)){g_clear_pointer(&answer,g_variant_unref);g_clear_object(&fds);g_clear_error(&error);epoch_free(e);return;}
++ gint index=-1;if(answer)g_variant_get(answer,"(h)",&index);self->remote=fds?g_unix_fd_list_get(fds,index,NULL):-1;g_clear_pointer(&answer,g_variant_unref);g_clear_object(&fds);g_clear_error(&error);
++ GstElement*src=gst_element_factory_make("pipewiresrc",NULL),*convert=gst_element_factory_make("videoconvert",NULL),*scale=gst_element_factory_make("videoscale",NULL),*capsfilter=gst_element_factory_make("capsfilter",NULL),*sink=gst_element_factory_make("appsink",NULL);
++ if(self->remote<0 || !src || !convert || !scale || !capsfilter || !sink){if(src)gst_object_unref(src);if(convert)gst_object_unref(convert);if(scale)gst_object_unref(scale);if(capsfilter)gst_object_unref(capsfilter);if(sink)gst_object_unref(sink);failed(self,_("Native camera scanning is unavailable. Import a QR image or enter the activation code."));epoch_free(e);return;}
++ self->pipeline=gst_pipeline_new(NULL);g_object_set(src,"fd",self->remote,NULL);
++ GstCaps*caps=gst_caps_new_simple("video/x-raw","format",G_TYPE_STRING,"RGBA","width",G_TYPE_INT,1280,"height",G_TYPE_INT,720,NULL);g_object_set(capsfilter,"caps",caps,NULL);gst_caps_unref(caps);
++ g_object_set(sink,"emit-signals",TRUE,"max-buffers",1u,"drop",TRUE,"sync",FALSE,NULL);g_signal_connect_data(sink,"new-sample",G_CALLBACK(sample),epoch_new(self),epoch_closure_free,0);
++ gst_bin_add_many(GST_BIN(self->pipeline),src,convert,scale,capsfilter,sink,NULL);
++ if(!gst_element_link_many(src,convert,scale,capsfilter,sink,NULL)){failed(self,_("The camera format is unsupported. Import a QR image or enter the activation code."));epoch_free(e);return;}
++ GstBus*b=gst_element_get_bus(self->pipeline);self->bus_watch=gst_bus_add_watch_full(b,G_PRIORITY_DEFAULT,pipeline_bus,epoch_new(self),epoch_free);gst_object_unref(b);
++ if(gst_element_set_state(self->pipeline,GST_STATE_PLAYING)==GST_STATE_CHANGE_FAILURE)failed(self,_("The camera could not start. Import a QR image or enter the activation code."));
++ epoch_free(e);
++}
++static void response(GDBusConnection*connection,const char*sender,const char*path,const char*interface,const char*name,GVariant*parameters,gpointer data){(void)sender;(void)path;(void)interface;(void)name;Epoch*e=data;LumaQrScanner*self=e->self;
++ if(!epoch_current(e))return;
++ guint code;GVariant*options;g_variant_get(parameters,"(u@a{sv})",&code,&options);g_variant_unref(options);
++ if(code!=0){failed(self,_("Camera access was declined. Import a QR image or enter the activation code."));return;}
++ g_object_ref(self);
++ if(self->subscription){g_dbus_connection_signal_unsubscribe(self->bus,self->subscription);self->subscription=0;}
++ GVariantBuilder opts;g_variant_builder_init(&opts,G_VARIANT_TYPE("a{sv}"));
++ g_dbus_connection_call_with_unix_fd_list(connection,PORTAL,PORTAL_PATH,"org.freedesktop.portal.Camera","OpenPipeWireRemote",g_variant_new("(a{sv})",&opts),G_VARIANT_TYPE("(h)"),G_DBUS_CALL_FLAGS_NONE,10000,NULL,self->cancel,remote_ready,epoch_new(self));
++ g_object_unref(self);
++}
++static void access_ready(GObject*source,GAsyncResult*result,gpointer data){Epoch*e=data;LumaQrScanner*self=e->self;GError*error=NULL;GVariant*reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),result,&error);
++ const char*handle=NULL;if(reply)g_variant_get(reply,"(&o)",&handle);
++ if(epoch_current(e) && (!handle || g_strcmp0(handle,self->request)!=0))failed(self,_("Camera permission could not be requested. Import a QR image or enter the activation code."));
++ g_clear_pointer(&reply,g_variant_unref);g_clear_error(&error);epoch_free(e);
++}
++static void connection_ready(GObject*source,GAsyncResult*result,gpointer data){(void)source;Epoch*e=data;LumaQrScanner*self=e->self;GError*error=NULL;GDBusConnection*connection=g_bus_get_finish(result,&error);
++ if(!epoch_current(e)){g_clear_object(&connection);g_clear_error(&error);epoch_free(e);return;}
++ if(!connection){g_clear_error(&error);failed(self,_("The native camera portal is unavailable. Import a QR image or enter the activation code."));epoch_free(e);return;}self->bus=connection;
++ char*sender=g_strdup(g_dbus_connection_get_unique_name(connection)+1);for(char*p=sender;*p;p++)if(*p=='.')*p='_';char*token=g_strdup_printf("luma_qr_%08x",g_random_int());self->request=g_strdup_printf(PORTAL_PATH"/request/%s/%s",sender,token);g_free(sender);
++ self->subscription=g_dbus_connection_signal_subscribe(connection,PORTAL,"org.freedesktop.portal.Request","Response",self->request,NULL,G_DBUS_SIGNAL_FLAGS_NONE,response,epoch_new(self),epoch_free);
++ GVariantBuilder opts;g_variant_builder_init(&opts,G_VARIANT_TYPE("a{sv}"));g_variant_builder_add(&opts,"{sv}","handle_token",g_variant_new_string(token));g_free(token);
++ g_dbus_connection_call(connection,PORTAL,PORTAL_PATH,"org.freedesktop.portal.Camera","AccessCamera",g_variant_new("(a{sv})",&opts),G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NONE,10000,self->cancel,access_ready,epoch_new(self));epoch_free(e);
++}
++void luma_qr_scanner_start(LumaQrScanner*self){g_return_if_fail(LUMA_IS_QR_SCANNER(self));luma_qr_scanner_stop(self);gst_init(NULL,NULL);self->cancel=g_cancellable_new();g_atomic_int_set(&self->active,TRUE);self->last_scan=0;self->timeout=g_timeout_add_seconds_full(G_PRIORITY_DEFAULT,120,timeout_cb,epoch_new(self),epoch_free);g_bus_get(G_BUS_TYPE_SESSION,self->cancel,connection_ready,epoch_new(self));}
++static void dispose(GObject*object){luma_qr_scanner_stop(LUMA_QR_SCANNER(object));G_OBJECT_CLASS(luma_qr_scanner_parent_class)->dispose(object);}
++static void luma_qr_scanner_class_init(LumaQrScannerClass*c){G_OBJECT_CLASS(c)->dispose=dispose;signals[0]=g_signal_new("frame",G_TYPE_FROM_CLASS(c),G_SIGNAL_RUN_LAST,0,NULL,NULL,NULL,G_TYPE_NONE,1,GDK_TYPE_TEXTURE);signals[1]=g_signal_new("found",G_TYPE_FROM_CLASS(c),G_SIGNAL_RUN_LAST,0,NULL,NULL,NULL,G_TYPE_NONE,1,LUMA_TYPE_ACTIVATION_CODE);signals[2]=g_signal_new("failed",G_TYPE_FROM_CLASS(c),G_SIGNAL_RUN_LAST,0,NULL,NULL,NULL,G_TYPE_NONE,1,G_TYPE_STRING);}
++static void luma_qr_scanner_init(LumaQrScanner*self){self->remote=-1;}
++LumaQrScanner*luma_qr_scanner_new(void){return g_object_new(LUMA_TYPE_QR_SCANNER,NULL);}
+diff --git a/shell/luma-qr-scanner.h b/shell/luma-qr-scanner.h
+new file mode 100644
+index 0000000..4ff1e3f
+--- /dev/null
++++ b/shell/luma-qr-scanner.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include <gtk/gtk.h>
++#include "luma-activation-code.h"
++G_BEGIN_DECLS
++#define LUMA_TYPE_QR_SCANNER (luma_qr_scanner_get_type())
++G_DECLARE_FINAL_TYPE(LumaQrScanner,luma_qr_scanner,LUMA,QR_SCANNER,GObject)
++LumaQrScanner*luma_qr_scanner_new(void);
++/* Requests camera permission through the native camera portal. No direct
++ * device access, default unrestricted PipeWire fallback, saved frames or log
++ * payloads. Signals: frame(GdkTexture), found(LumaActivationCode), failed(str).
++ * UI owns cancel/stop and presentation; close the preview immediately on found. */
++void luma_qr_scanner_start(LumaQrScanner*self);
++void luma_qr_scanner_stop(LumaQrScanner*self);
++G_END_DECLS
+diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
+index b553599..452cea1 100644
+--- a/shell/luma-settings-structure.json
++++ b/shell/luma-settings-structure.json
+@@ -1 +1 @@
+-{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth","nearby"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"nearby","title":"Nearby","parent":null},{"id":"nearby-blocked","title":"Blocked","parent":"nearby"},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","esim","network","bluetooth","nearby"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"nearby","title":"Nearby","parent":null},{"id":"nearby-blocked","title":"Blocked","parent":"nearby"},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
+diff --git a/shell/meson.build b/shell/meson.build
+index 6931c2c..ee39d7e 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -55,6 +55,11 @@ blueprints = custom_target(
+ 
+ # Common sources between gnome-control-center and
+ # libtestshell.
++# eSIM: the QR scanner reads the camera portal's stream.
++esim_deps = [dependency('gio-unix-2.0'), dependency('zbar', version: '>= 0.23'),
++             dependency('gstreamer-app-1.0'), dependency('gstreamer-video-1.0')]
++common_deps += esim_deps
++
+ common_sources = files(
+   'cc-application.c',
+   'cc-log.c',
+@@ -89,6 +94,10 @@ common_sources = files(
+   'cc-luma-shell.c',
+   'cc-luma-live.c',
+   'cc-luma-live-modem.c',
++  'cc-luma-live-esim.c',
++  'cc-luma-view-esim.c',
++  'luma-activation-code.c',
++  'luma-qr-scanner.c',
+   'cc-luma-live-gsettings.c',
+   'cc-luma-live-power.c',
+   'cc-luma-live-sound.c',
+@@ -412,10 +421,11 @@ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'c
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+ fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
+ fixture_view_sources += ['cc-luma-view-sync.c']
++fixture_view_sources += ['cc-luma-view-esim.c', 'cc-luma-live-esim.c', 'luma-activation-code.c', 'luma-qr-scanner.c']
+ fixture_view_sources += ['../panels/privacy/camera/cc-camera-page.c', '../panels/privacy/location/cc-location-page.c']
+ fixture_view_deps = [json_glib_dep, gio_dep, gtk_dep, libadwaita_dep, dependency('luma-ui-1'), dependency('luma-appearance-1'), m_dep]
+ fixture_view_deps += [goa_dep, dependency('goa-backend-1.0', version: goa_req_version)]
+-fixture_view_deps += [dependency('gio-unix-2.0')]
++fixture_view_deps += [dependency('gio-unix-2.0')] + esim_deps
+ # cc-luma-view-image.c decodes large pictures from the freedesktop thumbnail.
+ fixture_view_deps += [gnome_desktop_dep]
+ fixture_view_deps += screen_touch_deps
+@@ -469,17 +479,17 @@ if host_is_linux
+       'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ endif
+ 
+-fixture_view_test = executable('test-luma-view', ['test-luma-view.c'] + fixture_view_sources, dependencies: fixture_view_deps,
++fixture_view_test = executable('test-luma-view', ['test-luma-view.c', 'test-luma-esim-ready.c'] + fixture_view_sources, dependencies: fixture_view_deps,
+   c_args: ['-DLUMA_SHELL_SRCDIR="' + meson.current_source_dir() + '"',
+            '-DLUMA_FIXTURE_SCHEMA_DIR="' + meson.current_build_dir() / 'test-fixture-schemas' + '"'])
+-apps_list_test = executable('test-luma-apps-list', ['test-luma-apps-list.c'] + fixture_view_sources, dependencies: fixture_view_deps)
++apps_list_test = executable('test-luma-apps-list', ['test-luma-apps-list.c', 'test-luma-esim-ready.c'] + fixture_view_sources, dependencies: fixture_view_deps)
+ test('luma-settings-apps-list', apps_list_test, timeout: 60,
+   env: ['GTK_A11Y=none', 'G_DEBUG=fatal-criticals', 'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+-permission_view_test = executable('test-luma-permission-view', ['test-luma-permissions.c'] + fixture_view_sources,
++permission_view_test = executable('test-luma-permission-view', ['test-luma-permissions.c', 'test-luma-esim-ready.c'] + fixture_view_sources,
+   dependencies: fixture_view_deps, c_args: ['-DLUMA_PERMISSION_VIEW_TESTS'])
+ test('luma-settings-permission-view', permission_view_test,
+   env: ['G_DEBUG=fatal-warnings', 'GSETTINGS_BACKEND=memory', 'GSETTINGS_SCHEMA_DIR=/usr/share/glib-2.0/schemas'], timeout: 30)
+-folder_portal_test = executable('test-luma-folder-portal', ['test-luma-folder-portal.c'] + fixture_view_sources, dependencies: fixture_view_deps)
++folder_portal_test = executable('test-luma-folder-portal', ['test-luma-folder-portal.c', 'test-luma-esim-ready.c'] + fixture_view_sources, dependencies: fixture_view_deps)
+ test('luma-settings-folder-portal', folder_portal_test,
+   env: ['GTK_A11Y=none', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'GDK_DEBUG=portals',
+     'DBUS_SYSTEM_BUS_ADDRESS=unix:path=' + meson.current_build_dir() / 'luma-folder-private-missing',
+@@ -526,3 +536,10 @@ foreach width : ['1180', '320']
+           'GSK_RENDERER=cairo', 'GIO_USE_VFS=local', 'LUMA_SETTINGS_TEST_WIDTH=' + width,
+           'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ endforeach
++
++# eSIM: the adapter against a stand-in org.projectluma.ESim1 on a private bus; no modem, no service.
++esim_adapter_test = executable('test-luma-live-esim',
++  ['test-luma-live-esim.c', 'cc-luma-live-esim.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'luma-activation-code.c', 'test-luma-esim-ready.c'],
++  dependencies: [json_glib_dep, gio_dep] + esim_deps)
++test('luma-settings-esim-adapter', find_program('dbus-run-session'), args: ['--', esim_adapter_test],
++  timeout: 30, env: ['G_DEBUG=fatal-criticals'])
+diff --git a/shell/test-luma-esim-ready.c b/shell/test-luma-esim-ready.c
+new file mode 100644
+index 0000000..d25c58a
+--- /dev/null
++++ b/shell/test-luma-esim-ready.c
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* View fixtures do not start the live-adapter registry. Keep its readiness
++ * notification explicit at this test-only link boundary. Production links
++ * cc-luma-live.c and its actual service-readiness implementation. */
++#include "cc-luma-live.h"
++void cc_luma_live_ready (CcLumaFixture *model, const char *adapter)
++{
++  cc_luma_fixture_changed (model);
++}
+diff --git a/shell/test-luma-live-esim.c b/shell/test-luma-live-esim.c
+new file mode 100644
+index 0000000..51e2432
+--- /dev/null
++++ b/shell/test-luma-live-esim.c
+@@ -0,0 +1,152 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-esim.h"
++#include "cc-luma-live.h"
++#include <gio/gunixfdlist.h>
++#include <unistd.h>
++#include <glib/gstdio.h>
++extern const CcLumaAdapter cc_luma_adapter_esim;
++static gboolean duplicate, downloaded;
++static const char *display_suffix;
++static guint reads, changes, cancellations;
++static gboolean busy_once, defer_change;
++static guint not_ready;
++static GDBusMethodInvocation *pending_change;
++static const char xml[]="<node><interface name='org.projectluma.ESim1'><method name='ListProfiles'><arg type='s' direction='out'/><arg type='aa{sv}' direction='out'/></method><method name='SetEnabled'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='b' direction='in'/></method><method name='Download'><arg type='h' direction='in'/></method><method name='CancelOperation'/><signal name='ProfilesChanged'/></interface></node>";
++static void method(GDBusConnection*c,const char*sender,const char*path,const char*iface,const char*m,GVariant*args,GDBusMethodInvocation*call,gpointer data){
++ if(g_str_equal(m,"ListProfiles")){
++  if(not_ready){not_ready--;g_dbus_method_invocation_return_dbus_error(call,"org.projectluma.ESim1.NotReady","Finish the current call, or wait for native phone ownership to become available.");return;}
++  if(busy_once){busy_once=FALSE;g_dbus_method_invocation_return_dbus_error(call,"org.projectluma.ESim1.Busy","Busy");return;}
++  GVariantBuilder rows;g_variant_builder_init(&rows,G_VARIANT_TYPE("aa{sv}"));
++  for(guint i=0;i<(duplicate?2:1);i++){
++   GVariantBuilder row;g_variant_builder_init(&row,G_VARIANT_TYPE("a{sv}"));
++   g_variant_builder_add(&row,"{sv}","id",g_variant_new_string("public-id"));
++   g_variant_builder_add(&row,"{sv}","name",g_variant_new_string("Travel"));
++   g_variant_builder_add(&row,"{sv}","provider",g_variant_new_string("Test carrier"));
++   g_variant_builder_add(&row,"{sv}","enabled",g_variant_new_boolean(FALSE));
++   if(display_suffix)g_variant_builder_add(&row,"{sv}","identifier-suffix",g_variant_new_string(display_suffix));
++   g_variant_builder_add_value(&rows,g_variant_builder_end(&row));
++  }reads++;g_dbus_method_invocation_return_value(call,g_variant_new("(s@aa{sv})","generation-1",g_variant_builder_end(&rows)));
++ }else if(g_str_equal(m,"SetEnabled")){
++  const char*g,*id;gboolean on;g_variant_get(args,"(&s&sb)",&g,&id,&on);
++  g_assert_cmpstr(g,==,"generation-1");g_assert_cmpstr(id,==,"public-id");g_assert_true(on);changes++;
++  if(defer_change){pending_change=g_object_ref(call);return;}
++  g_dbus_method_invocation_return_value(call,NULL);
++ }else if(g_str_equal(m,"CancelOperation")){
++  cancellations++;g_dbus_method_invocation_return_value(call,NULL);
++  if(pending_change){g_dbus_method_invocation_return_dbus_error(pending_change,"org.projectluma.ESim1.Cancelled","State must be refreshed");g_clear_object(&pending_change);}
++ }else if(g_str_equal(m,"Download")){
++  gint index;g_variant_get(args,"(h)",&index);GError*error=NULL;
++  GUnixFDList*fds=g_dbus_message_get_unix_fd_list(g_dbus_method_invocation_get_message(call));
++  int fd=g_unix_fd_list_get(fds,index,&error);g_assert_no_error(error);g_assert_cmpint(fd,>=,0);
++  char body[128];ssize_t n=read(fd,body,sizeof body);g_assert_cmpint(n,==,27);g_assert_cmpmem(body,n,"LPA:1$example.test$testcode",27);
++  g_assert_cmpint(read(fd,body,sizeof body),==,0);close(fd);downloaded=TRUE;
++  g_dbus_method_invocation_return_value(call,NULL);
++ }
++}
++static void spin(guint*value,guint expected){gint64 end=g_get_monotonic_time()+5*G_TIME_SPAN_SECOND;while(*value<expected&&g_get_monotonic_time()<end){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}g_assert_cmpuint(*value,>=,expected);for(guint i=0;i<30;i++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}}
++static void test_adapter(void){
++ if(!g_getenv("DBUS_SYSTEM_BUS_ADDRESS")){g_assert_nonnull(g_getenv("DBUS_SESSION_BUS_ADDRESS"));g_setenv("DBUS_SYSTEM_BUS_ADDRESS",g_getenv("DBUS_SESSION_BUS_ADDRESS"),TRUE);} /* dbus-run-session private test bus */
++ g_autoptr(GError)error=NULL;g_autoptr(GDBusConnection)c=g_bus_get_sync(G_BUS_TYPE_SYSTEM,NULL,&error);g_assert_no_error(error);
++ g_autoptr(GDBusNodeInfo)info=g_dbus_node_info_new_for_xml(xml,&error);g_assert_no_error(error);
++ const GDBusInterfaceVTable table={method,NULL,NULL};guint registration=g_dbus_connection_register_object(c,"/org/projectluma/ESim1",info->interfaces[0],&table,NULL,NULL,&error);g_assert_no_error(error);
++ g_autoptr(GVariant)name=g_dbus_connection_call_sync(c,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","RequestName",g_variant_new("(su)","org.projectluma.ESim1",0),G_VARIANT_TYPE("(u)"),0,5000,NULL,&error);g_assert_no_error(error);
++ g_autoptr(JsonParser)parser=json_parser_new();json_parser_load_from_data(parser,"{\"version\":1,\"settings\":{},\"data\":{},\"pages\":[{\"id\":\"esim\"}]}",-1,&error);g_assert_no_error(error);
++ g_autoptr(CcLumaFixture)model=cc_luma_fixture_new_live(json_parser_get_root(parser));gpointer state=cc_luma_adapter_esim.start(model);
++ /* No modem: the service is never asked and the page is not listed. */
++ for(guint k=0;k<100;k++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}g_assert_cmpuint(reads,==,0);g_assert_null(cc_luma_fixture_get(model,"esimPresent"));
++ cc_luma_fixture_publish_boolean(model,"modem",TRUE);cc_luma_fixture_changed(model);spin(&reads,1);
++ for(guint k=0;k<200&&!cc_luma_fixture_get(model,"esimPresent");k++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}
++ g_assert_true(json_node_get_boolean(cc_luma_fixture_get(model,"esimPresent")));
++ JsonObject*data=cc_luma_fixture_get_data(model);g_assert_cmpuint(json_array_get_length(json_object_get_array_member(data,"esim_profiles")),==,1);
++ JsonArray *profiles=json_object_get_array_member(data,"esim_profiles");
++ g_assert_cmpstr(json_object_get_string_member(json_array_get_object_element(profiles,0),"identifier_suffix"),==,"");
++ const char *cases[]={"6789","ABcd","bad", "xyz0", "67890", ""};
++ for(guint ci=0;ci<G_N_ELEMENTS(cases);ci++){
++  display_suffix=cases[ci];guint next=reads+1;cc_luma_esim_refresh(model);spin(&reads,next);
++  profiles=json_object_get_array_member(data,"esim_profiles");g_assert_cmpuint(json_array_get_length(profiles),==,1);
++  JsonObject *item=json_array_get_object_element(profiles,0);
++  g_assert_cmpstr(json_object_get_string_member(item,"identifier_suffix"),==,ci<2?cases[ci]:"");
++  g_assert_cmpstr(json_object_get_string_member(item,"id"),==,"public-id");
++ }
++ display_suffix=NULL;reads=1;
++ g_assert_true(cc_luma_esim_action(model,"SetEnabled","generation-1","public-id",NULL,TRUE,&error));g_assert_no_error(error);spin(&changes,1);spin(&reads,2);
++ const char*code="LPA:1$example.test$testcode";g_autoptr(LumaActivationCode)secret=luma_activation_code_new((const guint8*)code,27,&error);g_assert_no_error(error);
++ g_assert_true(cc_luma_esim_download(model,secret,&error));g_assert_no_error(error);spin(&reads,3);g_assert_true(downloaded);
++ busy_once=TRUE;cc_luma_esim_refresh(model);spin(&reads,4);
++ /* Early boot: ownership not ready once, then the plans load without an error. */
++ not_ready=1;{guint next=reads+1;cc_luma_esim_refresh(model);spin(&reads,next);g_assert_cmpuint(not_ready,==,0);
++  g_assert_true(json_node_get_boolean(cc_luma_fixture_get(model,"esim.available")));reads=4;}
++ defer_change=TRUE;g_assert_true(cc_luma_esim_action(model,"SetEnabled","generation-1","public-id",NULL,TRUE,&error));spin(&changes,2);
++ cc_luma_esim_cancel_operation(model);spin(&cancellations,1);spin(&reads,5);defer_change=FALSE;
++ duplicate=TRUE;g_dbus_connection_emit_signal(c,NULL,"/org/projectluma/ESim1","org.projectluma.ESim1","ProfilesChanged",NULL,&error);g_assert_no_error(error);spin(&reads,6);
++ g_assert_cmpuint(json_array_get_length(json_object_get_array_member(data,"esim_profiles")),==,0);
++ defer_change=TRUE;duplicate=FALSE;cc_luma_esim_refresh(model);spin(&reads,7);
++ g_assert_true(cc_luma_esim_action(model,"SetEnabled","generation-1","public-id",NULL,TRUE,&error));spin(&changes,3);
++ g_autoptr(GVariant)released=g_dbus_connection_call_sync(c,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","ReleaseName",g_variant_new("(s)","org.projectluma.ESim1"),G_VARIANT_TYPE("(u)"),0,5000,NULL,&error);g_assert_no_error(error);
++ for(guint i=0;i<100;i++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}
++ g_assert_nonnull(pending_change);
++ g_dbus_method_invocation_return_value(pending_change,NULL);g_clear_object(&pending_change);
++ for(guint i=0;i<100;i++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}
++ g_assert_cmpuint(json_array_get_length(json_object_get_array_member(data,"esim_profiles")),==,0);
++ g_assert_false(cc_luma_esim_action(model,"SetEnabled","generation-1","public-id",NULL,TRUE,&error));g_assert_error(error,G_IO_ERROR,G_IO_ERROR_BUSY);g_clear_error(&error);
++ cc_luma_adapter_esim.stop(state);
++ /* Outstanding initial proxy callback must not access a destroyed model. */
++ CcLumaFixture*closing=cc_luma_fixture_new_live(json_parser_get_root(parser));gpointer pending=cc_luma_adapter_esim.start(closing);cc_luma_adapter_esim.stop(pending);g_object_unref(closing);
++ for(guint i=0;i<100;i++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}
++ g_dbus_connection_unregister_object(c,registration);
++ g_dbus_connection_close_sync(c,NULL,&error);g_assert_no_error(error);g_clear_object(&c);
++}
++static void manual_input(void) {
++ const char *good[][3]={{"example.invalid","testcode","LPA:1$example.invalid$testcode"},{"","LPA:1$example.invalid$testcode","LPA:1$example.invalid$testcode"},{"","LPA:1$example.invalid$testcode$optional","LPA:1$example.invalid$testcode$optional"}};
++ for(guint i=0;i<G_N_ELEMENTS(good);i++){
++  GError *e=NULL;g_autoptr(LumaActivationCode) secret=cc_luma_esim_manual_code(good[i][0],good[i][1],&e);g_assert_no_error(e);g_assert_nonnull(secret);
++  int fd=luma_activation_code_open_pipe(secret,&e);g_assert_no_error(e);g_assert_cmpint(fd,>=,0);
++  char data[128];ssize_t n=read(fd,data,sizeof data);g_assert_cmpint(n,>=,0);g_assert_cmpmem(data,n,good[i][2],strlen(good[i][2]));g_assert_cmpint(read(fd,data,sizeof data),==,0);close(fd);
++ }
++ const char *bad[][2]={{"https://example.invalid","secret-token"},{"example.invalid","token$optional"},{"example test","secret-token"},{"","testcode"},{"example.invalid",""},{"example$inject","secret-token"},{"example.invalid","LPA:1$else.invalid$secret-token"},{"example\n.test","secret-token"},{"example.invalid","secret\n-token"}};
++ for(guint i=0;i<G_N_ELEMENTS(bad);i++){
++  GError *e=NULL;g_assert_null(cc_luma_esim_manual_code(bad[i][0],bad[i][1],&e));g_assert_nonnull(e);g_assert_null(strstr(e->message,"secret-token"));g_clear_error(&e);
++ }
++ g_autofree char *exact=g_strnfill(4096-strlen("example.invalid")-7,'x');
++ GError *boundary_error=NULL;g_autoptr(LumaActivationCode) boundary=cc_luma_esim_manual_code("example.invalid",exact,&boundary_error);g_assert_no_error(boundary_error);g_assert_nonnull(boundary);
++ int boundary_fd=luma_activation_code_open_pipe(boundary,&boundary_error);g_assert_no_error(boundary_error);g_assert_cmpint(boundary_fd,>=,0);
++ char boundary_bytes[4096];ssize_t boundary_n=read(boundary_fd,boundary_bytes,sizeof boundary_bytes);g_assert_cmpint(boundary_n,==,4096);g_assert_cmpmem(boundary_bytes,6,"LPA:1$",6);g_assert_cmpmem(boundary_bytes+6,strlen("example.invalid"),"example.invalid",strlen("example.invalid"));g_assert_cmpint(boundary_bytes[6+strlen("example.invalid")],==,'$');g_assert_cmpmem(boundary_bytes+7+strlen("example.invalid"),strlen(exact),exact,strlen(exact));g_assert_cmpint(read(boundary_fd,boundary_bytes,sizeof boundary_bytes),==,0);close(boundary_fd);
++ g_autofree char *one_over=g_strnfill(strlen(exact)+1,'x');g_assert_null(cc_luma_esim_manual_code("example.invalid",one_over,&boundary_error));g_assert_error(boundary_error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA);g_clear_error(&boundary_error);
++ g_autofree char *large=g_strnfill(4097,'x');GError *e=NULL;g_assert_null(cc_luma_esim_manual_code("example.invalid",large,&e));g_assert_error(e,G_IO_ERROR,G_IO_ERROR_INVALID_DATA);g_clear_error(&e);
++}
++/* Fresh boot: nothing owns org.projectluma.ESim1 until the bus activates it.
++ * A private dbus-daemon activates this binary as the broker. */
++static void fake_activated_broker(void){
++ g_autoptr(GError)error=NULL;g_autoptr(GDBusConnection)c=g_bus_get_sync(G_BUS_TYPE_STARTER,NULL,&error);g_assert_no_error(error);
++ g_autoptr(GDBusNodeInfo)info=g_dbus_node_info_new_for_xml(xml,&error);g_assert_no_error(error);
++ const GDBusInterfaceVTable table={method,NULL,NULL};g_dbus_connection_register_object(c,"/org/projectluma/ESim1",info->interfaces[0],&table,NULL,NULL,&error);g_assert_no_error(error);
++ g_autoptr(GVariant)name=g_dbus_connection_call_sync(c,"org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","RequestName",g_variant_new("(su)","org.projectluma.ESim1",0),G_VARIANT_TYPE("(u)"),0,5000,NULL,&error);g_assert_no_error(error);
++ gint64 end=g_get_monotonic_time()+20*G_TIME_SPAN_SECOND;while(g_get_monotonic_time()<end)g_main_context_iteration(NULL,TRUE);
++}
++static void activation_child(void){
++ g_autoptr(GError)error=NULL;g_autofree char*dir=g_dir_make_tmp("luma-esim-activation-XXXXXX",&error);g_assert_no_error(error);
++ g_autofree char*self=g_file_read_link("/proc/self/exe",&error);g_assert_no_error(error);
++ g_autofree char*service=g_strdup_printf("[D-BUS Service]\nName=org.projectluma.ESim1\nExec=%s --fake-activated-broker\n",self);
++ g_autofree char*file=g_build_filename(dir,"org.projectluma.ESim1.service",NULL);g_file_set_contents(file,service,-1,&error);g_assert_no_error(error);
++ g_autoptr(GTestDBus)bus=g_test_dbus_new(G_TEST_DBUS_NONE);g_test_dbus_add_service_dir(bus,dir);g_test_dbus_up(bus);
++ g_setenv("DBUS_SYSTEM_BUS_ADDRESS",g_test_dbus_get_bus_address(bus),TRUE);
++ g_autoptr(JsonParser)parser=json_parser_new();json_parser_load_from_data(parser,"{\"version\":1,\"settings\":{},\"data\":{},\"pages\":[{\"id\":\"esim\"}]}",-1,&error);g_assert_no_error(error);
++ g_autoptr(CcLumaFixture)model=cc_luma_fixture_new_live(json_parser_get_root(parser));cc_luma_fixture_publish_boolean(model,"modem",TRUE);gpointer state=cc_luma_adapter_esim.start(model);
++ JsonObject*data=cc_luma_fixture_get_data(model);JsonNode*available=NULL;
++ gint64 end=g_get_monotonic_time()+10*G_TIME_SPAN_SECOND;
++ while(g_get_monotonic_time()<end){g_main_context_iteration(NULL,FALSE);g_usleep(1000);available=cc_luma_fixture_get(model,"esim.available");if(available&&json_node_get_boolean(available))break;}
++ g_assert_nonnull(available);g_assert_true(json_node_get_boolean(available));
++ g_assert_cmpuint(json_array_get_length(json_object_get_array_member(data,"esim_profiles")),==,1);
++ cc_luma_adapter_esim.stop(state);for(guint i=0;i<50;i++){g_main_context_iteration(NULL,FALSE);g_usleep(1000);}
++ g_test_dbus_down(bus);g_unlink(file);g_rmdir(dir);
++}
++static void test_activation(void){
++ g_test_trap_subprocess("/esim/activates-service-on-fresh-boot/subprocess",30*G_USEC_PER_SEC,G_TEST_SUBPROCESS_DEFAULT);
++ g_test_trap_assert_passed();
++}
++int main(int argc,char**argv){
++ if(argc>1&&g_str_equal(argv[1],"--fake-activated-broker")){fake_activated_broker();return 0;}
++ g_test_init(&argc,&argv,NULL);
++ g_test_add_func("/esim/activates-service-on-fresh-boot",test_activation);
++ g_test_add_func("/esim/activates-service-on-fresh-boot/subprocess",activation_child);
++ g_test_add_func("/esim/actual-adapter-private-bus",test_adapter);g_test_add_func("/esim/manual-carrier-fields",manual_input);return g_test_run();}

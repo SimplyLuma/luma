@@ -684,3 +684,9 @@ Behaviour switch for shell-state `shelf-auto-hide` (`autoHide`, left out on a
 phone), and Desktop border on the Windows page gains "Maximized windows fill
 the screen" (`maxFill` <-> `maximized-fill-screen`) under Border size,
 insensitive while the border is off. Rows are left out without the key.
+`0137-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
+eSIM (`org.projectluma.ESim1`, src/luma-esim-broker) and turns on, turns off,
+renames, deletes and adds them. The sidebar row needs the model key
+`esimPresent`, set once a chip has answered; the service is only asked while
+ModemManager reports a modem. The QR scanner (camera portal, zbar) and the
+locked activation code live in Settings, their only user.
