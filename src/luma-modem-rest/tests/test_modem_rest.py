@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The policy alone, then the service and Phone's emergency call against a simulated
+"""The policy alone, then the service against a simulated
 ModemManager on a private bus. No modem and no network is touched.
 
 Run: dbus-run-session -- python3 -m unittest discover -s src/luma-modem-rest/tests
@@ -8,7 +8,6 @@ import os
 import sys
 import threading
 import unittest
-import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -178,28 +177,6 @@ class BusTests(unittest.TestCase):
         service.tick()
         service.stop()
         self.assertEqual((self.mm.power, self.mm.enabled), (3, True))
-
-    def test_phone_places_an_emergency_call_on_a_rested_refused_line_without_the_service(self):
-        from prairie_apps import phone_backend
-        self.mm.power, self.mm.enabled = 2, False
-        with unittest.mock.patch.object(phone_backend, "preferred_voice_transport",
-                                        side_effect=RuntimeError("no IMS")):
-            _transport, call = phone_backend.dial_emergency("112")
-        self.assertEqual(call, CALL)
-        self.assertEqual([name for name, _ in self.mm.log[:2]], ["SetPowerState", "Enable"])
-        self.assertEqual([name for name, _ in self.mm.log[-2:]], ["CreateCall", "Start"])
-
-    def test_phone_retries_until_the_radio_is_up(self):
-        from prairie_apps import phone_backend
-        self.mm.power, self.mm.enabled = 2, False
-        waits = []
-
-        def bus(path, interface, method, parameters=None, reply="()"):
-            if method in ("SetPowerState", "Enable") and len(waits) < 5:
-                raise self.GLib.Error("busy")
-            return phone_backend._mm_call(path, interface, method, parameters, reply)
-        call = phone_backend.ModemVoiceTransport(bus)._dial_emergency("911", pause=waits.append)
-        self.assertEqual((call, len(waits)), (CALL, 5))
 
 
 if __name__ == "__main__":

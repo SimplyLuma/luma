@@ -14,9 +14,9 @@ import time
 
 from .phone_backend import (CallPhase, CallSession, CallStore, ImsVoiceTransport, NativeCall,
                             IncomingCallMonitor, ModemCallMonitor, PhoneCapability, classify_call_outcome,
-                            ims_present, dial_emergency, inspect_phone_capability, is_emergency, is_modem_call,
-                            preferred_voice_transport, wake_modem,
+                            ims_present, inspect_phone_capability, is_modem_call, preferred_voice_transport, wake_modem,
                             set_audio_input_muted, set_audio_output_route, voice_transport_for)
+from .phone_emergency import EmergencyCall, NoRadio, emergency_number, text as emergency_text
 from .phone_fixture import digits
 from .phone_data import back_up_call_log
 
@@ -42,8 +42,14 @@ class VoiceController:
         self._recorded = set()
         self._generation = 0
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-voice")
-        # Waking a rested modem takes a while; an emergency call must not queue behind it.
+        # Waking a rested modem takes a while; other work does not queue behind it.
         self.modem_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-modem")
+        # An emergency call waits for nothing queued above. It ignores the call monitors until it is
+        # answered: they report each failed attempt as an ended call, and the next one follows.
+        self.emergency_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-emergency")
+        self._emergency = None
+        self._emergency_events = {}
+        self.status = ""  # what an emergency call is doing, in words
 
     def _publish(self, session) -> None:
         key = (session.call_id, session.address)
@@ -138,6 +144,10 @@ class VoiceController:
             self.ringer = Ringer("org.projectluma.Phone")
             self.provider.start(self._paired_changed)
         elif not capability.no_modem:
+            self._watch_native()
+
+    def _watch_native(self) -> None:
+        if not self.monitors:
             # Without Luma's IMS service, calls are ModemManager's (as in phone_agent).
             # Its bus name is all the Flatpak sees of it, so without an owner both are watched:
             # the IMS monitor picks the service up when it starts.
@@ -166,7 +176,7 @@ class VoiceController:
             self.on_state(self.session)
 
     def _native_added(self, call_id: str, direction: str, address: str) -> None:
-        if self.closed:
+        if self.closed or self._emergency is not None:
             return
         if call_id == self.session.call_id:
             return
@@ -181,14 +191,18 @@ class VoiceController:
     def _native_changed(self, call_id: str, state: str, reason: str) -> None:
         if self.closed:
             return
-        if call_id == self.session.call_id:
+        if self._emergency is not None:
+            self._emergency_events[call_id] = (state, reason)
+        elif call_id == self.session.call_id:
             self.session = self.session.native_state(state, reason)
             self.on_state(self.session)
 
     def _native_ended(self, call_id: str) -> None:
         if self.closed:
             return
-        if call_id == self.session.call_id:
+        if self._emergency is not None:
+            self._emergency_events[call_id] = None
+        elif call_id == self.session.call_id:
             self._generation += 1
             self.pending = False
             self._record()
@@ -203,6 +217,8 @@ class VoiceController:
                   "Your phone cannot make calls right now." if ready and snapshot.get("voice_available") is False else
                   "Phone connection unavailable.")
         self.on_capability(PhoneCapability(available, reason))
+        if self._emergency is not None:
+            return
         calls = self.provider.calls() if ready else ()
         call = next((call for call in calls if call.phase not in {CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED}), None)
         if call is not None:
@@ -218,7 +234,7 @@ class VoiceController:
             self._start_requested_audio()
         # An accepted dial has no native ID until the paired phone reports it.
         # An empty snapshot before that event cannot establish a hangup.
-        elif ready and self.session.call_id and self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED}:
+        elif ready and self.transport is self.provider and self.session.call_id and self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED}:
             self.ringer.stop()
             self._record()
             self._generation += 1
@@ -240,11 +256,11 @@ class VoiceController:
         self._task(lambda: provider.start_audio(call_id), finished, on_failure=finished)
 
     def dial(self, address: str) -> None:
-        emergency = is_emergency(address)
-        busy = self.pending or self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED}
-        # An emergency call does not wait for an ordinary one that is still being placed.
-        if busy and not (emergency and self.session.phase is CallPhase.PREPARING
-                         and not is_emergency(self.session.address)):
+        number = emergency_number(address)
+        if number:
+            self._dial_emergency(number)
+            return
+        if self.pending or self._emergency is not None or self.session.phase not in {CallPhase.IDLE, CallPhase.ENDED, CallPhase.FAILED}:
             return
         try:
             preparing = CallSession.preparing(address)
@@ -257,8 +273,6 @@ class VoiceController:
         self.session = preparing
         self.on_state(self.session)
         def dial():
-            if self.provider is None and emergency:
-                return dial_emergency(address)
             transport = self.provider or preferred_voice_transport()
             return transport, transport.dial(address)
         def dialled(result):
@@ -267,6 +281,8 @@ class VoiceController:
             if self.session.phase in {CallPhase.ENDED, CallPhase.FAILED}:
                 return
             if self._generation != attempt and self.session.call_id != call_id:
+                if self._emergency is not None and call_id:  # it took the line from this call
+                    self._task(lambda: transport.hangup(call_id), lambda _: None)
                 return
             self.transport = transport
             if call_id:
@@ -280,10 +296,78 @@ class VoiceController:
             self.pending = False
             if self._generation == attempt and self.session.phase is CallPhase.PREPARING:
                 self.session = self.session.deleted(str(error))
-        self._task(dial, dialled, on_failure=failed,
-                   executor=self.modem_executor if emergency else None)
+        self._task(dial, dialled, on_failure=failed)
+
+    def _dial_emergency(self, number: str) -> None:
+        """Whatever the line, the SIM, the switches or another call say (see phone_emergency)."""
+        if self._emergency is not None:
+            return
+        busy, transport, provider = self.session, self.transport, self.provider
+        self._generation += 1
+        self.pending = False
+        if self.ringer:
+            self.ringer.stop()
+        self._emergency_events = {}
+        self.session = CallSession(address=number, phase=CallPhase.PREPARING, started_at=int(time.time()))
+        def status(key):
+            def show():
+                if self._emergency is emergency and not self.closed:
+                    self.status = emergency_text(key)
+                    self.on_state(self.session)
+                return False
+            self.dispatch(show)
+        # A computer without a modem hands the call to its paired phone instead of waiting for one.
+        emergency = self._emergency = EmergencyCall(number, on_status=status, radio_wait=3 if provider else 60)
+        self.status = emergency_text("calling")
+        self.on_state(self.session)
+        if provider is None:
+            self._watch_native()
+        def dial():
+            if busy.call_id and busy.phase not in {CallPhase.ENDED, CallPhase.FAILED}:
+                try:
+                    (transport or voice_transport_for(busy.call_id)).hangup(busy.call_id)
+                except Exception:
+                    pass  # the emergency call is placed all the same
+            try:
+                return emergency.run()
+            except NoRadio:
+                if provider is None:
+                    raise
+                return provider, provider.dial(number)
+        def finished(result):
+            hung_up = emergency.cancelled
+            self._emergency, self.status = None, ""
+            if result is None:
+                self.session = self.session.deleted("cancelled")
+                self.on_state(self.session)
+                return
+            self.transport, call_id = result
+            paired = provider is not None and self.transport is provider
+            if paired and not call_id:
+                self.on_state(self.session)
+                return  # the paired phone reports the call
+            self._audio_call = call_id if paired else None
+            self.session = self.session.with_call_id(call_id)
+            if not paired:
+                self._watch_native()
+                state, reason = self._emergency_events.get(call_id, ("active", "")) or ("active", "")
+                self.session = self.session.native_state(state if state != "terminated" else "active", reason)
+                if self._emergency_events.get(call_id, "") is None or state == "terminated":
+                    self._native_ended(call_id)
+                    return
+            self.on_state(self.session)
+            if hung_up:  # in the moment it was answered
+                self.control("hangup")
+        def failed(error):
+            self._emergency, self.status = None, ""
+            self.session = self.session.deleted(str(error))
+        self._task(dial, finished, on_failure=failed, executor=self.emergency_executor)
 
     def control(self, operation: str) -> None:
+        if self._emergency is not None:
+            if operation in {"hangup", "decline"}:
+                self._emergency.cancel()
+            return
         if self.pending or not self.session.call_id or self.session.input_locked:
             return
         self.pending = True
@@ -372,5 +456,8 @@ class VoiceController:
             self.provider.close()
         if self.ringer:
             self.ringer.stop()
+        if self._emergency is not None:
+            self._emergency.finish_attempt()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.modem_executor.shutdown(wait=False)
+        self.emergency_executor.shutdown(wait=False)
