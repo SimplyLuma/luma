@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# Default to sleep on battery where the device is known to wake from it
+# (/run/luma/sleep-proven), and take the default back where it no longer is.
+# It is only a default: Settings > Power still decides.
+set -euo pipefail
+root=${1:-}
+fragment="# Written by luma-phone-sleep.service; loaded after 10-luma-handheld.
+# Two minutes after the last touch, a minute after the screen goes off.
+[org/gnome/settings-daemon/plugins/power]
+sleep-inactive-battery-type='suspend'
+sleep-inactive-battery-timeout=120
+display-on-resume=false"
+changed=0
+for db in luma gdm; do
+  file=$root/etc/dconf/db/$db.d/20-luma-phone-sleep
+  if [ -e "$root/run/luma/sleep-proven" ]; then
+    [ -d "${file%/*}" ] || continue
+    [ "$(cat "$file" 2>/dev/null)" = "$fragment" ] || { printf '%s\n' "$fragment" >"$file"; changed=1; }
+  elif [ -e "$file" ]; then
+    rm "$file"; changed=1
+  fi
+done
+[ "$changed" = 0 ] || [ -n "$root" ] || dconf update

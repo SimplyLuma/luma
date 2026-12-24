@@ -20,6 +20,7 @@ limits and reports. The [declaration parser](luma_background/declaration.py),
 | `login.py` | Open at Login: whether an app starts at login, from every autostart source, and the standard writes that change it |
 | `identity.py` | Who is calling, from D-Bus credentials |
 | `service.py`, `cli.py` | `org.projectluma.Background1`, and `luma-background` |
+| `stay_awake.py` | On a handheld: one session inhibitor while a call, sound, a hotspot, a transfer, an update, a remote login or another program's sleep block needs the device awake |
 | `wake.py` | `org.projectluma.BackgroundWake1`, the polkit-guarded system helper that wakes a suspended computer for alarms |
 
 ## Who may ask
