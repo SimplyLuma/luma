@@ -45,6 +45,7 @@ int main(void){
   g_subprocess_launcher_take_fd(launch,sv[1],3);
   g_autoptr(GSubprocess) relay=g_subprocess_launcher_spawn(launch,NULL,SIT_RELAY,"relay",NULL);
   g_assert_nonnull(relay);
+  g_clear_object(&launch);  /* it holds the relay's end: a relay that dies must end recv() */
   json_in=g_data_input_stream_new(g_subprocess_get_stdout_pipe(relay));
   json_out=g_subprocess_get_stdin_pipe(relay);
 

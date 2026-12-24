@@ -95,7 +95,7 @@ int main(void){
       size=(guint32)g_bytes_get_size(reply);memcpy(out+LUMA_APDU_HEADER,g_bytes_get_data(reply,NULL),size);result=0;
     }
     else if(op!=LUMA_OPEN&&op!=LUMA_TRANSMIT&&ecode==0)result=0;
-    if(reply){gsize m;wipe((void*)g_bytes_get_data(reply,&m),m);g_bytes_unref(reply);}
+    if(reply){gsize m;gconstpointer bytes=g_bytes_get_data(reply,&m);wipe((void*)bytes,m);g_bytes_unref(reply);}
     luma_wire_put(out,LUMA_APDU_MAGIC);luma_wire_put(out+4,sequence);
     luma_wire_put(out+8,result);luma_wire_put(out+12,size);
     ssize_t w=send(3,out,LUMA_APDU_HEADER+size,MSG_NOSIGNAL);
