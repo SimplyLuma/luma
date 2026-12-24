@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-esim-broker
 Version:        0.1.0
-Release:        17.luma1%{?dist}
+Release:        16.luma1%{?dist}
 Summary:        Native eSIM profile management for Luma Settings
 License:        Apache-2.0 AND GPL-2.0-or-later
 Source0:        luma-esim-broker-%{version}.tar.gz
@@ -59,7 +59,7 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %{_unitdir}/luma-esim.service
 
 %changelog
-* Thu Dec 24 2026 Project Luma - 17.luma1
+* Thu Dec 24 2026 Project Luma - 0.1.0-@RELEASE@
 - Reach the eUICC behind a SIT (Exynos) modem through sit-proxy whenever it is
   listening, and start the device's card-reload unit after a switch.
 - Take the Titan 2 Elite's changes 8 to 15: its modem transport, queued carrier
