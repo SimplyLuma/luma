@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
-from . import BUS_NAME, OBJECT_PATH, audit, chatgpt, cloud, hardware, models, paths
+from . import BUS_NAME, OBJECT_PATH, audit, chatgpt, cloud, custom_endpoint, hardware, models, paths
 from .chatgpt_provider import ChatGPTProvider
 from .agent import Agent, Tools, Turn
 from .policy import APPROVAL_MODES, ACTION_PERMISSIONS, validate_permission, ENABLED_TIERS, TIER_NAMES, ANSWER, OPEN_APPS, PERSONAL_SETTINGS, Policy
@@ -107,6 +107,10 @@ INTERFACE = """
     <method name="SetBrain"><arg name="brain" type="s" direction="in"/>
       <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetCloudOptions"><arg name="json" type="s" direction="in"/><arg name="ok" type="b" direction="out"/></method>
+    <method name="SetCustomEndpoint"><arg name="url" type="s" direction="in"/><arg name="key" type="s" direction="in"/>
+      <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
+    <method name="SetCustomModel"><arg name="model" type="s" direction="in"/>
+      <arg name="ok" type="b" direction="out"/><arg name="message" type="s" direction="out"/></method>
     <method name="SetPermission"><arg name="tier" type="u" direction="in"/><arg name="allowed" type="b" direction="in"/>
       <arg name="ok" type="b" direction="out"/></method>
     <method name="Approve"><arg name="approval" type="s" direction="in"/><arg name="approved" type="b" direction="in"/>
@@ -252,6 +256,8 @@ class Daemon:
         if self.brain == "openrouter":
             model = self._cloud_model(offline=True)
             return f"{model.name} through OpenRouter" if model else ""
+        if self.brain == "custom":
+            return f"{self.config.get('custom_model', '')} through a custom endpoint"
         model = self.active_model()
         return f"{model.name} {model.quantisation} on this machine" if model else ""
 
@@ -260,7 +266,7 @@ class Daemon:
     @property
     def brain(self) -> str:
         selected = self.config.get("brain")
-        return selected if selected in ("openrouter", "chatgpt") else "local"
+        return selected if selected in ("openrouter", "custom", "chatgpt") else "local"
 
     def _monthly_limit(self) -> float:
         return max(0.0, float(self.config.get("cloud_monthly_limit", cloud.DEFAULT_MONTHLY_LIMIT)))
@@ -313,9 +319,62 @@ class Daemon:
         cutoff = model.knowledge_cutoff or "its training date"
         return provider, model.name, "through OpenRouter", cutoff, "large"
 
+    def _custom_models(self, *, offline=True) -> list[dict]:
+        url = self.config.get("custom_endpoint_url", "")
+        if not url:
+            return []
+        try:
+            return custom_endpoint.catalogue(url, custom_endpoint.load_key())
+        except custom_endpoint.EndpointError as error:
+            if offline:
+                return self.config.get("custom_models", [])
+            raise error
+
+    def _custom_provider(self, override=None):
+        url = self.config.get("custom_endpoint_url", "")
+        key = custom_endpoint.load_key()
+        model_id = override or self.config.get("custom_model", "")
+        if not url or not key or not model_id:
+            raise LookupError("Connect a custom OpenAI-compatible endpoint and choose a model in Ari's Models settings.")
+        provider = OpenAICompatible(custom_endpoint.normalise_url(url), key, model_id)
+        provider.hardware_summary = self.hardware.summary()
+        return provider, model_id, "through a custom endpoint", "its training date", "large"
+
+    def set_custom_endpoint(self, url: str, key: str, cancelled=None) -> tuple[bool, str]:
+        url, key = url.strip(), key.strip()
+        if not url.startswith(("http://", "https://")):
+            return False, "Enter an endpoint address starting with http:// or https://."
+        if not key:
+            return False, "Enter an API key."
+        try:
+            found = custom_endpoint.check(url, key)
+        except custom_endpoint.EndpointError as error:
+            return False, str(error)
+        if cancelled is not None and cancelled.is_set():
+            return False, "Cancelled."
+        custom_endpoint.store_key(key)
+        self.config.update(custom_endpoint_url=custom_endpoint.normalise_url(url),
+                           custom_models=found, custom_model=found[0]["id"])
+        _save_config(self.config, ("custom_endpoint_url", "custom_models", "custom_model"))
+        audit.record({"tool": "set_custom_endpoint", "tier": 0, "arguments": {"service": "custom OpenAI-compatible endpoint"},
+                      "decision": "person changed", "summary": "Connected a custom OpenAI-compatible endpoint"})
+        return True, f"Connected. {len(found)} models available."
+
+    def set_custom_model(self, model_id: str) -> tuple[bool, str]:
+        available = self.config.get("custom_models", [])
+        if not any(item.get("id") == model_id for item in available):
+            return False, "That model isn't available from the custom endpoint."
+        self.config["custom_model"] = model_id
+        _save_config(self.config, ("custom_model",))
+        return True, ""
+
     def cloud_json(self, refresh: bool) -> str:
         key = cloud.load_key()
+        custom_models = self.config.get("custom_models", [])
         value: dict = {"brain": self.brain, "key_set": bool(key), "keys_page": cloud.KEYS_PAGE,
+                       "custom_url": self.config.get("custom_endpoint_url", ""),
+                       "custom_key_set": bool(custom_endpoint.load_key()), "custom_model": self.config.get("custom_model", ""),
+                       "custom_models": custom_models,
                        "model": self.config.get("cloud_model", ""), "monthly_limit": self._monthly_limit(),
                        "spent": round(self.ledger.spent(), 4), "private": bool(self.config.get("cloud_private", True)),
                        "accepted": self.config.get("cloud_cost_accepted", []), "error": ""}
@@ -370,7 +429,7 @@ class Daemon:
         return True, ""
 
     def set_brain(self, brain: str) -> tuple[bool, str]:
-        if brain not in ("local", "openrouter", "chatgpt"):
+        if brain not in ("local", "openrouter", "custom", "chatgpt"):
             return False, "Unknown choice."
         if brain == "chatgpt":
             state = self.chatgpt.cached
@@ -383,6 +442,7 @@ class Daemon:
             self.runtime.stop()  # the local model isn't needed while Ari thinks elsewhere
         audit.record({"tool": "set_brain", "tier": 0, "arguments": {"brain": brain}, "decision": "person changed",
                       "summary": "Ari uses your ChatGPT plan" if brain == "chatgpt" else "Ari thinks through OpenRouter" if brain == "openrouter"
+                      else "Ari thinks through a custom endpoint" if brain == "custom"
                       else "Ari thinks on this computer"})
         return True, ""
 
@@ -426,6 +486,8 @@ class Daemon:
             return provider, model["name"], "through your ChatGPT plan", "its training date", "large"
         if brain == "openrouter":
             return self._cloud_provider(override)
+        if brain == "custom":
+            return self._custom_provider(override)
         model = models.find(override, self.catalogue) if override else self.active_model()
         if override and model not in models.installed(self.catalogue):
             raise LookupError("The model assigned to this task is not installed. Change the assignment in Models.")
@@ -463,6 +525,12 @@ class Daemon:
             if model:
                 hosted = {"id": "chatgpt:" + model["id"], "name": model["name"], "provider": "chatgpt",
                           "cost_label": "Using ChatGPT plan"}
+        if self.brain == "custom":
+            model_id = self.config.get("custom_model", "")
+            model = next((m for m in self.config.get("custom_models", []) if m.get("id") == model_id), None)
+            if model:
+                hosted = {"id": model["id"], "name": model.get("name", model["id"]), "provider": "custom",
+                          "cost_label": "Your endpoint"}
         return json.dumps({
             "brain": self.brain,
             "task_models": self.config.get("task_models", {}),
@@ -629,11 +697,11 @@ class Daemon:
                 raise ValueError("This request is too large.")
             args = parameters.unpack()
             chatgpt_mutations = ("StartChatGPTSignIn", "SelectChatGPTAccount", "SetChatGPTModel", "SetChatGPTEffort", "SignOutChatGPT")
-            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "ChatGPT", *chatgpt_mutations):
+            if method in ("Ask", "InstallModel", "Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", "ChatGPT", *chatgpt_mutations):
                 self.admission.reserve()
                 reserved = True
             self.last_activity = time.monotonic()
-            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", *chatgpt_mutations)
+            mutations = ("SetActiveModel", "SetLocalThinking", "SetTaskModel", "RemoveModel", "SetBrain", "SetCloudModel", "ForgetCloudKey", "SetCloudKey", "SetCustomEndpoint", "SetCustomModel", *chatgpt_mutations)
             with self._model_lock:
                 if method in (*mutations, "Ask", "InstallModel") and self._model_mutation is not None:
                     raise Busy("A model change is still in progress.")
@@ -641,7 +709,7 @@ class Daemon:
                     raise Busy("Finish the current answer or download before changing its model.")
                 if method in (*mutations, "Ask", "InstallModel") and getattr(self, "chatgpt", None) and self.chatgpt.signing_in:
                     raise Busy("Finish or cancel ChatGPT sign-in before continuing.")
-                if method in ("SetCloudKey", "SetCloudModel", *chatgpt_mutations):
+                if method in ("SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel", *chatgpt_mutations):
                     mutation = threading.Event()
                     self._model_mutation, self._mutation_owner = mutation, _sender
             if method in ("Ask", "InstallModel") and not self.enabled:
@@ -803,7 +871,7 @@ class Daemon:
                 reserved = False
                 self.admission.submit_reserved(work)
                 mutation_submitted = True
-            elif method in ("Cloud", "SetCloudKey", "SetCloudModel"):
+            elif method in ("Cloud", "SetCloudKey", "SetCloudModel", "SetCustomEndpoint", "SetCustomModel"):
                 # These reach OpenRouter; answer from a worker so the bus stays responsive.
                 def work(method=method, args=args) -> None:
                     try:
@@ -811,6 +879,10 @@ class Daemon:
                             result = GLib.Variant("(s)", (self.cloud_json(bool(args[0])),))
                         elif method == "SetCloudKey":
                             result = GLib.Variant("(bs)", self.set_cloud_key(args[0], mutation))
+                        elif method == "SetCustomEndpoint":
+                            result = GLib.Variant("(bs)", self.set_custom_endpoint(args[0], args[1], mutation))
+                        elif method == "SetCustomModel":
+                            result = GLib.Variant("(bs)", self.set_custom_model(args[0]))
                         else:
                             result = GLib.Variant("(bs)", self.set_cloud_model(args[0], bool(args[1]), mutation))
                         result = self._bounded_reply(result)

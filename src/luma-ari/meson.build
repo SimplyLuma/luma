@@ -4,7 +4,7 @@ python = import('python').find_installation('python3')
 
 python.install_sources(
   'ari/__init__.py', 'ari/agent.py', 'ari/audit.py', 'ari/chatgpt.py', 'ari/chatgpt_provider.py', 'ari/cli.py', 'ari/cloud.py', 'ari/hardware.py', 'ari/intents.py',
-  'ari/mcp.py', 'ari/models.py', 'ari/paths.py', 'ari/persona.py', 'ari/policy.py', 'ari/providers.py',
+  'ari/mcp.py', 'ari/models.py', 'ari/paths.py', 'ari/persona.py', 'ari/policy.py', 'ari/providers.py', 'ari/custom_endpoint.py',
   'ari/host_identity.py', 'ari/host_limits.py', 'ari/router.py', 'ari/persistence.py', 'ari/runtime.py', 'ari/service.py', 'ari/store.py',
   subdir: 'ari',
 )

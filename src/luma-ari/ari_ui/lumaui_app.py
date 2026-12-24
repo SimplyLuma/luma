@@ -306,7 +306,7 @@ class AriWindow(AppWindow):
         self._capture_clock = None
         self.draft = ""
         self.provider_generation = 0
-        self.provider_state = {"step": "pick", "prov": None, "key": "", "url": "http://192.168.1.20:11434",
+        self.provider_state = {"step": "pick", "prov": None, "key": "", "custom_key": "", "url": "http://localhost:11434",
                                "test": None, "sel": {}}
         self.popover = None
         self.modal = None
@@ -2206,8 +2206,11 @@ class AriWindow(AppWindow):
                         self.render()
                     else:
                         self.notify(brain[1] if not isinstance(brain, Exception) else "The cloud model could not be enabled", error=True)
-                self.daemon.call("SetBrain", "(s)", ("openrouter",), enabled)
-            self.daemon.call("SetCloudModel", "(sb)", (identity, False), selected)
+                self.daemon.call("SetBrain", "(s)", ("custom" if self.model(identity).get("pid") == "custom" else "openrouter",), enabled)
+            if self.model(identity).get("pid") == "custom":
+                self.daemon.call("SetCustomModel", "(s)", (identity,), selected)
+            else:
+                self.daemon.call("SetCloudModel", "(sb)", (identity, False), selected)
 
     def provider_sheet(self, identity=None):
         if self.popover:
@@ -2215,19 +2218,19 @@ class AriWindow(AppWindow):
         if not self.fixture and identity == "chatgpt":
             self.show_chatgpt()
             return
-        if not self.fixture and identity not in (None, "openrouter"):
+        if not self.fixture and identity not in (None, "openrouter", "custom"):
             self.notify("This provider is not available", error=True)
             return
         if not self.fixture and not self.data["provider_choices"]:
             self.notify("Providers are still loading")
             return
-        if not self.fixture and identity == "openrouter" and not any(p["id"] == "openrouter" for p in self.data["provider_choices"]):
+        if not self.fixture and identity in ("openrouter", "custom") and not any(p["id"] == identity for p in self.data["provider_choices"]):
             self.notify("OpenRouter models are still loading")
             return
         self.provider_generation += 1
-        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", test=None, sel={})
+        self.provider_state.update(step="key" if identity else "pick", prov=identity, key="", custom_key="", test=None, sel={})
         if not self.fixture and identity:
-            provider = next(item for item in self.data["provider_choices"] if item["id"] == "openrouter")
+            provider = next(item for item in self.data["provider_choices"] if item["id"] == identity)
             self.provider_state["sel"] = {key: index == 0 for index, (key, *_rest) in enumerate(provider["models"])}
         self._provider_render()
 
@@ -2268,7 +2271,7 @@ class AriWindow(AppWindow):
             sheet.append(box(self.icon_button("chevron-left", "Back", lambda: self.provider_sheet(), size="small"),
                              self.model_mark(provider, 28), ari_text(provider["n"], "sheet-title", "title-1", expand=True),
                              self.icon_button("x", "Close", self.close_sheet, size="small"), spacing=metrics["header_gap"] if metrics else 8))
-            own = provider["id"] == "own"
+            own = provider["id"] in ("own", "custom")
             field = TextField("Server address" if own else "API key", value=state["url"] if own else state["key"],
                               placeholder=provider["key"], purpose="url" if own else "password",
                               on_changed=lambda value: self._provider_key(value, own))
@@ -2281,6 +2284,11 @@ class AriWindow(AppWindow):
                     apply_type(field.label, "ari-field-label")
             named(field.entry, "provider-key")
             sheet.append(field)
+            if provider["id"] == "custom":
+                key_field = TextField("API key", value=state["custom_key"], placeholder="sk-…", purpose="password",
+                                      on_changed=lambda value: self._provider_key(value, False, custom=True))
+                named(key_field.entry, "provider-custom-key")
+                sheet.append(key_field)
             if not own:
                 hint = ari_text(f'Get one at {provider["where"]}. It stays in Luma’s keyring on this computer.', "subtitle", "caption", wrap=True)
                 if metrics:
@@ -2346,7 +2354,7 @@ class AriWindow(AppWindow):
                 actions.set_margin_top(metrics["actions_top"])
             self.connect_button = self.button("Add " + provider["n"] if state["test"] == "ok" else "Connect",
                                              self._provider_add if state["test"] == "ok" else self._provider_test,
-                                             primary=True, sensitive=state["test"] == "ok" or own or len(state["key"]) > 6,
+                                             primary=True, sensitive=state["test"] == "ok" or (own and (provider["id"] != "custom" or len(state["custom_key"]) > 6)) or len(state["key"]) > 6,
                                              name="provider-connect", size="bar")
             actions.append(self.connect_button)
             sheet.append(actions)
@@ -2367,8 +2375,8 @@ class AriWindow(AppWindow):
                 return GLib.SOURCE_REMOVE
             GLib.idle_add(focus_field)
 
-    def _provider_key(self, value, own):
-        self.provider_state["url" if own else "key"] = value
+    def _provider_key(self, value, own, custom=False):
+        self.provider_state["custom_key" if custom else "url" if own else "key"] = value
         if hasattr(self, "connect_button"):
             self.connect_button.set_sensitive(own or len(value) > 6)
 
@@ -2377,7 +2385,7 @@ class AriWindow(AppWindow):
         if self.fixture:
             state["sel"][identity] = not state["sel"].get(identity, True)
         else:
-            provider = next(item for item in self.data["provider_choices"] if item["id"] == "openrouter")
+            provider = next(item for item in self.data["provider_choices"] if item["id"] == self.provider_state["prov"])
             state["sel"] = {key: key == identity for key, *_rest in provider["models"]}
         self._provider_render()
 
@@ -2403,16 +2411,19 @@ class AriWindow(AppWindow):
                     return
                 self.provider_state["key"] = ""
                 for provider in self.data["providers"]:
-                    if provider["id"] == "openrouter":
+                    if provider["id"] == self.provider_state["prov"]:
                         provider["on"] = True
                 finish()
                 self.notify(result[1])
-            self.daemon.call("SetCloudKey", "(s)", (self.provider_state["key"],), connected)
+            if self.provider_state["prov"] == "custom":
+                self.daemon.call("SetCustomEndpoint", "(ss)", (self.provider_state["url"], self.provider_state["custom_key"]), connected)
+            else:
+                self.daemon.call("SetCloudKey", "(s)", (self.provider_state["key"],), connected)
 
 
     def _provider_add(self):
         if not self.fixture:
-            provider = next(item for item in self.data["provider_choices"] if item["id"] == "openrouter")
+            provider = next(item for item in self.data["provider_choices"] if item["id"] == self.provider_state["prov"])
             selected = next((key for key, *_rest in provider["models"] if self.provider_state["sel"].get(key, False)), None)
             self.close_sheet()
             if selected:
@@ -2895,11 +2906,17 @@ class AriWindow(AppWindow):
             choices = data.get("recommended", [])
             selected = next((item for item in data.get("models", []) if item["id"] == data.get("model")), None)
             shown = ([selected] if selected else []) + [item for item in choices if not selected or item["id"] != selected["id"]]
-            self.data["provider_choices"] = [p for p in self.data["provider_choices"] if p["id"] != "openrouter"] + [{"id": "openrouter", "n": "OpenRouter", "mono": "O",
+            custom_models = data.get("custom_models", [])
+            self.data["provider_choices"] = [p for p in self.data["provider_choices"] if p["id"] not in ("openrouter", "custom")] + [{"id": "openrouter", "n": "OpenRouter", "mono": "O",
                 "what": ", ".join(item["name"] for item in shown), "where": data.get("keys_page", "OpenRouter"), "key": "sk-or-…",
-                "models": [[item["id"], item["name"], item.get("cost_label", "")] for item in shown]}]
-            self.data["providers"] = [p for p in self.data["providers"] if p["id"] != "openrouter"] + [{"id": "openrouter", "n": "OpenRouter", "api": "OpenRouter", "on": bool(data.get("key_set")),
+                "models": [[item["id"], item["name"], item.get("cost_label", "")] for item in shown]}, {"id": "custom", "n": "Custom OpenAI endpoint", "mono": "O",
+                "what": "Use any OpenAI-compatible server", "where": data.get("custom_url", "your server"), "key": "API key",
+                "models": [[item["id"], item.get("name", item["id"]), "Your endpoint"] for item in custom_models]}]
+            self.data["providers"] = [p for p in self.data["providers"] if p["id"] not in ("openrouter", "custom")] + [{"id": "openrouter", "n": "OpenRouter", "api": "OpenRouter", "on": bool(data.get("key_set")),
                                        "key": "", "models": [[item["id"], item["name"]] for item in shown]}]
+            self.data["providers"].append({"id": "custom", "n": "Custom OpenAI endpoint", "api": data.get("custom_url", ""),
+                                          "on": bool(data.get("custom_key_set")), "key": "",
+                                          "models": [[item["id"], item.get("name", item["id"])] for item in custom_models]})
             if route_generation == self.route_generation and data.get("brain") == "openrouter" and selected:
                 self.live_cloud_model = selected
                 self.state["model"] = selected["id"]
