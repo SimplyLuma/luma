@@ -2,7 +2,7 @@
 
 Name:           luma-ari
 Version:        0.1.0
-Release:        1.luma.23%{?dist}
+Release:        1.luma.24%{?dist}
 Summary:        Luma's assistant with local and connected models
 License:        Apache-2.0
 URL:            https://projectluma.org/apps/ari
