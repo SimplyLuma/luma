@@ -1,0 +1,45 @@
+From 5976988c6ca11e4c75b682ee74910e215cf91741 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 21:15:18 -0400
+Subject: [PATCH 1/9] PCI: exynos: zuma: take the link down orderly in system
+ suspend
+
+Use the runtime relink teardown (PME_Turn_Off, L2, PERST, PHY off) and bring-up for the modem and Wi-Fi root complexes in suspend_noirq/resume_noirq instead of resetting the core under a live link.
+---
+ drivers/pci/controller/dwc/pci-exynos.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/pci/controller/dwc/pci-exynos.c b/drivers/pci/controller/dwc/pci-exynos.c
+index b9b6b7840..8a84bc711 100644
+--- a/drivers/pci/controller/dwc/pci-exynos.c
++++ b/drivers/pci/controller/dwc/pci-exynos.c
+@@ -826,6 +826,15 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
+ {
+ 	struct exynos_pcie *ep = dev_get_drvdata(dev);
+ 
++	/*
++	 * zuma: the same teardown as the runtime relink -- PME_Turn_Off and L2
++	 * before PERST, then the PHY off -- instead of resetting the core under
++	 * a live link, which the SoC's sleep entry does not survive.
++	 */
++	if (ep->drvdata->zuma)
++		return ep->cp_power ? zumapro_pcie_modem_link_down(dev) :
++				      zumapro_pcie_wifi_link_down(dev);
++
+ 	exynos_pcie_assert_core_reset(ep);
+ 	phy_power_off(ep->phy);
+ 	phy_exit(ep->phy);
+@@ -842,6 +851,10 @@ static int exynos_pcie_resume_noirq(struct device *dev)
+ 	struct dw_pcie_rp *pp = &pci->pp;
+ 	int ret;
+ 
++	if (ep->drvdata->zuma)
++		return ep->cp_power ? zumapro_pcie_modem_link_up(dev) :
++				      zumapro_pcie_wifi_link_up(dev);
++
+ 	if (!ep->drvdata->zuma) {
+ 		ret = regulator_bulk_enable(ARRAY_SIZE(ep->supplies),
+ 					    ep->supplies);
+-- 
+2.55.0
+

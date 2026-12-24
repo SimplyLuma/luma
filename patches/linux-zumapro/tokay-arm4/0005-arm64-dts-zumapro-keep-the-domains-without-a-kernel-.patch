@@ -1,0 +1,135 @@
+From d0cd9763722873d523d2d505144ee20c9712cab8 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:45:37 -0500
+Subject: [PATCH 5/9] arm64: dts: zumapro: keep the domains without a kernel
+ user on
+
+G2D, GDC, GSE, MCSC, MFC, RGBP, TNR, YUVP, AUR, BW, EH, ISPFE and TPU hold only SysMMUs today. genpd queues them for power-off after a system resume and their off sequences never complete (PMU status stays on); one faulted. Mark them always-on until their drivers manage them.
+---
+ .../arm64/boot/dts/exynos/google/zumapro.dtsi | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro.dtsi b/arch/arm64/boot/dts/exynos/google/zumapro.dtsi
+index ac75b49a0..96a9f8bee 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/zumapro.dtsi
+@@ -1049,6 +1049,8 @@ pd_g2d: power-domain@15461e80 {
+ 			samsung,secure-pd-id = <0x1a810204>;
+ 			#power-domain-cells = <0>;
+ 			label = "G2D";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_gdc: power-domain@15461f00 {
+ 			compatible = "google,zumapro-pd";
+@@ -1059,6 +1061,8 @@ pd_gdc: power-domain@15461f00 {
+ 			samsung,secure-pd-id = <0x1d410204>;
+ 			#power-domain-cells = <0>;
+ 			label = "GDC";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_gse: power-domain@15461f80 {
+ 			compatible = "google,zumapro-pd";
+@@ -1069,6 +1073,8 @@ pd_gse: power-domain@15461f80 {
+ 			samsung,secure-pd-id = <0x1d810204>;
+ 			#power-domain-cells = <0>;
+ 			label = "GSE";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_mcsc: power-domain@15462000 {
+ 			compatible = "google,zumapro-pd";
+@@ -1079,6 +1085,8 @@ pd_mcsc: power-domain@15462000 {
+ 			samsung,secure-pd-id = <0x1d010204>;
+ 			#power-domain-cells = <0>;
+ 			label = "MCSC";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_mfc: power-domain@15462080 {
+ 			compatible = "google,zumapro-pd";
+@@ -1089,6 +1097,8 @@ pd_mfc: power-domain@15462080 {
+ 			samsung,secure-pd-id = <0x1a410204>;
+ 			#power-domain-cells = <0>;
+ 			label = "MFC";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_rgbp: power-domain@15462100 {
+ 			compatible = "google,zumapro-pd";
+@@ -1099,6 +1109,8 @@ pd_rgbp: power-domain@15462100 {
+ 			samsung,secure-pd-id = <0x1c410204>;
+ 			#power-domain-cells = <0>;
+ 			label = "RGBP";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_tnr: power-domain@15462180 {
+ 			compatible = "google,zumapro-pd";
+@@ -1109,6 +1121,8 @@ pd_tnr: power-domain@15462180 {
+ 			samsung,secure-pd-id = <0x1cc10204>;
+ 			#power-domain-cells = <0>;
+ 			label = "TNR";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_yuvp: power-domain@15462200 {
+ 			compatible = "google,zumapro-pd";
+@@ -1119,6 +1133,8 @@ pd_yuvp: power-domain@15462200 {
+ 			samsung,secure-pd-id = <0x1c810204>;
+ 			#power-domain-cells = <0>;
+ 			label = "YUVP";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_aoc: power-domain@15462280 {
+ 			compatible = "google,zumapro-pd";
+@@ -1140,6 +1156,8 @@ pd_aur: power-domain@15462300 {
+ 			samsung,secure-pd-id = <0x20a10204>;
+ 			#power-domain-cells = <0>;
+ 			label = "AUR";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_bw: power-domain@15462380 {
+ 			compatible = "google,zumapro-pd";
+@@ -1150,6 +1168,8 @@ pd_bw: power-domain@15462380 {
+ 			samsung,secure-pd-id = <0x1a610204>;
+ 			#power-domain-cells = <0>;
+ 			label = "BW";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_eh: power-domain@15462400 {
+ 			compatible = "google,zumapro-pd";
+@@ -1160,6 +1180,8 @@ pd_eh: power-domain@15462400 {
+ 			samsung,secure-pd-id = <0x16c10204>;
+ 			#power-domain-cells = <0>;
+ 			label = "EH";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_ispfe: power-domain@15462480 {
+ 			compatible = "google,zumapro-pd";
+@@ -1170,6 +1192,8 @@ pd_ispfe: power-domain@15462480 {
+ 			samsung,secure-pd-id = <0x1c010204>;
+ 			#power-domain-cells = <0>;
+ 			label = "ISPFE";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_tpu: power-domain@15462500 {
+ 			compatible = "google,zumapro-pd";
+@@ -1180,6 +1204,8 @@ pd_tpu: power-domain@15462500 {
+ 			samsung,secure-pd-id = <0x1a310204>;
+ 			#power-domain-cells = <0>;
+ 			label = "TPU";
++			/* no kernel user powers it down yet; the off sequence does not complete */
++			samsung,always-on;
+ 		};
+ 		pd_hsi0: power-domain@15462a80 {
+ 			compatible = "google,zumapro-pd";
+-- 
+2.55.0
+
