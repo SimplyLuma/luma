@@ -64,8 +64,12 @@ upstream's obsolete `#~` entries are dropped first, or they would win too).
 Filer is also built as a Flatpak; `packaging/nautilus/flatpak-source.py` merges
 its catalogs the same way.
 
-The checker reads the lines a patch adds to `.js` files, so a new shell string
-must be marked like any other. To refresh the template after patches changed,
+The checker reads the lines a patch adds to `.js` files, and what the whole
+series leaves in `.c` files, so a new string must be marked like any other.
+Settings pages that aren't marked yet are listed under `unconverted` in
+`components.json`; whoever marks a page takes it off that list, and new files
+start marked. C text a person never sees gets
+`/* i18n: ignore */` at the end of its line. To refresh the template after patches changed,
 unpack the source twice, once as released and once with Luma's patches and
 `%prep` applied (`rpmbuild -bp`), then:
 
