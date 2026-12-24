@@ -114,3 +114,27 @@ arm2 also sets the boot patch level (`PROBE_BOOT_PATCH=auto`: the first day of t
 property `com.android.build.boot.security_patch`). Without it the bootloader hands Trusty KeyMint
 `boot_patchlevel 20000000`, which Google's RKP server rejects as an invalid date. `probe/build-tokay.sh` is the
 luma-build copy of the boot-image build (`pixel9-fold/probe/build-tokay.sh`), now tracked here.
+
+## arm3
+
+`build-tokay-arm3.sh` / `-dev` = arm2 on kernel branch `luma/tokay-fg-model` (`luma/tokay-aoc-xrun` +
+`patches/linux-zumapro/tokay-fg-model`): the battery percentage comes back after the battery ran flat.
+
+The MAX77779 fuel gauge keeps its battery model in RAM. A flat battery wipes it (`Status` POR), and the driver only
+reported that, so UPower showed 0% for good. The driver now loads the model again, as Google's `max77779_fg_model.c` does:
+
+- `zumapro-tokay-battery.dtsi` has Google's six models for this phone, value for value. The battery ID byte in the pack's
+  EEPROM (offset 0x17) selects one. An ID that is not listed loads nothing.
+- Learned capacity, resistance and cycle count come from the EEPROM (0x42, CRC-8 checked, and 0x5a). The EEPROM is
+  `read-only` in the device tree. The gauge's NVM and the charger are not written either.
+- Every register is read back before the reset flag is cleared. After five failed loads the driver stops trying.
+- With no model loaded the capacity is estimated from voltage, current and temperature, and `capacity_error_margin` reads 20.
+  `echo 1 > /sys/module/max77779_fg/parameters/force_estimate` shows the estimate on a working phone.
+
+Only `zumapro-tokay.dtb` changes: the comet, caiman, komodo and tegu device trees build byte for byte as before.
+Those phones have the same gauge and driver. They need their own model tables; until then they get the estimate.
+
+The charger has no profile for this phone, so it stays at its safe defaults (4.2 V). The battery is a 4.5 V one: expect a
+full charge to stop below 100%. arm3 does not change charging.
+
+Tests: `CONFIG_BATTERY_MAX77779_KUNIT_TEST` (a register model of the gauge).
