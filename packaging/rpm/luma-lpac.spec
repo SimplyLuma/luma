@@ -54,6 +54,7 @@ install -m 0644 %{SOURCE1} %{SOURCE2} driver/apdu/
   -DCMAKE_INSTALL_BINDIR=%{private} \
   -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_INSTALL_RPATH="%{private}/lib/lpac;%{private}/lib" \
+  -DDRIVER_INSTALL_PATH=%{private}/lib/lpac/driver \
   -DCMAKE_C_FLAGS="$CFLAGS -DLPAC_HTTP_CAINFO='\"%{private}/gsma-rsp2-root-ci1.pem\"'" \
   -DUSE_SYSTEM_DEPS=ON \
   -DLPAC_DYNAMIC_LIBEUICC=ON \
@@ -77,6 +78,9 @@ rm -f %{buildroot}%{private}/lib/lib{euicc,euicc-driver-loader,euicc-drivers}.so
 
 %check
 # lpac finds its drivers through its RPATH, so run the build tree's.
+# Installed, that is the first RPATH entry plus /driver.
+test -e %{buildroot}%{private}/lib/lpac/driver/driver_apdu_luma_mm_fd.so
+test -e %{buildroot}%{private}/lib/lpac/driver/driver_http_curl.so
 %{_vpath_builddir}/src/lpac version | grep -F '"2.3.0"' >/dev/null
 python3 %{SOURCE3} %{_vpath_builddir}/src/lpac
 python3 %{SOURCE5} . "$(find %{_vpath_builddir} -name driver_http_curl.so)" %{SOURCE4}

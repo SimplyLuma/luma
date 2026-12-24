@@ -184,6 +184,11 @@ mesa-libgbm-26.2.5-1.luma.5.fc44.x86_64
 mesa-vulkan-drivers-26.2.5-1.luma.5.fc44.x86_64
 libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 
+# eSIM plans on phones, ARM images only (config/os/desktop-targets.json
+# hardware_packages). Started by Settings, and only while there is a modem.
+luma-esim-broker-0.1.0-17.luma1.fc44.aarch64
+luma-lpac-2.3.0-2.luma1.fc44.aarch64
+
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json
 # hardware_targets): the Luma Pi kernel replaces Fedora's, platform support,
 # Bluetooth patch RAM, GStreamer with the Pi HEVC decoder fix.

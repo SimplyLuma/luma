@@ -158,6 +158,22 @@
         "scripts/packages/build-luma-hop-viewer.sh"
       ]
     },
+    "esim-broker": {
+      "recipe": "scripts/packages/build-luma-esim-broker.sh",
+      "paths": [
+        "src/luma-esim-broker/",
+        "packaging/rpm/luma-esim-broker.spec",
+        "scripts/packages/build-luma-esim-broker.sh"
+      ]
+    },
+    "lpac": {
+      "recipe": "scripts/packages/build-luma-lpac.sh",
+      "paths": [
+        "patches/lpac/",
+        "packaging/rpm/luma-lpac.spec",
+        "scripts/packages/build-luma-lpac.sh"
+      ]
+    },
     "approvals": {
       "recipe": "scripts/packages/build-luma-approvals.sh",
       "paths": [
