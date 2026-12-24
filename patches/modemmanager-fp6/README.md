@@ -74,3 +74,8 @@ DHCP on its net ports, and an IPv4-only subscription (Vodafone UK) answers an
 IPv4v6 request with IPv4, so the bearer waited for an IPv6 router
 advertisement that never came and the IPv4 address was never configured.
 Services that report neither keep the previous behaviour.
+
+The fourteenth patch splits `ipv4v6` into its two families before comparing the
+type asked for with the type granted: `MM_BEARER_IP_FAMILY_IPV4V6` is a flag of
+its own, not `IPV4 | IPV6`. Without it an IPv4v6 request got no IPv6
+configuration, so data failed on IPv6-only networks.

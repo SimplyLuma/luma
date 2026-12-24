@@ -1529,6 +1529,21 @@ def data_call_settings(fields):
     return settings
 
 
+def context_address4(reply, cid):
+    """The IPv4 address AT+CGPADDR reports for cid (None if it names none)."""
+    import socket
+    line = re.search(r'\+CGPADDR:\s*%d\s*,([^\r\n]*)' % cid, reply)
+    for field in line.group(1).split(',') if line else ():
+        field = field.strip().strip('"')
+        if re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', field) and field != '0.0.0.0':
+            try:
+                socket.inet_aton(field)
+            except OSError:
+                continue
+            return field
+    return None
+
+
 def data_call_interface(fields):
     """The net port a confirmed data call is bound to (None if not named)."""
     if fields.get(0x0108):
@@ -1633,6 +1648,14 @@ class DataCalls:
                 self.active.discard(cid)        # a later connect activates again
                 raise OSError('data call refused')
             settings = data_call_settings(fields)
+        elif settings.get('address4'):
+            # Activated again on the same binding: no confirmation names the
+            # address, and the network may have assigned another one.
+            try:
+                address = context_address4(ind.at('AT+CGPADDR=%d' % cid, self.ps), cid)
+            except OSError:
+                address = None
+            settings = {**settings, 'address4': address or settings['address4']}
         self.bound[cid] = (interface, apn, settings)
         log('ps%d data: cid %d on %s, %s, %d name servers' % (
             self.ps, cid, interface, settings.get('ip-type', 'type not reported'),

@@ -1157,6 +1157,29 @@ class DataCallTests(unittest.TestCase):
         ind = FakeReader(act=(0, dict(self.IPV4_GRANT)))
         self.assertEqual(data.connect(ind, 'internet', 'ipv4v6')[0], 'ccmni1')   # activates again
         self.assertIn(('AT', 'AT+CGACT=1,2', 1), ind.sent)
+    def test_reconnect_takes_the_new_ipv4_address(self):
+        class Reader(FakeReader):
+            cgpaddr = '+CGPADDR: 2,"192.0.2.200"\r\nOK'
+            def at(self, command, ps):
+                reply = super().at(command, ps)
+                if command.startswith('AT+CGPADDR'):
+                    if self.cgpaddr is None:
+                        raise OSError('ERROR')
+                    return self.cgpaddr
+                return reply
+        ind, data = Reader(act=(0, dict(self.IPV4_GRANT))), modemd.DataCalls(1)
+        self.assertEqual(data.connect(ind, 'internet', 'ipv4v6')[2]['address4'], '192.0.2.147')
+        for cgpaddr, expected in (('+CGPADDR: 2,"192.0.2.200"\r\nOK', '192.0.2.200'),
+                                  ('OK', '192.0.2.200'), (None, '192.0.2.200')):
+            ind.cgpaddr = cgpaddr
+            data.disconnect(ind, 2)
+            self.assertEqual(data.connect(ind, 'internet', 'ipv4v6')[2]['address4'], expected)
+    def test_context_address4_reads_only_ipv4(self):
+        v6 = '"32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.1"'
+        self.assertEqual(modemd.context_address4('+CGPADDR: 2,"192.0.2.1",%s' % v6, 2), '192.0.2.1')
+        for reply in ('+CGPADDR: 2,' + v6, '+CGPADDR: 1,"192.0.2.1"', '+CGPADDR: 2,"0.0.0.0"',
+                      '+CGPADDR: 2,"300.0.2.1"', '+CGPADDR: 2', 'OK'):
+            self.assertIsNone(modemd.context_address4(reply, 2))
     def test_quick_reconnect_waits_after_deactivation(self):
         now = [100.0]
         data = modemd.DataCalls(2, clock=lambda: now[0])

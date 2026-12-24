@@ -213,6 +213,8 @@ systemctl --no-reload preset luma-titan2e-audio.service luma-titan2e-modem.servi
   IPv4 is bound to the net port it names (0x0125) and its address, MTU and
   name servers are passed to ModemManager, instead of being refused.
 - A refused data call is activated again on the next connect.
+- The initial attach asks for IPv4v6 instead of IPv6 only.
+- A reconnect reads the IPv4 address the network assigned this time.
 
 * Sat Oct 24 2026 Project Luma - 0.1.0-1.luma.57
 - Restart the phone once after the modem's first run on a fresh install, when
