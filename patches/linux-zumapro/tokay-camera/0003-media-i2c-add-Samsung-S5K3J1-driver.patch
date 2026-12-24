@@ -1,0 +1,534 @@
+From 3cd3f9a3cb37d7e5330661ba6f20ff2c119c2839 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:00:30 -0500
+Subject: [PATCH] media: i2c: add Samsung S5K3J1 driver
+
+One 3840x2736 RAW10 mode on four D-PHY lanes. The register table is not public, so the driver carries none and loads it as firmware. Compile-tested only.
+---
+ drivers/media/i2c/Kconfig  |   8 +
+ drivers/media/i2c/Makefile |   1 +
+ drivers/media/i2c/s5k3j1.c | 481 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 490 insertions(+)
+ create mode 100644 drivers/media/i2c/s5k3j1.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 5c52007f9..3a58df5f7 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -794,6 +794,14 @@ config VIDEO_S5C73M3
+ 	  This is a V4L2 sensor driver for Samsung S5C73M3
+ 	  8 Mpixel camera.
+ 
++config VIDEO_S5K3J1
++	tristate "Samsung S5K3J1 sensor support"
++	depends on I2C && OF && PM
++	select V4L2_CCI_I2C
++	help
++	  V4L2 driver for the Samsung S5K3J1 image sensor. It has no register
++	  table of its own and needs one as firmware.
++
+ config VIDEO_S5K3M5
+ 	tristate "Samsung S5K3M5 sensor support"
+ 	select V4L2_CCI_I2C
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index d04bd5724..9b078801e 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -129,6 +129,7 @@ obj-$(CONFIG_VIDEO_RDACM20) += rdacm20.o
+ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+ obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
+ obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
++obj-$(CONFIG_VIDEO_S5K3J1) += s5k3j1.o
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
+ obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
+ obj-$(CONFIG_VIDEO_S5K6A3) += s5k6a3.o
+diff --git a/drivers/media/i2c/s5k3j1.c b/drivers/media/i2c/s5k3j1.c
+new file mode 100644
+index 000000000..0b594ac7b
+--- /dev/null
++++ b/drivers/media/i2c/s5k3j1.c
+@@ -0,0 +1,481 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Samsung S5K3J1 image sensor.
++ *
++ * The register tables are not public. The driver carries none: it loads the
++ * mode table with request_firmware(), from a file the device creates out of
++ * its own vendor partition. Format: big-endian u16 pairs, register and value;
++ * register 0xffff is a delay in microseconds. The table must leave the sensor
++ * in standby, 3840x2736 RAW10 on four D-PHY lanes.
++ */
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <linux/unaligned.h>
++#include <media/v4l2-cci.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-event.h>
++#include <media/v4l2-fwnode.h>
++
++#define S5K3J1_FW		"s5k3j1-3840x2736.bin"
++#define S5K3J1_FW_MAX		SZ_16K
++#define S5K3J1_ID		0x30a1
++
++/* MIPI CCS registers */
++#define REG_ID			CCI_REG16(0x0000)
++#define REG_MODE_SELECT		CCI_REG8(0x0100)
++#define REG_EXPOSURE		CCI_REG16(0x0202)
++#define REG_AGAIN		CCI_REG16(0x0204)
++#define REG_VTS			CCI_REG16(0x0340)
++#define REG_TEST_PATTERN	CCI_REG16(0x0600)
++#define FW_VTS			0x0340
++#define FW_HTS			0x0342
++#define FW_WIDTH		0x034c
++#define FW_HEIGHT		0x034e
++
++#define S5K3J1_WIDTH		3840
++#define S5K3J1_HEIGHT		2736
++#define S5K3J1_CODE		MEDIA_BUS_FMT_SGRBG10_1X10
++#define S5K3J1_LANES		4
++#define S5K3J1_FPS		30
++#define S5K3J1_EXP_MARGIN	16
++#define S5K3J1_AGAIN_UNIT	0x20
++
++static const char * const s5k3j1_supplies[] = { "vio", "dvdd", "avdd", "afvdd" };
++
++struct s5k3j1 {
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct device *dev;
++	struct regmap *regmap;
++	struct clk *mclk;
++	struct gpio_desc *reset;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(s5k3j1_supplies)];
++	const struct firmware *fw;
++	u32 hts, vts;
++	s64 link_freq;
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_ctrl *vblank, *exposure;
++};
++
++static inline struct s5k3j1 *to_s5k3j1(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct s5k3j1, sd);
++}
++
++static int s5k3j1_power_on(struct device *dev)
++{
++	struct s5k3j1 *s = to_s5k3j1(dev_get_drvdata(dev));
++	int ret;
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(s->supplies), s->supplies);
++	if (ret)
++		return ret;
++	usleep_range(1000, 1500);
++	gpiod_set_value_cansleep(s->reset, 0);
++	usleep_range(1000, 1500);
++	ret = clk_prepare_enable(s->mclk);
++	if (ret) {
++		gpiod_set_value_cansleep(s->reset, 1);
++		regulator_bulk_disable(ARRAY_SIZE(s->supplies), s->supplies);
++		return ret;
++	}
++	usleep_range(8000, 9000);
++	return 0;
++}
++
++static int s5k3j1_power_off(struct device *dev)
++{
++	struct s5k3j1 *s = to_s5k3j1(dev_get_drvdata(dev));
++
++	clk_disable_unprepare(s->mclk);
++	gpiod_set_value_cansleep(s->reset, 1);
++	usleep_range(1000, 1500);
++	return regulator_bulk_disable(ARRAY_SIZE(s->supplies), s->supplies);
++}
++
++/* Geometry and timing come from the table itself; reject a foreign one. */
++static int s5k3j1_load_table(struct s5k3j1 *s)
++{
++	u32 w = 0, h = 0;
++	size_t i;
++	int ret;
++
++	ret = request_firmware(&s->fw, S5K3J1_FW, s->dev);
++	if (ret)
++		return ret;
++	if (!s->fw->size || s->fw->size % 4 || s->fw->size > S5K3J1_FW_MAX)
++		goto bad;
++	for (i = 0; i < s->fw->size; i += 4) {
++		u16 val = get_unaligned_be16(s->fw->data + i + 2);
++
++		switch (get_unaligned_be16(s->fw->data + i)) {
++		case FW_VTS:
++			s->vts = val;
++			break;
++		case FW_HTS:
++			s->hts = val;
++			break;
++		case FW_WIDTH:
++			w = val;
++			break;
++		case FW_HEIGHT:
++			h = val;
++			break;
++		case 0x0100 ... 0x0101:	/* streaming is started by the driver */
++			if (val >> 8)
++				goto bad;
++			break;
++		}
++	}
++	if (w == S5K3J1_WIDTH && h == S5K3J1_HEIGHT && s->hts > w &&
++	    s->vts > h + S5K3J1_EXP_MARGIN)
++		return 0;
++bad:
++	release_firmware(s->fw);
++	s->fw = NULL;
++	return dev_err_probe(s->dev, -EINVAL, "%s is not a usable table\n", S5K3J1_FW);
++}
++
++static int s5k3j1_write_table(struct s5k3j1 *s)
++{
++	size_t i;
++	int ret = 0;
++
++	for (i = 0; !ret && i < s->fw->size; i += 4) {
++		u16 reg = get_unaligned_be16(s->fw->data + i);
++		u16 val = get_unaligned_be16(s->fw->data + i + 2);
++
++		if (reg == 0xffff)
++			fsleep(val);
++		else
++			cci_write(s->regmap, CCI_REG16(reg), val, &ret);
++	}
++	return ret;
++}
++
++static int s5k3j1_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct s5k3j1 *s = container_of(ctrl->handler, struct s5k3j1, ctrls);
++	int ret = 0;
++
++	if (ctrl->id == V4L2_CID_VBLANK) {
++		s64 max = S5K3J1_HEIGHT + ctrl->val - S5K3J1_EXP_MARGIN;
++
++		ret = __v4l2_ctrl_modify_range(s->exposure, s->exposure->minimum,
++					       max, 1, min(max, s->exposure->default_value));
++		if (ret)
++			return ret;
++	}
++	if (!pm_runtime_get_if_in_use(s->dev))
++		return 0;
++	switch (ctrl->id) {
++	case V4L2_CID_VBLANK:
++		cci_write(s->regmap, REG_VTS, S5K3J1_HEIGHT + ctrl->val, &ret);
++		break;
++	case V4L2_CID_EXPOSURE:
++		cci_write(s->regmap, REG_EXPOSURE, ctrl->val, &ret);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		cci_write(s->regmap, REG_AGAIN, ctrl->val, &ret);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		cci_write(s->regmap, REG_TEST_PATTERN, ctrl->val, &ret);
++		break;
++	}
++	pm_runtime_put(s->dev);
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops s5k3j1_ctrl_ops = { .s_ctrl = s5k3j1_set_ctrl };
++
++/* CCS numbering */
++static const char * const s5k3j1_patterns[] = {
++	"Disabled", "Solid colour", "Colour bars", "Fading colour bars", "PN9",
++};
++
++static int s5k3j1_init_ctrls(struct s5k3j1 *s)
++{
++	struct v4l2_ctrl_handler *h = &s->ctrls;
++	struct v4l2_fwnode_device_properties props;
++	u32 vblank = s->vts - S5K3J1_HEIGHT, hblank = s->hts - S5K3J1_WIDTH;
++	u32 exp_max = s->vts - S5K3J1_EXP_MARGIN;
++	u64 rate = (u64)s->hts * s->vts * S5K3J1_FPS;
++	struct v4l2_ctrl *c;
++	int ret;
++
++	v4l2_ctrl_handler_init(h, 10);
++	c = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ, 0, 0, &s->link_freq);
++	if (c)
++		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, rate, rate, 1, rate);
++	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, hblank, hblank, 1, hblank);
++	if (c)
++		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	s->exposure = v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_EXPOSURE, 4,
++					exp_max, 1, exp_max);
++	s->vblank = v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_VBLANK, vblank,
++				      0xffff - S5K3J1_HEIGHT, 1, vblank);
++	v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
++			  S5K3J1_AGAIN_UNIT, S5K3J1_AGAIN_UNIT * 16, 1,
++			  S5K3J1_AGAIN_UNIT * 4);
++	v4l2_ctrl_new_std_menu_items(h, &s5k3j1_ctrl_ops, V4L2_CID_TEST_PATTERN,
++				     ARRAY_SIZE(s5k3j1_patterns) - 1, 0, 0,
++				     s5k3j1_patterns);
++	ret = v4l2_fwnode_device_parse(s->dev, &props);
++	if (!ret)
++		ret = v4l2_ctrl_new_fwnode_properties(h, &s5k3j1_ctrl_ops, &props);
++	s->sd.ctrl_handler = h;
++	return h->error ?: ret;
++}
++
++static int s5k3j1_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				 u32 pad, u64 mask)
++{
++	struct s5k3j1 *s = to_s5k3j1(sd);
++	int ret;
++
++	ret = pm_runtime_resume_and_get(s->dev);
++	if (ret)
++		return ret;
++	ret = s5k3j1_write_table(s) ?: __v4l2_ctrl_handler_setup(&s->ctrls);
++	cci_write(s->regmap, REG_MODE_SELECT, 1, &ret);
++	if (ret)
++		pm_runtime_put(s->dev);
++	return ret;
++}
++
++static int s5k3j1_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				  u32 pad, u64 mask)
++{
++	struct s5k3j1 *s = to_s5k3j1(sd);
++	int ret = cci_write(s->regmap, REG_MODE_SELECT, 0, NULL);
++
++	/* let the frame on the wire finish */
++	fsleep(USEC_PER_SEC / S5K3J1_FPS);
++	pm_runtime_put(s->dev);
++	return ret;
++}
++
++static int s5k3j1_enum_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++			    struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++	code->code = S5K3J1_CODE;
++	return 0;
++}
++
++static int s5k3j1_enum_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++			    struct v4l2_subdev_frame_size_enum *f)
++{
++	if (f->index || f->code != S5K3J1_CODE)
++		return -EINVAL;
++	f->min_width = f->max_width = S5K3J1_WIDTH;
++	f->min_height = f->max_height = S5K3J1_HEIGHT;
++	return 0;
++}
++
++static int s5k3j1_get_selection(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				struct v4l2_subdev_selection *sel)
++{
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r = (struct v4l2_rect){ .width = S5K3J1_WIDTH, .height = S5K3J1_HEIGHT };
++		return 0;
++	}
++	return -EINVAL;
++}
++
++static int s5k3j1_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
++{
++	*v4l2_subdev_state_get_format(state, 0) = (struct v4l2_mbus_framefmt){
++		.width = S5K3J1_WIDTH,
++		.height = S5K3J1_HEIGHT,
++		.code = S5K3J1_CODE,
++		.field = V4L2_FIELD_NONE,
++		.colorspace = V4L2_COLORSPACE_RAW,
++		.quantization = V4L2_QUANTIZATION_FULL_RANGE,
++		.xfer_func = V4L2_XFER_FUNC_NONE,
++	};
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops s5k3j1_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++/* One mode: setting a format returns the current one. */
++static const struct v4l2_subdev_pad_ops s5k3j1_pad_ops = {
++	.enum_mbus_code = s5k3j1_enum_code,
++	.enum_frame_size = s5k3j1_enum_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = v4l2_subdev_get_fmt,
++	.get_selection = s5k3j1_get_selection,
++	.enable_streams = s5k3j1_enable_streams,
++	.disable_streams = s5k3j1_disable_streams,
++};
++
++static const struct v4l2_subdev_core_ops s5k3j1_core_ops = {
++	.subscribe_event = v4l2_ctrl_subdev_subscribe_event,
++	.unsubscribe_event = v4l2_event_subdev_unsubscribe,
++};
++
++static const struct v4l2_subdev_ops s5k3j1_ops = {
++	.core = &s5k3j1_core_ops,
++	.video = &s5k3j1_video_ops,
++	.pad = &s5k3j1_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops s5k3j1_internal_ops = {
++	.init_state = s5k3j1_init_state,
++};
++
++static int s5k3j1_parse_endpoint(struct s5k3j1 *s)
++{
++	struct v4l2_fwnode_endpoint bus = { .bus_type = V4L2_MBUS_CSI2_DPHY };
++	struct fwnode_handle *ep;
++	int ret;
++
++	ep = fwnode_graph_get_next_endpoint(dev_fwnode(s->dev), NULL);
++	if (!ep)
++		return -EPROBE_DEFER;
++	ret = v4l2_fwnode_endpoint_alloc_parse(ep, &bus);
++	fwnode_handle_put(ep);
++	if (ret)
++		return ret;
++	if (bus.bus.mipi_csi2.num_data_lanes != S5K3J1_LANES || bus.nr_of_link_frequencies != 1)
++		ret = -EINVAL;
++	else
++		s->link_freq = bus.link_frequencies[0];
++	v4l2_fwnode_endpoint_free(&bus);
++	return ret;
++}
++
++static int s5k3j1_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct s5k3j1 *s;
++	u64 id = 0;
++	int i, ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->dev = dev;
++	v4l2_i2c_subdev_init(&s->sd, client, &s5k3j1_ops);
++	s->sd.internal_ops = &s5k3j1_internal_ops;
++
++	ret = s5k3j1_parse_endpoint(s);
++	if (ret)
++		return dev_err_probe(dev, ret, "endpoint\n");
++	s->regmap = devm_cci_regmap_init_i2c(client, 16);
++	if (IS_ERR(s->regmap))
++		return dev_err_probe(dev, PTR_ERR(s->regmap), "regmap\n");
++	s->mclk = devm_clk_get(dev, NULL);
++	if (IS_ERR(s->mclk))
++		return dev_err_probe(dev, PTR_ERR(s->mclk), "clock\n");
++	s->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(s->reset))
++		return dev_err_probe(dev, PTR_ERR(s->reset), "reset\n");
++	for (i = 0; i < ARRAY_SIZE(s5k3j1_supplies); i++)
++		s->supplies[i].supply = s5k3j1_supplies[i];
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(s->supplies), s->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "supplies\n");
++
++	ret = s5k3j1_load_table(s);
++	if (ret)
++		return dev_err_probe(dev, ret, "no register table\n");
++	ret = s5k3j1_power_on(dev);
++	if (ret)
++		goto err_fw;
++	ret = cci_read(s->regmap, REG_ID, &id, NULL);
++	if (!ret && id != S5K3J1_ID)
++		ret = -ENODEV;
++	if (ret) {
++		dev_err_probe(dev, ret, "sensor ID %04llx\n", id);
++		goto err_power;
++	}
++	ret = s5k3j1_init_ctrls(s);
++	if (ret)
++		goto err_ctrls;
++	s->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
++	s->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	s->sd.state_lock = s->ctrls.lock;
++	s->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&s->sd.entity, 1, &s->pad);
++	if (ret)
++		goto err_ctrls;
++	ret = v4l2_subdev_init_finalize(&s->sd);
++	if (ret)
++		goto err_entity;
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++	ret = v4l2_async_register_subdev_sensor(&s->sd);
++	if (ret)
++		goto err_pm;
++	pm_runtime_idle(dev);
++	return 0;
++
++err_pm:
++	pm_runtime_disable(dev);
++	pm_runtime_set_suspended(dev);
++	v4l2_subdev_cleanup(&s->sd);
++err_entity:
++	media_entity_cleanup(&s->sd.entity);
++err_ctrls:
++	v4l2_ctrl_handler_free(&s->ctrls);
++err_power:
++	s5k3j1_power_off(dev);
++err_fw:
++	release_firmware(s->fw);
++	return ret;
++}
++
++static void s5k3j1_remove(struct i2c_client *client)
++{
++	struct s5k3j1 *s = to_s5k3j1(i2c_get_clientdata(client));
++
++	v4l2_async_unregister_subdev(&s->sd);
++	v4l2_subdev_cleanup(&s->sd);
++	media_entity_cleanup(&s->sd.entity);
++	v4l2_ctrl_handler_free(&s->ctrls);
++	pm_runtime_disable(s->dev);
++	if (!pm_runtime_status_suspended(s->dev))
++		s5k3j1_power_off(s->dev);
++	pm_runtime_set_suspended(s->dev);
++	release_firmware(s->fw);
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(s5k3j1_pm, s5k3j1_power_off, s5k3j1_power_on, NULL);
++
++static const struct of_device_id s5k3j1_of_match[] = {
++	{ .compatible = "samsung,s5k3j1" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, s5k3j1_of_match);
++
++static struct i2c_driver s5k3j1_driver = {
++	.driver = {
++		.name = "s5k3j1",
++		.pm = pm_ptr(&s5k3j1_pm),
++		.of_match_table = s5k3j1_of_match,
++	},
++	.probe = s5k3j1_probe,
++	.remove = s5k3j1_remove,
++};
++module_i2c_driver(s5k3j1_driver);
++
++MODULE_FIRMWARE(S5K3J1_FW);
++MODULE_DESCRIPTION("Samsung S5K3J1 image sensor");
++MODULE_LICENSE("GPL");
+-- 
+2.55.0
+

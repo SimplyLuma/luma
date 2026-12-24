@@ -19,3 +19,9 @@ then `make M=...`.
 after the other config edits: `--enable MEDIA_SUPPORT --enable
 MEDIA_SUPPORT_FILTER --enable MEDIA_CAMERA_SUPPORT --enable
 MEDIA_PLATFORM_SUPPORT --enable LUMA_CAMERA_CORE`.
+
+`0003` is the V4L2 driver of the selfie sensor. It contains no register table:
+the table is not public and is loaded as firmware (`s5k3j1-3840x2736.bin`,
+format in the driver), to be made on the phone from its own vendor partition.
+`patches/libcamera-tokay` applies on libcamera 0.7.2. Both are compile- or
+review-tested only; the capture driver is not included yet.
