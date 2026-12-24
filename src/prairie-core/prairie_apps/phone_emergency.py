@@ -135,6 +135,7 @@ _TEXT = {
     "ringing": ("Ringing…", "Dzwoni…"),
     "retry": ("The call did not go through. Trying again…", "Nie udało się połączyć. Próbuję ponownie…"),
     "search": ("No network has taken the call yet. Still trying…", "Brak odpowiedzi sieci. Próbuję dalej…"),
+    "missing": ("No mobile radio found. Use another phone.", "Nie znaleziono modemu. Użyj innego telefonu."),
     "failed": ("The emergency call could not be placed. Use another phone or ask someone nearby to call.",
                "Nie udało się nawiązać połączenia alarmowego. Użyj innego telefonu lub poproś kogoś obok."),
     "no-radio": ("This device has no mobile radio for an emergency call. Use another phone.",
@@ -381,8 +382,8 @@ class EmergencyCall:
             if not seen_radio and self.clock() - begun >= self.radio_wait:
                 raise NoRadio(text("no-radio"))
             attempt += 1
-            if attempt == 3:
-                self.on_status("search")
+            if attempt == 3:  # a modem may still come back, but nobody should wait for it
+                self.on_status("search" if seen_radio else "missing")
             self.pause(min(attempt, 5))
             self.raise_radio()
         if self.cancelled:

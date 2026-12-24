@@ -304,6 +304,13 @@ class EmergencyDial(unittest.TestCase):
         phone._later(2, lambda: phone.__dict__.update(voice=True, state=8))
         self.answered("911")
 
+    def test_no_modem_at_all(self):
+        self.line(modem=False)
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: any("another phone" in status for status in self.statuses), 8))
+        self.voice.control("hangup")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+
     def test_calls_off_in_mobile_data_mode(self):
         path = Path("/tmp/luma-emergency-mode.json")
         path.write_text('{"calls": false}')
