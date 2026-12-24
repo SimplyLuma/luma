@@ -3073,3 +3073,47 @@ msgstr ""
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:146
+msgid "Emergency"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:147
+msgid "Emergency call"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:389
+msgid "Calling…"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:270
+msgid "Speaker"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:272
+msgid "End call"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:339
+msgid "Only emergency numbers can be called here."
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:393
+msgid "This is not an emergency number."
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:343
+msgid "The call may still be connected. Trying to end it…"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:343
+msgid "Ending the call…"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:344
+msgid "Call ended"
+msgstr ""
+
+#: js/ui/lumaPresentation/emergencyCall.js:345
+msgid "The emergency call could not be placed. Use another phone or ask someone nearby to call."
+msgstr ""

@@ -3121,3 +3121,47 @@ msgstr "Nie udało się przypiąć do Docka"
 #: js/ui/xdndHandler.js:463
 msgid "Unable to open dropped files"
 msgstr "Nie udało się otworzyć upuszczonych plików"
+
+#: js/ui/lumaPresentation/emergencyCall.js:146
+msgid "Emergency"
+msgstr "Alarmowe"
+
+#: js/ui/lumaPresentation/emergencyCall.js:147
+msgid "Emergency call"
+msgstr "Połączenie alarmowe"
+
+#: js/ui/lumaPresentation/emergencyCall.js:389
+msgid "Calling…"
+msgstr "Łączenie…"
+
+#: js/ui/lumaPresentation/emergencyCall.js:270
+msgid "Speaker"
+msgstr "Głośnik"
+
+#: js/ui/lumaPresentation/emergencyCall.js:272
+msgid "End call"
+msgstr "Zakończ połączenie"
+
+#: js/ui/lumaPresentation/emergencyCall.js:339
+msgid "Only emergency numbers can be called here."
+msgstr "Tutaj można wybrać tylko numer alarmowy."
+
+#: js/ui/lumaPresentation/emergencyCall.js:393
+msgid "This is not an emergency number."
+msgstr "To nie jest numer alarmowy."
+
+#: js/ui/lumaPresentation/emergencyCall.js:343
+msgid "The call may still be connected. Trying to end it…"
+msgstr "Połączenie może nadal trwać. Próbuję je zakończyć…"
+
+#: js/ui/lumaPresentation/emergencyCall.js:343
+msgid "Ending the call…"
+msgstr "Kończenie połączenia…"
+
+#: js/ui/lumaPresentation/emergencyCall.js:344
+msgid "Call ended"
+msgstr "Połączenie zakończone"
+
+#: js/ui/lumaPresentation/emergencyCall.js:345
+msgid "The emergency call could not be placed. Use another phone or ask someone nearby to call."
+msgstr "Nie udało się nawiązać połączenia alarmowego. Użyj innego telefonu lub poproś kogoś obok."

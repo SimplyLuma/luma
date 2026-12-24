@@ -1459,3 +1459,22 @@ of `build-gnome-shell.sh`.
 `0445-battery-level-unknown.patch`: UPower reports 0% for a level the kernel
 can't read. The status area shows the missing-battery icon without a number
 then, and the full menu says the level is unknown.
+
+`0450-emergency-call-without-unlocking.patch`: an Emergency button beside the
+password on the lock screen and the login screen, and a keypad that calls
+emergency numbers and nothing else (`emergencyCall.js`, `emergencyCall.css`;
+rules in `emergencyCallModel.js`). The clock view has no button. In initial
+setup the Shell exports `org.projectluma.EmergencyPad1`, and luma-setup's
+button opens the same keypad. The keypad covers the locked screen under a
+modal grab in the lock screen's action mode; it reads no session data, starts
+nothing and never unlocks, and when it fails its actor and grab go away and
+the lock screen is still there. It decides nothing about numbers and places no
+call: `org.projectluma.EmergencyCall1` (`src/luma-emergency-call`, in
+prairie-core-apps) does, with Phone's `phone_emergency.py`; it refuses every
+other number and every caller but the Shell. The button shows where a modem
+offers ModemManager's Voice interface or Luma's IMS service runs, never on a
+computer (hostnamed's Chassis), and stays once seen, since a modem can be away
+from the bus (`~/.local/state/luma/emergency-calls`).
+Test: `emergency-call-policy.js` in %check; `tests/gnome-shell/emergency-call/`
+drives the lock screen, the login screen and setup in a container without
+network, against a simulated modem on a private bus.

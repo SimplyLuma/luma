@@ -14,6 +14,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageList from 'resource:///org/gnome/shell/ui/messageList.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import {getEmergencyCalls} from './emergencyCall.js';
 
 function action(notification, id) {
     return notification?.actions?.find(a => a.id === id) ?? null;
@@ -35,6 +36,9 @@ export class CallTakeover {
         this._sourceAdded = Main.messageTray.connect('source-added', (_tray, source) => this._watch(source));
         for (const source of Main.messageTray.getSources())
             this._watch(source);
+        // An emergency call placed on the lock screen has its own screen.
+        this._emergency = getEmergencyCalls();
+        this._emergencyChanged = this._emergency.connect('calling-changed', () => this._sync());
         this._lockChanged = Main.sessionMode.connect('updated', () => this._sync());
     }
 
@@ -80,7 +84,8 @@ export class CallTakeover {
     }
 
     _sync() {
-        const notification = this._presentation.mode === 'mobile' ? this._current() : null;
+        const notification = this._presentation.mode === 'mobile' && !this._emergency.calling
+            ? this._current() : null;
         if (!notification) {
             this._hide();
             return;
@@ -245,6 +250,7 @@ export class CallTakeover {
         this._release();
         Main.messageTray.disconnect(this._sourceAdded);
         Main.sessionMode.disconnect(this._lockChanged);
+        this._emergency.disconnect(this._emergencyChanged);
         for (const [source, ids] of this._sources)
             for (const id of ids)
                 source.disconnect(id);
