@@ -1,0 +1,143 @@
+From 7116eff54d5a57a7083c163c9d6949a8c5ce2b57 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:03:14 +0100
+Subject: [PATCH] Settings: mark the text of Windows & Workspaces for
+ translation
+
+---
+ shell/cc-luma-view-windows.c | 78 +++++++++++++++++++-----------------
+ 1 file changed, 42 insertions(+), 36 deletions(-)
+
+diff --git a/shell/cc-luma-view-windows.c b/shell/cc-luma-view-windows.c
+index ee2856c..1a229e4 100644
+--- a/shell/cc-luma-view-windows.c
++++ b/shell/cc-luma-view-windows.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
+ #include "cc-luma-desktop.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ static GtkWidget *tiles (View *v);
+@@ -65,6 +66,10 @@ static void radio (View *v, GtkBox *card, const char *key, const char *value, co
+   g_signal_connect (row, "clicked", G_CALLBACK (radio_row_clicked), dot);
+ }
+ 
++static char *workspace_count (gint64 count)
++{
++  return g_strdup_printf (ngettext ("%d workspace", "%d workspaces", count), (int) count);
++}
+ static void number_changed (GtkRange *range, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+@@ -86,9 +91,10 @@ static void number_changed (GtkRange *range, GtkWidget *root)
+     }
+   else if (g_str_equal (key, "wsN") && v->subtitle)
+     {
++      g_autofree char *count = workspace_count (value);
+       g_autofree char *meta = cc_luma_fixture_get (v->model, "tile") ?
+-        g_strdup_printf ("%s · %" G_GINT64_FORMAT " workspaces", cc_luma_view_flag (v, "tile") ? "Tiling" : "Free windows", value) :
+-        g_strdup_printf ("%" G_GINT64_FORMAT " workspaces", value);
++        g_strdup_printf ("%s · %s", cc_luma_view_flag (v, "tile") ? _("Tiling") : _("Free windows"), count) :
++        g_strdup (count);
+       gtk_label_set_text (v->subtitle, meta);
+     }
+ }
+@@ -241,14 +247,14 @@ gboolean cc_luma_view_windows_sync (View *v)
+ void cc_luma_view_windows_render (View *v)
+ {
+   g_object_set_data_full (G_OBJECT (v->root), "cf-windows-structure", windows_structure (v), g_free);
+-  gint64 count = json_node_get_int (cc_luma_fixture_get (v->model, "wsN"));
+-  g_autofree char *space = g_str_equal (cc_luma_view_text (v, "ws"), "dynamic") ?
+-    g_strdup ("workspaces come and go") : g_strdup_printf ("%" G_GINT64_FORMAT " workspaces", count);
++  gboolean dynamic = g_str_equal (cc_luma_view_text (v, "ws"), "dynamic");
++  g_autofree char *count = workspace_count (json_node_get_int (cc_luma_fixture_get (v->model, "wsN")));
+   /* Live: without Luma's tiling installed the Tiling rows are left out. */
+   gboolean tiling = cc_luma_fixture_get (v->model, "tile") != NULL;
+-  g_autofree char *meta = tiling ? g_strdup_printf ("%s · %s", cc_luma_view_flag (v, "tile") ? "Tiling" : "Free windows", space)
+-                                 : g_strdup_printf ("%c%s", g_ascii_toupper (*space), space + 1);
+-  cf_header (v, "Windows & Workspaces", meta, NULL);
++  g_autofree char *meta = tiling ? g_strdup_printf ("%s · %s", cc_luma_view_flag (v, "tile") ? _("Tiling") : _("Free windows"),
++                                                    dynamic ? _("workspaces come and go") : count)
++                                 : g_strdup (dynamic ? _("Workspaces come and go") : count);
++  cf_header (v, _("Windows & Workspaces"), meta, NULL);
+   v->tiles_host = GTK_BOX (gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+   gtk_box_append (v->tiles_host, tiles (v));
+   cf_hero (v, GTK_WIDGET (v->tiles_host), "cf-windows-hero");
+@@ -256,47 +262,47 @@ void cc_luma_view_windows_render (View *v)
+   /* Session restore (ADR-055): the shell reopens the windows at login. */
+   if (cc_luma_fixture_get (v->model, "reopen"))
+     {
+-      card = cf_group (v, "Windows", NULL);
+-      cf_sw (v, card, "reopen", "Reopen windows after restart",
+-             "After an update, a restart or a crash, your windows come back where they were", cf_lead_icon ("rotate-ccw"));
++      card = cf_group (v, _("Windows"), NULL);
++      cf_sw (v, card, "reopen", _("Reopen windows after restart"),
++             _("After an update, a restart or a crash, your windows come back where they were"), cf_lead_icon ("rotate-ccw"));
+       if (cc_luma_fixture_get (v->model, "reopenApps") && cc_luma_view_flag (v, "reopen"))
+         {
+-          radio (v, card, "reopenApps", "all", "All apps", NULL);
+-          radio (v, card, "reopenApps", "native", "Luma and Linux apps", "Android apps don't reopen");
+-          radio (v, card, "reopenApps", "android", "Android apps", "Only Android apps reopen");
++          radio (v, card, "reopenApps", "all", _("All apps"), NULL);
++          radio (v, card, "reopenApps", "native", _("Luma and Linux apps"), _("Android apps don't reopen"));
++          radio (v, card, "reopenApps", "android", _("Android apps"), _("Only Android apps reopen"));
+         }
+     }
+   if (tiling)
+     {
+-      card = cf_group (v, "Tiling", NULL);
+-      switch_row (v, card, "tile", "Tile windows", "New windows sit side by side instead of on top of each other");
+-      if (cc_luma_view_flag (v, "tile")) number_row (v, card, "gap", "Space between windows", 0, 24, 1, " px");
++      card = cf_group (v, _("Tiling"), NULL);
++      switch_row (v, card, "tile", _("Tile windows"), _("New windows sit side by side instead of on top of each other"));
++      if (cc_luma_view_flag (v, "tile")) number_row (v, card, "gap", _("Space between windows"), 0, 24, 1, " px");
+       if (cc_luma_fixture_get (v->model, "resizeTogether"))
+-        switch_row (v, card, "resizeTogether", "Resize neighboring tiles together", "When off, resizing frees a window from its tile");
+-      switch_row (v, card, "edgeTile", "Drag to an edge to tile", "Drop a window on the left, right or top edge");
++        switch_row (v, card, "resizeTogether", _("Resize neighboring tiles together"), _("When off, resizing frees a window from its tile"));
++      switch_row (v, card, "edgeTile", _("Drag to an edge to tile"), _("Drop a window on the left, right or top edge"));
+     }
+   if (cc_luma_fixture_get (v->model, "windowBorder") && cc_luma_fixture_get (v->model, "windowBorderSize"))
+     {
+-      card = cf_group (v, "Desktop border", NULL);
+-      switch_row (v, card, "windowBorder", "Show desktop border", "Leave space around maximized windows");
+-      number_row (v, card, "windowBorderSize", "Border size", 1, 64, 1, " px");
++      card = cf_group (v, _("Desktop border"), NULL);
++      switch_row (v, card, "windowBorder", _("Show desktop border"), _("Leave space around maximized windows"));
++      number_row (v, card, "windowBorderSize", _("Border size"), 1, 64, 1, " px");
+       if (cc_luma_fixture_get (v->model, "maxFill"))
+         {
+-          GtkWidget *fill = switch_row (v, card, "maxFill", "Maximized windows fill the screen", "Tiled windows keep the border");
++          GtkWidget *fill = switch_row (v, card, "maxFill", _("Maximized windows fill the screen"), _("Tiled windows keep the border"));
+           gtk_widget_set_sensitive (fill, cc_luma_view_flag (v, "windowBorder"));
+         }
+     }
+-  card = cf_group (v, "General", NULL);
+-  switch_row (v, card, "hot", "Hot corner", "Point at the top left corner to see all windows");
+-  switch_row (v, card, "edges", "Screen edges", "Drag a window against an edge to resize it");
+-  card = cf_group (v, "Workspaces", NULL);
+-  radio (v, card, "ws", "dynamic", "As many as you need", "Empty workspaces go away on their own");
+-  radio (v, card, "ws", "fixed", "A fixed number", NULL);
+-  if (g_str_equal (cc_luma_view_text (v, "ws"), "fixed")) number_row (v, card, "wsN", "Number of workspaces", 1, 9, 1, "");
+-  card = cf_group (v, "On more than one display", NULL);
+-  radio (v, card, "wsMon", "primary", "Workspaces on the main display only", NULL);
+-  radio (v, card, "wsMon", "all", "Workspaces on every display", NULL);
+-  card = cf_group (v, "Switching apps", NULL);
+-  radio (v, card, "swi", "current", "Apps on this workspace", NULL);
+-  radio (v, card, "swi", "all", "Apps on every workspace", NULL);
++  card = cf_group (v, _("General"), NULL);
++  switch_row (v, card, "hot", _("Hot corner"), _("Point at the top left corner to see all windows"));
++  switch_row (v, card, "edges", _("Screen edges"), _("Drag a window against an edge to resize it"));
++  card = cf_group (v, _("Workspaces"), NULL);
++  radio (v, card, "ws", "dynamic", _("As many as you need"), _("Empty workspaces go away on their own"));
++  radio (v, card, "ws", "fixed", _("A fixed number"), NULL);
++  if (g_str_equal (cc_luma_view_text (v, "ws"), "fixed")) number_row (v, card, "wsN", _("Number of workspaces"), 1, 9, 1, "");
++  card = cf_group (v, _("On more than one display"), NULL);
++  radio (v, card, "wsMon", "primary", _("Workspaces on the main display only"), NULL);
++  radio (v, card, "wsMon", "all", _("Workspaces on every display"), NULL);
++  card = cf_group (v, _("Switching apps"), NULL);
++  radio (v, card, "swi", "current", _("Apps on this workspace"), NULL);
++  radio (v, card, "swi", "all", _("Apps on every workspace"), NULL);
+ }

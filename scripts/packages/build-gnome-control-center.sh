@@ -67,6 +67,7 @@ install -m 0644 "$repo_root/src/luma-shell-state/org.project_luma.shell-state.gs
 install -m 0644 "$repo_root/patches/mutter/0019-input-Adjustable-scroll-speed-for-mice-and-touchpads.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-control-center/scroll-speed/extract-scroll-schema.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/fixtures/settings-v70.json" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/gnome-control-center/po/pl.po" "$rpmbuild_dir/SOURCES/luma-po-pl.po"
 install -m 0755 "$repo_root/scripts/packages/check-gnome-control-center-rpm.sh" \
   "$rpmbuild_dir/SOURCES/luma-settings-package-check.sh"
 
