@@ -25,6 +25,7 @@ echo "$tar_sha256  $tarball" | sha256sum -c --quiet || die 'lpac source differs 
 gzip -n "$tarball"
 install -m 0644 "$repo_root"/patches/lpac/* "$topdir/SOURCES/"
 install -m 0644 "$repo_root/packaging/rpm/luma-lpac.spec" "$topdir/SPECS/"
+dnf5 -y builddep "$topdir/SPECS/luma-lpac.spec"
 rpmbuild -ba --define "_topdir $topdir" "$topdir/SPECS/luma-lpac.spec"
 find "$topdir/RPMS" -name '*.rpm' -exec install -m 0644 -t "$output_dir/RPMS" {} +
 find "$topdir/SRPMS" -name '*.rpm' -exec install -m 0644 -t "$output_dir/SRPMS" {} +
