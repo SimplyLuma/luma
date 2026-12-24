@@ -304,3 +304,11 @@ msgstr "Wibracje podczas pisania"
 #: shell/cc-luma-live-vibration.c
 msgid "This setting can’t be changed"
 msgstr "Nie można zmienić tego ustawienia"
+
+#: shell/cc-luma-view.c:1307
+msgid "Choose a file to import"
+msgstr "Wybierz plik do zaimportowania"
+
+#: shell/cc-luma-view-sync.c:2719
+msgid "Using the other copy"
+msgstr "Używana jest druga kopia"
