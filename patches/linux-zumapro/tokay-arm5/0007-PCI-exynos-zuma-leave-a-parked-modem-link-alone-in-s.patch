@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 00:48:02 -0500
+Subject: [PATCH 7/7] PCI: exynos: zuma: leave a parked modem link alone in
+ system sleep
+
+The modem link is normally parked before suspend_noirq. Tearing it down again
+saved the MSI enable, mask and target the first teardown had already reset, so the
+relink after resume restored zeroes: no modem interrupt arrived any more, and the CP
+gave up on the AP about 40 s later. Skip the teardown when the link is parked, and
+let the modem driver relink when the CP asks.
+---
+ drivers/pci/controller/dwc/pci-exynos.c | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/pci/controller/dwc/pci-exynos.c b/drivers/pci/controller/dwc/pci-exynos.c
+index 8a84bc711..19ad08983 100644
+--- a/drivers/pci/controller/dwc/pci-exynos.c
++++ b/drivers/pci/controller/dwc/pci-exynos.c
+@@ -831,9 +831,16 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
+ 	 * before PERST, then the PHY off -- instead of resetting the core under
+ 	 * a live link, which the SoC's sleep entry does not survive.
+ 	 */
++	if (ep->drvdata->zuma && ep->cp_power)
++		/*
++		 * Usually parked already, the modem driver refuses to suspend
++		 * while the CP wants the link. A second teardown would snapshot
++		 * the MSI receiver the first one reset, and every later relink
++		 * would then come up deaf.
++		 */
++		return ep->cp_phy_off ? 0 : zumapro_pcie_modem_link_down(dev);
+ 	if (ep->drvdata->zuma)
+-		return ep->cp_power ? zumapro_pcie_modem_link_down(dev) :
+-				      zumapro_pcie_wifi_link_down(dev);
++		return zumapro_pcie_wifi_link_down(dev);
+ 
+ 	exynos_pcie_assert_core_reset(ep);
+ 	phy_power_off(ep->phy);
+@@ -851,9 +858,14 @@ static int exynos_pcie_resume_noirq(struct device *dev)
+ 	struct dw_pcie_rp *pp = &pci->pp;
+ 	int ret;
+ 
++	/*
++	 * The modem link stays parked: the CP only trains after it raised
++	 * CP2AP_WAKEUP, and the modem driver relinks then.
++	 */
++	if (ep->drvdata->zuma && ep->cp_power)
++		return 0;
+ 	if (ep->drvdata->zuma)
+-		return ep->cp_power ? zumapro_pcie_modem_link_up(dev) :
+-				      zumapro_pcie_wifi_link_up(dev);
++		return zumapro_pcie_wifi_link_up(dev);
+ 
+ 	if (!ep->drvdata->zuma) {
+ 		ret = regulator_bulk_enable(ARRAY_SIZE(ep->supplies),
