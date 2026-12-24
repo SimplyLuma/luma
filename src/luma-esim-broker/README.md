@@ -19,8 +19,14 @@ use this hint as a selector or treat it as a stable identity. All mutations stil
 require the current sender-bound generation and opaque profile handle.
 
 The provider must declare `luma-lpac-protected-profile-selectors = 1`.
-The current provider candidate is the exact-source lpac package with Luma's
-four protected-input patches. Hardware absence must report unavailability.
+`luma-lpac` provides it (`scripts/packages/build-luma-lpac.sh`): pinned lpac
+with `patches/lpac` and the inherited-descriptor APDU driver, which opens no
+modem device itself. Hardware absence must report unavailability.
+
+The descriptor comes from ModemManager's `OpenLumaProfileTransport*` methods.
+Fedora's ModemManager, which the generic image ships, does not have them, so
+there the broker reaches no eUICC. The Exynos (Pixel) transport of an earlier
+build is not in this source.
 
 This source integration is not release qualification. Linux package tests,
 both architecture builds, cold activation, physical profile operations,
