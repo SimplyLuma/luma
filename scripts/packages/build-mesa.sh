@@ -69,7 +69,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
     dnf5 -y install rpm-build dnf5-plugins
-    dnf5 -y builddep SPECS/'"$package"'.spec
+    # The spec includes files from SOURCES.
+    dnf5 -y builddep --define "_topdir $PWD" SPECS/'"$package"'.spec
     rpmbuild -ba --define "_smp_build_ncpus $(nproc)" --define "_topdir $PWD" SPECS/'"$package"'.spec || {
       # Rust crates and other generated build requirements: install, then build.
       ls SRPMS/*.buildreqs.nosrc.rpm >/dev/null 2>&1 || exit 1
