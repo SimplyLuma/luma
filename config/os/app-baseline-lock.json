@@ -44,7 +44,12 @@
         "x86_64": "17d529ed9ca2ee85d8ec796d5e12abb49f90a3fcd73e8043e795335575b50dc0"
       },
       "source_sha256": "6a0602f272f160e195f20b9dbb82c9e417474e05b45d5fe8c9081d9d561e821a",
-      "version": "0.2.2"
+      "version": "0.2.2",
+      "pending": {
+        "reason": "Ari's own-server sheet and picker (ari_ui); rebuild and reseal after merge",
+        "expires": "2027-01-05",
+        "source_sha256": "fc4b503094294b6525b9d41a7cf7fb52d17be32b190d8d24c3b9ab792bae67a6"
+      }
     },
     "org.projectluma.Calendar": {
       "commits": {
