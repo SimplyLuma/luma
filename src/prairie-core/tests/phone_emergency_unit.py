@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """An emergency number is always dialled: every state of the line, against a simulated ModemManager
-and IMS service on a private bus. Nothing here can reach a modem or place a call."""
+and IMS service on a private bus. Nothing here can reach a modem or place a call: it runs on a bus of its
+own, and does not start at all on a machine with a modem (see refuse_real_modem)."""
+import glob
 import os
 import shutil
 import sys
@@ -23,11 +25,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gi  # noqa: E402
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
+MM = "org.freedesktop.ModemManager1"
+ROOT = "/org/freedesktop/ModemManager1"
+
+
+def refuse_real_modem(devices=("/sys/class/wwan/*", "/dev/cdc-wdm*", "/dev/wwan*"),
+                      system_bus="unix:path=/run/dbus/system_bus_socket"):
+    """Leave before anything is imported that could dial, if this machine has a modem."""
+    if any(glob.glob(pattern) for pattern in devices):
+        raise SystemExit("REFUSED: this machine has a modem; the emergency call tests never run beside one")
+    try:
+        bus = Gio.DBusConnection.new_for_address_sync(
+            system_bus, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+        modems = bus.call_sync(MM, ROOT, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None, None,
+                               Gio.DBusCallFlags.NO_AUTO_START, 5000, None).unpack()[0]
+    except GLib.Error:
+        return  # no system bus or no ModemManager on it
+    if modems:
+        raise SystemExit("REFUSED: a real ModemManager has a modem here; the emergency call tests never run beside one")
+
+
+refuse_real_modem()
 from prairie_apps import phone_backend, phone_control  # noqa: E402
 from prairie_apps.phone_backend import CallPhase  # noqa: E402
 
-MM = "org.freedesktop.ModemManager1"
-ROOT = "/org/freedesktop/ModemManager1"
 IMS = "net.catcrafts.IMS1"
 XML = f"""<node>
 <interface name="org.freedesktop.DBus.ObjectManager">
@@ -76,7 +98,8 @@ class Phone:
         self.outcomes = []         # how modem calls go: "answer" (when empty), "drop", "ring-drop"
         self.ims_outcomes = []     # the same, and "hang": taken, then nothing
         self.calls, self.ims_calls, self.dialled, self.log = {}, {}, [], []
-        self.appears = 0.0
+        self.together = 0          # the most calls that were ever live at once
+        self.appears, self.create_delay, self.numbers = 0.0, 0, {}
         self.__dict__.update(values)
 
     def _serve(self, ready):
@@ -97,14 +120,21 @@ class Phone:
 
     def _name(self, method, name):
         arguments = GLib.Variant("(su)", (name, 0)) if method == "RequestName" else GLib.Variant("(s)", (name,))
-        self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
-                           arguments, None, 0, 5000, None)
+        answer = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
+                                    arguments, None, 0, 5000, None).unpack()[0]
+        if method == "RequestName" and answer not in {1, 4}:  # ours now, or ours already
+            os.write(2, f"REFUSED: {name} belongs to somebody else on this bus\n".encode())
+            os._exit(1)
 
     def ims_service(self, present):
         self._name("RequestName" if present else "ReleaseName", IMS)
 
     def _register(self, path, name):
         self.bus.register_object(path, self.interfaces[name], self._method, self._get, self._set)
+
+    def _count(self):
+        live = sum(s in {1, 2, 4} for s in self.calls.values()) + sum(s != "terminated" for s in self.ims_calls.values())
+        self.together = max(self.together, live)
 
     def _emit(self, path, interface, signal, value):
         self.bus.emit_signal(None, path, interface, signal, value)
@@ -124,6 +154,7 @@ class Phone:
         if path not in self.calls:
             return  # of the test before
         old, self.calls[path] = self.calls[path], state
+        self._count()
         self._emit(path, MM + ".Call", "StateChanged", GLib.Variant("(iiu)", (old, state, 0)))
 
     def _method(self, _bus, _sender, path, interface, method, arguments, invocation):
@@ -164,11 +195,13 @@ class Phone:
                 return refuse(MM + ".Error.Core.Unauthorized", "only emergency calls allowed")
             self.serial += 1  # like ModemManager, never one twice
             new = f"{ROOT}/Call/{self.serial}"
-            self.calls[new] = 0
-            self.dialled.append(("modem", number))
+            self.calls[new], self.numbers[new] = 0, number
             self._register(new, MM + ".Call")
+            if self.create_delay:
+                time.sleep(self.create_delay)
             return answer("(o)", new)
         if method == "Start":
+            self.dialled.append(("modem", self.numbers[path]))
             answer()
             self._call_state(path, 1)
             outcome = "drop" if self.power != 3 or self.airplane else self.outcomes.pop(0) if self.outcomes else "answer"
@@ -195,6 +228,10 @@ class Phone:
             call = f"ims-call-{len(self.ims_calls)}"
             self.dialled.append(("ims", a[0]))
             self.ims_calls[call] = "dialing"
+            self._count()
+            if self.ims_outcomes[:1] == ["lost"]:  # the call is under way, its answer never comes
+                self.ims_outcomes.pop(0)
+                return refuse("org.freedesktop.DBus.Error.NoReply")
             answer("(s)", call)
             self._emit("/net/catcrafts/IMS1", IMS, "CallAdded", GLib.Variant("(sa{sv})", (call, {
                 "number": GLib.Variant("s", a[0]), "direction": GLib.Variant("s", "outgoing")})))
@@ -233,6 +270,7 @@ class EmergencyDial(unittest.TestCase):
                                                    on_capability=lambda _: None, on_error=self.errors.append)
 
     def tearDown(self):
+        self.assertLessEqual(phone.together, 1, "two calls at once")
         self.voice.close()
         if phone.ims is not None:
             phone.ims_service(False)
@@ -422,6 +460,93 @@ class EmergencyDial(unittest.TestCase):
         self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
         self.until(lambda: False, 1.5)
         self.assertEqual(len(phone.dialled), 1)
+
+    # -- nothing goes out by itself ------------------------------------------------------------
+    def quiet(self, seconds=4):
+        before = list(phone.dialled)
+        self.until(lambda: False, seconds)
+        self.assertEqual(phone.dialled, before)
+
+    def test_hanging_up_between_attempts_ends_the_retries(self):
+        self.line(state=7, registration=3, outcomes=["drop"] * 50)
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: len(phone.dialled) == 2, 10))
+        self.voice.control("hangup")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+        self.quiet(6)
+
+    def test_hanging_up_before_it_was_dialled(self):
+        self.line(create_delay=1)
+        self.voice.dial("911")
+        self.until(lambda: phone.calls, 5)
+        self.voice.control("hangup")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+        self.quiet()
+        self.assertEqual(phone.dialled, [])
+
+    def test_hanging_up_while_ims_is_silent(self):
+        self.line(ims={"registered": True}, ims_outcomes=["hang"])
+        self.voice.dial("911")
+        self.until(lambda: phone.ims_calls, 5)
+        self.voice.control("hangup")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ENDED, 5))
+        self.assertEqual(set(phone.ims_calls.values()), {"terminated"})
+        self.quiet()
+
+    def test_closing_phone_ends_the_retries(self):
+        self.line(state=7, registration=3, outcomes=["drop"] * 50)
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: len(phone.dialled) == 2, 10))
+        self.voice.close()
+        self.until(lambda: False, 1)
+        self.quiet(6)
+
+    def test_giving_up_is_final(self):
+        from prairie_apps.phone_emergency import EmergencyCall
+        self.enterContext(mock.patch.object(EmergencyCall, "LIMIT", 3))
+        self.line(state=7, registration=3, outcomes=["drop"] * 50)
+        self.voice.dial("911")
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.FAILED, 15))
+        self.quiet(6)
+
+    def test_pressing_call_twice_is_one_call(self):
+        self.line(state=7, registration=3, outcomes=["ring"])
+        for _ in range(3):
+            self.voice.dial("911")
+        self.until(lambda: phone.dialled, 5)
+        self.voice.dial("112")
+        self.quiet(2)
+        self.assertEqual(len(phone.dialled), 1)
+        phone._later(0, phone._call_state, list(phone.calls)[-1], 4)
+        self.assertTrue(self.until(lambda: self.voice.session.phase is CallPhase.ACTIVE, 5))
+        self.voice.dial("911")
+        self.quiet(2)
+
+    def test_calling_again_right_after_hanging_up(self):
+        self.answered("911")
+        self.voice.session = self.voice.session.ending()  # the end was not reported yet
+        self.answered("911")
+        self.assertEqual(len(phone.dialled), 2)
+
+    def test_ims_call_whose_answer_was_lost_is_ended_first(self):
+        self.line(ims={"registered": True}, ims_outcomes=["lost"])
+        self.answered("911")
+        self.assertEqual(phone.dialled, [("ims", "911"), ("modem", "911")])
+        self.assertIn("ims hangup", phone.log)
+
+    def test_starting_phone_dials_nothing(self):
+        self.line(ims={"registered": True})
+        phone.ims_calls["ims-call-9"] = "active"
+        self.voice.start(None)
+        self.voice._watch_native()
+        self.quiet(3)
+        self.assertEqual(phone.dialled, [])
+
+    def test_these_tests_refuse_a_real_modem(self):
+        with self.assertRaises(SystemExit):
+            refuse_real_modem(devices=("/dev/null",))
+        with self.assertRaises(SystemExit):
+            refuse_real_modem(devices=(), system_bus=os.environ["DBUS_SESSION_BUS_ADDRESS"])
 
     # -- ordinary calls stay as they were ------------------------------------------------------
     def test_ordinary_call_on_a_refused_line(self):

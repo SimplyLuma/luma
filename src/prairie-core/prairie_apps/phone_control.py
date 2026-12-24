@@ -300,8 +300,9 @@ class VoiceController:
 
     def _dial_emergency(self, number: str) -> None:
         """Whatever the line, the SIM, the switches or another call say (see phone_emergency)."""
-        if self._emergency is not None:
-            return
+        if self._emergency is not None or (self.session.call_id and self.session.address == number and
+                                           self.session.phase not in {CallPhase.ENDING, CallPhase.ENDED, CallPhase.FAILED}):
+            return  # this call is under way already
         busy, transport, provider = self.session, self.transport, self.provider
         self._generation += 1
         self.pending = False
@@ -333,7 +334,7 @@ class VoiceController:
             except NoRadio:
                 if provider is None:
                     raise
-                return provider, provider.dial(number)
+                return None if emergency.cancelled or self.closed else (provider, provider.dial(number))
         def finished(result):
             hung_up = emergency.cancelled
             self._emergency, self.status = None, ""

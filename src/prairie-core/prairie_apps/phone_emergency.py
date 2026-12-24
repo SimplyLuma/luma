@@ -149,6 +149,10 @@ def text(key: str) -> str:
     return _TEXT[key][language.startswith("pl")]
 
 
+class HungUp(Exception):
+    """The caller ended the call before it was started."""
+
+
 class NoRadio(RuntimeError):
     """There is no modem and no IMS service to call through."""
 
@@ -173,7 +177,7 @@ class _ImsRoute:
     patience = 15  # seconds without ringing before the modem gets the call
 
     def __init__(self, transport) -> None:
-        self.transport, self._restricted = transport, set()
+        self.transport, self._restricted, self._before = transport, set(), set()
 
     def registered(self) -> bool:
         try:
@@ -183,6 +187,7 @@ class _ImsRoute:
 
     def place(self, number: str) -> str:
         from gi.repository import GLib
+        self._before = {call.call_id for call in self.transport.calls()}
         try:
             call_id = str(self.transport._call("DialEmergency", "(s)", (number,))[0])
         except GLib.Error as error:
@@ -194,6 +199,12 @@ class _ImsRoute:
             raise RuntimeError("The IMS service did not return a call identifier.")
         self._restricted.add(call_id)
         return call_id
+
+    def clear(self) -> None:
+        """End a call that a failed place() may have left behind (its answer was lost, not the call)."""
+        for call in self.transport.calls():
+            if call.call_id not in self._before and call.direction == "outgoing":
+                self.transport.hangup(call.call_id)
 
     def state(self, call_id: str) -> str:
         if call_id in self._restricted:
@@ -212,17 +223,22 @@ class _ModemRoute:
     patience = 60
     STATES = {1: "dialing", 2: "ringing", 4: "active", 5: "active", 7: "terminated"}
 
-    def __init__(self, transport, modem: str, interfaces: dict) -> None:
-        self.transport, self.modem = transport, modem
+    def __init__(self, transport, modem: str, interfaces: dict, hung_up=lambda: False) -> None:
+        self.transport, self.modem, self.hung_up = transport, modem, hung_up
         self.calls = interfaces.get(backend.MM_VOICE, {}).get("Calls") or ()
 
     def _start(self, number: str) -> str:
         from gi.repository import Gio, GLib
+        if self.hung_up():
+            raise HungUp
         path = self.transport.create(self.modem, number)
+        if self.hung_up():
+            raise HungUp  # created is not dialled: nothing has gone out
         try:
             self.transport.start(path)
         except GLib.Error as error:
             if not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
+                EmergencyCall._end(self, path)
                 raise
         return path  # after a timeout the call may well be under way: its state decides
 
@@ -242,6 +258,9 @@ class _ModemRoute:
             if number in ALWAYS or "Unauthorized" not in str(error):
                 raise
             return self._start("112")
+
+    def clear(self) -> None:
+        pass  # place() returns the call as soon as one may be under way
 
     def state(self, call_id: str) -> str:
         from gi.repository import GLib
@@ -293,6 +312,9 @@ class EmergencyCall:
     def cancelled(self) -> bool:
         return self._ended.is_set()
 
+    def _stopped(self) -> bool:
+        return self.cancelled or self._last_attempt
+
     def raise_radio(self) -> bool:
         """Power up every modem that is not on. Never waits: a slow modem must not hold up the call."""
         raising = False
@@ -321,7 +343,7 @@ class EmergencyCall:
     def _routes(self, attempt: int) -> list:
         modems = sorted(backend._modem_objects().items(),
                         key=lambda item: -item[1][backend.MM_MODEM].get("State", 0))
-        routes = [_ModemRoute(self.modem_transport, path, interfaces) for path, interfaces in modems
+        routes = [_ModemRoute(self.modem_transport, path, interfaces, self._stopped) for path, interfaces in modems
                   if backend.MM_VOICE in interfaces]
         self.has_radio = bool(modems)
         transport = self._ims_transport()
@@ -333,8 +355,9 @@ class EmergencyCall:
         return routes
 
     def _supervise(self, route, call_id: str) -> bool:
-        """True once the call is answered, False when it is over without that."""
-        begun, shown, unreadable = self.clock(), "", 0
+        """True once the call is answered, False when it is over without that. It is always ended here
+        before another one may start, so that two never run at once."""
+        begun, shown, unreadable, ended = self.clock(), "", 0, None
         while True:
             try:
                 state, unreadable = route.state(call_id), 0
@@ -343,19 +366,28 @@ class EmergencyCall:
                 unreadable += 1
                 state = "terminated" if unreadable >= 3 else shown
             if state in {"terminated", "ended", "failed"}:
+                if unreadable:
+                    self._end(route, call_id)
                 return False
-            if state == "active" and not self.cancelled:
+            if state == "active" and not self.cancelled and ended is None:
                 return True
-            if state.startswith("ringing") and shown != "ringing":
+            if state.startswith("ringing") and shown != "ringing" and ended is None:
                 shown = "ringing"
                 self.on_status("ringing")
-            if self.cancelled or (not shown and self.clock() - begun >= route.patience):
-                try:
-                    route.hangup(call_id)
-                except Exception:
-                    pass
-                return False
-            self.pause(.5)
+            if ended is None:
+                if self.cancelled or (not shown and self.clock() - begun >= route.patience):
+                    ended = self.clock()
+                    self._end(route, call_id)
+            elif self.clock() - ended >= 5:
+                return False  # told to end and still there: help matters more than a clean line
+            (time.sleep if self.cancelled else self.pause)(.1 if ended is not None else .5)
+
+    @staticmethod
+    def _end(route, call_id: str) -> None:
+        try:
+            route.hangup(call_id)
+        except Exception:
+            pass
 
     def run(self):
         """(transport, call id) of the answered call, or None when the caller hung up."""
@@ -365,22 +397,26 @@ class EmergencyCall:
                          name="phone-emergency-wake").start()
         _airplane_off()
         self.on_status("radio" if self.raise_radio() else "calling")
-        while not self.cancelled and self.clock() - begun < self.LIMIT:
+        while not self._stopped() and self.clock() - begun < self.LIMIT:
             for route in self._routes(attempt):
-                if self.cancelled:
+                if self._stopped():
                     return None
                 try:
                     call_id = route.place(self.number)
+                except HungUp:
+                    return None
                 except Exception:
+                    try:
+                        route.clear()
+                    except Exception:
+                        pass
                     continue
                 self.on_status("retry" if tried else "calling")
                 tried = True
                 if self._supervise(route, call_id):
                     return route.transport, call_id
-                if self._last_attempt:
-                    return None
             seen_radio = seen_radio or self.has_radio
-            if self.cancelled or self._last_attempt:
+            if self._stopped():
                 return None
             if not seen_radio and self.clock() - begun >= self.radio_wait:
                 raise NoRadio(text("no-radio"))
@@ -389,6 +425,6 @@ class EmergencyCall:
                 self.on_status("search" if seen_radio else "missing")
             self.pause(min(attempt, 5))
             self.raise_radio()
-        if self.cancelled:
+        if self._stopped():
             return None
         raise RuntimeError(text("failed"))

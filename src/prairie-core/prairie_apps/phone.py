@@ -364,8 +364,7 @@ class PhoneWindow(AppWindow):
         self.capability_ready = True
         requested, self.requested_address = self.requested_address, ""
         if requested:
-            self.set_dial_address(requested)
-            self._start_call("voice")
+            self.start_dial_address(requested)
         if self.tab == "pad" and not self.call:
             self._pad()
 
@@ -1712,8 +1711,12 @@ class PhoneWindow(AppWindow):
         self._all()
 
     def start_dial_address(self, value):
+        """A call another app asks for. An emergency number only fills the pad: calling it takes a
+        press of the call key here, whatever a link, a contact or a program asks."""
         self.set_dial_address(value)
-        if not self.capability_ready and not is_emergency(self.number):
+        if is_emergency(self.number):
+            return
+        if not self.capability_ready:
             self.requested_address = self.number
         else:
             self._start_call("voice")
