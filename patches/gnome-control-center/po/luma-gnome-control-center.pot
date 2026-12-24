@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 08:23+0100\n"
+"POT-Creation-Date: 2026-12-24 10:57+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -354,8 +354,8 @@ msgstr ""
 msgid "Place islands anywhere along an edge, not only beside another island or at its start, center or end"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:876 shell/cc-luma-window.c:28
-#: shell/cc-luma-window.c:62
+#: panels/dash/cc-dash-panel.c:876 shell/cc-luma-view-appearance.c:409
+#: shell/cc-luma-window.c:28 shell/cc-luma-window.c:62
 msgid "Appearance"
 msgstr ""
 
@@ -742,6 +742,56 @@ msgstr ""
 msgid "Your password has been changed. The keyring holding saved Wi-Fi passwords and website logins could not be changed with it, so you will be asked for the old one when you log in. Saved Passwords can put that right."
 msgstr ""
 
+#: shell/cc-luma-live-appearance.c:204
+msgid "That wallpaper isn’t installed"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
+msgid "Dark"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
+msgid "Light"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:265
+msgid "Choose a picture in Filer"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:386
+msgid "Add a picture"
+msgstr ""
+
+#. Translators: %s is a color, as in "Blue accent".
+#: shell/cc-luma-view-appearance.c:406
+#, c-format
+msgid "%s accent"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:414
+msgid "Accent"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:414
+msgid "Accent color"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:415
+msgid "Background wallpaper"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:417
+msgid "Tint windows with what they hold"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:417 shell/cc-luma-view-windows.c:265
+msgid "Windows"
+msgstr ""
+
+#: shell/cc-luma-view-appearance.c:418
+msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
 #: shell/cc-luma-view-windows.c:71
 #, c-format
 msgid "%d workspace"
@@ -768,10 +818,6 @@ msgstr ""
 
 #: shell/cc-luma-view-windows.c:257 shell/cc-luma-window.c:31
 msgid "Windows & Workspaces"
-msgstr ""
-
-#: shell/cc-luma-view-windows.c:265
-msgid "Windows"
 msgstr ""
 
 #: shell/cc-luma-view-windows.c:266
