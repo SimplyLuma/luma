@@ -122,7 +122,7 @@ class Phone:
         arguments = GLib.Variant("(su)", (name, 0)) if method == "RequestName" else GLib.Variant("(s)", (name,))
         answer = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
                                     arguments, None, 0, 5000, None).unpack()[0]
-        if answer != 1:
+        if method == "RequestName" and answer not in {1, 4}:  # ours now, or ours already
             os.write(2, f"REFUSED: {name} belongs to somebody else on this bus\n".encode())
             os._exit(1)
 
