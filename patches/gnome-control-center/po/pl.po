@@ -284,3 +284,23 @@ msgstr "Dopasuj kolor okien do zawartości"
 #: shell/cc-luma-view-appearance.c:418
 msgid "A frame takes a little colour from its album, photo or folder"
 msgstr "Ramka okna lekko przybiera kolor albumu, zdjęcia lub folderu"
+
+#: shell/cc-luma-view-vibration.c
+msgid "Vibration"
+msgstr "Wibracje"
+
+#: shell/cc-luma-view-vibration.c
+msgid "For calls, messages and touch"
+msgstr "Dla połączeń, wiadomości i dotyku"
+
+#: shell/cc-luma-view-vibration.c
+msgid "Strength"
+msgstr "Siła"
+
+#: shell/cc-luma-view-vibration.c
+msgid "Vibrate when typing"
+msgstr "Wibracje podczas pisania"
+
+#: shell/cc-luma-live-vibration.c
+msgid "This setting can’t be changed"
+msgstr "Nie można zmienić tego ustawienia"
