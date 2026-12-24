@@ -1,0 +1,11 @@
+[Unit]
+Description=Luma Boot Logger - dumps diagnostics to /var
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "dmesg > /var/boot-dmesg-\$(date +%%s).log 2>&1; journalctl --no-pager -b > /var/boot-journal-\$(date +%%s).log 2>&1; systemctl list-units --failed --no-pager > /var/boot-failed-\$(date +%%s).log 2>&1"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
