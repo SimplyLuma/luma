@@ -190,3 +190,51 @@ msgstr "Aplikacje z tego obszaru roboczego"
 #: shell/cc-luma-view-windows.c:307
 msgid "Apps on every workspace"
 msgstr "Aplikacje ze wszystkich obszarów roboczych"
+
+#: panels/dash/cc-dash-panel.c:826 shell/cc-luma-window.c:30
+msgid "Dash"
+msgstr "Dock"
+
+#: panels/display/cc-display-panel.c:685 shell/cc-luma-window.c:60
+msgid "Display"
+msgstr "Ekran"
+
+#: shell/cc-luma-window.c:23 shell/cc-luma-window.c:58
+msgid "Wi‑Fi"
+msgstr "Wi‑Fi"
+
+#: shell/cc-luma-window.c:27
+msgid "Nearby"
+msgstr "Nearby"
+
+#: shell/cc-luma-window.c:29
+msgid "Home Screen"
+msgstr "Ekran początkowy"
+
+#: shell/cc-luma-window.c:63
+msgid "Idle & Sleep"
+msgstr "Wygaszanie i uśpienie"
+
+#: shell/cc-luma-window.c:65
+msgid "Remotes"
+msgstr "Piloty"
+
+#: shell/cc-luma-window.c:68
+msgid "Account"
+msgstr "Konto"
+
+#: shell/cc-luma-window.c:372
+msgid "Personalization"
+msgstr "Personalizacja"
+
+#: shell/cc-luma-window.c:372
+msgid "You"
+msgstr "Osobiste"
+
+#: shell/cc-luma-window.c:569
+msgid "About Settings"
+msgstr "O programie"
+
+#: shell/cc-luma-window.c:580
+msgid "Luma account"
+msgstr "Konto Luma"
