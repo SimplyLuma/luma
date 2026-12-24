@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 24 Dec 2026 19:30:00 +0000
+Subject: [PATCH] Power: no 0% for a battery level that can't be read
+
+UPower reports 0 for a level the kernel cannot read. The live adapter now
+leaves the percentage out of its facts, so the sidebar shows nothing beside
+Power and the page says the level is unknown. A battery really at 0 is about
+to turn the device off.
+---
+diff --git a/shell/cc-luma-live-power.c b/shell/cc-luma-live-power.c
+--- a/shell/cc-luma-live-power.c
++++ b/shell/cc-luma-live-power.c
+@@ -167,5 +167,6 @@
+   JsonObject *facts = json_object_new ();
+   gint64 percentage = (gint64) round (prop_double (self->display, "Percentage"));
++  gboolean known = percentage > 0; /* 0: UPower has no reading */
+   gint64 state = prop_int (self->display, "State");
+   g_autofree char *status = NULL, *remaining = NULL, *time = NULL;
+   if (state == STATE_DISCHARGING || state == STATE_PENDING_DISCHARGE)
+@@ -191,10 +192,13 @@
+     status = g_strdup ("Plugged in · not charging"), remaining = g_strdup ("");
+-  else if (state == STATE_EMPTY)
++  else if (state == STATE_EMPTY && known)
+     status = g_strdup ("Empty"), remaining = g_strdup ("");
++  else if (!known)
++    status = g_strdup ("Battery level unknown"), remaining = g_strdup ("");
+   else
+     status = g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage), remaining = g_strdup ("");
+   json_object_set_string_member (facts, "status", status);
+-  json_object_set_int_member (facts, "percentage", CLAMP (percentage, 0, 100));
++  if (known)
++    json_object_set_int_member (facts, "percentage", CLAMP (percentage, 0, 100));
+   json_object_set_string_member (facts, "remaining", remaining);
+   publish_history (self, facts);
+ 
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -453,4 +453,5 @@
+   JsonObject *facts = facts_node && JSON_NODE_HOLDS_OBJECT (facts_node) ? json_node_get_object (facts_node) : NULL;
+-  gint64 percentage = facts ? json_object_get_int_member (facts, "percentage") : 0;
++  gboolean known = facts && json_object_has_member (facts, "percentage");
++  gint64 percentage = known ? json_object_get_int_member (facts, "percentage") : 0;
+   cf_header (v, "Power", facts ? json_object_get_string_member (facts, "status") : "No battery", NULL);
+ 
+@@ -465,4 +466,4 @@
+   GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-  g_autofree char *level = g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage);
++  g_autofree char *level = known ? g_strdup_printf ("%" G_GINT64_FORMAT "%%", percentage) : g_strdup ("Unknown");
+   gtk_widget_add_css_class (battery, "cf-bat");
+   gtk_widget_add_css_class (cell, "cf-cell");
+-- 
+2.53.0
