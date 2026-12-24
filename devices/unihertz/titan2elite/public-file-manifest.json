@@ -10476,8 +10476,8 @@
   },
   {
     "path": "patches/linux-mt6878/README.md",
-    "sha256": "e0dc3d2306151f8b372ca865429b63a5616db9495d8a8749e1957c749c72b4ef",
-    "bytes": 2612
+    "sha256": "81d139b3052ae89e2743b8103a688ebd8b61ebe4c5abf408ed756b90c08eb7a9",
+    "bytes": 2842
   },
   {
     "path": "patches/lpac/0004-profile-management-protected-selectors.patch",
@@ -10926,8 +10926,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-modemd",
-    "sha256": "f0d3980d0b4d690aa6882994dd2f661906de757d573c8aff8eaaad06a52468cb",
-    "bytes": 85864
+    "sha256": "a0e26753096d54ea49e264f1d9557c76e388da0400e69dd4ef606f54582e9637",
+    "bytes": 86114
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-audio-up",
@@ -11066,8 +11066,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",
-    "sha256": "4eb51848f678adf78a982c90de4d81756619a60d8ab01d465daffa3966b9562b",
-    "bytes": 76549
+    "sha256": "854d0080882ca96cfd584aa113939dd833a8e8004a79f0fe83085eab5cedfca7",
+    "bytes": 76542
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",
