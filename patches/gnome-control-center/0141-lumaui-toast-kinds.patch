@@ -1,0 +1,50 @@
+From 0e52cb6f83a0a94b07713dfb01b3df5224f9d768 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:17:22 +0100
+Subject: [PATCH] Settings: use a toast kind LumaUI knows
+
+---
+ shell/cc-luma-view-appearance.c | 2 +-
+ shell/cc-luma-view-sync.c       | 2 +-
+ shell/cc-luma-view.c            | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/shell/cc-luma-view-appearance.c b/shell/cc-luma-view-appearance.c
+index 96a6055..bbe2585 100644
+--- a/shell/cc-luma-view-appearance.c
++++ b/shell/cc-luma-view-appearance.c
+@@ -262,7 +262,7 @@ static void wallpaper_clicked (GtkButton *button, GtkWidget *root)
+ }
+ static void add_wallpaper (GtkButton *button, GtkWidget *root)
+ {
+-  if (g_object_get_data (G_OBJECT (root), "cf-view")) luma_toast_show (root, _("Choose a picture in Filer"), "success");
++  if (g_object_get_data (G_OBJECT (root), "cf-view")) luma_toast_show (root, _("Choose a picture in Filer"), "done");
+ }
+ 
+ /* v70 .cfwall is 16:10 in a six-column grid: its height follows its width. */
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 3400515..ab1bc8d 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2715,7 +2715,7 @@ use_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GVariant) reply = finish (source, result, &error);
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (v && !reply) cc_luma_view_report_error (v, error);
+-  else if (v) luma_toast_show (v->root, "Using the other copy", "success");
++  else if (v) luma_toast_show (v->root, "Using the other copy", "done");
+   if (v) cc_luma_view_queue_refresh (v);
+   g_object_unref (root);
+ }
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index f991415..c502212 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -1303,7 +1303,7 @@ static void hotspot (View *v)
+ }
+ static void vpn_add (GtkButton *button, View *v)
+ {
+-  luma_toast_show (v->root, "Choose a file to import", "success");
++  luma_toast_show (v->root, "Choose a file to import", "done");
+ }
+ static void network (View *v)
+ {
