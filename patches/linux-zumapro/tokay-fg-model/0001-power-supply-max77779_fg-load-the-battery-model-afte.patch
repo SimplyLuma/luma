@@ -1,0 +1,1210 @@
+From 6ab047c8a4b26a34d76230327fb2580c8e19bb56 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Wed, 23 Dec 2026 22:43:47 -0500
+Subject: [PATCH 1/2] power: supply: max77779_fg: load the battery model after
+ a gauge reset
+
+A battery that ran flat resets the gauge and wipes the battery model from
+its RAM. The driver only reported that, so the capacity stayed unavailable
+for good and userspace showed an empty battery.
+
+Load the model from the device tree entry that matches the battery ID in the
+pack EEPROM, with the learned state and cycle count from the EEPROM if their
+CRC and range are good. The sequence is that of the GPL max77779_fg_model.c
+in google-modules/bms (ca6a968e9502). Every register is read back, and the
+reset flag is cleared only after all of them match; five failures end it. The
+gauge NVM, the EEPROM and the charger are not written.
+
+While no model is loaded, estimate the capacity from voltage, current and
+temperature and report a capacity error margin with it.
+
+Add KUnit tests against a register model of the gauge.
+---
+ .../power/supply/maxim,max77779fg.yaml        |  57 ++
+ drivers/power/supply/Kconfig                  |  19 +-
+ drivers/power/supply/max77779_fg.c            | 672 +++++++++++++++++-
+ drivers/power/supply/max77779_fg_test.c       | 250 +++++++
+ 4 files changed, 973 insertions(+), 25 deletions(-)
+ create mode 100644 drivers/power/supply/max77779_fg_test.c
+
+diff --git a/Documentation/devicetree/bindings/power/supply/maxim,max77779fg.yaml b/Documentation/devicetree/bindings/power/supply/maxim,max77779fg.yaml
+index 3578bd689..1371ce454 100644
+--- a/Documentation/devicetree/bindings/power/supply/maxim,max77779fg.yaml
++++ b/Documentation/devicetree/bindings/power/supply/maxim,max77779fg.yaml
+@@ -33,6 +33,63 @@ properties:
+       and charge (capacity) readings; state-of-charge, voltage and temperature
+       are reported regardless of its presence.
+ 
++  nvmem-cells:
++    items:
++      - description: battery ID byte in the battery pack's EEPROM
++      - description: learned gauge state in the EEPROM, with its CRC-8
++      - description: cycle count in the EEPROM, in quarter cycles
++
++  nvmem-cell-names:
++    items:
++      - const: battery-id
++      - const: gauge-state
++      - const: cycle-count
++
++  maxim,pmic:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: The MAX77779 PMIC, for the version of its firmware.
++
++  battery-models:
++    type: object
++    additionalProperties: false
++    description:
++      Fuel-gauge models of the batteries the board ships with. The gauge loses
++      its model when the battery runs flat; the one that matches the battery ID
++      is then loaded again. Nothing is loaded for an unlisted battery.
++
++    patternProperties:
++      "^[a-z0-9-]+$":
++        type: object
++        additionalProperties: false
++        properties:
++          maxim,battery-id:
++            $ref: /schemas/types.yaml#/definitions/uint32
++
++          maxim,model:
++            $ref: /schemas/types.yaml#/definitions/uint16-array
++            description: Gauge registers 0x80 to 0x9f.
++            minItems: 32
++            maxItems: 32
++
++          maxim,parameters:
++            $ref: /schemas/types.yaml#/definitions/uint16-array
++            description:
++              nNVCfg0 RelaxCFG nLearnCfg Config Config2 nFullSOCThr nFullCapRep
++              nDesignCap dPAcc nFullCapNom nVEmpty nQRTable00 nQRTable10
++              nQRTable20 nQRTable30 nRComp0 nTempCo nIChgTerm nMiscCfg
++              nModelCfg nThermCfg nFilterCfg
++            minItems: 22
++            maxItems: 22
++
++          maxim,convgcfg:
++            $ref: /schemas/types.yaml#/definitions/uint16
++            description: nConvgCfg, if the battery needs another than the default.
++
++        required:
++          - maxim,battery-id
++          - maxim,model
++          - maxim,parameters
++
+ required:
+   - compatible
+   - reg
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 7ebf58d98..fde1a80a9 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -475,16 +475,27 @@ config BATTERY_MAX77779
+ 	tristate "Maxim MAX77779 Fuel Gauge"
+ 	depends on I2C
+ 	select REGMAP_I2C
++	select CRC8
+ 	help
+ 	  The MAX77779 PMIC integrates a ModelGauge m5 fuel gauge reachable as
+-	  an independent I2C device. This is a read-only driver that reports the
+-	  gauge's autonomously tracked state-of-charge, voltage, current and
+-	  temperature through the power_supply class; it does not program the
+-	  battery model or touch any charge rail.
++	  an independent I2C device. This driver reports state-of-charge,
++	  voltage, current and temperature through the power_supply class. When
++	  the gauge lost its battery model to a flat battery, the driver loads
++	  it again if the device tree has it for the fitted battery, and
++	  estimates the state-of-charge from the voltage until then. It does
++	  not touch any charge rail.
+ 
+ 	  Say Y here to enable battery state-of-charge reporting on boards that
+ 	  populate the MAX77779, such as the Google Pixel 9a.
+ 
++config BATTERY_MAX77779_KUNIT_TEST
++	bool "KUnit tests for the MAX77779 fuel gauge" if !KUNIT_ALL_TESTS
++	depends on BATTERY_MAX77779 && KUNIT=y
++	default KUNIT_ALL_TESTS
++	help
++	  Tests model loading, the saved battery state and the voltage-based
++	  estimate against a register model of the gauge.
++
+ config BATTERY_MAX1721X
+ 	tristate "MAX17211/MAX17215 standalone gas-gauge"
+ 	depends on W1
+diff --git a/drivers/power/supply/max77779_fg.c b/drivers/power/supply/max77779_fg.c
+index 2f5566886..f10ab310f 100644
+--- a/drivers/power/supply/max77779_fg.c
++++ b/drivers/power/supply/max77779_fg.c
+@@ -1,41 +1,57 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * Read-only fuel-gauge driver for the Maxim MAX77779.
++ * Fuel-gauge driver for the Maxim MAX77779.
+  *
+  * The MAX77779 PMIC integrates a ModelGauge m5 fuel gauge reachable as an
+  * independent I2C device (default address 0x36). This driver exposes the
+  * gauge's autonomously tracked state (state-of-charge, voltage, current,
+  * temperature) through the power_supply class.
+  *
+- * It is deliberately read-only: it never programs the battery model and never
+- * touches any charge rail. The gauge keeps its model in battery-backed RAM, so
+- * a state-of-charge report is only trustworthy while no power-on-reset (POR)
+- * has wiped it. The driver therefore checks Status.POR / FStat.DNR before
+- * returning any model-derived value and reports it as unavailable rather than
+- * handing back a stale or default-model guess.
++ * The gauge keeps its battery model in RAM. A power-on-reset (POR), i.e. a
++ * battery that ran flat, wipes it and the gauge then runs a default model whose
++ * state-of-charge means nothing. The driver then loads the model again from the
++ * device tree entry that matches the battery ID in the pack's EEPROM, together
++ * with the learned state the EEPROM holds. Without an entry for the battery
++ * nothing is written. While no model is loaded the capacity is estimated from
++ * voltage, current and temperature and flagged with a capacity error margin.
++ *
++ * Only gauge RAM is written, including the RAM shadow of the gauge's NVM at the
++ * second I2C address. The NVM itself, the battery EEPROM and the charger are
++ * never written.
+  *
+  * The register layout and the ModelGauge m5 conversions mirror the in-tree
+- * max1720x_battery.c driver.
++ * max1720x_battery.c driver. The model loading sequence is that of Google's GPL
++ * max77779_fg_model.c (loading procedure 0.2.1).
+  *
+  * Copyright (C) 2026 Steffen Deusch
+  */
+ 
+ #include <linux/bitfield.h>
++#include <linux/crc8.h>
++#include <linux/delay.h>
+ #include <linux/i2c.h>
++#include <linux/iopoll.h>
++#include <linux/cleanup.h>
+ #include <linux/math64.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+ #include <linux/regmap.h>
++#include <linux/workqueue.h>
+ 
+ /* ModelGauge m5 registers (16-bit, little-endian on the wire) */
+ #define MAX77779_FG_STATUS		0x00
+ #define MAX77779_FG_STATUS_POR		BIT(1)	/* model lost since last load */
+ #define MAX77779_FG_STATUS_BST		BIT(3)	/* 0 = battery present */
++#define MAX77779_FG_HIBCFG		0x02
+ #define MAX77779_FG_REPCAP		0x06
+ #define MAX77779_FG_REPSOC		0x07
++#define MAX77779_FG_CONFIG		0x0c
+ #define MAX77779_FG_FULLCAPREP		0x10
++#define MAX77779_FG_CYCLES		0x17	/* 25 % of a cycle per LSB */
+ #define MAX77779_FG_AVGVCELL		0x19
+ #define MAX77779_FG_VCELL		0x1a
+ #define MAX77779_FG_TEMP		0x1b
+@@ -46,16 +62,132 @@
+ #define MAX77779_FG_FSTAT		0x3d
+ #define MAX77779_FG_FSTAT_DNR		BIT(0)	/* data not ready */
+ 
++#define MAX77779_FG_BOOT_CHECK		0x40
++#define MAX77779_FG_BOOT_CHECK_OK	0x82
++#define MAX77779_FG_DPACC		0x46
++#define MAX77779_FG_DPACC_LOADED	0x0c80
++#define MAX77779_FG_MODEL		0x80	/* 0x80..0x9f */
++#define MAX77779_FG_CONFIG2		0xab
++#define MAX77779_FG_CONFIG2_LDMDL	BIT(15)
++#define MAX77779_FG_INT_STS		0xe0	/* write 1 to clear */
++#define MAX77779_FG_INT_STS_POR		BIT(1)
++#define MAX77779_FG_USR			0xff
++#define MAX77779_FG_USR_LOCKS		GENMASK(3, 1)
++
+ #define MAX77779_FG_MAX_REG		0xff
+ 
++/* RAM shadow of the NVM registers, at its own I2C address */
++#define MAX77779_FG_NVM_ADDR		0x37
++#define MAX77779_FG_NVM_ICHGTERM	0x9c
++#define MAX77779_FG_NVM_FILTERCFG	0x9d
++#define MAX77779_FG_NVM_MODELCFG	0x9e
++#define MAX77779_FG_NVM_MODELCFG_REFRESH BIT(15)
++#define MAX77779_FG_NVM_LEARNCFG	0x9f
++#define MAX77779_FG_NVM_QRTABLE00	0xa0
++#define MAX77779_FG_NVM_QRTABLE10	0xa1
++#define MAX77779_FG_NVM_QRTABLE20	0xa2
++#define MAX77779_FG_NVM_QRTABLE30	0xa3
++#define MAX77779_FG_NVM_CYCLES		0xa4
++#define MAX77779_FG_NVM_FULLCAPNOM	0xa5
++#define MAX77779_FG_NVM_RCOMP0		0xa6
++#define MAX77779_FG_NVM_TEMPCO		0xa7
++#define MAX77779_FG_NVM_FULLCAPREP	0xa9
++#define MAX77779_FG_NVM_MISCCFG		0xb2
++#define MAX77779_FG_NVM_DESIGNCAP	0xb3
++#define MAX77779_FG_NVM_RELAXCFG	0xb6
++#define MAX77779_FG_NVM_CONVGCFG	0xb7
++#define MAX77779_FG_NVM_HIBCFG		0xbb
++#define MAX77779_FG_NVM_FULLSOCTHR	0xbc
++#define MAX77779_FG_NVM_NVCFG0		0xc0
++#define MAX77779_FG_NVM_VEMPTY		0xc6
++#define MAX77779_FG_NVM_THERMCFG	0xca
++
++/* PMIC firmware version, in the PMIC's "maxq" register map */
++#define MAX77779_MAXQ_FW_REV		0x62
++#define MAX77779_MAXQ_FW_SUB_REV	0x63
++#define MAX77779_FW(rev, sub)		((rev) << 8 | (sub))
++
++#define MAX77779_FG_MODEL_WORDS		32
++#define MAX77779_FG_LOAD_TRIES		5
++
+ /* Treat |Current| below this raw value as "no measurable flow". */
+ #define MAX77779_FG_CURRENT_DEADBAND	8
+ 
++/* Order of the words in "maxim,parameters" */
++struct max77779_fg_params {
++	u16 nvcfg0;
++	u16 relaxcfg;
++	u16 learncfg;
++	u16 config;
++	u16 config2;
++	u16 fullsocthr;
++	u16 fullcaprep;
++	u16 designcap;
++	u16 dpacc;
++	u16 fullcapnom;
++	u16 vempty;
++	u16 qrtable00;
++	u16 qrtable10;
++	u16 qrtable20;
++	u16 qrtable30;
++	u16 rcomp0;
++	u16 tempco;
++	u16 ichgterm;
++	u16 misccfg;
++	u16 modelcfg;	/* kept for the layout; the gauge's own value stays */
++	u16 thermcfg;
++	u16 filtercfg;
++};
++#define MAX77779_FG_PARAM_WORDS		(sizeof(struct max77779_fg_params) / sizeof(u16))
++
++struct max77779_fg_model {
++	u16 table[MAX77779_FG_MODEL_WORDS];
++	struct max77779_fg_params params;
++	u16 convgcfg;	/* 0 = leave alone */
++};
++
++/* Learned state as Android stores it in the battery EEPROM; little-endian */
++struct max77779_fg_state {
++	__le16 qrtable00;
++	__le16 qrtable10;
++	__le16 qrtable20;
++	__le16 qrtable30;
++	__le16 fullcapnom;
++	__le16 fullcaprep;
++	__le16 rcomp0;
++	__le16 tempco;
++	__le16 cycles;
++	u8 reserved[4];
++	u8 crc;
++} __packed;
++
+ struct max77779_fg {
++	struct device *dev;
+ 	struct regmap *regmap;
++	struct regmap *nvm;	/* RAM shadow of the NVM registers */
++	struct power_supply *psy;
+ 	int rsense;	/* micro-ohms; 0 = unknown -> current/charge disabled */
++
++	bool have_model;
++	struct max77779_fg_model model;
++	u16 cycles;
++	unsigned int fw;
++	struct delayed_work load_work;
++	atomic_t load_tries;
++};
++
++static const struct regmap_config max77779_fg_nvm_regmap_cfg = {
++	.name = "nvm-shadow",
++	.reg_bits = 8,
++	.val_bits = 16,
++	.max_register = 0xef,
++	.val_format_endian = REGMAP_ENDIAN_LITTLE,
+ };
+ 
++static bool force_estimate;
++module_param(force_estimate, bool, 0600);
++MODULE_PARM_DESC(force_estimate, "Report the voltage-based estimate even with a loaded model (testing)");
++
+ static bool max77779_fg_devname_valid(unsigned int devname)
+ {
+ 	switch (FIELD_GET(MAX77779_FG_DEVNAME_RADIX, devname)) {
+@@ -86,7 +218,14 @@ static int max77779_fg_model_ready(struct max77779_fg *fg)
+ 	if (ret)
+ 		return ret;
+ 
+-	if ((status & MAX77779_FG_STATUS_POR) || (fstat & MAX77779_FG_FSTAT_DNR))
++	if (status & MAX77779_FG_STATUS_POR) {
++		if (fg->have_model && !(status & MAX77779_FG_STATUS_BST) &&
++		    atomic_read(&fg->load_tries) < MAX77779_FG_LOAD_TRIES)
++			queue_delayed_work(system_freezable_wq, &fg->load_work, 0);
++		return -ENODATA;
++	}
++
++	if ((fstat & MAX77779_FG_FSTAT_DNR) || force_estimate)
+ 		return -ENODATA;
+ 
+ 	return 0;
+@@ -114,18 +253,475 @@ static int max77779_fg_uah(struct max77779_fg *fg, unsigned int reg)
+ 	return div_s64((s64)reg * 5000000, fg->rsense);
+ }
+ 
++/*
++ * Rough open-circuit voltage curve of a 4.45-4.5 V lithium-ion cell at room
++ * temperature, for the time without a loaded model only. Not a battery model.
++ */
++static const struct power_supply_battery_ocv_table max77779_fg_ocv[] = {
++	{ .ocv = 4450000, .capacity = 100 },
++	{ .ocv = 4350000, .capacity = 93 },
++	{ .ocv = 4200000, .capacity = 80 },
++	{ .ocv = 4100000, .capacity = 71 },
++	{ .ocv = 4000000, .capacity = 62 },
++	{ .ocv = 3920000, .capacity = 54 },
++	{ .ocv = 3860000, .capacity = 45 },
++	{ .ocv = 3820000, .capacity = 35 },
++	{ .ocv = 3790000, .capacity = 26 },
++	{ .ocv = 3750000, .capacity = 16 },
++	{ .ocv = 3690000, .capacity = 8 },
++	{ .ocv = 3600000, .capacity = 4 },
++	{ .ocv = 3400000, .capacity = 1 },
++	{ .ocv = 3300000, .capacity = 0 },
++};
++
++#define MAX77779_FG_ESTIMATE_MARGIN	20	/* percent */
++
++/* Typical resistance of a 4-5 Ah cell with its protection; rises in the cold */
++static int max77779_fg_estimate_mohm(int temp)
++{
++	if (temp >= 200)
++		return 45;
++	if (temp >= 100)
++		return 75;
++	if (temp >= 0)
++		return 150;
++	return 300;
++}
++
++/* @uv and @ua (positive = charging) at the cell, @temp in tenths of a degree */
++static int max77779_fg_estimate(int uv, int ua, int temp)
++{
++	int ocv = uv - div_s64((s64)ua * max77779_fg_estimate_mohm(temp), 1000);
++
++	return power_supply_ocv2cap_simple(max77779_fg_ocv,
++					   ARRAY_SIZE(max77779_fg_ocv), ocv);
++}
++
++static int max77779_fg_read_estimate(struct max77779_fg *fg, int *capacity)
++{
++	unsigned int volt, cur = 0, temp;
++	int ret;
++
++	/* not the averages: voltage and current are filtered differently */
++	ret = regmap_read(fg->regmap, MAX77779_FG_VCELL, &volt);
++	if (!ret)
++		ret = regmap_read(fg->regmap, MAX77779_FG_TEMP, &temp);
++	if (!ret && fg->rsense)
++		ret = regmap_read(fg->regmap, MAX77779_FG_CURRENT, &cur);
++	if (ret)
++		return ret;
++	if (!volt)
++		return -ENODATA;
++
++	*capacity = max77779_fg_estimate(max77779_fg_uvolt(volt),
++					 fg->rsense ? max77779_fg_uamp(fg, cur) : 0,
++					 max77779_fg_temp(temp));
++	return 0;
++}
++
++/* Lock or unlock gauge RAM, function and NVM-shadow registers */
++static int max77779_fg_lock(struct max77779_fg *fg, bool lock)
++{
++	struct reg_sequence seq[2];
++	unsigned int usr;
++	int ret;
++
++	ret = regmap_read(fg->regmap, MAX77779_FG_USR, &usr);
++	if (ret)
++		return ret;
++
++	if (lock)
++		usr |= MAX77779_FG_USR_LOCKS;
++	else
++		usr &= ~MAX77779_FG_USR_LOCKS;
++
++	/* takes effect when written twice with no other access in between */
++	seq[0] = (struct reg_sequence)REG_SEQ0(MAX77779_FG_USR, usr);
++	seq[1] = seq[0];
++	return regmap_multi_reg_write(fg->regmap, seq, ARRAY_SIZE(seq));
++}
++
++static int max77779_fg_write_verify(struct max77779_fg *fg, struct regmap *map,
++				    unsigned int reg, u16 val)
++{
++	unsigned int back;
++	int ret;
++
++	ret = regmap_write(map, reg, val);
++	if (!ret)
++		ret = regmap_read(map, reg, &back);
++	if (ret)
++		return ret;
++	if (back != val) {
++		dev_err(fg->dev, "%s register 0x%02x reads 0x%04x, wrote 0x%04x\n",
++			map == fg->nvm ? "shadow" : "gauge", reg, back, val);
++		return -EIO;
++	}
++	return 0;
++}
++
++static int max77779_fg_wait(struct max77779_fg *fg, unsigned int reg,
++			    unsigned int mask, unsigned int want)
++{
++	unsigned int val;
++	int ret;
++
++	return read_poll_timeout(regmap_read, ret,
++				 !ret && (val & mask) == want,
++				 10 * USEC_PER_MSEC, 200 * USEC_PER_MSEC, false,
++				 fg->regmap, reg, &val);
++}
++
++static int max77779_fg_write_model(struct max77779_fg *fg)
++{
++	const struct max77779_fg_params *p = &fg->model.params;
++	const struct { u8 reg; u16 val; } shadow[] = {
++		{ MAX77779_FG_NVM_FULLCAPNOM, p->fullcapnom },
++		{ MAX77779_FG_NVM_ICHGTERM, p->ichgterm },
++		{ MAX77779_FG_NVM_VEMPTY, p->vempty },
++		{ MAX77779_FG_NVM_RCOMP0, p->rcomp0 },
++		{ MAX77779_FG_NVM_TEMPCO, p->tempco },
++		{ MAX77779_FG_NVM_CYCLES, fg->cycles },
++		{ MAX77779_FG_NVM_QRTABLE00, p->qrtable00 },
++		{ MAX77779_FG_NVM_QRTABLE10, p->qrtable10 },
++		{ MAX77779_FG_NVM_QRTABLE20, p->qrtable20 },
++		{ MAX77779_FG_NVM_QRTABLE30, p->qrtable30 },
++		{ MAX77779_FG_NVM_LEARNCFG, p->learncfg },
++		{ MAX77779_FG_NVM_RELAXCFG, p->relaxcfg },
++		{ MAX77779_FG_NVM_FULLSOCTHR, p->fullsocthr },
++		{ MAX77779_FG_NVM_MISCCFG, p->misccfg },
++		{ MAX77779_FG_NVM_THERMCFG, p->thermcfg },
++		{ MAX77779_FG_NVM_NVCFG0, p->nvcfg0 },
++		{ MAX77779_FG_NVM_FILTERCFG, p->filtercfg },
++	};
++	u16 back[MAX77779_FG_MODEL_WORDS];
++	unsigned int hibcfg, val;
++	int ret, i;
++
++	ret = regmap_read(fg->regmap, MAX77779_FG_HIBCFG, &hibcfg);
++	if (!ret)
++		ret = regmap_write(fg->regmap, MAX77779_FG_HIBCFG, 0);
++	if (!ret)
++		ret = regmap_write(fg->regmap, MAX77779_FG_REPCAP, 0);
++	if (!ret)
++		ret = regmap_bulk_write(fg->regmap, MAX77779_FG_MODEL,
++					fg->model.table, MAX77779_FG_MODEL_WORDS);
++	if (!ret)
++		ret = regmap_bulk_read(fg->regmap, MAX77779_FG_MODEL, back,
++				       MAX77779_FG_MODEL_WORDS);
++	if (ret)
++		return ret;
++	if (memcmp(back, fg->model.table, sizeof(back))) {
++		dev_err(fg->dev, "model table does not read back\n");
++		return -EIO;
++	}
++
++	ret = max77779_fg_write_verify(fg, fg->nvm, MAX77779_FG_NVM_DESIGNCAP, p->designcap);
++	if (!ret)
++		ret = max77779_fg_write_verify(fg, fg->nvm, MAX77779_FG_NVM_FULLCAPREP,
++					       p->fullcaprep);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < 3; i++) {
++		ret = regmap_write(fg->regmap, MAX77779_FG_DPACC, p->dpacc);
++		if (ret)
++			continue;
++		usleep_range(2000, 3000);
++		ret = regmap_read(fg->regmap, MAX77779_FG_DPACC, &val);
++		if (!ret && val == MAX77779_FG_DPACC_LOADED)
++			break;
++	}
++	if (i == 3)
++		return ret ?: -EIO;
++
++	for (i = 0; i < ARRAY_SIZE(shadow); i++) {
++		ret = max77779_fg_write_verify(fg, fg->nvm, shadow[i].reg, shadow[i].val);
++		if (ret)
++			return ret;
++	}
++	ret = max77779_fg_write_verify(fg, fg->nvm, MAX77779_FG_NVM_HIBCFG,
++				       hibcfg ?: 0x0909);
++	if (!ret && fg->fw < MAX77779_FW(2, 6))
++		ret = regmap_clear_bits(fg->nvm, MAX77779_FG_NVM_MODELCFG,
++					MAX77779_FG_NVM_MODELCFG_REFRESH);
++	if (!ret)
++		ret = max77779_fg_write_verify(fg, fg->regmap, MAX77779_FG_CONFIG, p->config);
++	if (ret)
++		return ret;
++
++	/* have the gauge take the model over */
++	ret = regmap_set_bits(fg->regmap, MAX77779_FG_CONFIG2, MAX77779_FG_CONFIG2_LDMDL);
++	if (!ret)
++		ret = max77779_fg_wait(fg, MAX77779_FG_CONFIG2, MAX77779_FG_CONFIG2_LDMDL, 0);
++	if (!ret)
++		ret = regmap_write(fg->regmap, MAX77779_FG_CONFIG2, p->config2);
++	if (!ret && fg->model.convgcfg)
++		ret = max77779_fg_write_verify(fg, fg->nvm, MAX77779_FG_NVM_CONVGCFG,
++					       fg->model.convgcfg);
++	if (ret)
++		return ret;
++
++	/* firmware before 3.8 needs this to resynchronise its registers */
++	if (fg->fw < MAX77779_FW(3, 8))
++		msleep(200);
++
++	return 0;
++}
++
++static int max77779_fg_clear_por(struct max77779_fg *fg)
++{
++	unsigned int sts, status;
++	int ret, i;
++
++	for (i = 0; i < 10; i++) {
++		ret = regmap_write(fg->regmap, MAX77779_FG_INT_STS, MAX77779_FG_INT_STS_POR);
++		msleep(100);
++		if (!ret)
++			ret = regmap_read(fg->regmap, MAX77779_FG_INT_STS, &sts);
++		if (!ret)
++			ret = regmap_read(fg->regmap, MAX77779_FG_STATUS, &status);
++		if (!ret && !(sts & MAX77779_FG_INT_STS_POR) &&
++		    !(status & MAX77779_FG_STATUS_POR))
++			return 0;
++	}
++	return ret ?: -ETIMEDOUT;
++}
++
++/* POR stays set, and the state-of-charge unreported, unless every step passed */
++static int max77779_fg_load(struct max77779_fg *fg)
++{
++	int ret, err;
++
++	ret = max77779_fg_wait(fg, MAX77779_FG_BOOT_CHECK, MAX77779_FG_BOOT_CHECK_OK,
++			       MAX77779_FG_BOOT_CHECK_OK);
++	if (!ret)
++		ret = max77779_fg_wait(fg, MAX77779_FG_FSTAT, MAX77779_FG_FSTAT_DNR, 0);
++	if (ret)
++		return ret;
++
++	ret = max77779_fg_lock(fg, false);
++	if (!ret)
++		ret = max77779_fg_write_model(fg);
++	if (!ret)
++		ret = max77779_fg_clear_por(fg);
++
++	err = max77779_fg_lock(fg, true);
++	return ret ?: err;
++}
++
++static void max77779_fg_load_work(struct work_struct *work)
++{
++	struct max77779_fg *fg = container_of(to_delayed_work(work), struct max77779_fg,
++					      load_work);
++	unsigned int status, soc = 0;
++	int ret;
++
++	/* the POR may be gone, or the battery */
++	ret = regmap_read(fg->regmap, MAX77779_FG_STATUS, &status);
++	if (!ret && (!(status & MAX77779_FG_STATUS_POR) || (status & MAX77779_FG_STATUS_BST)))
++		return;
++
++	if (!ret)
++		ret = max77779_fg_load(fg);
++	if (ret) {
++		int tries = atomic_inc_return(&fg->load_tries);
++
++		dev_err(fg->dev, "battery model load %d failed: %d\n", tries, ret);
++		if (tries < MAX77779_FG_LOAD_TRIES)
++			queue_delayed_work(system_freezable_wq, &fg->load_work, HZ);
++		return;
++	}
++
++	atomic_set(&fg->load_tries, 0);
++	regmap_read(fg->regmap, MAX77779_FG_REPSOC, &soc);
++	dev_info(fg->dev, "battery model loaded after a gauge reset: %u %%, %u cycles\n",
++		 soc >> 8, fg->cycles / 4);
++	if (!IS_ERR_OR_NULL(fg->psy))
++		power_supply_changed(fg->psy);
++}
++
++/* Take the learned state over the model's defaults if it is sane */
++static int max77779_fg_apply_state(struct max77779_fg *fg, const u8 *buf, size_t len)
++{
++	const struct max77779_fg_state *st = (const void *)buf;
++	struct max77779_fg_params *p = &fg->model.params;
++	u16 nom, rep, rcomp0, tempco, cycles;
++	u8 table[CRC8_TABLE_SIZE];
++
++	if (len != sizeof(*st))
++		return -EINVAL;
++
++	crc8_populate_msb(table, 0x07);
++	if (crc8(table, buf, len - 1, CRC8_INIT_VALUE) != st->crc)
++		return -EBADMSG;
++
++	nom = le16_to_cpu(st->fullcapnom);
++	rep = le16_to_cpu(st->fullcaprep);
++	rcomp0 = le16_to_cpu(st->rcomp0);
++	tempco = le16_to_cpu(st->tempco);
++	cycles = le16_to_cpu(st->cycles);
++
++	if (!rcomp0 || rcomp0 == 0xffff || !tempco || tempco == 0xffff || cycles == 0xffff ||
++	    nom < p->designcap / 2 || nom > p->designcap * 11 / 10 ||
++	    rep < p->designcap / 2 || rep > p->designcap * 11 / 10)
++		return -ERANGE;
++
++	p->qrtable00 = le16_to_cpu(st->qrtable00);
++	p->qrtable10 = le16_to_cpu(st->qrtable10);
++	p->qrtable20 = le16_to_cpu(st->qrtable20);
++	p->qrtable30 = le16_to_cpu(st->qrtable30);
++	p->fullcapnom = nom;
++	p->fullcaprep = rep;
++	p->rcomp0 = rcomp0;
++	p->tempco = tempco;
++	fg->cycles = cycles;
++	return 0;
++}
++
++static int max77779_fg_read_cell(struct device *dev, const char *name, void *buf, size_t len)
++{
++	struct nvmem_cell *cell = nvmem_cell_get(dev, name);
++	size_t got;
++	void *data;
++
++	if (IS_ERR(cell))
++		return PTR_ERR(cell);
++	data = nvmem_cell_read(cell, &got);
++	nvmem_cell_put(cell);
++	if (IS_ERR(data))
++		return PTR_ERR(data);
++	if (got == len)
++		memcpy(buf, data, len);
++	kfree(data);
++	return got == len ? 0 : -EINVAL;
++}
++
++static int max77779_fg_read_fw(struct max77779_fg *fg)
++{
++	struct device_node *np = of_parse_phandle(fg->dev->of_node, "maxim,pmic", 0);
++	struct i2c_client *pmic;
++	struct regmap *maxq;
++	unsigned int rev, sub;
++	int ret;
++
++	if (!np)
++		return -ENOENT;
++	pmic = of_find_i2c_device_by_node(np);
++	of_node_put(np);
++	if (!pmic)
++		return -EPROBE_DEFER;
++
++	maxq = dev_get_regmap(&pmic->dev, "maxq");
++	if (!maxq) {
++		ret = -EPROBE_DEFER;
++	} else {
++		ret = regmap_read(maxq, MAX77779_MAXQ_FW_REV, &rev);
++		if (!ret)
++			ret = regmap_read(maxq, MAX77779_MAXQ_FW_SUB_REV, &sub);
++		if (!ret)
++			fg->fw = MAX77779_FW(rev, sub);
++		if (!ret && !fg->fw)
++			ret = -EINVAL;
++	}
++	put_device(&pmic->dev);
++	return ret;
++}
++
++/*
++ * Find the model for the fitted battery. Returns -EPROBE_DEFER if a supplier is
++ * missing; any other error leaves the gauge as it is, on the estimate.
++ */
++static int max77779_fg_get_model(struct max77779_fg *fg, struct i2c_client *client)
++{
++	struct device *dev = fg->dev;
++	u8 state[sizeof(struct max77779_fg_state)];
++	struct i2c_client *nvm;
++	__le16 cycles;
++	u32 id;
++	u8 brid;
++	int ret;
++
++	struct device_node *models __free(device_node) =
++		of_get_child_by_name(dev->of_node, "battery-models");
++	if (!models)
++		return -ENOENT;
++
++	ret = max77779_fg_read_cell(dev, "battery-id", &brid, sizeof(brid));
++	if (ret)
++		return ret;
++
++	struct device_node *np __free(device_node) = NULL;
++	for_each_child_of_node_scoped(models, child) {
++		if (!of_property_read_u32(child, "maxim,battery-id", &id) && id == brid) {
++			np = of_node_get(child);
++			break;
++		}
++	}
++	if (!np) {
++		dev_warn(dev, "no model for battery ID %u\n", brid);
++		return -ENODEV;
++	}
++
++	if (of_property_count_u16_elems(np, "maxim,model") != MAX77779_FG_MODEL_WORDS ||
++	    of_property_count_u16_elems(np, "maxim,parameters") != MAX77779_FG_PARAM_WORDS)
++		return -EINVAL;
++	ret = of_property_read_u16_array(np, "maxim,model", fg->model.table,
++					 MAX77779_FG_MODEL_WORDS);
++	if (!ret)
++		ret = of_property_read_u16_array(np, "maxim,parameters",
++						 (u16 *)&fg->model.params,
++						 MAX77779_FG_PARAM_WORDS);
++	if (ret)
++		return ret;
++	of_property_read_u16(np, "maxim,convgcfg", &fg->model.convgcfg);
++
++	ret = max77779_fg_read_fw(fg);
++	if (ret)
++		return ret;
++
++	ret = max77779_fg_read_cell(dev, "gauge-state", state, sizeof(state));
++	if (ret == -EPROBE_DEFER)
++		return ret;
++	if (!ret)
++		ret = max77779_fg_apply_state(fg, state, sizeof(state));
++	if (ret)
++		dev_info(dev, "no learned battery state (%d), using the model's defaults\n", ret);
++
++	/* the cycle count is saved more often than the rest */
++	ret = max77779_fg_read_cell(dev, "cycle-count", &cycles, sizeof(cycles));
++	if (!ret && le16_to_cpu(cycles) != 0xffff)
++		fg->cycles = max(fg->cycles, le16_to_cpu(cycles));
++
++	nvm = devm_i2c_new_dummy_device(dev, client->adapter, MAX77779_FG_NVM_ADDR);
++	if (IS_ERR(nvm))
++		return PTR_ERR(nvm);
++	fg->nvm = devm_regmap_init_i2c(nvm, &max77779_fg_nvm_regmap_cfg);
++	if (IS_ERR(fg->nvm))
++		return PTR_ERR(fg->nvm);
++
++	dev_info(dev, "battery ID %u (%pOFn), gauge firmware %u.%u\n", brid, np,
++		 fg->fw >> 8, fg->fw & 0xff);
++	fg->have_model = true;
++	return 0;
++}
++
+ static int max77779_fg_status(struct max77779_fg *fg,
+ 			      union power_supply_propval *val)
+ {
+ 	unsigned int cur, soc;
++	bool ready;
+ 	int ret;
+ 
+ 	ret = max77779_fg_model_ready(fg);
+-	if (ret == -ENODATA) {
++	if (ret && ret != -ENODATA)
++		return ret;
++	ready = !ret;
++
++	/* the current is measured without a model, but needs the shunt's value */
++	if (!ready && !fg->rsense) {
+ 		val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
+ 		return 0;
+-	} else if (ret) {
+-		return ret;
+ 	}
+ 
+ 	ret = regmap_read(fg->regmap, MAX77779_FG_CURRENT, &cur);
+@@ -136,6 +732,8 @@ static int max77779_fg_status(struct max77779_fg *fg,
+ 		val->intval = POWER_SUPPLY_STATUS_CHARGING;
+ 	} else if ((s16)cur < -MAX77779_FG_CURRENT_DEADBAND) {
+ 		val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++	} else if (!ready) {
++		val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 	} else {
+ 		ret = regmap_read(fg->regmap, MAX77779_FG_REPSOC, &soc);
+ 		if (ret)
+@@ -168,6 +766,8 @@ static int max77779_fg_get_property(struct power_supply *psy,
+ 		return max77779_fg_status(fg, val);
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+ 		ret = max77779_fg_model_ready(fg);
++		if (ret == -ENODATA)
++			return max77779_fg_read_estimate(fg, &val->intval);
+ 		if (ret)
+ 			return ret;
+ 		ret = regmap_read(fg->regmap, MAX77779_FG_REPSOC, &reg);
+@@ -175,6 +775,13 @@ static int max77779_fg_get_property(struct power_supply *psy,
+ 			return ret;
+ 		val->intval = min(reg >> 8, 100u);
+ 		break;
++	case POWER_SUPPLY_PROP_CAPACITY_ERROR_MARGIN:
++		/* only there while the capacity is an estimate */
++		ret = max77779_fg_model_ready(fg);
++		if (ret != -ENODATA)
++			return ret ?: -ENODATA;
++		val->intval = MAX77779_FG_ESTIMATE_MARGIN;
++		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		ret = regmap_read(fg->regmap, MAX77779_FG_VCELL, &reg);
+ 		if (ret)
+@@ -251,6 +858,7 @@ static const enum power_supply_property max77779_fg_props[] = {
+ 	POWER_SUPPLY_PROP_PRESENT,
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_CAPACITY_ERROR_MARGIN,
+ 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+ 	POWER_SUPPLY_PROP_VOLTAGE_AVG,
+ 	POWER_SUPPLY_PROP_CURRENT_NOW,
+@@ -278,12 +886,18 @@ static const struct power_supply_desc max77779_fg_desc = {
+ 	.get_property = max77779_fg_get_property,
+ };
+ 
++static void max77779_fg_stop_load(void *data)
++{
++	struct max77779_fg *fg = data;
++
++	disable_delayed_work_sync(&fg->load_work);
++}
++
+ static int max77779_fg_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+ 	struct power_supply_config psy_cfg = {};
+ 	struct max77779_fg *fg;
+-	struct power_supply *psy;
+ 	unsigned int devname, status, fstat;
+ 	u32 rsense;
+ 	int ret;
+@@ -292,6 +906,8 @@ static int max77779_fg_probe(struct i2c_client *client)
+ 	if (!fg)
+ 		return -ENOMEM;
+ 
++	fg->dev = dev;
++	INIT_DELAYED_WORK(&fg->load_work, max77779_fg_load_work);
+ 	fg->regmap = devm_regmap_init_i2c(client, &max77779_fg_regmap_cfg);
+ 	if (IS_ERR(fg->regmap))
+ 		return dev_err_probe(dev, PTR_ERR(fg->regmap),
+@@ -312,21 +928,31 @@ static int max77779_fg_probe(struct i2c_client *client)
+ 	if (!fg->rsense)
+ 		dev_info(dev, "no shunt-resistor-micro-ohms; current/charge reporting disabled\n");
+ 
++	ret = max77779_fg_get_model(fg, client);
++	if (ret == -EPROBE_DEFER)
++		return dev_err_probe(dev, ret, "waiting for the battery data\n");
++	if (ret)
++		dev_info(dev, "no battery model to load (%d)\n", ret);
++
+ 	psy_cfg.drv_data = fg;
+ 	psy_cfg.fwnode = dev_fwnode(dev);
+ 
+-	psy = devm_power_supply_register(dev, &max77779_fg_desc, &psy_cfg);
+-	if (IS_ERR(psy))
+-		return dev_err_probe(dev, PTR_ERR(psy),
++	fg->psy = devm_power_supply_register(dev, &max77779_fg_desc, &psy_cfg);
++	if (IS_ERR(fg->psy))
++		return dev_err_probe(dev, PTR_ERR(fg->psy),
+ 				     "failed to register power supply\n");
+ 
+-	/* Read-only diagnostic: warn if the model is not currently loaded. */
++	ret = devm_add_action_or_reset(dev, max77779_fg_stop_load, fg);
++	if (ret)
++		return ret;
++
+ 	if (!regmap_read(fg->regmap, MAX77779_FG_STATUS, &status) &&
+ 	    !regmap_read(fg->regmap, MAX77779_FG_FSTAT, &fstat) &&
+-	    ((status & MAX77779_FG_STATUS_POR) || (fstat & MAX77779_FG_FSTAT_DNR)))
+-		dev_warn(dev,
+-			 "model not ready (Status=0x%04x FStat=0x%04x); state-of-charge unavailable until reloaded\n",
+-			 status, fstat);
++	    ((status & MAX77779_FG_STATUS_POR) || (fstat & MAX77779_FG_FSTAT_DNR))) {
++		dev_warn(dev, "battery model lost (Status=0x%04x FStat=0x%04x), %s\n",
++			 status, fstat, fg->have_model ? "loading it" : "estimating");
++		max77779_fg_model_ready(fg);	/* queues the load */
++	}
+ 
+ 	return 0;
+ }
+@@ -353,6 +979,10 @@ static struct i2c_driver max77779_fg_i2c_driver = {
+ };
+ module_i2c_driver(max77779_fg_i2c_driver);
+ 
++#ifdef CONFIG_BATTERY_MAX77779_KUNIT_TEST
++#include "max77779_fg_test.c"
++#endif
++
+ MODULE_AUTHOR("Steffen Deusch <steffen@deusch.me>");
+ MODULE_DESCRIPTION("Maxim MAX77779 fuel gauge driver");
+ MODULE_LICENSE("GPL");
+diff --git a/drivers/power/supply/max77779_fg_test.c b/drivers/power/supply/max77779_fg_test.c
+new file mode 100644
+index 000000000..9f44a89dc
+--- /dev/null
++++ b/drivers/power/supply/max77779_fg_test.c
+@@ -0,0 +1,250 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* KUnit tests for max77779_fg.c, against a register model of the gauge */
++
++#include <kunit/device.h>
++#include <kunit/test.h>
++
++struct gauge {
++	u16 ram[256];
++	u16 nvm[256];
++	unsigned int usr_run;		/* identical writes of USR in a row */
++	bool unlocked;
++	bool stuck_ldmdl;
++	int bad_reg;			/* shadow register that drops writes, or -1 */
++	unsigned int denied;		/* writes while locked */
++	unsigned int loads;
++};
++
++static int gauge_ram_read(void *ctx, unsigned int reg, unsigned int *val)
++{
++	struct gauge *g = ctx;
++
++	g->usr_run = 0;
++	*val = g->ram[reg];
++	return 0;
++}
++
++static int gauge_ram_write(void *ctx, unsigned int reg, unsigned int val)
++{
++	struct gauge *g = ctx;
++
++	if (reg == MAX77779_FG_USR) {
++		g->usr_run = g->ram[reg] == val ? g->usr_run + 1 : 1;
++		g->ram[reg] = val;
++		if (g->usr_run >= 2)
++			g->unlocked = !(val & MAX77779_FG_USR_LOCKS);
++		return 0;
++	}
++	g->usr_run = 0;
++	if (!g->unlocked) {
++		g->denied++;
++		return 0;
++	}
++	if (reg == MAX77779_FG_INT_STS) {
++		g->ram[reg] &= ~val;
++		if (val & MAX77779_FG_INT_STS_POR)
++			g->ram[MAX77779_FG_STATUS] &= ~MAX77779_FG_STATUS_POR;
++		return 0;
++	}
++	if (reg == MAX77779_FG_CONFIG2 && (val & MAX77779_FG_CONFIG2_LDMDL)) {
++		g->loads++;
++		if (!g->stuck_ldmdl)
++			val &= ~MAX77779_FG_CONFIG2_LDMDL;
++	}
++	g->ram[reg] = val;
++	return 0;
++}
++
++static int gauge_nvm_read(void *ctx, unsigned int reg, unsigned int *val)
++{
++	*val = ((struct gauge *)ctx)->nvm[reg];
++	return 0;
++}
++
++static int gauge_nvm_write(void *ctx, unsigned int reg, unsigned int val)
++{
++	struct gauge *g = ctx;
++
++	if (!g->unlocked)
++		g->denied++;
++	else if (reg != g->bad_reg)
++		g->nvm[reg] = val;
++	return 0;
++}
++
++static const struct regmap_config gauge_ram_cfg = {
++	.name = "ram", .reg_bits = 8, .val_bits = 16, .max_register = 0xff,
++	.reg_read = gauge_ram_read, .reg_write = gauge_ram_write,
++};
++
++static const struct regmap_config gauge_nvm_cfg = {
++	.name = "nvm", .reg_bits = 8, .val_bits = 16, .max_register = 0xef,
++	.reg_read = gauge_nvm_read, .reg_write = gauge_nvm_write,
++};
++
++/* Pixel 9, battery ID 17: the parameters, and a state saved for that model */
++static const struct max77779_fg_params test_params = {
++	0xc1b0, 0x083b, 0x660e, 0x4207, 0x0081, 0x5f00, 0x0780, 0x0780,
++	0x0c80, 0x0780, 0xa55a, 0x3584, 0x1e06, 0x0804, 0x0685, 0x0600,
++	0x2103, 0x0247, 0x3870, 0x0400, 0xc8ff, 0xcea4,
++};
++
++static const u8 test_state[] = {
++	0x84, 0x35, 0x06, 0x1e, 0x04, 0x08, 0x85, 0x06, 0x80, 0x07, 0x80, 0x07,
++	0x00, 0x06, 0x03, 0x21, 0x75, 0x01, 0xff, 0xff, 0xff, 0xff, 0xba,
++};
++
++struct ctx {
++	struct gauge g;
++	struct max77779_fg fg;
++};
++
++static int fg_test_init(struct kunit *test)
++{
++	struct ctx *c = kunit_kzalloc(test, sizeof(*c), GFP_KERNEL);
++	struct device *dev = kunit_device_register(test, "max77779-fg-test");
++	int i;
++
++	KUNIT_ASSERT_NOT_NULL(test, c);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, dev);
++
++	/* what a gauge that lost its battery reads */
++	c->g.bad_reg = -1;
++	c->g.ram[MAX77779_FG_STATUS] = 0x0002;
++	c->g.ram[MAX77779_FG_INT_STS] = 0x0002;
++	c->g.ram[MAX77779_FG_FSTAT] = 0x0508;
++	c->g.ram[MAX77779_FG_HIBCFG] = 0x0909;
++	c->g.ram[MAX77779_FG_BOOT_CHECK] = 0x0082;
++	c->g.ram[MAX77779_FG_USR] = 0x000e;
++	c->g.ram[MAX77779_FG_REPSOC] = 0x21aa;
++	c->g.ram[MAX77779_FG_VCELL] = 0xbd19;
++	c->g.ram[MAX77779_FG_TEMP] = 0x2352;
++
++	c->fg.dev = dev;
++	c->fg.rsense = 2000;
++	c->fg.fw = MAX77779_FW(3, 8);
++	c->fg.model.params = test_params;
++	c->fg.model.convgcfg = 0x2341;
++	for (i = 0; i < MAX77779_FG_MODEL_WORDS; i++)
++		c->fg.model.table[i] = 0x9810 + i * 0x110;
++	c->fg.regmap = devm_regmap_init(dev, NULL, &c->g, &gauge_ram_cfg);
++	c->fg.nvm = devm_regmap_init(dev, NULL, &c->g, &gauge_nvm_cfg);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, c->fg.regmap);
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, c->fg.nvm);
++	INIT_DELAYED_WORK(&c->fg.load_work, max77779_fg_load_work);
++	test->priv = c;
++	return 0;
++}
++
++static void fg_test_load(struct kunit *test)
++{
++	struct ctx *c = test->priv;
++
++	c->fg.cycles = 375;
++	KUNIT_EXPECT_EQ(test, max77779_fg_load(&c->fg), 0);
++	KUNIT_EXPECT_MEMEQ(test, &c->g.ram[MAX77779_FG_MODEL], c->fg.model.table,
++			   sizeof(c->fg.model.table));
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_DESIGNCAP], 0x0780);
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_QRTABLE00], 0x3584);
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_CYCLES], 375);
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_HIBCFG], 0x0909);
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_CONVGCFG], 0x2341);
++	KUNIT_EXPECT_EQ(test, c->g.nvm[MAX77779_FG_NVM_MODELCFG], 0);
++	KUNIT_EXPECT_EQ(test, c->g.ram[MAX77779_FG_CONFIG], 0x4207);
++	KUNIT_EXPECT_EQ(test, c->g.ram[MAX77779_FG_CONFIG2], 0x0081);
++	KUNIT_EXPECT_EQ(test, c->g.loads, 1);
++	KUNIT_EXPECT_EQ(test, c->g.denied, 0);
++	KUNIT_EXPECT_FALSE(test, c->g.unlocked);
++	KUNIT_EXPECT_EQ(test, max77779_fg_model_ready(&c->fg), 0);
++}
++
++/* A failed load leaves the POR flag set and the gauge locked */
++static void fg_test_load_fails(struct kunit *test)
++{
++	struct ctx *c = test->priv;
++
++	c->g.bad_reg = MAX77779_FG_NVM_RCOMP0;
++	KUNIT_EXPECT_EQ(test, max77779_fg_load(&c->fg), -EIO);
++	KUNIT_EXPECT_EQ(test, c->g.loads, 0);
++	KUNIT_EXPECT_FALSE(test, c->g.unlocked);
++	KUNIT_EXPECT_EQ(test, max77779_fg_model_ready(&c->fg), -ENODATA);
++
++	c->g.bad_reg = -1;
++	c->g.stuck_ldmdl = true;
++	KUNIT_EXPECT_EQ(test, max77779_fg_load(&c->fg), -ETIMEDOUT);
++	KUNIT_EXPECT_FALSE(test, c->g.unlocked);
++	KUNIT_EXPECT_EQ(test, max77779_fg_model_ready(&c->fg), -ENODATA);
++}
++
++static void fg_test_state(struct kunit *test)
++{
++	struct ctx *c = test->priv;
++	struct max77779_fg_params *p = &c->fg.model.params;
++	u8 buf[sizeof(test_state)];
++
++	p->qrtable00 = 0;
++	KUNIT_EXPECT_EQ(test, max77779_fg_apply_state(&c->fg, test_state, sizeof(buf)), 0);
++	KUNIT_EXPECT_MEMEQ(test, p, &test_params, sizeof(*p));
++	KUNIT_EXPECT_EQ(test, c->fg.cycles, 0x175);
++
++	/* one flipped bit */
++	c->fg.cycles = 0;
++	memcpy(buf, test_state, sizeof(buf));
++	buf[8] ^= 1;
++	KUNIT_EXPECT_EQ(test, max77779_fg_apply_state(&c->fg, buf, sizeof(buf)), -EBADMSG);
++
++	/* erased */
++	memset(buf, 0xff, sizeof(buf));
++	KUNIT_EXPECT_NE(test, max77779_fg_apply_state(&c->fg, buf, sizeof(buf)), 0);
++
++	/* another battery's capacity */
++	p->designcap = 0x0400;
++	KUNIT_EXPECT_EQ(test, max77779_fg_apply_state(&c->fg, test_state, sizeof(buf)), -ERANGE);
++	KUNIT_EXPECT_EQ(test, c->fg.cycles, 0);
++}
++
++static void fg_test_estimate(struct kunit *test)
++{
++	struct ctx *c = test->priv;
++	int mv, last = 0, soc;
++
++	KUNIT_EXPECT_EQ(test, max77779_fg_read_estimate(&c->fg, &soc), 0);
++	KUNIT_EXPECT_GE(test, soc, 15);
++	KUNIT_EXPECT_LE(test, soc, 45);
++
++	for (mv = 3200; mv <= 4500; mv += 10) {
++		soc = max77779_fg_estimate(mv * 1000, 0, 250);
++		KUNIT_EXPECT_GE(test, soc, last);
++		last = soc;
++	}
++	KUNIT_EXPECT_EQ(test, last, 100);
++	KUNIT_EXPECT_EQ(test, max77779_fg_estimate(3200000, 0, 250), 0);
++	KUNIT_EXPECT_GT(test, max77779_fg_estimate(3450000, 0, 250), 0);
++
++	/* measured on a Pixel 9 with the model loaded: 24 % */
++	soc = max77779_fg_estimate(3748984, -992968, 324);
++	KUNIT_EXPECT_GE(test, soc, 14);
++	KUNIT_EXPECT_LE(test, soc, 34);
++
++	/* load pulls the voltage down, more so in the cold; charging lifts it */
++	soc = max77779_fg_estimate(3800000, 0, 250);
++	KUNIT_EXPECT_GT(test, max77779_fg_estimate(3800000, -1000000, 250), soc);
++	KUNIT_EXPECT_LT(test, max77779_fg_estimate(3800000, 1000000, 250), soc);
++	KUNIT_EXPECT_GT(test, max77779_fg_estimate(3800000, -1000000, 50),
++			max77779_fg_estimate(3800000, -1000000, 250));
++}
++
++static struct kunit_case fg_test_cases[] = {
++	KUNIT_CASE_SLOW(fg_test_load),
++	KUNIT_CASE_SLOW(fg_test_load_fails),
++	KUNIT_CASE(fg_test_state),
++	KUNIT_CASE(fg_test_estimate),
++	{}
++};
++
++static struct kunit_suite fg_test_suite = {
++	.name = "max77779_fg",
++	.init = fg_test_init,
++	.test_cases = fg_test_cases,
++};
++kunit_test_suite(fg_test_suite);
+-- 
+2.55.0
+
