@@ -1,0 +1,918 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-gnome-control-center\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-24 08:04+0100\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: panels/applications/cc-applications-panel.blp:47
+msgid "_Background Activity"
+msgstr ""
+
+#: panels/applications/cc-applications-panel.blp:48
+msgid "Apps that keep working when their windows are closed"
+msgstr ""
+
+#: panels/applications/cc-applications-panel.blp:142
+msgid "Background Activity"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:120
+#: panels/applications/cc-background-activity-page.c:123
+msgid "Not yet"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:126
+msgid "Just now"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:130
+#, c-format
+msgid "%d minute ago"
+msgid_plural "%d minutes ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: %s is a time of day
+#: panels/applications/cc-background-activity-page.c:137
+#, c-format
+msgid "Today at %s"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:148
+msgid "Running"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:150
+msgid "Waiting"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:152
+msgid "Paused for Power Saver"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:154
+msgid "Stopped after repeated crashes"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:166
+#: panels/applications/cc-background-activity-page.c:183
+msgid "When the app asks"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:173
+msgid "At login"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:173
+msgid "at login"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:175
+msgid "When online"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:175
+msgid "when online"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:177
+msgid "After sleep"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:177
+msgid "after sleep"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:179
+msgid "On a schedule"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:179
+msgid "on a schedule"
+msgstr ""
+
+#. Translators: the separator between the moments an app starts
+#: panels/applications/cc-background-activity-page.c:186
+msgid ", "
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:265
+#, c-format
+msgid "Turn Off Background Activity for %s?"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:335
+msgid "Always Allowed"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:341
+msgid "Purpose"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:342
+msgid "Starts"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:343
+msgid "Last Run"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:348
+msgid "_Stop Now"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:390
+msgid "Always On"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:408
+#, c-format
+msgid "Run %s in the background"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:424
+#, c-format
+msgid "%s of %s"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:431
+#: panels/applications/cc-background-activity-page.c:432
+msgid "Not running"
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:459
+msgid "Background activity isn’t available right now."
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:462
+msgid "No apps use background activity."
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:465
+msgid "No apps are running in the background."
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:715
+msgid "Apps with background activity keep working when their windows are closed, so messages, reminders and alarms arrive on time. Background activity uses little memory and pauses in Power Saver unless it delivers messages, calls, reminders or alarms."
+msgstr ""
+
+#: panels/applications/cc-background-activity-page.c:720
+msgid "Show Only _Running"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:69
+msgid "_Light"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:130
+msgid "_Frost"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:154
+msgid "_Glass"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:179
+msgid "Transparency"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:182
+msgid "Reduce Transparency"
+msgstr ""
+
+#: panels/background/cc-background-panel.blp:183
+msgid "Use solid, readable surfaces instead of Frost or Glass"
+msgstr ""
+
+#: panels/background/cc-background-panel.c:268
+msgid "Frost and Glass are unavailable while High Contrast is enabled."
+msgstr ""
+
+#: panels/background/cc-background-panel.c:271
+msgid "Frost and Glass currently use the opaque Light treatment."
+msgstr ""
+
+#: panels/background/cc-background-panel.c:274
+msgid "Frost and Glass need compositor blur and are unavailable on this renderer."
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:456
+msgid "Add a folder to the dock"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:505
+msgid "Always on when islands are off"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:505 panels/dash/cc-dash-panel.c:861
+msgid "Stretch along the selected edge"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:510
+msgid "Leave a gap at each end of the Dash"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:510
+msgid "Turn on Span full edge to change this setting"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:538
+msgid "Pin a folder to show it"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:538 panels/dash/cc-dash-panel.c:900
+msgid "Show the pinned folders in the Dash"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:545 panels/dash/cc-dash-panel.c:904
+msgid "Give the folders a surface of their own beside the dock"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:546
+msgid "Show the folders to place them separately"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:575
+msgid "Move down"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:575
+msgid "Move up"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:577
+msgid "Applications"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:583
+msgid "Installed apps"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:589
+msgid "App grid"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:595
+msgid "Grid"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:595
+msgid "Stack"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:600
+msgid "Opens as"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:626 panels/dash/cc-dash-panel.c:628
+msgid "Remove from the dock"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:642
+msgid "Add Applications"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:652
+msgid "Add folder…"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:779
+msgid "A six-digit color, such as #7f8892"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:817
+msgid "Bottom"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:817
+msgid "Left"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:817
+msgid "Right"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:817
+msgid "Top"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:826
+msgid "Dash"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:831
+msgid "The Dash contains your apps, clock, and quick options. Changes apply immediately on the primary desktop monitor."
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:836
+msgid "Dash layout preview"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:840
+msgid "Position"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:858
+msgid "Shape"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:859
+msgid "Attach the Dash to the screen edge"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:859
+msgid "Protrude from edge"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:861
+msgid "Span full edge"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:863
+msgid "Float outer edges"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:871
+msgid "Allow free placement"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:872
+msgid "Place islands anywhere along an edge, not only beside another island or at its start, center or end"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:876
+msgid "Appearance"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:877
+msgid "Give the dock and status area separate surfaces"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:877
+msgid "Use islands"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:880
+msgid "Padding"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:882
+msgid "Space around content and between the Dash and screen edges, in pixels"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:895
+msgid "Dock folders"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:897
+msgid "A folder pinned to the dock shows what is in it and opens in place, without a window. Drag a folder onto the dock to pin it."
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:899
+msgid "Show folders"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:903
+msgid "Separate island"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:913
+msgid "Fill"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:913
+msgid "Fill and stroke"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:913
+msgid "Stroke"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:914
+msgid "Clock and controls"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:914
+msgid "Controls only"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:914
+msgid "Each separately"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:915
+msgid "Fill the area"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:915
+msgid "Joined"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:916
+msgid "Medium"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:916
+msgid "Solid"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:916
+msgid "Subtle"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:917
+msgid "System status"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:918
+msgid "The clock and status indicators open Quick Options together. To change their order, right-click the Dash and choose Arrange Islands…"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:921
+msgid "Clock frame"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:922
+msgid "Frame holds"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:923
+msgid "Time size"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:924
+msgid "Date size"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:925
+msgid "Divider line"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:925
+msgid "Separate the clock and quick controls"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:926
+msgid "Quick option tiles"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:926
+msgid "Show a small background behind each status glyph"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:928
+msgid "Fill strength"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:929
+msgid "Clock fill"
+msgstr ""
+
+#: panels/dash/cc-dash-panel.c:930
+msgid "Controls fill"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:102
+msgid "Separate screen"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:104
+msgid "One display"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:106
+msgid "One app"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:108
+msgid "Entire screen"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:127
+msgid "Used today"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:129
+msgid "Used yesterday"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:133
+#, c-format
+msgid "Used %d day ago"
+msgid_plural "Used %d days ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: %s is a date
+#: panels/display/cc-cast-page.c:138
+#, c-format
+msgid "Used %s"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:172
+msgid "Casting isn’t available on this computer."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:234
+#, c-format
+msgid "Forget %s?"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:236
+msgid "Its pairing and the choices you made for it are removed. If it’s nearby, it still appears in Cast."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:298
+msgid "Connects directly"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:308
+msgid "Not nearby"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:322
+msgid "Pin to the top of Cast"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:322
+msgid "Unpin"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:323
+#, c-format
+msgid "Pin %s"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:333
+#, c-format
+msgid "Forget %s"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:370
+msgid "Remembered screens aren’t available right now."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:373
+msgid "Screens you cast to are remembered here, with the choices you made for each."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:496
+msgid "Show your screen on a TV, a display or a conference room from Cast in Quick Settings."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:499
+msgid "While Casting"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:502
+msgid "Silence _Notifications"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:505
+msgid "No banners appear while you cast. They wait in Notifications, and nothing is shown on a shared screen either way."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:510
+msgid "_Sound"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:513
+msgid "Where sound plays when a cast starts. You can change it while casting."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:515
+msgid "On the Screen"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:516
+msgid "On This Computer"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:525
+msgid "Screens"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:528
+msgid "Allow Screens That _Connect Directly"
+msgstr ""
+
+#: panels/display/cc-cast-page.c:531
+msgid "Some TVs, projectors and meeting-room adapters use Wi-Fi Direct. While casting to one, some Wi-Fi networks can’t be used."
+msgstr ""
+
+#: panels/display/cc-cast-page.c:537
+msgid "Remembered Screens"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:77
+msgid "Connected display"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:100
+msgid "Arrangement"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:147
+msgid "Color and Light"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:160
+msgid "_Cast"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:161
+msgid "Show this screen on a TV, display or meeting room"
+msgstr ""
+
+#: panels/display/cc-display-panel.blp:223
+msgid "Cast"
+msgstr ""
+
+#: panels/display/cc-display-panel.c:683
+msgid "Display hardware"
+msgstr ""
+
+#: panels/display/cc-display-panel.c:685
+msgid "Display"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:137 panels/mouse/cc-mouse-panel.blp:282
+msgid "Scroll _Speed"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:163 panels/mouse/cc-mouse-panel.blp:308
+msgid "Reset Scroll Speed"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:346
+msgid "Gestures"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:350
+msgid "Swipe Up with Three Fingers"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:351
+msgid "Open Activities; swipe up again to open Applications"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:360
+msgid "Swipe Left or Right with Three Fingers"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:361
+msgid "Switch between workspaces"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:383
+msgid "Track_Point"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:389
+msgid "TrackPoint"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:390
+msgid "The small pointer control in the middle of your keyboard."
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:417
+msgid "_Acceleration"
+msgstr ""
+
+#: panels/mouse/cc-mouse-panel.blp:425
+msgid "Turning acceleration off can allow faster and more precise movements, but can also make the TrackPoint more difficult to use."
+msgstr ""
+
+#: panels/network/connection-editor/net-connection-editor.c:316
+#: panels/network/connection-editor/net-connection-editor.c:328
+msgid "Connection"
+msgstr ""
+
+#. Translators: the per-app switch for the unread badge on its dock icon.
+#: panels/notifications/cc-app-notifications-page.blp:24
+msgctxt "notifications"
+msgid "Badge App _Icon"
+msgstr ""
+
+#: panels/notifications/cc-app-notifications-page.blp:25
+msgid "Show what is waiting on the app's dock icon"
+msgstr ""
+
+#: panels/privacy/cc-privacy-panel.blp:70
+msgid "Control microphone access"
+msgstr ""
+
+#: panels/sound/cc-sound-panel.blp:141
+msgid "New Output Devices"
+msgstr ""
+
+#: panels/sound/cc-sound-panel.blp:142
+msgid "Displays and docks keep sound where it is"
+msgstr ""
+
+#: panels/sound/cc-sound-panel.blp:146
+msgid "Switch to _Headphones"
+msgstr ""
+
+#: panels/sound/cc-sound-panel.blp:147
+msgid "Play sound through headphones or Bluetooth audio as soon as they connect"
+msgstr ""
+
+#: panels/system/users/cc-password-dialog.c:213
+msgid "Saved passwords still use your old password"
+msgstr ""
+
+#: panels/system/users/cc-password-dialog.c:214
+msgid "Your password has been changed. The keyring holding saved Wi-Fi passwords and website logins could not be changed with it, so you will be asked for the old one when you log in. Saved Passwords can put that right."
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:71
+#, c-format
+msgid "%d workspace"
+msgid_plural "%d workspaces"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-windows.c:96 shell/cc-luma-view-windows.c:254
+msgid "Free windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:96 shell/cc-luma-view-windows.c:254
+#: shell/cc-luma-view-windows.c:277
+msgid "Tiling"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:255
+msgid "workspaces come and go"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:256
+msgid "Workspaces come and go"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:257
+msgid "Windows & Workspaces"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:265
+msgid "Windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:266
+msgid "Reopen windows after restart"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:267
+msgid "After an update, a restart or a crash, your windows come back where they were"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:270
+msgid "All apps"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:271
+msgid "Android apps don't reopen"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:271
+msgid "Luma and Linux apps"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:272
+msgid "Android apps"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:272
+msgid "Only Android apps reopen"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:278
+msgid "New windows sit side by side instead of on top of each other"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:278
+msgid "Tile windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:279
+msgid "Space between windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:281
+msgid "Resize neighboring tiles together"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:281
+msgid "When off, resizing frees a window from its tile"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:282
+msgid "Drag to an edge to tile"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:282
+msgid "Drop a window on the left, right or top edge"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:286
+msgid "Desktop border"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:287
+msgid "Leave space around maximized windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:287
+msgid "Show desktop border"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:288
+msgid "Border size"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:291
+msgid "Maximized windows fill the screen"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:291
+msgid "Tiled windows keep the border"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:296
+msgid "Hot corner"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:296
+msgid "Point at the top left corner to see all windows"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:297
+msgid "Drag a window against an edge to resize it"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:297
+msgid "Screen edges"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:299
+msgid "As many as you need"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:299
+msgid "Empty workspaces go away on their own"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:300
+msgid "A fixed number"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:301
+msgid "Number of workspaces"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:302
+msgid "On more than one display"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:303
+msgid "Workspaces on the main display only"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:304
+msgid "Workspaces on every display"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:305
+msgid "Switching apps"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:306
+msgid "Apps on this workspace"
+msgstr ""
+
+#: shell/cc-luma-view-windows.c:307
+msgid "Apps on every workspace"
+msgstr ""
+
+#: shell/cc-panel-list.c:431
+msgid "Personalisation"
+msgstr ""
+
+#: shell/cc-panel-list.c:433
+msgid "Applications & Services"
+msgstr ""

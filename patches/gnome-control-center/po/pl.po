@@ -1,0 +1,192 @@
+# Polish additions for Luma's Settings strings, merged into
+# gnome-control-center's po/pl.po at build time (upstream entries win).
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Project-Id-Version: gnome-control-center (Luma additions)\n"
+"PO-Revision-Date: 2026-12-24 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: shell/cc-luma-view-windows.c:71
+#, c-format
+msgid "%d workspace"
+msgid_plural "%d workspaces"
+msgstr[0] "%d obszar roboczy"
+msgstr[1] "%d obszary robocze"
+msgstr[2] "%d obszarów roboczych"
+
+#: shell/cc-luma-view-windows.c:96 shell/cc-luma-view-windows.c:254
+#: shell/cc-luma-view-windows.c:277
+msgid "Tiling"
+msgstr "Okna obok siebie"
+
+#: shell/cc-luma-view-windows.c:96 shell/cc-luma-view-windows.c:254
+msgid "Free windows"
+msgstr "Okna swobodne"
+
+#: shell/cc-luma-view-windows.c:255
+msgid "workspaces come and go"
+msgstr "obszary robocze zmieniają się same"
+
+#: shell/cc-luma-view-windows.c:256
+msgid "Workspaces come and go"
+msgstr "Obszary robocze zmieniają się same"
+
+#: shell/cc-luma-view-windows.c:257
+msgid "Windows & Workspaces"
+msgstr "Okna i obszary robocze"
+
+#: shell/cc-luma-view-windows.c:265
+msgid "Windows"
+msgstr "Okna"
+
+#: shell/cc-luma-view-windows.c:266
+msgid "Reopen windows after restart"
+msgstr "Przywracaj okna po restarcie"
+
+#: shell/cc-luma-view-windows.c:267
+msgid ""
+"After an update, a restart or a crash, your windows come back where they were"
+msgstr "Po aktualizacji, restarcie lub awarii okna wrócą na swoje miejsca"
+
+#: shell/cc-luma-view-windows.c:270
+msgid "All apps"
+msgstr "Wszystkie aplikacje"
+
+#: shell/cc-luma-view-windows.c:271
+msgid "Luma and Linux apps"
+msgstr "Aplikacje Lumy i Linuksa"
+
+#: shell/cc-luma-view-windows.c:271
+msgid "Android apps don't reopen"
+msgstr "Bez aplikacji z Androida"
+
+#: shell/cc-luma-view-windows.c:272
+msgid "Android apps"
+msgstr "Aplikacje z Androida"
+
+#: shell/cc-luma-view-windows.c:272
+msgid "Only Android apps reopen"
+msgstr "Tylko aplikacje z Androida"
+
+#: shell/cc-luma-view-windows.c:278
+msgid "Tile windows"
+msgstr "Układaj okna obok siebie"
+
+#: shell/cc-luma-view-windows.c:278
+msgid "New windows sit side by side instead of on top of each other"
+msgstr "Nowe okna pojawiają się obok siebie, a nie jedno na drugim"
+
+#: shell/cc-luma-view-windows.c:279
+msgid "Space between windows"
+msgstr "Odstęp między oknami"
+
+#: shell/cc-luma-view-windows.c:281
+msgid "Resize neighboring tiles together"
+msgstr "Zmieniaj rozmiar sąsiednich okien razem"
+
+#: shell/cc-luma-view-windows.c:281
+msgid "When off, resizing frees a window from its tile"
+msgstr "Po wyłączeniu zmiana rozmiaru odłącza okno od układu"
+
+#: shell/cc-luma-view-windows.c:282
+msgid "Drag to an edge to tile"
+msgstr "Przeciągnij do krawędzi, aby ułożyć okno"
+
+#: shell/cc-luma-view-windows.c:282
+msgid "Drop a window on the left, right or top edge"
+msgstr "Upuść okno na lewej, prawej lub górnej krawędzi"
+
+#: shell/cc-luma-view-windows.c:286
+msgid "Desktop border"
+msgstr "Ramka pulpitu"
+
+#: shell/cc-luma-view-windows.c:287
+msgid "Show desktop border"
+msgstr "Pokazuj ramkę pulpitu"
+
+#: shell/cc-luma-view-windows.c:287
+msgid "Leave space around maximized windows"
+msgstr "Zostaw miejsce wokół zmaksymalizowanych okien"
+
+#: shell/cc-luma-view-windows.c:288
+msgid "Border size"
+msgstr "Szerokość ramki"
+
+#: shell/cc-luma-view-windows.c:291
+msgid "Maximized windows fill the screen"
+msgstr "Zmaksymalizowane okna na cały ekran"
+
+#: shell/cc-luma-view-windows.c:291
+msgid "Tiled windows keep the border"
+msgstr "Okna ułożone obok siebie zachowują ramkę"
+
+#: shell/cc-luma-view-windows.c:295
+msgid "General"
+msgstr "Ogólne"
+
+#: shell/cc-luma-view-windows.c:296
+msgid "Hot corner"
+msgstr "Aktywny róg"
+
+#: shell/cc-luma-view-windows.c:296
+msgid "Point at the top left corner to see all windows"
+msgstr "Wskaż lewy górny róg, aby zobaczyć wszystkie okna"
+
+#: shell/cc-luma-view-windows.c:297
+msgid "Screen edges"
+msgstr "Krawędzie ekranu"
+
+#: shell/cc-luma-view-windows.c:297
+msgid "Drag a window against an edge to resize it"
+msgstr "Przeciągnij okno do krawędzi, aby zmienić jego rozmiar"
+
+#: shell/cc-luma-view-windows.c:298
+msgid "Workspaces"
+msgstr "Obszary robocze"
+
+#: shell/cc-luma-view-windows.c:299
+msgid "As many as you need"
+msgstr "Tyle, ile potrzebujesz"
+
+#: shell/cc-luma-view-windows.c:299
+msgid "Empty workspaces go away on their own"
+msgstr "Puste obszary robocze znikają same"
+
+#: shell/cc-luma-view-windows.c:300
+msgid "A fixed number"
+msgstr "Stała liczba"
+
+#: shell/cc-luma-view-windows.c:301
+msgid "Number of workspaces"
+msgstr "Liczba obszarów roboczych"
+
+#: shell/cc-luma-view-windows.c:302
+msgid "On more than one display"
+msgstr "Na kilku ekranach"
+
+#: shell/cc-luma-view-windows.c:303
+msgid "Workspaces on the main display only"
+msgstr "Obszary robocze tylko na głównym ekranie"
+
+#: shell/cc-luma-view-windows.c:304
+msgid "Workspaces on every display"
+msgstr "Obszary robocze na wszystkich ekranach"
+
+#: shell/cc-luma-view-windows.c:305
+msgid "Switching apps"
+msgstr "Przełączanie aplikacji"
+
+#: shell/cc-luma-view-windows.c:306
+msgid "Apps on this workspace"
+msgstr "Aplikacje z tego obszaru roboczego"
+
+#: shell/cc-luma-view-windows.c:307
+msgid "Apps on every workspace"
+msgstr "Aplikacje ze wszystkich obszarów roboczych"

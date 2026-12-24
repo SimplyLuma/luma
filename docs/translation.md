@@ -25,6 +25,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Background activity (`src/luma-background`) | `luma-background` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
+| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (Windows & Workspaces) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.
@@ -54,7 +55,8 @@ file with translatable strings is missing from `POTFILES.in`. A line ending in
 ## Luma's additions to GNOME components
 
 Strings that Luma's patches add to a GNOME component use the component's own
-domain (`gnome-shell` for the shell, `nautilus` for Filer), but upstream catalogs don't have them.
+domain (`gnome-shell` for the shell, `nautilus` for Filer, `gnome-control-center-2.0` for Settings), but upstream
+catalogs don't have them.
 `patches/<component>/po/` holds a supplemental template, `luma-<component>.pot`,
 and one catalog per language; the spec merges each catalog into the upstream
 `po/<lang>.po` in `%prep` (`msgcat --use-first`, so upstream translations win;
