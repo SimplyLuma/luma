@@ -120,6 +120,7 @@ install -D -m 0755 bin/prairie-phone-daemon \
   %{buildroot}%{_bindir}/prairie-phone-daemon
 install -D -m 0755 bin/prairie-camera %{buildroot}%{_bindir}/prairie-camera
 install -D -m 0755 bin/prairie-phone %{buildroot}%{_bindir}/prairie-phone
+install -D -m 0755 emergency-call/emergency_call.py %{buildroot}%{_libexecdir}/luma-emergency-call
 install -D -m 0755 bin/prairie-contacts %{buildroot}%{_bindir}/prairie-contacts
 install -D -m 0755 bin/prairie-calendar %{buildroot}%{_bindir}/prairie-calendar
 install -D -m 0755 bin/prairie-tasks %{buildroot}%{_bindir}/prairie-tasks
@@ -171,6 +172,8 @@ sed 's|@bindir@|%{_bindir}|' data/org.projectluma.Clock.service.in \
   > %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Clock.service
 sed 's|@bindir@|%{_bindir}|' data/org.projectluma.ClockHost1.service.in \
   > %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ClockHost1.service
+install -D -m 0644 emergency-call/org.projectluma.EmergencyCall1.service \
+  %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.EmergencyCall1.service
 install -D -m 0644 data/org.projectluma.Messages.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Messages.svg
 install -D -m 0644 data/org.projectluma.Notes.svg \
@@ -347,6 +350,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1440x1080x24" dbus-run-session
   python3 tests/notes_host_startup_runtime.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/test_phone_backend_regression.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_emergency_unit.py
+PYTHONPATH=%{buildroot}%{python3_sitelib} python3 emergency-call/tests/emergency_call_unit.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_luma_contacts_unit.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/tasks_comment_time_unit.py
 dbus-run-session -- env PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_owner_runtime_smoke.py --absence-seconds 65
@@ -689,6 +693,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_bindir}/prairie-messages
 %{_bindir}/prairie-messages-daemon
 %{_bindir}/prairie-phone-daemon
+%{_libexecdir}/luma-emergency-call
 %{_bindir}/prairie-camera
 %{_bindir}/prairie-phone
 %{_bindir}/prairie-contacts
@@ -704,6 +709,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_bindir}/luma-connect-sync
 %{_datadir}/dbus-1/services/org.projectluma.Clock.service
 %{_datadir}/dbus-1/services/org.projectluma.ClockHost1.service
+%{_datadir}/dbus-1/services/org.projectluma.EmergencyCall1.service
 %dir %{_datadir}/luma
 %dir %{_datadir}/luma/background
 %{_datadir}/luma/background/org.projectluma.Messages.toml

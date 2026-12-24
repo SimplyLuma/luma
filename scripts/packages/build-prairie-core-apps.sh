@@ -104,6 +104,9 @@ cp -R "$repo_root/src/prairie-core/prairie_apps" "$source_dir/"
 cp -R "$repo_root/src/prairie-core/bin" "$repo_root/src/prairie-core/data" \
   "$repo_root/src/prairie-core/style" "$source_dir/"
 cp -R "$repo_root/src/prairie-core/tests" "$source_dir/"
+# The lock screen's emergency calls: outside src/prairie-core, which every
+# application bundle is fingerprinted by, since none of them runs it.
+cp -R "$repo_root/src/luma-emergency-call" "$source_dir/emergency-call"
 # Each app's identity for hicolor, the same artwork its Flatpak exports.
 install -d "$source_dir/hicolor"
 for icon in org.projectluma.{Calendar,Camera,Clock,Contacts,Phone,Photos,Tasks,VoiceMemos,Weather,Depot} io.luma.Valet; do
