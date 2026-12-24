@@ -34,4 +34,4 @@ export ARI_CHATGPT_CAPTURE="$ari_test_dir"
 export ARI_TEST_KEYRING_DAEMON=${ARI_TEST_KEYRING_DAEMON:-$(command -v gnome-keyring-daemon)}
 test -x "$ARI_TEST_KEYRING_DAEMON"
 cd "$ari_root"
-dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' "${ARI_TEST_PYTHON:-python3}" tests/luma-ari/native_chatgpt.py
+dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' "${ARI_TEST_PYTHON:-python3}" "${ARI_NATIVE_TEST:-tests/luma-ari/native_chatgpt.py}"

@@ -9,8 +9,12 @@ model connections, conversations, tool permissions, approvals, activity and undo
 - ChatGPT: choose **Use my ChatGPT plan**, complete **Continue with ChatGPT** in
   the system browser, then select an available model and **Use ChatGPT plan**.
 - OpenRouter: configure an API key and select a cloud model.
-- Custom OpenAI-compatible endpoint: enter a server address and API key; Ari
-  discovers models from its `/v1/models` endpoint and uses `/v1/chat/completions`.
+- Your own server: enter the address of any OpenAI-compatible server (Ollama,
+  LM Studio, llama.cpp or a hosted one) with or without `http://` and `/v1`, and
+  a key if it needs one. Ari lists its models and uses `/v1/chat/completions`.
+  Plain `http://` works only for this computer and private network addresses,
+  decided from the connected address. Redirects and proxies are not used, and a
+  server outside the home network is used only after the sheet says so.
 
 ChatGPT does not require a local model download or an OpenAI API key. Eligible
 requests use the signed-in user's plan allowance, subject to account/workspace

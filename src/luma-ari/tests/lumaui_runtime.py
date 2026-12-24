@@ -818,6 +818,94 @@ class FixtureRuntime(unittest.TestCase):
         self.assertEqual(self.window.provider_state["test"], "run")
         self.assertEqual(self.window.daemon.call.call_count, 2)
 
+    def own_window(self, **own):
+        """A live window whose service describes this server."""
+        from unittest.mock import Mock
+        window = self.window
+        window.present()
+        window.fixture, window.daemon = False, Mock()
+        window._own_loaded({"connected": False, "url": "", "host": "", "local": False, "accepted": False, "key_set": False,
+                            "model": "", "models": [], **own})
+        return window
+
+    @staticmethod
+    def sheet_text(window):
+        def below(widget):
+            yield widget
+            for child in _children(widget):
+                yield from below(child)
+        return " | ".join(item.get_label() for item in below(getattr(window.modal, "card", window.modal)) if isinstance(item, Gtk.Label))
+
+    CONNECTED = {"connected": True, "url": "http://192.168.1.20:11434/v1", "host": "192.168.1.20", "local": True, "model": "b",
+                 "models": [{"id": name, "name": name.upper()} for name in "abcdefgh"]}
+
+    def test_own_server_is_one_choice_and_needs_only_an_address(self):
+        window = self.own_window()
+        self.assertEqual([item["n"] for item in window.data["provider_choices"] if item["id"] in ("own", "custom")], ["Your own server"])
+        window.provider_sheet("own")
+        self.assertFalse(window.connect_button.get_sensitive())
+        for value, ready in (("not an address", False), ("http://", False), ("localhost:11434", True), ("", False),
+                             ("https://ai.example.test/v1/chat/completions", True)):
+            window.provider_field.entry.set_text(value)
+            self.assertEqual(window.connect_button.get_sensitive(), ready, value)
+        window.provider_key_field.entry.set_text("fake-key-only")
+        self.assertTrue(window.connect_button.get_sensitive())
+        for field, label in ((window.provider_field, "Server address"), (window.provider_key_field, "Key, if your server needs one")):
+            self.assertEqual(field.label.get_text(), label)
+        window.provider_field.entry.emit("activate")  # Return connects
+        self.assertEqual(window.daemon.call.call_args.args[:3],
+                         ("SetCustomEndpoint", "(ss)", ("https://ai.example.test/v1/chat/completions", "fake-key-only")))
+        window.close_sheet()
+        self.assertEqual(window.provider_state["own_key"], "")
+
+    def test_own_server_says_why_and_shows_the_new_models(self):
+        window = self.own_window()
+        window.provider_sheet("own")
+        window.provider_field.entry.set_text("192.168.1.20:11434")
+        window._provider_test()
+        window.daemon.call.call_args.args[3]((False, "The server couldn't be reached."))
+        text = self.sheet_text(window)
+        self.assertIn("The server couldn't be reached.", text)
+        window._provider_test()
+        window.daemon.call.call_args.args[3]((True, "Connected."))
+        self.assertEqual(window.daemon.call.call_args.args[0], "Models")
+        window.daemon.call.call_args.kwargs["callback"]((json.dumps({"own_server": self.CONNECTED}),))
+        text = self.sheet_text(window)
+        self.assertIn("Connected. 8 models available", text)
+        self.assertIn("this server, 192.168.1.20", text)
+        window._provider_add()
+        self.assertEqual(window.daemon.call.call_args.args[:3], ("SetCustomModel", "(sb)", ("b", True)))
+
+    def test_own_server_outside_home_says_so_and_a_changed_address_starts_over(self):
+        window = self.own_window(**{**self.CONNECTED, "local": False, "host": "ai.example.test"})
+        window.use_model("own:c")
+        self.assertEqual(window.daemon.call.call_args.args[2], ("c", False))
+        window.daemon.call.call_args.args[3]((False, "confirm-remote"))
+        text = self.sheet_text(window)
+        self.assertIn("to ai.example.test, outside your home network", text)
+        window.provider_field.entry.set_text("https://other.example.test")
+        settle(window, .2)
+        self.assertIsNone(window.provider_state["test"])
+        self.assertEqual(window.provider_field.entry.get_text(), "https://other.example.test")
+        self.assertNotIn("Use this model", self.sheet_text(window))
+        window.close_sheet()
+
+    def test_own_server_model_in_use_stays_in_the_picker(self):
+        window = self.own_window(**{**self.CONNECTED, "model": "h"})
+        window.state["model"] = "own:h"
+        rows = [identity for identity, *_rest in window.picker_choices() if identity and identity.startswith("own:")]
+        self.assertEqual((rows[0], len(rows)), ("own:h", 6))
+        self.assertEqual((window.model("own:h")["n"], window.model("own:h")["local"], window.model("own:h")["via"]),
+                         ("H", False, "Your own server"))
+
+    def test_an_older_service_offers_no_own_server_and_waiting_names_the_right_one(self):
+        window = self.own_window(**self.CONNECTED)
+        window._own_loaded(None)
+        self.assertFalse(any(item["id"] == "own" for item in window.data["providers"] + window.data["provider_choices"]))
+        with patch.object(window, "notify") as said:
+            window.provider_sheet("own")
+        said.assert_called_once_with("Your own server is still loading")
+
     def test_phone_width_uses_same_window_and_collapses_sidebar(self):
         self.window.set_default_size(390, 844)
         self.window.present()

@@ -5,16 +5,20 @@ Events are dicts: {"type": "text", "text"}, {"type": "tool_call", "id",
 "name", "arguments"}, {"type": "usage", "tokens_per_second"}, {"type": "cost",
 "cost"} (dollars, when the service reports it), {"type": "error", "message"}. Tool calling is normalised here, not in the agent loop.
 Phase 1 ships the OpenAI-compatible adapter, which covers llama-server,
-Ollama, LM Studio and OpenRouter.
+Ollama, LM Studio and OpenRouter. OwnServer is the same protocol under
+custom_endpoint's rules for a server the person added.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
 import urllib.error
 import urllib.request
 from typing import Iterator
+
+from . import custom_endpoint
 
 # What an HTTP status from a hosted service means for the person.
 STATUS_MESSAGES = {
@@ -28,7 +32,38 @@ STATUS_MESSAGES = {
 }
 
 
+# One answer is far smaller than this; anything larger is a broken or hostile server.
+MAX_LINE = 1024 * 1024
+MAX_REPLY = 16 * 1024 * 1024
+MAX_SECONDS = 1800
+MAX_CALLS = 32
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib repeats the Authorization header to wherever a redirect points."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _dicts(value) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _str(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
 class OpenAICompatible:
+    status_messages = STATUS_MESSAGES
+
     def __init__(self, base_url: str, api_key: str, model: str, *, extra: dict | None = None,
                  headers: dict | None = None) -> None:
         self.base_url = base_url.rstrip("/")
@@ -37,6 +72,19 @@ class OpenAICompatible:
         self.extra = extra or {}
         self.headers = headers or {}
 
+    def _open(self, body: bytes):
+        request = urllib.request.Request(
+            self.base_url + "/chat/completions", data=body,
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}", **self.headers})
+        return _opener.open(request, timeout=300)
+
+    def _status_message(self, code: int, _response) -> str:
+        return self.status_messages.get(code, f"The model service answered with an error ({code}).")
+
+    def _clean(self, message: str) -> str:
+        """Services quote the key they refuse; it must not reach the screen, history or a log."""
+        return message.replace(self.api_key, "(key)") if len(self.api_key) > 3 else message
+
     def chat(self, messages: list[dict], tools: list[dict] | None = None, *, max_tokens: int = 800,
              temperature: float = 0.4, stop: threading.Event | None = None) -> Iterator[dict]:
         body = {"model": self.model, "messages": messages, "stream": True,
@@ -44,24 +92,33 @@ class OpenAICompatible:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
-        request = urllib.request.Request(
-            self.base_url + "/chat/completions", data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}", **self.headers})
         started = time.monotonic()
         tokens = 0
         calls: dict[int, dict] = {}
         try:
-            response = urllib.request.urlopen(request, timeout=300)
+            response = self._open(json.dumps(body).encode())
         except urllib.error.HTTPError as error:
-            yield {"type": "error", "message": STATUS_MESSAGES.get(
-                error.code, f"The model service answered with an error ({error.code}).")}
+            with error:
+                yield {"type": "error", "message": self._status_message(error.code, error)}
             return
-        except OSError as error:
-            yield {"type": "error", "message": f"The model didn't answer: {error}"}
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            yield {"type": "error", "message": self._clean(f"The model didn't answer: {error}")}
             return
         with response:
-            for raw in response:
+            received = 0
+            while True:
+                try:
+                    raw = response.readline(MAX_LINE + 1)
+                except (OSError, http.client.HTTPException, ValueError):
+                    yield {"type": "error", "message": "The connection to the model was lost before it finished."}
+                    return
+                if not raw:
+                    break
                 if stop is not None and stop.is_set():
+                    return
+                received += len(raw)
+                if len(raw) > MAX_LINE or received > MAX_REPLY or time.monotonic() - started > MAX_SECONDS:
+                    yield {"type": "error", "message": "The model's answer was too long, so I stopped it."}
                     return
                 line = raw.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
@@ -71,37 +128,45 @@ class OpenAICompatible:
                     break
                 try:
                     chunk = json.loads(data)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     continue
-                if isinstance(chunk.get("error"), dict):
-                    code = chunk["error"].get("code")
-                    yield {"type": "error", "message": STATUS_MESSAGES.get(
+                if not isinstance(chunk, dict):
+                    continue
+                if chunk.get("error"):
+                    problem = chunk["error"] if isinstance(chunk["error"], dict) else {"message": chunk["error"]}
+                    code = problem.get("code")
+                    yield {"type": "error", "message": self.status_messages.get(
                         code if isinstance(code, int) else 0,
-                        "The model stopped with an error: " + str(chunk["error"].get("message", ""))[:200])}
+                        "The model stopped with an error: " + self._clean(str(problem.get("message", "")))[:200])}
                     return
-                usage = chunk.get("usage") or {}
+                usage = _dict(chunk.get("usage"))
                 if isinstance(usage.get("cost"), (int, float)):
                     yield {"type": "cost", "cost": float(usage["cost"])}
-                for choice in chunk.get("choices", []):
-                    delta = choice.get("delta") or {}
-                    if delta.get("content"):
+                for choice in _dicts(chunk.get("choices")):
+                    delta = _dict(choice.get("delta"))
+                    if _str(delta.get("content")):
                         tokens += 1
                         yield {"type": "text", "text": delta["content"]}
-                    for call in delta.get("tool_calls") or []:
-                        slot = calls.setdefault(call.get("index", 0), {"id": "", "name": "", "arguments": ""})
-                        slot["id"] = call.get("id") or slot["id"]
-                        function = call.get("function") or {}
-                        slot["name"] += function.get("name") or ""
-                        slot["arguments"] += function.get("arguments") or ""
+                    for call in _dicts(delta.get("tool_calls")):
+                        index = call.get("index")
+                        index = index if isinstance(index, int) else len(calls) if call.get("id") else max(calls, default=0)
+                        if index not in calls and len(calls) == MAX_CALLS:
+                            continue
+                        slot = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                        slot["id"] = _str(call.get("id")) or slot["id"]
+                        function = _dict(call.get("function"))
+                        slot["name"] += _str(function.get("name"))
+                        arguments = function.get("arguments")
+                        slot["arguments"] += json.dumps(arguments) if isinstance(arguments, dict) else _str(arguments)
                         tokens += 1
-                timings = chunk.get("timings") or {}
-                if timings.get("predicted_per_second"):
+                timings = _dict(chunk.get("timings"))
+                if isinstance(timings.get("predicted_per_second"), (int, float)):
                     yield {"type": "usage", "tokens_per_second": float(timings["predicted_per_second"])}
         for index in sorted(calls):
             call = calls[index]
             try:
                 arguments = json.loads(call["arguments"] or "{}")
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 yield {"type": "error", "message": "The model produced a malformed tool call."}
                 continue
             yield {"type": "tool_call", "id": call["id"] or f"call_{index}", "name": call["name"],
@@ -109,3 +174,37 @@ class OpenAICompatible:
         elapsed = time.monotonic() - started
         if tokens and elapsed > 0:
             yield {"type": "usage", "tokens_per_second": tokens / elapsed, "estimated": True}
+
+
+class OwnServer(OpenAICompatible):
+    """The person's own server: every request goes through custom_endpoint's rules."""
+
+    status_messages = custom_endpoint.STATUS_MESSAGES
+
+    def __init__(self, base_url: str, api_key: str, model: str, *, allow_remote: bool, extra: dict | None = None) -> None:
+        super().__init__(base_url, api_key, model, extra=extra)
+        self.allow_remote = allow_remote
+
+    def chat(self, *args, **kwargs) -> Iterator[dict]:
+        try:
+            yield from super().chat(*args, **kwargs)
+        except custom_endpoint.EndpointError as error:
+            yield {"type": "error", "message": str(error)}
+
+    def _open(self, body: bytes):
+        reply = custom_endpoint.send(self.base_url, "/chat/completions", self.api_key, body,
+                                     allow_remote=self.allow_remote, timeout=custom_endpoint.CHAT_TIMEOUT)
+        if reply.status == 200:
+            return reply
+        with reply:
+            raise custom_endpoint.EndpointError(self._status_message(reply.status, reply))
+
+    def _status_message(self, code: int, response) -> str:
+        if code == 400:
+            try:
+                detail = response.body(65536, 5).decode("utf-8", "replace").lower()
+            except (OSError, http.client.HTTPException, custom_endpoint.EndpointError):
+                detail = ""
+            if "tool" in detail:
+                return "This model can't use Ari's tools. Choose another model on your server."
+        return self.status_messages.get(code, f"Your server answered with an error ({code}).")
