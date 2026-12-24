@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# mesa: Fedora's mesa-26.2.5-1.fc44.src.rpm with the Luma patch series in patches/mesa
+# mesa: Fedora's mesa-26.3.3-1.fc44.src.rpm with the Luma patch series in patches/mesa
 # (0000-luma-fedora-spec.patch adds the others and the .luma release).
 # Mesa builds with every CPU of the builder: it is far larger than the
 # packages the workflow's RPM_BUILD_NCPUS is sized for.
@@ -11,9 +11,9 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 # shellcheck disable=SC1091
 . "$repo_root/config/desktop/inputs.env"
 package=mesa
-srpm_name=mesa-26.2.5-1.fc44.src.rpm
-srpm_url=https://kojipkgs.fedoraproject.org/packages/mesa/26.2.5/1.fc44/src/mesa-26.2.5-1.fc44.src.rpm
-srpm_sha256=97ff8f530e7a484835d393b7c11adefec152e82c90a45a697f31e55ba43068ee
+srpm_name=mesa-26.3.3-1.fc44.src.rpm
+srpm_url=https://kojipkgs.fedoraproject.org/packages/mesa/26.3.3/1.fc44/src/mesa-26.3.3-1.fc44.src.rpm
+srpm_sha256=7101dea2fdeb10c685032e1d5b3c8ba389d8c2f27d9fabbf8817223f86036d0e
 
 for tool in cpio curl git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {
