@@ -33,6 +33,10 @@ without shutting down. Measured on a Fairphone 6 on a laptop's USB port
 When every system battery is at 2% or less and discharging, on mains power,
 for a minute, the guard powers off cleanly (logind PowerOff). A phone then
 comes back in charger mode (luma-charger.target) and charges.
+
+UPower also says 0% and "empty" for a battery whose level the kernel can't
+read, such as a fuel gauge that lost its model. The floor leaves those alone:
+at 0% it asks the kernel whether there is a level at all.
 """
 from __future__ import annotations
 
@@ -70,6 +74,24 @@ FLOOR_SECONDS = float(os.environ.get("LUMA_POWER_GUARD_FLOOR_SECONDS", "60"))
 #: UPower device Type and State values.
 TYPE_BATTERY = 2
 STATE_CHARGING, STATE_DISCHARGING, STATE_EMPTY = 1, 2, 3
+
+
+#: Where the kernel lists the batteries, and the attributes that hold a level.
+POWER_SUPPLIES = Path(os.environ.get("LUMA_POWER_GUARD_SYSFS", "/sys/class/power_supply"))
+LEVELS = ("capacity", "energy_now", "charge_now")
+
+
+def level_known(native_path: str, percentage: float) -> bool:
+    """Whether a 0% from UPower is a reading and not a missing one."""
+    if percentage > 0:
+        return True
+    for name in LEVELS:
+        try:
+            float((POWER_SUPPLIES / Path(native_path).name / name).read_text())
+            return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def state_path() -> Path:
@@ -299,7 +321,10 @@ class Bus:
                 continue
             if not self._get(target, "IsPresent"):
                 continue
-            found.append((float(self._get(target, "Percentage")), int(self._get(target, "State"))))
+            percentage = float(self._get(target, "Percentage"))
+            if not level_known(str(self._get(target, "NativePath")), percentage):
+                return []  # one unknown level: no verdict on the whole machine
+            found.append((percentage, int(self._get(target, "State"))))
         return found
 
     def check_floor(self, why: str) -> bool:

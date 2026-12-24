@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.23%{?dist}
+Release:        1.luma.24%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -422,6 +422,10 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Wed Dec 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.24
+- power-guard: the battery floor no longer powers off when the kernel can't
+  read the battery level. UPower reports that as 0%% and empty.
+
 * Tue Dec 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
 - power-guard: luma-vitals-power-guard is wanted by graphical.target.
   power-profiles-daemon is ordered after multi-user.target, so the guard
