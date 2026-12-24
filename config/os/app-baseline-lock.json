@@ -39,7 +39,12 @@
         "x86_64": "b2e99562dfd2621fc36e5985c86ad0eb02f7b8ed01956ae3c9f87bb62059e858"
       },
       "source_sha256": "51192da4caa8573b2b884177ebd28f89fe1f3f9aaf72bcb52242ac6b9efec780",
-      "version": "0.2.3"
+      "version": "0.2.3",
+      "pending": {
+        "reason": "Ari's provider sheet scrolls in a small window (ari_ui); rebuild and reseal after merge",
+        "expires": "2027-01-05",
+        "source_sha256": "6cd6c549a5e64bccbd3653b1a57efb4832246fcb186041da4a8c446fb74a01bd"
+      }
     },
     "org.projectluma.Calendar": {
       "commits": {
