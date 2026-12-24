@@ -25,6 +25,12 @@ def _children(widget):
         child = child.get_next_sibling()
 
 
+def _named(widget, name):
+    if widget.get_name() == name:
+        return widget
+    return next((found for child in _children(widget) if (found := _named(child, name)) is not None), None)
+
+
 def settle(window, seconds):
     """Run the loop, then measure the window's width watches now.
 
@@ -875,6 +881,24 @@ class FixtureRuntime(unittest.TestCase):
         self.assertIn("this server, 192.168.1.20", text)
         window._provider_add()
         self.assertEqual(window.daemon.call.call_args.args[:3], ("SetCustomModel", "(sb)", ("b", True)))
+
+    def test_own_server_sheet_keeps_its_title_and_buttons_in_a_small_window(self):
+        for width, height in ((920, 490), (460, 420), (1180, 740)):
+            with self.subTest(size=(width, height)):
+                window = self.own_window(**self.CONNECTED)
+                window.set_default_size(width, height)
+                settle(window, .2)
+                window.provider_sheet("own")
+                settle(window, .4)
+                body = _named(getattr(window.modal, "card", window.modal), "ari-provider-sheet-scroll")
+                sheet = body.get_parent()
+                for part in (sheet.get_first_child(), sheet.get_last_child(), window.connect_button):
+                    ok, bounds = part.compute_bounds(window)
+                    self.assertTrue(ok)
+                    self.assertGreaterEqual(bounds.get_y(), 0)
+                    self.assertLessEqual(bounds.get_y() + bounds.get_height(), window.get_height())
+                self.assertGreaterEqual(body.get_height(), 72)
+                window.close_sheet()
 
     def test_own_server_outside_home_says_so_and_a_changed_address_starts_over(self):
         window = self.own_window(**{**self.CONNECTED, "local": False, "host": "ai.example.test"})
