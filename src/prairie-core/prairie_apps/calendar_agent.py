@@ -16,6 +16,12 @@ was asleep or off are shown when it comes back. evolution-alarm-notify would
 also act on the same reminders (and draw its own GTK 3 notifications), so
 prairie-core-apps holds it off with a unit drop-in; see data/agents.
 
+On a phone or tablet a reminder also wakes the device from sleep: whenever the
+watcher plans its next look, the same time is armed as a system wake-up
+(org.projectluma.BackgroundWake1). The watcher always looks at midnight, to
+find the new day's reminders, so a sleeping phone wakes at least once a night.
+Computers stay asleep and show the reminder when they wake.
+
 On resume and when the network returns the agent re-checks the timers at once
 and asks each open calendar to refresh, since EDS's own refresh timers do not
 count time spent asleep.
@@ -39,6 +45,8 @@ gi.require_version("ICalGLib", "3.0")
 from gi.repository import ECal, EDataServer, GLib  # noqa: E402
 
 from .background_agent import Agent, AgentInfo, Notifier, configure_logging, launch_app  # noqa: E402
+from .clock_alarms import SystemWake  # noqa: E402
+from .connect_device import device_class  # noqa: E402
 
 LOG = logging.getLogger("prairie.calendar.agent")
 
@@ -107,9 +115,29 @@ def describe_time(start: int, end: int, now: float, *, all_day: bool) -> str:
     return f"Started at {clock}"
 
 
+class ReminderWatcher(ECal.ReminderWatcher):
+    """Says when it will look for reminders next, so the system can be awake then."""
+
+    __gtype_name__ = "LumaReminderWatcher"
+    scheduled = None
+
+    def do_schedule_timer(self, at_time: int) -> None:
+        ECal.ReminderWatcher.do_schedule_timer(self, at_time)
+        # Called with the watcher's lock held: answer from the main loop.
+        GLib.idle_add(self._scheduled, int(at_time))
+
+    def _scheduled(self, at_time: int) -> bool:
+        if self.scheduled is not None:
+            self.scheduled(at_time)
+        return GLib.SOURCE_REMOVE
+
+
 class CalendarReminders:
-    def __init__(self, *, clock=time.time) -> None:
+    def __init__(self, *, clock=time.time, system_wake=None) -> None:
         self.clock = clock
+        self.system_wake = system_wake
+        if system_wake is None and device_class() == "handheld":
+            self.system_wake = SystemWake(name=APP_ID)
         self.agent: Agent | None = None
         self.notifier: Notifier | None = None
         self.registry = None
@@ -124,7 +152,8 @@ class CalendarReminders:
         self.notifier = Notifier(agent.connection, APP_ID, "Calendar")
         self._load_shown()
         self.registry = EDataServer.SourceRegistry.new_sync(None)
-        self.watcher = ECal.ReminderWatcher.new(self.registry)
+        self.watcher = ReminderWatcher(registry=self.registry)
+        self.watcher.scheduled = self._arm_system_wake
         self._handlers = [self.watcher.connect("triggered", self._triggered),
                           self.watcher.connect("changed", self._changed)]
         # Reminders that became due while nobody was watching (logged out, or the
@@ -142,11 +171,18 @@ class CalendarReminders:
 
     def stop(self) -> None:
         if self.watcher is not None:
+            self.watcher.scheduled = None
             for handler in self._handlers:
                 self.watcher.disconnect(handler)
             self.watcher = None
         if self.notifier is not None:
             self.notifier.close()
+
+    def _arm_system_wake(self, at: int) -> None:
+        # Seconds before the time the device is awake anyway, and a wake-up
+        # already armed for it is left to elapse.
+        if self.system_wake is not None and at > self.clock() + 10:
+            self.system_wake.set(at)
 
     # -- reminders -------------------------------------------------------------
     def _triggered(self, _watcher, reminders, snoozed) -> None:
