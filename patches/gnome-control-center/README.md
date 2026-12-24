@@ -691,3 +691,6 @@ Other computers have no such rows. They write feedbackd's
 `max-haptic-strength` (0 is off; `org.gnome.Settings vibration-strength` keeps
 the strength to return to) and `org.gnome.shell.keyboard haptics`. The slider
 plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
+
+`0143-settings-battery-level-unknown.patch`: UPower's 0% for a level the kernel
+can't read is shown as unknown, and left out of the sidebar.
