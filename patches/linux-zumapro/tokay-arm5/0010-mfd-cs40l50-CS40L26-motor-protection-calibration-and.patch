@@ -1,0 +1,635 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:17:10 -0500
+Subject: [PATCH 10/13] mfd: cs40l50: CS40L26 motor protection, calibration and
+ strength
+
+Load the tuning of the protection and excursion limiter algorithms and do not
+run without it, attenuate on a weak battery as the vendor does, take the
+motor's calibration from the device tree and user space, sleep with the
+interrupt off.
+
+FF_GAIN sets the strength. Sine and rumble effects run at the motor's own
+resonance, up to 30 ms they use the factory click and tick waveforms.
+---
+ drivers/firmware/cirrus/cs_dsp.c       |  20 ++
+ drivers/input/misc/cs40l50-vibra.c     |  71 ++++++-
+ drivers/mfd/cs40l50-core.c             | 279 ++++++++++++++++++++++++-
+ include/linux/firmware/cirrus/cs_dsp.h |   2 +
+ include/linux/mfd/cs40l50.h            |  28 +++
+ 5 files changed, 393 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/firmware/cirrus/cs_dsp.c b/drivers/firmware/cirrus/cs_dsp.c
+index ac868b0ec..3ee20adce 100644
+--- a/drivers/firmware/cirrus/cs_dsp.c
++++ b/drivers/firmware/cirrus/cs_dsp.c
+@@ -2850,6 +2850,26 @@ int cs_dsp_power_up(struct cs_dsp *dsp,
+ }
+ EXPORT_SYMBOL_NS_GPL(cs_dsp_power_up, "FW_CS_DSP");
+ 
++/**
++ * cs_dsp_load_extra_coeff() - load a further coefficient file
++ * @dsp: pointer to DSP structure, powered up but not running
++ * @firmware: the coefficient file
++ * @filename: file name of the coefficient file, for messages
++ *
++ * Return: zero for success, a negative number on error.
++ */
++int cs_dsp_load_extra_coeff(struct cs_dsp *dsp, const struct firmware *firmware,
++			    const char *filename)
++{
++	guard(mutex)(&dsp->pwr_lock);
++
++	if (!dsp->booted || dsp->running)
++		return -EBUSY;
++
++	return cs_dsp_load_coeff(dsp, firmware, filename);
++}
++EXPORT_SYMBOL_NS_GPL(cs_dsp_load_extra_coeff, "FW_CS_DSP");
++
+ /**
+  * cs_dsp_power_down() - Powers-down the DSP
+  * @dsp: pointer to DSP structure
+diff --git a/drivers/input/misc/cs40l50-vibra.c b/drivers/input/misc/cs40l50-vibra.c
+index e7aa1c8cd..121031c41 100644
+--- a/drivers/input/misc/cs40l50-vibra.c
++++ b/drivers/input/misc/cs40l50-vibra.c
+@@ -45,6 +45,12 @@
+ #define CS40L26_BUZZ_LEVEL_MAX		0xFF
+ #define CS40L26_BUZZ_MAX_MS		10000
+ #define CS40L26_EFFECTS_MAX		8
++/* Factory wavetable: a crisp pulse with active braking beats a short sine */
++#define CS40L26_WAVE_CLICK		2
++#define CS40L26_WAVE_TICK		9
++#define CS40L26_TICK_MAX_MS		12
++#define CS40L26_CLICK_MAX_MS		30
++#define CS40L26_CLICK_TIMEOUT_MS	100
+ 
+ /* GPIO */
+ #define CS40L50_GPIO_NUM_MASK		GENMASK(14, 12)
+@@ -75,6 +81,8 @@ struct cs40l50_effect {
+ 	u32 index;
+ 	int buzz_slot;
+ 	int id;
++	u32 timeout;
++	u8 level;
+ };
+ 
+ /* Describes haptic interface of loaded DSP firmware */
+@@ -102,6 +110,21 @@ struct cs40l50_vibra {
+ 	struct list_head effect_head;
+ 	struct cs40l50_vibra_dsp dsp;
+ 	unsigned long buzz_slots;
++	struct cs40l50 *cs40l50;
++	u8 gain;
++};
++
++/* Attenuation in quarter decibels (Q21.2) for a strength in percent */
++static const u16 cs40l26_attenuation[101] = {
++	400, 160, 136, 122, 112, 104, 98, 92, 88, 84, 80, 77,
++	74, 71, 68, 66, 64, 62, 60, 58, 56, 54, 53, 51,
++	50, 48, 47, 45, 44, 43, 42, 41, 40, 39, 37, 36,
++	35, 35, 34, 33, 32, 31, 30, 29, 29, 28, 27, 26,
++	26, 25, 24, 23, 23, 22, 21, 21, 20, 20, 19, 18,
++	18, 17, 17, 16, 16, 15, 14, 14, 13, 13, 12, 12,
++	11, 11, 10, 10, 10, 9, 9, 8, 8, 7, 7, 6,
++	6, 6, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2,
++	1, 1, 1, 0, 0,
+ };
+ 
+ struct cs40l50_work {
+@@ -113,6 +136,8 @@ struct cs40l50_work {
+ 	u32 buzz_freq;
+ 	u32 buzz_level;
+ 	u32 buzz_duration;
++	u32 length;
++	int wave;
+ 	int count;
+ 	int error;
+ };
+@@ -374,7 +399,16 @@ static void cs40l50_add_worker(struct work_struct *work)
+ 		is_new = true;
+ 	}
+ 
+-	if (!work_data->custom_data) {
++	effect->level = 100;
++	effect->timeout = work_data->length;
++	if (!work_data->custom_data && work_data->wave) {
++		if (!is_new && effect->type == CS40L50_WVFRM_BANK_BUZZ)
++			clear_bit(effect->buzz_slot, &vib->buzz_slots);
++		effect->type = CS40L50_WVFRM_BANK_RAM;
++		effect->index = CS40L50_RAM_INDEX_START + work_data->wave;
++		effect->level = DIV_ROUND_UP(work_data->buzz_level * 100, CS40L26_BUZZ_LEVEL_MAX);
++		effect->timeout = CS40L26_CLICK_TIMEOUT_MS;
++	} else if (!work_data->custom_data) {
+ 		error = cs40l50_buzz_set(work_data, effect,
+ 					 !is_new && effect->type == CS40L50_WVFRM_BANK_BUZZ);
+ 		if (error)
+@@ -419,7 +453,10 @@ static int cs40l50_buzz_params(struct cs40l50_vibra *vib, struct ff_effect *effe
+ {
+ 	unsigned int level, period, length = effect->replay.length;
+ 
+-	work_data->buzz_freq = CS40L26_BUZZ_FREQ_HZ;
++	/* Resonance, where the motor needs the least drive */
++	work_data->buzz_freq = vib->cs40l50->cal[CS40L26_CAL_F0] >> CS40L26_F0_SHIFT;
++	if (!work_data->buzz_freq)
++		work_data->buzz_freq = CS40L26_BUZZ_FREQ_HZ;
+ 
+ 	switch (effect->type) {
+ 	case FF_RUMBLE:
+@@ -433,7 +470,8 @@ static int cs40l50_buzz_params(struct cs40l50_vibra *vib, struct ff_effect *effe
+ 		level = abs(effect->u.periodic.magnitude) >> 7;
+ 		period = clamp_t(unsigned int, effect->u.periodic.period,
+ 				 CS40L26_BUZZ_PERIOD_MIN_MS, CS40L26_BUZZ_PERIOD_MAX_MS);
+-		work_data->buzz_freq = 1000 / period;
++		if (effect->u.periodic.period)
++			work_data->buzz_freq = 1000 / period;
+ 		break;
+ 	default:
+ 		return -EINVAL;
+@@ -443,6 +481,12 @@ static int cs40l50_buzz_params(struct cs40l50_vibra *vib, struct ff_effect *effe
+ 		length = CS40L26_BUZZ_MAX_MS;
+ 
+ 	work_data->buzz_level = umin(level, CS40L26_BUZZ_LEVEL_MAX);
++	work_data->length = length;
++	work_data->wave = 0;
++	if (length <= CS40L26_TICK_MAX_MS)
++		work_data->wave = CS40L26_WAVE_TICK;
++	else if (length <= CS40L26_CLICK_MAX_MS)
++		work_data->wave = CS40L26_WAVE_CLICK;
+ 	/* The firmware counts buzz duration in 4 ms steps */
+ 	work_data->buzz_duration = DIV_ROUND_UP(length, 4);
+ 
+@@ -494,6 +538,7 @@ static int cs40l50_add(struct input_dev *dev, struct ff_effect *effect,
+ 		return PTR_ERR(work_data.custom_data);
+ 
+ 	work_data.custom_len = effect->u.periodic.custom_len;
++	work_data.length = effect->replay.length;
+ 	work_data.vib = vib;
+ 	work_data.effect = effect;
+ 	INIT_WORK_ONSTACK(&work_data.work, cs40l50_add_worker);
+@@ -520,8 +565,11 @@ static void cs40l50_start_worker(struct work_struct *work)
+ 	start_effect = cs40l50_find_effect(work_data->effect->id, &vib->effect_head);
+ 	if (start_effect && vib->dsp.timeout_reg)
+ 		regmap_write(vib->regmap, vib->dsp.timeout_reg,
+-			     work_data->effect->replay.length);
+-
++			     start_effect->timeout);
++	if (start_effect && vib->cs40l50->attn_reg)
++		regmap_write(vib->regmap, vib->cs40l50->attn_reg,
++			     cs40l26_attenuation[vib->gain * start_effect->level *
++						 vib->cs40l50->gain_limit / 10000]);
+ 	if (start_effect) {
+ 		while (--work_data->count >= 0) {
+ 			vib->dsp.write(vib->dev, vib->regmap, start_effect->index);
+@@ -577,6 +625,14 @@ static int cs40l50_playback(struct input_dev *dev, int effect_id, int val)
+ 	return 0;
+ }
+ 
++/* Takes effect with the next playback */
++static void cs40l50_set_gain(struct input_dev *dev, u16 gain)
++{
++	struct cs40l50_vibra *vib = input_get_drvdata(dev);
++
++	vib->gain = DIV_ROUND_UP(gain * 100, 0xFFFF);
++}
++
+ static void cs40l50_erase_worker(struct work_struct *work)
+ {
+ 	struct cs40l50_work *work_data = container_of(work, struct cs40l50_work, work);
+@@ -662,6 +718,8 @@ static int cs40l50_vibra_probe(struct platform_device *pdev)
+ 	vib->dev = cs40l50->dev;
+ 	vib->regmap = cs40l50->regmap;
+ 	vib->dsp = cs40l50_dsp;
++	vib->cs40l50 = cs40l50;
++	vib->gain = 100;
+ 
+ 	vib->input = devm_input_allocate_device(vib->dev);
+ 	if (!vib->input)
+@@ -686,6 +744,7 @@ static int cs40l50_vibra_probe(struct platform_device *pdev)
+ 		input_set_capability(vib->input, EV_FF, FF_SINE);
+ 		input_set_capability(vib->input, EV_FF, FF_RUMBLE);
+ 		input_set_capability(vib->input, EV_FF, FF_CONSTANT);
++		input_set_capability(vib->input, EV_FF, FF_GAIN);
+ 	}
+ 
+ 	error = input_ff_create(vib->input, cs40l50->variant->type == CS40L26 ?
+@@ -698,6 +757,8 @@ static int cs40l50_vibra_probe(struct platform_device *pdev)
+ 	vib->input->ff->upload = cs40l50_add;
+ 	vib->input->ff->playback = cs40l50_playback;
+ 	vib->input->ff->erase = cs40l50_erase;
++	if (cs40l50->variant->type == CS40L26)
++		vib->input->ff->set_gain = cs40l50_set_gain;
+ 
+ 	INIT_LIST_HEAD(&vib->effect_head);
+ 
+diff --git a/drivers/mfd/cs40l50-core.c b/drivers/mfd/cs40l50-core.c
+index f26dfc305..7a3e63987 100644
+--- a/drivers/mfd/cs40l50-core.c
++++ b/drivers/mfd/cs40l50-core.c
+@@ -16,6 +16,7 @@
+ #include <linux/pm_runtime.h>
+ #include <linux/property.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/sysfs.h>
+ 
+ static const struct mfd_cell cs40l50_devs[] = {
+ 	{ .name = "cs40l50-codec", },
+@@ -634,6 +635,8 @@ static int cs40l26_check_id(struct cs40l50 *cs40l50)
+ 	return 0;
+ }
+ 
++static const struct attribute_group cs40l26_group;
++
+ static int cs40l26_init(struct cs40l50 *cs40l50)
+ {
+ 	struct regmap *regmap = cs40l50->regmap;
+@@ -665,10 +668,24 @@ static int cs40l26_init(struct cs40l50 *cs40l50)
+ 
+ 	device_property_read_u32(cs40l50->dev, "cirrus,bst-ipk-microamp", &cs40l50->bst_ipk_ua);
+ 	device_property_read_u32(cs40l50->dev, "cirrus,bst-ctl-microvolt", &cs40l50->bst_ctl_uv);
++	device_property_read_u32(cs40l50->dev, "cirrus,vpbr-thld-uv", &cs40l50->vpbr_thld_uv);
++	device_property_read_u32(cs40l50->dev, "cirrus,f0-default", &cs40l50->cal[CS40L26_CAL_F0]);
++	device_property_read_u32(cs40l50->dev, "cirrus,redc-default",
++				 &cs40l50->cal[CS40L26_CAL_REDC]);
++	cs40l50->gain_limit = 100;
++
++	ret = devm_device_add_group(cs40l50->dev, &cs40l26_group);
++	if (ret)
++		return ret;
+ 
+ 	return 0;
+ }
+ 
++static const char * const cs40l26_tuning[] = {
++	"cs40l26-svc.bin",
++	"cs40l26-dvl.bin",
++};
++
+ static int cs40l26_load(struct cs40l50 *cs40l50)
+ {
+ 	bool b2 = cs40l50->revid >= CS40L26_REVID_B2;
+@@ -709,8 +726,32 @@ static int cs40l26_load(struct cs40l50 *cs40l50)
+ 	if (ret)
+ 		return ret;
+ 
+-	return cs_dsp_power_up(&cs40l50->dsp, cs40l50->fw, CS40L26_FW,
+-			       cs40l50->bin, CS40L26_WT, "cs40l26");
++	ret = cs_dsp_power_up(&cs40l50->dsp, cs40l50->fw, CS40L26_FW,
++			      cs40l50->bin, CS40L26_WT, "cs40l26");
++	if (ret)
++		return ret;
++
++	/* Tuning of the speaker-style protection and of the excursion limiter */
++	for (i = 0; i < ARRAY_SIZE(cs40l26_tuning); i++) {
++		const struct firmware *fw;
++
++		ret = firmware_request_nowarn(&fw, cs40l26_tuning[i], dev);
++		if (ret) {
++			dev_err(dev, "Motor protection file %s is missing\n", cs40l26_tuning[i]);
++			goto err_power;
++		}
++
++		ret = cs_dsp_load_extra_coeff(&cs40l50->dsp, fw, cs40l26_tuning[i]);
++		release_firmware(fw);
++		if (ret)
++			goto err_power;
++	}
++
++	return 0;
++
++err_power:
++	cs_dsp_power_down(&cs40l50->dsp);
++	return ret;
+ }
+ 
+ static const struct reg_sequence cs40l26_a1_errata[] = {
+@@ -772,6 +813,206 @@ static int cs40l26_boost_config(struct cs40l50 *cs40l50)
+ 	return 0;
+ }
+ 
++static int cs40l26_wseq_update(struct cs40l50 *cs40l50, u32 reg, u32 mask, u32 bits)
++{
++	u32 val;
++	int ret;
++
++	ret = regmap_read(cs40l50->regmap, reg, &val);
++	if (ret)
++		return ret;
++
++	val = (val & ~mask) | bits;
++
++	ret = regmap_write(cs40l50->regmap, reg, val);
++	if (ret)
++		return ret;
++
++	return cs_dsp_wseq_write(&cs40l50->dsp, &cs40l50->wseqs[CS40L50_PWR_ON], reg, val,
++				 CS_DSP_WSEQ_FULL, true);
++}
++
++/* Attenuate instead of pulling a weak battery below the threshold */
++static int cs40l26_brownout_config(struct cs40l50 *cs40l50)
++{
++	int ret;
++
++	if (device_property_present(cs40l50->dev, "cirrus,bst-dcm-disable")) {
++		ret = cs40l26_wseq_update(cs40l50, CS40L26_BST_DCM_CTL, CS40L26_BST_DCM_EN, 0);
++		if (ret)
++			return ret;
++	}
++
++	if (cs40l50->vpbr_thld_uv < 2497000 || cs40l50->vpbr_thld_uv > 3874000)
++		return 0;
++
++	ret = cs40l26_wseq_update(cs40l50, CS40L26_BLOCK_ENABLES2, 0, CS40L26_VPBR_EN);
++	if (ret)
++		return ret;
++
++	return cs40l26_wseq_update(cs40l50, CS40L26_VPBR_CONFIG, (u32)~CS40L26_VPBR_KEEP,
++				   CS40L26_VPBR_DYNAMICS |
++				   (cs40l50->vpbr_thld_uv / 47000 - 51));
++}
++
++static const struct {
++	const char *ctl;
++	u32 min;
++	u32 max;
++} cs40l26_cal_ctls[CS40L26_NUM_CAL] = {
++	/* 100 to 200 Hz */
++	[CS40L26_CAL_F0]   = { "F0_OTP_STORED", 100 << CS40L26_F0_SHIFT, 200 << CS40L26_F0_SHIFT },
++	[CS40L26_CAL_REDC] = { "REDC_OTP_STORED", 0x34000, 0xD0000 },
++	[CS40L26_CAL_Q]    = { "Q_STORED", 0x10000, 0x7FFFFF },
++};
++
++static int cs40l26_cal_config(struct cs40l50 *cs40l50)
++{
++	int i, ret;
++
++	for (i = 0; i < CS40L26_NUM_CAL; i++) {
++		ret = cs40l50_ctl_reg(cs40l50, cs40l26_cal_ctls[i].ctl, CS40L26_VIBEGEN_ALGO,
++				      &cs40l50->cal_reg[i]);
++		if (ret)
++			return ret;
++
++		if (!cs40l50->cal[i])
++			continue;
++
++		ret = regmap_write(cs40l50->regmap, cs40l50->cal_reg[i], cs40l50->cal[i]);
++		if (ret)
++			return ret;
++	}
++
++	ret = cs40l50_ctl_reg(cs40l50, "RE_EST_STATUS", CS40L26_SVC_ALGO, &cs40l50->svc_re_reg);
++	if (!ret)
++		ret = cs40l50_ctl_reg(cs40l50, "ERROR_STATUS", CS40L26_SVC_ALGO,
++				      &cs40l50->svc_err_reg);
++	if (ret)
++		return ret;
++
++	return cs40l50_ctl_reg(cs40l50, "SOURCE_ATTENUATION", CS40L26_EXT_ALGO,
++			       &cs40l50->attn_reg);
++}
++
++static ssize_t cs40l26_cal_show(struct device *dev, char *buf, int i)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%#x\n", cs40l50->cal[i]);
++}
++
++static ssize_t cs40l26_cal_store(struct device *dev, const char *buf, size_t count, int i)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++	u32 val;
++	int ret;
++
++	ret = kstrtou32(buf, 0, &val);
++	if (ret)
++		return ret;
++
++	if (val < cs40l26_cal_ctls[i].min || val > cs40l26_cal_ctls[i].max)
++		return -ERANGE;
++
++	cs40l50->cal[i] = val;
++	/* The firmware takes the stored values as soon as it runs */
++	if (!cs40l50->attn_reg)
++		return count;
++
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		return ret;
++
++	ret = regmap_write(cs40l50->regmap, cs40l50->cal_reg[i], val);
++	pm_runtime_put_autosuspend(dev);
++
++	return ret ?: count;
++}
++
++#define CS40L26_CAL_ATTR(_name, _i)							\
++static ssize_t _name##_show(struct device *dev, struct device_attribute *attr,		\
++			    char *buf)							\
++{											\
++	return cs40l26_cal_show(dev, buf, _i);						\
++}											\
++static ssize_t _name##_store(struct device *dev, struct device_attribute *attr,		\
++			     const char *buf, size_t count)				\
++{											\
++	return cs40l26_cal_store(dev, buf, count, _i);					\
++}											\
++static DEVICE_ATTR_RW(_name)
++
++CS40L26_CAL_ATTR(f0_stored, CS40L26_CAL_F0);
++CS40L26_CAL_ATTR(redc_stored, CS40L26_CAL_REDC);
++CS40L26_CAL_ATTR(q_stored, CS40L26_CAL_Q);
++
++static ssize_t gain_limit_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", cs40l50->gain_limit);
++}
++
++/* Percent of full scale that an effect at full strength may reach */
++static ssize_t gain_limit_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++	u32 val;
++	int ret;
++
++	ret = kstrtou32(buf, 0, &val);
++	if (ret)
++		return ret;
++
++	if (val > 100)
++		return -ERANGE;
++
++	cs40l50->gain_limit = val;
++
++	return count;
++}
++static DEVICE_ATTR_RW(gain_limit);
++
++/* What the protection algorithm measured: coil resistance estimate and error flags */
++static ssize_t protection_status_show(struct device *dev, struct device_attribute *attr,
++				      char *buf)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++	u32 re, err, eint;
++	int ret;
++
++	if (!cs40l50->attn_reg)
++		return -ENODATA;
++
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		return ret;
++
++	ret = regmap_read(cs40l50->regmap, cs40l50->svc_re_reg, &re);
++	if (!ret)
++		ret = regmap_read(cs40l50->regmap, cs40l50->svc_err_reg, &err);
++	if (!ret)
++		ret = regmap_read(cs40l50->regmap, CS40L26_IRQ1_EINT_1, &eint);
++	pm_runtime_put_autosuspend(dev);
++
++	return ret ?: sysfs_emit(buf, "re %#x error %#x eint1 %#x\n", re, err, eint);
++}
++static DEVICE_ATTR_RO(protection_status);
++
++static struct attribute *cs40l26_attrs[] = {
++	&dev_attr_f0_stored.attr,
++	&dev_attr_redc_stored.attr,
++	&dev_attr_q_stored.attr,
++	&dev_attr_gain_limit.attr,
++	&dev_attr_protection_status.attr,
++	NULL
++};
++static const struct attribute_group cs40l26_group = {
++	.attrs = cs40l26_attrs,
++};
++
+ static int cs40l26_post_run(struct cs40l50 *cs40l50)
+ {
+ 	struct cs_dsp_wseq *pwr_on = &cs40l50->wseqs[CS40L50_PWR_ON];
+@@ -903,6 +1144,14 @@ static int cs40l26_post_run(struct cs40l50 *cs40l50)
+ 	if (ret)
+ 		return ret;
+ 
++	ret = cs40l26_brownout_config(cs40l50);
++	if (ret)
++		return ret;
++
++	ret = cs40l26_cal_config(cs40l50);
++	if (ret)
++		return ret;
++
+ 	/* Interrupt masks survive hibernation only through the power-on sequence */
+ 	ret = regmap_read(regmap, CS40L26_IRQ1_MASK_1, &val);
+ 	if (ret)
+@@ -1063,7 +1312,33 @@ static int cs40l50_runtime_resume(struct device *dev)
+ 	return cs40l50_dsp_write(dev, cs40l50->regmap, CS40L50_PREVENT_HIBER);
+ }
+ 
++/* The bus is gone before the interrupt line is, so silence it first */
++static int cs40l50_system_suspend(struct device *dev)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++	int ret;
++
++	disable_irq(cs40l50->irq);
++	ret = pm_runtime_force_suspend(dev);
++	if (ret)
++		enable_irq(cs40l50->irq);
++
++	return ret;
++}
++
++static int cs40l50_system_resume(struct device *dev)
++{
++	struct cs40l50 *cs40l50 = dev_get_drvdata(dev);
++	int ret;
++
++	ret = pm_runtime_force_resume(dev);
++	enable_irq(cs40l50->irq);
++
++	return ret;
++}
++
+ EXPORT_GPL_DEV_PM_OPS(cs40l50_pm_ops) = {
++	SYSTEM_SLEEP_PM_OPS(cs40l50_system_suspend, cs40l50_system_resume)
+ 	RUNTIME_PM_OPS(cs40l50_runtime_suspend, cs40l50_runtime_resume, NULL)
+ };
+ 
+diff --git a/include/linux/firmware/cirrus/cs_dsp.h b/include/linux/firmware/cirrus/cs_dsp.h
+index 4e3baa557..a33bc2be6 100644
+--- a/include/linux/firmware/cirrus/cs_dsp.h
++++ b/include/linux/firmware/cirrus/cs_dsp.h
+@@ -230,6 +230,8 @@ int cs_dsp_power_up(struct cs_dsp *dsp,
+ 		    const struct firmware *wmfw_firmware, const char *wmfw_filename,
+ 		    const struct firmware *coeff_firmware, const char *coeff_filename,
+ 		    const char *fw_name);
++int cs_dsp_load_extra_coeff(struct cs_dsp *dsp, const struct firmware *firmware,
++			    const char *filename);
+ void cs_dsp_power_down(struct cs_dsp *dsp);
+ int cs_dsp_run(struct cs_dsp *dsp);
+ void cs_dsp_stop(struct cs_dsp *dsp);
+diff --git a/include/linux/mfd/cs40l50.h b/include/linux/mfd/cs40l50.h
+index 59826f49b..a6a8808e6 100644
+--- a/include/linux/mfd/cs40l50.h
++++ b/include/linux/mfd/cs40l50.h
+@@ -121,6 +121,14 @@ enum cs40l50_wseqs {
+ #define CS40L26_REFCLK_INPUT		0x2C04
+ #define CS40L26_PLL_OPEN_LOOP		BIT(11)
+ #define CS40L26_PLL_REFCLK_DETECT_0	0x2C28
++#define CS40L26_BLOCK_ENABLES2		0x201C
++#define CS40L26_VPBR_EN			BIT(12)
++#define CS40L26_BST_DCM_CTL		0x381C
++#define CS40L26_BST_DCM_EN		BIT(0)
++#define CS40L26_VPBR_CONFIG		0x6404
++#define CS40L26_VPBR_KEEP		GENMASK(31, 24)
++/* Release 5, wait 1, attack rate 2, attack step 1, 9 dB at most: vendor defaults */
++#define CS40L26_VPBR_DYNAMICS		0x00AA1900
+ #define CS40L26_VBST_CTL_1		0x3800
+ #define CS40L26_VBST_CTL_2		0x3804
+ #define CS40L26_BST_CTL_LIM_EN		BIT(2)
+@@ -170,6 +178,8 @@ enum cs40l50_wseqs {
+ #define CS40L26_PM_ALGO			0x4F206
+ #define CS40L26_MAILBOX_ALGO		0x4F203
+ #define CS40L26_BUZZGEN_ALGO		0x4F202
++#define CS40L26_EXT_ALGO		0x4013C
++#define CS40L26_SVC_ALGO		0x4F207
+ #define CS40L26_VIBEGEN_ALGO		0x400BD
+ 
+ #define CS40L26_STATE_SHUTDOWN		1
+@@ -187,6 +197,16 @@ enum cs40l50_type {
+ 	CS40L26,
+ };
+ 
++enum cs40l26_cal {
++	CS40L26_CAL_F0,
++	CS40L26_CAL_REDC,
++	CS40L26_CAL_Q,
++	CS40L26_NUM_CAL,
++};
++
++/* F0 is stored in Q10.14 Hz */
++#define CS40L26_F0_SHIFT		14
++
+ struct cs40l50;
+ struct mfd_cell;
+ 
+@@ -234,6 +254,14 @@ struct cs40l50 {
+ 	u32 buzz_reg;
+ 	u32 bst_ipk_ua;
+ 	u32 bst_ctl_uv;
++	u32 vpbr_thld_uv;
++	/* Motor calibration, device tree defaults until user space stores this unit's */
++	u32 cal[CS40L26_NUM_CAL];
++	u32 cal_reg[CS40L26_NUM_CAL];
++	u32 attn_reg;
++	u32 svc_re_reg;
++	u32 svc_err_reg;
++	u32 gain_limit;
+ };
+ 
+ int cs40l50_ctl_reg(struct cs40l50 *cs40l50, const char *name, unsigned int alg, u32 *reg);

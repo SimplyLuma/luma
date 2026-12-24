@@ -159,3 +159,20 @@ Tests: `CONFIG_BATTERY_MAX77779_KUNIT_TEST` (a register model of the gauge).
 - System suspend: the six fixes of `luma/comet-sleep` (PCIe links, USB PHY, power domains, charger poll, watchdog).
   Suspend itself is still masked on the command line.
 - Modem: a crashed CP goes offline and is reported instead of being nudged for two minutes.
+
+## arm5 (test only so far)
+
+`build-tokay-arm5-dev.sh` = arm4 on kernel branch `luma/tokay-arm5` (`luma/tokay-arm4` + `patches/linux-zumapro/tokay-arm5`),
+without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup is missing.
+
+- Alarms: the main PMIC is an S2MPG14 on SPI 74 with its own register map; before, no RTC alarm fired. The clock is
+  written back to the PMIC.
+- Sleep: the modem driver rang a doorbell on the PCIe link after the root complex had powered its PHY off (hard lockup
+  in `s5xxx_suspend_noirq`). It now suspends before the root complex and parks the link itself, and the PCI core keeps
+  its hands off the parked endpoint. UFS goes to level 5, its link did not leave hibern8.
+- `system/luma-tokay-sleep-guard.sh`: two failed wakes in a row and the next boot keeps sleep off and says so.
+- Vibration: CS40L26A at 0x43 on `hsi2c_9`. The driver does not run the motor without the protection (`svc`) and
+  limiter (`dvl`) tuning. The initramfs carries `cs40l26.wmfw`, `cs40l26.bin`, `cs40l26-svc.bin` and `cs40l26-dvl.bin`
+  in `usr/lib/firmware`, taken from this phone's own vendor image: Comet's `.bin` files are tuned for another motor.
+  `luma-tokay-haptics.sh` reads the factory calibration from persist (read only) and hands it to the driver;
+  `google,tokay.json` is feedbackd's theme for this phone.

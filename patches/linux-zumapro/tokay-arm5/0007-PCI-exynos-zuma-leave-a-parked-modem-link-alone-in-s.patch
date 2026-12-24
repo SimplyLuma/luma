@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: luma <luma@luma.invalid>
 Date: Thu, 24 Dec 2026 00:48:02 -0500
-Subject: [PATCH 7/7] PCI: exynos: zuma: leave a parked modem link alone in
+Subject: [PATCH 07/13] PCI: exynos: zuma: leave a parked modem link alone in
  system sleep
 
 The modem link is normally parked before suspend_noirq. Tearing it down again

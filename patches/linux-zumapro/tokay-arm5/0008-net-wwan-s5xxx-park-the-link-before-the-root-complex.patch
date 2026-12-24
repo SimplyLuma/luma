@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:17:10 -0500
+Subject: [PATCH 08/13] net: wwan: s5xxx: park the link before the root complex
+ suspends
+
+The root complex parked the modem link in suspend_noirq, then the modem's own
+callback, unaware of it, rang a doorbell on the powered-off PHY with interrupts
+off: hard lockup, the phone hung going to sleep. Order the two with a device
+link and let the modem driver park its link itself.
+
+The PCI core saved the endpoint's configuration through the parked link, all
+ones, and the first relink after sleep restored that. Keep it away from the
+endpoint and its root port, the driver sets both up on every relink.
+---
+ drivers/net/wwan/s5xxx_modem.c          | 39 +++++++++++++++++++++++++
+ drivers/pci/controller/dwc/pci-exynos.c |  2 +-
+ 2 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wwan/s5xxx_modem.c b/drivers/net/wwan/s5xxx_modem.c
+index 625fe0007..931913020 100644
+--- a/drivers/net/wwan/s5xxx_modem.c
++++ b/drivers/net/wwan/s5xxx_modem.c
+@@ -1123,6 +1123,16 @@ static void s5xxx_cp_wakelock_check(struct s5xxx_modem *sm)
+ 	dev_dbg(sm->dev, "CP wakelock %s\n", held ? "held" : "released");
+ }
+ 
++/* Keep the PCI core's system sleep callbacks away from the modem's link. */
++static void s5xxx_set_pci_syscore(struct s5xxx_modem *sm, bool val)
++{
++	struct pci_dev *rp = pci_upstream_bridge(sm->pdev);
++
++	dev_pm_syscore_device(&sm->pdev->dev, val);
++	if (rp)
++		dev_pm_syscore_device(&rp->dev, val);
++}
++
+ static void s5xxx_relink_restore(struct s5xxx_modem *sm)
+ {
+ 	pci_set_power_state(sm->pdev, PCI_D0);
+@@ -5619,6 +5629,17 @@ static int s5xxx_probe(struct platform_device *pdev)
+ 	}
+ 	dev_info(dev, "CP endpoint %s\n", pci_name(sm->pdev));
+ 
++	/*
++	 * This driver rings doorbells through the root complex until its own
++	 * suspend callback has parked the link, so it has to go first.  The
++	 * endpoint and its root port belong to this driver, too: the PCI core
++	 * would save their configuration from a parked link (all ones) and the
++	 * next relink would restore that.
++	 */
++	if (!device_link_add(dev, sm->rc_dev, DL_FLAG_AUTOREMOVE_CONSUMER))
++		dev_warn(dev, "no device link to the root complex\n");
++	s5xxx_set_pci_syscore(sm, true);
++
+ 	/*
+ 	 * FULL CP power cycle (vendor gpio_power_offon_cp): genuinely powers the
+ 	 * CP down and up so a crashed / self-reset MAIN is back in its boot ROM,
+@@ -5864,6 +5885,7 @@ static int s5xxx_probe(struct platform_device *pdev)
+ err_disable:
+ 	pci_disable_device(sm->pdev);
+ err_pci:
++	s5xxx_set_pci_syscore(sm, false);
+ 	pci_dev_put(sm->pdev);
+ err_fw:
+ 	release_firmware(sm->pbl);
+@@ -5925,6 +5947,7 @@ static void s5xxx_remove(struct platform_device *pdev)
+ 	release_firmware(sm->pbl);
+ 	pci_free_irq_vectors(sm->pdev);
+ 	pci_disable_device(sm->pdev);
++	s5xxx_set_pci_syscore(sm, false);
+ 	pci_dev_put(sm->pdev);
+ 	put_device(sm->rc_dev);
+ }
+@@ -5943,6 +5966,8 @@ static void s5xxx_remove(struct platform_device *pdev)
+ static int s5xxx_suspend_noirq(struct device *dev)
+ {
+ 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
++	unsigned long flags;
++	bool park;
+ 
+ 	if (gpiod_get_value(sm->cp2ap_wakeup)) {
+ 		dev_info(dev, "CP requests PCIe, aborting system suspend\n");
+@@ -5952,6 +5977,20 @@ static int s5xxx_suspend_noirq(struct device *dev)
+ 	if (ap_awake)
+ 		s5xxx_ap_status_update(sm, S5XXX_IPC_PDA_ACTIVE, false, S5XXX_DB_ACTIVE);
+ 	s5xxx_publish_kernel_time(sm);
++
++	/*
++	 * The worker that parks an idle link is frozen by now.  Park it here, so
++	 * that link_up is false from the moment the PHY goes off: a doorbell on
++	 * an isolated PHY stalls the CPU for good.  From here on the CP asks for
++	 * the link with CP2AP_WAKEUP, which wakes the system.
++	 */
++	spin_lock_irqsave(&sm->lock, flags);
++	park = sm->link_up;
++	sm->link_up = false;
++	spin_unlock_irqrestore(&sm->lock, flags);
++	if (park)
++		zumapro_pcie_modem_link_down(sm->rc_dev);
++
+ 	return zumapro_pcie_modem_set_ap_active(sm->rc_dev, false);
+ }
+ 
+diff --git a/drivers/pci/controller/dwc/pci-exynos.c b/drivers/pci/controller/dwc/pci-exynos.c
+index 19ad08983..3bd59f5bc 100644
+--- a/drivers/pci/controller/dwc/pci-exynos.c
++++ b/drivers/pci/controller/dwc/pci-exynos.c
+@@ -2124,7 +2124,7 @@ int zumapro_pcie_modem_link_active(struct device *rc_dev)
+ {
+ 	struct exynos_pcie *ep = zumapro_pcie_from_dev(rc_dev);
+ 
+-	if (!ep)
++	if (!ep || ep->cp_phy_off)
+ 		return 0;
+ 	return exynos_zuma_pcie_link_up(&ep->pci) ? 1 : 0;
+ }

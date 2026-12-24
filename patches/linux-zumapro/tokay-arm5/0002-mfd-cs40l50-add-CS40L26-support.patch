@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: luma <luma@luma.invalid>
 Date: Sat, 31 Oct 2026 22:31:49 -0400
-Subject: [PATCH 2/7] mfd: cs40l50: add CS40L26 support
+Subject: [PATCH 02/13] mfd: cs40l50: add CS40L26 support
 
 The CS40L26 is the CS40L50 predecessor: same HALO DSP memory map, same
 mailbox command set and write sequences, so cs_dsp loads its firmware

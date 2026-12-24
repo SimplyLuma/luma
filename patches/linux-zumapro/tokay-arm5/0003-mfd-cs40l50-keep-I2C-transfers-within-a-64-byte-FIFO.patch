@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: luma <luma@luma.invalid>
 Date: Sat, 31 Oct 2026 22:31:49 -0400
-Subject: [PATCH 3/7] mfd: cs40l50: keep I2C transfers within a 64-byte FIFO
+Subject: [PATCH 03/13] mfd: cs40l50: keep I2C transfers within a 64-byte FIFO
 
 cs_dsp writes firmware regions of up to 20 KiB in one raw write, which the
 Exynos HSI2C fails with -ETIMEDOUT. regmap-i2c only takes transfer limits

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: luma <luma@luma.invalid>
 Date: Thu, 24 Dec 2026 00:25:55 -0500
-Subject: [PATCH 5/7] mfd: sec: give the S2MPG14 its own interrupt layout
+Subject: [PATCH 05/13] mfd: sec: give the S2MPG14 its own interrupt layout
 
 The S2MPG14 was driven with the S2MPG10 register map. Its interrupt masks sit one
 register lower, there are five of them, and common register 0x02 is a virtual GPIO

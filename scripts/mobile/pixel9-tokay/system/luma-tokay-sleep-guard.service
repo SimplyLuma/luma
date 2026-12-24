@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 9: keep sleep off after two failed wakes
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-logind.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/lib/luma-tokay/sleep-guard.sh boot

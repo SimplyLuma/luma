@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:17:10 -0500
+Subject: [PATCH 09/13] scsi: ufs: exynos: zuma: power the device down in
+ system sleep
+
+The link does not leave hibern8 after system sleep (hibern8 exit failed on
+every resume). With level 5 the device and the link start again cleanly.
+---
+ drivers/ufs/host/ufs-exynos.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
+index bf3a204ce..d69ecd05c 100644
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -261,6 +261,12 @@ static int zuma_ufs_drv_init(struct exynos_ufs *ufs)
+ 	reg = hci_readl(ufs, HCI_IOP_ACG_DISABLE);
+ 	hci_writel(ufs, reg & (~HCI_IOP_ACG_DISABLE_EN), HCI_IOP_ACG_DISABLE);
+ 
++	/*
++	 * The link does not come back from hibern8 after system sleep; power the
++	 * device and the link down instead and start both again on resume.
++	 */
++	ufs->hba->spm_lvl = UFS_PM_LVL_5;
++
+ 	return exynos_ufs_shareability(ufs);
+ }
+ 

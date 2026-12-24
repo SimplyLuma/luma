@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 9: mark the time asleep
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/lib/luma-tokay/sleep-guard.sh enter
+ExecStop=/var/lib/luma-tokay/sleep-guard.sh leave

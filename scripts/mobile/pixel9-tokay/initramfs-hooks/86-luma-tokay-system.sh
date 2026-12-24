@@ -18,6 +18,19 @@ for w in ims aoc-audio; do
 	ln -sfn ../luma-tokay-$w-watchdog.service $e/systemd/system/multi-user.target.wants/luma-tokay-$w-watchdog.service
 done
 [ -d $e/dconf/db/luma.d ] && put $d/20-luma-tokay-frames $e/dconf/db/luma.d/20-luma-tokay-frames 0644
+# Vibration: calibration and udev rule, and the theme feedbackd picks by device
+put $d/71-luma-tokay-haptics.rules $e/udev/rules.d/71-luma-tokay-haptics.rules 0644
+put $d/luma-tokay-haptics.service $e/systemd/system/luma-tokay-haptics.service 0644
+put $d/luma-tokay-haptics.sh /sysroot/var/lib/luma-tokay/haptics.sh 0755
+put $d/google,tokay.json /sysroot/var/usrlocal/share/feedbackd/themes/google,tokay.json 0644
+# Sleep: off again after two failed wakes
+put $d/luma-tokay-sleep-guard.sh /sysroot/var/lib/luma-tokay/sleep-guard.sh 0755
+for u in guard notify mark; do
+	w=multi-user; [ $u = mark ] && w=sleep
+	put $d/luma-tokay-sleep-$u.service $e/systemd/system/luma-tokay-sleep-$u.service 0644
+	mkdir -p $e/systemd/system/$w.target.wants
+	ln -sfn ../luma-tokay-sleep-$u.service $e/systemd/system/$w.target.wants/luma-tokay-sleep-$u.service
+done
 put $d/update.conf $e/luma/update.conf 0644
 echo "luma-tokay: device files installed" > /dev/kmsg
 exit 0
