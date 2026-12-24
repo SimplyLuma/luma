@@ -684,3 +684,10 @@ Behaviour switch for shell-state `shelf-auto-hide` (`autoHide`, left out on a
 phone), and Desktop border on the Windows page gains "Maximized windows fill
 the screen" (`maxFill` <-> `maximized-fill-screen`) under Border size,
 insensitive while the border is off. Rows are left out without the key.
+`0140-lumaui-vibration-on-sound.patch`: Sound gains a Vibration switch, a
+Strength slider and "Vibrate when typing" where udev lists an input device
+with FEEDBACKD_TYPE=vibra, the property feedbackd itself opens its motor by.
+Other computers have no such rows. They write feedbackd's
+`max-haptic-strength` (0 is off; `org.gnome.Settings vibration-strength` keeps
+the strength to return to) and `org.gnome.shell.keyboard haptics`. The slider
+plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
