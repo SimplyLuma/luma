@@ -6,6 +6,7 @@
 #include "profile-cache.h"
 #include "lpac-client.h"
 #include "native-terminal-client.h"
+#include "sit-terminal-client.h"
 #include <gio/gunixfdlist.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -101,11 +102,11 @@ static void sender_changed(GDBusConnection *connection,const char *sender_name,c
 #ifdef LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY
   g_mutex_lock(&candidate_enable_lock);
   if((candidate_enable_sender&&!g_strcmp0(name,candidate_enable_sender)&&!*new_owner)||
-     (g_str_equal(name,"org.freedesktop.ModemManager1")&&g_strcmp0(old_owner,new_owner)))candidate_enable_clear_locked();
+     ((g_str_equal(name,"org.freedesktop.ModemManager1")||g_str_equal(name,luma_esim_reservation_name()))&&g_strcmp0(old_owner,new_owner)))candidate_enable_clear_locked();
   g_mutex_unlock(&candidate_enable_lock);
 #endif
 #ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
-  if(g_str_equal(name,"org.freedesktop.ModemManager1")&&g_strcmp0(old_owner,new_owner)){profile_native_clear(NULL);luma_esim_cache_invalidate(&cache);}
+  if((g_str_equal(name,"org.freedesktop.ModemManager1")||g_str_equal(name,luma_esim_reservation_name()))&&g_strcmp0(old_owner,new_owner)){profile_native_clear(NULL);luma_esim_cache_invalidate(&cache);}
   if(g_dbus_is_unique_name(name)&&g_str_equal(old_owner,name)&&!*new_owner)profile_native_clear(name);
 #endif
   if(g_dbus_is_unique_name(name) && g_str_equal(old_owner,name) && !*new_owner){cancel_owned_job(name);luma_esim_cache_remove(&cache,name);}
@@ -120,15 +121,28 @@ static void job_free(gpointer data) {
 }
 static gboolean deadline(gpointer data) {Job*j=data;j->timer=0;g_cancellable_cancel(j->cancel);return G_SOURCE_REMOVE;}
 static gboolean authorize(Job*j) {
+  if(g_cancellable_is_cancelled(j->cancel))return FALSE;
   GVariantBuilder subject,details;
   g_variant_builder_init(&subject,G_VARIANT_TYPE("a{sv}"));
   g_variant_builder_add(&subject,"{sv}","name",g_variant_new_string(j->sender));
   g_variant_builder_init(&details,G_VARIANT_TYPE("a{ss}"));
   const char *action=g_str_equal(j->method,"ListProfiles")?"org.projectluma.esim.read":"org.projectluma.esim.manage";
+  /* Cancelling a local D-Bus wait does not dismiss the remote authentication
+   * prompt. Give every check an exact cancellation identity, including reads,
+   * so a deadline/disconnected caller cannot leave a stale password dialog. */
+  g_autofree char *authorization_id=g_uuid_string_random();
   g_autoptr(GVariant) answer=g_dbus_connection_call_sync(bus,"org.freedesktop.PolicyKit1",
     "/org/freedesktop/PolicyKit1/Authority","org.freedesktop.PolicyKit1.Authority","CheckAuthorization",
     g_variant_new("((s@a{sv})s@a{ss}us)","system-bus-name",g_variant_builder_end(&subject),action,
-      g_variant_builder_end(&details),1u,""),G_VARIANT_TYPE("((bba{ss}))"),G_DBUS_CALL_FLAGS_NONE,120000,j->cancel,NULL);
+      g_variant_builder_end(&details),1u,authorization_id),G_VARIANT_TYPE("((bba{ss}))"),G_DBUS_CALL_FLAGS_NONE,120000,j->cancel,NULL);
+  if(!answer){
+    /* This cleanup must not inherit the already-cancelled operation token.
+     * A late completed/absent check may reject cancellation; still fail closed. */
+    g_autoptr(GVariant) cancelled=g_dbus_connection_call_sync(bus,"org.freedesktop.PolicyKit1",
+      "/org/freedesktop/PolicyKit1/Authority","org.freedesktop.PolicyKit1.Authority","CancelCheckAuthorization",
+      g_variant_new("(s)",authorization_id),G_VARIANT_TYPE_UNIT,G_DBUS_CALL_FLAGS_NO_AUTO_START,5000,NULL,NULL);
+    return FALSE;
+  }
 #if defined(LUMA_NATIVE_ESIM_CHANNEL_DIAGNOSTIC_ONLY) || defined(LUMA_NATIVE_ESIM_READONLY_DIAGNOSTIC_ONLY) || defined(LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY)
   if(g_str_equal(j->method,"CheckNativeChannelLifecycle") || g_str_equal(j->method,"CheckNativeReadonlyEuicc") || g_str_equal(j->method,"CheckNativeUncertainOpenRecovery") || g_str_equal(j->method,"CheckNativeCandidateBinding")){
     g_autoptr(GVariant) uid=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
@@ -157,7 +171,7 @@ static gboolean sender_present(Job*j) {
 }
 static char *ims_owner(void) {
   g_autoptr(GVariant) result=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
-    "org.freedesktop.DBus","GetNameOwner",g_variant_new("(s)","net.catcrafts.IMS1"),
+    "org.freedesktop.DBus","GetNameOwner",g_variant_new("(s)",luma_esim_reservation_name()),
     G_VARIANT_TYPE("(s)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,2000,NULL,NULL);
   const char *owner=NULL;if(result)g_variant_get(result,"(&s)",&owner);
   return owner && g_dbus_is_unique_name(owner)?g_strdup(owner):NULL;
@@ -167,14 +181,14 @@ static gboolean reservation(Job*j,gboolean acquire) {
   /* Terminal signals and the IMS engine queue are asynchronous. Repeating only
    * Release for this exact owner/token permits the already-dispatched terminal
    * fact to reach its owner; it never grants release without native proof. */
-  const gint64 deadline=g_get_monotonic_time()+(acquire?60:5)*G_USEC_PER_SEC;
+  const gint64 deadline=g_get_monotonic_time()+(acquire?60:luma_esim_titan_backend()?90:5)*G_USEC_PER_SEC;
   do {
     g_autofree char *current=ims_owner();
     if(!current || !g_str_equal(current,j->ims_owner))return FALSE;
     gint64 remaining=deadline-g_get_monotonic_time();if(remaining<=0)return FALSE;
-    gint timeout=(gint)MIN((remaining+999)/1000,60000);
-    g_autoptr(GVariant) result=g_dbus_connection_call_sync(bus,j->ims_owner,"/net/catcrafts/IMS1",
-      "net.catcrafts.IMS1",acquire?"AcquireESimReservation":"ReleaseESimReservation",
+    gint timeout=(gint)MIN((remaining+999)/1000,90000);
+    g_autoptr(GVariant) result=g_dbus_connection_call_sync(bus,j->ims_owner,luma_esim_reservation_path(),
+      luma_esim_reservation_interface(),acquire?"AcquireESimReservation":"ReleaseESimReservation",
       g_variant_new("(s)",j->reservation_token),G_VARIANT_TYPE("(b)"),
       G_DBUS_CALL_FLAGS_NO_AUTO_START,timeout,NULL,NULL);
     gboolean accepted=FALSE;if(result)g_variant_get(result,"(b)",&accepted);
@@ -185,6 +199,17 @@ static gboolean reservation(Job*j,gboolean acquire) {
   } while(!acquire);
   return FALSE;
 }
+static gboolean prepare_profile_change(Job *j,gboolean enabled) {
+  if(!luma_esim_titan_backend())return TRUE;
+  g_autofree char *current=ims_owner();
+  if(!current||g_strcmp0(current,j->ims_owner))return FALSE;
+  g_autoptr(GVariant) result=g_dbus_connection_call_sync(bus,j->ims_owner,
+    luma_esim_reservation_path(),luma_esim_reservation_interface(),
+    "PrepareESimProfileChange",g_variant_new("(sb)",j->reservation_token,enabled),
+    G_VARIANT_TYPE("(b)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,40000,NULL,NULL);
+  gboolean accepted=FALSE;if(result)g_variant_get(result,"(b)",&accepted);
+  return accepted;
+}
 #ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
 static gboolean inventory_native(Job*j,LumaEsimStore*out,LumaMmBinding **binding) {
   guint8 *raw=NULL;gsize size=0;GError *error=NULL;
@@ -192,6 +217,29 @@ static gboolean inventory_native(Job*j,LumaEsimStore*out,LumaMmBinding **binding
   if(ok)ok=luma_esim_store_load(out,j->sender,raw,size,&error);
   if(!ok&&binding)g_clear_pointer(binding,luma_mm_binding_free);
   luma_esim_secret_free(raw,size);g_clear_error(&error);return ok;
+}
+static GArray *pending_notifications(Job *j,const LumaMmBinding *binding) {
+  guint8 *raw=NULL;gsize size=0;GError *error=NULL;GArray *sequences=NULL;
+  if(luma_esim_lpac_bound(bus,j->reservation_token,j->ims_owner,"notification-list",
+      NULL,-1,j->cancel,&raw,&size,binding,NULL,&error))
+    sequences=luma_esim_notification_sequences(raw,size);
+  luma_esim_secret_free(raw,size);g_clear_error(&error);return sequences;
+}
+static gboolean notify_carriers(Job *j,const LumaMmBinding *binding) {
+  g_autoptr(GArray) sequences=pending_notifications(j,binding);
+  if(!sequences)return FALSE;
+  for(guint i=0;i<sequences->len;i++){
+    if(g_cancellable_is_cancelled(j->cancel)||!sender_present(j))return FALSE;
+    char sequence[11];g_snprintf(sequence,sizeof sequence,"%u",g_array_index(sequences,guint32,i));
+    guint8 *raw=NULL;gsize size=0;GError *error=NULL;
+    gboolean ok=luma_esim_lpac_bound(bus,j->reservation_token,j->ims_owner,"notification-process",
+      sequence,-1,j->cancel,&raw,&size,binding,NULL,&error);
+    luma_esim_secret_free(raw,size);g_clear_error(&error);
+    if(!ok)return FALSE;
+  }
+  if(!sequences->len)return TRUE;
+  g_autoptr(GArray) remaining=pending_notifications(j,binding);
+  return remaining && remaining->len==0;
 }
 #endif
 #ifndef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
@@ -265,6 +313,7 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
 #ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
   LumaMmBinding *normal_current=NULL,*normal_expected=NULL,*normal_after=NULL;
 #endif
+  const gboolean sit=luma_sit_transport_selected();
   LumaEsimStore current={0},after={0};GVariant*reply=NULL;LumaEsimSnapshot *snapshot=NULL;
   const char *failure="The eSIM operation could not be verified. Refresh profiles before retrying.";
   /* NOT_INITIALIZED: phone ownership is not available yet (early boot, or a
@@ -380,6 +429,15 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
     j->input=selector_pipe(id);if(j->input<0)goto out;
   }
   if(!sender_present(j)){failure="The eSIM request was cancelled before changing the card.";goto out;}
+  gboolean active_after=g_str_equal(op,"enable");
+  if(g_str_equal(op,"disable"))for(guint i=0;i<current.profiles->len;i++){
+    const LumaEsimProfile *p=g_ptr_array_index(current.profiles,i);
+    if(p->enabled&&!g_str_equal(p->selector,id))active_after=TRUE;
+  }
+  if((g_str_equal(op,"enable")||g_str_equal(op,"disable"))&&!prepare_profile_change(j,active_after)){
+    failure="Native cellular service could not prepare the profile change.";goto out;
+  }
+  if(g_cancellable_is_cancelled(j->cancel)||!sender_present(j))goto out;
   g_atomic_int_set(&j->mutation_attempted,1);
   luma_esim_cache_invalidate(&cache);
   guint8*raw=NULL;gsize size=0;GError*error=NULL;
@@ -401,6 +459,18 @@ static void worker(GTask*task,gpointer source,gpointer task_data,GCancellable*ca
   if(g_cancellable_is_cancelled(j->cancel) || !inventory(j,&after))goto out;
 #endif
   if(!verify_result(&current,&after,op,id,name,enabled))goto out;
+#ifdef LUMA_NATIVE_ESIM_PRODUCTION_OWNER
+  /* Card installation/state readback does not notify the carrier. The eUICC
+   * owns the durable pending queue; upstream LPAC sends it over HTTPS and only
+   * removes acknowledged notices. Keep this inside the authorized operation,
+   * bound to the independently observed card and existing cancellation limit.
+   * Inventory never triggers network traffic. A later authorized action also
+   * retries notices left by interruption or an older broker. */
+  if(!notify_carriers(j,normal_after)){
+    failure="The mobile plan changed, but its carrier notification is still pending. Do not download it again; reconnect to the internet and retry the plan action.";
+    goto out;
+  }
+#endif
 #ifdef LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY
   if(g_str_equal(op,"download")&&!candidate_download_binding)goto out;
 #endif
@@ -410,6 +480,9 @@ out:
     g_clear_pointer(&reply,g_variant_unref);
     failure="Native modem ownership could not be released. Wait for phone recovery before retrying.";
   }
+  /* SIT modems load a newly enabled profile only after a card reload. */
+  if(reply && op && (g_str_equal(op,"enable") || g_str_equal(op,"disable")) && sit)
+    luma_sit_card_reload(bus);
 #ifdef LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY
   if(reply&&op&&g_str_equal(op,"download")&&sender_present(j))
     candidate_enable_issue(j,&current,&after,candidate_download_mm_owner,&candidate_download_binding);

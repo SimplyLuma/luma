@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-esim-broker
 Version:        0.1.0
-Release:        16.luma1%{?dist}
+Release:        17.luma1%{?dist}
 Summary:        Native eSIM profile management for Luma Settings
 License:        Apache-2.0 AND GPL-2.0-or-later
 Source0:        luma-esim-broker-%{version}.tar.gz
@@ -16,7 +16,7 @@ BuildRequires:  pkgconfig(json-glib-1.0) >= 1.8
 BuildRequires:  dbus-daemon
 BuildRequires:  systemd-rpm-macros
 Requires:       polkit
-Requires:       luma-lpac-protected-profile-selectors = 1
+Requires:       luma-lpac >= 2.3.0-2
 %{?systemd_requires}
 
 %description
@@ -51,6 +51,7 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %license LICENSE.md
 %doc README.md
 %{_libexecdir}/luma-esim-service
+%{_libexecdir}/luma-esim-sit-relay
 %{_datadir}/luma-esim/org.projectluma.ESim1.xml
 %{_datadir}/polkit-1/actions/org.projectluma.esim.policy
 %{_datadir}/dbus-1/system.d/org.projectluma.ESim1.conf
@@ -58,6 +59,13 @@ G_DEBUG=fatal-warnings %meson_test --no-rebuild
 %{_unitdir}/luma-esim.service
 
 %changelog
+* Thu Dec 24 2026 Project Luma - 17.luma1
+- Reach the eUICC behind a SIT (Exynos) modem through sit-proxy whenever it is
+  listening, and start the device's card-reload unit after a switch.
+- Take the Titan 2 Elite's changes 8 to 15: its modem transport, queued carrier
+  notifications after a change, and cancelled polkit questions.
+- Use luma-lpac, which checks the profile server's certificate.
+
 * Mon Nov 09 2026 Project Luma - 16.luma1
 - Source moved to SimplyLuma/luma (7.luma1 source). The luma_esim policy
   module is part of the OS image policy; the package no longer runs semodule
