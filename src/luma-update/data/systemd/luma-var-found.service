@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Keep files written while /var was not mounted
+Documentation=file:///usr/lib/luma-update/luma-var-found
+ConditionPathIsDirectory=/sysroot/ostree/deploy
+RequiresMountsFor=/var
+# Before anything can remove an old deployment.
+Before=rpm-ostreed.service luma-updated.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/luma-update/luma-var-found
+RemainAfterExit=yes
+RuntimeDirectory=luma-var-found
+RuntimeDirectoryMode=0700
+# /sysroot is made writable for this service only.
+PrivateMounts=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
