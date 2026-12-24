@@ -178,6 +178,7 @@ without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup
   `google,tokay.json` is feedbackd's theme for this phone.
 - `luma-tokay-sleep-guard.sh enter`: a line that never registered on this phone does not wake it (the modem retries every
   5 to 15 s); its radio stays on for emergency calls. Needs patch 0015.
+- `luma-tokay-after-sleep.sh`: the AoC forgets its sensor clients in system sleep; the two sensor modules are loaded again.
 - `luma-tokay-usb-power.sh`: the USB-C port powers accessories it can see on the bus, not a switched-off laptop.
 - A panic restarts the installed OS (`luma.diag_panic=0`) and a hard hang is ended by the 60 s watchdog; both used to wait
   in fastboot or forever.

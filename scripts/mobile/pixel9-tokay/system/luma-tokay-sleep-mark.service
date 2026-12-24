@@ -8,3 +8,4 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/var/lib/luma-tokay/sleep-guard.sh enter
 ExecStop=/var/lib/luma-tokay/sleep-guard.sh leave
+ExecStopPost=-/var/lib/luma-tokay/after-sleep.sh

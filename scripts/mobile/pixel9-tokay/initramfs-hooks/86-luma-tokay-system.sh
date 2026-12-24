@@ -26,6 +26,7 @@ put $d/luma-tokay-haptics.sh /sysroot/var/lib/luma-tokay/haptics.sh 0755
 put $d/google,tokay.json /sysroot/var/usrlocal/share/feedbackd/themes/google,tokay.json 0644
 # Sleep: off again after two failed wakes
 put $d/luma-tokay-sleep-guard.sh /sysroot/var/lib/luma-tokay/sleep-guard.sh 0755
+put $d/luma-tokay-after-sleep.sh /sysroot/var/lib/luma-tokay/after-sleep.sh 0755
 for u in guard notify mark; do
 	w=multi-user; [ $u = mark ] && w=sleep
 	put $d/luma-tokay-sleep-$u.service $e/systemd/system/luma-tokay-sleep-$u.service 0644
