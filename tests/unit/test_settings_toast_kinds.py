@@ -22,7 +22,7 @@ class SettingsToastKinds(unittest.TestCase):
                 if "+++ b/shell/cc-luma-" in patch.read_text(encoding="utf-8", errors="replace"):
                     subprocess.run(["git", "apply", "-p1", f"--include={PAGES}", str(patch)], cwd=tree, check=True)
             used = [(page.name, kind) for page in sorted(Path(tree).glob(PAGES))
-                    for call in re.findall(r"luma_toast_show(?:_with_undo)? \((.*)\);", page.read_text(encoding="utf-8"))
+                    for call in re.findall(r"\b(?:luma_toast_show(?:_with_undo)?|toast) \((.*)\);", page.read_text(encoding="utf-8"))
                     for kind in re.findall(r'(?:, |\? |: )"([a-z-]+)"(?= :|$)', call)]
         self.assertGreater(len(used), 20)
         self.assertEqual([(page, kind) for page, kind in used if kind not in known], [])
