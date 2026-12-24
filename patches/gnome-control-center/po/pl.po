@@ -312,3 +312,240 @@ msgstr "Wybierz plik do zaimportowania"
 #: shell/cc-luma-view-sync.c:2719
 msgid "Using the other copy"
 msgstr "Używana jest druga kopia"
+
+#: shell/cc-luma-live-sound.c:329
+msgid "That sound isn’t playing now"
+msgstr "Ten dźwięk nie jest teraz odtwarzany"
+
+#: shell/cc-luma-live-sound.c:331
+msgid "Volume out of range"
+msgstr "Głośność poza zakresem"
+
+#: shell/cc-luma-live-sound.c:377
+msgid "Unknown alert sound"
+msgstr "Nieznany dźwięk powiadomienia"
+
+#: shell/cc-luma-live-sound.c:404
+msgid "The sound service isn’t connected"
+msgstr "Brak połączenia z usługą dźwięku"
+
+#: shell/cc-luma-live-sound.c:413
+msgid "That output isn’t connected"
+msgstr "To wyjście nie jest podłączone"
+
+#: shell/cc-luma-live-sound.c:424
+msgid "No output is connected"
+msgstr "Żadne wyjście nie jest podłączone"
+
+#: shell/cc-luma-live-sound.c:426
+msgid "Mute is on or off"
+msgstr "Wyciszenie może być tylko włączone albo wyłączone"
+
+#: shell/cc-luma-live-sound.c:434
+msgid "This output has no balance"
+msgstr "To wyjście nie ma regulacji balansu"
+
+#: shell/cc-luma-live-sound.c:435
+msgid "Balance out of range"
+msgstr "Balans poza zakresem"
+
+#: shell/cc-luma-live-sound.c:451
+msgid "The output refused that configuration"
+msgstr "Wyjście odrzuciło tę konfigurację"
+
+#: shell/cc-luma-live-sound.c:454
+msgid "This output has no such configuration"
+msgstr "To wyjście nie ma takiej konfiguracji"
+
+#: shell/cc-luma-live-sound.c:462
+msgid "That microphone isn’t connected"
+msgstr "Ten mikrofon nie jest podłączony"
+
+#: shell/cc-luma-live-sound.c:477
+msgid "That app isn’t playing now"
+msgstr "Ta aplikacja nie odtwarza teraz dźwięku"
+
+#: shell/cc-luma-sound.c:10
+msgid "Invalid sound setting"
+msgstr "Nieprawidłowe ustawienie dźwięku"
+
+#: shell/cc-luma-view-mixer.c:262
+msgid "Nothing playing"
+msgstr "Nic nie jest odtwarzane"
+
+#: shell/cc-luma-view-mixer.c:263
+#, c-format
+msgid "%u app playing"
+msgid_plural "%u apps playing"
+msgstr[0] "%u aplikacja odtwarza dźwięk"
+msgstr[1] "%u aplikacje odtwarzają dźwięk"
+msgstr[2] "%u aplikacji odtwarza dźwięk"
+
+#. Translators: "2 apps playing · Speakers at 40%".
+#: shell/cc-luma-view-mixer.c:272
+#, c-format
+msgid "%s · %s at %d%%"
+msgstr "%s · %s, %d%%"
+
+#: shell/cc-luma-view-mixer.c:393
+#, c-format
+msgid "Output for %s"
+msgstr "Wyjście dźwięku aplikacji %s"
+
+#: shell/cc-luma-view-mixer.c:400
+#, c-format
+msgid "Main output (%s)"
+msgstr "Główne wyjście (%s)"
+
+#: shell/cc-luma-view-mixer.c:400
+msgid "Main output"
+msgstr "Główne wyjście"
+
+#: shell/cc-luma-view-mixer.c:560
+#, c-format
+msgid "%s · Paused at %s"
+msgstr "%s · wstrzymano na %s"
+
+#: shell/cc-luma-view-mixer.c:563
+#, c-format
+msgid "%s · Paused"
+msgstr "%s · wstrzymano"
+
+#: shell/cc-luma-view-mixer.c:604
+msgid "Alerts, clicks and the screenshot sound"
+msgstr "Alarmy, powiadomienia, kliknięcia i dźwięk zrzutu ekranu"
+
+#: shell/cc-luma-view-mixer.c:605
+msgid "New message sounds"
+msgstr "Dźwięki nowych wiadomości"
+
+#: shell/cc-luma-view-mixer.c:606
+msgid "Ringtone and calls"
+msgstr "Dzwonek i rozmowy"
+
+#: shell/cc-luma-view-mixer.c:672 shell/cc-luma-view-sound.c:51
+msgid "System sounds"
+msgstr "Dźwięki systemowe"
+
+#: shell/cc-luma-view-mixer.c:680
+#, c-format
+msgid "%s volume"
+msgstr "Głośność: %s"
+
+#: shell/cc-luma-view-mixer.c:1146 shell/cc-luma-view-sound.c:244
+msgid "Volume mixer"
+msgstr "Mikser głośności"
+
+#: shell/cc-luma-view-mixer.c:1149
+msgid "The volume mixer isn’t available"
+msgstr "Mikser głośności jest niedostępny"
+
+#: shell/cc-luma-view-mixer.c:1149
+msgid "Each app’s volume needs the Luma sound service"
+msgstr "Głośność poszczególnych aplikacji wymaga usługi dźwięku Luma"
+
+#: shell/cc-luma-view-mixer.c:1187
+msgid "Playing now"
+msgstr "Teraz odtwarzane"
+
+#: shell/cc-luma-view-mixer.c:1197
+msgid "Other sounds"
+msgstr "Pozostałe dźwięki"
+
+#: shell/cc-luma-view-sound.c:20 shell/cc-luma-view-sound.c:146
+msgid "No output"
+msgstr "Brak wyjścia dźwięku"
+
+#: shell/cc-luma-view-sound.c:23
+#, c-format
+msgid "Playing through %s · %d%%"
+msgstr "Wyjście: %s · %d%%"
+
+#: shell/cc-luma-view-sound.c:42
+msgid "Volume by app"
+msgstr "Głośność aplikacji"
+
+#: shell/cc-luma-view-sound.c:42
+msgid "Apps playing sound now, and system sounds"
+msgstr "Aplikacje odtwarzające teraz dźwięk i dźwięki systemowe"
+
+#: shell/cc-luma-view-sound.c:66 shell/cc-luma-view-sound.c:245
+msgid "Alert sound"
+msgstr "Dźwięk powiadomienia"
+
+#: shell/cc-luma-view-sound.c:146
+msgid "Connect speakers or a TV over HDMI"
+msgstr "Podłącz głośniki albo telewizor przez HDMI"
+
+#: shell/cc-luma-view-sound.c:149
+#, c-format
+msgid "Volume %d%%"
+msgstr "Głośność %d%%"
+
+#: shell/cc-luma-view-sound.c:208
+msgid "Stereo"
+msgstr "Stereo"
+
+#: shell/cc-luma-view-sound.c:208
+msgid "Mono"
+msgstr "Mono"
+
+#: shell/cc-luma-view-sound.c:209
+msgid "Configuration"
+msgstr "Konfiguracja"
+
+#: shell/cc-luma-view-sound.c:210
+msgid "Left"
+msgstr "Lewo"
+
+#: shell/cc-luma-view-sound.c:210
+msgid "Right"
+msgstr "Prawo"
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Test"
+msgstr "Test"
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Plays a sound from each speaker in turn"
+msgstr "Odtwarza dźwięk kolejno z każdego głośnika"
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Playing…"
+msgstr "Odtwarzanie…"
+
+#: shell/cc-luma-view-sound.c:217
+msgid "Over-amplification"
+msgstr "Wzmocnienie ponad 100%"
+
+#: shell/cc-luma-view-sound.c:217
+msgid "Lets the volume go past 100%. Sound may distort."
+msgstr "Głośność może przekroczyć 100%, ale dźwięk może się zniekształcać."
+
+#: shell/cc-luma-view-sound.c:233
+msgid "Input volume"
+msgstr "Czułość mikrofonu"
+
+#: shell/cc-luma-view-sound.c:236
+msgid "Level"
+msgstr "Poziom sygnału"
+
+#: shell/cc-luma-view-sound.c:236
+msgid "Speak to test it"
+msgstr "Mów, aby sprawdzić mikrofon"
+
+#: shell/cc-luma-view-sound.c:237
+msgid "Microphone level"
+msgstr "Poziom sygnału mikrofonu"
+
+#: shell/cc-luma-view-sound.c:242
+msgid "More"
+msgstr "Więcej"
+
+#: shell/cc-luma-view-sound.c:244
+msgid "Each app’s volume, level and output"
+msgstr "Głośność i wyjście dźwięku dla każdej aplikacji"
+
+#: shell/cc-luma-view-sound.c:245
+msgid "The sound when something needs you"
+msgstr "Odtwarzany, gdy coś wymaga Twojej uwagi"
