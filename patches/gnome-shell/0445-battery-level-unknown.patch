@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 24 Dec 2026 19:30:00 +0000
+Subject: [PATCH] Status: no 0% for a battery level that can't be read
+
+UPower reports 0 for a level the kernel cannot read. The status area then
+shows the missing-battery icon without a number, and the full menu says the
+level is unknown. A battery really at 0 is about
+to turn the device off.
+---
+diff --git a/js/ui/status/system.js b/js/ui/status/system.js
+--- a/js/ui/status/system.js
++++ b/js/ui/status/system.js
+@@ -22,6 +22,13 @@
+ const BUS_NAME = 'org.freedesktop.UPower';
+ const OBJECT_PATH = '/org/freedesktop/UPower/devices/DisplayDevice';
+ 
++// UPower reports 0 for a level the kernel cannot read, such as a fuel gauge
++// that lost its model. A battery really at 0 is about to turn the device off,
++// so 0 is never worth showing as a number.
++export function lumaBatteryLevelKnown(proxy) {
++    return proxy.Percentage > 0;
++}
++
+ export function lumaBatteryStatus(proxy) {
+     const state = proxy.State;
+     if (state === UPower.DeviceState.FULLY_CHARGED)
+@@ -119,9 +126,12 @@
+         const charged =
+             this._proxy.State === UPower.DeviceState.FULLY_CHARGED ||
+             (this._proxy.State === UPower.DeviceState.CHARGING && fillLevel === 100);
+-        const icon = charged
+-            ? 'battery-level-100-charged-symbolic'
+-            : `battery-level-${fillLevel}${chargingState}-symbolic`;
++        const known = lumaBatteryLevelKnown(this._proxy);
++        let icon = `battery-level-${fillLevel}${chargingState}-symbolic`;
++        if (charged)
++            icon = 'battery-level-100-charged-symbolic';
++        else if (!known)
++            icon = 'battery-missing-symbolic';
+ 
+         // Make sure we fall back to fallback-icon-name and not GThemedIcon's
+         // default fallbacks
+@@ -132,7 +142,7 @@
+ 
+         const formatter = new Intl.NumberFormat(undefined, {style: 'percent'});
+         this.set({
+-            title: formatter.format(this._proxy.Percentage / 100),
++            title: known ? formatter.format(this._proxy.Percentage / 100) : '',
+             fallback_icon_name: this._proxy.IconName,
+             gicon,
+         });
+@@ -484,7 +494,7 @@
+             const proxy = this._powerToggle._proxy;
+             const percentage = GLib.markup_escape_text(this._powerToggle.title ?? '', -1);
+             const status = lumaBatteryStatus(proxy);
+-            const suffix = status ? ` · ${status}` : '';
++            const suffix = percentage ? status && ` · ${status}` : status || _('Battery level unknown');
+             label.clutter_text.set_markup(`<span weight="650">${percentage}</span><span alpha="40632">${GLib.markup_escape_text(suffix, -1)}</span>`);
+             key.visible = this._powerToggle.visible;
+         };
+@@ -556,6 +566,7 @@
+                 fallback_icon_name: powerToggle.fallback_icon_name,
+             });
+             this._percentageLabel.visible =
++                Boolean(powerToggle.title) &&
+                 this._desktopSettings.get_boolean(SHOW_BATTERY_PERCENTAGE);
+         } else {
+             // If there's no battery, then we use the power icon.
+-- 
+2.53.0
