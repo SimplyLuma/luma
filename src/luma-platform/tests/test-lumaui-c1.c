@@ -96,6 +96,12 @@ static void test_sidebar(void) {
   GtkWidget *wifi = luma_navigation_row_new("Wi-Fi", NULL);
   luma_navigation_row_set_lead(LUMA_NAVIGATION_ROW(wifi), glyph);
   g_assert_true(gtk_widget_has_css_class(glyph, "lumaui-row-lead"));
+  /* A long name, as translations have, shortens instead of pushing the list past its width. */
+  GtkWidget *privacy = luma_navigation_row_new("Prywatność i bezpieczeństwo na tym komputerze", NULL);
+  luma_navigation_row_set_meta(LUMA_NAVIGATION_ROW(privacy), "Wyłączone");
+  luma_navigation_sidebar_append_row(LUMA_NAVIGATION_SIDEBAR(sidebar), GTK_LIST_BOX_ROW(privacy));
+  gtk_widget_measure(sidebar, GTK_ORIENTATION_HORIZONTAL, -1, &width, NULL, NULL, NULL);
+  g_assert_cmpint(width, ==, 236);
   luma_navigation_sidebar_clear(LUMA_NAVIGATION_SIDEBAR(sidebar));
   g_assert_null(gtk_list_box_get_row_at_index(list, 0));
   g_object_unref(sidebar);

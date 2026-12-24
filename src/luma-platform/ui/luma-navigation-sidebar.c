@@ -351,6 +351,7 @@ static void luma_navigation_row_init(LumaNavigationRow *self) {
   gtk_widget_add_css_class(first, "lumaui-row-first");
   self->title = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(self->title), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(self->title), PANGO_ELLIPSIZE_END);
   gtk_widget_set_hexpand(self->title, TRUE);
   gtk_widget_add_css_class(self->title, "luma-navigation-title");
   gtk_widget_add_css_class(self->title, "lumaui-row-title");
