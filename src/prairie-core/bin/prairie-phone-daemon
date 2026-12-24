@@ -59,6 +59,7 @@ from prairie_apps.phone_backend import (  # noqa: E402
 )
 from prairie_apps.eds_backend import load_contacts  # noqa: E402
 from prairie_apps.messages_backend import MessageStore  # noqa: E402
+from prairie_apps.phone_emergency import is_emergency  # noqa: E402
 from prairie_apps.phone import install_phone_theme  # noqa: E402
 from prairie_apps.phone_system import (  # noqa: E402
     ActiveCallIndicator,
@@ -638,7 +639,7 @@ class PhoneDaemon:
                 pass
             if outcome == "missed":
                 self._publish_missed_call(str(info["number"]))
-            elif outcome == "failed" and direction == "outgoing":
+            elif outcome == "failed" and direction == "outgoing" and not is_emergency(str(info["number"])):
                 self._publish_failed_call(str(info["number"]))
         if call_id == self._indicator_call_id:
             self._indicator.withdraw()
