@@ -569,6 +569,7 @@ class ModemVoiceTransport:
             capability = inspect_phone_capability()
         if not capability.available:
             raise RuntimeError(capability.reason)
+        address = normalize_address(address)
         _indexes, modem, _status = choose_modem(*_modem_text(_voice_modems(_modem_objects())))
         if modem is None:
             raise RuntimeError("No cellular modem is ready.")
