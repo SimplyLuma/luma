@@ -1,0 +1,27 @@
+From e7b0e73e58be55892dd0170402f561b2ff4c1d04 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 12:09:13 -0500
+Subject: [PATCH 2/2] soc: samsung: zumapro: report the system idle requests at
+ resume
+
+The counters of the C2 and SICD hints were printed at debug level, which a kernel without dynamic debug never shows.
+---
+ drivers/soc/samsung/exynos-pmu.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
+index 40ebffec8..7ef803da3 100644
+--- a/drivers/soc/samsung/exynos-pmu.c
++++ b/drivers/soc/samsung/exynos-pmu.c
+@@ -1397,7 +1397,7 @@ static int exynos_cpupm_resume_noirq(struct device *dev)
+ 
+ 	if (pmu_context->pmu_data && pmu_context->pmu_data->pmu_sicd_wakeup) {
+ 		zumapro_set_wakeup_mask(false);
+-		pr_debug("zumapro: resume: CPU_INFORM hints c2=%u sicd=%u fails=%u\n",
++		pr_info("zumapro: resume: CPU_INFORM hints c2=%u sicd=%u fails=%u\n",
+ 			zumapro_dbg_c2, zumapro_dbg_sicd, zumapro_dbg_fail);
+ 	}
+ 
+-- 
+2.55.0
+

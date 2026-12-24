@@ -1,0 +1,166 @@
+From 09d3297f2476d5a19cd7e6e085e2fc3ba8a12170 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 12:07:52 -0500
+Subject: [PATCH 1/2] pmdomain: samsung: let always-on domains be released at
+ run time
+
+zumapro keeps the domains without a kernel user on because their off sequence did not complete after a system resume. Add exynos_pm_domains.release=LABEL[,LABEL...], on the command line or in sysfs, which drops always-on from the named domains so that genpd switches them. Reading the parameter lists each domain's PMU state and its completed and failed power-offs. Nothing changes without the parameter.
+---
+ drivers/pmdomain/samsung/exynos-pm-domains.c | 103 ++++++++++++++++++-
+ 1 file changed, 101 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
+index f6d1226d3..a08386769 100644
+--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
+@@ -12,6 +12,10 @@
+ #include <linux/arm-smccc.h>
+ #include <linux/bits.h>
+ #include <linux/io.h>
++#include <linux/string.h>
++#include <linux/mutex.h>
++#include <linux/moduleparam.h>
++#include <linux/list.h>
+ #include <linux/iopoll.h>
+ #include <linux/err.h>
+ #include <linux/platform_device.h>
+@@ -39,6 +43,10 @@ struct exynos_pm_domain_config {
+  * Exynos specific wrapper around the generic power domain
+  */
+ struct exynos_pm_domain {
++	struct list_head node;
++	struct device_node *np;
++	unsigned int nr_off;
++	unsigned int nr_failed;
+ 	void __iomem *base;
+ 	phys_addr_t base_addr;
+ 	struct generic_pm_domain pd;
+@@ -379,10 +387,18 @@ static int exynos_pd_power_off(struct generic_pm_domain *domain)
+ {
+ 	struct exynos_pm_domain *pd = container_of(domain, struct exynos_pm_domain, pd);
+ 
++	int ret;
++
+ 	if (pd->sleep_hold && READ_ONCE(exynos_pd_in_sleep))
+ 		return -EBUSY;
+ 
+-	return exynos_pd_power(domain, false);
++	ret = exynos_pd_power(domain, false);
++	if (ret)
++		pd->nr_failed++;
++	else
++		pd->nr_off++;
++
++	return ret;
+ }
+ 
+ static const struct exynos_pm_domain_config exynos4210_cfg = {
+@@ -424,6 +440,82 @@ static const char *exynos_get_domain_name(struct device *dev,
+ 	return devm_kstrdup_const(dev, name, GFP_KERNEL);
+ }
+ 
++/*
++ * exynos_pm_domains.release=LABEL[,LABEL...]: drop samsung,always-on from
++ * these domains, so that genpd switches them with their devices.  On the
++ * command line it applies from probe on; written at run time it switches the
++ * domain off at once if nothing uses it.  Reading lists every domain, its
++ * PMU state and how often the off sequence completed and failed.
++ */
++static LIST_HEAD(exynos_pd_list);
++static DEFINE_MUTEX(exynos_pd_list_lock);
++static char exynos_pd_release[128];
++
++static bool exynos_pd_released(const char *name)
++{
++	const char *p = exynos_pd_release;
++	size_t len = strlen(name);
++
++	while (*p) {
++		size_t n = strcspn(p, ",\n");
++
++		if (n == len && !strncmp(p, name, n))
++			return true;
++		p += n;
++		p += strspn(p, ",\n");
++	}
++
++	return false;
++}
++
++static int exynos_pd_release_set(const char *val, const struct kernel_param *kp)
++{
++	struct exynos_pm_domain *pd;
++
++	if (strlen(val) >= sizeof(exynos_pd_release))
++		return -ENOSPC;
++
++	mutex_lock(&exynos_pd_list_lock);
++	strscpy(exynos_pd_release, val);
++	/* Newest first, so that a subdomain goes before its parent */
++	list_for_each_entry(pd, &exynos_pd_list, node) {
++		if (!exynos_pd_released(pd->pd.name))
++			continue;
++		mutex_lock(&pd->pd.mlock);
++		pd->pd.flags &= ~GENPD_FLAG_ALWAYS_ON;
++		mutex_unlock(&pd->pd.mlock);
++		of_genpd_sync_state(pd->np);
++	}
++	mutex_unlock(&exynos_pd_list_lock);
++
++	return 0;
++}
++
++static int exynos_pd_release_get(char *buf, const struct kernel_param *kp)
++{
++	struct exynos_pm_domain *pd;
++	int len = 0;
++
++	mutex_lock(&exynos_pd_list_lock);
++	list_for_each_entry(pd, &exynos_pd_list, node)
++		len += sysfs_emit_at(buf, len, "%s %s%s off %u failed %u\n",
++				     pd->pd.name,
++				     readl(pd->base + 0x4) & pd->local_pwr_cfg ?
++				     "on" : "off",
++				     pd->pd.flags & GENPD_FLAG_ALWAYS_ON ?
++				     " always-on" : "",
++				     pd->nr_off, pd->nr_failed);
++	mutex_unlock(&exynos_pd_list_lock);
++
++	return len;
++}
++
++static const struct kernel_param_ops exynos_pd_release_ops = {
++	.set = exynos_pd_release_set,
++	.get = exynos_pd_release_get,
++};
++module_param_cb(release, &exynos_pd_release_ops, NULL, 0600);
++
+ static int exynos_pd_check_sequence(struct exynos_pm_domain *pd,
+ 				    const char *what,
+ 				    const struct exynos_pd_step *seq,
+@@ -562,7 +654,8 @@ static int exynos_pd_probe(struct platform_device *pdev)
+ 		if (ret)
+ 			return ret;
+ 	}
+-	if (of_property_read_bool(np, "samsung,always-on"))
++	if (of_property_read_bool(np, "samsung,always-on") &&
++	    !exynos_pd_released(pd->pd.name))
+ 		pd->pd.flags |= GENPD_FLAG_ALWAYS_ON;
+ 
+ 	/*
+@@ -581,6 +674,12 @@ static int exynos_pd_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	ret = of_genpd_add_provider_simple(np, &pd->pd);
++	if (!ret) {
++		pd->np = np;
++		mutex_lock(&exynos_pd_list_lock);
++		list_add(&pd->node, &exynos_pd_list);
++		mutex_unlock(&exynos_pd_list_lock);
++	}
+ 
+ 	if (ret == 0 && of_parse_phandle_with_args(np, "power-domains",
+ 				      "#power-domain-cells", 0, &parent) == 0) {
+-- 
+2.55.0
+
