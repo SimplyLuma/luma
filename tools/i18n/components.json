@@ -93,7 +93,6 @@
         "shell/cc-luma-view-system.c",
         "shell/cc-luma-view-tv.c",
         "shell/cc-luma-view.c",
-        "shell/cc-luma-window.c",
         "shell/luma-live-conn-probe.c"
       ]
     },
