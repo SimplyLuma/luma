@@ -1,0 +1,84 @@
+From 745403c00d13b16376870b66167539b30d0db2db Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:09:50 -0500
+Subject: [PATCH] media: i2c: s5k3j1: switch the supplies one after the other
+
+regulator_bulk_enable() works in parallel. Park the clock pin while the sensor is off.
+---
+ drivers/media/i2c/s5k3j1.c | 32 ++++++++++++++++++++++++--------
+ 1 file changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/media/i2c/s5k3j1.c b/drivers/media/i2c/s5k3j1.c
+index 0b594ac7b..285d4380f 100644
+--- a/drivers/media/i2c/s5k3j1.c
++++ b/drivers/media/i2c/s5k3j1.c
+@@ -14,6 +14,7 @@
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
+@@ -69,35 +70,50 @@ static inline struct s5k3j1 *to_s5k3j1(struct v4l2_subdev *sd)
+ 	return container_of(sd, struct s5k3j1, sd);
+ }
+ 
++/* One after the other: the bulk helpers enable supplies in parallel. */
++static int s5k3j1_supplies_off(struct s5k3j1 *s, int n)
++{
++	int ret = 0;
++
++	while (n--)
++		ret = regulator_disable(s->supplies[n].consumer) ?: ret;
++	return ret;
++}
++
+ static int s5k3j1_power_on(struct device *dev)
+ {
+ 	struct s5k3j1 *s = to_s5k3j1(dev_get_drvdata(dev));
+-	int ret;
++	int i, ret;
+ 
+-	ret = regulator_bulk_enable(ARRAY_SIZE(s->supplies), s->supplies);
+-	if (ret)
+-		return ret;
++	for (i = 0; i < ARRAY_SIZE(s->supplies); i++) {
++		ret = regulator_enable(s->supplies[i].consumer);
++		if (ret)
++			goto err;
++	}
+ 	usleep_range(1000, 1500);
+ 	gpiod_set_value_cansleep(s->reset, 0);
+ 	usleep_range(1000, 1500);
+-	ret = clk_prepare_enable(s->mclk);
++	ret = clk_prepare_enable(s->mclk) ?: pinctrl_pm_select_default_state(dev);
+ 	if (ret) {
+ 		gpiod_set_value_cansleep(s->reset, 1);
+-		regulator_bulk_disable(ARRAY_SIZE(s->supplies), s->supplies);
+-		return ret;
++		goto err;
+ 	}
+ 	usleep_range(8000, 9000);
+ 	return 0;
++err:
++	s5k3j1_supplies_off(s, i);
++	return ret;
+ }
+ 
+ static int s5k3j1_power_off(struct device *dev)
+ {
+ 	struct s5k3j1 *s = to_s5k3j1(dev_get_drvdata(dev));
+ 
++	pinctrl_pm_select_sleep_state(dev);
+ 	clk_disable_unprepare(s->mclk);
+ 	gpiod_set_value_cansleep(s->reset, 1);
+ 	usleep_range(1000, 1500);
+-	return regulator_bulk_disable(ARRAY_SIZE(s->supplies), s->supplies);
++	return s5k3j1_supplies_off(s, ARRAY_SIZE(s->supplies));
+ }
+ 
+ /* Geometry and timing come from the table itself; reject a foreign one. */
+-- 
+2.55.0
+

@@ -1,0 +1,28 @@
+From fb7ba74416310177fe156fe1dab34211c09c787a Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:09:50 -0500
+Subject: [PATCH] regulator: s2mps11: add S2MPG15 LDO12
+
+1.85 V sensor I/O on the Pixel 9 phones.
+---
+ drivers/regulator/s2mps11.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/regulator/s2mps11.c b/drivers/regulator/s2mps11.c
+index 4d3d74bd7..cf9d689b6 100644
+--- a/drivers/regulator/s2mps11.c
++++ b/drivers/regulator/s2mps11.c
+@@ -1979,6 +1979,10 @@ static const struct regulator_desc s2mpg15_regulators[] = {
+ 	regulator_desc_s2mpg15_ldo(11, "vinl11s", s2mpg15_ldo_vranges10,
+ 				   GENMASK(5, 0), S2MPG15_PMIC_L11S_CTRL,
+ 				   BIT(7)),
++	/* camera sensor I/O */
++	regulator_desc_s2mpg15_ldo(12, "vinl12s", s2mpg15_ldo_vranges10,
++				   GENMASK(5, 0), S2MPG15_PMIC_L12S_CTRL,
++				   BIT(7)),
+ 	/* outer touch AVDD and VDD, outer display VDDI */
+ 	regulator_desc_s2mpg15_ldo(25, "vinl25s", s2mpg15_ldo_vranges25,
+ 				   GENMASK(5, 0), S2MPG15_PMIC_L25S_CTRL,
+-- 
+2.55.0
+

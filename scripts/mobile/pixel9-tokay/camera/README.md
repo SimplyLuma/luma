@@ -20,8 +20,14 @@ after the other config edits: `--enable MEDIA_SUPPORT --enable
 MEDIA_SUPPORT_FILTER --enable MEDIA_CAMERA_SUPPORT --enable
 MEDIA_PLATFORM_SUPPORT --enable LUMA_CAMERA_CORE`.
 
-`0003` is the V4L2 driver of the selfie sensor. It contains no register table:
-the table is not public and is loaded as firmware (`s5k3j1-3840x2736.bin`,
-format in the driver), to be made on the phone from its own vendor partition.
-`patches/libcamera-tokay` applies on libcamera 0.7.2. Both are compile- or
-review-tested only; the capture driver is not included yet.
+`0003` to `0009` are the V4L2 driver of the selfie sensor, its supplies (S2MPG15
+GPIOs and LDO12, SLG51002; the RT6160 driver is upstream), the clock pads and
+the device tree. Also enable `GPIO_S2MPG14`, and as modules `VIDEO_S5K3J1`,
+`REGULATOR_SLG51002`, `REGULATOR_RT6160`.
+
+The sensor driver contains no register table: the table is not public and is
+loaded as firmware (`s5k3j1-3840x2736.bin`, format in the driver), to be made
+on the phone from its own vendor partition.
+
+`patches/libcamera-tokay` applies on libcamera 0.7.2. Everything is
+compile- or review-tested only. The capture driver is not included yet.
