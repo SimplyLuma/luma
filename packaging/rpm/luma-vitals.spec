@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.23%{?dist}
+Release:        1.luma.24%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -232,7 +232,7 @@ cat unit.log
 # A runner that reaches no tests exits 0 too: the power guard's twelve, run
 # against a fake UPower and profiles service, must each have passed.
 guard_ok=$(grep -c '(test_power_guard\.PowerGuardTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
-[ "$guard_ok" -eq 12 ] || { echo "power guard: 12 tests must pass, $guard_ok did" >&2; exit 1; }
+[ "$guard_ok" -eq 13 ] || { echo "power guard: 13 tests must pass, $guard_ok did" >&2; exit 1; }
 lid_ok=$(grep -c '(test_lid_guard\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
 [ "$lid_ok" -eq 26 ] || { echo "lid guard: 26 tests must pass, $lid_ok did" >&2; exit 1; }
 wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)

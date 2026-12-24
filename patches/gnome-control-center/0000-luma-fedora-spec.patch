@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,168 @@
+@@ -28,14 +28,174 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.99%{?dist}
++Release:        1.luma.102%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -16,6 +16,8 @@
 +Source1002:     0019-input-Adjustable-scroll-speed-for-mice-and-touchpads.patch
 +Source1003:     extract-scroll-schema.py
 +Source1004:     settings-v70.json
++# Luma strings missing from upstream catalogs, merged into po/ below.
++Source1005:     luma-po-pl.po
 +Patch1000:      0001-luma-preferred-choice-order.patch
 +Patch1001:      0002-luma-touchpad-gestures-section.patch
 +Patch1002:      0003-luma-shared-preferences-layout.patch
@@ -152,7 +154,11 @@
 +Patch1133:      0134-lumaui-users-fingerprint-enrollment.patch
 +Patch1134:      0135-lumaui-keyboard-layout-search.patch
 +Patch1135:      0136-dash-auto-hide-and-maximized-fill.patch
-+Patch1136:      0137-lumaui-esim-page.patch
++Patch1136:      0137-lumaui-windows-page-translatable.patch
++Patch1137:      0138-lumaui-sidebar-translatable.patch
++Patch1138:      0139-lumaui-appearance-translatable.patch
++Patch1139:      0140-lumaui-vibration-on-sound.patch
++Patch1140:      0141-lumaui-esim-page.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -170,7 +176,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +236,15 @@
+@@ -85,6 +245,15 @@ BuildRequires:  pkgconfig(libwacom)
  %endif
  
  # Versioned library deps
@@ -186,7 +192,13 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +329,10 @@
+@@ -167,19 +336,16 @@ utilities.
+ 
+ %prep
+ %autosetup -p1 -n %{name}-%{tarball_version}
++# Upstream's obsolete (#~) entries would otherwise win under --use-first.
++msgattrib --no-obsolete -o po/pl.po po/pl.po
++msgcat --use-first -o po/pl.po po/pl.po %{SOURCE1005}
  
  %build
  %meson \
@@ -205,7 +217,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +353,59 @@
+@@ -200,6 +366,59 @@ rm -rf $RPM_BUILD_ROOT%{_datadir}/gnome/cursor-fonts
  
  %find_lang %{name} --all-name --with-gnome
  

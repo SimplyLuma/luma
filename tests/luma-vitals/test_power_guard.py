@@ -71,7 +71,8 @@ class PowerGuardTest(unittest.TestCase):
 
     def start_guard(self):
         env = dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=self.address, STATE_DIRECTORY=str(self.tmp / "state"),
-                   LUMA_VITALS_LOG="stderr", LUMA_POWER_GUARD_FLOOR_SECONDS="1")
+                   LUMA_VITALS_LOG="stderr", LUMA_POWER_GUARD_FLOOR_SECONDS="1",
+                   LUMA_POWER_GUARD_SYSFS=str(self.tmp / "power_supply"))
         with open(self.guard_log, "a") as log:
             self.guard = subprocess.Popen([sys.executable, str(GUARD)], env=env,
                                           stderr=log, stdout=subprocess.DEVNULL)
@@ -275,6 +276,23 @@ class PowerGuardTest(unittest.TestCase):
         self.start_guard()
         self.battery(2.0, 2)  # discharging at 2% while plugged in
         self.wait_log("powering off in 1 s unless it starts charging")
+        self.wait_log("Battery empty on a charger that cannot keep up: powering off")
+        self.assertEqual(self.power_offs(), 1)
+
+    def test_the_floor_needs_a_level_the_kernel_can_read(self):
+        # A fuel gauge without its model: UPower turns the unreadable
+        # capacity into 0% and "empty" on a battery that may be full.
+        supply = self.tmp / "power_supply" / "BAT0"
+        supply.mkdir(parents=True)
+        (supply / "voltage_now").write_text("3800000\n")
+        self.start_fake("ac", "balanced")
+        self.start_guard()
+        for state in (3, 2):
+            self.battery(0.0, state)
+            time.sleep(1.5)
+        self.assertEqual(self.power_offs(), 0, "powered off on an unknown battery level")
+        (supply / "capacity").write_text("0\n")  # really at 0%
+        self.battery(0.0, 3)
         self.wait_log("Battery empty on a charger that cannot keep up: powering off")
         self.assertEqual(self.power_offs(), 1)
 

@@ -684,9 +684,20 @@ Behaviour switch for shell-state `shelf-auto-hide` (`autoHide`, left out on a
 phone), and Desktop border on the Windows page gains "Maximized windows fill
 the screen" (`maxFill` <-> `maximized-fill-screen`) under Border size,
 insensitive while the border is off. Rows are left out without the key.
-`0137-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
-eSIM (`org.projectluma.ESim1`, src/luma-esim-broker) and turns on, turns off,
-renames, deletes and adds them. The sidebar row needs the model key
-`esimPresent`, set once a chip has answered; the service is only asked while
-ModemManager reports a modem. The QR scanner (camera portal, zbar) and the
-locked activation code live in Settings, their only user.
+`0140-lumaui-vibration-on-sound.patch`: Sound gains a Vibration switch, a
+Strength slider and "Vibrate when typing" where udev lists an input device
+with FEEDBACKD_TYPE=vibra, the property feedbackd itself opens its motor by.
+Other computers have no such rows. They write feedbackd's
+`max-haptic-strength` (0 is off; `org.gnome.Settings vibration-strength` keeps
+the strength to return to) and `org.gnome.shell.keyboard haptics`. The slider
+plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
+`0141-lumaui-esim-page.patch`: Settings › eSIM lists the plans on the phone's
+eSIM (`org.projectluma.ESim1`, src/luma-esim-broker), one row each: carrier,
+name and last digits, with a switch. ⋯ on a row grows the action bar into the
+plan's name and Delete, which always asks with the plan's name; Add plan, the
+page's action, grows into scanning, a picture or the code. The list is read
+again on opening the page, on the service's signal and, after a failure, by
+itself for two minutes. The sidebar row needs the model key `esimPresent`, set
+once a chip has answered; the service is only asked while ModemManager reports
+a modem. The QR scanner (camera portal, zbar) and the locked activation code
+live in Settings, their only user.

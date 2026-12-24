@@ -1,0 +1,674 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Thu, 24 Dec 2026 11:06:36 -0600
+Subject: [PATCH] lumaui: vibration on the Sound page
+
+Where udev lists a vibration motor for feedbackd (FEEDBACKD_TYPE=vibra),
+Sound gains Vibration on or off, its strength and vibration while typing.
+Off is feedbackd's max-haptic-strength at 0; the strength to return to is
+Settings' own vibration-strength. The slider plays one buzz when released.
+---
+ shell/cc-luma-live-vibration.c                | 125 ++++++++++++++++++
+ shell/cc-luma-live.c                          |   4 +-
+ shell/cc-luma-vibration.c                     |  42 ++++++
+ shell/cc-luma-vibration.h                     |  23 ++++
+ shell/cc-luma-view-devices.h                  |   2 +
+ shell/cc-luma-view-sound.c                    |   2 +
+ shell/cc-luma-view-vibration.c                | 104 +++++++++++++++
+ shell/meson.build                             |  11 ++
+ shell/org.gnome.Settings.gschema.xml          |   8 ++
+ shell/test-fixture-schemas/meson.build        |   6 +-
+ .../org.sigxcpu.feedbackd.test.gschema.xml    |  13 ++
+ shell/test-luma-live-vibration.c              | 113 ++++++++++++++++
+ shell/test-luma-view.c                        |  45 +++++++
+ 13 files changed, 495 insertions(+), 3 deletions(-)
+ create mode 100644 shell/cc-luma-live-vibration.c
+ create mode 100644 shell/cc-luma-vibration.c
+ create mode 100644 shell/cc-luma-vibration.h
+ create mode 100644 shell/cc-luma-view-vibration.c
+ create mode 100644 shell/test-fixture-schemas/org.sigxcpu.feedbackd.test.gschema.xml
+ create mode 100644 shell/test-luma-live-vibration.c
+
+diff --git a/shell/cc-luma-live-vibration.c b/shell/cc-luma-live-vibration.c
+new file mode 100644
+index 0000000..a19d82a
+--- /dev/null
++++ b/shell/cc-luma-live-vibration.c
+@@ -0,0 +1,125 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Vibration on the Sound page, on devices with a vibration motor:
++ *   vib          bool  feedbackd's max-haptic-strength is above 0
++ *   vibStrength  int   that strength in percent; while off, the one to return to
++ *   vibKeys      bool  the shell keyboard's haptics
++ * Without a motor or feedbackd's settings nothing is published and the page
++ * shows no rows. The adapter is ready at once: Sound never waits for it. */
++#include "cc-luma-live.h"
++#include "cc-luma-vibration.h"
++#include <glib/gi18n.h>
++#include <math.h>
++
++typedef struct {
++  CcLumaFixture *model;
++  GSettings *feedback, *typing, *own;
++} Vibration;
++
++static GSettings *
++open_settings (const char *id, const char *key)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, id, TRUE) : NULL;
++  return schema && g_settings_schema_has_key (schema, key) ? g_settings_new_full (schema, NULL, NULL) : NULL;
++}
++
++static void
++publish (Vibration *self)
++{
++  double strength = g_settings_get_double (self->feedback, CC_LUMA_VIBRATION_KEY);
++  gboolean on = strength > 0;
++  if (!on) strength = self->own ? g_settings_get_double (self->own, CC_LUMA_VIBRATION_SETTINGS_KEY) : 1;
++  cc_luma_fixture_publish_boolean (self->model, "vib", on);
++  cc_luma_fixture_publish_int (self->model, "vibStrength", CLAMP ((gint64) round (strength * 100), CC_LUMA_VIBRATION_MIN, 100));
++  if (self->typing)
++    cc_luma_fixture_publish_boolean (self->model, "vibKeys", g_settings_get_boolean (self->typing, CC_LUMA_VIBRATION_TYPING_KEY));
++}
++
++static void changed (GSettings *settings, const char *key, Vibration *self) { publish (self); }
++
++static gpointer
++vibration_start (CcLumaFixture *model)
++{
++  Vibration *self = g_new0 (Vibration, 1);
++  self->model = g_object_ref (model);
++  if (cc_luma_vibration_has_motor ()) self->feedback = open_settings (CC_LUMA_VIBRATION_SCHEMA, CC_LUMA_VIBRATION_KEY);
++  if (self->feedback)
++    {
++      self->typing = open_settings (CC_LUMA_VIBRATION_TYPING_SCHEMA, CC_LUMA_VIBRATION_TYPING_KEY);
++      self->own = open_settings (CC_LUMA_VIBRATION_SETTINGS_SCHEMA, CC_LUMA_VIBRATION_SETTINGS_KEY);
++      const char *keys[] = { "vib", "vibStrength", self->typing ? "vibKeys" : NULL };
++      for (guint i = 0; i < G_N_ELEMENTS (keys) && keys[i]; i++)
++        {
++          cc_luma_fixture_own_key (model, keys[i]);
++          /* Written and read back against the keys' schemas: test-luma-live-vibration. */
++          cc_luma_fixture_verify_key (model, keys[i]);
++        }
++      g_signal_connect (self->feedback, "changed::" CC_LUMA_VIBRATION_KEY, G_CALLBACK (changed), self);
++      if (self->typing) g_signal_connect (self->typing, "changed::" CC_LUMA_VIBRATION_TYPING_KEY, G_CALLBACK (changed), self);
++      publish (self);
++    }
++  cc_luma_live_ready (model, "vibration");
++  return self;
++}
++
++static gboolean
++refuse (GError **error)
++{
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("This setting can’t be changed"));
++  return FALSE;
++}
++
++static gboolean
++store (GSettings *settings, const char *key, GVariant *value, GError **error)
++{
++  if (g_settings_set_value (settings, key, value)) return TRUE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_READ_ONLY, _("This setting can’t be changed"));
++  return FALSE;
++}
++
++static gboolean
++vibration_write (gpointer state, const char *key, JsonNode *value, GError **error)
++{
++  Vibration *self = state;
++  if (!self->feedback || !g_str_has_prefix (key, "vib")) return FALSE;
++  GType type = value && JSON_NODE_HOLDS_VALUE (value) ? json_node_get_value_type (value) : G_TYPE_INVALID;
++  if (g_str_equal (key, "vibStrength"))
++    {
++      gint64 percent = type == G_TYPE_INT64 ? json_node_get_int (value) : -1;
++      if (percent < CC_LUMA_VIBRATION_MIN || percent > 100) return refuse (error);
++      if (self->own) g_settings_set_double (self->own, CC_LUMA_VIBRATION_SETTINGS_KEY, percent / 100.);
++      return store (self->feedback, CC_LUMA_VIBRATION_KEY, g_variant_new_double (percent / 100.), error);
++    }
++  if (type != G_TYPE_BOOLEAN) return refuse (error);
++  gboolean on = json_node_get_boolean (value);
++  if (g_str_equal (key, "vibKeys") && self->typing)
++    return store (self->typing, CC_LUMA_VIBRATION_TYPING_KEY, g_variant_new_boolean (on), error);
++  if (!g_str_equal (key, "vib")) return refuse (error);
++  double now = g_settings_get_double (self->feedback, CC_LUMA_VIBRATION_KEY);
++  if (on == (now > 0)) return TRUE;
++  if (!on)
++    {
++      if (self->own) g_settings_set_double (self->own, CC_LUMA_VIBRATION_SETTINGS_KEY, now);
++      return store (self->feedback, CC_LUMA_VIBRATION_KEY, g_variant_new_double (0), error);
++    }
++  double back = self->own ? g_settings_get_double (self->own, CC_LUMA_VIBRATION_SETTINGS_KEY) : 1;
++  return store (self->feedback, CC_LUMA_VIBRATION_KEY, g_variant_new_double (MAX (back, CC_LUMA_VIBRATION_MIN / 100.)), error);
++}
++
++static void
++vibration_stop (gpointer state)
++{
++  Vibration *self = state;
++  if (self->feedback) g_signal_handlers_disconnect_by_data (self->feedback, self);
++  if (self->typing) g_signal_handlers_disconnect_by_data (self->typing, self);
++  g_clear_object (&self->feedback);
++  g_clear_object (&self->typing);
++  g_clear_object (&self->own);
++  g_object_unref (self->model);
++  g_free (self);
++}
++
++/* Draws no page by itself: the rows are part of Sound. */
++const CcLumaAdapter cc_luma_adapter_vibration = {
++  "vibration", (const char * const[]) { NULL }, vibration_start, vibration_write, vibration_stop
++};
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index bacdafd..0e80565 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -17,7 +17,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
+ extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
+   cc_luma_adapter_openh264, cc_luma_adapter_layer,
+   cc_luma_adapter_app_permissions, cc_luma_adapter_sync, cc_luma_adapter_dock_sync,
+-  cc_luma_adapter_beam, cc_luma_adapter_nearby;
++  cc_luma_adapter_beam, cc_luma_adapter_nearby, cc_luma_adapter_vibration;
+ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
+   /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
+@@ -30,6 +30,8 @@ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_a11y,
+   &cc_luma_adapter_power,
+   &cc_luma_adapter_sound,
++  /* Vibration on or off and how strong, where there is a motor: rows on Sound. */
++  &cc_luma_adapter_vibration,
+   &cc_luma_adapter_appearance,
+   &cc_luma_adapter_displays,
+   &cc_luma_adapter_keyboard,
+diff --git a/shell/cc-luma-vibration.c b/shell/cc-luma-vibration.c
+new file mode 100644
+index 0000000..582e263
+--- /dev/null
++++ b/shell/cc-luma-vibration.c
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-vibration.h"
++#include <gudev/gudev.h>
++
++#define BUZZ_MS 60
++
++gboolean
++cc_luma_vibration_has_motor (void)
++{
++  const char * const subsystems[] = { "input", NULL };
++  g_autoptr (GUdevClient) client = g_udev_client_new (subsystems);
++  g_autoptr (GUdevEnumerator) found = g_udev_enumerator_new (client);
++  g_udev_enumerator_add_match_subsystem (found, "input");
++  g_udev_enumerator_add_match_property (found, "FEEDBACKD_TYPE", "vibra");
++  GList *devices = g_udev_enumerator_execute (found);
++  gboolean motor = devices != NULL;
++  g_list_free_full (devices, g_object_unref);
++  return motor;
++}
++
++static void
++buzzed (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (!reply) g_debug ("No buzz: %s", error->message);
++}
++
++void
++cc_luma_vibration_buzz (void)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (!bus) return;
++  /* feedbackd reads the strength anew for each vibration: have it stored first. */
++  g_settings_sync ();
++  GVariantBuilder pattern;
++  g_variant_builder_init (&pattern, G_VARIANT_TYPE ("a(du)"));
++  g_variant_builder_add (&pattern, "(du)", 1.0, (guint32) BUZZ_MS);
++  g_dbus_connection_call (bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback.Haptic", "Vibrate",
++                          g_variant_new ("(sa(du))", "org.gnome.Settings", &pattern), G_VARIANT_TYPE ("(b)"),
++                          G_DBUS_CALL_FLAGS_NONE, 5000, NULL, buzzed, NULL);
++}
+diff --git a/shell/cc-luma-vibration.h b/shell/cc-luma-vibration.h
+new file mode 100644
+index 0000000..2ce18d8
+--- /dev/null
++++ b/shell/cc-luma-vibration.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++/* feedbackd's limit for every vibration: 0 (none) to 1 (all the motor gives). */
++#define CC_LUMA_VIBRATION_SCHEMA "org.sigxcpu.feedbackd"
++#define CC_LUMA_VIBRATION_KEY "max-haptic-strength"
++/* The shell keyboard's "Key press vibration". */
++#define CC_LUMA_VIBRATION_TYPING_SCHEMA "org.gnome.shell.keyboard"
++#define CC_LUMA_VIBRATION_TYPING_KEY "haptics"
++/* Settings' own: the strength to return to when vibration is turned on again. */
++#define CC_LUMA_VIBRATION_SETTINGS_SCHEMA "org.gnome.Settings"
++#define CC_LUMA_VIBRATION_SETTINGS_KEY "vibration-strength"
++/* The weakest the slider goes; off is the switch. */
++#define CC_LUMA_VIBRATION_MIN 10
++
++/* Whether udev lists a vibration motor for feedbackd: the input device its
++ * rules tag FEEDBACKD_TYPE=vibra, the one feedbackd opens. */
++gboolean cc_luma_vibration_has_motor (void);
++/* One short buzz through feedbackd, at the strength just written. */
++void cc_luma_vibration_buzz (void);
++G_END_DECLS
+diff --git a/shell/cc-luma-view-devices.h b/shell/cc-luma-view-devices.h
+index 7634da8..b4f8d3c 100644
+--- a/shell/cc-luma-view-devices.h
++++ b/shell/cc-luma-view-devices.h
+@@ -37,6 +37,8 @@ gboolean cc_luma_dev_fixture_set (View *v, const char *key, JsonNode *value, GEr
+ /* Live: FALSE when no owner reports @key; the row builders above then leave
+  * the row out, and cc_luma_dev_prune drops groups left empty. */
+ gboolean cc_luma_dev_owned (View *v, const char *key);
++/* The Sound page's vibration rows; none without a vibration motor (cc-luma-view-vibration.c). */
++void cc_luma_view_vibration_group (View *v);
+ GtkWidget *cc_luma_dev_pk (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle,
+                            const char * const *choices);
+ void cc_luma_dev_prune (View *v);
+diff --git a/shell/cc-luma-view-sound.c b/shell/cc-luma-view-sound.c
+index f3aece0..1b0e676 100644
+--- a/shell/cc-luma-view-sound.c
++++ b/shell/cc-luma-view-sound.c
+@@ -230,6 +230,8 @@ rows:
+       gtk_accessible_update_property (GTK_ACCESSIBLE (level_row), GTK_ACCESSIBLE_PROPERTY_LABEL, "Microphone level", -1);
+     }
+ 
++  cc_luma_view_vibration_group (v);
++
+   card = cf_group (v, "More", NULL);
+   /* The Volume mixer (cc-luma-view-mixer.c): what is playing, on Luma's sound service. */
+   cf_nv (v, card, "sound-mixer", "Volume mixer", "Each app’s volume, level and output", NULL, NULL);
+diff --git a/shell/cc-luma-view-vibration.c b/shell/cc-luma-view-vibration.c
+new file mode 100644
+index 0000000..a080870
+--- /dev/null
++++ b/shell/cc-luma-view-vibration.c
+@@ -0,0 +1,104 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Vibration, on the Sound page of a device with a vibration motor
++ * (cc-luma-live-vibration.c): on or off, how strong, and while typing. */
++#include "cc-luma-view-devices.h"
++#include "cc-luma-vibration.h"
++#include <glib/gi18n.h>
++
++/* One buzz shows the strength just chosen: when the finger or button lets
++ * go, or a moment after the last key press or scroll. */
++#define SETTLE_MS 300
++
++typedef struct {
++  GtkWidget *scale; /* owns this */
++  guint timer;
++  gboolean held, moved, live;
++} Sample;
++
++static void sample_free (gpointer data)
++{
++  Sample *s = data;
++  g_clear_handle_id (&s->timer, g_source_remove);
++  g_free (s);
++}
++
++static void sample_play (Sample *s)
++{
++  g_clear_handle_id (&s->timer, g_source_remove);
++  if (!s->moved) return;
++  s->moved = FALSE;
++  guint count = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (s->scale), "cf-buzzes"));
++  g_object_set_data (G_OBJECT (s->scale), "cf-buzzes", GUINT_TO_POINTER (count + 1)); /* for test-luma-view */
++  if (s->live) cc_luma_vibration_buzz ();
++}
++
++static gboolean settled (gpointer data)
++{
++  Sample *s = data;
++  s->timer = 0;
++  sample_play (s);
++  return G_SOURCE_REMOVE;
++}
++
++static void strength_moved (GtkRange *range, Sample *s)
++{
++  s->moved = TRUE;
++  g_clear_handle_id (&s->timer, g_source_remove);
++  if (!s->held) s->timer = g_timeout_add (SETTLE_MS, settled, s);
++}
++
++static gboolean strength_event (GtkEventControllerLegacy *controller, GdkEvent *event, Sample *s)
++{
++  switch ((int) gdk_event_get_event_type (event))
++    {
++    case GDK_BUTTON_PRESS: case GDK_TOUCH_BEGIN: s->held = TRUE; break;
++    case GDK_BUTTON_RELEASE: case GDK_TOUCH_END: case GDK_TOUCH_CANCEL:
++      s->held = FALSE;
++      sample_play (s);
++      break;
++    default: break;
++    }
++  return GDK_EVENT_PROPAGATE;
++}
++
++static GtkWidget *find_scale (GtkWidget *w)
++{
++  if (GTK_IS_SCALE (w)) return w;
++  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c))
++    {
++      GtkWidget *hit = find_scale (c);
++      if (hit) return hit;
++    }
++  return NULL;
++}
++
++static char *percent (double value) { return g_strdup_printf ("%d%%", (int) value); }
++
++void cc_luma_view_vibration_group (View *v)
++{
++  JsonNode *vib = cc_luma_fixture_get (v->model, "vib");
++  if (!vib || !JSON_NODE_HOLDS_VALUE (vib)) return; /* no motor */
++  gboolean on = cc_luma_view_flag (v, "vib");
++  GtkBox *card = cf_group (v, NULL, NULL);
++  cc_luma_dev_sw (v, card, "vib", _("Vibration"), _("For calls, messages and touch"), NULL, cc_luma_dev_fixture_set);
++  GtkWidget *row = cc_luma_dev_rg (v, card, "vibStrength", _("Strength"), NULL, CC_LUMA_VIBRATION_MIN, 100, 5, NULL, NULL,
++                                   percent, cc_luma_dev_fixture_set);
++  gtk_widget_set_sensitive (row, on);
++  GtkWidget *scale = find_scale (row);
++  if (scale)
++    {
++      Sample *s = g_new0 (Sample, 1);
++      s->scale = scale;
++      s->live = cc_luma_fixture_is_live (v->model);
++      g_object_set_data_full (G_OBJECT (scale), "cf-sample", s, sample_free);
++      /* After the write (cc_luma_dev_rg connected first): the buzz is at the new strength. */
++      g_signal_connect (scale, "value-changed", G_CALLBACK (strength_moved), s);
++      GtkEventController *touch = gtk_event_controller_legacy_new ();
++      gtk_event_controller_set_propagation_phase (touch, GTK_PHASE_CAPTURE);
++      g_signal_connect (touch, "event", G_CALLBACK (strength_event), s);
++      gtk_widget_add_controller (scale, touch);
++    }
++  JsonNode *keys = cc_luma_fixture_get (v->model, "vibKeys");
++  if (keys && JSON_NODE_HOLDS_VALUE (keys))
++    gtk_widget_set_sensitive (cc_luma_dev_sw (v, card, "vibKeys", _("Vibrate when typing"), NULL, NULL, cc_luma_dev_fixture_set), on);
++}
+diff --git a/shell/meson.build b/shell/meson.build
+index 6931c2c..ea9262a 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -136,6 +136,9 @@ common_sources = files(
+   'cc-luma-view-discovery.c',
+   'cc-luma-view-displays.c',
+   'cc-luma-view-sound.c',
++  'cc-luma-view-vibration.c',
++  'cc-luma-vibration.c',
++  'cc-luma-live-vibration.c',
+   'cc-luma-view-mixer.c',
+   'cc-luma-view-nightlight.c',
+   'cc-luma-view-devices.c',
+@@ -402,11 +405,19 @@ power_reads_test = executable('test-luma-power-reads',
+   ['test-luma-power-reads.c', 'cc-luma-power-reads.c', 'cc-object-storage.c'],
+   dependencies: [gio_dep])
+ test('luma-settings-power-reads', power_reads_test, env: ['G_DEBUG=fatal-warnings'])
++# The motor is the test's own (udev isn't asked).
++live_vibration_test = executable('test-luma-live-vibration',
++  ['test-luma-live-vibration.c', 'cc-luma-live-vibration.c', 'cc-luma-fixture.c', 'cc-luma-displays.c', 'cc-luma-device-options.c'],
++  include_directories: top_inc, dependencies: [json_glib_dep, gio_dep, m_dep])
++test('luma-settings-live-vibration', live_vibration_test,
++  env: ['GSETTINGS_BACKEND=memory', 'G_DEBUG=fatal-warnings',
++        'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ applications_test = executable('test-luma-applications',
+   ['test-luma-applications.c', 'cc-luma-applications.c'], dependencies: [gio_dep])
+ test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
+ 
+ fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-beam.c', 'cc-luma-view-nearby.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
++fixture_view_sources += ['cc-luma-view-vibration.c', 'cc-luma-vibration.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
+ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'cc-luma-screen-touch.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+diff --git a/shell/org.gnome.Settings.gschema.xml b/shell/org.gnome.Settings.gschema.xml
+index 87d78ba..9fffd53 100644
+--- a/shell/org.gnome.Settings.gschema.xml
++++ b/shell/org.gnome.Settings.gschema.xml
+@@ -20,5 +20,13 @@
+       <summary>Initial state of the window</summary>
+       <description>A tuple containing the initial width, height and maximized state of the app window.</description>
+     </key>
++    <key name="vibration-strength" type="d">
++      <range min="0.1" max="1"/>
++      <default>1</default>
++      <summary>Vibration strength to return to</summary>
++      <description>
++        The strength vibration had before it was turned off, used when it is turned on again.
++      </description>
++    </key>
+   </schema>
+ </schemalist>
+diff --git a/shell/test-fixture-schemas/meson.build b/shell/test-fixture-schemas/meson.build
+index eb5c04c..3d8210e 100644
+--- a/shell/test-fixture-schemas/meson.build
++++ b/shell/test-fixture-schemas/meson.build
+@@ -3,7 +3,8 @@ foreach fixture_schema : ['luma-test.gschema.xml',
+     'org.project_luma.settings-search-test.gschema.xml',
+     'org.project_luma.settings-preferences-test.gschema.xml',
+     'org.gnome.desktop.file-sharing.test.gschema.xml',
+-    'org.projectluma.peripherals.touchscreen.test.gschema.xml']
++    'org.projectluma.peripherals.touchscreen.test.gschema.xml',
++    'org.sigxcpu.feedbackd.test.gschema.xml']
+   configure_file(input: fixture_schema, output: fixture_schema, copy: true)
+ endforeach
+ custom_target('settings-fixture-schemas',
+@@ -11,7 +12,8 @@ custom_target('settings-fixture-schemas',
+     'org.project_luma.settings-search-test.gschema.xml',
+     'org.project_luma.settings-preferences-test.gschema.xml',
+     'org.gnome.desktop.file-sharing.test.gschema.xml',
+-    'org.projectluma.peripherals.touchscreen.test.gschema.xml'],
++    'org.projectluma.peripherals.touchscreen.test.gschema.xml',
++    'org.sigxcpu.feedbackd.test.gschema.xml'],
+   output: 'gschemas.compiled',
+   command: [find_program('glib-compile-schemas'), '--strict',
+     '--targetdir', '@OUTDIR@', meson.current_source_dir()],
+diff --git a/shell/test-fixture-schemas/org.sigxcpu.feedbackd.test.gschema.xml b/shell/test-fixture-schemas/org.sigxcpu.feedbackd.test.gschema.xml
+new file mode 100644
+index 0000000..c4e321a
+--- /dev/null
++++ b/shell/test-fixture-schemas/org.sigxcpu.feedbackd.test.gschema.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- feedbackd's vibration strength, the shell keyboard's haptics and Settings' own remembered strength. -->
++<schemalist>
++  <schema id="org.sigxcpu.feedbackd" path="/org/sigxcpu/feedbackd/">
++    <key name="max-haptic-strength" type="d"><range min="0.0" max="1.0"/><default>1.0</default></key>
++  </schema>
++  <schema id="org.gnome.shell.keyboard" path="/org/gnome/shell/keyboard/">
++    <key name="haptics" type="b"><default>true</default></key>
++  </schema>
++  <schema id="org.gnome.Settings" path="/org/gnome/control-center/">
++    <key name="vibration-strength" type="d"><range min="0.1" max="1"/><default>1</default></key>
++  </schema>
++</schemalist>
+diff --git a/shell/test-luma-live-vibration.c b/shell/test-luma-live-vibration.c
+new file mode 100644
+index 0000000..fd97985
+--- /dev/null
++++ b/shell/test-luma-live-vibration.c
+@@ -0,0 +1,113 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* The vibration rows' owner against memory settings and a pretend motor. */
++#include "cc-luma-live.h"
++#include "cc-luma-vibration.h"
++
++extern const CcLumaAdapter cc_luma_adapter_vibration;
++static gboolean motor;
++gboolean cc_luma_vibration_has_motor (void) { return motor; }
++void cc_luma_live_ready (CcLumaFixture *model, const char *adapter) { cc_luma_fixture_changed (model); }
++
++static gboolean
++writer (CcLumaFixture *model, const char *key, JsonNode *value, gpointer state, GError **error)
++{
++  if (cc_luma_adapter_vibration.write (state, key, value, error)) return TRUE;
++  if (error && !*error) g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "unowned %s", key);
++  return FALSE;
++}
++
++static CcLumaFixture *
++model_new (gpointer *state)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_data (parser, "{\"settings\":{},\"data\":{},\"pages\":[]}", -1, NULL));
++  CcLumaFixture *model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  *state = cc_luma_adapter_vibration.start (model);
++  cc_luma_fixture_set_writer (model, writer, *state);
++  return model;
++}
++
++static gboolean
++has (CcLumaFixture *model, const char *key)
++{
++  JsonNode *n = cc_luma_fixture_get (model, key);
++  return n && JSON_NODE_HOLDS_VALUE (n);
++}
++static gboolean flag (CcLumaFixture *model, const char *key) { return json_node_get_boolean (cc_luma_fixture_get (model, key)); }
++static int strength (CcLumaFixture *model) { return (int) json_node_get_int (cc_luma_fixture_get (model, "vibStrength")); }
++
++static void
++set_flag (CcLumaFixture *model, const char *key, gboolean on)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) value = json_node_init_boolean (json_node_alloc (), on);
++  cc_luma_fixture_set (model, key, value, &error);
++  g_assert_no_error (error);
++}
++
++static gboolean
++set_strength (CcLumaFixture *model, int percent, GError **error)
++{
++  g_autoptr (JsonNode) value = json_node_init_int (json_node_alloc (), percent);
++  return cc_luma_fixture_set (model, "vibStrength", value, error);
++}
++
++static void
++no_motor (void)
++{
++  gpointer state;
++  motor = FALSE;
++  g_autoptr (CcLumaFixture) model = model_new (&state);
++  g_assert_false (has (model, "vib"));
++  g_assert_false (has (model, "vibStrength"));
++  g_assert_false (has (model, "vibKeys"));
++  cc_luma_adapter_vibration.stop (state);
++}
++
++static void
++with_motor (void)
++{
++  gpointer state;
++  motor = TRUE;
++  g_autoptr (CcLumaFixture) model = model_new (&state);
++  g_autoptr (GSettings) feedback = g_settings_new (CC_LUMA_VIBRATION_SCHEMA);
++  g_autoptr (GSettings) typing = g_settings_new (CC_LUMA_VIBRATION_TYPING_SCHEMA);
++  g_autoptr (GError) error = NULL;
++  g_assert_true (flag (model, "vib"));
++  g_assert_cmpint (strength (model), ==, 100);
++  g_assert_true (flag (model, "vibKeys"));
++
++  g_assert_true (set_strength (model, 40, &error)); g_assert_no_error (error);
++  g_assert_cmpfloat_with_epsilon (g_settings_get_double (feedback, CC_LUMA_VIBRATION_KEY), .4, .001);
++  g_assert_false (set_strength (model, 0, &error)); /* off is the switch */
++  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT); g_clear_error (&error);
++
++  /* Off is strength 0; the slider keeps showing 40 and on returns to it. */
++  set_flag (model, "vib", FALSE);
++  g_assert_cmpfloat (g_settings_get_double (feedback, CC_LUMA_VIBRATION_KEY), ==, 0);
++  g_assert_false (flag (model, "vib"));
++  g_assert_cmpint (strength (model), ==, 40);
++  set_flag (model, "vib", TRUE);
++  g_assert_cmpfloat_with_epsilon (g_settings_get_double (feedback, CC_LUMA_VIBRATION_KEY), .4, .001);
++
++  set_flag (model, "vibKeys", FALSE);
++  g_assert_false (g_settings_get_boolean (typing, CC_LUMA_VIBRATION_TYPING_KEY));
++  g_assert_true (flag (model, "vib"));
++
++  /* Changed elsewhere (gsettings, the keyboard's own menu): the rows follow. */
++  g_settings_set_double (feedback, CC_LUMA_VIBRATION_KEY, .75);
++  g_settings_set_boolean (typing, CC_LUMA_VIBRATION_TYPING_KEY, TRUE);
++  while (g_main_context_iteration (NULL, FALSE));
++  g_assert_cmpint (strength (model), ==, 75);
++  g_assert_true (flag (model, "vibKeys"));
++  cc_luma_adapter_vibration.stop (state);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/settings/vibration/no-motor", no_motor);
++  g_test_add_func ("/settings/vibration/with-motor", with_motor);
++  return g_test_run ();
++}
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index b57d6be..6cf64ba 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -1022,6 +1022,50 @@ static void displays_view (void)
+   }
+   gtk_window_destroy (GTK_WINDOW (window)); wait_ms (100);
+ }
++/* No motor, no rows; with one: a buzz per change of strength, the rows under the switch follow it. */
++static guint buzzes (GtkWidget *view)
++{
++  return GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (find_name (view, "cf-vibStrength")), "cf-buzzes"));
++}
++static void vibration_rows (void)
++{
++  g_autofree char *dir = asset_fixture ();
++  g_autofree char *json = g_build_filename (dir, "settings.json", NULL);
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_load (json, NULL);
++  GtkWidget *window = gtk_window_new ();
++  GtkWidget *view = cc_luma_view_new (model, "sound", NULL);
++  gtk_window_set_child (GTK_WINDOW (window), view); gtk_window_set_default_size (GTK_WINDOW (window), 390, 740);
++  gtk_window_present (GTK_WINDOW (window)); wait_ms (150);
++  g_assert_nonnull (find_name (view, "cf-inVol"));
++  g_assert_null (find_name (view, "cf-vibStrength"));
++  g_assert_false (has_text (view, "Vibration"));
++
++  json_object_set_boolean_member (cc_luma_fixture_get_settings (model), "vib", TRUE);
++  json_object_set_int_member (cc_luma_fixture_get_settings (model), "vibStrength", 100);
++  json_object_set_boolean_member (cc_luma_fixture_get_settings (model), "vibKeys", TRUE);
++  gtk_window_destroy (GTK_WINDOW (window));
++  window = gtk_window_new (); view = cc_luma_view_new (model, "sound", NULL);
++  gtk_window_set_child (GTK_WINDOW (window), view); gtk_window_set_default_size (GTK_WINDOW (window), 390, 740);
++  gtk_window_present (GTK_WINDOW (window)); wait_ms (150);
++  GtkWidget *scale = find_name (view, "cf-vibStrength");
++  g_assert_true (GTK_IS_RANGE (scale) && gtk_widget_is_sensitive (scale));
++  g_assert_true (has_text (view, "Vibrate when typing"));
++  g_assert_cmpint (buzzes (view), ==, 0);
++  gtk_range_set_value (GTK_RANGE (scale), 60); gtk_range_set_value (GTK_RANGE (scale), 45); wait_ms (100);
++  g_assert_cmpint (buzzes (view), ==, 0);
++  wait_ms (400);
++  g_assert_cmpint (buzzes (view), ==, 1);
++  g_assert_cmpint (json_node_get_int (cc_luma_fixture_get (model, "vibStrength")), ==, 45);
++  g_assert_cmpint (gtk_widget_get_width (window), ==, 390);
++  g_autoptr (GError) error = NULL;
++  g_assert_true (cc_luma_fixture_set_flag (model, "vib", FALSE, &error)); g_assert_no_error (error);
++  gtk_window_destroy (GTK_WINDOW (window));
++  window = gtk_window_new (); view = cc_luma_view_new (model, "sound", NULL);
++  gtk_window_set_child (GTK_WINDOW (window), view);
++  gtk_window_present (GTK_WINDOW (window)); wait_ms (150);
++  g_assert_false (gtk_widget_is_sensitive (find_name (view, "cf-vibStrength")));
++  gtk_window_destroy (GTK_WINDOW (window)); wait_ms (50);
++}
+ static void sound_views (void)
+ {
+   const char *ids[] = { "tide", "viola", "messages", "reel" };
+@@ -2696,6 +2740,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/native-screen-lock-route", native_screen_lock_route);
+   g_test_add_func ("/settings/view/displays", displays_view);
+   g_test_add_func ("/settings/view/sound", sound_views);
++  g_test_add_func ("/settings/view/vibration", vibration_rows);
+   g_test_add_func ("/settings/view/nightlight", nightlight_view);
+   g_test_add_func ("/settings/view/live-search-folders", live_search_folders);
+   g_test_add_func ("/settings/view/reject-unported", reject_unported);

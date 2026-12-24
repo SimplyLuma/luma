@@ -13,8 +13,8 @@
 # deployment's rpmdb. Keep the shared pins in step with inputs.env.
 
 # Shell, window manager and settings (replace Fedora base packages)
-gnome-control-center-50.4-1.luma.99.fc44.x86_64
-gnome-control-center-filesystem-50.4-1.luma.99.fc44.noarch
+gnome-control-center-50.4-1.luma.102.fc44.x86_64
+gnome-control-center-filesystem-50.4-1.luma.102.fc44.noarch
 gnome-shell-50.3-1.luma.261.fc44.x86_64
 gdm-1:50.3-1.luma.5.fc44.x86_64
 gnome-shell-common-50.3-1.luma.261.fc44.noarch
@@ -100,8 +100,8 @@ luma-cast-backend-common-0.1.0-1.luma.3.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.3.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.181.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.181.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.183.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.183.fc44.noarch
 luma-mods-0.1.0-1.luma.34.fc44.noarch
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -156,13 +156,13 @@ luma-tide-0.1.0-2.luma.43.fc44.noarch
 luma-streamy-0.1.0-1.luma.22.fc44.x86_64
 luma-viewer-0.1.0-1.luma.23.fc44.noarch
 intel-crashlog-1.2.0-1.luma.1.fc44.x86_64
-luma-vitals-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-charger-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-energy-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-memory-guard-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-crash-evidence-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-power-guard-0.1.0-1.luma.23.fc44.noarch
-luma-vitals-wifi-power-0.1.0-1.luma.23.fc44.noarch
+luma-vitals-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-charger-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-energy-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-memory-guard-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-crash-evidence-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-power-guard-0.1.0-1.luma.24.fc44.noarch
+luma-vitals-wifi-power-0.1.0-1.luma.24.fc44.noarch
 viola-browser-stable-151.0.7922.72-15.viola8210.native58.creator20261214.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
 luma-glide-0.1.0-1.luma.7.fc44.x86_64

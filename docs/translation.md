@@ -25,6 +25,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Background activity (`src/luma-background`) | `luma-background` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
+| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Appearance, Windows & Workspaces) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.
@@ -54,7 +55,8 @@ file with translatable strings is missing from `POTFILES.in`. A line ending in
 ## Luma's additions to GNOME components
 
 Strings that Luma's patches add to a GNOME component use the component's own
-domain (`gnome-shell` for the shell, `nautilus` for Filer), but upstream catalogs don't have them.
+domain (`gnome-shell` for the shell, `nautilus` for Filer, `gnome-control-center-2.0` for Settings), but upstream
+catalogs don't have them.
 `patches/<component>/po/` holds a supplemental template, `luma-<component>.pot`,
 and one catalog per language; the spec merges each catalog into the upstream
 `po/<lang>.po` in `%prep` (`msgcat --use-first`, so upstream translations win;
@@ -62,8 +64,12 @@ upstream's obsolete `#~` entries are dropped first, or they would win too).
 Filer is also built as a Flatpak; `packaging/nautilus/flatpak-source.py` merges
 its catalogs the same way.
 
-The checker reads the lines a patch adds to `.js` files, so a new shell string
-must be marked like any other. To refresh the template after patches changed,
+The checker reads the lines a patch adds to `.js` files, and what the whole
+series leaves in `.c` files, so a new string must be marked like any other.
+Settings pages that aren't marked yet are listed under `unconverted` in
+`components.json`; whoever marks a page takes it off that list, and new files
+start marked. C text a person never sees gets
+`/* i18n: ignore */` at the end of its line. To refresh the template after patches changed,
 unpack the source twice, once as released and once with Luma's patches and
 `%prep` applied (`rpmbuild -bp`), then:
 

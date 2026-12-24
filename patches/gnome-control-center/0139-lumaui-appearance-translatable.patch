@@ -1,0 +1,122 @@
+From 00bc31e88d700df313a9c5e5279bbad8ebd05fcb Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:57:09 +0100
+Subject: [PATCH] Settings: mark the text of Appearance for translation
+
+---
+ shell/cc-luma-live-appearance.c |  3 ++-
+ shell/cc-luma-view-appearance.c | 29 ++++++++++++++++-------------
+ 2 files changed, 18 insertions(+), 14 deletions(-)
+
+diff --git a/shell/cc-luma-live-appearance.c b/shell/cc-luma-live-appearance.c
+index f0cbcc1..8f9162e 100644
+--- a/shell/cc-luma-live-appearance.c
++++ b/shell/cc-luma-live-appearance.c
+@@ -10,6 +10,7 @@
+ #include "cc-luma-desktop.h"
+ #include "panels/background/cc-background-item.h"
+ #include "panels/background/cc-background-xml.h"
++#include <glib/gi18n.h>
+ #include <luma-appearance.h>
+ #include <string.h>
+ 
+@@ -200,7 +201,7 @@ appearance_write (gpointer state, const char *key, JsonNode *value, GError **err
+       CcBackgroundItem *item = item_for (self, text);
+       if (!item)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "That wallpaper isn’t installed");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("That wallpaper isn’t installed"));
+           return FALSE;
+         }
+       set_background (self->background, item, TRUE);
+diff --git a/shell/cc-luma-view-appearance.c b/shell/cc-luma-view-appearance.c
+index 76ff0bf..96a6055 100644
+--- a/shell/cc-luma-view-appearance.c
++++ b/shell/cc-luma-view-appearance.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
+ #include "cc-luma-desktop.h"
++#include <glib/gi18n.h>
+ #include <luma-appearance.h>
+ 
+ /* v70 draws accent colours from the fixture's hues (oklch 0.64/0.15 for the
+@@ -60,7 +61,7 @@ static void mode_clicked (GtkButton *button, GtkWidget *root)
+    * Refuse a persistent backend if this view is reused outside that contract. */
+   if (g_strcmp0 (g_getenv ("GSETTINGS_BACKEND"), "memory") != 0)
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture theme requires memory settings");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture theme requires memory settings"); /* i18n: ignore */
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+@@ -164,7 +165,7 @@ static GtkWidget *mini_frame (View *v, const char *mode, gboolean fluid)
+ static gboolean styles_fluid (View *v) { return v->phone && cc_luma_view_phone_device (); }
+ static GtkWidget *modes (View *v)
+ {
+-  const char *ids[] = { "dark", "light" }, *names[] = { "Dark", "Light" };
++  const char *ids[] = { "dark", "light" }, *names[] = { _("Dark"), _("Light") };
+   gboolean dark = adw_style_manager_get_dark (adw_style_manager_get_default ());
+   gboolean fluid = styles_fluid (v);
+   GtkWidget *group = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, fluid ? 10 : 18);
+@@ -232,7 +233,7 @@ static GtkWidget *accents (View *v)
+     {
+       JsonArray *pair = json_array_get_array_element (catalog, i);
+       gint64 hue = json_array_get_int_element (pair, 0);
+-      const char *caption = json_array_get_string_element (pair, 1);
++      const char *caption = _(json_array_get_string_element (pair, 1)); /* marked in cc-background-panel.c */
+       GtkWidget *button = gtk_button_new ();
+       g_autofree char *cls = g_strdup_printf ("h%" G_GINT64_FORMAT, hue);
+       g_autofree char *name = g_strdup_printf ("cf-acc-%" G_GINT64_FORMAT, hue);
+@@ -261,7 +262,7 @@ static void wallpaper_clicked (GtkButton *button, GtkWidget *root)
+ }
+ static void add_wallpaper (GtkButton *button, GtkWidget *root)
+ {
+-  if (g_object_get_data (G_OBJECT (root), "cf-view")) luma_toast_show (root, "Choose a picture in Filer", "success");
++  if (g_object_get_data (G_OBJECT (root), "cf-view")) luma_toast_show (root, _("Choose a picture in Filer"), "success");
+ }
+ 
+ /* v70 .cfwall is 16:10 in a six-column grid: its height follows its width. */
+@@ -382,7 +383,7 @@ static GtkWidget *wallpapers (View *v)
+   GtkWidget *plus = luma_ui_icon_new ("plus");
+   gtk_widget_set_halign (plus, GTK_ALIGN_CENTER);
+   gtk_widget_set_valign (plus, GTK_ALIGN_CENTER);
+-  GtkWidget *add = tile (plus, "cf-wall-add", "Add a picture");
++  GtkWidget *add = tile (plus, "cf-wall-add", _("Add a picture"));
+   gtk_widget_add_css_class (add, "add");
+   g_signal_connect_object (add, "clicked", G_CALLBACK (add_wallpaper), v->root, 0);
+   gtk_box_append (GTK_BOX (grid), add);
+@@ -396,23 +397,25 @@ void cc_luma_view_appearance_render (View *v)
+   const char *accent = "", *wall = "";
+   accent_rules (v);
+   for (guint i = 0; i < json_array_get_length (list); i++)
+-    { JsonArray *p = json_array_get_array_element (list, i); if (json_array_get_int_element (p, 0) == json_node_get_int (cc_luma_fixture_get (v->model, "acc"))) accent = json_array_get_string_element (p, 1); }
++    { JsonArray *p = json_array_get_array_element (list, i); if (json_array_get_int_element (p, 0) == json_node_get_int (cc_luma_fixture_get (v->model, "acc"))) accent = _(json_array_get_string_element (p, 1)); }
+   for (guint i = 0; i < json_array_get_length (walls); i++)
+     { JsonArray *p = json_array_get_array_element (walls, i); if (g_str_equal (json_array_get_string_element (p, 0), cc_luma_view_text (v, "wall"))) wall = json_array_get_string_element (p, 1); }
+   /* Live, a picture that is none of the listed wallpapers has no name to show. */
+   g_autofree char *named = *wall ? g_strconcat (" · ", wall, NULL) : g_strdup ("");
+-  g_autofree char *meta = luma_ui_tv_posture () ? g_strdup_printf ("%s accent%s", accent, named) :
+-    g_strdup_printf ("%s · %s accent%s", adw_style_manager_get_dark (adw_style_manager_get_default ()) ? "Dark" : "Light", accent, named);
+-  cf_header (v, "Appearance", meta, NULL);
++  /* Translators: %s is a color, as in "Blue accent". */
++  g_autofree char *colored = g_strdup_printf (_("%s accent"), accent);
++  g_autofree char *meta = luma_ui_tv_posture () ? g_strconcat (colored, named, NULL) :
++    g_strdup_printf ("%s · %s%s", adw_style_manager_get_dark (adw_style_manager_get_default ()) ? _("Dark") : _("Light"), colored, named);
++  cf_header (v, _("Appearance"), meta, NULL);
+   /* In TV posture the picture is always dark (the TV's own materials): Light and Dark would change
+    * nothing on the screen, so the choice is the desktop's alone (the mockup's page has none). */
+   if (!luma_ui_tv_posture ())
+     cf_hero (v, styles_fluid (v) ? modes (v) : cf_fit_new (modes (v)), "cf-appearance-styles");
+-  custom_row (cf_group (v, "Accent", NULL), accents (v), "Accent color");
+-  custom_row (cf_group (v, "Background", NULL), wallpapers (v), "Background wallpaper");
++  custom_row (cf_group (v, _("Accent"), NULL), accents (v), _("Accent color"));
++  custom_row (cf_group (v, _("Background"), NULL), wallpapers (v), _("Background wallpaper"));
+   if (!cc_luma_fixture_get (v->model, "tint")) return; /* live, no owner */
+-  GtkWidget *tint = cf_sw (v, cf_group (v, "Windows", NULL), "tint", "Tint windows with what they hold",
+-                           "A frame takes a little colour from its album, photo or folder", NULL);
++  GtkWidget *tint = cf_sw (v, cf_group (v, _("Windows"), NULL), "tint", _("Tint windows with what they hold"),
++                           _("A frame takes a little colour from its album, photo or folder"), NULL);
+   /* The switch keeps its name (tests drive it); the row is the control. */
+   gtk_widget_set_name (tint, "cf-row-tint");
+   gtk_widget_set_name (g_object_get_data (G_OBJECT (tint), "cf-switch"), "cf-tint");
