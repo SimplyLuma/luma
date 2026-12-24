@@ -1455,3 +1455,7 @@ is in use. The spec conflicts with luma-vitals before .21, which marks that
 app `ManagedOOMPreference=avoid` while uresourced 0.5.4 runs: a loop that
 keeps the user's service manager busy. Checked in the packaged verification
 of `build-gnome-shell.sh`.
+
+`0445-battery-level-unknown.patch`: UPower reports 0% for a level the kernel
+can't read. The status area shows the missing-battery icon without a number
+then, and the full menu says the level is unknown.

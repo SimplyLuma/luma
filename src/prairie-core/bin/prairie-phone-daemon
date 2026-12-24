@@ -58,6 +58,7 @@ from prairie_apps.phone_backend import (  # noqa: E402
     set_audio_output_route,
 )
 from prairie_apps.eds_backend import load_contacts  # noqa: E402
+from prairie_apps.main_thread_gc import install as collect_on_main_thread  # noqa: E402
 from prairie_apps.messages_backend import MessageStore  # noqa: E402
 from prairie_apps.phone_emergency import is_emergency  # noqa: E402
 from prairie_apps.phone import install_phone_theme  # noqa: E402
@@ -872,6 +873,7 @@ def main() -> int:
     install_appkit()
     install_phone_theme()
     print(f"prairie-phone: layer-shell available={Gtk4LayerShell is not None}", flush=True)
+    collect_on_main_thread()
     loop = GLib.MainLoop()
     daemon = PhoneDaemon(loop)
     try:
