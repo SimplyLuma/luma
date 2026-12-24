@@ -1,0 +1,49 @@
+From 6e37d44ee9aa0fe247aebdb511059d0e044e9c9e Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Wed, 23 Dec 2026 23:23:57 -0500
+Subject: [PATCH 9/9] arm64: dts: tokay: charge by battery temperature
+
+The Pixel 9 had no charge profile, so the charger stayed at its defaults:
+500 mA in, 467 mA to the battery, 4.20 V, whatever the source offers. Give it
+Google's temperature bands, under the driver's 1.5 A, 1 A and 4.40 V ceilings.
+---
+ .../exynos/google/zumapro-tokay-battery.dtsi  | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-tokay-battery.dtsi b/arch/arm64/boot/dts/exynos/google/zumapro-tokay-battery.dtsi
+index 9eccc5362..c879192c9 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-tokay-battery.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-tokay-battery.dtsi
+@@ -107,3 +107,29 @@ lwn-4k-4500mv {
+ 		};
+ 	};
+ };
++
++/*
++ * Wired charging by battery temperature. Google's google,battery profile for
++ * tokay (zuma-tokay-battery.dtsi and zuma-tokay-4_5V-battery.dtsi, same commit)
++ * has one table for every battery ID, in % of 4558 mAh:
++ *
++ *   C        4.20 V  4.30 V  4.35 V  4.48/4.50 V
++ *   0..10      50      30       0       0
++ *   10..20     70      30      30      30
++ *   20..42    120     120     120      50
++ *   42..46    100     100     100      50
++ *   46..48     50      50       0       0
++ *   48..55     30       0       0       0
++ *
++ * The lowest rate it uses is 30 % = 1367 mA. The driver stops at 1 A, 4.40 V
++ * and 1.5 A input, so every band is below it. 4.40 V also stays under the
++ * vendor's float after its cycle offset (up to 80 mV at 1000 cycles). Outside
++ * 0..55 C charging pauses; the charger's own JEITA stays on.
++ */
++&max77779_pmic {
++	maxim,charge-temp-limits-decicelsius = <0 100 200 420 460 480 550>;
++	maxim,charge-current-microamp = <1000000 1000000 1000000 1000000 1000000 1000000>;
++	maxim,charge-float-voltage-millivolt = <4300 4400 4400 4400 4250 4100>;
++	maxim,input-current-max-microamp = <1500000>;
++	maxim,battery-gauge = <&max77779_fg>;
++};
+-- 
+2.55.0
+

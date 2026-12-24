@@ -1,0 +1,45 @@
+From 8ee25f358d8752da720c1d7546915d90e9b32536 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:45:38 -0500
+Subject: [PATCH 6/9] power: supply: max77779-charger: poll on the freezable
+ workqueue
+
+The 5 s poll ran during system suspend, after the I2C controller had suspended.
+---
+ drivers/power/supply/max77779_charger.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/max77779_charger.c b/drivers/power/supply/max77779_charger.c
+index 72e43d9eb..ae3ec5747 100644
+--- a/drivers/power/supply/max77779_charger.c
++++ b/drivers/power/supply/max77779_charger.c
+@@ -773,7 +773,7 @@ static void max77779_charger_work(struct work_struct *work)
+ 		dev_dbg(chg->dev, "charger input sync failed: %d\n", ret);
+ 
+ 	power_supply_changed(chg->psy);
+-	schedule_delayed_work(&chg->work, MAX77779_POLL_INTERVAL);
++	queue_delayed_work(system_freezable_wq, &chg->work, MAX77779_POLL_INTERVAL);
+ }
+ 
+ static int max77779_charger_notifier(struct notifier_block *notifier,
+@@ -783,7 +783,7 @@ static int max77779_charger_notifier(struct notifier_block *notifier,
+ 		container_of(notifier, struct max77779_charger, notifier);
+ 
+ 	if (event == PSY_EVENT_PROP_CHANGED && data == chg->input)
+-		mod_delayed_work(system_wq, &chg->work, 0);
++		mod_delayed_work(system_freezable_wq, &chg->work, 0);
+ 
+ 	return NOTIFY_OK;
+ }
+@@ -971,7 +971,7 @@ static int max77779_charger_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	platform_set_drvdata(pdev, chg);
+-	schedule_delayed_work(&chg->work, 0);
++	queue_delayed_work(system_freezable_wq, &chg->work, 0);
+ 
+ 	if (chg->nbands) {
+ 		int i;
+-- 
+2.55.0
+

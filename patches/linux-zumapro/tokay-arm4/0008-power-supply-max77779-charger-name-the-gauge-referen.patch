@@ -1,0 +1,58 @@
+From d70293090e51d58bc1e1181a06a39d083d8dc013 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Wed, 23 Dec 2026 23:44:19 -0500
+Subject: [PATCH 8/9] power: supply: max77779-charger: name the gauge reference
+ maxim,battery-gauge
+
+A property that ends in -supply is a regulator reference to the driver core,
+so the charger PMIC waited for the fuel gauge to probe. A gauge that reads
+its battery data through the PMIC waits for the PMIC in turn, and neither
+came up. The charger looks the gauge up when it needs the temperature and
+must not depend on it.
+---
+ arch/arm64/boot/dts/exynos/google/zumapro-comet.dts | 4 ++--
+ drivers/power/supply/max77779_charger.c             | 6 +++---
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-comet.dts b/arch/arm64/boot/dts/exynos/google/zumapro-comet.dts
+index da416ce6e..e028435e4 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-comet.dts
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-comet.dts
+@@ -291,8 +291,8 @@ &max77779_pmic {
+ 	maxim,charge-current-microamp = <456000 1000000 1000000 1000000 1000000 1000000>;
+ 	maxim,charge-float-voltage-millivolt = <4300 4400 4400 4400 4250 4100>;
+ 	maxim,input-current-max-microamp = <1500000>;
+-	maxim,battery-temperature-supply = <&max77779_fg>;
+-	maxim,battery-temperature-supply-secondary = <&max17201_fg>;
++	maxim,battery-gauge = <&max77779_fg>;
++	maxim,battery-gauge-secondary = <&max17201_fg>;
+ };
+ 
+ /*
+diff --git a/drivers/power/supply/max77779_charger.c b/drivers/power/supply/max77779_charger.c
+index ae3ec5747..ee39db788 100644
+--- a/drivers/power/supply/max77779_charger.c
++++ b/drivers/power/supply/max77779_charger.c
+@@ -87,8 +87,8 @@ struct max77779_charger {
+ };
+ 
+ static const char * const max77779_temp_supply_props[] = {
+-	"maxim,battery-temperature-supply",
+-	"maxim,battery-temperature-supply-secondary",
++	"maxim,battery-gauge",
++	"maxim,battery-gauge-secondary",
+ };
+ 
+ static int __max77779_set_mode(struct max77779_charger *chg,
+@@ -799,7 +799,7 @@ static void max77779_unregister_notifier(void *data)
+  *   maxim,charge-current-microamp = <cc0 ... ccN-1>;
+  *   maxim,charge-float-voltage-millivolt = <fv0 ... fvN-1>;
+  *   maxim,input-current-max-microamp = <ua>;
+- *   maxim,battery-temperature-supply(-secondary) = <&gauge>;
++ *   maxim,battery-gauge(-secondary) = <&gauge>;
+  * Every value is clamped to the driver's MAX77779_PROFILE_* ceilings.
+  */
+ static int max77779_parse_profile(struct max77779_charger *chg)
+-- 
+2.55.0
+

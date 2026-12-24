@@ -1,0 +1,104 @@
+From d68d9ae98d8f7b39f4942ce639a4a214932bdd66 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:45:37 -0500
+Subject: [PATCH 4/9] pmdomain: samsung: zumapro: hold domains up through
+ system sleep
+
+genpd powers domains down in suspend_noirq once their devices are suspended, but the DSI, USB and PCIe drivers do not restore their hardware after a power cycle and ACPM stops answering afterwards. Refuse power-off between PM_SUSPEND_PREPARE and PM_POST_SUSPEND on zumapro.
+---
+ drivers/pmdomain/samsung/exynos-pm-domains.c | 35 ++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
+index 525090aae..f6d1226d3 100644
+--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
+@@ -17,6 +17,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+ #include <linux/pm_domain.h>
++#include <linux/suspend.h>
+ #include <linux/delay.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -30,6 +31,8 @@ struct exynos_pm_domain_config {
+ 	bool secure_pmu;
+ 	/* The vendor's power sequences, one entry per domain, then a sentinel */
+ 	const struct exynos_pd_sequences *sequences;
++	/* Keep domains up through a system sleep transition (see below) */
++	bool sleep_hold;
+ };
+ 
+ /*
+@@ -42,6 +45,7 @@ struct exynos_pm_domain {
+ 	u32 local_pwr_cfg;
+ 	u32 secure_pwr_id;
+ 	bool secure_pmu;
++	bool sleep_hold;
+ 
+ 	/* Only with vendor power sequences */
+ 	void __iomem *windows[EXYNOS_PD_NR_WINDOWS];
+@@ -348,8 +352,36 @@ static int exynos_pd_power_on(struct generic_pm_domain *domain)
+ 	return exynos_pd_power(domain, true);
+ }
+ 
++/*
++ * zumapro: the drivers in these domains do not restore their hardware after a
++ * power cycle (DSI PHY, USB PHY/link, PCIe), and powering domains down from
++ * genpd's suspend_noirq leaves ACPM unresponsive after resume. Until each
++ * driver handles it, refuse genpd power-off between PM_SUSPEND_PREPARE and
++ * PM_POST_SUSPEND; runtime power management is unchanged.
++ */
++static bool exynos_pd_in_sleep;
++
++static int exynos_pd_pm_notify(struct notifier_block *nb, unsigned long action,
++			       void *data)
++{
++	if (action == PM_SUSPEND_PREPARE)
++		WRITE_ONCE(exynos_pd_in_sleep, true);
++	else if (action == PM_POST_SUSPEND)
++		WRITE_ONCE(exynos_pd_in_sleep, false);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block exynos_pd_pm_nb = {
++	.notifier_call = exynos_pd_pm_notify,
++};
++
+ static int exynos_pd_power_off(struct generic_pm_domain *domain)
+ {
++	struct exynos_pm_domain *pd = container_of(domain, struct exynos_pm_domain, pd);
++
++	if (pd->sleep_hold && READ_ONCE(exynos_pd_in_sleep))
++		return -EBUSY;
++
+ 	return exynos_pd_power(domain, false);
+ }
+ 
+@@ -365,6 +397,7 @@ static const struct exynos_pm_domain_config zumapro_cfg = {
+ 	.local_pwr_cfg		= BIT(0),
+ 	.secure_pmu		= true,
+ 	.sequences		= zumapro_pd_sequences,
++	.sleep_hold		= true,
+ };
+ 
+ static const struct of_device_id exynos_pm_domain_of_match[] = {
+@@ -522,6 +555,7 @@ static int exynos_pd_probe(struct platform_device *pdev)
+ 	pd->pd.power_on = exynos_pd_power_on;
+ 	pd->local_pwr_cfg = pm_domain_cfg->local_pwr_cfg;
+ 	pd->secure_pmu = pm_domain_cfg->secure_pmu;
++	pd->sleep_hold = pm_domain_cfg->sleep_hold;
+ 
+ 	if (pm_domain_cfg->sequences) {
+ 		ret = exynos_pd_init_sequences(pdev, pd, pm_domain_cfg);
+@@ -576,6 +610,7 @@ static struct platform_driver exynos_pd_driver = {
+ 
+ static __init int exynos4_pm_init_power_domain(void)
+ {
++	register_pm_notifier(&exynos_pd_pm_nb);
+ 	return platform_driver_register(&exynos_pd_driver);
+ }
+ core_initcall(exynos4_pm_init_power_domain);
+-- 
+2.55.0
+

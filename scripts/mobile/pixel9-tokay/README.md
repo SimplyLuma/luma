@@ -135,6 +135,27 @@ Only `zumapro-tokay.dtb` changes: the comet, caiman, komodo and tegu device tree
 Those phones have the same gauge and driver. They need their own model tables; until then they get the estimate.
 
 The charger has no profile for this phone, so it stays at its safe defaults (4.2 V). The battery is a 4.5 V one: expect a
-full charge to stop below 100%. arm3 does not change charging.
+full charge to stop below 100%. arm3 does not change charging; arm4 does.
 
 Tests: `CONFIG_BATTERY_MAX77779_KUNIT_TEST` (a register model of the gauge).
+
+## arm4
+
+`build-tokay-arm4.sh` / `-dev` = arm3 on kernel branch `luma/tokay-arm4` (`luma/tokay-fg-model` +
+`patches/linux-zumapro/tokay-arm4`):
+
+- Updates: the command line, taken over from the Comet bring-up, masked `greenboot-set-rollback-trigger`,
+  `greenboot-healthcheck` and `luma-update-boot`. `ostree-finalize-staged.service` requires the first one, so no update
+  could be staged ("The update couldn't be prepared"). The masks are gone; the health checks run and the boot counter
+  works with the initramfs resolver.
+- `SQUASHFS_XATTR`: since nightly 20261223.2 Android is a system extension image with SELinux labels; without this the
+  kernel refuses to mount it and Android is missing. Also the other squashfs and EROFS decompressors and fs-verity.
+- Connection-tracking helpers and flow tables: firewalld's default zone uses the NetBIOS helper, and without it the whole
+  ruleset failed to load.
+- Charging: Google's temperature bands for this phone, under the driver's ceilings of 1.5 A in, 1 A to the battery and
+  4.40 V (before: 500 mA, 467 mA, 4.20 V from any charger). 4.40 V is below the vendor's 4.48 V, so a full charge
+  reads less than 100%. The gauge reference is `maxim,battery-gauge` (was `maxim,battery-temperature-supply`, which the
+  driver core took for a regulator: charger and gauge waited for each other).
+- System suspend: the six fixes of `luma/comet-sleep` (PCIe links, USB PHY, power domains, charger poll, watchdog).
+  Suspend itself is still masked on the command line.
+- Modem: a crashed CP goes offline and is reported instead of being nudged for two minutes.

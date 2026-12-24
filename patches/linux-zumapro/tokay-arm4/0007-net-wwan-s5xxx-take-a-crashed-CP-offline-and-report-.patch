@@ -1,0 +1,311 @@
+From 8f587442caa3e957989f4e182148bc776f6e5e1c Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 21:24:43 -0400
+Subject: [PATCH 7/9] net: wwan: s5xxx: take a crashed CP offline and report it
+ for a reset
+
+A PHONE_ACTIVE fall after ONLINE was only logged: senders kept nudging
+AP2CP_WAKEUP into a dead CP until the stall detector gave up 120 s later,
+and nothing reset it. Debounce the fall (20 ms), then take the CP offline.
+
+Crash, stall and relink-budget exits share one path: senders fail with
+-ENODEV, the wake watchdog and park retries stop, cp_state reads
+"offline <reason>" and one uevent S5XXX_EVENT=cp_crashed|cp_stalled|
+cp_unreachable is sent. A driver rebind resets the CP. debugfs inject
+(stall|crash|clear) exercises the paths.
+---
+ drivers/net/wwan/s5xxx_modem.c | 176 +++++++++++++++++++++++++++++++--
+ 1 file changed, 168 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/net/wwan/s5xxx_modem.c b/drivers/net/wwan/s5xxx_modem.c
+index 867b77f31..625fe0007 100644
+--- a/drivers/net/wwan/s5xxx_modem.c
++++ b/drivers/net/wwan/s5xxx_modem.c
+@@ -708,6 +708,16 @@ struct s5xxx_modem {
+ 	unsigned long		stall_since;	/* tail frozen with frames pending since (0: moving) */
+ 	unsigned int		stall_checks;	/* checks that found it still frozen */
+ 
++	/*
++	 * Leaving ONLINE for good (crash, stall, unreachable link): the first
++	 * reason wins and is reported once, as a uevent and in cp_state, so
++	 * user space can reset the CP.  sm->lock.
++	 */
++	const char		*offline_reason;
++	struct work_struct	offline_work;
++	struct delayed_work	crash_work;	/* debounce a PHONE_ACTIVE fall */
++	bool			test_hold_park;	/* debugfs: refuse relinks (forced stall) */
++
+ 	/* RFS file channel (umts_rfs0, ch 0x29) on the NORM_RAW ring. */
+ 	struct wwan_port	*rfs_port;
+ 	u8			rfs_ch_seq;	/* RFS per-channel sequence */
+@@ -1242,6 +1252,75 @@ module_param(stall_offline, bool, 0644);
+ MODULE_PARM_DESC(stall_offline,
+ 		 "take the CP offline when the FMT txq tail stays frozen with frames pending (0: log only)");
+ 
++/*
++ * The CP has left ONLINE and will not come back by itself: it crashed
++ * (PHONE_ACTIVE fell), stopped consuming AP->CP frames, or its link cannot be
++ * retrained.  Stop every path that would keep poking it (senders fail with
++ * -ENODEV, the wake watchdog and park retries stop) and tell user space once,
++ * with a uevent on the modem device:
++ *
++ *   S5XXX_EVENT=cp_crashed | cp_stalled | cp_unreachable
++ *
++ * Recovery is a CP reset, which is a driver rebind: probe cold-cycles the CP
++ * and downloads it again, and the ports and netdevs are recreated, so
++ * ModemManager drops the dead modem and probes the new one.  Any context.
++ */
++static void s5xxx_cp_offline(struct s5xxx_modem *sm, const char *reason)
++{
++	unsigned long flags;
++	bool first;
++
++	spin_lock_irqsave(&sm->lock, flags);
++	first = !sm->offline_reason;
++	if (first)
++		sm->offline_reason = reason;
++	WRITE_ONCE(sm->online, false);
++	spin_unlock_irqrestore(&sm->lock, flags);
++
++	wake_up_interruptible(&sm->fmt_tx_wq);
++	if (first)
++		schedule_work(&sm->offline_work);
++}
++
++static void s5xxx_offline_work(struct work_struct *work)
++{
++	struct s5xxx_modem *sm = container_of(work, struct s5xxx_modem,
++					      offline_work);
++	char event[40];
++	char *env[] = { event, NULL };
++	const char *reason;
++	unsigned long flags;
++
++	spin_lock_irqsave(&sm->lock, flags);
++	reason = sm->offline_reason;
++	spin_unlock_irqrestore(&sm->lock, flags);
++
++	cancel_delayed_work(&sm->wake_wd);
++	cancel_delayed_work(&sm->park_retry_work);
++	snprintf(event, sizeof(event), "S5XXX_EVENT=cp_%s", reason);
++	dev_err(sm->dev, "CP offline (%s): needs a reset\n", reason);
++	sysfs_notify(&sm->dev->kobj, NULL, "cp_state");
++	kobject_uevent_env(&sm->dev->kobj, KOBJ_CHANGE, env);
++}
++
++/*
++ * 20 ms after a PHONE_ACTIVE falling edge.  A CP that is really gone keeps
++ * the line low; take it offline then.
++ */
++static void s5xxx_crash_work(struct work_struct *work)
++{
++	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
++					      struct s5xxx_modem, crash_work);
++
++	if (!READ_ONCE(sm->online))
++		return;
++	if (gpiod_get_value_cansleep(sm->cp_active)) {
++		dev_warn(sm->dev, "CP2AP_PHONE_ACTIVE fell and came back: glitch, CP kept\n");
++		return;
++	}
++	s5xxx_cp_offline(sm, "crashed");
++}
++
+ static void s5xxx_wake_report(struct s5xxx_modem *sm, const char *what,
+ 			      int cp_up, bool link_up, bool resv)
+ {
+@@ -1273,11 +1352,17 @@ static void s5xxx_wake_report(struct s5xxx_modem *sm, const char *what,
+ static bool s5xxx_stall_check(struct s5xxx_modem *sm, int cp_up, bool link_up,
+ 			      bool resv)
+ {
+-	static const char * const env[] = { "S5XXX_EVENT=cp_stalled", NULL };
+ 	u32 head = readl(sm->ipc + S5XXX_FMT_TXQ_HEAD);
+ 	u32 tail = readl(sm->ipc + S5XXX_FMT_TXQ_TAIL);
+ 	unsigned int secs;
+ 
++	/* PHONE_ACTIVE low while still ONLINE: the crash edge was missed. */
++	if (sm->cp_active && !gpiod_get_value_cansleep(sm->cp_active)) {
++		s5xxx_wake_report(sm, "PHONE_ACTIVE low", cp_up, link_up, resv);
++		s5xxx_cp_offline(sm, "crashed");
++		return true;
++	}
++
+ 	if (head == tail || tail != sm->stall_tail) {
+ 		if (sm->stall_since)
+ 			dev_info(sm->dev, "FMT txq moving again after %us\n",
+@@ -1311,9 +1396,7 @@ static bool s5xxx_stall_check(struct s5xxx_modem *sm, int cp_up, bool link_up,
+ 	dev_err(sm->dev,
+ 		"CP took no AP->CP frame for %us (fmt tx %#x/%#x), taking the CP offline\n",
+ 		secs, head, tail);
+-	WRITE_ONCE(sm->online, false);
+-	wake_up_interruptible(&sm->fmt_tx_wq);
+-	kobject_uevent_env(&sm->dev->kobj, KOBJ_CHANGE, (char **)env);
++	s5xxx_cp_offline(sm, "stalled");
+ 	return true;
+ }
+ 
+@@ -1422,7 +1505,10 @@ static void s5xxx_pm_work(struct work_struct *work)
+ 		dev_dbg(sm->dev, "system resume: link was parked by the RC\n");
+ 	}
+ 
+-	if (want_up && !sm->link_up &&
++	if (want_up && !sm->link_up && READ_ONCE(sm->test_hold_park)) {
++		dev_info_ratelimited(sm->dev,
++				     "test: CP asks for the link, relink refused\n");
++	} else if (want_up && !sm->link_up &&
+ 	    sm->relink_failures < S5XXX_RELINK_FAIL_LIMIT &&
+ 	    gpiod_get_value_cansleep(sm->cp2ap_wakeup)) {
+ 		sm->relink_ret = zumapro_pcie_modem_link_up(sm->rc_dev);
+@@ -1473,7 +1559,7 @@ static void s5xxx_pm_work(struct work_struct *work)
+ 				dev_err(sm->dev,
+ 					"relink failed %u times, taking the CP offline\n",
+ 					sm->relink_failures);
+-				WRITE_ONCE(sm->online, false);
++				s5xxx_cp_offline(sm, "unreachable");
+ 			}
+ 		}
+ 	} else if (!want_up && sm->link_up) {
+@@ -1605,8 +1691,8 @@ static irqreturn_t s5xxx_cp2ap_wakeup_irq(int irq, void *data)
+ /*
+  * CP2AP_PHONE_ACTIVE (gpa5-2): level 1 while the CP runs; the falling edge is
+  * the CP crash indication (downstream cp_active_handler -> STATE_CRASH_EXIT).
+- * Diagnosis only for now -- distinguishes "CP parked and deaf to the
+- * AP2CP_WAKEUP nudge" (active still 1) from "CP died after ONLINE" (active 0).
++ * After ONLINE it takes the CP offline (s5xxx_crash_work), so the senders stop
++ * nudging a dead CP and user space is told to reset it.
+  */
+ static irqreturn_t s5xxx_cp_active_irq(int irq, void *data)
+ {
+@@ -1638,6 +1724,7 @@ static irqreturn_t s5xxx_cp_active_irq(int irq, void *data)
+ 			readl(sm->msi + S5XXX_MSI_FLAG_CAFE),
+ 			readl(sm->ipc + S5XXX_IPC_CP2AP_MSG),
+ 			sm->irq_count);
++		schedule_delayed_work(&sm->crash_work, msecs_to_jiffies(20));
+ 	}
+ 	return IRQ_HANDLED;
+ }
+@@ -3976,6 +4063,8 @@ static irqreturn_t s5xxx_irq_handler(int irq, void *data)
+ 	case S5XXX_CMD_CRASH_EXIT:
+ 		dev_err(sm->dev, "CP crash notification %#x (err_report %#x)\n",
+ 			cmd, readl(sm->msi + S5XXX_MSI_ERR_REPORT));
++		if (sm->online)
++			s5xxx_cp_offline(sm, "crashed");
+ 		break;
+ 	default:
+ 		dev_warn(sm->dev, "unknown CP command %#x\n", cmd);
+@@ -5072,6 +5161,69 @@ static int s5xxx_dump_boot_set(void *data, u64 val)
+ DEFINE_DEBUGFS_ATTRIBUTE(s5xxx_dump_boot_fops, NULL, s5xxx_dump_boot_set,
+ 			 "%llu\n");
+ 
++/*
++ * Recovery tests.  "stall": refuse every relink the CP asks for, so AP->CP
++ * frames pile up on a parked link and the stall detector has to find it.
++ * "crash": take the CP offline as a PHONE_ACTIVE fall would.  "clear" undoes
++ * "stall".
++ */
++static ssize_t s5xxx_inject_write(struct file *file, const char __user *ubuf,
++				  size_t count, loff_t *ppos)
++{
++	struct s5xxx_modem *sm = file->private_data;
++	char buf[16];
++	size_t n = min(count, sizeof(buf) - 1);
++
++	if (copy_from_user(buf, ubuf, n))
++		return -EFAULT;
++	buf[n] = 0;
++	if (sysfs_streq(buf, "stall")) {
++		WRITE_ONCE(sm->test_hold_park, true);
++		dev_warn(sm->dev, "test: relinks refused (forced stall)\n");
++	} else if (sysfs_streq(buf, "clear")) {
++		WRITE_ONCE(sm->test_hold_park, false);
++	} else if (sysfs_streq(buf, "crash")) {
++		dev_warn(sm->dev, "test: simulated CP crash\n");
++		s5xxx_cp_offline(sm, "crashed");
++	} else {
++		return -EINVAL;
++	}
++	return count;
++}
++
++static const struct file_operations s5xxx_inject_fops = {
++	.owner	= THIS_MODULE,
++	.open	= simple_open,
++	.write	= s5xxx_inject_write,
++};
++
++/* "online", "booting", or "offline <reason>" (polled; notified on offline). */
++static ssize_t cp_state_show(struct device *dev, struct device_attribute *attr,
++			     char *buf)
++{
++	struct s5xxx_modem *sm = dev_get_drvdata(dev);
++	const char *reason;
++	unsigned long flags;
++	bool online;
++
++	if (!sm)
++		return sysfs_emit(buf, "booting\n");
++	spin_lock_irqsave(&sm->lock, flags);
++	reason = sm->offline_reason;
++	online = sm->online;
++	spin_unlock_irqrestore(&sm->lock, flags);
++	if (reason)
++		return sysfs_emit(buf, "offline %s\n", reason);
++	return sysfs_emit(buf, "%s\n", online ? "online" : "booting");
++}
++static DEVICE_ATTR_RO(cp_state);
++
++static struct attribute *s5xxx_attrs[] = {
++	&dev_attr_cp_state.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(s5xxx);
++
+ static void s5xxx_boot_work(struct work_struct *work)
+ {
+ 	struct s5xxx_modem *sm = container_of(work, struct s5xxx_modem,
+@@ -5339,6 +5491,8 @@ static int s5xxx_probe(struct platform_device *pdev)
+ 	INIT_WORK(&sm->pm_work, s5xxx_pm_work);
+ 	INIT_DELAYED_WORK(&sm->park_retry_work, s5xxx_park_retry_work);
+ 	INIT_DELAYED_WORK(&sm->wake_wd, s5xxx_wake_wd_work);
++	INIT_WORK(&sm->offline_work, s5xxx_offline_work);
++	INIT_DELAYED_WORK(&sm->crash_work, s5xxx_crash_work);
+ 	INIT_WORK(&sm->rfs_work, s5xxx_rfs_work);
+ 	INIT_LIST_HEAD(&sm->rfs_rxq);
+ 	spin_lock_init(&sm->rfs_lock);
+@@ -5685,6 +5839,7 @@ static int s5xxx_probe(struct platform_device *pdev)
+ 	debugfs_create_file("dump_boot", 0200, sm->dbgfs, sm,
+ 			    &s5xxx_dump_boot_fops);
+ 	debugfs_create_file("srinfo", 0400, sm->dbgfs, sm, &s5xxx_srinfo_fops);
++	debugfs_create_file("inject", 0200, sm->dbgfs, sm, &s5xxx_inject_fops);
+ 
+ 	/* The oem/GEMS port (ch 0x82) comes up with the other CP channels at ONLINE. */
+ 	schedule_work(&sm->boot_work);
+@@ -5733,6 +5888,8 @@ static void s5xxx_remove(struct platform_device *pdev)
+ 	free_irq(sm->cp2ap_irq, sm);
+ 	if (sm->cp_active_irq >= 0)
+ 		free_irq(sm->cp_active_irq, sm);
++	cancel_delayed_work_sync(&sm->crash_work);
++	cancel_work_sync(&sm->offline_work);
+ 	cancel_delayed_work_sync(&sm->park_retry_work);
+ 	cancel_delayed_work_sync(&sm->wake_wd);
+ 	cancel_work_sync(&sm->pm_work);
+@@ -5863,6 +6020,8 @@ static void s5xxx_shutdown(struct platform_device *pdev)
+ 	free_irq(sm->cp2ap_irq, sm);
+ 	if (sm->cp_active_irq >= 0)
+ 		free_irq(sm->cp_active_irq, sm);
++	cancel_delayed_work_sync(&sm->crash_work);
++	cancel_work_sync(&sm->offline_work);
+ 	cancel_delayed_work_sync(&sm->park_retry_work);
+ 	cancel_delayed_work_sync(&sm->wake_wd);
+ 	cancel_work_sync(&sm->pm_work);
+@@ -5884,6 +6043,7 @@ static struct platform_driver s5xxx_driver = {
+ 		.name		= "s5xxx-modem",
+ 		.of_match_table	= s5xxx_of_match,
+ 		.pm		= pm_sleep_ptr(&s5xxx_pm_ops),
++		.dev_groups	= s5xxx_groups,
+ 	},
+ };
+ module_platform_driver(s5xxx_driver);
+-- 
+2.55.0
+
