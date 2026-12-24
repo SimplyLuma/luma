@@ -30,4 +30,4 @@ loaded as firmware (`s5k3j1-3840x2736.bin`, format in the driver), to be made
 on the phone from its own vendor partition.
 
 `patches/libcamera-tokay` applies on libcamera 0.7.2. Everything is
-compile- or review-tested only. The capture driver is not included yet.
+compile-tested only. The capture driver is not included yet.
