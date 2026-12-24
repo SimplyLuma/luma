@@ -1,0 +1,38 @@
+lpac turns certificate checking off for the profile server. Check the chain
+against the pinned GSMA root and the host name, over HTTPS only.
+---
+--- a/driver/http/curl.c
++++ b/driver/http/curl.c
+@@ -30,6 +30,10 @@
+ static void *libcurl_interface_dlhandle = NULL;
+ #endif
+ 
++#ifndef LPAC_HTTP_CAINFO
++#error "LPAC_HTTP_CAINFO must name the GSMA root certificate file"
++#endif
++
+ struct http_trans_response_data {
+     uint8_t *data;
+     size_t size;
+@@ -88,8 +92,19 @@
+     libcurl._curl_easy_setopt(curl, CURLOPT_URL, url);
+     libcurl._curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, http_trans_write_callback);
+     libcurl._curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&responseData);
+-    libcurl._curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+-    libcurl._curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
++    /* SGP.22 2.6.6: the server must present a chain to the GSMA root. Only that
++     * root is trusted, never the system store. A libcurl that refuses one of
++     * these options must not be left with weaker settings. */
++    if (libcurl._curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_CAINFO, LPAC_HTTP_CAINFO) != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_CAPATH, NULL) != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2) != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK ||
++        libcurl._curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK) {
++        goto err;
++    }
++    libcurl._curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+     for (int i = 0; h[i] != NULL; i++) {
+         nheaders = libcurl._curl_slist_append(headers, h[i]);
+         if (nheaders == NULL) {

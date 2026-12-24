@@ -26,6 +26,12 @@
     "kernel-luma-rpi": [
       "aarch64"
     ],
+    "luma-esim-broker": [
+      "aarch64"
+    ],
+    "luma-lpac": [
+      "aarch64"
+    ],
     "luma-rpi5-platform": [
       "aarch64"
     ],

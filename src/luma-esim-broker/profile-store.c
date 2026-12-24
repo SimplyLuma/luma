@@ -55,6 +55,45 @@ static void wipe_json (JsonNode *n) {
     if (s) wipe ((char *)s,strlen(s));
   }
 }
+static gint compare_sequence(gconstpointer a,gconstpointer b) {
+  guint32 x=*(const guint32*)a,y=*(const guint32*)b;return (x>y)-(x<y);
+}
+/* ListNotification may arrive in any order. Deliver in ascending sequence order
+ * so a later state notification cannot supersede an earlier installation result.
+ * Retain only sequence numbers; wipe all parser-owned carrier metadata. */
+GArray *luma_esim_notification_sequences(const guint8 *data,gsize size) {
+  g_autoptr(JsonParser) parser=json_parser_new();
+  GArray *sequences=g_array_new(FALSE,FALSE,sizeof(guint32));
+  gboolean ok=FALSE;
+  if(!data || !size || size>1024*1024 || memchr(data,0,size) ||
+     !json_parser_load_from_data(parser,(const char*)data,size,NULL))goto out;
+  JsonNode *root=json_parser_get_root(parser);
+  if(!JSON_NODE_HOLDS_OBJECT(root))goto out;
+  JsonNode *payload=json_object_get_member(json_node_get_object(root),"payload");
+  if(!payload || !JSON_NODE_HOLDS_OBJECT(payload))goto out;
+  JsonObject *object=json_node_get_object(payload);
+  JsonNode *code=json_object_get_member(object,"code"),*rows=json_object_get_member(object,"data");
+  if(!code || !JSON_NODE_HOLDS_VALUE(code) || json_node_get_value_type(code)!=G_TYPE_INT64 ||
+     json_node_get_int(code)!=0 || !rows || !JSON_NODE_HOLDS_ARRAY(rows))goto out;
+  JsonArray *array=json_node_get_array(rows);
+  if(json_array_get_length(array)>256)goto out;
+  for(guint i=0;i<json_array_get_length(array);i++){
+    JsonNode *row=json_array_get_element(array,i);
+    if(!JSON_NODE_HOLDS_OBJECT(row))goto out;
+    JsonNode *seq=json_object_get_member(json_node_get_object(row),"seqNumber");
+    if(!seq || !JSON_NODE_HOLDS_VALUE(seq) || json_node_get_value_type(seq)!=G_TYPE_INT64)goto out;
+    gint64 value=json_node_get_int(seq);if(value<0 || value>G_MAXUINT32)goto out;
+    guint32 n=(guint32)value;g_array_append_val(sequences,n);
+  }
+  g_array_sort(sequences,compare_sequence);
+  for(guint i=1;i<sequences->len;i++)
+    if(g_array_index(sequences,guint32,i)==g_array_index(sequences,guint32,i-1))goto out;
+  ok=TRUE;
+ out:
+  if(json_parser_get_root(parser))wipe_json(json_parser_get_root(parser));
+  if(!ok)g_clear_pointer(&sequences,g_array_unref);
+  return sequences;
+}
 gboolean luma_esim_store_load (LumaEsimStore *s, const char *sender,
                                const guint8 *data, gsize size, GError **error) {
   gboolean ok=FALSE;

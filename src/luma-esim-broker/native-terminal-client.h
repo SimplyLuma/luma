@@ -26,3 +26,9 @@ gboolean luma_mm_transport_diagnostic_recovery(GDBusConnection *,const gchar *,c
 #ifdef LUMA_NATIVE_ESIM_FULL_LPAC_CANDIDATE_ONLY
 gboolean luma_mm_transport_diagnostic_binding(GDBusConnection *,const gchar *,const gchar *,GCancellable *,GError **);
 #endif
+
+/* Root-owned board transport selection; default remains the Fairphone owner. */
+gboolean luma_esim_titan_backend(void);
+const gchar *luma_esim_reservation_name(void);
+const gchar *luma_esim_reservation_path(void);
+const gchar *luma_esim_reservation_interface(void);

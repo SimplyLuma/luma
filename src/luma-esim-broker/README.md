@@ -18,9 +18,20 @@ plans without exposing the full ICCID. Suffixes can collide: clients must never
 use this hint as a selector or treat it as a stable identity. All mutations still
 require the current sender-bound generation and opaque profile handle.
 
-The provider must declare `luma-lpac-protected-profile-selectors = 1`.
-The current provider candidate is the exact-source lpac package with Luma's
-four protected-input patches. Hardware absence must report unavailability.
+`luma-lpac` is the profile agent: pinned lpac with Luma's protected-input
+patches, private to this service, checking download servers against the GSMA
+root. Hardware absence must report unavailability.
+
+The way to the eUICC follows the modem that is running:
+
+- `sit-proxy` listening on `/run/sit-proxy/0` (Exynos SIT modems): `sit-lpa`
+  owns the channel and runs `luma-esim-sit-relay`, which serves the owned-FD
+  wire to lpac. `LUMA_ESIM_SIT_LPA` says where `sit-lpa` is, when it is not
+  `/usr/bin/sit-lpa`; `LUMA_ESIM_SIT_PORT` pins a logical stack;
+  `LUMA_ESIM_SWITCH_UNIT` is started after a verified switch so the modem
+  reloads the card.
+- a modem service named in `/usr/lib/luma-esim-broker/transport`;
+- otherwise ModemManager's `OpenLumaProfileTransport`.
 
 This source integration is not release qualification. Linux package tests,
 both architecture builds, cold activation, physical profile operations,
