@@ -26,7 +26,7 @@
 #define SMC_REG		0x82000504
 #define OPTION		0x800
 #define QCH_FIRST	0x3000
-#define QCH_LAST	0x30fc
+#define MAX_REGS	96
 #define PREP_PM		BIT(0)	/* option: power management + automatic gating */
 #define PREP_QCH	BIT(1)	/* Q-channels: hardware controlled, none ignored */
 
@@ -34,7 +34,8 @@ struct dom {
 	char name[16];
 	phys_addr_t pmu;
 	void __iomem *p, *cmu;
-	u32 cmu_size, smc, option, qch[(QCH_LAST - QCH_FIRST) / 4 + 1];
+	u32 smc, option, val[MAX_REGS];
+	const u16 *regs;
 	bool lab, off;
 	int last;
 	u32 last_us, tries, done;
@@ -47,9 +48,10 @@ static DEFINE_MUTEX(lock);
 static struct dentry *root;
 static u32 prep, ignore_qch, timeout_us = 5000;
 
-/* Only domains whose hardware no driver of this kernel uses */
-static const char * const lab_names[] = { "G2D", "GDC", "GSE", "MCSC", "MFC",
-	"RGBP", "TNR", "YUVP", "AUR", "BW", "EH", "ISPFE", "TPU" };
+/* Only domains whose hardware no driver of this kernel uses; a read of a
+ * register the CMU does not have is an SError, so only listed ones are read
+ */
+#include "pdlab-regs.h"
 
 static unsigned long smc(unsigned long f, unsigned long a, unsigned long b,
 			 unsigned long c)
@@ -84,15 +86,12 @@ static void dump(struct dom *d, struct seq_file *s)
 		return;
 	}
 	P("%s cmu option %08x", d->name, readl(d->cmu + OPTION));
-	for (i = 0x600; i <= 0x680; i += 0x10) {
-		v = readl(d->cmu + i);
-		if (v)
-			P("%s mux +%03x %08x", d->name, i, v);
-	}
-	for (i = QCH_FIRST; i <= QCH_LAST; i += 4) {
-		v = readl(d->cmu + i);
-		if (v)
-			P("%s qch +%04x %08x%s%s%s", d->name, i, v,
+	for (i = 0; d->regs[i]; i++) {
+		v = readl(d->cmu + d->regs[i]);
+		if (d->regs[i] < QCH_FIRST)
+			P("%s mux +%03x %08x", d->name, d->regs[i], v);
+		else
+			P("%s qch +%04x %08x%s%s%s", d->name, d->regs[i], v,
 			  v & 1 ? " auto" : " MANUAL", v & 2 ? " req" : "",
 			  v & 4 ? " ignored" : "");
 	}
@@ -101,7 +100,7 @@ static void dump(struct dom *d, struct seq_file *s)
 static int do_off(struct dom *d)
 {
 	ktime_t t0;
-	u32 v, i, n = 0;
+	u32 v, i;
 	int r;
 
 	if (!d->lab)
@@ -111,8 +110,9 @@ static int do_off(struct dom *d)
 	pr_info("luma-pd: %s off, prep %u ignore %#x\n", d->name, prep, ignore_qch);
 	d->tries++;
 	d->option = readl(d->cmu + OPTION);
-	for (i = QCH_FIRST; i <= QCH_LAST; i += 4)
-		d->qch[n++] = readl(d->cmu + i);
+	for (i = 0; d->regs[i]; i++)
+		d->val[i] = readl(d->cmu + d->regs[i]);
+	pr_info("luma-pd: %s registers read\n", d->name);
 	r = smc(SMC_PD, 0, d->smc, 2);
 	if (r)
 		pr_warn("luma-pd: %s secure save %d\n", d->name, r);
@@ -120,15 +120,17 @@ static int do_off(struct dom *d)
 	if (prep & PREP_PM)
 		v |= BIT(29) | BIT(28);
 	if (prep & PREP_QCH)
-		for (n = 0, i = QCH_FIRST; i <= QCH_LAST; i += 4, n++)
-			if (d->qch[n])
-				writel((d->qch[n] & ~7) | 1, d->cmu + i);
-	if (ignore_qch >= QCH_FIRST && ignore_qch <= QCH_LAST && !(ignore_qch & 3))
-		writel((readl(d->cmu + ignore_qch) & ~7) | 6, d->cmu + ignore_qch);
+		for (i = 0; d->regs[i]; i++)
+			if (d->regs[i] >= QCH_FIRST)
+				writel((d->val[i] & ~7) | 1, d->cmu + d->regs[i]);
+	for (i = 0; d->regs[i]; i++)
+		if (d->regs[i] >= QCH_FIRST && d->regs[i] == ignore_qch)
+			writel((d->val[i] & ~7) | 6, d->cmu + d->regs[i]);
 	writel(v & ~BIT(24), d->cmu + OPTION);
 	readl(d->cmu + OPTION);
 	t0 = ktime_get();
 	r = cfg(d, 0);
+	pr_info("luma-pd: %s power-off written (%d)\n", d->name, r);
 	if (!r)
 		r = readl_poll_timeout(d->p + 4, v, !(v & 1), 5, timeout_us);
 	d->last_us = ktime_us_delta(ktime_get(), t0);
@@ -152,7 +154,7 @@ static int do_off(struct dom *d)
 
 static int do_on(struct dom *d)
 {
-	u32 v, i, n = 0;
+	u32 v, i;
 	int r;
 
 	if (!d->lab)
@@ -167,9 +169,8 @@ static int do_on(struct dom *d)
 	r = smc(SMC_PD, 1, d->smc, 2);
 	if (r)
 		pr_warn("luma-pd: %s secure restore %d\n", d->name, r);
-	for (i = QCH_FIRST; i <= QCH_LAST; i += 4, n++)
-		if (d->qch[n])
-			writel(d->qch[n], d->cmu + i);
+	for (i = 0; d->regs[i]; i++)
+		writel(d->val[i], d->cmu + d->regs[i]);
 	writel(d->option, d->cmu + OPTION);
 	d->off = false;
 	pr_info("luma-pd: %s on\n", d->name);
@@ -281,11 +282,13 @@ static int __init pdlab_init(void)
 		of_property_read_u32(np, "samsung,secure-pd-id", &d->smc);
 		i = of_property_match_string(np, "reg-names", "cmu");
 		if (i >= 0 && !of_address_to_resource(np, i, &r) &&
-		    resource_size(&r) > QCH_LAST)
+		    resource_size(&r) >= 0x4000)
 			d->cmu = ioremap(r.start, resource_size(&r));
-		for (i = 0; i < ARRAY_SIZE(lab_names); i++)
-			if (d->cmu && d->smc && !strcmp(l, lab_names[i]))
+		for (i = 0; i < ARRAY_SIZE(lab_doms); i++)
+			if (d->cmu && d->smc && !strcmp(l, lab_doms[i].name)) {
+				d->regs = lab_doms[i].regs;
 				d->lab = true;
+			}
 		ndoms++;
 	}
 	if (!ndoms)
