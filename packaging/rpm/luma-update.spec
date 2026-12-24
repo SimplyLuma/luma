@@ -128,6 +128,9 @@ done
 
 # /var is mounted even when ostree-system-generator fails.
 install -D -m 0755 data/system-generators/luma-var-mount-generator %{buildroot}%{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
+# ... and files from a start without it are kept (enabled by the preset).
+install -D -m 0755 data/luma-var-found %{buildroot}%{_prefix}/lib/luma-update/luma-var-found
+install -D -m 0644 data/systemd/luma-var-found.service %{buildroot}%{_unitdir}/luma-var-found.service
 
 install -D -m 0755 data/NetworkManager/90-luma-update %{buildroot}%{_prefix}/lib/NetworkManager/dispatcher.d/90-luma-update
 install -D -m 0644 data/config/update.conf %{buildroot}%{_prefix}/lib/luma/update.conf
@@ -159,11 +162,11 @@ python3 -c "import gi, shutil; gi.require_version('OSTree', '1.0'); from gi.repo
 python3 -m unittest discover -v -s tests -p 'test_*.py'
 
 %post
-%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
+%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_post luma-update-notifier.path luma-update-notifier.timer
 
 %preun
-%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
+%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_preun luma-update-notifier.path luma-update-notifier.timer
 
 %postun
@@ -215,6 +218,8 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_unitdir}/luma-greenboot-arm.service
 %{_unitdir}/luma-greenboot-fallback.service
 %{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
+%{_prefix}/lib/luma-update/luma-var-found
+%{_unitdir}/luma-var-found.service
 %dir %attr(0755,root,root) %{_userunitdir}/grub-boot-success.service.d
 %dir %attr(0755,root,root) %{_userunitdir}/grub-boot-success.timer.d
 %{_userunitdir}/grub-boot-success.service.d/50-luma-greenboot.conf

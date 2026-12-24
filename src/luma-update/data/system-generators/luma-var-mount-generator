@@ -27,7 +27,7 @@ read -r cmdline <"$root/proc/cmdline" || [ -n "${cmdline:-}" ] || fail "cannot r
 target='' android='' slot=a
 for arg in $cmdline; do
   case $arg in
-    ostree=*) target=${arg#ostree=} ;;
+    ostree=*) [ -n "$target" ] || target=${arg#ostree=} ;; # the first one, as ostree
     androidboot.slot_suffix=_b) android=1 slot=b ;;
     androidboot.*) android=1 ;;
   esac
@@ -36,11 +36,21 @@ done
 [ -n "$target$android" ] || exit 0
 
 # The stateroot, as libostree reads it: from the slot link on Android boot
-# loaders, else from ostree=/ostree/boot.N/STATEROOT/CHECKSUM/SERIAL.
+# loaders, else from the ostree=/ostree/boot.N/STATEROOT/CHECKSUM/SERIAL link to
+# the deployment, or its name once an update has replaced that link.
 stateroot=
+from_link() {
+  case $1 in deploy/*/deploy/*) stateroot=${1#deploy/} stateroot=${stateroot%%/*} ;; esac
+}
 if [ -n "$android" ]; then
-  link=$(readlink "$root/ostree/root.$slot" || readlink "$root/sysroot/ostree/root.$slot") || link=
-  case $link in deploy/*/deploy/*) stateroot=${link#deploy/} stateroot=${stateroot%%/*} ;; esac
+  from_link "$(readlink "$root/ostree/root.$slot" || readlink "$root/sysroot/ostree/root.$slot")"
+fi
+if [ -z "$stateroot" ]; then
+  case $target in
+    /ostree/boot.*)
+      link=$(readlink "$root/sysroot$target") || link=
+      from_link "${link#../../../}" ;;
+  esac
 fi
 if [ -z "$stateroot" ]; then
   case $target in
@@ -49,7 +59,7 @@ if [ -z "$stateroot" ]; then
   esac
 fi
 case $stateroot in
-  '' | *[!A-Za-z0-9._-]*) fail "no deployment in the kernel command line" ;;
+  '' | .* | *[!A-Za-z0-9._-]*) fail "no deployment in the kernel command line" ;;
 esac
 what=/sysroot/ostree/deploy/$stateroot/var
 [ -d "$root$what" ] || fail "$what is missing"

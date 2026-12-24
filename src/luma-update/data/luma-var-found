@@ -1,0 +1,62 @@
+#!/usr/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# When a start went on without mounting /var (see luma-var-mount-generator),
+# files, settings and logs went into that deployment's own var directory. They
+# are out of sight at the next good start, and ostree removes them with the
+# deployment one or two updates later.
+#
+# This moves them to /var/lib/luma-var-found/DEPLOYMENT.N, which nothing
+# removes, and says so in the journal at every start. Only renames: nothing is
+# copied, merged or deleted, and what can't be moved stays where it was.
+set -u
+root=${LUMA_VAR_FOUND_ROOT:-}
+run=${RUNTIME_DIRECTORY:-/run/luma-var-found}
+found=lib/luma-var-found
+
+# The deployments that share the mounted /var. None: /var is not the
+# stateroot's (its own partition, or still the deployment's): leave it all.
+state=
+for dir in "$root"/sysroot/ostree/deploy/*/; do
+  if [ "${dir}var" -ef "$root/var" ]; then state=${dir#"$root"/sysroot/} state=${state%/}; fi
+done
+[ -n "$state" ] || exit 0
+
+# A start always writes there (journal, random seed). What the image itself puts
+# there does not count: ostree sets its files to the time 0, or they are empty.
+used() { [ -n "$(find "$1" -type f -size +0 -newermt @86400 -print -quit 2>/dev/null)" ]; }
+
+status=0 sysroot=
+for var in "$root/sysroot/$state"/deploy/*/var; do
+  used "$var" || continue
+  if [ -z "$sysroot" ]; then
+    # The file system itself: writable, and without /var mounted over it, so
+    # that a move is a rename.
+    sysroot=$root/sysroot
+    if [ -z "$root" ]; then
+      sysroot=$run
+      if ! mount --bind /sysroot "$sysroot" || ! mount -o remount,bind,rw "$sysroot"; then
+        echo "<3>Files written while /var was not mounted are in $var. Copy them before the next update: they could not be moved." >&2
+        status=1 sysroot=
+        continue
+      fi
+    fi
+  fi
+  name=${var%/var} name=${name##*/}
+  n=1
+  while [ -e "$sysroot/$state/var/$found/$name.$n" ]; do n=$((n + 1)); done
+  to=$sysroot/$state/var/$found/$name.$n
+  # Private: this can hold home directories and system secrets.
+  (umask 077 && mkdir -p "$to") || { status=1; continue; }
+  find "$sysroot/${var#"$root"/sysroot/}" -mindepth 1 -maxdepth 1 \
+    -exec mv --no-copy --no-clobber -t "$to" -- {} + || status=1
+  if used "$var"; then
+    echo "<3>Some files written while /var was not mounted could not be moved from $var. Copy them before the next update." >&2
+    status=1
+  fi
+done
+
+for dir in "$root/var/$found"/*/; do
+  [ -d "$dir" ] || continue
+  echo "<4>Files written while /var was not mounted are kept in ${dir#"$root"}" >&2
+done
+exit $status
