@@ -37,6 +37,7 @@ from luma_appkit.action_bubble import MenuItem
 from luma_appkit.action_center import BarChip, SEPARATOR, make_control
 from luma_appkit.structure_adapt import window_tier
 from .phone_backend import CallPhase, CallSession, PhoneCapability
+from .phone_emergency import is_emergency
 from .phone_fixture import FixtureSource, PhonePerson, dial_display, digits, matching_person, search_people, source_from_environment, visible_people
 
 
@@ -195,6 +196,7 @@ class PhoneWindow(AppWindow):
         self.pending_search = os.environ.get("LUMA_PHONE_FIXTURE_SEARCH", "") if self.fixture else ""
         self.capability_ready = bool(self.fixture)
         self.requested_address = ""
+        self.failed_emergency = ("", "")  # the number and what to do now; stays on the pad with it
         self.capability = PhoneCapability(bool(self.fixture), "Connecting to phone…")
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="phone-read")
         super().__init__(application=application, app_id=APP_ID, title="Phone", icon_name="org.projectluma.Phone",
@@ -362,8 +364,7 @@ class PhoneWindow(AppWindow):
         self.capability_ready = True
         requested, self.requested_address = self.requested_address, ""
         if requested:
-            self.set_dial_address(requested)
-            self._start_call("voice")
+            self.start_dial_address(requested)
         if self.tab == "pad" and not self.call:
             self._pad()
 
@@ -870,14 +871,14 @@ class PhoneWindow(AppWindow):
                                  halign=Gtk.Align.CENTER), "pn-pad-actions")
         actions.set_margin_top(22)
         for column, (kind, icon, title) in enumerate((("video", "video", "Video call"), ("voice", "phone", "Call"))):
-            available = bool(self.number) and (bool(self.fixture) or (self.capability.available and kind == "voice"))
+            available = bool(self.number) and (bool(self.fixture) or ((self.capability.available or is_emergency(self.number)) and kind == "voice"))
             control = named(DialKey(icon=icon, label=title,
                                     variant="call" if kind == "voice" else "action", phone=self.is_phone,
                                     on_activate=lambda kind=kind: self._start_call(kind)), "pn-call-" + kind)
             control.set_sensitive(available)
             control.set_tooltip_text(title)
             if not self.fixture:
-                control.set_tooltip_text(title if self.capability.available else self.capability.reason)
+                control.set_tooltip_text(title if self.capability.available or available else self.capability.reason)
             actions.attach(control, column, 0, 1, 1)
         delete = button("delete", "Delete", self._delete_digit, "pn-delete", css="pn-plain",
                         sensitive=bool(self.number), size=22)
@@ -890,7 +891,10 @@ class PhoneWindow(AppWindow):
         slot.set_center_widget(delete)
         actions.attach(slot, 2, 0, 1, 1)
         page.append(actions)
-        if not self.fixture and not self.capability.available and self.capability.no_modem:
+        if self.number and self.number == self.failed_emergency[0]:
+            page.append(named(label(self.failed_emergency[1], "body", weight=600, wrap=True, margin_top=14,
+                                    justify=Gtk.Justification.CENTER), "pn-emergency-failed"))
+        elif not self.fixture and not self.capability.available and self.capability.no_modem:
             readiness = named(label("", "caption", muted=True, wrap=True, justify=Gtk.Justification.CENTER),
                               "pn-call-readiness")
             readiness.set_markup('To make calls, <a href="luma-connect:">pair your phone in Connect</a>.')
@@ -959,7 +963,7 @@ class PhoneWindow(AppWindow):
                     actions.buttons["video"].set_sensitive(False)
             else:
                 actions.buttons["video"].set_sensitive(False)
-                actions.buttons["call"].set_sensitive(bool(person.phone) and self.capability.available)
+                actions.buttons["call"].set_sensitive(bool(person.phone) and (self.capability.available or is_emergency(person.phone)))
                 actions.buttons["message"].set_sensitive(bool(person.phone or (person.luma_account and person.handle)))
         else:
             if group:
@@ -1142,12 +1146,13 @@ class PhoneWindow(AppWindow):
             person = self._person(people[0])
             address = person.phone if person else recent.number if recent else ""
         if not self.fixture:
-            if kind != "voice" or not self.capability.available:
+            if kind != "voice" or not (self.capability.available or is_emergency(address)):
                 self._toast("Video calls unavailable" if kind != "voice" else self.capability.reason, error=True)
                 return
             if not address:
                 self._toast("This contact has no telephone number", error=True)
                 return
+            self.failed_emergency = ("", "")
             self.voice.dial(address)
             return
         self.self_preview.set_halign(Gtk.Align.END)
@@ -1162,6 +1167,10 @@ class PhoneWindow(AppWindow):
 
     def _native_state(self, session):
         if session.phase in {CallPhase.ENDED, CallPhase.FAILED}:
+            if session.phase is CallPhase.FAILED and is_emergency(session.address):
+                self.failed_emergency = (session.address, session.reason)
+                self.number, self.tab, self.drill = session.address, "pad", False
+                self.places.set_current("pad")
             self._end_view("Call failed" if session.phase is CallPhase.FAILED else "Call ended")
             self._reload()
             return
@@ -1193,6 +1202,9 @@ class PhoneWindow(AppWindow):
         person = self._person(self.call.people[0])
         return person.name if person else dial_display(self.number)
 
+    def _calling(self):
+        return (self.voice.status if self.voice else "") or "Calling…"
+
     def _call_view(self):
         c = self.call
         root = named(Gtk.Overlay(), "pn-call-surface", "pn-call-surface")
@@ -1218,7 +1230,7 @@ class PhoneWindow(AppWindow):
                 title = label(self._call_name(), "call-heading")
                 title.set_margin_top(20)
                 page.append(title)
-                page.append(label("Connected" if c.connected else "Incoming call" if self._incoming() else "Calling…", "body"))
+                page.append(label("Connected" if c.connected else "Incoming call" if self._incoming() else self._calling(), "body"))
                 if c.keypad:
                     grid = self._keys(in_call=True)
                     grid.set_margin_top(18)
@@ -1288,7 +1300,7 @@ class PhoneWindow(AppWindow):
         elapsed = int(time.monotonic() - c.started) if self.fixture else self.voice.session.elapsed()
         if self._incoming():
             return "Incoming call"
-        return f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else "Calling…"
+        return f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else self._calling()
 
     def _timer_line(self):
         """The lock (end-to-end encrypted) and the running time (v71 phone calls)."""
@@ -1527,7 +1539,7 @@ class PhoneWindow(AppWindow):
                        BarAction("phone-off", "Decline", danger=True, on_activate=lambda: self.voice.control("decline"))]
             names = ["pn-answer", "pn-decline"]
         elapsed = int(time.monotonic() - c.started) if self.fixture else self.voice.session.elapsed()
-        duration = f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else "Calling…"
+        duration = f"{elapsed // 60}:{elapsed % 60:02d}" if c.connected or self.fixture else self._calling()
         items = []
         item_names = []
         incoming = bool(self.voice and self.voice.session.phase is CallPhase.INCOMING)
@@ -1565,11 +1577,11 @@ class PhoneWindow(AppWindow):
                         else:
                             tile.remove_css_class("speaking")
         if self.call_timer_label is not None and not self.call.sharing:
-            self.call_timer_label.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else "Calling…")
+            self.call_timer_label.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else self._calling())
         child = self.call_duration.get_first_child() if self.call_duration is not None and not self.is_phone else None
         while child:
             if not self.call.sharing and isinstance(child, Gtk.Label) and child.has_css_class("lumaui-bar-subject-meta"):
-                child.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else "Calling…")
+                child.set_label(f"{elapsed // 60}:{elapsed % 60:02d}" if self.call.connected or self.fixture else self._calling())
                 break
             child = child.get_next_sibling()
         return True
@@ -1699,7 +1711,11 @@ class PhoneWindow(AppWindow):
         self._all()
 
     def start_dial_address(self, value):
+        """A call another app asks for. An emergency number only fills the pad: calling it takes a
+        press of the call key here, whatever a link, a contact or a program asks."""
         self.set_dial_address(value)
+        if is_emergency(self.number):
+            return
         if not self.capability_ready:
             self.requested_address = self.number
         else:

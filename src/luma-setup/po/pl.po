@@ -528,3 +528,11 @@ msgstr ""
 #: luma_setup/welcome.py:298
 msgid "Create an account"
 msgstr "Załóż konto"
+
+#: luma_setup/sheet.py
+msgid "Emergency"
+msgstr "Alarmowe"
+
+#: luma_setup/sheet.py
+msgid "Emergency call"
+msgstr "Połączenie alarmowe"

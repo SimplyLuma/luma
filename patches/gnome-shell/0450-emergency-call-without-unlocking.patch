@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 24 Dec 2026 22:30:00 +0000
+Subject: [PATCH] Lock screen: emergency calls without unlocking
+
+A quiet Emergency button beside the password, on the lock screen and the
+login screen, opens a keypad that calls emergency numbers and nothing else
+(lumaPresentation/emergencyCall.js, from src/luma-shell-presentation). The
+clock view has no button. Initial setup opens the same keypad over D-Bus.
+
+The button shows only where a modem can place calls: CellularState gets a
+"voice" property for it. Without one, and on computers, nothing changes.
+
+The login card's Tab order takes the button in, and skips the controls that
+the compact layout hides.
+---
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -8,6 +8,7 @@
+     <file>gnome-shell-dark.css</file>
+     <file>gnome-shell-light.css</file>
+     <file>gnome-shell-high-contrast.css</file>
++    <file>luma-emergency.css</file>
+     <file>luma-hop.css</file>
+     <file>luma-capture.css</file>
+     <file>luma-seal.css</file>
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -182,6 +182,8 @@
+     <file>ui/lumaPresentation/powerButtonModel.js</file>
+     <file>ui/lumaPresentation/windowCarry.js</file>
+     <file>ui/lumaPresentation/windowCarryModel.js</file>
++    <file>ui/lumaPresentation/emergencyCall.js</file>
++    <file>ui/lumaPresentation/emergencyCallModel.js</file>
+     <file>ui/lumaPresentation/incomingCall.js</file>
+     <file>ui/lumaPresentation/grid.js</file>
+     <file>ui/lumaPresentation/homeEditor.js</file>
+diff --git a/js/gdm/loginDialog.js b/js/gdm/loginDialog.js
+index 425dcec..bf3ac64 100644
+--- a/js/gdm/loginDialog.js
++++ b/js/gdm/loginDialog.js
+@@ -803,7 +803,7 @@ export const LoginDialog = GObject.registerClass({
+         if (this._authPrompt?.visible && !this._userSelectionBox.visible &&
+             PrairieLogin.routeTypingToPassword(event, this._authPrompt,
+                 [this._sessionMenuButton, this._a11yMenuButton,
+-                    this._prairiePowerButton]) === Clutter.EVENT_STOP)
++                    this._prairiePowerButton, this._posterCard.emergencyButton]) === Clutter.EVENT_STOP)
+             return Clutter.EVENT_STOP;
+ 
+         return Clutter.EVENT_PROPAGATE;
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 622c52c..c031358 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -29,6 +29,7 @@ import * as Shelf from './shelf.js';
+ import * as Presentation from './lumaPresentation/presentation.js';
+ import {bringHere} from './lumaPresentation/windowCarry.js';
+ import {PowerButton} from './lumaPresentation/powerButton.js';
++import {getEmergencyCalls} from './lumaPresentation/emergencyCall.js';
+ import {TvGreeter} from './lumaPresentation/tv.js';
+ import * as LumaStickyDock from './lumaStickyDock.js';
+ import * as RunDialog from './runDialog.js';
+@@ -441,6 +442,15 @@ async function _initializeUI() {
+         logError(e, 'the power button could not be set up');
+     }
+ 
++    // Emergency calls without signing in: the lock screen, the login screen
++    // and initial setup (lumaPresentation/emergencyCall.js). Nothing shows on
++    // a device without a modem.
++    try {
++        getEmergencyCalls();
++    } catch (e) {
++        logError(e, 'emergency calls could not be set up');
++    }
++
+     if (sessionMode.isGreeter) {
+         // On a TV the remote drives the login screen (tv.js, TvGreeter).
+         try {
+diff --git a/js/ui/prairieLogin.js b/js/ui/prairieLogin.js
+index eabdb4f..45ecd6d 100644
+--- a/js/ui/prairieLogin.js
++++ b/js/ui/prairieLogin.js
+@@ -11,6 +11,7 @@ import St from 'gi://St';
+ 
+ import {formatDateWithCFormatString} from '../misc/dateUtils.js';
+ import {BaselineClockRow} from './lumaClockLayout.js';
++import {EmergencyButton} from './lumaPresentation/emergencyCall.js';
+ import * as Main from './main.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SystemActions from '../misc/systemActions.js';
+@@ -417,6 +418,15 @@ class PosterCard extends St.BoxLayout {
+         if (notifications)
+             this.add_child(notifications);
+ 
++        // Hidden without a modem that can call.
++        this.emergencyButton = new EmergencyButton();
++        this.add_child(this.emergencyButton);
++        // At the bottom also while the login screen shows no prompt.
++        const alone = () => (this.emergencyButton.y_expand = !prompt.visible);
++        prompt.connectObject('notify::visible', alone, this);
++        alone();
++        this._cycleFocus(this.emergencyButton);
++
+         // Only the status is duplicated; it never changes network or power
+         // state. Actions remain in GNOME's native system and GDM interfaces.
+         this._initNetworkClient().catch(error =>
+@@ -453,20 +463,24 @@ class PosterCard extends St.BoxLayout {
+ 
+     addStatusControl(control) {
+         this._status.insert_child_below(control, this._powerButton);
++        this._cycleFocus(control);
++    }
++
++    _cycleFocus(control) {
+         const focusTarget = control._button ?? control;
+         this._statusControls.push({control, focusTarget});
+         focusTarget.connect('key-press-event', (_actor, event) => {
+             if (event.get_key_symbol() !== Clutter.KEY_Tab || !this._focusPrompt)
+                 return Clutter.EVENT_PROPAGATE;
+             const available = this._statusControls.filter(({control: item, focusTarget: target}) =>
+-                item.visible && target.visible && target.can_focus);
++                item.mapped && target.visible && target.can_focus);
+             const current = available.findIndex(({focusTarget: target}) => target === focusTarget);
+             const reverse = !!(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+             const next = available[current + (reverse ? -1 : 1)];
+             if (next)
+                 next.focusTarget.grab_key_focus();
+             else if (reverse)
+-                this._powerButton.grab_key_focus();
++                (this._powerButton.mapped ? this._powerButton : this._focusPrompt._submitButton).grab_key_focus();
+             else
+                 this._focusPrompt._entry.grab_key_focus();
+             return Clutter.EVENT_STOP;
+@@ -507,7 +521,10 @@ class PosterCard extends St.BoxLayout {
+         prompt._submitButton.connect('key-press-event', (_button, event) => {
+             if (event.get_key_symbol() === Clutter.KEY_Tab &&
+                 !(event.get_state() & Clutter.ModifierType.SHIFT_MASK)) {
+-                this._powerButton.grab_key_focus();
++                // The compact layout has no power button.
++                const next = this._powerButton.mapped ? this._powerButton
++                    : this.emergencyButton.mapped ? this.emergencyButton : this._powerButton;
++                next.grab_key_focus();
+                 return Clutter.EVENT_STOP;
+             }
+             return Clutter.EVENT_PROPAGATE;
+@@ -521,7 +538,7 @@ class PosterCard extends St.BoxLayout {
+                     this._focusPrompt._submitButton.grab_key_focus();
+                 else {
+                     const next = this._statusControls.find(({control, focusTarget}) =>
+-                        control.visible && focusTarget.visible && focusTarget.can_focus);
++                        control.mapped && focusTarget.visible && focusTarget.can_focus);
+                     (next?.focusTarget ?? this._focusPrompt._entry).grab_key_focus();
+                 }
+                 return Clutter.EVENT_STOP;
+diff --git a/js/ui/status/cellular.js b/js/ui/status/cellular.js
+index 34b2ea6..d75bb21 100644
+--- a/js/ui/status/cellular.js
++++ b/js/ui/status/cellular.js
+@@ -11,6 +11,7 @@ import {cellularStatus} from '../lumaPresentation/cellularStatus.js';
+ const BUS_NAME = 'org.freedesktop.ModemManager1';
+ const OBJECT_PATH = '/org/freedesktop/ModemManager1';
+ const MODEM_IFACE = 'org.freedesktop.ModemManager1.Modem';
++const MODEM_VOICE_IFACE = 'org.freedesktop.ModemManager1.Modem.Voice';
+ const MODEM_3GPP_IFACE = 'org.freedesktop.ModemManager1.Modem.Modem3gpp';
+ 
+ const CellularState = GObject.registerClass({
+@@ -18,6 +19,9 @@ const CellularState = GObject.registerClass({
+         // Whether the device has a modem.
+         'present': GObject.ParamSpec.boolean('present', null, null,
+             GObject.ParamFlags.READABLE, false),
++        // Whether one of its modems can place calls.
++        'voice': GObject.ParamSpec.boolean('voice', null, null,
++            GObject.ParamFlags.READABLE, false),
+         'icon-name': GObject.ParamSpec.string('icon-name', null, null,
+             GObject.ParamFlags.READABLE, null),
+     },
+@@ -26,6 +30,7 @@ const CellularState = GObject.registerClass({
+         super();
+ 
+         this._status = null;
++        this._voice = false;
+         this._manager = null;
+         Gio.DBusObjectManagerClient.new_for_bus(Gio.BusType.SYSTEM,
+             Gio.DBusObjectManagerClientFlags.DO_NOT_AUTO_START,
+@@ -49,6 +54,10 @@ const CellularState = GObject.registerClass({
+         return this._status !== null;
+     }
+ 
++    get voice() {
++        return this._voice;
++    }
++
+     get iconName() {
+         return this._status?.icon ?? null;
+     }
+@@ -57,10 +66,12 @@ const CellularState = GObject.registerClass({
+         const read = (proxy, name) =>
+             proxy?.get_cached_property(name)?.recursiveUnpack() ?? null;
+         const modems = [];
++        let voice = false;
+         for (const object of this._manager.get_objects()) {
+             const modem = object.get_interface(MODEM_IFACE);
+             if (!modem)
+                 continue;
++            voice ||= object.get_interface(MODEM_VOICE_IFACE) !== null;
+             const modem3gpp = object.get_interface(MODEM_3GPP_IFACE);
+             modems.push({
+                 path: object.get_object_path(),
+@@ -75,6 +86,10 @@ const CellularState = GObject.registerClass({
+ 
+         const previous = this._status;
+         this._status = cellularStatus(modems);
++        if (voice !== this._voice) {
++            this._voice = voice;
++            this.notify('voice');
++        }
+         if ((previous === null) !== (this._status === null))
+             this.notify('present');
+         if (previous?.icon !== this._status?.icon)
+diff --git a/js/ui/unlockDialog.js b/js/ui/unlockDialog.js
+index de43012..eca743e 100644
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -364,6 +364,8 @@ export const UnlockDialog = GObject.registerClass({
+         this._prairiePowerButton = new PrairieLogin.PowerButton();
+         this._posterCard = new PrairieLogin.Card(
+             this._promptBox, this._prairiePowerButton, this._notificationsBox);
++        // With the password only, never on the clock.
++        this._posterCard.emergencyButton.setShown(false);
+         this._stack.add_child(this._posterCard);
+         this._stack.layout_manager = new PrairieUnlockContentLayout(
+             this._clock, this._posterCard);
+@@ -442,7 +444,7 @@ export const UnlockDialog = GObject.registerClass({
+         // Once the prompt is up, typing goes to the password wherever focus is.
+         if (this._activePage === this._promptBox && this._authPrompt &&
+             PrairieLogin.routeTypingToPassword(event, this._authPrompt,
+-                [this._prairiePowerButton]) === Clutter.EVENT_STOP)
++                [this._prairiePowerButton, this._posterCard.emergencyButton]) === Clutter.EVENT_STOP)
+             return Clutter.EVENT_STOP;
+ 
+         return Clutter.EVENT_PROPAGATE;
+@@ -577,6 +579,7 @@ export const UnlockDialog = GObject.registerClass({
+ 
+     _setTransitionProgress(progress) {
+         this._promptBox.visible = progress > 0;
++        this._posterCard.emergencyButton.setShown(progress > 0);
+         this._clock.visible = true;
+         if (this._compactLogin) {
+             this._stack._compactProgress = progress;
