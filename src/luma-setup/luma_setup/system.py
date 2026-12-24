@@ -19,7 +19,7 @@ import gi
 from gi.repository import Gio, GLib  # noqa: E402
 from .i18n import _  # noqa: E402
 
-__all__ = ("Network", "WifiNetwork", "Applier", "sign_in", "detect_timezone", "set_live_layout",
+__all__ = ("Network", "WifiNetwork", "Applier", "EmergencyPad", "sign_in", "detect_timezone", "set_live_layout",
            "set_accessibility", "accessibility", "installer_answers", "current_timezone", "fixture")
 
 log = logging.getLogger("luma-setup")
@@ -48,6 +48,49 @@ def fixture() -> dict | None:
         data.update(json.loads(os.environ.get("LUMA_SETUP_FIXTURE_STATE", "") or "{}"))
         _FIXTURE = data
     return _FIXTURE
+
+
+# -- calling for help -------------------------------------------------------------
+class EmergencyPad:
+    """The Shell's emergency keypad (gnome-shell, lumaPresentation/emergencyCall.js): the one of the
+    lock screen. available turns true once a modem that can call shows up, which on a first boot can
+    be a while after the sheet did."""
+
+    PATH, NAME = "/org/projectluma/EmergencyPad1", "org.projectluma.EmergencyPad1"
+
+    def __init__(self, on_change: Callable[[], None]) -> None:
+        self.available = bool((fixture() or {}).get("emergency"))
+        self._on_change = on_change
+        self._bus = None
+        if fixture() is not None and not os.environ.get("LUMA_SETUP_SHELL_PAD"):
+            return
+        try:
+            self._bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error as error:
+            log.warning("emergency keypad: %s", error.message)
+            return
+        self._bus.signal_subscribe("org.gnome.Shell", "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                   self.PATH, self.NAME, Gio.DBusSignalFlags.NONE,
+                                   lambda *a: self._set(a[5].unpack()[1].get("Available", self.available)))
+        self._bus.call("org.gnome.Shell", self.PATH, "org.freedesktop.DBus.Properties", "Get",
+                       GLib.Variant("(ss)", (self.NAME, "Available")), GLib.VariantType("(v)"),
+                       Gio.DBusCallFlags.NO_AUTO_START, 10000, None, self._read)
+
+    def _read(self, bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+        try:
+            self._set(bus.call_finish(result).unpack()[0])
+        except GLib.Error as error:
+            log.info("no emergency keypad: %s", error.message)
+
+    def _set(self, available: bool) -> None:
+        if available != self.available:
+            self.available = available
+            self._on_change()
+
+    def open(self) -> None:
+        if self._bus is not None:
+            self._bus.call("org.gnome.Shell", self.PATH, self.NAME, "Open", None, None,
+                           Gio.DBusCallFlags.NO_AUTO_START, 10000, None, None)
 
 
 # -- the installer's answers ----------------------------------------------------

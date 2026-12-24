@@ -633,6 +633,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             self.pages += later.page_names(self.phone, self.groups)
             self.tiling = later.tiling_on()
             self.connect_flow = ConnectFlow(self._connect_changed)
+            self.emergency = system.EmergencyPad(self._foot) if self.phone else None
         else:
             self.network = None
             self.pages = ["hello"]
@@ -1580,9 +1581,15 @@ class SetupWindow(Gtk.ApplicationWindow):
             self.foot.set_orientation(Gtk.Orientation.VERTICAL)
             self.foot.set_spacing(4)
             self.foot.append(key)
-            if back or skip:
-                pair = box(back, skip, spacing=0)   # each grows by the same share, as flex: 1
-                for child in (back, skip):
+            help_ = None
+            if self.emergency is not None and self.emergency.available:
+                # On every page: help comes before the setup.
+                help_ = button(_("Emergency"), "su-bt", "su-quiet", on_click=self.emergency.open)
+                help_.update_property([Gtk.AccessibleProperty.LABEL], [_("Emergency call")])
+                help_.set_name("su-emergency")
+            if help_ or back or skip:
+                pair = box(help_, back, skip, spacing=0)   # each grows by the same share, as flex: 1
+                for child in (help_, back, skip):
                     if child is not None:
                         child.set_hexpand(True)
                 self.foot.append(pair)
