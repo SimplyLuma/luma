@@ -24,6 +24,12 @@ put $d/71-luma-tokay-haptics.rules $e/udev/rules.d/71-luma-tokay-haptics.rules 0
 put $d/luma-tokay-haptics.service $e/systemd/system/luma-tokay-haptics.service 0644
 put $d/luma-tokay-haptics.sh /sysroot/var/lib/luma-tokay/haptics.sh 0755
 put $d/google,tokay.json /sysroot/var/usrlocal/share/feedbackd/themes/google,tokay.json 0644
+# The driver may still be loading when the initramfs goes away: keep its files on
+# disk too, and bind it once more if it missed them
+for f in /usr/lib/firmware/cs40l26*; do put $f /sysroot/var/lib/luma-fold/firmware/${f##*/} 0644; done
+put $d/luma-tokay-haptics-retry.sh /sysroot/var/lib/luma-tokay/haptics-retry.sh 0755
+put $d/luma-tokay-haptics-retry.service $e/systemd/system/luma-tokay-haptics-retry.service 0644
+ln -sfn ../luma-tokay-haptics-retry.service $e/systemd/system/multi-user.target.wants/luma-tokay-haptics-retry.service
 # Sleep: off again after two failed wakes
 put $d/luma-tokay-sleep-guard.sh /sysroot/var/lib/luma-tokay/sleep-guard.sh 0755
 put $d/luma-tokay-after-sleep.sh /sysroot/var/lib/luma-tokay/after-sleep.sh 0755
