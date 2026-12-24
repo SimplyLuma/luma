@@ -126,6 +126,9 @@ for unit in grub-boot-success.service grub-boot-success.timer; do
   install -D -m 0644 data/systemd-user/$unit.d/50-luma-greenboot.conf %{buildroot}%{_userunitdir}/$unit.d/50-luma-greenboot.conf
 done
 
+# /var is mounted even when ostree-system-generator fails.
+install -D -m 0755 data/system-generators/luma-var-mount-generator %{buildroot}%{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
+
 install -D -m 0755 data/NetworkManager/90-luma-update %{buildroot}%{_prefix}/lib/NetworkManager/dispatcher.d/90-luma-update
 install -D -m 0644 data/config/update.conf %{buildroot}%{_prefix}/lib/luma/update.conf
 install -D -m 0644 data/config/statistics.conf %{buildroot}%{_sysconfdir}/luma/statistics.conf
@@ -211,6 +214,7 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/luma-greenboot-counter
 %{_unitdir}/luma-greenboot-arm.service
 %{_unitdir}/luma-greenboot-fallback.service
+%{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
 %dir %attr(0755,root,root) %{_userunitdir}/grub-boot-success.service.d
 %dir %attr(0755,root,root) %{_userunitdir}/grub-boot-success.timer.d
 %{_userunitdir}/grub-boot-success.service.d/50-luma-greenboot.conf

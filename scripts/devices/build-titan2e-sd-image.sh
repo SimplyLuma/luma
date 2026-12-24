@@ -254,8 +254,9 @@ gpgkeypath=$(sed -n 's/^gpgkeypath=//p' "$remote_conf")
 install -d -m 0755 "$deploy/etc/luma"
 printf 'channel=%s\n' "$channel" >"$deploy/etc/luma/update-channel.conf"
 
-# /boot is a directory in the physical root; rpm-ostree needs it at /boot.
-printf '%s\n' '/sysroot/boot /boot none bind 0 0' >"$deploy/etc/fstab"
+# /boot is a directory in the physical root; ostree-system-generator mounts it.
+# An /etc/fstab entry as well makes ostree 2026.1-2026.4 give up before /var.
+: >"$deploy/etc/fstab"
 var="$sysroot/ostree/deploy/luma/var"
 install -d -m 0700 "$var/roothome"
 cp -a "$deploy"/etc/skel/.bash* "$var/roothome/" 2>/dev/null || true
