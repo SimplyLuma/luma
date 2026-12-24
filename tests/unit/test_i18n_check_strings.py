@@ -40,6 +40,49 @@ PATCH = """--- a/js/ui/panel.js
 +g_message ("Not JavaScript");
 """
 
+C_SOURCE = '''
+#include "cc-luma-rows.h"
+/* "Not text" */
+static const char *names[] = { N_("All apps"), "Free windows" };
+static void render (View *v, gint64 count)
+{
+  g_warning ("Could not draw the page: %s", "Broken page");
+  gtk_widget_add_css_class (v->root, "Title Box");
+  cf_sw (v, card, "hot", _("Hot corner"),
+         _("Point at the top left corner "
+           "to see all windows"));
+  switch_row (v, card, "edges", "Screen edges", g_str_equal (key, "Some key") ? _("On") : "Drag a \\"window\\"");
+  g_strdup_printf ("%" G_GINT64_FORMAT " workspaces", count);
+  g_strdup_printf (ngettext ("%d display", "%d displays", count), (int) count);
+  cf_text ("Prairie Dog", "cf-out"); /* i18n: ignore */
+}
+'''
+
+SERIES = ("""--- /dev/null
++++ b/shell/cc-luma-page.c
+@@ -0,0 +1,6 @@
++void page (void)
++{
++  row ("Hot corner");
++  row ("Screen edges",
++       "Drag a window");
++}
+--- /dev/null
++++ b/shell/test-luma-page.c
+@@ -0,0 +1 @@
++row ("Only in a test");
+""", """--- a/shell/cc-luma-page.c
++++ b/shell/cc-luma-page.c
+@@ -1,6 +1,6 @@
+ void page (void)
+ {
+-  row ("Hot corner");
++  row (_("Hot corner"));
+   row ("Screen edges",
+        "Drag a window");
+ }
+""")
+
 
 class CheckStrings(unittest.TestCase):
     def test_human_text(self):
@@ -76,6 +119,47 @@ class CheckStrings(unittest.TestCase):
             found = check.patch_strings(path)
         self.assertEqual(sorted((text, marked) for _line, text, marked in found),
                          [("Open Depot", False), ("Quick Options", True)])
+
+    def test_c_strings(self):
+        found = check.c_strings(C_SOURCE)
+        self.assertEqual([text for _f, _l, text, marked in found if marked],
+                         ["All apps", "Hot corner", "Point at the top left corner to see all windows",
+                          "%d display", "%d displays"])
+        self.assertEqual([text for _f, _l, text, marked in found if not marked],
+                         ["Free windows", "Screen edges", 'Drag a "window"', "%d workspaces"])
+
+    def series(self, tmp, count):
+        paths = [Path(tmp) / f"000{n}-page.patch" for n in range(1, count + 1)]
+        for path, text in zip(paths, SERIES):
+            path.write_text(text, encoding="utf-8")
+        return [(path.name, line, target, text, marked)
+                for path, line, target, text, marked in check.series_c_strings(paths)]
+
+    def test_series_reads_what_the_last_patch_leaves(self):
+        page = "shell/cc-luma-page.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.series(tmp, 1), [("0001-page.patch", 6, page, "Hot corner", False),
+                                                   ("0001-page.patch", 7, page, "Screen edges", False),
+                                                   ("0001-page.patch", 8, page, "Drag a window", False)])
+            self.assertEqual(self.series(tmp, 2), [("0001-page.patch", 7, page, "Screen edges", False),
+                                                   ("0001-page.patch", 8, page, "Drag a window", False),
+                                                   ("0002-page.patch", 7, page, "Hot corner", True)])
+
+    def test_unconverted_files_only_leave_the_list(self):
+        component = {"domain": "x", "sources": ["patches/x/0*.patch"], "baseline": "po/unmarked.txt"}
+        root = check.ROOT
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                check.ROOT = Path(tmp)
+                (check.ROOT / "patches/x").mkdir(parents=True)
+                self.series(check.ROOT / "patches/x", 2)
+                self.assertEqual({text for _f, _l, text in check.scan(component)[0]}, {"Screen edges", "Drag a window"})
+                component["unconverted"] = ["shell/cc-luma-page.c", "shell/cc-luma-done.c"]
+                self.assertEqual(check.scan(component)[0], [])
+                self.assertEqual(component["_waiting"], {"shell/cc-luma-page.c"})
+                self.assertEqual(component["_converted"], ["shell/cc-luma-done.c"])
+            finally:
+                check.ROOT = root
 
     def test_code_between_literals_is_not_text(self):
         for text in ("), position: 0.5, islands: [", " ? weather.value : ", ").filter(Boolean).pop() ?? "):

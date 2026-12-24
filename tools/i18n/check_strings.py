@@ -14,9 +14,13 @@ nor the baseline fails the check, so the count can only go down.
     check_strings.py --update luma-setup  rewrite its baseline from the tree
 
 Python sources are read with ast; GJS sources by pattern, and so are the lines
-a .patch source adds to .js files (Luma's patches to GNOME Shell). Catalogs
-listed under "catalogs" must pass msgfmt --check when gettext is installed. A line ending in
-``# i18n: ignore`` (Python) or ``// i18n: ignore`` (JS) is skipped.
+a .patch source adds to .js files (Luma's patches to GNOME Shell). C is read
+from .c files and from what a patch series leaves in them: a line that a later
+patch replaces doesn't count. "unconverted" lists the C files that aren't
+marked yet; one that has nothing left to mark must leave the list.
+Catalogs listed under "catalogs" must pass msgfmt --check when gettext is
+installed. A line ending in ``# i18n: ignore`` (Python), ``// i18n: ignore``
+(JS) or ``/* i18n: ignore */`` (C) is skipped.
 """
 from __future__ import annotations
 
@@ -216,7 +220,131 @@ def patch_strings(path: Path) -> list[tuple[int, str, bool]]:
     return found
 
 
-READERS = {".py": python_strings, ".js": js_strings, ".jsx": jsx_strings, ".patch": patch_strings}
+# C calls whose string arguments never reach a person's screen: names, keys, traces, tests.
+C_QUIET = re.compile(
+    r"\w+_set_static_name|g_(?:warning|debug|message|critical|error|info|print|printerr|assert\w*|return_\w+|test_\w+|log\w*|quark_\w+|"
+    r"str_equal|strcmp0|str_has_\w+|ascii_\w+|strsplit\w*|strjoin\w*|strstr_len|build_\w+|getenv|setenv|"
+    r"signal_\w+|settings_\w+|variant_\w+|dbus_\w+|file_\w+|app_info_\w+|key_file_\w+|hash_table_\w+|"
+    r"object_(?:get|get_data|set_data|set_data_full|bind_property|class_\w+)|regex_\w+|date_time_new\w*|"
+    r"param_spec_\w+|type_\w+|resource\w*|spawn_\w+|subprocess_\w+|find_program_in_path|menu_\w+_action\w*|"
+    r"simple_action_\w+|action_\w+|themed_icon_new\w*)"
+    r"|G_(?:DEFINE|DECLARE|STRINGIFY|LOG|IMPLEMENT)\w*|json_\w+|str\w*cmp|str(?:str|chr|spn)|\w*getenv"
+    r"|\w*_(?:css_class|css_classes|css_name|icon|icon_name|icon_new|get|flag|lookup|report_error|asset_path)"
+    r"|gtk_(?:widget_(?:set_name|activate_action|class_\w+|action_\w+)|css_provider_\w+|builder_\w+|image_\w+|"
+    r"stack_(?:set_visible_child_name|get_child_by_name|add_named)|icon_theme_\w+|shortcut\w*)"
+    r"|(?:nm|udisks|polkit|pa|meta|xkb|xdp|cairo|gst)_\w+")
+C_TOKEN = re.compile(r"""(?P<comment>/\*.*?\*/|//[^\n]*)|(?P<include>^[ \t]*\#[ \t]*include[^\n]*)|(?P<char>'(?:\\.|[^'\\\n])+')"""
+                     r"""|(?P<string>"(?:\\.|[^"\\\n])*")|(?P<name>[A-Za-z_]\w*)|(?P<punct>[(){}\[\];,])|(?P<line>\n)|(?P<other>[^\s])""",
+                     re.S | re.M)
+C_FORMAT = re.compile(r"G_\w+_(?:FORMAT|MODIFIER)|PRI\w+")
+C_ESCAPE = re.compile(r"\\(?:x[0-9A-Fa-f]{2}|[0-7]{1,3}|u[0-9A-Fa-f]{4}|.)")
+C_COUNT = re.compile(r"%(?:l*[diu]|\{n\}) [A-Za-z]{3,}")
+
+
+def c_text(literal: str) -> str:
+    known = {'\\"': '"', "\\'": "'", "\\n": " ", "\\t": " ", "\\\\": "\\"}
+    return C_ESCAPE.sub(lambda m: known.get(m.group(0), "…"), literal[1:-1])
+
+
+def c_strings(source: str) -> list[tuple[int, int, str, bool]]:
+    """(first line, last line, text, marked) for the human-looking strings in C; the source may start inside a comment."""
+    end, start = source.find("*/"), source.find("/*")
+    if end >= 0 and (start < 0 or end < start):
+        source = "\n" * source.count("\n", 0, end) + source[end + 2:]
+    lines = source.splitlines()
+    found: list[tuple[int, int, str, bool]] = []
+    calls: list[str] = []                             # what each open bracket belongs to
+    number, name, pending = 1, "", None               # pending: [first line, last line, text]
+
+    def finish() -> None:
+        nonlocal pending
+        if pending is None:
+            return
+        first, last, text = pending
+        pending = None
+        if not (looks_human(text) or C_COUNT.search(text)):
+            return
+        if any(lines[n - 1].rstrip().endswith("/* i18n: ignore */") for n in range(first, last + 1)):
+            return
+        marked = any(call in MARKERS for call in calls)
+        if marked or not any(C_QUIET.fullmatch(call) for call in calls):
+            found.append((first, last, text, marked))
+
+    for token in C_TOKEN.finditer(source):
+        kind, value = token.lastgroup, token.group(0)
+        if kind == "string":
+            if pending is None:
+                pending = [number, number, ""]
+            pending[1], pending[2] = number, pending[2] + c_text(value)
+            continue
+        if kind == "name" and pending is not None and C_FORMAT.fullmatch(value):
+            pending[2] += "d"                         # "%" G_GINT64_FORMAT " items" is "%d items"
+            continue
+        if kind in ("line", "comment", "include"):
+            number += value.count("\n")
+            continue
+        finish()
+        if value in ("(", "{", "["):
+            calls.append(name if value == "(" else "")
+        elif value in (")", "}", "]") and calls:
+            calls.pop()
+        name = value if kind == "name" else ""
+    finish()
+    return found
+
+
+def c_file_strings(path: Path) -> list[tuple[int, str, bool]]:
+    return [(first, text, marked) for first, _last, text, marked in c_strings(path.read_text(encoding="utf-8"))]
+
+
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def series_c_strings(patches: list[Path]) -> list[tuple[Path, int, str, str, bool]]:
+    """(patch, its line, C file, text, marked) for the strings a patch series leaves in C files, in series order."""
+    kept: dict[str, list[tuple[tuple[str, ...], Path, int, str, bool]]] = {}
+    for path in patches:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        source, target, index = "", "", 0
+        while index < len(lines):
+            line, index = lines[index], index + 1
+            if line.startswith("--- "):
+                source = line[4:].split("\t")[0].strip().removeprefix("a/")
+            if line.startswith("+++ "):
+                target = line[4:].split("\t")[0].strip().removeprefix("b/")
+                if target == "/dev/null":             # the file is gone
+                    kept.pop(source, None)
+            hunk = HUNK.match(line)
+            if not hunk or not target.endswith(".c") or re.search(r"(?:^|/)tests?[-/]", target):
+                continue
+            old, new = int(hunk.group(1) or 1), int(hunk.group(2) or 1)
+            result: list[tuple[int, str, bool]] = []  # the hunk's new side: (patch line, text, added)
+            removed: list[str] = []
+            while index < len(lines) and (old > 0 or new > 0):
+                line, index = lines[index], index + 1
+                if line.startswith("\\"):
+                    continue
+                if line.startswith("-"):
+                    removed.append(line[1:])
+                    old -= 1
+                    continue
+                new -= 1
+                old -= not line.startswith("+")
+                result.append((index, line[1:], line.startswith("+")))
+            strings = kept.setdefault(target, [])
+            for text in removed:
+                gone = next((entry for entry in strings if text in entry[0]), None)
+                if gone:                              # and any other string of that place
+                    strings[:] = [entry for entry in strings if entry[:3] != gone[:3]]
+            for first, last, text, marked in c_strings("\n".join(text for _n, text, _a in result)):
+                span = result[first - 1:last]
+                if any(added for _n, _t, added in span):
+                    strings.append((tuple(t for _n, t, _a in span), path, span[0][0], text, marked))
+    return [(path, number, target, text, marked) for target, strings in sorted(kept.items())
+            for _span, path, number, text, marked in strings]
+
+
+READERS = {".c": c_file_strings, ".py": python_strings, ".js": js_strings, ".jsx": jsx_strings, ".patch": patch_strings}
 
 
 def check_catalogs(component: dict) -> list[str]:
@@ -236,6 +364,8 @@ def check_catalogs(component: dict) -> list[str]:
 def scan(component: dict) -> tuple[list[tuple[str, int, str]], set[str]]:
     unmarked, marked = [], set()
     component["_marked_files"] = set()
+    component["_waiting"] = set()                     # listed C files that do have text to mark
+    unconverted = set(component.get("unconverted", []))
     for pattern in component["sources"]:
         for path in sorted(ROOT.glob(pattern)):
             if any(part in ("tests", "test", "__pycache__") for part in path.relative_to(ROOT).parts):
@@ -249,6 +379,15 @@ def scan(component: dict) -> tuple[list[tuple[str, int, str]], set[str]]:
                     component["_marked_files"].add(path)
                 else:
                     unmarked.append((str(path.relative_to(ROOT)), line, text))
+        patches = [path for path in sorted(ROOT.glob(pattern)) if path.suffix == ".patch"]
+        for path, line, target, text, is_marked in series_c_strings(patches):
+            if is_marked:
+                marked.add(text)
+            elif target in unconverted:
+                component["_waiting"].add(target)
+            else:
+                unmarked.append((f"{path.relative_to(ROOT)} ({target})", line, text))
+    component["_converted"] = sorted(unconverted - component["_waiting"])
     return unmarked, marked
 
 
@@ -286,6 +425,8 @@ def main(argv: list[str]) -> int:
         stale = allowed - {t for _, _, t in unmarked}
         for t in sorted(stale):
             print(f"{component['baseline']}: no longer in the source, remove it: {t!r}")
+        for target in component["_converted"]:
+            print(f"{CONFIG.relative_to(ROOT)}: {name}: nothing left to mark, remove it from unconverted: {target}")
         missing = []
         if component.get("potfiles"):
             potfiles = ROOT / component["potfiles"]
@@ -298,10 +439,11 @@ def main(argv: list[str]) -> int:
         broken = check_catalogs(component)
         for line in broken:
             print(line)
-        if new or stale or missing or broken:
+        if new or stale or missing or broken or component["_converted"]:
             failed += 1
         else:
-            print(f"{name}: every user-facing string is marked ({len(allowed)} left unmarked on purpose)")
+            waiting = f"; {len(component['_waiting'])} files not marked yet" if component["_waiting"] else ""
+            print(f"{name}: every user-facing string is marked ({len(allowed)} left unmarked on purpose{waiting})")
     if failed:
         print("Mark new strings with _() (see docs/translation.md), or add a string the component must not "
               "translate to its baseline.", file=sys.stderr)
