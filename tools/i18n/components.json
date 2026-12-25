@@ -104,6 +104,13 @@
       "catalogs": ["src/luma-background/po/*.po"],
       "baseline": "src/luma-background/po/unmarked.txt"
     },
+    "luma-home-widgets": {
+      "domain": "luma-home-widgets",
+      "sources": ["src/luma-home-widgets/*.c"],
+      "potfiles": "src/luma-home-widgets/po/POTFILES.in",
+      "catalogs": ["src/luma-home-widgets/po/*.po"],
+      "baseline": "src/luma-home-widgets/po/unmarked.txt"
+    },
     "luma-installer-atlas": {
       "domain": "luma-installer-atlas",
       "sources": ["src/luma-installer-atlas/src/atlas/*.js*", "src/luma-installer-atlas/src/steps/*.js*",

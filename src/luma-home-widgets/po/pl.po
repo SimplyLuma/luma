@@ -1,0 +1,116 @@
+# Polish translation of luma-home-widgets.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-home-widgets\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: 2026-12-25 00:00+0000\n"
+"Last-Translator: Michal Wilkowski\n"
+"Language-Team: Polish\n"
+"Language: pl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: luma-widgets-model.c:290
+msgid "AM"
+msgstr "AM"
+
+#: luma-widgets-model.c:290
+msgid "PM"
+msgstr "PM"
+
+#: luma-widgets-model.c:306 luma-widgets-model.c:316
+msgid "Forecast available"
+msgstr "Prognoza dostępna"
+
+#: luma-widgets-model.c:307
+msgid "Thunderstorms"
+msgstr "Burze"
+
+#: luma-widgets-model.c:308
+msgid "Clear"
+msgstr "Bezchmurnie"
+
+#: luma-widgets-model.c:309
+msgid "Fair"
+msgstr "Pogodnie"
+
+#: luma-widgets-model.c:310
+msgid "Partly cloudy"
+msgstr "Częściowo pochmurno"
+
+#: luma-widgets-model.c:311
+msgid "Cloudy"
+msgstr "Pochmurno"
+
+#: luma-widgets-model.c:312
+msgid "Fog"
+msgstr "Mgła"
+
+#: luma-widgets-model.c:313
+msgid "Sleet"
+msgstr "Deszcz ze śniegiem"
+
+#: luma-widgets-model.c:314
+msgid "Snow"
+msgstr "Śnieg"
+
+#: luma-widgets-model.c:315
+msgid "Rain"
+msgstr "Deszcz"
+
+#: luma-widgets-model.c:351
+msgid "Degrees Fahrenheit"
+msgstr "Stopnie Fahrenheita"
+
+#: luma-widgets-model.c:351
+msgid "Degrees Celsius"
+msgstr "Stopnie Celsjusza"
+
+#: luma-widgets-model.c:377 luma-widgets-model.c:921
+msgid "Weather"
+msgstr "Pogoda"
+
+#: luma-widgets-model.c:379
+msgid "Open Weather"
+msgstr "Otwórz Pogodę"
+
+#: luma-widgets-model.c:380
+msgid "Choose a city"
+msgstr "Wybierz miasto"
+
+#: luma-widgets-model.c:420
+msgid "Update in Weather"
+msgstr "Odśwież w Pogodzie"
+
+#. Translators: the day's high and low temperature, in a narrow widget.
+#: luma-widgets-model.c:498
+#, c-format
+msgid "H %s · L %s"
+msgstr "Od %2$s do %1$s"
+
+#: luma-widgets-model.c:500
+msgid "Cached forecast"
+msgstr "Zapisana prognoza"
+
+#: luma-widgets-model.c:538
+msgid "No upcoming events"
+msgstr "Brak wydarzeń"
+
+#: luma-widgets-model.c:538
+msgid "Open Calendar"
+msgstr "Otwórz Kalendarz"
+
+#: luma-widgets-model.c:557
+msgid "Now"
+msgstr "Teraz"
+
+#: luma-widgets-model.c:590
+msgid "Event"
+msgstr "Wydarzenie"
+
+#: luma-widgets-model.c:921
+msgid "Calendar"
+msgstr "Kalendarz"

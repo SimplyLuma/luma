@@ -23,6 +23,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | First-time setup (`src/luma-setup`) | `luma-setup` | pl, pt_BR (draft, unreviewed) |
 | Installer (`src/luma-installer-atlas`) | `luma-installer-atlas` | pl, pt_BR (draft, unreviewed) |
 | Background activity (`src/luma-background`) | `luma-background` | pl |
+| Home widgets (`src/luma-home-widgets`) | `luma-home-widgets` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
 | Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Appearance, Sound, Windows & Workspaces) |
