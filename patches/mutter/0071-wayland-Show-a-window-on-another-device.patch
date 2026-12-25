@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 16:07:26 -0600
+Date: Fri, 25 Dec 2026 16:22:37 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -31,20 +31,20 @@ counter or pointer that is zero without a borrowed window.
  src/core/window-private.h                     |    3 +
  src/core/window.c                             |    9 +-
  src/meson.build                               |   11 +
- src/tests/borrow-tests.c                      |  258 +++
+ src/tests/borrow-tests.c                      |  267 +++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1337 ++++++++++++++
+ src/tests/wayland-test-clients/borrow.c       | 1385 +++++++++++++++
  src/tests/wayland-test-clients/meson.build    |    3 +
  .../wayland-test-client-utils.c               |   10 +-
  src/wayland/meta-borrow-pen.c                 |  310 ++++
  src/wayland/meta-borrow-pen.h                 |   48 +
  src/wayland/meta-borrow-seat.c                | 1531 +++++++++++++++++
  src/wayland/meta-borrow-seat.h                |  103 ++
- src/wayland/meta-borrow-surface.c             |  696 ++++++++
- src/wayland/meta-borrow-surface.h             |   43 +
+ src/wayland/meta-borrow-surface.c             |  719 ++++++++
+ src/wayland/meta-borrow-surface.h             |   50 +
  src/wayland/meta-borrow-text.c                |  414 +++++
  src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1082 ++++++++++++
+ src/wayland/meta-borrow.c                     | 1094 ++++++++++++
  src/wayland/meta-borrow.h                     |  117 ++
  src/wayland/meta-wayland-activation.c         |   22 +
  .../meta-wayland-color-representation.c       |   18 +
@@ -75,7 +75,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 50 files changed, 6716 insertions(+), 18 deletions(-)
+ 50 files changed, 6815 insertions(+), 18 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-pen.c
@@ -254,10 +254,10 @@ index e64a2a9..886b17d 100644
    ['wlr-layer-shell-unstable-v1', 'private', ],
 diff --git a/src/tests/borrow-tests.c b/src/tests/borrow-tests.c
 new file mode 100644
-index 0000000..b302158
+index 0000000..26b3f7b
 --- /dev/null
 +++ b/src/tests/borrow-tests.c
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,267 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -283,6 +283,7 @@ index 0000000..b302158
 +#include "tests/meta-test-utils.h"
 +#include "tests/meta-wayland-test-driver.h"
 +#include "tests/meta-wayland-test-utils.h"
++#include "wayland/meta-borrow-surface.h"
 +
 +static MetaContext *test_context;
 +static MetaWaylandTestDriver *test_driver;
@@ -380,6 +381,14 @@ index 0000000..b302158
 +      }
 +    case 6:
 +      finished = TRUE;
++      break;
++    case 10:
++      meta_borrow_fail_reads = 1;
++      break;
++    case 11:
++      /* Read and painted, in two tries. */
++      g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING, "*cannot be read back*");
++      meta_borrow_fail_reads = 4;
 +      break;
 +    case 9:
 +      finished = skipped = TRUE;
@@ -540,10 +549,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..4a82784
+index 0000000..fdef31a
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1337 @@
+@@ -0,0 +1,1385 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -1314,6 +1323,53 @@ index 0000000..4a82784
 +  g_assert_cmpint (win->buffers - win->buffers_gone, <=, 4);
 +}
 +
++static void
++paint_all (int width, int height, uint32_t color)
++{
++  draw_surface (app, app_surface->wl_surface, width, height, color);
++  /* As some toolkits say "everything". */
++  wl_surface_damage_buffer (app_surface->wl_surface, 0, 0, INT32_MAX, INT32_MAX);
++  wl_surface_commit (app_surface->wl_surface);
++}
++
++/* Smaller, larger, and when the picture cannot be read at once. */
++static void
++other_sizes (Remote *win)
++{
++  static const int sizes[][2] = { { 211, 153 }, { 640, 77 }, { 60, 480 }, { 500, 400 } };
++  uint32_t color = 0xff200000;
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (sizes); i++)
++    {
++      paint_all (sizes[i][0], sizes[i][1], ++color);
++      WAIT (win->pixel == color);
++      g_assert_cmpint (win->buffer_width, ==, sizes[i][0]);
++      g_assert_cmpint (win->buffer_height, ==, sizes[i][1]);
++      g_assert_cmpint (win->damage_area, ==, sizes[i][0] * sizes[i][1]);
++      paint_all (sizes[i][0], sizes[i][1], ++color);
++      WAIT (win->pixel == color);
++    }
++
++  /* The quick way fails: the picture is painted instead. */
++  test_driver_sync_point (other->test_driver, 10, NULL);
++  wl_display_roundtrip (other->display);
++  paint_all (300, 200, 0xff300001);
++  WAIT (win->pixel == 0xff300001 && win->buffer_width == 300);
++  /* Both fail twice: it comes later, without a new commit. */
++  test_driver_sync_point (other->test_driver, 11, NULL);
++  wl_display_roundtrip (other->display);
++  paint_all (200, 100, 0xff300002);
++  settle ();
++  g_assert_cmphex (win->pixel, ==, 0xff300001);
++  luma_borrow_output_v1_frame_done (output);
++  settle ();
++  luma_borrow_output_v1_frame_done (output);
++  WAIT (win->pixel == 0xff300002 && win->buffer_width == 200);
++  paint (0xff300003);
++  WAIT (win->pixel == 0xff300003);
++}
++
 +static char *token;
 +static void
 +token_done (void *data, struct xdg_activation_token_v1 *t, const char *string)
@@ -1817,6 +1873,7 @@ index 0000000..4a82784
 +  cursor_pictures ();
 +  idle_inhibition (win);
 +  parts_of_buffers (win);
++  other_sizes (win);
 +  pens (win);
 +  new_windows (win);
 +
@@ -3935,10 +3992,10 @@ index 0000000..babfcdd
 +void meta_borrow_seat_local_keyboard (MetaWaylandKeyboard *keyboard);
 diff --git a/src/wayland/meta-borrow-surface.c b/src/wayland/meta-borrow-surface.c
 new file mode 100644
-index 0000000..0dacadb
+index 0000000..357edd2
 --- /dev/null
 +++ b/src/wayland/meta-borrow-surface.c
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,719 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -4017,10 +4074,13 @@ index 0000000..0dacadb
 +
 +  MtkRegion *damage; /* not sent yet, in buffer pixels */
 +  gboolean pending;
++  gboolean read_failed; /* again with the next frame_done */
 +  MtkRectangle source; /* shown part of the buffer, as last exported */
 +  gboolean source_sent;
 +  int yuv;
 +};
++
++int meta_borrow_fail_reads = 0;
 +
 +typedef enum
 +{
@@ -4139,7 +4199,11 @@ index 0000000..0dacadb
 +              Slot              *slot)
 +{
 +  g_autoptr (CoglTexture) sub = NULL;
-+  uint8_t *data = slot->data + (box.y - bs->source.y) * slot->stride +
++  uint8_t *data;
++
++  if (G_UNLIKELY (meta_borrow_fail_reads > 0))
++    return meta_borrow_fail_reads-- < 0;
++  data = slot->data + (box.y - bs->source.y) * slot->stride +
 +                  (box.x - bs->source.x) * 4;
 +
 +  if (box.width != cogl_texture_get_width (texture) ||
@@ -4184,6 +4248,8 @@ index 0000000..0dacadb
 +
 +  if (!stex)
 +    return FALSE;
++  if (G_UNLIKELY (meta_borrow_fail_reads > 0))
++    return meta_borrow_fail_reads-- < 0;
 +  texture = cogl_texture_2d_new_with_size (cogl_context, slot->width, slot->height);
 +  offscreen = cogl_offscreen_new_with_texture (texture);
 +  framebuffer = COGL_FRAMEBUFFER (offscreen);
@@ -4230,11 +4296,18 @@ index 0000000..0dacadb
 +        read_texture (bs, meta_multi_texture_get_plane (
 +                            meta_wayland_surface_get_texture (bs->surface), 0),
 +                      box, slot);
++      if (!ok)
++        {
++          kind = SOURCE_PAINT;
++          ok = read_painted (bs, slot);
++        }
 +    }
++  bs->read_failed = !ok;
 +  if (!ok)
 +    {
-+      g_warning_once ("borrow: a buffer cannot be read back");
-+      bs->pending = FALSE;
++      /* It stays pending: the viewer must not keep an old picture. */
++      g_warning_once ("borrow: a buffer cannot be read back, trying again");
++      mtk_region_union_rectangle (slot->stale, &bs->source);
 +      return FALSE;
 +    }
 +
@@ -4383,6 +4456,7 @@ index 0000000..0dacadb
 +      luma_borrow_surface_v1_send_yuv (bs->resource, coefficients, range);
 +    }
 +
++  mtk_region_intersect_rectangle (bs->damage, &bs->source);
 +  n = mtk_region_num_rectangles (bs->damage);
 +  for (i = 0; i < n; i++)
 +    {
@@ -4494,6 +4568,12 @@ index 0000000..0dacadb
 +  luma_borrow_surface_v1_send_place (bs->resource, x, y, order,
 +                                     meta_wayland_surface_get_width (surface),
 +                                     meta_wayland_surface_get_height (surface));
++}
++
++gboolean
++meta_borrow_surface_read_failed (MetaBorrowSurface *bs)
++{
++  return bs->read_failed && bs->pending;
 +}
 +
 +static ClientBuffer *
@@ -4637,10 +4717,10 @@ index 0000000..0dacadb
 +}
 diff --git a/src/wayland/meta-borrow-surface.h b/src/wayland/meta-borrow-surface.h
 new file mode 100644
-index 0000000..52103d2
+index 0000000..2c64bf9
 --- /dev/null
 +++ b/src/wayland/meta-borrow-surface.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,50 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -4676,6 +4756,13 @@ index 0000000..52103d2
 +                                 MtkRegion         *region);
 +
 +void meta_borrow_surface_damage_fully (MetaBorrowSurface *bs);
++
++/* The last try to copy the picture failed; it is still owed. */
++gboolean meta_borrow_surface_read_failed (MetaBorrowSurface *bs);
++
++/* For tests: so many of the next reads fail. */
++META_EXPORT_TEST
++int meta_borrow_fail_reads;
 +
 +/* Every buffer is ours again. */
 +void meta_borrow_surface_release_all (MetaBorrowSurface *bs);
@@ -5161,10 +5248,10 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..ece969b
+index 0000000..393bf82
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
-@@ -0,0 +1,1082 @@
+@@ -0,0 +1,1094 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -5993,6 +6080,18 @@ index 0000000..ece969b
 +  GList *l;
 +
 +  meta_borrow_seat_emit_frame (output->seat, now_us / 1000);
++
++  for (l = output->windows; l; l = l->next)
++    {
++      MetaBorrowWindow *bw = l->data;
++      GHashTableIter iter;
++      MetaBorrowSurface *bs;
++
++      g_hash_table_iter_init (&iter, bw->surfaces);
++      while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &bs))
++        if (meta_borrow_surface_read_failed (bs))
++          meta_borrow_window_queue_export (bw);
++    }
 +
 +  for (l = output->windows; l; l = l->next)
 +    {
