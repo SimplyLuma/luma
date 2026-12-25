@@ -170,6 +170,10 @@ without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup
 - Sleep: the modem driver rang a doorbell on the PCIe link after the root complex had powered its PHY off (hard lockup
   in `s5xxx_suspend_noirq`). It now suspends before the root complex and parks the link itself, and the PCI core keeps
   its hands off the parked endpoint. UFS goes to level 5, its link did not leave hibern8.
+- Sleep that a wakeup aborts with the screen dark (patch 0020): the S2MPU driver wrote to the DPU's unit without power
+  in `resume_early`, which stops the SoC until the watchdog. The modem wakes the system often in the first minutes.
+- Wi-Fi (patches 0018, 0019): after about one resume in 150 the firmware never answers again. The driver now takes three
+  commands without an answer, or a missing D3 acknowledge, as a dead firmware and reloads it (19 s to be back online).
 - `system/luma-tokay-sleep-guard.sh`: two failed wakes in a row and the next boot keeps sleep off and says so.
 - Vibration: CS40L26A at 0x43 on `hsi2c_9`. The driver does not run the motor without the protection (`svc`) and
   limiter (`dvl`) tuning. The initramfs carries `cs40l26.wmfw`, `cs40l26.bin`, `cs40l26-svc.bin` and `cs40l26-dvl.bin`

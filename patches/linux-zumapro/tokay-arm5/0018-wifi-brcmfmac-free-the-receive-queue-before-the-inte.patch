@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Fri, 25 Dec 2026 09:58:34 -0500
+Subject: [PATCH] wifi: brcmfmac: free the receive queue before the interface
+
+A registered netdev is freed by unregister_netdev(), its private data with
+it. brcmf_net_detach() then read that data to tear the GRO cells down: a use
+after free, and free_netdev() warned about an enabled NAPI for each CPU at
+every firmware reload. Do it in the private destructor, which runs when the
+interface is down and before the memory goes.
+---
+ .../broadcom/brcm80211/brcmfmac/core.c        | 28 ++++++++++++-------
+ 1 file changed, 18 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+index 06b58f477..9dd9c3c1a 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+@@ -651,6 +651,21 @@ static const struct net_device_ops brcmf_netdev_ops_pri = {
+ 	.ndo_set_rx_mode = brcmf_netdev_set_multicast_list
+ };
+ 
++/*
++ * Runs when the interface is down and unregistered, so that brcmf_netif_rx()
++ * no longer reaches gro_cells_receive(), and before the netdev is freed.
++ */
++static void brcmf_net_free_priv(struct net_device *ndev)
++{
++	struct brcmf_if *ifp = netdev_priv(ndev);
++
++	if (ifp->gcells_ok) {
++		ifp->gcells_ok = false;
++		gro_cells_destroy(&ifp->gcells);
++	}
++	brcmf_cfg80211_free_vif(ndev);
++}
++
+ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
+ {
+ 	struct brcmf_pub *drvr = ifp->drvr;
+@@ -692,7 +707,7 @@ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
+ 	else if (brcmf_gro)
+ 		bphy_err(drvr, "gro_cells_init failed; RX GRO disabled\n");
+ 
+-	ndev->priv_destructor = brcmf_cfg80211_free_vif;
++	ndev->priv_destructor = brcmf_net_free_priv;
+ 	brcmf_dbg(INFO, "%s: Broadcom Dongle Host Driver\n", ndev->name);
+ 	return 0;
+ 
+@@ -704,7 +719,6 @@ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
+ 
+ void brcmf_net_detach(struct net_device *ndev, bool locked)
+ {
+-	struct brcmf_if *ifp = netdev_priv(ndev);
+ 	bool registered = (ndev->reg_state == NETREG_REGISTERED);
+ 
+ 	if (registered) {
+@@ -713,15 +727,9 @@ void brcmf_net_detach(struct net_device *ndev, bool locked)
+ 		else
+ 			unregister_netdev(ndev);
+ 	}
+-	/* After unregister the interface is down (IFF_UP cleared), so
+-	 * brcmf_netif_rx no longer reaches gro_cells_receive -- tear the GRO
+-	 * context down before the netdev (and this priv) can be freed. */
+-	if (ifp->gcells_ok) {
+-		ifp->gcells_ok = false;
+-		gro_cells_destroy(&ifp->gcells);
+-	}
++	/* A registered netdev is freed by unregister: do not touch it here. */
+ 	if (!registered) {
+-		brcmf_cfg80211_free_vif(ndev);
++		brcmf_net_free_priv(ndev);
+ 		free_netdev(ndev);
+ 	}
+ }
+-- 
+2.55.0
+
