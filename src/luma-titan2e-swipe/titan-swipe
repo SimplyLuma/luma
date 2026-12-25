@@ -1,0 +1,732 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+"""Foreground-only touch-surface viewer. No gesture bindings or recording."""
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+import json
+import math
+import socket
+import subprocess
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+import cairo
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glide as g
+import session
+from glide import tr
+
+WRITE = "--write" in sys.argv
+APP_ID = "io.titan.Glide" if WRITE else "io.titan.Swipe"
+TITLE = tr("Swipe Typing") if WRITE else tr("Touch Test")
+
+
+def system(*args):
+    return (
+        subprocess.run(
+            ["systemctl", "--user", *args, "titan-glide.service"],
+            capture_output=True,
+            timeout=9,
+        ).returncode
+        == 0
+    )
+
+
+CSS = b"""
+window#pad, window#pad box {background-color:#111923; background-image:none; border:0; box-shadow:none; color:#eef4ff;}
+#pad .title {font-size:19px;font-weight:700;color:#f1f6ff;}
+#pad .hint {font-size:13px;color:#b3c0d2;}
+#pad .number {font-size:17px;font-weight:bold;color:#f1f6ff;}
+#pad .live {color:#63e0bb;font-weight:bold;font-size:12px;}
+#pad .small {color:#90a5c0;font-size:12px;}
+#pad .reading {color:#b4c8e0;font-size:13px;font-family:monospace;}
+#pad button {padding:5px 10px;min-height:25px;min-width:25px;background-image:none;background-color:#233142;border:0;box-shadow:none;text-shadow:none;color:#e4efff;border-radius:10px;}
+#pad button:active {background:#405979;}
+#pad button.primary {color:#60ebc6;background:#153e3a;font-weight:600;}
+#pad entry {padding:4px 9px;min-height:28px;background:#203046;color:#eef7ff;border:none;border-radius:8px;font-size:16px;}
+#pad button {font-size:14px;}
+#pad button:focus {outline:1px solid #7bbcca;}
+"""
+COLORS = [(0.32, 0.96, 0.78), (0.99, 0.68, 0.32)]
+
+
+def label(s, style, x=0):
+    w = Gtk.Label(label=s, xalign=x)
+    w.get_style_context().add_class(style)
+    return w
+
+
+def rect(cr, x, y, w, h, r):
+    cr.new_path()
+    for i, (cx, cy) in enumerate(
+        ((x + w - r, y + r), (x + w - r, y + h - r), (x + r, y + h - r), (x + r, y + r))
+    ):
+        cr.arc(cx, cy, r, (i - 1) * math.pi / 2, i * math.pi / 2)
+    cr.close_path()
+
+
+def direction(dx, dy):
+    if math.hypot(dx, dy) < 46:
+        return tr("Tap")
+    idx = round(math.atan2(dy, dx) * 4 / math.pi) % 8
+    return [
+        tr("Right →"),
+        tr("Down right ↘"),
+        tr("Down ↓"),
+        tr("Down left ↙"),
+        tr("Left ←"),
+        tr("Up left ↖"),
+        tr("Up ↑"),
+        tr("Up right ↗"),
+    ][idx]
+
+
+class Trace:
+    def __init__(self):
+        self.lines = []
+        self.active = {}
+        self.start = None
+        self.end = None
+        self.frames = 0
+        self.last = None
+        self.peak = 0
+
+    def feed(self, t, pts):
+        if not pts:
+            if self.active:
+                self.end = t
+            self.active.clear()
+            return
+        if not self.active:
+            self.__init__()
+            self.start = t
+        self.end = t
+        self.frames += 1
+        self.peak = max(len(pts), self.peak)
+        prev = self.active
+        self.active = {}
+        for contact, x, y, _strength in pts:
+            if contact in prev:
+                track = prev[contact]
+            else:
+                track = deque(maxlen=800)
+                self.lines.append(track)
+                self.lines = self.lines[-8:]
+            track.append((x, y))
+            self.active[contact] = track
+        self.last = next(iter(self.active.values()))[-1]
+
+    @property
+    def motion(self):
+        if not self.lines:
+            return "—"
+        line = max(self.lines, key=len)
+        return direction(line[-1][0] - line[0][0], line[-1][1] - line[0][1])
+
+
+class Viewer:
+    def __init__(self, app):
+        self.win = w = Gtk.ApplicationWindow(application=app, title=TITLE)
+        w.set_name("pad")
+        w.set_default_size(400, 416)
+        w.set_decorated(False)
+        w.set_icon_name("input-touchpad")
+        self.model = g.load_model()
+        self.cal = None
+        self.gesture = g.Gesture()
+        self.pending = []
+        self.tick_commit = 0
+        self.words = []
+        self.decoder = g.Decoder(g.language()) if WRITE else None
+        self.sock = None
+        self.watch = 0
+        self.last = 0
+        self.trace = Trace()
+        self.faults = 0
+        self.buffer = b""
+        self.first = True
+        self.tick = 0
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.set_margin_top(12)
+        body.set_margin_bottom(12)
+        w.add(body)
+        bar = Gtk.Box(spacing=8)
+        bar.pack_start(label(TITLE, "title"), True, True, 0)
+        if WRITE:
+            self.language = Gtk.Button(label=self.decoder.lang.upper())
+            self.language.connect("clicked", self.switch)
+            bar.add(self.language)
+        self.state = label(tr("Waiting"), "live")
+        bar.pack_start(self.state, False, False, 0)
+        close = Gtk.Button.new_from_icon_name(
+            "window-close-symbolic", Gtk.IconSize.BUTTON
+        )
+        close.get_accessible().set_name(tr("Close"))
+        close.connect("clicked", lambda *_: w.close())
+        bar.add(close)
+        body.pack_start(bar, False, False, 0)
+        self.hint = label(
+            tr("Glide over the keyboard without pressing the keys."), "hint"
+        )
+        self.hint.set_line_wrap(True)
+        self.hint.set_max_width_chars(42)
+        body.pack_start(self.hint, False, False, 0)
+        if WRITE:
+            self.entry = Gtk.Entry()
+            self.entry.set_placeholder_text(tr("Try a word here, such as hello"))
+            self.entry.set_input_hints(Gtk.InputHints.INHIBIT_OSK)
+            self.entry.set_max_length(4000)
+            self.entry.connect("changed", lambda *_: self.cancel_word())
+            self.entry.connect("notify::cursor-position", lambda *_: self.cancel_word())
+            body.pack_start(self.entry, False, False, 0)
+            opts = Gtk.Box(spacing=4, homogeneous=True)
+            self.word_buttons = []
+            for i in range(3):
+                btn = Gtk.Button(label="—")
+                btn.connect("clicked", lambda _, n=i: self.pick(n))
+                btn.get_child().set_ellipsize(3)
+                if i == 0:
+                    btn.get_style_context().add_class("primary")
+                opts.add(btn)
+                self.word_buttons.append(btn)
+            body.pack_start(opts, False, False, 0)
+        area = self.area = Gtk.DrawingArea()
+        area.set_size_request(250, 80 if WRITE else 105)
+        area.connect("draw", self.draw)
+        body.pack_start(area, True, True, 0)
+        data = Gtk.Box(spacing=12)
+        self.coords = label("X  —    Y  —", "reading")
+        self.contact = label(tr("Touches · 0"), "hint")
+        data.pack_start(self.coords, True, True, 0)
+        data.add(self.contact)
+        if not WRITE:
+            body.pack_start(data, False, False, 0)
+        self.trail = label("", "reading")
+        self.trail.set_ellipsize(1)
+        body.pack_start(self.trail, False, False, 0)
+        stats = Gtk.Box(homogeneous=True, spacing=4)
+        self.stats = []
+        for key in [tr("Direction"), tr("Time"), tr("Samples")]:
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            col.add(label(key, "small"))
+            value = label("—", "number")
+            self.stats.append(value)
+            col.add(value)
+            stats.add(col)
+        if not WRITE:
+            body.pack_start(stats, False, False, 2)
+        controls = Gtk.Box(spacing=8, homogeneous=True)
+        clear = Gtk.Button(label=tr("Clear"))
+        clear.connect("clicked", self.clear)
+        self.toggle = Gtk.Button(label=tr("Start"))
+        self.toggle.get_style_context().add_class("primary")
+        self.toggle.connect(
+            "clicked", lambda *_: self.pause() if self.sock else self.start()
+        )
+        self.setup = Gtk.Button(label=tr("Calibrate"))
+        self.setup.connect("clicked", self.calibrate)
+        controls.add(self.setup)
+        if WRITE:
+            self.more = Gtk.Button(label=tr("Options"))
+            self.more.connect("clicked", self.options)
+            controls.add(self.more)
+            self.more.set_tooltip_text(tr("System input and personal dictionary"))
+        else:
+            controls.add(clear)
+        controls.add(self.toggle)
+        body.pack_start(controls, False, False, 0)
+        w.connect("notify::is-active", self.focus)
+        w.connect("destroy", self.close)
+        self.tick = GLib.timeout_add(120, self.timeout)
+        self.dbus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.lock = self.dbus.signal_subscribe(
+            "org.gnome.ScreenSaver",
+            "org.gnome.ScreenSaver",
+            "ActiveChanged",
+            "/org/gnome/ScreenSaver",
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self.locked,
+        )
+        self.session = session.watch(w.close)
+        w.show_all()
+
+    def reminder(self):
+        if self.cal is not None:
+            k = g.TARGETS[len(self.cal)].upper()
+            return tr(
+                "{step}/9 · Touch the center of {key} and lift your finger."
+            ).format(step=len(self.cal) + 1, key=k)
+        if not self.model:
+            return tr("Tap Calibrate to locate the keys.")
+        return (
+            tr("Trace a word with one finger, then lift.")
+            if WRITE
+            else tr("Glide over the keyboard without pressing the keys.")
+        )
+
+    def calibrate(self, *_):
+        if not self.sock:
+            self.start()
+            if not self.sock:
+                return
+        self.cancel_word()
+        self.clear()
+        self.cal = [] if self.cal is None else None
+        self.setup.set_label(tr("Cancel") if self.cal is not None else tr("Calibrate"))
+        self.hint.set_text(self.reminder())
+        self.render()
+
+    def switch(self, *_):
+        self.cancel_word()
+        lang = "en" if self.decoder.lang == "tr" else "tr"
+        self.decoder = g.Decoder(lang)
+        g.save("lang.json", lang)
+        self.language.set_label(lang.upper())
+        self.clear()
+        self.hint.set_text(self.reminder())
+
+    def options(self, *_):
+        self.pause()
+        dlg = Gtk.Dialog(title=tr("Options"), transient_for=self.win, modal=True)
+        dlg.set_decorated(False)
+        dlg.set_default_size(382, 370)
+        box = dlg.get_content_area()
+        box.set_border_width(17)
+        box.set_spacing(10)
+
+        def info(s):
+            a = Gtk.Label(label=s, xalign=0)
+            a.set_line_wrap(True)
+            a.set_max_width_chars(38)
+            box.add(a)
+            return a
+
+        info(tr("Swipe Typing") + " · " + self.decoder.lang.upper())
+        info(
+            tr(
+                "Temporarily replace the on-screen keyboard. Swipe in a text field. Tap × to exit. Stops on lock or after 5 minutes of inactivity."
+            )
+        )
+        run = Gtk.Button(
+            label=tr("Use in apps") if self.model else tr("Calibrate 9 keys first")
+        )
+        run.set_sensitive(bool(self.model))
+        run.connect("clicked", lambda *_: dlg.response(1))
+        box.add(run)
+        words = g.personal_words(self.decoder.lang)
+        info(tr("Personal dictionary · Type a word to add or remove it."))
+        edit = Gtk.Entry()
+        edit.set_placeholder_text(tr("New word"))
+        edit.set_input_hints(Gtk.InputHints.INHIBIT_OSK)
+        box.add(edit)
+        note = info(tr("Saved on this phone · {count}").format(count=len(words)))
+
+        def change(remove):
+            w = edit.get_text().strip()
+            if self.decoder.lang == "tr":
+                w = w.replace("I", "ı").replace("İ", "i")
+            w = w.lower()
+            if remove and w in words:
+                words.remove(w)
+                status = tr("Removed")
+            elif remove:
+                status = tr("Word not found")
+            elif not g.valid_word(w, self.decoder.lang):
+                status = tr("Use 2–24 letters")
+            elif w in words:
+                status = tr("Already saved")
+            elif len(words) >= 1000:
+                status = tr("Dictionary full")
+            else:
+                words.append(w)
+                status = tr("Added")
+            g.save("words-" + self.decoder.lang + ".json", words)
+            note.set_text(
+                tr("{status} · Saved words · {count}").format(
+                    count=len(words), status=status
+                )
+            )
+
+        row = Gtk.Box(homogeneous=True, spacing=6)
+        for t, action in (
+            (tr("Add"), lambda *_: change(False)),
+            (tr("Remove"), lambda *_: change(True)),
+            (tr("Back"), lambda *_: dlg.response(0)),
+        ):
+            b = Gtk.Button(label=t)
+            b.connect("clicked", action)
+            row.add(b)
+        box.add(row)
+        dlg.show_all()
+        res = dlg.run()
+        dlg.destroy()
+        if res == 1:
+            if system("start"):
+                GLib.timeout_add(850, self.confirm)
+            else:
+                self.pause(tr("Could not start"))
+        else:
+            self.decoder = g.Decoder(self.decoder.lang)
+            GLib.timeout_add(220, self.resume)
+
+    def confirm(self):
+        if system("is-active", "--quiet"):
+            self.win.close()
+        else:
+            self.pause(tr("Could not start"))
+        return False
+
+    def resume(self):
+        if self.win.is_active():
+            self.start()
+        return False
+
+    def cancel_word(self):
+        if self.tick_commit:
+            GLib.source_remove(self.tick_commit)
+            self.tick_commit = 0
+        self.pending = []
+        if WRITE:
+            for b in self.word_buttons:
+                b.set_label("—")
+
+    def pick(self, n, auto=False):
+        if auto:
+            self.tick_commit = 0
+        if len(self.pending) <= n:
+            return False
+        s = self.pending[n]
+        self.cancel_word()
+        if not self.win.is_active():
+            return False
+        old = self.entry.get_text()
+        at = self.entry.get_position()
+        bounds = self.entry.get_selection_bounds()
+        l, r = bounds if bounds else (at, at)
+        sep = " " if l and old[l - 1] not in " ([/\n" else ""
+        self.entry.set_text(old[:l] + sep + s + old[r:])
+        self.entry.set_position(l + len(sep + s))
+        self.hint.set_text(self.reminder())
+        return False
+
+    def packet(self, t, pts):
+        if pts and self.gesture.start is None and WRITE:
+            if self.tick_commit:
+                self.pick(0)
+            self.cancel_word()
+        self.trace.feed(t, pts)
+        result = self.gesture.feed(t, pts)
+        if not result:
+            return
+        line, elapsed = result
+        if self.cal is not None:
+            try:
+                p = g.tap(line)
+                if self.cal and min(math.dist(p, q) for q in self.cal) < 45:
+                    raise ValueError(tr("Same key touched twice"))
+                self.cal.append(p)
+                if len(self.cal) == len(g.TARGETS):
+                    model = g.fit(self.cal)
+                    g.save("centers.json", self.cal)
+                    self.model = model
+                    self.cal = None
+                    self.setup.set_label(tr("Calibrate"))
+                    self.hint.set_text(tr("Calibrated. Try swiping now."))
+                else:
+                    self.hint.set_text(self.reminder())
+            except ValueError as err:
+                if len(self.cal) >= len(g.TARGETS):
+                    self.cal = []
+                self.hint.set_text(
+                    str(err)
+                    + " · "
+                    + tr("Try {key}.").format(key=g.TARGETS[len(self.cal)].upper())
+                )
+            return
+        if not WRITE:
+            return
+        head = self.entry.get_text()[: self.entry.get_position()].rstrip()
+        words, auto = g.choices(
+            self.decoder,
+            line,
+            self.model or g.DEFAULT,
+            elapsed,
+            not head or head[-1] in ".!?",
+        )
+        if not words:
+            self.hint.set_text(tr("Try again with a longer, clearer stroke."))
+            return
+        self.pending = words
+        for w, b in zip(words, self.word_buttons):
+            b.set_label(w)
+        self.hint.set_text(
+            tr("The first word is selected. Tap another to change it.")
+            if auto
+            else tr("Tap a word to insert it.")
+        )
+        if auto:
+            self.tick_commit = GLib.timeout_add(1550, self.pick, 0, True)
+
+    def locked(self, conn, sender, path, iface, sig, args):
+        if args.unpack()[0]:
+            self.pause()
+
+    def close(self, *_):
+        self.dbus.signal_unsubscribe(self.lock)
+        if self.tick:
+            GLib.source_remove(self.tick)
+        self.drop()
+
+    def focus(self, *_):
+        if self.win.is_active():
+            if self.first:
+                self.first = False
+                self.start()
+        elif self.sock:
+            self.pause()
+
+    def clear(self, *_):
+        self.gesture.reset()
+        self.trace = Trace()
+        self.render()
+
+    def drop(self):
+        self.gesture.reset()
+        self.cancel_word()
+        if self.watch:
+            GLib.source_remove(self.watch)
+            self.watch = 0
+        if self.sock:
+            self.sock.close()
+            self.sock = None
+        self.buffer = b""
+        self.trace.active.clear()
+
+    def pause(self, msg=tr("Paused")):
+        self.drop()
+        self.toggle.set_label(tr("Start"))
+        self.state.set_text(msg)
+        self.hint.set_text(tr("Tap Start to try again."))
+        self.render()
+
+    def start(self):
+        if self.sock or not self.win.is_active():
+            return
+        if system("is-active", "--quiet"):
+            self.pause(tr("In use by apps"))
+            self.hint.set_text(tr("Tap × on the bottom bar first."))
+            return
+        self.first = False
+        self.clear()
+        self.faults = 0
+        self.state.set_text(tr("Connecting"))
+        self.toggle.set_label(tr("Pause"))
+        try:
+            self.sock = socket.socket(socket.AF_UNIX)
+            self.sock.settimeout(0.35)
+            self.sock.connect("/run/titan-pad.sock")
+            self.sock.setblocking(False)
+            self.watch = GLib.io_add_watch(
+                self.sock.fileno(),
+                GLib.PRIORITY_DEFAULT,
+                GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                self.read,
+            )
+        except OSError:
+            self.pause(tr("Unavailable"))
+
+    def read(self, fd, flags):
+        try:
+            chunk = self.sock.recv(32768)
+            if not chunk:
+                raise EOFError
+            self.buffer += chunk
+            while b"\n" in self.buffer:
+                line, self.buffer = self.buffer.split(b"\n", 1)
+                event = json.loads(line)
+                if event.get("ready") == [1080, 600]:
+                    self.state.set_text(tr("●  Live"))
+                    self.hint.set_text(self.reminder())
+                elif "p" in event:
+                    self.packet(event["t"], event["p"])
+                    self.last = time.monotonic()
+                elif "invalid" in event:
+                    self.gesture.invalid = True
+                    self.faults = event["invalid"]
+                    if self.faults >= 8:
+                        self.hint.set_text(
+                            tr("Some samples were unreadable. Restart the test.")
+                        )
+                elif event.get("done"):
+                    self.watch = 0
+                    self.pause(tr("Test ended"))
+                    return False
+                else:
+                    raise ValueError
+            self.render()
+            return True
+        except BlockingIOError:
+            return True
+        except (OSError, ValueError, EOFError, KeyError):
+            self.watch = 0
+            self.pause(tr("Disconnected"))
+            return False
+
+    def timeout(self):
+        if self.trace.active and time.monotonic() - self.last > 1.0:
+            self.trace.active.clear()
+            self.gesture.reset()
+            self.hint.set_text(tr("Missing release signal. Try again."))
+            self.render()
+        return True
+
+    def render(self):
+        t = self.trace
+        self.coords.set_text("X %4d    Y %3d" % t.last if t.last else "X  —    Y  —")
+        self.contact.set_text(
+            tr("Touches · %d") % len(t.active)
+            if t.active or not t.peak
+            else tr("Last stroke · Fingers · %d") % t.peak
+        )
+        keys = (
+            g.touched(g.position_line(t.lines[0], self.model or g.DEFAULT))
+            if t.lines
+            else []
+        )
+        prefix = tr("Keys") if self.model else tr("Estimate")
+        self.trail.set_text(
+            (prefix + "  ·  " + " → ".join(keys[-11:]))
+            if keys
+            else (tr("Keys  —") if self.model else tr("Awaiting calibration"))
+        )
+        self.stats[0].set_text(t.motion)
+        self.stats[1].set_text(
+            str(max(0, t.end - t.start)) + " ms" if t.start is not None else "—"
+        )
+        self.stats[2].set_text(str(t.frames) if t.frames else "—")
+        self.area.queue_draw()
+
+    def draw(self, area, c):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        rect(c, 0, 0, w, h, 13)
+        c.set_source_rgb(0.075, 0.129, 0.18)
+        c.fill_preserve()
+        c.clip()
+        x0, y0 = 9, 8
+        width, height = w - 2 * x0, h - 2 * y0
+        c.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        c.set_font_size(min(width / 30, height / 11))
+        target = g.TARGETS[len(self.cal)].upper() if self.cal is not None else None
+        current = [
+            g.key_at(*g.project(self.model or g.DEFAULT, *q[-1]))
+            for q in self.trace.active.values()
+        ]
+        for j, keys in enumerate(
+            [[k.upper() if len(k) == 1 else k for k in r] for r in g.ROWS]
+            + [g.SPECIALS]
+        ):
+            dy = height / 4
+            for i, k in enumerate(keys):
+                left = 0 if not i else (g.BOUNDARIES[i - 1] if j == 3 else i)
+                right = g.BOUNDARIES[i] if j == 3 else i + 1
+                x = x0 + left * width / 10
+                dx = (right - left) * width / 10
+                y = y0 + dy * j
+                rect(c, x + 2, y + 2, dx - 4, dy - 4, 4)
+                c.set_source_rgb(
+                    *(
+                        (0.04, 0.49, 0.42)
+                        if k == target
+                        else (0.29, 0.42, 0.57)
+                        if k in current
+                        else (0.125, 0.195, 0.267)
+                    )
+                )
+                c.fill()
+                if k:
+                    legend = {
+                        "⌫": "Del",
+                        "↵": "Enter",
+                        "⇧": "Shift",
+                        "○": "O",
+                        "◁": "<",
+                        "□": "[ ]",
+                    }.get(k, k)
+                    c.set_font_size(
+                        min(
+                            width / 30,
+                            height / 10,
+                            (dx - 6) / (max(len(legend), 1) * 0.71),
+                        )
+                    )
+                    ex = c.text_extents(legend)
+                    c.move_to(
+                        x + dx / 2 - ex.width / 2 - ex.x_bearing,
+                        y + dy / 2 - ex.height / 2 - ex.y_bearing,
+                    )
+                    c.set_source_rgb(
+                        *(
+                            (1.0, 1.0, 1.0)
+                            if k in current or k == target
+                            else (0.51, 0.62, 0.73)
+                        )
+                    )
+                    c.show_text(legend)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.set_line_join(cairo.LINE_JOIN_ROUND)
+        for i, line in enumerate(self.trace.lines):
+            if not line:
+                continue
+            rgb = COLORS[i % 2]
+            for j, (x, y) in enumerate(line):
+                kx, ky = g.project(self.model or g.DEFAULT, x, y)
+                u, v = x0 + (kx + 0.5) / 10 * width, y0 + (ky + 0.5) / 4 * height
+                if j == 0:
+                    c.move_to(u, v)
+                else:
+                    c.line_to(u, v)
+            c.set_line_width(9)
+            c.set_source_rgba(*rgb, 0.18)
+            c.stroke_preserve()
+            c.set_line_width(3.2)
+            c.set_source_rgb(*rgb)
+            c.stroke()
+            active = any(line is old for old in self.trace.active.values())
+            c.arc(u, v, 13 if active else 8, 0, math.tau)
+            c.set_source_rgba(*rgb, 0.3)
+            c.fill()
+            c.arc(u, v, 6 if active else 4, 0, math.tau)
+            c.set_source_rgb(*rgb)
+            c.fill()
+        return False
+
+
+def activate(app):
+    if app.get_active_window():
+        app.get_active_window().present()
+    else:
+        app.viewer = Viewer(app)
+
+
+if __name__ == "__main__":
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name(TITLE)
+    app = Gtk.Application(application_id=APP_ID)
+    app.connect("activate", activate)
+    app.run([])

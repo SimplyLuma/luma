@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+[Desktop Entry]
+Type=Application
+Name=Keyboard Touch Test
+Name[tr]=Kaydırma Testi
+Comment=See where your finger touches the Titan keyboard
+Comment[tr]=Titan fiziksel klavyesinde parmak hareketini gör
+Exec=/usr/local/libexec/luma-titan2e-swipe/titan-swipe
+Icon=input-touchpad
+Categories=Utility;
+Keywords=Keyboard;Swipe;Touch;Test;Titan;
+Keywords[tr]=Klavye;Kaydırma;Swipe;Touchpad;Titan;
+Terminal=false
+StartupNotify=false
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactor=handset;

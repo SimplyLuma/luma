@@ -1,0 +1,199 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+"""CST76xx touch reports. Fixed transactions only, no firmware or input injection."""
+
+import fcntl
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def ioctl(fd, n, fmt, *a):
+    buf = bytearray(struct.pack(fmt, *a))
+    fcntl.ioctl(fd, 0xC000B400 | n | (len(buf) << 16), buf)
+    return struct.unpack(fmt, buf)
+
+
+def power(fd, reset, enable):
+    fcntl.ioctl(fd, 0xC040B409, struct.pack("BB62x", reset, enable))
+
+
+@contextmanager
+def sensor():
+    if (
+        Path("/sys/firmware/devicetree/base/model").read_bytes().rstrip(b"\0")
+        != b"Unihertz Titan 2 Elite"
+    ):
+        raise RuntimeError("unknown device")
+    if not Path("/sys/bus/i2c/devices/i2c-2/of_node").resolve().name == "i2c@11c22000":
+        raise RuntimeError("bus")
+    if Path("/sys/bus/i2c/devices/2-005b").exists():
+        raise RuntimeError("sensor already registered with the kernel")
+    with (
+        open("/dev/i2c-2", "r+b", buffering=0) as bus,
+        open("/dev/gpiochip0", "rb", buffering=0) as chip,
+    ):
+        fcntl.ioctl(bus, 0x703, 0x5B)
+        desc = bytearray(68)
+        fcntl.ioctl(chip, 0x8044B401, desc)
+        name, label, lines = struct.unpack("32s32sI", desc)
+        if lines < 131:
+            raise RuntimeError("wrong pin controller")
+        irq = ioctl(chip, 4, "III32si", 75, 1, 2, b"titan-pad-irq", 0)[-1]
+        try:
+            pins = ioctl(
+                chip, 3, "II248xI64s32sIi", 4, 59, 2, b"\0\0", b"titan-pad-power", 2, 0
+            )[-1]
+            try:
+                power(pins, 0, 1)
+                time.sleep(0.025)
+                power(pins, 1, 1)
+                time.sleep(0.22)
+                yield bus, irq
+            finally:
+                try:
+                    power(pins, 0, 1)
+                    time.sleep(0.003)
+                    power(pins, 0, 0)
+                finally:
+                    os.close(pins)
+        finally:
+            os.close(irq)
+
+
+def query(bus, cmd, size):
+    if bus.write(cmd) != len(cmd):
+        raise IOError("write")
+    b = bus.read(size)
+    if len(b) != size:
+        raise IOError("read")
+    return b
+
+
+INFO = bytes.fromhex("d0030000")
+REPORT = bytes.fromhex("d0070000")
+DONE = bytes.fromhex("d00002ab")
+MODE = bytes.fromhex("d02f0000")
+
+
+def start(bus):
+    info = query(bus, INFO, 50)
+    if info[2:4] != b"\xca\xca" or struct.unpack_from("<HH", info, 28) != (1080, 600):
+        raise ValueError("unexpected device")
+    for command in (bytes.fromhex("d0000000"), bytes.fromhex("d0000100")):
+        for attempt in range(3):
+            if bus.write(command) != 4:
+                raise IOError("short mode command")
+            if query(bus, MODE, 4)[2:] == command[2:]:
+                break
+            time.sleep(0.01)
+        else:
+            raise IOError("normal mode unavailable")
+
+
+def parse(data):
+    if len(data) < 4:
+        raise ValueError("short")
+    count = data[3] & 15
+    buttons = data[3] >> 4
+    size = 5 * (count + buttons)
+    if count > 2 or buttons > 1 or len(data) < 4 + size:
+        raise ValueError("length")
+    if int.from_bytes(data[:2], "little") != 0x55 + sum(data[4 : 4 + size]):
+        raise ValueError("checksum")
+    if data[2] != 0xFF:
+        return None
+    points = []
+    for n in range(count):
+        lowx, lowy, strength, upper, flags = struct.unpack_from(
+            "5B", data, 4 + 5 * (buttons + n)
+        )
+        if not flags >> 4:
+            continue
+        x = lowx + ((upper & 15) << 8)
+        y = lowy + ((upper >> 4) << 8)
+        if x > 1080 or y > 600:
+            raise ValueError("range")
+        points.append([flags & 15, x, y, strength])
+    if len(points) == 2 and points[0][0] == points[1][0]:
+        raise ValueError("duplicate contact")
+    return points
+
+
+def read_report(bus):
+    try:
+        for attempt in range(2):
+            data = query(bus, REPORT, 9)
+            if data == bytes(9):
+                return None
+            n = (data[3] & 15) + (data[3] >> 4)
+            if 1 < n <= 3:
+                data += bus.read(5 * (n - 1))
+            try:
+                return parse(data)
+            except ValueError:
+                if attempt:
+                    raise
+    finally:
+        if bus.write(DONE) != 4:
+            raise IOError("ack")
+
+
+def serve(conn):
+    def emit(**kw):
+        conn.sendall((json.dumps(kw, separators=(",", ":")) + "\n").encode())
+
+    conn.settimeout(0.6)
+    with sensor() as (bus, irq):
+        start(bus)
+        emit(ready=[1080, 600])
+        deadline = time.monotonic() + 300
+        errors = 0
+        while time.monotonic() < deadline:
+            ready = select.select([conn, irq], [], [], 1)[0]
+            if conn in ready:
+                return
+            if irq not in ready:
+                continue
+            os.read(irq, 16)
+            # Drain duplicate edge notifications before sampling the current frame.
+            for _ in range(15):
+                if not select.select([irq], [], [], 0)[0]:
+                    break
+                os.read(irq, 16)
+            try:
+                packet = read_report(bus)
+            except ValueError:
+                errors += 1
+                if errors in (1, 8, 32):
+                    emit(invalid=errors)
+                continue
+            if packet is not None:
+                emit(t=time.monotonic_ns() // 1_000_000, p=packet)
+        emit(done=True)
+
+
+def stop(*_):
+    raise SystemExit
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    with socket.socket(fileno=0) as conn:
+        try:
+            serve(conn)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, ValueError, RuntimeError):
+            try:
+                conn.sendall(b'{"error":true}\n')
+            except OSError:
+                pass
+            raise

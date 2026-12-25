@@ -1,0 +1,43 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Copyright (C) 2021 Purism SPC
+Copyright (C) 2022-2024 The Phosh Developers
+Copyright (C) 2025 Phosh.mobi e.V.
+Modifications Copyright 2026 Murat Angin
+
+Private return provider for Fedora Stevia 0.55.0 on Titan 2 Elite.
+Restarting over a live editor must not delete the preceding character.
+
+--- a/src/pos-input-surface.c
++++ b/src/pos-input-surface.c
+@@ -1554,16 +1554,8 @@
+ 
+ 
+ static void
+-delayed_init (PosInputSurface *self)
+-{
+-  pos_vk_driver_key_press_gdk (self->keyboard_driver, GDK_KEY_BackSpace, 0);
+-}
+-
+-
+-static void
+ pos_input_surface_constructed (GObject *object)
+ {
+-  static gboolean input_serial_sent = FALSE;
+   PosInputSurface *self = POS_INPUT_SURFACE (object);
+   const char *test_layout = g_getenv ("POS_TEST_LAYOUT");
+ 
+@@ -1595,12 +1587,8 @@
+ 
+   set_keymap (self);
+ 
+-  /* Work around https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/5628 by
+-     sending at least one key press to the shell so we have a serial */
+-  if (!input_serial_sent) {
+-    g_timeout_add_seconds_once (1, (GSourceOnceFunc)delayed_init, self);
+-    input_serial_sent = TRUE;
+-  }
++  /* Restart can occur over a live editor. Let the next user interaction
++   * supply a serial without injecting a destructive key into that editor. */
+ }
+ 
+ 
