@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="luma_scene_v1">
+  <copyright>
+    SPDX-License-Identifier: MIT
+
+    Copyright 2026 Project Luma
+  </copyright>
+  <description summary="hand over a render tree instead of pixels">
+    Between a toolkit (GTK) and the compositor. The compositor never reads a
+    scene: it gives the toolkit one end of a socket and the borrower the other.
+  </description>
+  <interface name="luma_scene_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <enum name="error">
+      <entry name="already_exists" value="0" summary="the surface has a scene object"/>
+    </enum>
+    <request name="get_scene_surface">
+      <arg name="id" type="new_id" interface="luma_scene_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="luma_scene_surface_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="from the next commit the surface shows its buffer again"/>
+    </request>
+    <enum name="error">
+      <entry name="no_channel" value="0" summary="frame before start"/>
+    </enum>
+    <event name="start">
+      <description summary="the surface is shown elsewhere: send scenes">
+        channel is a SOCK_SEQPACKET socket, format the highest scene format
+        both ends know (docs/borrow/scene.md). The toolkit sends a full
+        scene, then differences. It may ignore the event and go on with
+        buffers. A second start means: new channel, new history.
+      </description>
+      <arg name="channel" type="fd"/>
+      <arg name="format" type="uint"/>
+    </event>
+    <event name="stop">
+      <description summary="back to buffers"/>
+    </event>
+    <request name="frame">
+      <description summary="double buffered: this commit shows scene frame serial">
+        The toolkit has written the frame to the channel before. It attaches
+        a wp_single_pixel_buffer_v1 buffer with a wp_viewport destination of
+        the surface's size, so size, geometry, input region and
+        configure rules stay those of an ordinary commit.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+  </interface>
+</protocol>

@@ -1,0 +1,38 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- luma-borrowd on the session bus, /org/projectluma/Borrow1. Callers: Shell, Hop, Glide, Settings, Depot.
+     Sandboxed callers are refused. Dictionaries are a{sv}; unknown keys may appear. docs/borrow/dbus.md -->
+<node>
+  <interface name="org.projectluma.Borrow1">
+    <!-- The feature switch and "Allow my devices to borrow" are on, and the compositor offers the interface. -->
+    <property name="Available" type="b" access="read"/>
+    <!-- Every session this device hosts or shows. -->
+    <property name="Sessions" type="aa{sv}" access="read"/>
+    <!-- The account's devices: id s, name s, class s, reachable b, granted b (password once was given). -->
+    <property name="Devices" type="aa{sv}" access="read"/>
+
+    <!-- Show a window of DEVICE here. window: its MetaWindow id there, 0 for the session's windows. session: "" with a
+         window id. options: x i, y i (where the pointer let go), source s ("hop", "glide", "menu", "icon"), force b.
+         Returns at once; SessionChanged and Failed follow. -->
+    <method name="Borrow"><arg name="device" type="s" direction="in"/><arg name="session" type="s" direction="in"/>
+      <arg name="window" type="t" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="request" type="u" direction="out"/></method>
+    <!-- Show a window of this device on DEVICE ("Show on"). -->
+    <method name="ShowOn"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/><arg name="request" type="u" direction="out"/></method>
+    <!-- Viewer or host: the windows return to the host's screen. -->
+    <method name="GiveBack"><arg name="session" type="s" direction="in"/></method>
+    <!-- Viewer: leave it running and waiting on the host. -->
+    <method name="PutAway"><arg name="session" type="s" direction="in"/></method>
+    <!-- The host's password for the pair, after Failed "need-password". Only from the Shell. -->
+    <method name="Authenticate"><arg name="request" type="u" direction="in"/><arg name="password" type="s" direction="in"/></method>
+    <!-- Settings: DEVICE has to give the password again; ends what it shows. -->
+    <method name="Revoke"><arg name="device" type="s" direction="in"/></method>
+    <!-- What runs on DEVICE and could be borrowed ("Bring here"): window t, app_id s, title s, session s. -->
+    <method name="WindowsOn"><arg name="device" type="s" direction="in"/><arg name="windows" type="aa{sv}" direction="out"/></method>
+
+    <!-- session s, device s, name s, direction s ("borrowed" here from there, "lent" there from here), app_id s, title s,
+         state s ("here", "shown", "waiting", "ended"), windows at (MetaWindow ids on this device), line s ("good", "slow", "lost"), engine s -->
+    <signal name="SessionChanged"><arg name="session" type="a{sv}"/></signal>
+    <!-- reason: need-password, wrong-password, locked-out, viewer-locked, off, unreachable, not-found, cant-leave, busy, too-many, failed. -->
+    <signal name="Failed"><arg name="request" type="u"/><arg name="reason" type="s"/></signal>
+  </interface>
+</node>

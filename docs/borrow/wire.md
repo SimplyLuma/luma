@@ -1,0 +1,67 @@
+# Wire format
+
+`src/luma-borrow/proto` is the definition. This page says what types cannot.
+
+## Connection
+
+`luma-hop-net`, ALPN `luma-borrow/1`, own UDP port, found and trusted as Hop's (account member list, device
+keys). Needed from `luma-hop-net`: ALPN as a setting, `max_datagram_frame_size`, stream priorities. TLS binds
+both device keys; `Hello.device` must be the device of that key, else `NotMine`.
+
+1. Both send `Hello`. The version is the smaller `max_version`, if both allow it; else `Goodbye(Version)`.
+2. The host sends `Granted`, or `Failed(NeedPassword)` and waits for `Prove`. Nothing but `Hello`, `Prove` and
+   `Goodbye` is accepted before `Granted`. 10 s for `Hello`, 120 s for `Prove`, three tries for each connection.
+3. The viewer sends `Environment`, then what it likes.
+
+**Who may borrow** is one function in `luma-borrowd`: `grants::allowed(peer, now) -> Decision`. It is asked
+before `Granted`, before every `Take`, and when the member list, the grants or a screen lock change. Today: on the
+member list, password proved once (`luma-hop-auth`, `op=verify`, lockout as Hop's), viewer has a screen lock and
+is unlocked (`Environment` is refused from a viewer that says otherwise; the host cannot check more). A
+stricter rule changes that function only.
+
+## Growing
+
+- Fields are added at the end of a message. Older readers ignore them, so a new field must be harmless when
+  ignored. A reader of the same version never sees a message that is too short.
+- Types with `0x8000` are skipped by readers that do not know them. Any other unknown type ends the connection.
+- Structs inside lists never grow; a new message carries more.
+- `Hello.features`: use a thing only when both sides have the bit.
+- A change that fits none of this is `luma-borrow/2`; both are offered for a year.
+
+## Lanes
+
+| Lane | Carrier | Priority | When late |
+|---|---|---|---|
+| input | datagram `i`, all unacknowledged events repeated in each, `k` acknowledges | 5 | repeated after 8 ms, then with the round trip |
+| control | stream `c`, bidirectional, one | 4 | ordered |
+| sound | datagram `a` | 3 | dropped after 60 ms |
+| scene | stream `s`, one for a surface and history; `r` repeats a small frame once after 8 ms | 2 | ordered |
+| video | datagram `v` | 1 | dropped; a lost key frame asks `Refresh` |
+| pixels | stream `p`, one for each frame | 0 | an unfinished older frame is reset |
+
+`WindowState` names the frame of each surface. The viewer draws it when it has all of them; a newer
+`WindowState` replaces one that waits. `base` of a pixel frame is a frame the viewer confirmed with
+`FrameShown`, so a reset frame never breaks the next.
+
+## Flow
+
+The app draws one frame ahead at most: the host asks Mutter for the next frame (`frame_done`) when the number of
+frames between `WindowState` and `FrameShown` is below `1 + round trip × refresh`, at most 8, and the send queue
+holds less than one frame. `FrameShown` missing for 5 s, or the connection silent for 10 s: *waiting*. A
+connection that comes back within 30 s goes on; then `Take` again (state `Waiting`).
+
+## Limits
+
+Everything received is hostile, also from an own device. The decoder holds one message of 64 KiB; every text
+and list has its limit in its type; `check()` has the ranges. In `luma-borrowd`: 64 streams of a kind, 64
+sessions, 256 windows, 256 surfaces of a window, scene frame 16 MiB, pixel frame 64 MiB and `width × height × 4`
+of a known surface, 512 MiB for a viewer in all, 100 `Take` a minute. A broken stream ends the connection
+(`Goodbye(Protocol)`); a broken datagram is dropped. Pictures, scenes and video are decoded only in
+`luma-borrow-view`, in its sandbox (no network, no home, seccomp), never in `luma-borrowd`.
+
+A keymap is names, not text: the host compiles them with its own xkeyboard-config. Unknown names: `us`.
+
+## Problems
+
+`Failed` answers one request and the connection lives. `Goodbye` ends it. `Problem` is for programs; the Shell
+chooses the words. `detail` is for logs and never holds a title, a path or a password.

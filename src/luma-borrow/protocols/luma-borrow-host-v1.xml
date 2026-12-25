@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="luma_borrow_host_v1">
+  <copyright>
+    SPDX-License-Identifier: MIT
+
+    Copyright 2026 Project Luma
+  </copyright>
+
+  <description summary="show windows of this session on another device">
+    Used by luma-borrowd and nobody else. The compositor announces the global
+    to clients that pass meta_borrow_client_allowed() only (docs/borrow/mutter.md).
+
+    An output stands for one viewer: a size of scale, a pace and a second
+    pointer, keyboard and touch focus. A window attached to it leaves the
+    monitors of this computer and is drawn for the viewer. The application
+    sees a new size, a new scale and an ordinary seat.
+
+    Coordinates are logical pixels. Positions of windows and input are relative
+    to the top left corner of the window geometry of a window, without shadow.
+
+    When the client goes away, for whatever reason, every attached window
+    returns to this computer's monitors where it was.
+  </description>
+
+  <interface name="luma_borrow_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <enum name="error">
+      <entry name="invalid_argument" value="0" summary="a value is out of its range"/>
+    </enum>
+    <request name="create_output">
+      <description summary="a viewer">
+        scale120 is the scale times 120 (30 to 1200), refresh_mhz the refresh
+        rate in millihertz (1000 to 1000000).
+      </description>
+      <arg name="id" type="new_id" interface="luma_borrow_output_v1"/>
+      <arg name="scale120" type="uint"/>
+      <arg name="refresh_mhz" type="uint"/>
+    </request>
+  </interface>
+
+  <interface name="luma_borrow_output_v1" version="1">
+    <request name="destroy" type="destructor">
+      <description summary="the viewer is gone for good; its windows return"/>
+    </request>
+    <enum name="failure">
+      <entry name="not_found" value="0" summary="no window has this id"/>
+      <entry name="busy" value="1" summary="the window is attached to an output already"/>
+      <entry name="refused" value="2" summary="X11, a dialog without its parent, or a window that must stay (lock screen, authorization)"/>
+    </enum>
+    <request name="attach_window">
+      <description summary="take a window off this computer's monitors">
+        The id is MetaWindow's 64 bit id (meta_window_get_id()). Answered by
+        window or by failed. The dialogs of the window come along, now and
+        later; each gets its own window event.
+      </description>
+      <arg name="id_hi" type="uint"/>
+      <arg name="id_lo" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="set_mode">
+      <arg name="scale120" type="uint"/>
+      <arg name="refresh_mhz" type="uint"/>
+    </request>
+    <request name="set_waiting">
+      <description summary="nobody is looking">
+        1: no frames are asked for and the windows are told they are
+        suspended. The windows stay attached. 0: the viewer is back; every
+        surface is sent again in full.
+      </description>
+      <arg name="waiting" type="uint"/>
+    </request>
+    <request name="frame_done">
+      <description summary="draw the next frame">
+        The viewer can take another frame. Clients that wait get their frame
+        callback and presentation feedback now. Without this request they
+        do not draw.
+      </description>
+    </request>
+    <request name="get_seat">
+      <arg name="id" type="new_id" interface="luma_borrow_seat_v1"/>
+    </request>
+    <event name="window">
+      <arg name="window" type="new_id" interface="luma_borrow_window_v1"/>
+      <arg name="id_hi" type="uint"/>
+      <arg name="id_lo" type="uint"/>
+      <arg name="kind" type="uint" enum="luma_borrow_window_v1.kind"/>
+      <arg name="parent" type="object" interface="luma_borrow_window_v1" allow-null="true"/>
+    </event>
+    <event name="failed">
+      <arg name="id_hi" type="uint"/>
+      <arg name="id_lo" type="uint"/>
+      <arg name="reason" type="uint" enum="failure"/>
+    </event>
+  </interface>
+
+  <interface name="luma_borrow_window_v1" version="1">
+    <enum name="kind">
+      <entry name="toplevel" value="0"/>
+      <entry name="dialog" value="1"/>
+      <entry name="popup" value="2"/>
+    </enum>
+    <enum name="state" bitfield="true">
+      <entry name="activated" value="1"/>
+      <entry name="maximized" value="2"/>
+      <entry name="fullscreen" value="4"/>
+      <entry name="tiled_left" value="8"/>
+      <entry name="tiled_right" value="16"/>
+      <entry name="tiled_top" value="32"/>
+      <entry name="tiled_bottom" value="64"/>
+      <entry name="resizing" value="128"/>
+    </enum>
+    <enum name="ask">
+      <entry name="move" value="0"/>
+      <entry name="resize" value="1" summary="value: the xdg_toplevel resize edge"/>
+      <entry name="menu" value="2"/>
+      <entry name="minimize" value="3"/>
+      <entry name="maximize" value="4"/>
+      <entry name="unmaximize" value="5"/>
+      <entry name="fullscreen" value="6"/>
+      <entry name="unfullscreen" value="7"/>
+      <entry name="toggle_maximize" value="8" summary="a double click on the title bar"/>
+    </enum>
+    <request name="give_back" type="destructor">
+      <description summary="the window returns to this computer's monitors"/>
+    </request>
+    <request name="configure">
+      <description summary="size and state on the viewer">
+        0 x 0 leaves the size to the application. Popups ignore this request.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="states" type="uint" enum="state"/>
+    </request>
+    <request name="set_work_area">
+      <description summary="where popups may open">
+        The work area of the viewer's monitor, relative to this toplevel.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="close">
+      <description summary="ask the application to close the window"/>
+    </request>
+    <event name="title"><arg name="title" type="string"/></event>
+    <event name="app_id"><arg name="app_id" type="string"/></event>
+    <event name="size_limits">
+      <description summary="0 means no limit"/>
+      <arg name="min_width" type="int"/>
+      <arg name="min_height" type="int"/>
+      <arg name="max_width" type="int"/>
+      <arg name="max_height" type="int"/>
+    </event>
+    <event name="ask">
+      <description summary="the application wants something from the window manager"/>
+      <arg name="what" type="uint" enum="ask"/>
+      <arg name="value" type="uint"/>
+    </event>
+    <event name="surface">
+      <description summary="a surface joined the tree of this window"/>
+      <arg name="surface" type="new_id" interface="luma_borrow_surface_v1"/>
+    </event>
+    <event name="done">
+      <description summary="one consistent state of the window">
+        x and y place a popup or dialog relative to its toplevel. width and
+        height are its window geometry; geometry_x and geometry_y say where
+        that starts in the main surface. The surface events before this
+        event belong to it.
+      </description>
+      <arg name="frame" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="geometry_x" type="int"/>
+      <arg name="geometry_y" type="int"/>
+    </event>
+    <event name="closed">
+      <description summary="the application closed the window or ended">
+        The object and its surfaces are inert. Destroy them with give_back.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="luma_borrow_surface_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="release_buffer">
+      <description summary="the compositor may write to the buffer again"/>
+      <arg name="buffer" type="uint"/>
+    </request>
+    <event name="place">
+      <description summary="position in the tree">
+        x and y are relative to the main surface, order counts from the bottom.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="order" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="shm_buffer">
+      <description summary="a new buffer; stays valid until the surface goes or the same id comes again"/>
+      <arg name="buffer" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="stride" type="int"/>
+      <arg name="format" type="uint" summary="DRM fourcc: AR24, XR24"/>
+    </event>
+    <event name="dmabuf_buffer">
+      <description summary="as shm_buffer, one event per plane, planes in order">
+        Not sent by the first compositor version: buffers from the GPU arrive as shm copies.
+      </description>
+      <arg name="buffer" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="plane" type="uint"/>
+      <arg name="planes" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="stride" type="uint"/>
+      <arg name="offset" type="uint"/>
+      <arg name="format" type="uint"/>
+      <arg name="modifier_hi" type="uint"/>
+      <arg name="modifier_lo" type="uint"/>
+    </event>
+    <event name="damage">
+      <description summary="in buffer pixels, before attach"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="attach">
+      <description summary="the surface shows this buffer, until release_buffer it is the viewer's"/>
+      <arg name="buffer" type="uint"/>
+    </event>
+    <event name="scene_channel">
+      <description summary="the application sends render nodes (luma_scene_v1)">
+        The read end of a SOCK_SEQPACKET socket whose other end the application
+        holds. The compositor does not read it.
+      </description>
+      <arg name="fd" type="fd"/>
+    </event>
+    <event name="scene_frame">
+      <description summary="the surface shows this scene frame instead of a buffer"/>
+      <arg name="serial" type="uint"/>
+    </event>
+    <event name="gone">
+      <description summary="the surface left the tree"/>
+    </event>
+  </interface>
+
+  <interface name="luma_borrow_seat_v1" version="1">
+    <description summary="the viewer's hands">
+      Independent of the pointer and keyboard of this computer. Keys do not
+      reach shortcuts of the compositor. Times are the compositor's own.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="pointer_motion">
+      <description summary="window null: the pointer left"/>
+      <arg name="window" type="object" interface="luma_borrow_window_v1" allow-null="true"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="pointer_button">
+      <arg name="button" type="uint" summary="linux/input-event-codes.h"/>
+      <arg name="state" type="uint"/>
+    </request>
+    <request name="pointer_axis">
+      <description summary="scrolling, as wl_pointer has it">
+        A wheel sends v120 values; a touchpad sends zero there and, when the
+        fingers lift, stop.
+      </description>
+      <arg name="source" type="uint" summary="wl_pointer.axis_source"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+      <arg name="v120_x" type="int"/>
+      <arg name="v120_y" type="int"/>
+      <arg name="stop" type="uint"/>
+    </request>
+    <request name="keymap">
+      <description summary="the viewer's keymap, xkb v1 text; at most 1 MiB"/>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </request>
+    <request name="keyboard_focus">
+      <description summary="window null: no window of the viewer has the keyboard"/>
+      <arg name="window" type="object" interface="luma_borrow_window_v1" allow-null="true"/>
+    </request>
+    <request name="key">
+      <arg name="key" type="uint" summary="evdev code"/>
+      <arg name="state" type="uint"/>
+    </request>
+    <request name="modifiers">
+      <arg name="depressed" type="uint"/>
+      <arg name="latched" type="uint"/>
+      <arg name="locked" type="uint"/>
+      <arg name="group" type="uint"/>
+    </request>
+    <request name="touch_down">
+      <arg name="window" type="object" interface="luma_borrow_window_v1"/>
+      <arg name="id" type="int"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="touch_motion">
+      <arg name="id" type="int"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="touch_up"><arg name="id" type="int"/></request>
+    <request name="touch_cancel"/>
+    <request name="dismiss_popups">
+      <description summary="a press outside the application's windows"/>
+    </request>
+    <event name="cursor">
+      <description summary="cursor shape, cursor-shape-v1 number; 0 hides the pointer"/>
+      <arg name="shape" type="uint"/>
+    </event>
+    <event name="drag">
+      <description summary="a drag inside the application began or ended"/>
+      <arg name="active" type="uint"/>
+    </event>
+  </interface>
+</protocol>

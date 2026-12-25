@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="luma_surface_environment_v1">
+  <copyright>
+    SPDX-License-Identifier: MIT
+
+    Copyright 2026 Project Luma
+  </copyright>
+  <description summary="what the device is like that shows a surface">
+    For LumaUI. Settings of the person that belong to the device and not to
+    the application. Sent for every toplevel; for a window on this computer
+    the values are this computer's.
+  </description>
+  <interface name="luma_surface_environment_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_environment">
+      <arg name="id" type="new_id" interface="luma_surface_environment_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="luma_surface_environment_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <enum name="form">
+      <entry name="desktop" value="0"/>
+      <entry name="tablet" value="1"/>
+      <entry name="phone" value="2"/>
+      <entry name="tv" value="3"/>
+    </enum>
+    <enum name="input" bitfield="true">
+      <entry name="pointer" value="1"/>
+      <entry name="touch" value="2"/>
+      <entry name="pen" value="4"/>
+      <entry name="keyboard" value="8"/>
+      <entry name="remote" value="16"/>
+    </enum>
+    <enum name="flag" bitfield="true">
+      <entry name="dark" value="1"/>
+      <entry name="reduced_motion" value="2"/>
+      <entry name="high_contrast" value="4"/>
+      <entry name="borrowed" value="8" summary="shown on another device"/>
+    </enum>
+    <event name="form"><arg name="form" type="uint" enum="form"/></event>
+    <event name="input"><arg name="devices" type="uint" enum="input"/></event>
+    <event name="safe_area">
+      <arg name="left" type="int"/>
+      <arg name="top" type="int"/>
+      <arg name="right" type="int"/>
+      <arg name="bottom" type="int"/>
+    </event>
+    <event name="keyboard"><arg name="height" type="int"/></event>
+    <event name="appearance">
+      <arg name="flags" type="uint" enum="flag"/>
+      <arg name="accent" type="uint" summary="0xRRGGBB"/>
+      <arg name="text_percent" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="apply the values together, with the next configure"/>
+    </event>
+  </interface>
+</protocol>
