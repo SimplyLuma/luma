@@ -14,7 +14,7 @@ typedef enum {
 
 typedef struct {
   HopMode mode;
-  char *device;       /* --device */
+  char *device;       /* --device; in client mode LUMA_HOP_DEVICE */
   char *address;      /* /v: */
   char *user;         /* /u: */
   char *domain;       /* /d: */
