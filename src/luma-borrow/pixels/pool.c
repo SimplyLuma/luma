@@ -84,8 +84,8 @@ pool_new (int threads)
   return pool;
 }
 
-/* Threads start with the first job that is worth it. Fewer than wanted is fine. */
-static void
+/* Fewer than wanted is fine. */
+void
 pool_start (Pool *pool)
 {
   sigset_t all, old;
@@ -146,8 +146,7 @@ pool_run (Pool *pool, PoolJob job, void *data, int items)
       return;
     }
   /* A worker counts itself off only after its first look at a round, so all have to be there. */
-  if (pool->started < pool->threads - 1)
-    pool_start (pool);
+  pool_start (pool);
   pthread_mutex_lock (&pool->lock);
   pool->job = job;
   pool->data = data;
