@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Titan 2 Elite keyboard backlight on typing
+After=systemd-udev-trigger.service
+ConditionPathExists=/sys/class/leds/white:kbd_backlight/brightness
+
+[Service]
+ExecStart=/usr/libexec/luma-titan2e-key-light
+Restart=on-failure
+RestartSec=4s
+LimitCORE=0
+DevicePolicy=closed
+DeviceAllow=/dev/input/by-path/platform-11e01000.i2c-event-kbd r
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+ReadWritePaths=/sys/class/leds/white:kbd_backlight/brightness
+StandardInput=null
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target

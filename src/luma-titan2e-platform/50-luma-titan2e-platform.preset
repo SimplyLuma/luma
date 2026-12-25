@@ -9,6 +9,7 @@ enable luma-titan2e-modem.service
 enable luma-titan2e-modem-prime.service
 enable luma-titan2e-boot-bless.service
 enable luma-titan2e-growfs.service
+disable luma-titan2e-key-light.service
 disable greenboot-set-rollback-trigger.service
 disable luma-fp6-carrier-pdc.service
 disable luma-fp6-primary-gw-session.service

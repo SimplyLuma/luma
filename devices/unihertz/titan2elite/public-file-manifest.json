@@ -76,8 +76,8 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "6afd864cf6d7e1a4e459015aabd103c5a2f537639e511b0d8e0b4c0f749de9da",
-    "bytes": 11504
+    "sha256": "f07c94abb11105455d2c043e845615869c164f0643ce22e08a36766347dc4fbb",
+    "bytes": 12494
   },
   {
     "path": "devices/unihertz/titan2elite/boot.toml",
@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "e638b2c941c36617bd6cca6ad9142deaca42f7ed523ac9593021b6811f55409b",
-    "bytes": 22486
+    "sha256": "09877814dbb1219d19192c8111124f6d95e2a368bf00ab7b2c6a96c0bbe8361b",
+    "bytes": 22976
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10906,8 +10906,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/50-luma-titan2e-platform.preset",
-    "sha256": "9671236a8eef5b5e21610752667c40c0dab09ce9703092ed1d099a2a6357daad",
-    "bytes": 707
+    "sha256": "251137b605ee2dc147f1ea39cf86bc27640818153bdb6d959b37e12a5832cedd",
+    "bytes": 746
   },
   {
     "path": "src/luma-titan2e-platform/50-titan2e-watchdog.conf",
@@ -11035,6 +11035,16 @@
     "bytes": 1714
   },
   {
+    "path": "src/luma-titan2e-platform/luma-titan2e-key-light",
+    "sha256": "a26f51a55f88e3a615df5f03da798980e412e1b124a07242b598212e3ac7f9b8",
+    "bytes": 1916
+  },
+  {
+    "path": "src/luma-titan2e-platform/luma-titan2e-key-light.service",
+    "sha256": "1be350e12aac158de33e09fb3510c3af49c2655624c0de5882d6130d1451055e",
+    "bytes": 674
+  },
+  {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-fs",
     "sha256": "576e04310c02f701d85143e304c7f167322c469d7b20c81a490f82969ea6cba1",
     "bytes": 5256
@@ -11098,6 +11108,11 @@
     "path": "src/luma-titan2e-platform/test-esim.py",
     "sha256": "d34215ad00125d4aed035156a359f348da7e418ca9ec279f9f4e3e6e8b316582",
     "bytes": 74387
+  },
+  {
+    "path": "src/luma-titan2e-platform/test-key-light.py",
+    "sha256": "9fa988c2e41ca4c697e63bbc420893c2962e34188e8d26e16d24b890f3c830e7",
+    "bytes": 2830
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",
