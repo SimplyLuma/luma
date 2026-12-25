@@ -29,11 +29,10 @@
     <!-- What runs on DEVICE and could be borrowed ("Bring here"): window t, app_id s, title s, session s. -->
     <method name="WindowsOn"><arg name="device" type="s" direction="in"/><arg name="windows" type="aa{sv}" direction="out"/></method>
 
-    <!-- Shell: is PID a luma-borrow-view started here for SESSION? Ask before the edge is drawn for a window with the tag. -->
-    <method name="IsView"><arg name="pid" type="u" direction="in"/><arg name="session" type="s" direction="in"/><arg name="yes" type="b" direction="out"/></method>
-
     <!-- session s, device s, name s, direction s ("borrowed" here from there, "lent" there from here), app_id s, title s,
-         state s ("here", "shown", "waiting", "ended"), windows at (MetaWindow ids on this device; empty when borrowed: the Shell knows those by their tag, docs/borrow/view.md), line s ("good", "slow", "lost"), engine s -->
+         state s ("here", "shown", "waiting", "ended"), windows at (MetaWindow ids on this device; empty when borrowed, the Shell knows those by their tag),
+         line s ("good", "slow", "lost"), engine s,
+         pid u (borrowed: the luma-borrow-view that luma-borrowd started; a window's tag counts only from this process, view.md) -->
     <signal name="SessionChanged"><arg name="session" type="a{sv}"/></signal>
     <!-- reason: need-password, wrong-password, locked-out, viewer-locked, off, unreachable, not-found, cant-leave, busy, too-many, failed. -->
     <signal name="Failed"><arg name="request" type="u"/><arg name="reason" type="s"/></signal>
