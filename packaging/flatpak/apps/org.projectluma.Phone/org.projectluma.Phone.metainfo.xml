@@ -10,6 +10,11 @@
   </description>
   <launchable type="desktop-id">org.projectluma.Phone.desktop</launchable>
   <releases>
+    <release version="0.1.15" date="2026-12-24">
+      <description>
+        <p>Phone no longer blocks emergency numbers when the mobile line can't be used. Whether a call connects depends on the network and could not be tested.</p>
+      </description>
+    </release>
     <release version="0.1.14" date="2026-12-14" />
     <release version="0.1.13" date="2026-12-13">
       <description>
