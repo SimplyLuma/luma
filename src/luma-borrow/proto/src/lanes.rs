@@ -7,10 +7,14 @@ use crate::{wire_enum, wire_struct, Error, List, Reader, Wire};
 pub const STREAM_CONTROL: u8 = b'c';
 pub const STREAM_SCENE: u8 = b's';
 pub const STREAM_PIXELS: u8 = b'p';
+pub const STREAM_PICTURE: u8 = b'd';
 
 /// Largest frame of a lane, as announced in its header.
 pub const MAX_SCENE: u32 = 16 * 1024 * 1024;
 pub const MAX_PIXELS: u32 = 64 * 1024 * 1024;
+/// Bytes of the PNG of a window in the hand, and its largest side.
+pub const MAX_PICTURE: u32 = 32 * 1024 * 1024;
+pub const MAX_PICTURE_SIDE: u32 = 4096;
 /// Streams of one kind open at once; more is a protocol error.
 pub const MAX_STREAMS: usize = 64;
 
@@ -23,6 +27,9 @@ wire_struct! {
     /// `base` 0: the frame stands alone.
     PixelStream { surface: u32, frame: u32, base: u32, input: u32, width: u32, height: u32, codec: PixelCodec,
                   length: u32 }
+
+    /// 'd': the PNG of DragWindow's window, `length` bytes.
+    PictureStream { request: u32, length: u32 }
 
     Motion { window: u32, x: i32, y: i32 }
     Event { sequence: u32, time_ms: u32, what: InputEvent }

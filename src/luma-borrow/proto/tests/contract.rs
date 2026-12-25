@@ -29,7 +29,7 @@ fn golden_files() {
         }
     }
     let ids: std::collections::BTreeSet<u16> = viewer.iter().chain(&host).map(Control::id).collect();
-    assert_eq!(ids.len(), 31, "every message has a sample");
+    assert_eq!(ids.len(), 36, "every message has a sample");
     for (i, d) in samples::datagrams().iter().enumerate() {
         let bytes = d.encode();
         assert!(bytes.len() <= MAX_DATAGRAM);

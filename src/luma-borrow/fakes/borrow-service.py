@@ -193,6 +193,8 @@ class Fake:
             self.granted.discard(a[0])
             for s in [s for s, v in self.sessions.items() if v["device"] == a[0]]:
                 self.end(s, "here")
+        elif method == "Placed":
+            print(method, *a, flush=True)
         elif method == "GiveBack":
             self.end(a[0], "here")
         elif method == "Wake":

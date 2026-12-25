@@ -59,6 +59,6 @@ On the viewer's, for the owner of `org.projectluma.Hop`:
 
 | Method | |
 |---|---|
-| `PullOut(device s, options a{sv}) -> outcome s` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels; `touch b`. The answer comes when it is over: `nothing` (go on as if nothing had been asked), `gone` (release the button there: here it was let go or taken back), `back` (the pointer is over the picture again with the button down, and the window moves on with it) |
+| `PullOut(device s, options a{sv}) -> outcome s` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels; `touch b`; `push b`: Hop is full screen and the pointer at the lower edge, where the Shell waits for a push past it. The answer comes when it is over: `nothing` (go on as if nothing had been asked), `gone` (release the button there: here it was let go or taken back), `back` (the pointer is over the picture again with the button down, and the window moves on with it) |
 
 Until the answer the viewer sends no release for that button, also when it loses the keyboard: the Shell has the pointer.
