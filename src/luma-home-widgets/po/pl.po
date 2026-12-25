@@ -39,7 +39,7 @@ msgstr "Pogodnie"
 
 #: luma-widgets-model.c:310
 msgid "Partly cloudy"
-msgstr "Częściowo pochmurno"
+msgstr "Przejaśnienia"
 
 #: luma-widgets-model.c:311
 msgid "Cloudy"
