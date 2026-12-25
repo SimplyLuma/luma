@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 15:57:29 -0600
+Date: Fri, 25 Dec 2026 16:02:13 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -30,14 +30,16 @@ counter or pointer that is zero without a borrowed window.
  src/core/constraints.c                        |   24 +
  src/core/window-private.h                     |    3 +
  src/core/window.c                             |    9 +-
- src/meson.build                               |    9 +
+ src/meson.build                               |   11 +
  src/tests/borrow-tests.c                      |  258 +++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1220 ++++++++++++++
+ src/tests/wayland-test-clients/borrow.c       | 1337 ++++++++++++++
  src/tests/wayland-test-clients/meson.build    |    3 +
  .../wayland-test-client-utils.c               |   10 +-
- src/wayland/meta-borrow-seat.c                | 1450 +++++++++++++++++
- src/wayland/meta-borrow-seat.h                |  101 ++
+ src/wayland/meta-borrow-pen.c                 |  310 ++++
+ src/wayland/meta-borrow-pen.h                 |   48 +
+ src/wayland/meta-borrow-seat.c                | 1531 +++++++++++++++++
+ src/wayland/meta-borrow-seat.h                |  103 ++
  src/wayland/meta-borrow-surface.c             |  696 ++++++++
  src/wayland/meta-borrow-surface.h             |   43 +
  src/wayland/meta-borrow-text.c                |  414 +++++
@@ -73,9 +75,11 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 48 files changed, 6147 insertions(+), 18 deletions(-)
+ 50 files changed, 6707 insertions(+), 18 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
+ create mode 100644 src/wayland/meta-borrow-pen.c
+ create mode 100644 src/wayland/meta-borrow-pen.h
  create mode 100644 src/wayland/meta-borrow-seat.c
  create mode 100644 src/wayland/meta-borrow-seat.h
  create mode 100644 src/wayland/meta-borrow-surface.c
@@ -220,10 +224,10 @@ index d749506..fd4f1d3 100644
  
  void
 diff --git a/src/meson.build b/src/meson.build
-index e64a2a9..7d5b9b1 100644
+index e64a2a9..886b17d 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -685,6 +685,14 @@ mutter_sources += [
+@@ -685,6 +685,16 @@ mutter_sources += [
    'wayland/meta-wayland-xdg-toplevel-tag.h',
    'wayland/meta-wayland-window-capture.c',
    'wayland/meta-wayland-window-capture.h',
@@ -231,6 +235,8 @@ index e64a2a9..7d5b9b1 100644
 +  'wayland/meta-borrow.h',
 +  'wayland/meta-borrow-seat.c',
 +  'wayland/meta-borrow-seat.h',
++  'wayland/meta-borrow-pen.c',
++  'wayland/meta-borrow-pen.h',
 +  'wayland/meta-borrow-surface.c',
 +  'wayland/meta-borrow-surface.h',
 +  'wayland/meta-borrow-text.c',
@@ -238,7 +244,7 @@ index e64a2a9..7d5b9b1 100644
    'wayland/meta-wayland-window-shape.c',
    'wayland/meta-wayland-window-shape.h',
    'wayland/meta-wayland-client-sandbox.c',
-@@ -1098,6 +1106,7 @@ wayland_protocols = [
+@@ -1098,6 +1108,7 @@ wayland_protocols = [
    ['linux-drm-syncobj', 'staging', 1, ],
    # Luma: the XML is a package source (src/luma-platform/protocols in the
    # Luma tree), installed into this private protocol directory in %prep.
@@ -534,10 +540,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..5f997c9
+index 0000000..4a82784
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1220 @@
+@@ -0,0 +1,1337 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -573,6 +579,7 @@ index 0000000..5f997c9
 +
 +#include "idle-inhibit-unstable-v1-client-protocol.h"
 +#include "luma-borrow-host-v1-client-protocol.h"
++#include "tablet-v2-client-protocol.h"
 +#include "text-input-unstable-v3-client-protocol.h"
 +
 +typedef struct
@@ -1021,6 +1028,7 @@ index 0000000..5f997c9
 +
 +static struct zwp_text_input_manager_v3 *text_manager;
 +static struct zwp_idle_inhibit_manager_v1 *idle_manager;
++static struct zwp_tablet_manager_v2 *tablet_manager;
 +static void
 +app_global (void *data, struct wl_registry *registry, uint32_t name,
 +            const char *interface, uint32_t version)
@@ -1028,6 +1036,9 @@ index 0000000..5f997c9
 +  if (g_str_equal (interface, "zwp_text_input_manager_v3"))
 +    text_manager = wl_registry_bind (registry, name,
 +                                     &zwp_text_input_manager_v3_interface, 1);
++  if (g_str_equal (interface, "zwp_tablet_manager_v2"))
++    tablet_manager = wl_registry_bind (registry, name,
++                                       &zwp_tablet_manager_v2_interface, 1);
 +  if (g_str_equal (interface, "zwp_idle_inhibit_manager_v1"))
 +    idle_manager = wl_registry_bind (registry, name,
 +                                     &zwp_idle_inhibit_manager_v1_interface, 1);
@@ -1117,6 +1128,117 @@ index 0000000..5f997c9
 +  luma_borrow_seat_v1_keyboard_focus (seat, win->window);
 +  WAIT (ti.enters == 2);
 +  zwp_text_input_v3_destroy (input);
++}
++
++static struct
++{
++  int tablets, tools, in, out, downs, ups, frames, buttons, tilt;
++  uint32_t types, pressure;
++  double x, y;
++} pen;
++static void
++pen_type (void *data, struct zwp_tablet_tool_v2 *t, uint32_t type)
++{ pen.types |= type == ZWP_TABLET_TOOL_V2_TYPE_PEN ? 1 : 2; }
++static void
++pen_in (void *data, struct zwp_tablet_tool_v2 *t, uint32_t serial,
++        struct zwp_tablet_v2 *tablet, struct wl_surface *surface)
++{ pen.in++; }
++static void
++pen_out (void *data, struct zwp_tablet_tool_v2 *t)
++{ pen.out++; }
++static void
++pen_down (void *data, struct zwp_tablet_tool_v2 *t, uint32_t serial)
++{ pen.downs++; }
++static void
++pen_up (void *data, struct zwp_tablet_tool_v2 *t)
++{ pen.ups++; }
++static void
++pen_motion (void *data, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y)
++{ pen.x = wl_fixed_to_double (x); pen.y = wl_fixed_to_double (y); }
++static void
++pen_pressure (void *data, struct zwp_tablet_tool_v2 *t, uint32_t pressure)
++{ pen.pressure = pressure; }
++static void
++pen_tilt (void *data, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y)
++{ pen.tilt = wl_fixed_to_int (x); }
++static void
++pen_button (void *data, struct zwp_tablet_tool_v2 *t, uint32_t serial,
++            uint32_t button, uint32_t state)
++{ g_assert_cmpint (button, ==, BTN_STYLUS); pen.buttons++; }
++static void
++pen_frame (void *data, struct zwp_tablet_tool_v2 *t, uint32_t time)
++{ pen.frames++; }
++static const struct zwp_tablet_tool_v2_listener tool_listener = {
++  pen_type, noop, noop, noop, noop, noop, pen_in, pen_out, pen_down, pen_up,
++  pen_motion, pen_pressure, noop, pen_tilt, noop, noop, noop, pen_button, pen_frame
++};
++static void
++tablet_added (void *data, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_v2 *tablet)
++{
++  static const struct zwp_tablet_v2_listener listener = { noop, noop, noop, noop, noop };
++  zwp_tablet_v2_add_listener (tablet, &listener, NULL);
++  pen.tablets++;
++}
++static void
++tool_added (void *data, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_tool_v2 *tool)
++{ zwp_tablet_tool_v2_add_listener (tool, &tool_listener, NULL); pen.tools++; }
++static const struct zwp_tablet_seat_v2_listener tablet_listener = {
++  tablet_added, tool_added, noop
++};
++
++static void
++move_pen (Remote *win, double x, double y, uint32_t pressure, uint32_t eraser,
++          uint32_t contact)
++{
++  luma_borrow_seat_v1_pen (seat, win ? win->window : NULL, wl_fixed_from_double (x),
++                           wl_fixed_from_double (y), pressure,
++                           wl_fixed_from_int (-15), 0, eraser, contact);
++}
++
++static void
++pens (Remote *win)
++{
++  int presses;
++
++  /* The application knows no tablets yet: the tip is the left button. */
++  luma_borrow_seat_v1_pointer_motion (seat, NULL, 0, 0);
++  settle ();
++  presses = app_input.buttons;
++  move_pen (win, 40, 50, 1000, 0, LUMA_BORROW_SEAT_V1_CONTACT_TIP);
++  move_pen (win, 41, 50, 0, 0, 0);
++  WAIT (app_input.buttons == presses + 2);
++  move_pen (NULL, 0, 0, 0, 0, 0);
++  settle ();
++
++  zwp_tablet_seat_v2_add_listener (
++    zwp_tablet_manager_v2_get_tablet_seat (tablet_manager, app->wl_seat),
++    &tablet_listener, NULL);
++  wl_display_roundtrip (app->display);
++  presses = app_input.buttons;
++  move_pen (win, 40, 50, 0, 0, 0);
++  WAIT (pen.in == 1 && pen.frames == 1);
++  g_assert_cmpint (pen.tablets, ==, 1);
++  g_assert_cmpint (pen.tools, ==, 2);
++  g_assert_cmpint (pen.types, ==, 3);
++  g_assert_cmpfloat (pen.x, ==, 40);
++  g_assert_cmpfloat (pen.y, ==, 50);
++  g_assert_cmpint (pen.tilt, ==, -15);
++  move_pen (win, 42.5, 50, 40000, 0, LUMA_BORROW_SEAT_V1_CONTACT_TIP);
++  WAIT (pen.downs == 1 && pen.pressure == 40000);
++  g_assert_cmpfloat (pen.x, ==, 42.5);
++  /* Beyond the edge with the tip down. */
++  move_pen (win, 900, 50, 40000, 0, LUMA_BORROW_SEAT_V1_CONTACT_TIP);
++  WAIT (pen.x == 900);
++  move_pen (win, 60, 60, 0, 0, LUMA_BORROW_SEAT_V1_CONTACT_BUTTON);
++  WAIT (pen.ups == 1 && pen.buttons == 1);
++  /* The other end. */
++  move_pen (win, 60, 60, 0, 1, 0);
++  WAIT (pen.in == 2 && pen.out == 1 && pen.buttons == 2);
++  move_pen (win, 60, 60, 100, 1, LUMA_BORROW_SEAT_V1_CONTACT_TIP);
++  WAIT (pen.downs == 2);
++  move_pen (NULL, 0, 0, 0, 0, 0);
++  WAIT (pen.ups == 2 && pen.out == 2);
++  g_assert_cmpint (app_input.buttons, ==, presses);
 +}
 +
 +static void
@@ -1695,6 +1817,7 @@ index 0000000..5f997c9
 +  cursor_pictures ();
 +  idle_inhibition (win);
 +  parts_of_buffers (win);
++  pens (win);
 +  new_windows (win);
 +
 +  /* No monitor at all. */
@@ -1794,12 +1917,382 @@ index 08ce40d..593df62 100644
    if (display->keyboard_focus == surface)
      display->keyboard_focus = NULL;
  }
+diff --git a/src/wayland/meta-borrow-pen.c b/src/wayland/meta-borrow-pen.c
+new file mode 100644
+index 0000000..3dd052a
+--- /dev/null
++++ b/src/wayland/meta-borrow-pen.c
+@@ -0,0 +1,310 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow-pen.h"
++
++#include <linux/input-event-codes.h>
++
++#include "wayland/meta-borrow-seat.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-seat.h"
++#include "wayland/meta-wayland-surface-private.h"
++#include "wayland/meta-wayland-tablet-seat.h"
++
++#include "luma-borrow-host-v1-server-protocol.h"
++#include "tablet-v2-server-protocol.h"
++
++/* What a client was given. The objects are the client's to destroy. */
++typedef struct
++{
++  MetaBorrowPen *pen;
++  struct wl_client *client;
++  struct wl_resource *tablet;
++  struct wl_resource *tools[2]; /* pen, eraser */
++} PenClient;
++
++struct _MetaBorrowPen
++{
++  MetaBorrowSeat *seat;
++  MetaWaylandTabletSeat *tablet_seat;
++  GList *clients;
++
++  MetaWaylandSurface *surface;
++  gulong destroy_id;
++  PenClient *focus;
++  MetaBorrowPenState state;
++};
++
++static void
++object_destroy (struct wl_client   *client,
++                struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++/* The viewer draws its own pen pointer. */
++static void
++tool_set_cursor (struct wl_client   *client,
++                 struct wl_resource *resource,
++                 uint32_t            serial,
++                 struct wl_resource *surface,
++                 int32_t             hotspot_x,
++                 int32_t             hotspot_y)
++{
++}
++
++static const struct zwp_tablet_v2_interface tablet_interface = {
++  object_destroy,
++};
++
++static const struct zwp_tablet_tool_v2_interface tool_interface = {
++  tool_set_cursor,
++  object_destroy,
++};
++
++static void
++object_destroyed (struct wl_resource *resource)
++{
++  PenClient *pc = wl_resource_get_user_data (resource);
++  int i;
++
++  if (!pc)
++    return;
++  if (pc->tablet == resource)
++    pc->tablet = NULL;
++  for (i = 0; i < 2; i++)
++    if (pc->tools[i] == resource)
++      pc->tools[i] = NULL;
++  if (pc->tablet && pc->tools[0] && pc->tools[1])
++    return;
++
++  /* Half a tablet is none; the next event brings a new one. */
++  if (pc->pen->focus == pc)
++    {
++      pc->pen->focus = NULL;
++      meta_borrow_pen_leave (pc->pen);
++    }
++  if (pc->tablet)
++    wl_resource_set_user_data (pc->tablet, NULL);
++  for (i = 0; i < 2; i++)
++    if (pc->tools[i])
++      wl_resource_set_user_data (pc->tools[i], NULL);
++  pc->pen->clients = g_list_remove (pc->pen->clients, pc);
++  g_free (pc);
++}
++
++static struct wl_resource *
++add_tool (PenClient          *pc,
++          struct wl_resource *seat_resource,
++          int                 which)
++{
++  struct wl_resource *tool =
++    wl_resource_create (pc->client, &zwp_tablet_tool_v2_interface,
++                        wl_resource_get_version (seat_resource), 0);
++
++  wl_resource_set_implementation (tool, &tool_interface, pc, object_destroyed);
++  zwp_tablet_seat_v2_send_tool_added (seat_resource, tool);
++  zwp_tablet_tool_v2_send_type (tool, which ? ZWP_TABLET_TOOL_V2_TYPE_ERASER
++                                            : ZWP_TABLET_TOOL_V2_TYPE_PEN);
++  zwp_tablet_tool_v2_send_capability (tool, ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE);
++  zwp_tablet_tool_v2_send_capability (tool, ZWP_TABLET_TOOL_V2_CAPABILITY_TILT);
++  zwp_tablet_tool_v2_send_done (tool);
++  return tool;
++}
++
++static PenClient *
++ensure_client (MetaBorrowPen    *pen,
++               struct wl_client *client)
++{
++  struct wl_resource *seat_resource;
++  PenClient *pc;
++  GList *l;
++
++  for (l = pen->clients; l; l = l->next)
++    if (((PenClient *) l->data)->client == client)
++      return l->data;
++
++  seat_resource = meta_wayland_tablet_seat_lookup_resource (pen->tablet_seat, client);
++  if (!seat_resource)
++    return NULL;
++
++  pc = g_new0 (PenClient, 1);
++  pc->pen = pen;
++  pc->client = client;
++  pc->tablet = wl_resource_create (client, &zwp_tablet_v2_interface,
++                                   wl_resource_get_version (seat_resource), 0);
++  wl_resource_set_implementation (pc->tablet, &tablet_interface, pc, object_destroyed);
++  zwp_tablet_seat_v2_send_tablet_added (seat_resource, pc->tablet);
++  zwp_tablet_v2_send_name (pc->tablet, "Pen");
++  zwp_tablet_v2_send_done (pc->tablet);
++  pc->tools[0] = add_tool (pc, seat_resource, 0);
++  pc->tools[1] = add_tool (pc, seat_resource, 1);
++  pen->clients = g_list_prepend (pen->clients, pc);
++  return pc;
++}
++
++static uint32_t
++now_ms (void)
++{
++  return (uint32_t) (g_get_monotonic_time () / 1000);
++}
++
++static void
++on_surface_destroyed (MetaWaylandSurface *surface,
++                      MetaBorrowPen      *pen)
++{
++  g_clear_signal_handler (&pen->destroy_id, surface);
++  pen->surface = NULL;
++  meta_borrow_pen_leave (pen);
++}
++
++static struct wl_resource *
++current_tool (MetaBorrowPen *pen)
++{
++  return pen->focus ? pen->focus->tools[pen->state.eraser ? 1 : 0] : NULL;
++}
++
++static void
++send_contact (MetaBorrowPen      *pen,
++              struct wl_resource *tool,
++              uint32_t            contact)
++{
++  static const struct { uint32_t bit, button; } buttons[] = {
++    { LUMA_BORROW_SEAT_V1_CONTACT_BUTTON, BTN_STYLUS },
++    { LUMA_BORROW_SEAT_V1_CONTACT_BUTTON2, BTN_STYLUS2 },
++    { LUMA_BORROW_SEAT_V1_CONTACT_BUTTON3, BTN_STYLUS3 },
++  };
++  uint32_t changed = contact ^ pen->state.contact;
++  size_t i;
++
++  if (changed & LUMA_BORROW_SEAT_V1_CONTACT_TIP)
++    {
++      if (contact & LUMA_BORROW_SEAT_V1_CONTACT_TIP)
++        zwp_tablet_tool_v2_send_down (tool, meta_borrow_seat_new_serial (pen->seat));
++      else
++        zwp_tablet_tool_v2_send_up (tool);
++    }
++  for (i = 0; i < G_N_ELEMENTS (buttons); i++)
++    if (changed & buttons[i].bit)
++      zwp_tablet_tool_v2_send_button (tool, meta_borrow_seat_new_serial (pen->seat),
++                                      buttons[i].button,
++                                      !!(contact & buttons[i].bit));
++  pen->state.contact = contact;
++}
++
++void
++meta_borrow_pen_leave (MetaBorrowPen *pen)
++{
++  struct wl_resource *tool = current_tool (pen);
++
++  if (tool)
++    {
++      send_contact (pen, tool, 0);
++      zwp_tablet_tool_v2_send_proximity_out (tool);
++      zwp_tablet_tool_v2_send_frame (tool, now_ms ());
++    }
++  if (pen->surface)
++    g_clear_signal_handler (&pen->destroy_id, pen->surface);
++  pen->surface = NULL;
++  pen->focus = NULL;
++  memset (&pen->state, 0, sizeof pen->state);
++}
++
++MetaWaylandSurface *
++meta_borrow_pen_get_grab (MetaBorrowPen *pen)
++{
++  return pen->state.contact ? pen->surface : NULL;
++}
++
++gboolean
++meta_borrow_pen_update (MetaBorrowPen            *pen,
++                        MetaWaylandSurface       *surface,
++                        const MetaBorrowPenState *state)
++{
++  struct wl_resource *tool;
++  PenClient *pc = ensure_client (pen, wl_resource_get_client (surface->resource));
++  gboolean entered = FALSE;
++
++  if (!pc)
++    {
++      meta_borrow_pen_leave (pen);
++      return FALSE;
++    }
++
++  if (pen->surface != surface || pen->focus != pc ||
++      pen->state.eraser != state->eraser)
++    {
++      meta_borrow_pen_leave (pen);
++      pen->surface = surface;
++      pen->destroy_id = g_signal_connect (surface, "destroy",
++                                          G_CALLBACK (on_surface_destroyed), pen);
++      pen->focus = pc;
++      pen->state.eraser = state->eraser;
++      zwp_tablet_tool_v2_send_proximity_in (current_tool (pen),
++                                            meta_borrow_seat_new_serial (pen->seat),
++                                            pc->tablet, surface->resource);
++      entered = TRUE;
++    }
++
++  tool = current_tool (pen);
++  if (entered || state->x != pen->state.x || state->y != pen->state.y)
++    zwp_tablet_tool_v2_send_motion (tool, wl_fixed_from_double (state->x),
++                                    wl_fixed_from_double (state->y));
++  if (entered || state->pressure != pen->state.pressure)
++    zwp_tablet_tool_v2_send_pressure (tool, state->pressure);
++  if (entered || state->tilt_x != pen->state.tilt_x ||
++      state->tilt_y != pen->state.tilt_y)
++    zwp_tablet_tool_v2_send_tilt (tool, wl_fixed_from_double (state->tilt_x),
++                                  wl_fixed_from_double (state->tilt_y));
++  send_contact (pen, tool, state->contact);
++  zwp_tablet_tool_v2_send_frame (tool, now_ms ());
++  pen->state = *state;
++  return TRUE;
++}
++
++MetaBorrowPen *
++meta_borrow_pen_new (MetaBorrowSeat        *seat,
++                     MetaWaylandCompositor *compositor)
++{
++  MetaBorrowPen *pen = g_new0 (MetaBorrowPen, 1);
++
++  pen->seat = seat;
++  pen->tablet_seat = compositor->seat->tablet_seat;
++  return pen;
++}
++
++void
++meta_borrow_pen_free (MetaBorrowPen *pen)
++{
++  meta_borrow_pen_leave (pen);
++  while (pen->clients)
++    {
++      PenClient *pc = pen->clients->data;
++
++      zwp_tablet_tool_v2_send_removed (pc->tools[0]);
++      zwp_tablet_tool_v2_send_removed (pc->tools[1]);
++      zwp_tablet_v2_send_removed (pc->tablet);
++      wl_resource_set_user_data (pc->tablet, NULL);
++      wl_resource_set_user_data (pc->tools[0], NULL);
++      wl_resource_set_user_data (pc->tools[1], NULL);
++      pen->clients = g_list_delete_link (pen->clients, pen->clients);
++      g_free (pc);
++    }
++  g_free (pen);
++}
+diff --git a/src/wayland/meta-borrow-pen.h b/src/wayland/meta-borrow-pen.h
+new file mode 100644
+index 0000000..16e909a
+--- /dev/null
++++ b/src/wayland/meta-borrow-pen.h
+@@ -0,0 +1,48 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include "wayland/meta-borrow.h"
++
++/* The viewer's pen, as a tablet of its own for the client it is over. */
++
++typedef struct _MetaBorrowPen MetaBorrowPen;
++
++typedef struct
++{
++  float x, y; /* in the surface */
++  uint32_t pressure;
++  float tilt_x, tilt_y;
++  gboolean eraser;
++  uint32_t contact; /* luma_borrow_seat_v1.contact */
++} MetaBorrowPenState;
++
++MetaBorrowPen * meta_borrow_pen_new (MetaBorrowSeat        *seat,
++                                     MetaWaylandCompositor *compositor);
++
++void meta_borrow_pen_free (MetaBorrowPen *pen);
++
++/* The surface that has the pen, while the tip is down whatever is below. */
++MetaWaylandSurface * meta_borrow_pen_get_grab (MetaBorrowPen *pen);
++
++/* FALSE: the client of @surface knows no tablets. */
++gboolean meta_borrow_pen_update (MetaBorrowPen            *pen,
++                                 MetaWaylandSurface       *surface,
++                                 const MetaBorrowPenState *state);
++
++void meta_borrow_pen_leave (MetaBorrowPen *pen);
 diff --git a/src/wayland/meta-borrow-seat.c b/src/wayland/meta-borrow-seat.c
 new file mode 100644
-index 0000000..190820c
+index 0000000..3c8d089
 --- /dev/null
 +++ b/src/wayland/meta-borrow-seat.c
-@@ -0,0 +1,1450 @@
+@@ -0,0 +1,1531 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -1828,6 +2321,7 @@ index 0000000..190820c
 +#include <unistd.h>
 +
 +#include "compositor/meta-multi-texture-format-private.h"
++#include "wayland/meta-borrow-pen.h"
 +#include "wayland/meta-borrow-text.h"
 +#include "wayland/meta-wayland-cursor-surface.h"
 +#include "wayland/meta-wayland-data-device.h"
@@ -1894,6 +2388,8 @@ index 0000000..190820c
 +  int cursor_x, cursor_y;
 +
 +  MetaBorrowText *text;
++  MetaBorrowPen *pen;
++  uint32_t pen_contact; /* for a client without tablets */
 +  struct wl_client *input_client; /* only compared */
 +  int64_t input_time_us;
 +};
@@ -2803,6 +3299,73 @@ index 0000000..190820c
 +}
 +
 +static void
++seat_pen (struct wl_client   *client,
++          struct wl_resource *resource,
++          struct wl_resource *window_resource,
++          wl_fixed_t          fx,
++          wl_fixed_t          fy,
++          uint32_t            pressure,
++          wl_fixed_t          tilt_x,
++          wl_fixed_t          tilt_y,
++          uint32_t            eraser,
++          uint32_t            contact)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  MetaBorrowPenState state = {
++    .pressure = MIN (pressure, 65535),
++    .tilt_x = (float) CLAMP (wl_fixed_to_double (tilt_x), -90, 90),
++    .tilt_y = (float) CLAMP (wl_fixed_to_double (tilt_y), -90, 90),
++    .eraser = eraser != 0,
++    .contact = contact & 15,
++  };
++  float x = (float) wl_fixed_to_double (fx), y = (float) wl_fixed_to_double (fy);
++  MetaWaylandSurface *surface, *target, *grab;
++
++  if (!seat)
++    return;
++
++  surface = window_point (meta_borrow_window_from_resource (window_resource), &x, &y);
++  target = surface ? pick (surface, x, y, &state.x, &state.y) : NULL;
++  grab = meta_borrow_pen_get_grab (seat->pen);
++  if (surface && grab && contact &&
++      meta_wayland_surface_get_toplevel_window (grab) ==
++      meta_wayland_surface_get_toplevel_window (surface))
++    {
++      target = grab;
++      state.x = x;
++      state.y = y;
++      surface_offset (grab, &state.x, &state.y);
++    }
++
++  if (target && contact & ~seat->pen_contact)
++    note_input (seat, target);
++
++  if (target && meta_borrow_pen_update (seat->pen, target, &state))
++    {
++      seat->pen_contact = contact;
++      return;
++    }
++  if (!target)
++    meta_borrow_pen_leave (seat->pen);
++
++  /* The pointer for a client that knows no tablets. */
++  if (!target && !seat->pen_contact)
++    {
++      if (!window_resource && !seat->n_buttons)
++        seat_pointer_motion (client, resource, NULL, 0, 0);
++      return;
++    }
++  seat_pointer_motion (client, resource, window_resource, fx, fy);
++  if ((contact ^ seat->pen_contact) & LUMA_BORROW_SEAT_V1_CONTACT_TIP)
++    seat_pointer_button (client, resource, BTN_LEFT,
++                         contact & LUMA_BORROW_SEAT_V1_CONTACT_TIP);
++  if ((contact ^ seat->pen_contact) & LUMA_BORROW_SEAT_V1_CONTACT_BUTTON)
++    seat_pointer_button (client, resource, BTN_RIGHT,
++                         contact & LUMA_BORROW_SEAT_V1_CONTACT_BUTTON);
++  seat->pen_contact = target ? contact : 0;
++}
++
++static void
 +seat_destroy (struct wl_client   *client,
 +              struct wl_resource *resource)
 +{
@@ -2826,6 +3389,7 @@ index 0000000..190820c
 +  seat_text_commit,
 +  seat_text_preedit,
 +  seat_text_delete,
++  seat_pen,
 +};
 +
 +static void
@@ -2861,6 +3425,7 @@ index 0000000..190820c
 +  seat->output = output;
 +  seat->keymap_fd = -1;
 +  seat->text = meta_borrow_text_new (seat, output->compositor);
++  seat->pen = meta_borrow_pen_new (seat, output->compositor);
 +  seats = g_list_prepend (seats, seat);
 +  return seat;
 +}
@@ -2952,6 +3517,8 @@ index 0000000..190820c
 +{
 +  end_drag (seat, FALSE);
 +  cancel_touches (seat);
++  meta_borrow_pen_leave (seat->pen);
++  seat->pen_contact = 0;
 +  if (seat->popup_grab)
 +    meta_wayland_popup_grab_finish (seat->popup_grab);
 +  set_pointer_focus (seat, NULL, 0, 0);
@@ -2971,6 +3538,7 @@ index 0000000..190820c
 +  meta_borrow_seat_reset (seat);
 +  set_cursor_surface (seat, NULL, 0, 0);
 +  meta_borrow_text_free (seat->text);
++  meta_borrow_pen_free (seat->pen);
 +  for (l = seat->resources; l; l = l->next)
 +    wl_resource_set_user_data (l->data, NULL);
 +  g_list_free (seat->resources);
@@ -3067,6 +3635,12 @@ index 0000000..190820c
 +meta_borrow_seat_get_resources (MetaBorrowSeat *seat)
 +{
 +  return seat->resources;
++}
++
++uint32_t
++meta_borrow_seat_new_serial (MetaBorrowSeat *seat)
++{
++  return new_serial (seat);
 +}
 +
 +MetaBorrowOutput *
@@ -3252,10 +3826,10 @@ index 0000000..190820c
 +}
 diff --git a/src/wayland/meta-borrow-seat.h b/src/wayland/meta-borrow-seat.h
 new file mode 100644
-index 0000000..0f9cc2d
+index 0000000..babfcdd
 --- /dev/null
 +++ b/src/wayland/meta-borrow-seat.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -3317,6 +3891,8 @@ index 0000000..0f9cc2d
 +
 +void meta_borrow_seat_text_created (struct wl_client   *client,
 +                                    struct wl_resource *resource);
++
++uint32_t meta_borrow_seat_new_serial (MetaBorrowSeat *seat);
 +
 +GList * meta_borrow_seat_get_resources (MetaBorrowSeat *seat);
 +
