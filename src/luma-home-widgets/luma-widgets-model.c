@@ -494,6 +494,7 @@ refresh_weather (LumaWidgetsModel *self)
       high >= low && high <= 100 && low >= -100) {
     g_autofree char *hi = temperature (self, high);
     g_autofree char *lo = temperature (self, low);
+    /* Translators: the day's high and low temperature, in a narrow widget. */
     range = g_strdup_printf (_("H %s · L %s"), hi, lo);
   } else {
     range = g_strdup (_("Cached forecast"));
@@ -839,6 +840,8 @@ static void
 luma_widgets_model_class_init (LumaWidgetsModelClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
+  bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
   object_class->dispose = luma_widgets_model_dispose;
   object_class->finalize = luma_widgets_model_finalize;
   signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass),

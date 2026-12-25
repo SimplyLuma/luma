@@ -110,6 +110,10 @@ luma_widgets_gtk3_new (LumaWidgetsModel *model, const char *id)
       gtk_style_context_add_class (gtk_widget_get_style_context (GTK_WIDGET (label)), "luma-today-event");
       gtk_label_set_lines (label, 2);
     }
+  } else {
+    /* A long condition takes a second line at large text sizes. */
+    gtk_label_set_line_wrap (GTK_LABEL (self->labels[2]), TRUE);
+    gtk_label_set_lines (GTK_LABEL (self->labels[2]), 2);
   }
   self->changed = g_signal_connect_object (model, "changed", G_CALLBACK (render), self, 0);
   render (model, self);
