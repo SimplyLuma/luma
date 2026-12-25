@@ -5,7 +5,7 @@ import Shell from 'gi://Shell';
 export default class {
     enable() {
         const file = `${GLib.get_user_runtime_dir()}/rig.json`;
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => { try {
             const rows = global.get_window_actors().map(a => a.meta_window).map(w => {
                 const r = w.get_frame_rect();
                 return {id: `${w.get_id()}`, type: w.get_window_type(), title: w.get_title(), app: w.get_wm_class(), tag: w.get_tag?.() ?? '', pid: w.get_pid(),
@@ -19,6 +19,7 @@ export default class {
                 GLib.unlink(ask);
                 Gio.DBus.session.call('org.projectluma.Borrow1', '/org/projectluma/Borrow1', 'org.projectluma.Borrow1', 'Authenticate', new GLib.Variant('(us)', [Number(request), words.join(' ')]), null, 0, -1, null, null);
             }
+            } catch (e) { logError(e, 'rig'); }
             return GLib.SOURCE_CONTINUE;
         });
     }

@@ -1,0 +1,12 @@
+<!doctype html><!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- For browsers in the rig: the title says how far it is scrolled, how many frames it drew, what was typed, what the film shows. -->
+<meta charset="utf-8"><title>P</title>
+<style>body{font:18px sans-serif;margin:24px;background:#fff;color:#222} video{width:320px;height:180px;background:#000} input{font:18px sans-serif} p{max-width:60em}</style>
+<input id="i" autofocus placeholder="type here"><br><video id="v" src="film.webm" muted loop></video>
+<div id="t"></div>
+<script>
+let f = 0; const tick = () => { f++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+t.innerHTML = Array.from({length: 200}, (_, n) => `<p>${n + 1}. The quick brown fox jumps over the lazy dog, and the lines of this page move when it is scrolled.</p>`).join('');
+addEventListener('click', e => { if (e.target === v) v.paused ? v.play() : v.pause(); });
+setInterval(() => { document.title = `P y=${Math.round(scrollY)} f=${f} v=${v.currentTime.toFixed(1)} i=${i.value}`; }, 250);
+</script>

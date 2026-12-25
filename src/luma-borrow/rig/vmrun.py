@@ -234,6 +234,38 @@ def ends():
     app("One")
 
 
+BROWSERS = {"epiphany": ["epiphany", "--private-instance"], "viola": ["viola-browser"],
+            "chromium": ["viola-browser-stable", "--user-data-dir=/run/user/1000/v", "--no-first-run", "--ozone-platform=wayland", "--password-store=basic"],
+            "firefox": ["env", "MOZ_ENABLE_WAYLAND=1", "LD_LIBRARY_PATH=/var/w/firefox/l", "/var/w/firefox/firefox", "--profile", "/run/user/1000/f", "--no-remote"]}
+
+
+def web():
+    """Browsers draw by their own clock: a page is typed in, scrolled, and plays a film."""
+    if shown("One"): call("surface", "GiveBack", session("surface")); until("nothing is borrowed", lambda: not states("pc"), quiet=True)
+    root("pc", "test -f /run/user/1000/page/film.webm || { install -d -o tester /run/user/1000/page /run/user/1000/f; cp /var/w/page.html /run/user/1000/page/; runuser -u tester -- gst-launch-1.0 -q videotestsrc num-buffers=300 pattern=ball ! video/x-raw,width=640,height=360,framerate=30/1 ! vp8enc deadline=1 ! webmmux ! filesink location=/run/user/1000/page/film.webm; }", t=60)
+    def end(name): root("pc", f"systemctl --user -M tester@ kill -s KILL rig-{name} 2>/dev/null; true")
+    for name in BROWSERS: end(name)
+    until("no browser runs", lambda: not any("P y=" in (w["title"] or "") for m in ("pc", "surface") for w in rows(m)))
+    for name in os.environ.get("WEB", "epiphany,viola").split(","):
+        do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", *BROWSERS[name], "file:///run/user/1000/page/page.html")
+        page = lambda m: next((w for w in rows(m) if "P y=" in (w["title"] or "") and (m == "pc" or w["tag"].startswith("borrow:"))), None)
+        said = lambda: {k: v for k, v in re.findall(r"(\w)=(\S*)", (page("surface") or {"title": ""})["title"] or "")}
+        w = until(f"{name} runs on the pc", lambda: page("pc"), 60); time.sleep(2)
+        borrow(w); until(f"{name} is on the surface", lambda: page("surface")); time.sleep(2)
+        a = said(); time.sleep(2); b = said(); print(f"     at rest: {(int(b['f']) - int(a['f'])) / 2:.0f} frames a second")
+        w = page("surface"); X, Y = w["x"] + 120, w["y"] + 420
+        hands("surface", "click", X, Y - 420 + w["h"] - 300, "wait", .3); shot("surface", f"{name}-1")
+        root("surface", "python3 /var/w/finger.py wheel 5"); time.sleep(1); shot("surface", f"{name}-2")
+        until(f"{name}: the wheel scrolls the page", lambda: int(said().get("y", 0)) > 100); root("surface", "python3 /var/w/finger.py wheel -9")
+        until(f"{name}: and back", lambda: said().get("y") == "0")
+        top = w["y"] + int(os.environ.get("TOP", {"epiphany": 47}.get(name, 90)))
+        hands("surface", "click", w["x"] + 100, top + 36, "wait", .3, "type", "hello"); until(f"{name}: typed in", lambda: said().get("i") == "hello")
+        hands("surface", "click", w["x"] + 180, top + 140); until(f"{name}: the film plays", lambda: float(said().get("v", 0)) > 1.5); a = said(); time.sleep(3); b = said()
+        shot("surface", f"{name}-3"); print(f"     film: {float(b['v']) - float(a['v']):.1f} s of it in 3 s, {(int(b['f']) - int(a['f'])) / 3:.0f} frames a second")
+        if os.environ.get("STAY"): return
+        call("surface", "GiveBack", session("surface")); until(f"{name} is home", lambda: not shown("P") and not states("pc")); time.sleep(1); c = page("pc"); print("     home:", c and c["title"], c and c["hidden"]); end(name); time.sleep(1)
+
+
 def revoke():
     w = next(x for x in rows("pc") if x["title"] == "One")
     if not shown("One"): borrow(w); until("shown", lambda: shown("One"))
@@ -241,7 +273,7 @@ def revoke():
     r = borrow(w); until("the password is asked for again", lambda: "need-password" in failed("surface", r))
 
 
-STEPS = [first, typing, menu, dialog, second_window, touch, second_session, resize, line, lock, lost_compositor, back, show_on, ends, revoke]
+STEPS = [first, typing, menu, dialog, second_window, touch, second_session, resize, line, lock, lost_compositor, back, show_on, ends, web, revoke]
 if __name__ == "__main__":
     os.makedirs(f"{VM}/out", exist_ok=True)
     names, SHELLS = sys.argv[1:], shells()
