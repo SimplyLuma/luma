@@ -71,7 +71,7 @@ def first():
     until("both say so", lambda: states("pc") == ["shown"] and states("surface") == ["shown"])
     assert next(x for x in rows("pc") if x["id"] == w["id"])["hidden"], "it is still on the pc's screen"
     assert str(shown("One")["pid"]) in re.findall(r"'pid': <uint32 (\d+)>", prop("surface", "Sessions")), "another process than the session names"
-    assert root("pc", "loginctl show-session $(loginctl list-sessions --no-legend | grep seat0 | awk '{print $1}') -p LockedHint").endswith("no")
+    assert root("pc", "loginctl show-session $(loginctl show-user tester -p Display --value) -p LockedHint").endswith("no")
 
 
 def typing():
@@ -147,13 +147,13 @@ def line():
     vms("line", "clean"); until("the line is back: shown again", lambda: states("pc") == ["shown"] and states("surface") == ["shown"], 60); goes_on("after the line")
 
 
-def seat(m, verb): root(m, "loginctl " + verb + " $(loginctl list-sessions --no-legend | grep seat0 | awk '{print $1}')")
+def seat(m, verb): root(m, "loginctl " + verb + " $(loginctl show-user tester -p Display --value)")
 
 
 def lock():
     seat("surface", "lock-session"); until("the surface locks: the window waits", lambda: states("pc") == ["waiting"], 25)
     seat("surface", "unlock-session"); until("unlocked: shown again", lambda: states("pc") == ["shown"] and states("surface") == ["shown"], 25); goes_on("after the lock")
-    seat("pc", "lock-session"); until("the pc locks", lambda: root("pc", "loginctl show-session $(loginctl list-sessions --no-legend | grep seat0 | awk '{print $1}') -p LockedHint") == "LockedHint=yes")
+    seat("pc", "lock-session"); until("the pc locks", lambda: root("pc", "loginctl show-session $(loginctl show-user tester -p Display --value) -p LockedHint") == "LockedHint=yes")
     time.sleep(1); w = shown("One"); n = len(said("One", "text")); hands("surface", "click", w["x"] + 300, w["y"] + 330, "type", "locked")
     until("a locked pc goes on working for the surface", lambda: len(said("One", "text")) >= n + 6); shot("pc", "pc-locked"); assert states("surface") == ["shown"]
     seat("pc", "unlock-session")
