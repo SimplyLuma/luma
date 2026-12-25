@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ctl ID W H SCALE120 SECS [dmabuf] [refuse] [type] [ppm FILE]: takes a window, plays the viewer, prints what comes, gives it back
+// ctl ID W H SCALE120 SECS [dmabuf] [refuse] [type] [close] [choose Y: opens the menu in the middle and clicks Y pixels down in it] [ppm FILE]: takes a window, plays the viewer, prints what comes, gives it back
 #define _GNU_SOURCE
 #include <wayland-client.h>
 #include "borrow.h"
@@ -15,7 +15,7 @@
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 static struct luma_borrow_manager_v1*M;static struct luma_borrow_output_v1*O;static struct luma_borrow_seat_v1*S;static struct luma_borrow_window_v1*top;
-static int dmabuf,type,refuse,frames,copies,dmabufs,attaches,closed,failed;static double first;static const char*ppm;
+static struct luma_borrow_window_v1*pop;static int choose,windows,dmabuf,type,refuse,closing,frames,copies,dmabufs,attaches,closed,failed;static double first;static const char*ppm;
 /* Another process imports the application's buffer, as luma-borrowd's encoder would. */
 typedef struct{int fd[4],n,w,h;uint32_t f,st[4],off[4];uint64_t mod;}Planes;static EGLDisplay E;static int imports,import_failed;
 static void egl_start(void){E=eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,0,0);eglInitialize(E,0,0);eglBindAPI(EGL_OPENGL_ES_API);const EGLint c[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE};eglMakeCurrent(E,EGL_NO_SURFACE,EGL_NO_SURFACE,eglCreateContext(E,EGL_NO_CONFIG_KHR,EGL_NO_CONTEXT,c));printf("importer: %s\n",glGetString(GL_RENDERER));}
@@ -45,7 +45,7 @@ static void w_surf(void*d,struct luma_borrow_window_v1*w,struct luma_borrow_surf
 static void w_done(void*d,struct luma_borrow_window_v1*w,uint32_t f,int x,int y,int W,int H,int gx,int gy){static int lw,lh;frames++;if(W!=lw||H!=lh)printf("done %u at %d,%d size %dx%d geometry %d,%d\n",f,x,y,W,H,gx,gy);lw=W;lh=H;}
 static void w_closed(void*d,struct luma_borrow_window_v1*w){printf("closed\n");if(w==top)closed=1;}static void w_idle(void*d,struct luma_borrow_window_v1*w,uint32_t a){printf("idle_inhibit %u\n",a);}
 static const struct luma_borrow_window_v1_listener wl={w_s,w_s,w_lim,w_ask,w_surf,w_done,w_closed,w_idle};
-static void o_win(void*d,struct luma_borrow_output_v1*o,struct luma_borrow_window_v1*w,uint32_t h,uint32_t l,uint32_t k,struct luma_borrow_window_v1*p){printf("window %llu kind %u\n",(unsigned long long)h<<32|l,k);if(!top)top=w;luma_borrow_window_v1_add_listener(w,&wl,0);}
+static void o_win(void*d,struct luma_borrow_output_v1*o,struct luma_borrow_window_v1*w,uint32_t h,uint32_t l,uint32_t k,struct luma_borrow_window_v1*p){printf("window %llu kind %u\n",(unsigned long long)h<<32|l,k);if(!top){top=w;puts("borrowed");}if(k==2)pop=w;luma_borrow_window_v1_add_listener(w,&wl,0);}
 static void o_fail(void*d,struct luma_borrow_output_v1*o,uint32_t h,uint32_t l,uint32_t r){printf("failed %u\n",r);failed=1;}
 static const struct luma_borrow_output_v1_listener ol={o_win,o_fail};
 static void q_c(void*d,struct luma_borrow_seat_v1*s,uint32_t c){printf("cursor %u\n",c);}static void q_d(void*d,struct luma_borrow_seat_v1*s,uint32_t c){}
@@ -56,11 +56,11 @@ static void q_ts(void*d,struct luma_borrow_seat_v1*s,const char*t,uint32_t c,uin
 static const struct luma_borrow_seat_v1_listener ql={q_c,q_d,q_p,q_t,q_tp,q_ts};
 static void g(void*d,struct wl_registry*r,uint32_t n,const char*i,uint32_t v){if(!strcmp(i,"luma_borrow_manager_v1"))M=wl_registry_bind(r,n,&luma_borrow_manager_v1_interface,1);}static void gr(void*d,struct wl_registry*r,uint32_t n){}
 static const struct wl_registry_listener rl={g,gr};
-int main(int a,char**v){setvbuf(stdout,0,_IOLBF,0);unsigned long long id=strtoull(v[1],0,10);int W=atoi(v[2]),H=atoi(v[3]),sc=atoi(v[4]);double secs=atof(v[5]);for(int i=6;i<a;i++){if(!strcmp(v[i],"dmabuf"))dmabuf=1;if(!strcmp(v[i],"type"))type=1;if(!strcmp(v[i],"refuse"))refuse=1;if(!strcmp(v[i],"ppm"))ppm=v[++i];}
+int main(int a,char**v){setvbuf(stdout,0,_IOLBF,0);unsigned long long id=strtoull(v[1],0,10);int W=atoi(v[2]),H=atoi(v[3]),sc=atoi(v[4]);double secs=atof(v[5]);for(int i=6;i<a;i++){if(!strcmp(v[i],"dmabuf"))dmabuf=1;if(!strcmp(v[i],"type"))type=1;if(!strcmp(v[i],"refuse"))refuse=1;if(!strcmp(v[i],"close"))closing=1;if(!strcmp(v[i],"choose"))choose=atoi(v[++i]);if(!strcmp(v[i],"ppm"))ppm=v[++i];}
  struct wl_display*D=wl_display_connect(0);if(!D){puts("no display");return 2;}wl_registry_add_listener(wl_display_get_registry(D),&rl,0);wl_display_roundtrip(D);if(!M){puts("interface not offered");return 3;}
  O=luma_borrow_manager_v1_create_output(M,sc,60000);luma_borrow_output_v1_add_listener(O,&ol,0);S=luma_borrow_output_v1_get_seat(O);luma_borrow_seat_v1_add_listener(S,&ql,0);if(dmabuf)egl_start();if(dmabuf)luma_borrow_output_v1_accept_buffers(O,1);
  luma_borrow_output_v1_attach_window(O,id>>32,(uint32_t)id,W,H);double t0=now(),tick=t0;int step=0,typed=0;
- while(now()-t0<secs&&!closed&&!failed){double t=now();if(t-tick>1/60.){tick=t;luma_borrow_output_v1_frame_done(O);step++;
+ while(now()-t0<secs&&!closed&&!failed){double t=now();if(t-tick>1/60.){tick=t;luma_borrow_output_v1_frame_done(O);step++;if(choose&&top&&(step==60||step==62)){luma_borrow_seat_v1_keyboard_focus(S,top);luma_borrow_seat_v1_pointer_motion(S,top,wl_fixed_from_int(W/2),wl_fixed_from_int(H/2+22));luma_borrow_seat_v1_pointer_button(S,0x110,step==60);}if(choose&&pop&&(step==130||step==132)){luma_borrow_seat_v1_pointer_motion(S,pop,wl_fixed_from_int(50),wl_fixed_from_int(choose));luma_borrow_seat_v1_pointer_button(S,0x110,step==130);}if(closing&&top&&step==60)luma_borrow_window_v1_close(top);
    if(type&&top&&step==60){luma_borrow_seat_v1_keyboard_focus(S,top);luma_borrow_seat_v1_pointer_motion(S,top,wl_fixed_from_int(W/2),wl_fixed_from_int(H/2));luma_borrow_seat_v1_pointer_button(S,0x110,1);luma_borrow_seat_v1_pointer_button(S,0x110,0);}
    if(type&&top&&step==100)luma_borrow_seat_v1_text_preedit(S,"にほ",6,6);if(type&&top&&step==130)luma_borrow_seat_v1_text_commit(S,"日本 ");
    if(type&&top&&step>140&&step%12==0&&typed<20){luma_borrow_seat_v1_key(S,30+typed%9,1);luma_borrow_seat_v1_key(S,30+typed%9,0);typed++;}}

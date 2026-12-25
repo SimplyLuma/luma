@@ -8,7 +8,7 @@
 # with gnome-shell, the Mutter under test, gtk4-devel-tools (gtk4-demo), gcc, wayland-devel,
 # mesa-libEGL-devel, mesa-libGLES-devel, cmp. Not as root.
 #
-#   run.sh OUTDIR PROTOCOL_XML
+#   gpu.sh OUTDIR PROTOCOL_XML
 #
 # Exit status: number of failures. Look at OUTDIR/*.ppm: dmabuf.ppm and copy.ppm are the same window.
 set -uo pipefail
