@@ -122,6 +122,30 @@ works with the defaults below; bring your own keys to replace them.
 | Kernel modules | signed with a key each kernel build generates (`certs/signing_key.pem` in its build output; `CONFIG_MODULE_SIG`, not enforced). | Nothing to do; or set `CONFIG_MODULE_SIG_KEY` to your key. |
 | OS updates | `/etc/luma/update.conf` (from `luma-titan2e-platform`) follows Luma's `unihertz-titan2e` channel, which is not published yet: update checks find nothing until it is. Set `automatic_download = false` to stop them. | Serve your own OSTree repository and update graph: sign commits with your GPG key (`gpg-verify=true` in `/etc/ostree/remotes.d/`), sign the graph with your minisign key and put its public key in `/etc/luma/update-graph-keys.d/`, then point `graph_url`, `stable_repo_url` and `ref_template` in `/etc/luma/update.conf` at your server. `scripts/os/generate-release-keys.sh` creates both key pairs. |
 
+## Optional keyboard lighting while typing
+
+To light the keyboard on activity, run
+`sudo systemctl enable --now luma-titan2e-key-light.service`.
+It turns the backlight on at level 5 of 12 when started, keeps it on
+while you type, and switches it off after 12 seconds of inactivity.
+The service is disabled by default. It opens the built-in AW9523B input
+device read-only and discards each event batch without parsing or logging
+the keys. It does not grab the keyboard or monitor USB keyboards.
+
+To change brightness or timeout, run
+`sudo systemctl edit luma-titan2e-key-light.service` and add the following
+lines. Choose a level from 1 to 12 and a timeout from 1 to 300 seconds.
+
+```ini
+[Service]
+Environment=KEY_LIGHT_LEVEL=5
+Environment=KEY_LIGHT_SECONDS=12
+```
+
+Apply changes with `sudo systemctl restart luma-titan2e-key-light.service`.
+To turn off automatic lighting and return control to manual brightness
+settings, run `sudo systemctl disable --now luma-titan2e-key-light.service`.
+
 ## Firmware
 
 No firmware is in this repository, and none is needed from outside the phone.
