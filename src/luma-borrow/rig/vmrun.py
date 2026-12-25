@@ -35,21 +35,29 @@ def log(name):
 def said(name, what): return [r for r in log(name) if r["what"] == what]
 
 
-def until(what, f, seconds=20):
+def until(what, f, seconds=20, quiet=False):
     end = time.time() + seconds
     while time.time() < end:
         r = f()
         if r:
-            print(f"ok   {what} ({time.time() - start:.0f} s)", flush=True); return r
+            if not quiet: print(f"ok   {what} ({time.time() - start:.0f} s)", flush=True)
+            return r
         time.sleep(.25)
     for m in ("pc", "surface"): print(f"--- {m}\n" + root(m, "journalctl -b --no-pager -t luma-borrowd -t luma-borrow-view -o cat | tail -8", check=False)); shot(m, f"failed-{m}")
     raise SystemExit(f"FAILED: {what}")
 
 
-def app(name, *more):
+def running():
+    try: return json.loads(do("pc", "cat", "/run/user/1000/rig.json", check=False))["running"]
+    except (ValueError, KeyError): return []
+def shells(): return [root(m, "pgrep -x -u tester gnome-shell") for m in ("pc", "surface")]
+def stop(name): root("pc", f"systemctl --user -M tester@ stop rig-{name} 2>/dev/null; true")
+
+
+def app(name, *more, quiet=False):
     root("pc", f"systemctl --user -M tester@ stop rig-{name} 2>/dev/null; true")
     do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", "python3", "/var/w/app.py", name, f"/run/user/1000/{name}.log", *more)
-    return until(f"{name} runs on the pc", lambda: next((w for w in rows("pc") if w["title"] == name), None))
+    return until(f"{name} runs on the pc", lambda: next((w for w in rows("pc") if w["title"] == name), None), quiet=quiet)
 def shown(title): return next((w for w in rows("surface") if w["title"] == title and w["tag"].startswith("borrow:")), None)
 def borrow(w, options="{}"): return int(re.search(r"uint32 (\d+)", call("surface", "Borrow", device("surface"), "", w["id"], options))[1])
 def device(m): return re.search(r"'id': <'([\w-]+)'>", prop(m, "Devices"))[1]
@@ -185,6 +193,44 @@ def show_on():
     call("pc", "GiveBack", session("pc")); until("Bring back on the pc", lambda: states("surface") == [] and not shown("One"))
 
 
+def others(after):
+    """Two other apps open and end: a Shell whose count of windows went wrong dies here."""
+    for n in ("Three", "Four"): app(n, quiet=True)
+    want = {"org.projectluma.RigThree.desktop 1", "org.projectluma.RigFour.desktop 1"}
+    until(f"{after}: two other apps run", lambda: want <= set(running()), quiet=True)
+    for n in ("Three", "Four"): stop(n); until(f"{after}: {n} ended", lambda: not any("Rig" + n in r for r in running()), quiet=True)
+    time.sleep(.5); assert shells() == SHELLS, f"{after}: a Shell started again"
+    print(f"ok   {after}: two other apps came and went, both Shells live", flush=True)
+
+
+def ends():
+    """Every way a window ends while it is borrowed, alone and with company."""
+    if shown("One"): call("surface", "GiveBack", session("surface")); until("nothing is borrowed", lambda: not states("pc"), quiet=True)
+    for extra in ("", "dialog", "second", "popup"):
+        for how in ("closed there", "killed", "ended", "part", "given back", "luma-borrowd killed"):
+            name = f"{how}{extra and ' with a ' + extra}"
+            if how == "part" and extra not in ("dialog", "second") or how == "closed there" and extra == "dialog": continue
+            w = app("One", extra, quiet=True); time.sleep(1.2)
+            before = [r for r in running() if "RigOne" in r]
+            borrow(w); until(f"{name}: on the surface", lambda: shown("One"), quiet=True); time.sleep(.8)
+            if extra == "dialog": until(f"{name}: the dialog too", lambda: any(x["title"] == "A question" for x in rows("surface")), quiet=True)
+            if extra == "popup": shot("surface", "popup")
+            if how == "closed there": x = shown("One"); hands("surface", "click", x["x"] + x["w"] - 24, x["y"] + 22)
+            elif how == "killed": root("pc", "systemctl --user -M tester@ kill -s KILL rig-One")
+            elif how == "ended": stop("One")
+            elif how == "part": root("pc", "systemctl --user -M tester@ kill -s USR1 rig-One")
+            elif how == "given back": call("surface", "GiveBack", session("surface"))
+            else: root("pc", "pkill -KILL -x luma-borrowd")
+            if how in ("given back", "luma-borrowd killed"):
+                until(f"{name}: home", lambda: any(x["title"] == "One" and not x["hidden"] for x in rows("pc")) and [r for r in running() if "RigOne" in r] == before, quiet=True)
+            elif how == "part": time.sleep(1); assert shown("One"), name
+            elif not (how == "closed there" and extra == "second"): until(f"{name}: over", lambda: not shown("One") and not states("pc"), quiet=True)
+            if how == "luma-borrowd killed": until(f"{name}: gone from the surface", lambda: not shown("One"), 30, quiet=True); until(f"{name}: there again", lambda: all("'reachable': <true>" in prop(m, "Devices") for m in ("pc", "surface")), 30, quiet=True)
+            others(name); stop("One"); until(f"{name}: nothing left", lambda: not any("RigOne" in r for r in running()) and not shown("One"), quiet=True)
+            others(name + ", the app gone")
+    app("One")
+
+
 def revoke():
     w = next(x for x in rows("pc") if x["title"] == "One")
     if not shown("One"): borrow(w); until("shown", lambda: shown("One"))
@@ -192,12 +238,10 @@ def revoke():
     r = borrow(w); until("the password is asked for again", lambda: "need-password" in failed("surface", r))
 
 
-# dialog and second_window last: until Mutter tells the Shell (skip-taskbar), a window that ends while it is borrowed crashes
-# the host's Shell when the next app opens or ends.
-STEPS = [first, typing, menu, touch, second_session, resize, line, lock, lost_compositor, back, show_on, dialog, second_window, revoke]
+STEPS = [first, typing, menu, dialog, second_window, touch, second_session, resize, line, lock, lost_compositor, back, show_on, ends, revoke]
 if __name__ == "__main__":
     os.makedirs(f"{VM}/out", exist_ok=True)
-    names = sys.argv[1:]
+    names, SHELLS = sys.argv[1:], shells()
     for s in STEPS:
-        if not names or s.__name__ in names: s()
+        if not names or s.__name__ in names: s(); others(s.__name__)
     print("done")

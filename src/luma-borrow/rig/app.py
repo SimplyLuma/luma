@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
-"""An app that writes down what reaches it: app.py NAME LOG. Text, a menu, a dialog, a second window, touch, scrolling,
-a drawing that never rests, a tone. One JSON line for each thing."""
-import json, sys, time
+"""An app that writes down what reaches it: app.py NAME LOG [long] [dialog|second|popup]. Text, a menu, a dialog, a second window, touch, scrolling,
+a drawing that never rests, a tone. One JSON line for each thing. SIGUSR1 closes the dialog or second window it started with."""
+import json, signal, sys, time
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
@@ -15,7 +15,7 @@ def window(app, title, text=""):
     w = Gtk.ApplicationWindow(application=app, title=title, default_width=700, default_height=460)
     bar = Gtk.HeaderBar(); w.set_titlebar(bar)
     menu = Gio.Menu(); menu.append("Pick me", "win.pick"); menu.append("Second window", "win.second"); menu.append("Dialog", "win.dialog")
-    bar.pack_end(Gtk.MenuButton(menu_model=menu, icon_name="open-menu-symbolic"))
+    w.menu = Gtk.MenuButton(menu_model=menu, icon_name="open-menu-symbolic"); bar.pack_end(w.menu)
     for name, f in {"pick": lambda *_: said("picked"), "second": lambda *_: window(app, NAME + " two").present(), "dialog": lambda *_: dialog(w)}.items():
         a = Gio.SimpleAction(name=name); a.connect("activate", f); w.add_action(a)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); w.set_child(box)
@@ -46,8 +46,16 @@ def dialog(w):
     d = Gtk.Window(transient_for=w, modal=True, title="A question", default_width=300, default_height=140)
     b = Gtk.Button(label="Yes", margin_top=30, margin_bottom=30, margin_start=60, margin_end=60); d.set_child(b)
     b.connect("clicked", lambda *_: (said("yes"), d.close())); b.grab_focus(); d.present(); said("dialog")
+    return d
 
 
 app = Gtk.Application(application_id="org.projectluma.Rig" + NAME, flags=Gio.ApplicationFlags.NON_UNIQUE)
-app.connect("activate", lambda a: window(a, NAME, "\n".join(f"line {i}" for i in range(1, 200)) if "long" in sys.argv else "").present())
+def start(a):
+    w = window(a, NAME, "\n".join(f"line {i}" for i in range(1, 200)) if "long" in sys.argv else ""); w.present()
+    def more():
+        o = dialog(w) if "dialog" in sys.argv else window(a, NAME + " two") if "second" in sys.argv else None
+        if o: o.present(); GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: o.close())
+        if "popup" in sys.argv: w.menu.popup()
+    GLib.timeout_add(700, more)
+app.connect("activate", start)
 app.run()

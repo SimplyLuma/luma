@@ -15,6 +15,9 @@ mkdir -p /usr/share/gnome-shell/extensions/borrow-rig@luma; cp $W/ext/* /usr/sha
 mkdir -p /etc/luma/features.d; touch /etc/luma/features.d/borrow
 id tester >/dev/null 2>&1 || useradd -m -u 1000 -G wheel tester
 echo 'tester:rig pass 1' | chpasswd
+mkdir -p ~tester/.local/share/applications
+for n in One Two Three Four; do printf '[Desktop Entry]\nType=Application\nName=Rig %s\nExec=true\n' $n > ~tester/.local/share/applications/org.projectluma.Rig$n.desktop; done
+chown -R tester: ~tester/.local
 mkdir -p ~tester/.config; echo yes > ~tester/.config/gnome-initial-setup-done; chown -R tester: ~tester/.config
 printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=tester\n' > /etc/gdm/custom.conf
 systemctl daemon-reload; systemctl --global enable luma-borrowd.service 2>/dev/null
