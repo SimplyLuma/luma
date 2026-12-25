@@ -12,6 +12,25 @@ keyring". On a TV there is nobody to ask.
 The mechanism lives entirely in `luma-keyring`. gnome-keyring, its file
 formats, PAM stacks and the display manager are unchanged.
 
+## The rule
+
+Signed in means unlocked. Whoever is in the session is not asked for a
+keyring password. Exactly one case is left in which a person can be asked: a
+keyring that holds something, and that neither this device nor any password
+typed here opens. It is asked once, when an app needs it, with "Start Fresh"
+next to the password field.
+
+What brings a keyring out of step, and what puts it right:
+
+| What happened | What puts it right | Anybody asked? |
+| --- | --- | --- |
+| No keyring yet | Made on a sealed key at the start of the session | No |
+| Something was typed at the lock screen of a session without a keyring | Nothing is made from it (see "The lock screen") | No |
+| A keyring nothing opens, with no entries in it | Put aside, a new one made on a sealed key | No |
+| A keyring on the current PIN or password, no seal | The next unlock of the screen, or password sign-in, enrols it | No |
+| The seal stopped opening | The same; the recovery copy opens the key | No |
+| A keyring on an older password, with entries | "Unlock your saved passwords", at the first use | Once |
+
 ## Design: envelope encryption with two key slots
 
 This follows the pattern of LUKS2 keyslots and of FileVault and BitLocker
@@ -116,12 +135,12 @@ Each account is enrolled at a point where its password is already in hand.
     keyring with the key.
   - New installs are never prompted.
 - **Devices set up earlier, or automatic sign-in turned on in Settings.** The
-  next password sign-in enrols the account without asking (see "Password
-  sign-ins" below). An automatic sign-in that comes first, with its keyring
-  still locked, asks once, in Luma's own sheet, at the start of the session
-  (see "First unlock" below).
-  - The password is checked with PAM, and the keyring is re-keyed onto a new
-    key that is sealed and wrapped. Its contents are kept.
+  next password sign-in or unlock of the screen enrols the account without
+  asking (see "Password sign-ins" and "The lock screen" below). Only a TV,
+  whose screen nobody unlocks, asks once at the start of the session (see
+  "First unlock" below).
+  - The keyring is re-keyed onto a new key that is sealed and wrapped. Its
+    contents are kept.
   - The new seal and wrap are written before the keyring is re-keyed, and
     moved into place only after it succeeds. The keyring is never left on a
     key nothing holds.
@@ -137,11 +156,77 @@ Each account is enrolled at a point where its password is already in hand.
   password change (pam_luma_keyring.so in passwd writes a wrap for every
   seal) or password sign-in. If the device cannot seal, nothing changes.
 
+## The lock screen
+
+An account that signs in automatically types its password in one place: the
+lock screen. Two things happen there.
+
+**No keyring is ever made from what was typed.** `gdm-password` runs
+`pam_gnome_keyring` as an optional line after the `password-auth` substack,
+so it runs whether or not the password was right. When the keyring daemon is
+already running, `pam_gnome_keyring` hands it the password at once, and
+gnome-keyring's `unlock_or_create_login` *creates* the login keyring with it
+when there is none. On a phone that had signed in by itself, the first PIN
+typed at the lock screen, one the lock screen then refused included, became
+the password of the login keyring, and nothing opened it again. So a line
+goes right before it:
+
+    -auth [success=1 default=ignore] pam_luma_keyring.so before_keyring
+    auth        optional      pam_gnome_keyring.so
+
+It returns `PAM_SUCCESS`, which steps over that one line, only when the
+account's keyring daemon is running (`$XDG_RUNTIME_DIR/keyring/control`) and
+there is no login keyring. Otherwise it is `PAM_IGNORE`. It lets nobody in:
+the substack before it has already passed or failed the attempt, and libpam
+does not turn a failure back into a success. At a sign-in the daemon is not
+running yet; `pam_gnome_keyring` keeps the password for its session phase,
+which only runs after a successful sign-in. A missing module is ignored.
+
+**An accepted password puts right what it can.** The session leaves
+`$XDG_RUNTIME_DIR/luma-keyring/wants-password` while its keyring is locked,
+unsealed, or without a recovery copy on the current password
+(`autounlock.note_wants_password`). gdm unlocks a session with
+`pam_authenticate` and, only once that and the account check passed,
+`pam_setcred(PAM_REINITIALIZE_CRED)`; no session is opened. In that call
+`pam_luma_keyring.so` sends the password kept by its auth line (verified
+against the account's hash, as at a sign-in) to `luma-keyring-unlock.socket`
+of the account's own user manager, if the file is there, and does not wait.
+The socket and the file must belong to the account, and the listener must run
+as it; the receiver takes a password from root only. It does what a password
+sign-in does (`autounlock.follow_password`), and tells the session service,
+so a waiting prompt is answered and a sheet that is up goes away. While all is
+well the file is not there and an unlock starts nothing.
+
+**A password that failed is forgotten.** gnome-keyring remembers a password
+that `pam_gnome_keyring` gave it and that did not open the login keyring, and
+re-keys the keyring to it as soon as a prompt opens it
+(`fix_login_keyring_if_unlock_failed`). On a keyring that is on its device
+key that is every PIN typed at the lock screen, so an answered prompt would
+move the keyring onto the PIN and leave the seal with a key nothing uses.
+Each time Luma opens the login keyring it therefore also says so on the
+daemon's control socket, as `pam_gnome_keyring` does, which clears it
+(`Keyring.forget_failed_login`).
+
+## A keyring with nothing in it
+
+gnome-keyring keeps the number of entries in the plain header of the keyring
+file, so it is known without a password (`state.stored_entries`; anything
+that is not exactly the known layout counts as "has entries"). A locked
+login keyring with none, which no key on the device opens, is put aside as
+`login.keyring.kept-<date>` and a new one is made on a sealed key: at the
+start of the session on an automatic sign-in, 20 seconds into it on others,
+or at the unlock of the screen. Nothing is lost, so nothing is said. This is
+also what repairs the devices the lock screen had left with such a keyring.
+Where the device cannot seal a key, the new keyring is made on the password
+that unlocked the screen.
+
 ## First unlock
 
-An automatic sign-in with no seal and a locked login keyring is the one
-case nothing opens. Rather than let the first app that wants a secret raise
-gnome-keyring's own prompt, `luma-keyring.service` asks first:
+On a TV, an automatic sign-in with no seal and a locked login keyring that
+holds something is a case nothing opens, and no password is typed anywhere
+later. Rather than let the first app that wants a secret raise gnome-keyring's
+own prompt, `luma-keyring.service` asks first (phones and computers do not:
+the lock screen or a sign-in brings the password):
 
 - The unit is ordered after `gnome-session-initialized.target` (the shell
   is up) and before `graphical-session.target`, so autostarted apps start
@@ -215,6 +300,12 @@ before that keeps it rather than replacing it, so an `/etc` rolled back to
 the confirmed password still finds its wrap. Each pending seal
 keeps its own wrap. `passwd`, Settings (which runs `passwd`) and an
 administrator's `passwd USER` go through it.
+
+Where SELinux is enforcing, `passwd` runs as `passwd_t`, which may not look
+into `~/.local`: the module finds no slots and writes nothing. The seal
+still opens the keyring. The next session start sees that the recovery copy
+is on another password (below), and the next unlock of the screen or
+password sign-in writes it again.
 
 At each session start of an automatic sign-in, the session compares the
 account's own hash, which systemd-userdbd gives to the account itself, with
@@ -315,10 +406,15 @@ Some keyrings no key on the device opens: the seal stopped opening (new
 board, cleared TPM) and no password sign-in has come since, or the keyring
 is on a password the account no longer uses (changed outside PAM, so
 `pam_gnome_keyring` never re-keyed it). Nothing is said at sign-in. The
-session service becomes the keyring prompter (`org.gnome.keyring.SystemPrompter`,
-as for the first unlock) and waits. When something needs a saved password,
-it asks once, in Luma's sheet: "Unlock your saved passwords", the password
-field, nothing else. `repair.unlock_when_used` then:
+session service is the keyring prompter (`org.gnome.keyring.SystemPrompter`,
+as for the first unlock) from before the Shell starts, and waits. When
+something needs a saved password, it asks once, in Luma's sheet: "Unlock your
+saved passwords" and the password or PIN in use on this device. Once that is
+known not to open them (it was typed here, at the lock screen or at the
+sign-in, and did not) the sheet says that they were saved with an older one
+and offers "Start Fresh", which puts the keyring aside, kept under its date,
+and makes a new one on a sealed key. With a password,
+`repair.unlock_when_used`:
 
 - on an automatic sign-in, tries the recovery copies with it and seals the
   key again, or enrols a keyring that is on that password;
@@ -333,9 +429,10 @@ field, nothing else. `repair.unlock_when_used` then:
 
 The prompts that were waiting are answered with the key the keyring is on
 now, so the app that asked gets its secret. A wrong password changes
-nothing and stays on the sheet; Cancel dismisses the waiting prompts, and
-the next use asks again. No keyring is ever reset or deleted, and there is
-no notification, window or setting about any of this.
+nothing and stays on the sheet. Closing the sheet answers neither way: apps
+are told the keyring is locked until the end of the session, with no further
+question in it. No keyring is ever deleted, and there is no notification,
+window or setting about any of this.
 
 ## Storage hygiene
 
@@ -376,9 +473,32 @@ no notification, window or setting about any of this.
 | Password change fails | The new password does not verify against /etc/shadow; nothing is written; no extra prompt |
 | Automatic sign-in turned off | The next password sign-in moves the keyring onto the password and removes both slots, silently; until then the seal keeps unlocking it |
 | Wrong password at any prompt | Nothing changes |
+| Nothing opens the keyring and it holds nothing | Put aside; a new one on a sealed key, silently |
+| A password mistyped at the lock screen | Nothing: it never reaches a keyring that is not there, and cannot change one that is |
 
 No path deletes a keyring. Starting again moves the old file aside with the
-date in its name.
+date in its name, with its seal and recovery copy.
+
+## What protects them on each kind of device
+
+The seal is only as good as the place its key is kept.
+
+- **TPM2:** see below.
+- **No TPM2, encrypted disk:** the disk's encryption protects the host key,
+  and with it the keyring.
+- **No TPM2, disk not encrypted (today's phones):** the host key is a file
+  on the same storage (`/var/lib/systemd/credential.secret`, root only). It
+  keeps the keyring from other accounts and from apps without root, and from
+  someone who has only the home folder or a backup of it. It does **not**
+  protect against someone who reads the phone's whole storage or starts
+  their own system on it.
+- **A four-digit PIN adds nothing there.** It has ten thousand values; with
+  the files in hand they can all be tried within hours, for a keyring on the
+  PIN as for the recovery copy under it. What a PIN protects is the running,
+  locked phone.
+
+A key in the phone's own secure hardware (KeyMint in Trusty or QTEE) could
+take the TPM2's place as a third kind of seal. Nothing here has it yet.
 
 ## Threat model
 
