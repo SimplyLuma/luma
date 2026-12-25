@@ -1,0 +1,192 @@
+From c9d9677e5bc46cec6ba15208da3fa5d06946d131 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:50:38 +0100
+Subject: [PATCH] Settings: mark Accessibility
+
+---
+ shell/cc-luma-view-devices.c | 114 +++++++++++++++++------------------
+ 1 file changed, 56 insertions(+), 58 deletions(-)
+
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+index 4f0d3f9..55abeeb 100644
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -715,9 +715,7 @@ void cc_luma_view_pointer_render (View *v)
+ /* ── Accessibility ───────────────────────────────────────────────────── */
+ static char *times (double value)
+ {
+-  char buffer[G_ASCII_DTOSTR_BUF_SIZE];
+-  g_ascii_dtostr (buffer, sizeof buffer, value);
+-  return g_strconcat (buffer, "×", NULL);
++  return g_strdup_printf ("%g×", value);
+ }
+ 
+ static gboolean a11y_set (View *v, const char *key, JsonNode *value, GError **error)
+@@ -737,7 +735,7 @@ static void a11y_reader_options (GtkButton *button, View *v)
+   /* Exact v70 fixture action, without launching an installed reader. The
+    * production route must use org.gnome.Orca.Service.ShowPreferences and
+    * remains unported until the live view is connected to that owner. */
+-  luma_toast_show (v->root, "Opens screen reader settings", "opening");
++  luma_toast_show (v->root, "Opens screen reader settings", "opening"); /* i18n: ignore */
+ }
+ 
+ static void a11y_flash (GtkButton *button, View *v)
+@@ -749,7 +747,7 @@ static void a11y_flash (GtkButton *button, View *v)
+   if (surface) gdk_surface_beep (surface);
+   else
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "A visual alert needs a visible Settings window");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("A visual alert needs a visible Settings window"));
+       cc_luma_view_report_error (v, error);
+     }
+ }
+@@ -764,96 +762,96 @@ void cc_luma_view_a11y_render (View *v)
+       const char *flags[] = { "hc", "motion", "large", "reader", "osk", "sticky", "slow", "bounce", "mkeys", "zoom", "vAlert" };
+       guint count = 0;
+       for (guint i = 0; i < G_N_ELEMENTS (flags); i++) if (cc_luma_view_flag (v, flags[i])) count++;
+-      g_autofree char *meta = count ? g_strdup_printf ("%u turned on", count) : g_strdup ("Nothing turned on");
+-      cf_header (v, "Accessibility", meta, NULL);
++      g_autofree char *meta = count ? g_strdup_printf (ngettext ("%u turned on", "%u turned on", count), count) : g_strdup (_("Nothing turned on"));
++      cf_header (v, _("Accessibility"), meta, NULL);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_sw (v, card, "a11yMenu", "In Quick Options", "Keep these settings one click away", NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "a11yMenu", _("In Quick Options"), _("Keep these settings one click away"), NULL, a11y_set);
+       card = cf_group (v, NULL, NULL);
+-      cf_nv (v, card, "a-see", "Seeing", "Contrast, text size, motion, screen reader", NULL, cf_lead_icon ("eye"));
+-      cf_nv (v, card, "a-hear", "Hearing", "Visual alerts", NULL, cf_lead_icon ("volume-2"));
+-      cf_nv (v, card, "a-type", "Typing", "Screen keyboard, repeat keys, typing assist", NULL, cf_lead_icon ("keyboard"));
+-      cf_nv (v, card, "a-point", "Pointing and clicking", "Mouse keys, double-click, hover click", NULL, cf_lead_icon ("mouse-pointer-2"));
+-      cf_nv (v, card, "a-zoom", "Zoom", "Magnify part of the screen", cc_luma_view_flag (v, "zoom") ? "On" : "Off", cf_lead_icon ("zoom-in"));
++      cf_nv (v, card, "a-see", _("Seeing"), _("Contrast, text size, motion, screen reader"), NULL, cf_lead_icon ("eye"));
++      cf_nv (v, card, "a-hear", _("Hearing"), _("Visual alerts"), NULL, cf_lead_icon ("volume-2"));
++      cf_nv (v, card, "a-type", _("Typing"), _("Screen keyboard, repeat keys, typing assist"), NULL, cf_lead_icon ("keyboard"));
++      cf_nv (v, card, "a-point", _("Pointing and clicking"), _("Mouse keys, double-click, hover click"), NULL, cf_lead_icon ("mouse-pointer-2"));
++      cf_nv (v, card, "a-zoom", _("Zoom"), _("Magnify part of the screen"), cc_luma_view_flag (v, "zoom") ? _("On") : _("Off"), cf_lead_icon ("zoom-in"));
+     }
+   else if (g_str_equal (v->page, "a-see"))
+     {
+-      const char * const sizes[] = { "default", "Default", "m", "Medium", "l", "Large", "xl", "Larger", "xxl", "Largest", NULL };
+-      cf_header (v, "Seeing", "Make things easier to see", NULL);
++      const char * const sizes[] = { "default", C_("cursor size", "Default"), "m", C_("cursor size", "Medium"), "l", C_("cursor size", "Large"), "xl", C_("cursor size", "Larger"), "xxl", C_("cursor size", "Largest"), NULL };
++      cf_header (v, _("Seeing"), _("Make things easier to see"), NULL);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_sw (v, card, "hc", "High contrast", "Stronger edges and text", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "motion", "Less motion", "Fades instead of slides and zooms", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "large", "Larger text", NULL, NULL, a11y_set);
+-      cc_luma_dev_pk (v, card, "cursor", "Pointer size", NULL, sizes);
+-      cc_luma_dev_sw (v, card, "scrollbars", "Always show scroll bars", NULL, NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "soundKeys", "Sound for lock keys", "A beep when Caps Lock or Num Lock turns on or off", NULL, a11y_set);
+-      card = cf_group (v, "Screen reader", NULL);
+-      cc_luma_dev_sw (v, card, "reader", "Screen reader", "Reads out what’s on screen. Super Alt S turns it on or off.", NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "hc", _("High contrast"), _("Stronger edges and text"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "motion", _("Less motion"), _("Fades instead of slides and zooms"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "large", _("Larger text"), NULL, NULL, a11y_set);
++      cc_luma_dev_pk (v, card, "cursor", _("Pointer size"), NULL, sizes);
++      cc_luma_dev_sw (v, card, "scrollbars", _("Always show scroll bars"), NULL, NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "soundKeys", _("Sound for lock keys"), _("A beep when Caps Lock or Num Lock turns on or off"), NULL, a11y_set);
++      card = cf_group (v, _("Screen reader"), NULL);
++      cc_luma_dev_sw (v, card, "reader", _("Screen reader"), _("Reads out what’s on screen. Super Alt S turns it on or off."), NULL, a11y_set);
+       /* Live: the reader's own preferences have no owner here yet. */
+       if (!cc_luma_fixture_is_live (v->model))
+         {
+-          GtkWidget *row = cf_bt (v, card, "Voice and speed", NULL, "Open…", FALSE, G_CALLBACK (a11y_reader_options));
++          GtkWidget *row = cf_bt (v, card, "Voice and speed", NULL, "Open…", FALSE, G_CALLBACK (a11y_reader_options)); /* i18n: ignore */
+           named (find (row, GTK_TYPE_BUTTON, "cf-bt"), "cf-reader-options");
+         }
+     }
+   else if (g_str_equal (v->page, "a-hear"))
+     {
+-      const char * const how[] = { "window", "The window", "screen", "The whole screen", NULL };
+-      cf_header (v, "Hearing", "See alerts as well as hear them", NULL);
++      const char * const how[] = { "window", _("The window"), "screen", _("The whole screen"), NULL };
++      cf_header (v, _("Hearing"), _("See alerts as well as hear them"), NULL);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_sw (v, card, "vAlert", "Visual alerts", "Flash when the alert sound plays", NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "vAlert", _("Visual alerts"), _("Flash when the alert sound plays"), NULL, a11y_set);
+       if (cc_luma_view_flag (v, "vAlert"))
+         {
+-          cc_luma_dev_sg (v, card, "vAlertHow", "Flash", NULL, how, FALSE, a11y_set);
+-          GtkWidget *row = cf_bt (v, card, "Try it", NULL, "Flash", FALSE, G_CALLBACK (a11y_flash));
++          cc_luma_dev_sg (v, card, "vAlertHow", C_("Visual alerts", "Flash"), NULL, how, FALSE, a11y_set);
++          GtkWidget *row = cf_bt (v, card, _("Try it"), NULL, C_("Button", "Flash"), FALSE, G_CALLBACK (a11y_flash));
+           named (find (row, GTK_TYPE_BUTTON, "cf-bt"), "cf-flash");
+         }
+-      cc_luma_dev_sw (v, card, "overamp", "Over-amplification", "Lets the volume go past 100%", NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "overamp", _("Over-amplification"), _("Lets the volume go past 100%"), NULL, a11y_set);
+     }
+   else if (g_str_equal (v->page, "a-type"))
+     {
+-      cf_header (v, "Typing", "Keyboard help", NULL);
++      cf_header (v, _("Typing"), _("Keyboard help"), NULL);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_sw (v, card, "osk", "Screen keyboard", "Appears when you tap a text field", NULL, a11y_set);
+-      card = cf_group (v, "Repeat keys", NULL);
+-      cc_luma_dev_sw (v, card, "rep", "Repeat when held", NULL, NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "osk", _("Screen keyboard"), _("Appears when you tap a text field"), NULL, a11y_set);
++      card = cf_group (v, _("Repeat keys"), NULL);
++      cc_luma_dev_sw (v, card, "rep", _("Repeat when held"), NULL, NULL, a11y_set);
+       if (cc_luma_view_flag (v, "rep"))
+         {
+-          cc_luma_dev_rg (v, card, "repDelay", "Delay", NULL, 0, 100, 1, "Short", "Long", NULL, a11y_set);
+-          cc_luma_dev_rg (v, card, "repSpeed", "Speed", NULL, 0, 100, 1, "Slow", "Fast", NULL, a11y_set);
++          cc_luma_dev_rg (v, card, "repDelay", _("Delay"), NULL, 0, 100, 1, _("Short"), _("Long"), NULL, a11y_set);
++          cc_luma_dev_rg (v, card, "repSpeed", _("Speed"), NULL, 0, 100, 1, C_("Speed", "Slow"), C_("Speed", "Fast"), NULL, a11y_set);
+         }
+-      card = cf_group (v, "Text cursor", NULL);
+-      cc_luma_dev_sw (v, card, "blink", "Blinking", NULL, NULL, a11y_set);
++      card = cf_group (v, _("Text cursor"), NULL);
++      cc_luma_dev_sw (v, card, "blink", _("Blinking"), NULL, NULL, a11y_set);
+       if (cc_luma_view_flag (v, "blink"))
+-        cc_luma_dev_rg (v, card, "blinkS", "Speed", NULL, 0, 100, 1, "Slow", "Fast", NULL, a11y_set);
+-      card = cf_group (v, "Typing assist", NULL);
+-      cc_luma_dev_sw (v, card, "sticky", "Sticky keys", "Press Ctrl, then C, instead of both at once", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "slow", "Slow keys", "A key has to be held a moment to count", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "bounce", "Bounce keys", "Ignores quick repeats of the same key", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "kbdA11y", "Turn these on from the keyboard", "Press Shift five times", NULL, a11y_set);
++        cc_luma_dev_rg (v, card, "blinkS", _("Speed"), NULL, 0, 100, 1, C_("Speed", "Slow"), C_("Speed", "Fast"), NULL, a11y_set);
++      card = cf_group (v, _("Typing assist"), NULL);
++      cc_luma_dev_sw (v, card, "sticky", _("Sticky keys"), _("Press Ctrl, then C, instead of both at once"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "slow", _("Slow keys"), _("A key has to be held a moment to count"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "bounce", _("Bounce keys"), _("Ignores quick repeats of the same key"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "kbdA11y", _("Turn these on from the keyboard"), _("Press Shift five times"), NULL, a11y_set);
+     }
+   else if (g_str_equal (v->page, "a-point"))
+     {
+-      cf_header (v, "Pointing and clicking", "Mouse and click help", NULL);
++      cf_header (v, _("Pointing and clicking"), _("Mouse and click help"), NULL);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_sw (v, card, "mkeys", "Mouse keys", "Move the pointer with the number pad", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "locate", "Find the pointer", "Press Ctrl to show where it is", NULL, a11y_set);
+-      cc_luma_dev_rg (v, card, "dbl", "Double-click speed", NULL, 0, 100, 1, "Slow", "Fast", NULL, a11y_set);
+-      card = cf_group (v, "Click assist", NULL);
+-      cc_luma_dev_sw (v, card, "hold", "Hold to right click", "Press and hold the main button", NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "hover", "Hover click", "Clicks when the pointer rests", NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "mkeys", _("Mouse keys"), _("Move the pointer with the number pad"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "locate", _("Find the pointer"), _("Press Ctrl to show where it is"), NULL, a11y_set);
++      cc_luma_dev_rg (v, card, "dbl", _("Double-click speed"), NULL, 0, 100, 1, C_("Speed", "Slow"), C_("Speed", "Fast"), NULL, a11y_set);
++      card = cf_group (v, _("Click assist"), NULL);
++      cc_luma_dev_sw (v, card, "hold", _("Hold to right click"), _("Press and hold the main button"), NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "hover", _("Hover click"), _("Clicks when the pointer rests"), NULL, a11y_set);
+     }
+   else if (g_str_equal (v->page, "a-zoom"))
+     {
+-      const char * const following[] = { "push", "Push the view along", "center", "Keep it centred", "prop", "Move in proportion", NULL };
++      const char * const following[] = { "push", _("Push the view along"), "center", _("Keep it centred"), "prop", _("Move in proportion"), NULL };
+       g_autofree char *meta = cc_luma_view_flag (v, "zoom") ?
+-        times (json_node_get_double (cc_luma_fixture_get (v->model, "zoomX"))) : g_strdup ("Off · Super Alt = zooms in");
++        times (json_node_get_double (cc_luma_fixture_get (v->model, "zoomX"))) : g_strdup (_("Off · Super Alt = zooms in"));
+       GtkWidget *top = cf_top_switch (v, "zoom");
+-      cf_header (v, "Zoom", meta, top);
++      cf_header (v, _("Zoom"), meta, top);
+       card = cf_group (v, NULL, NULL);
+-      cc_luma_dev_rg (v, card, "zoomX", "Magnification", NULL, 1, 10, .5, NULL, NULL, times, a11y_set);
+-      cc_luma_dev_pk (v, card, "zoomF", "Follow the pointer", NULL, following);
+-      cc_luma_dev_sw (v, card, "cross", "Crosshairs", NULL, NULL, a11y_set);
+-      cc_luma_dev_sw (v, card, "invert", "Invert colors", NULL, NULL, a11y_set);
++      cc_luma_dev_rg (v, card, "zoomX", _("Magnification"), NULL, 1, 10, .5, NULL, NULL, times, a11y_set);
++      cc_luma_dev_pk (v, card, "zoomF", _("Follow the pointer"), NULL, following);
++      cc_luma_dev_sw (v, card, "cross", _("Crosshairs"), NULL, NULL, a11y_set);
++      cc_luma_dev_sw (v, card, "invert", _("Invert colors"), NULL, NULL, a11y_set);
+     }
+   cc_luma_dev_prune (v);
+ }

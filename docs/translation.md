@@ -26,7 +26,7 @@ baseline of strings it leaves unmarked on purpose. Each listed component has a
 | Home widgets (`src/luma-home-widgets`) | `luma-home-widgets` | pl |
 | GNOME Shell additions (`patches/gnome-shell`) | `gnome-shell` | pl, pt_BR (draft, unreviewed) |
 | Filer additions (`patches/nautilus`) | `nautilus` | pl |
-| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Wi‑Fi, Network, Appearance, Displays, Sound, Power, Mouse & Touchpad, Windows & Workspaces) |
+| Settings additions (`patches/gnome-control-center`) | `gnome-control-center-2.0` | pl (sidebar, Wi‑Fi, Network, Appearance, Displays, Sound, Power, Mouse & Touchpad, Accessibility, Windows & Workspaces) |
 
 A catalog marked *draft, unreviewed* in its header was written without review
 by a native speaker. Review by a speaker of the language is welcome.

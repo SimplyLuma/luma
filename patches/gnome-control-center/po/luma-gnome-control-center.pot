@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 15:40+0100\n"
+"POT-Creation-Date: 2026-12-25 15:50+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1448,6 +1448,287 @@ msgstr ""
 msgid "How far the page moves with your fingers"
 msgstr ""
 
+#: shell/cc-luma-view-devices.c:750
+msgid "A visual alert needs a visible Settings window"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:765
+#, c-format
+msgid "%u turned on"
+msgid_plural "%u turned on"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-devices.c:765
+msgid "Nothing turned on"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:768
+msgid "In Quick Options"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:768
+msgid "Keep these settings one click away"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:770
+msgid "Contrast, text size, motion, screen reader"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:771 shell/cc-luma-view-devices.c:801
+msgid "Visual alerts"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:772
+msgid "Screen keyboard, repeat keys, typing assist"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:773
+msgid "Mouse keys, double-click, hover click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:773 shell/cc-luma-view-devices.c:834
+msgid "Pointing and clicking"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:774
+msgid "Magnify part of the screen"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:779
+msgid "Make things easier to see"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:781
+msgid "High contrast"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:781
+msgid "Stronger edges and text"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:782
+msgid "Fades instead of slides and zooms"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:782
+msgid "Less motion"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:783
+msgid "Larger text"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:784
+msgid "Pointer size"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:785
+msgid "Always show scroll bars"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:786
+msgid "A beep when Caps Lock or Num Lock turns on or off"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:786
+msgid "Sound for lock keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:787 shell/cc-luma-view-devices.c:788
+msgid "Screen reader"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:788
+msgid "Reads out what’s on screen. Super Alt S turns it on or off."
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:798
+msgid "The whole screen"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:798
+msgid "The window"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:799
+msgid "See alerts as well as hear them"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:801
+msgid "Flash when the alert sound plays"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:804
+msgctxt "Visual alerts"
+msgid "Flash"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:805
+msgctxt "Button"
+msgid "Flash"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:805
+msgid "Try it"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:808
+msgid "Lets the volume go past 100%"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:808 shell/cc-luma-view-sound.c:217
+msgid "Over-amplification"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:812
+msgid "Keyboard help"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:814
+msgid "Appears when you tap a text field"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:814
+msgid "Screen keyboard"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:815
+msgid "Repeat keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:816
+msgid "Repeat when held"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
+#: shell/cc-luma-view-devices.c:838
+msgctxt "Speed"
+msgid "Fast"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
+#: shell/cc-luma-view-devices.c:838
+msgctxt "Speed"
+msgid "Slow"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:822
+msgid "Text cursor"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:823
+msgid "Blinking"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:826
+msgid "Typing assist"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:827
+msgid "Press Ctrl, then C, instead of both at once"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:827
+msgid "Sticky keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:828
+msgid "A key has to be held a moment to count"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:828
+msgid "Slow keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:829
+msgid "Bounce keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:829
+msgid "Ignores quick repeats of the same key"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:830
+msgid "Press Shift five times"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:830
+msgid "Turn these on from the keyboard"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:834
+msgid "Mouse and click help"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:836
+msgid "Mouse keys"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:836
+msgid "Move the pointer with the number pad"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:837
+msgid "Find the pointer"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:837
+msgid "Press Ctrl to show where it is"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:838
+msgid "Double-click speed"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:839
+msgid "Click assist"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:840
+msgid "Hold to right click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:840
+msgid "Press and hold the main button"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:841
+msgid "Clicks when the pointer rests"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:841
+msgid "Hover click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Keep it centred"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Move in proportion"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Push the view along"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:847
+msgid "Off · Super Alt = zooms in"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:851
+msgid "Magnification"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:852
+msgid "Follow the pointer"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:854
+msgid "Invert colors"
+msgstr ""
+
 #: shell/cc-luma-view-displays.c:152
 msgid "Both"
 msgstr ""
@@ -1823,10 +2104,6 @@ msgstr ""
 
 #: shell/cc-luma-view-sound.c:217
 msgid "Lets the volume go past 100%. Sound may distort."
-msgstr ""
-
-#: shell/cc-luma-view-sound.c:217
-msgid "Over-amplification"
 msgstr ""
 
 #: shell/cc-luma-view-sound.c:233
