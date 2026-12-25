@@ -44,7 +44,7 @@ image is signed with the AOSP test key, which the unlocked bootloader accepts.
 
 | What | Where |
 | --- | --- |
-| Kernel | [MT6878-mainline/linux](https://github.com/MT6878-mainline/linux) `12f2e9f0` plus [`patches/linux-mt6878`](../../../patches/linux-mt6878), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.0-luma-titan2e-m2-g7083190aafdc`. |
+| Kernel | [MT6878-mainline/linux](https://github.com/MT6878-mainline/linux) `12f2e9f0` plus [`patches/linux-mt6878`](../../../patches/linux-mt6878), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.0-luma-titan2e-m2-gbc8cc196b48d`. |
 | Initramfs | [`config/mobile/titan2e-initramfs/init`](../../../config/mobile/titan2e-initramfs/init) and the static BusyBox from Fedora `busybox-1.37.0-7.fc44`, built into the kernel. It boots the newest OSTree deployment on the card and counts its boots. |
 | Boot image | [`scripts/packages/build-titan2e-kernel.sh`](../../../scripts/packages/build-titan2e-kernel.sh): Android v4 boot image with an AVB hash footer, and the `titan2e-kernel-modules` RPM. |
 | Wi-Fi and Bluetooth drivers | MediaTek's MT6878 GPL drivers with [`packaging/titan2e-connsys`](../../../packaging/titan2e-connsys), built by [`scripts/packages/build-titan2e-connsys-modules.sh`](../../../scripts/packages/build-titan2e-connsys-modules.sh). |
