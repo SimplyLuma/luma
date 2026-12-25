@@ -27,7 +27,7 @@ pub fn transport(t: &mut quinn::TransportConfig) {
 }
 
 pub fn hello(device: &str, name: &str) -> wire::Hello {
-    wire::Hello { min_version: 1, max_version: wire::VERSION, features: 0, device: Text::new(device), name: Text::new(name) }
+    wire::Hello { min_version: 1, max_version: wire::VERSION, features: wire::FEATURE_TEXT_INPUT, device: Text::new(device), name: Text::new(name) }
 }
 
 pub struct Control {

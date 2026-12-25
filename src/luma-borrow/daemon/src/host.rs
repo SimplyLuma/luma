@@ -92,6 +92,8 @@ struct Session {
     title: String,
     keys: HashSet<u32>,
     buttons: HashSet<u32>,
+    /// The text field that wants an input method.
+    text: wire::TextInput,
 }
 
 struct Window {
@@ -269,7 +271,7 @@ impl Host {
         set_keymap(&seat, keymap);
         output.attach_window((t.window >> 32) as u32, t.window as u32, t.width as i32, t.height as i32);
         self.sessions.insert(luma_hop_net::keys::random(), Session { output, seat, n, device, conn: Some(conn), waiting: false, asked: Some(t.request), first: t.window,
-            app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new() });
+            app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new(), text: Default::default() });
         Ok(())
     }
 
@@ -279,6 +281,7 @@ impl Host {
         s.keys.drain().for_each(|k| s.seat.key(k, 0));
         s.buttons.drain().for_each(|b| s.seat.pointer_button(b, 0));
         s.seat.touch_cancel();
+        s.seat.pen(None, 0.0, 0.0, 0, 0.0, 0.0, 0, wl_seat::Contact::empty());
         s.seat.modifiers(0, 0, 0, 0);
         s.seat.keyboard_focus(None);
         s.seat.pointer_motion(None, 0.0, 0.0);
@@ -344,7 +347,7 @@ impl Host {
 
     /// The seat a viewer's hands are on: the session of the window named last.
     fn input(&mut self, conn: ConnId, e: InputEvent) {
-        let named = match &e { InputEvent::Focus { window } | InputEvent::TouchDown { window, .. } | InputEvent::Move { window, .. } => *window, _ => 0 };
+        let named = match &e { InputEvent::Focus { window } | InputEvent::TouchDown { window, .. } | InputEvent::Move { window, .. } | InputEvent::Pen { window, .. } => *window, _ => 0 };
         let target = self.mine(conn, named).map(|w| (w.session, w.proxy.clone()));
         if named != 0 && target.is_none() { return; }
         // Everything else goes to every session of this connection that has the focus or the pointer; Mutter knows which.
@@ -363,14 +366,20 @@ impl Host {
                 InputEvent::TouchUp { id } => seat.touch_up(*id),
                 InputEvent::TouchCancel => seat.touch_cancel(),
                 InputEvent::DismissPopups => seat.dismiss_popups(),
-                // Text input is offered once the viewer has an input method (FEATURE_TEXT_INPUT).
-                InputEvent::Commit { .. } | InputEvent::Preedit { .. } | InputEvent::Delete { .. } => {}
+                InputEvent::Commit { text } => seat.text_commit(plain(text)),
+                InputEvent::Preedit { text, begin, end } => seat.text_preedit(plain(text), *begin, *end),
+                InputEvent::Delete { before, after } => seat.text_delete(*before, *after),
+                InputEvent::Pen { x, y, pressure, tilt_x, tilt_y, eraser, contact, .. } =>
+                    seat.pen(w, fixed(*x), fixed(*y), *pressure as u32, *tilt_x as f64 / 100.0, *tilt_y as f64 / 100.0, *eraser as u32, wl_seat::Contact::from_bits_truncate(*contact as u32)),
             }
         }
     }
 
     fn session_of(&self, n: u32) -> Option<SessionId> { self.sessions.iter().find(|(_, s)| s.n == n).map(|(id, _)| *id) }
 }
+
+/// Wayland's strings end at a zero.
+fn plain(t: &Text<1000>) -> String { t.as_str().replace('\0', "") }
 
 fn set_keymap(seat: &wl_seat::LumaBorrowSeatV1, k: &wire::Keymap) {
     let Some(text) = crate::keymap::compile(k) else { return };
@@ -472,7 +481,8 @@ impl Dispatch<wl_window::LumaBorrowWindowV1, u32> for Host {
                 h.surfaces.insert(s, Surface { proxy: surface, window: *n, place: Place::default(), maps: HashMap::new(), new: None, damage: Vec::new(), shown: false });
             }
             wl_window::Event::Done { x, y, width, height, geometry_x, geometry_y, .. } => {
-                if h.sessions[&id].waiting { return; }
+                // Without any picture yet (the first one failed) there is no window to show; it comes with a later frame.
+                if h.sessions[&id].waiting || !w.surfaces.iter().any(|s| h.surfaces.get(s).is_some_and(|f| f.shown)) { return; }
                 if !open {
                     w.open = true;
                     let m = Control::WindowOpen(wire::WindowOpen { session: id, viewer: 0, window: *n, kind: w.kind, parent: w.parent, app_id: Text::new(&w.app_id), title: Text::new(&w.title) });
@@ -492,6 +502,7 @@ impl Dispatch<wl_window::LumaBorrowWindowV1, u32> for Host {
                 let state = wire::WindowState { window: *n, frame: 0, x, y, width: width.max(0) as u32, height: height.max(0) as u32, geometry_x, geometry_y, surfaces };
                 h.say(conn, FromHost::Frame { session: id, state, new });
             }
+            wl_window::Event::IdleInhibit { active } => if open { h.say(conn, FromHost::Say(Control::WindowAwake(wire::WindowAwake { window: *n, awake: active != 0 }))); },
             wl_window::Event::Closed => {
                 h.drop_window(*n, conn);
                 if !h.windows.values().any(|w| w.session == id && w.kind == wire::Kind::Toplevel) { h.end(&id, false); }
@@ -563,7 +574,26 @@ impl Dispatch<wl_seat::LumaBorrowSeatV1, u32> for Host {
         match e {
             wl_seat::Event::Cursor { shape } => h.say(conn, FromHost::Say(Control::Cursor(wire::Cursor { shape }))),
             wl_seat::Event::Drag { active } => h.say(conn, FromHost::Say(Control::Drag(wire::Drag { active: active != 0 }))),
-            _ => {}
+            wl_seat::Event::CursorPicture { fd, width, height, hotspot_x, hotspot_y, scale120 } => {
+                // At most what fits a message: 120 x 120.
+                let Some(m) = Some((width, height)).filter(|(w, h)| (1..=120).contains(w) && (1..=120).contains(h)).and_then(|_| map(fd, width, height, width * 4, u32::from_le_bytes(*b"AR24"))) else { return };
+                if let Ok(pixels) = wire::List::new(copy(&m, None).data) {
+                    h.say(conn, FromHost::Say(Control::CursorPicture(wire::CursorPicture { width: width as u16, height: height as u16, hotspot_x: hotspot_x as i16, hotspot_y: hotspot_y as i16, scale120: scale120 as u16, pixels })));
+                }
+            }
+            wl_seat::Event::TextInput { active, hint, purpose } => if let Some(s) = h.session_of(*n).and_then(|id| h.sessions.get_mut(&id)) {
+                (s.text.active, s.text.hint, s.text.purpose) = (active != 0, hint, purpose);
+                if active == 0 || s.text.window != 0 { let t = s.text.clone(); h.say(conn, FromHost::Say(Control::TextInput(t))); }
+            },
+            wl_seat::Event::TextPlace { window, x, y, width, height } => if let Some(s) = h.session_of(*n).and_then(|id| h.sessions.get_mut(&id)) {
+                s.text = wire::TextInput { window: window.data::<u32>().copied().unwrap_or(0), x, y, width, height, ..s.text.clone() };
+                let t = s.text.clone();
+                if t.active && t.window != 0 { h.say(conn, FromHost::Say(Control::TextInput(t))); }
+            },
+            wl_seat::Event::TextSurrounding { text, cursor, anchor } => {
+                // Too long for a message: the input method does without.
+                if text.len() <= 4000 { h.say(conn, FromHost::Say(Control::TextAround(wire::TextAround { text: Text::new(&text), cursor, anchor }))); }
+            }
         }
     }
 }

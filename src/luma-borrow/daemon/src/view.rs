@@ -446,7 +446,7 @@ impl Remote {
             match kind {
                 b'm' => <wire::Motion as wire::Wire>::get(&mut wire::Reader(body)).ok().map(|m| if mine(m.window) { self.input.motion(m); None } else { None }),
                 b'e' => <wire::InputEvent as wire::Wire>::get(&mut wire::Reader(body.get(4..)?)).ok().map(|e| {
-                    let w = match &e { wire::InputEvent::Focus { window } | wire::InputEvent::TouchDown { window, .. } | wire::InputEvent::Move { window, .. } => *window, _ => 0 };
+                    let w = match &e { wire::InputEvent::Focus { window } | wire::InputEvent::TouchDown { window, .. } | wire::InputEvent::Move { window, .. } | wire::InputEvent::Pen { window, .. } => *window, _ => 0 };
                     if mine(w) { self.input.event(e); }
                     None
                 }),

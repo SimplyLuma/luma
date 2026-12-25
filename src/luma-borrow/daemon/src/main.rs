@@ -47,11 +47,18 @@ fn paths() -> Paths {
             config: env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("luma-borrow") }
 }
 
-/// Mutter looks at the group of the process that connects: connect, then give the group up for good.
-fn mutter(p: &Paths) -> std::io::Result<std::os::unix::net::UnixStream> {
+type Stream = std::io::Result<std::os::unix::net::UnixStream>;
+
+/// Mutter, Connect Sync (through the bus) and luma-hop-auth know this program by the group it connects with: connect
+/// to all of them, then give the group up for good, before anything is read from anybody.
+fn doors(p: &Paths) -> (Stream, Stream) {
+    use std::os::unix::net::UnixStream;
+    let address = dev("DBUS_SESSION_BUS_ADDRESS").and_then(|a| Some(PathBuf::from(a.strip_prefix("unix:path=")?.split(',').next()?)));
+    let bus = UnixStream::connect(address.unwrap_or_else(|| p.runtime.join("bus")));
+    if let Err(e) = auth::open_door() { eprintln!("luma-borrowd: {e}; no password can be checked"); }
     let name = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
     let ok = name.strip_prefix("wayland-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric()));
-    let s = if ok { std::os::unix::net::UnixStream::connect(p.runtime.join(name)) } else { Err(std::io::ErrorKind::InvalidInput.into()) };
+    let wayland = if ok { UnixStream::connect(p.runtime.join(name)) } else { Err(std::io::ErrorKind::InvalidInput.into()) };
     // SAFETY: plain calls, before any thread.
     unsafe {
         let g = libc::getgid();
@@ -59,21 +66,21 @@ fn mutter(p: &Paths) -> std::io::Result<std::os::unix::net::UnixStream> {
         libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
     }
-    s
+    (wayland, bus)
 }
 
 fn main() {
     let paths = paths();
-    let stream = mutter(&paths);
+    let doors = doors(&paths);
     if secure() {
         // For the libraries and for luma-borrow-view.
         std::env::set_var("XDG_RUNTIME_DIR", &paths.runtime);
         std::env::set_var("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", paths.runtime.display()));
         for v in ["RUST_LOG", "DBUS_SYSTEM_BUS_ADDRESS"] { std::env::remove_var(v); }
     }
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn,quinn=warn")).format_timestamp(None).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn,quinn=warn,tracing=warn")).format_timestamp(None).init();
     if !feature() { log::info!("the feature is off"); return; }
-    let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, stream));
+    let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, doors));
     if let Err(e) = r { log::error!("{e}"); std::process::exit(1); }
 }
 
@@ -91,8 +98,9 @@ struct Main {
     on: bool,
 }
 
-async fn run(paths: Paths, stream: std::io::Result<std::os::unix::net::UnixStream>) -> Result<(), String> {
-    let session = zbus::Connection::session().await.map_err(|e| e.to_string())?;
+async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String> {
+    let bus = bus.and_then(|b| { b.set_nonblocking(true)?; tokio::net::UnixStream::from_std(b) }).map_err(|e| format!("the session bus: {e}"))?;
+    let session = zbus::connection::Builder::unix_stream(bus).build().await.map_err(|e| format!("the session bus: {e}"))?;
     let system = zbus::Connection::system().await.ok();
     let grants = Arc::new(Grants::open(paths.state.join("grants.json")));
     let switch = paths.config.join("off");

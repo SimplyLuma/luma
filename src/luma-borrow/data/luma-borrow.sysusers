@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nobody is a member: /usr/libexec/luma-borrowd is setgid to it, and Mutter, Connect Sync and luma-hop-auth know it by that.
+g luma-borrow -

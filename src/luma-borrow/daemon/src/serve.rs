@@ -138,6 +138,27 @@ struct Out {
     pace: HashMap<SessionId, Pace>,
 }
 
+impl Out {
+    /// From the moment the host has a session, before any window opened: a first picture that failed in Mutter comes
+    /// again only when it is asked for.
+    fn paced(&mut self, session: SessionId, now: Instant) { self.pace.entry(session).or_insert(Pace { last: now, active: now, mhz: 60_000 }); }
+
+    /// The sessions whose next frame is due. Only states the viewer hasn't shown hold one back: a frame that brought
+    /// nothing, or never came, doesn't.
+    fn due(&mut self, now: Instant, rtt: Duration) -> Vec<SessionId> {
+        let mut due = Vec::new();
+        for (id, p) in self.pace.iter_mut() {
+            let hz = p.mhz as f64 / 1000.0;
+            let out: usize = self.states.iter().filter(|(w, _)| self.window_of.get(w) == Some(id)).map(|(_, s)| s.len()).max().unwrap_or(0);
+            if out >= ((1.0 + rtt.as_secs_f64() * hz) as usize).clamp(1, 8) { continue; }
+            // Awake while something moves; an app at rest is asked ten times a second.
+            let gap = if now - p.active < Duration::from_secs(1) { Duration::from_secs_f64(0.9 / hz) } else { Duration::from_millis(100) };
+            if now - p.last >= gap { p.last = now; due.push(*id); }
+        }
+        due
+    }
+}
+
 struct Pace { last: Instant, active: Instant, mhz: u32 }
 
 struct Serve<'a> {
@@ -284,12 +305,10 @@ impl<'a> Serve<'a> {
         match m {
             FromHost::Say(Control::WindowOpen(w)) => {
                 self.out.window_of.insert(w.window, w.session);
-                let now = Instant::now();
-                self.out.pace.entry(w.session).or_insert(Pace { last: now, active: now, mhz: 60_000 });
                 lane.say(&Control::WindowOpen(w)).await
             }
             FromHost::Say(m) => {
-                if let Control::SessionState(s) = &m { self.out.pace.remove(&s.session); }
+                match &m { Control::SessionState(s) => { self.out.pace.remove(&s.session); } Control::Shown(s) => self.out.paced(s.session, Instant::now()), _ => {} }
                 lane.say(&m).await
             }
             FromHost::SurfaceGone(s) => { self.out.surfaces.remove(&s); Ok(()) }
@@ -370,16 +389,30 @@ impl<'a> Serve<'a> {
         if self.out.states.values().flatten().any(|s| now - s.1 > SHOWN) { log::info!("no FrameShown for 5 s"); self.wait(true).await; return; }
         let stats = self.conn.conn.stats().path;
         if self.unacked.load(Relaxed) > (stats.cwnd / 2).max(32 * 1024) { return; }
-        let mut due = Vec::new();
-        for (id, p) in self.out.pace.iter_mut() {
-            let hz = p.mhz as f64 / 1000.0;
-            let out: usize = self.out.states.iter().filter(|(w, _)| self.out.window_of.get(w) == Some(id)).map(|(_, s)| s.len()).max().unwrap_or(0);
-            if out >= ((1.0 + stats.rtt.as_secs_f64() * hz) as usize).clamp(1, 8) { continue; }
-            // Awake while something moves; an app at rest is asked ten times a second.
-            let gap = if now - p.active < Duration::from_secs(1) { Duration::from_secs_f64(0.9 / hz) } else { Duration::from_millis(100) };
-            if now - p.last >= gap { p.last = now; due.push(*id); }
-        }
+        let due = self.out.due(now, stats.rtt);
         for session in due { self.host(ToHost::FrameDone { conn: self.id, session }).await; }
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture that failed in Mutter is owed and comes with a later frame_done: silence here would freeze the window.
+    #[test]
+    fn a_picture_that_never_came_is_asked_for_again() {
+        let (mut out, start, rtt) = (Out::default(), Instant::now(), Duration::from_millis(20));
+        let id = [7; 16];
+        out.paced(id, start);
+        // The first one failed: no window, no state. Asked at the refresh for a second, then ten times a second.
+        let asked = (1..=3000).filter(|ms| !out.due(start + Duration::from_millis(*ms), rtt).is_empty()).count();
+        assert!((60..90).contains(&asked), "{asked} times in 3 s");
+        // A later one failed: nothing is out, so nothing holds the next one back.
+        out.window_of.insert(1, id);
+        out.states.insert(1, VecDeque::new());
+        assert_eq!(out.due(start + Duration::from_millis(3200), rtt), vec![id]);
+        // States the viewer hasn't shown do.
+        out.states.get_mut(&1).unwrap().extend((0..2).map(|f| (f, start, vec![])));
+        assert!(out.due(start + Duration::from_millis(3400), rtt).is_empty());
+    }
+}
