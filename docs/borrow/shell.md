@@ -16,6 +16,9 @@ draws the edge for that window and no other, and logs a process that only says s
 
 `Wake(session)` wakes the host and resumes; until then the cover says "Waking". `why` is a key of the session.
 
+**Where a borrowed window is** the Shell says with `Placed(session, window, frame, area)`: a Wayland client cannot know its place,
+and the app's menus have to open to the free side. In the window's own coordinates the work area is `area` minus the frame's `x` and `y`.
+
 **What `luma-borrowd` asks the host's Shell**, on `org.gnome.Shell`, `/org/projectluma/BorrowShell`, interface
 `org.projectluma.BorrowShell1`. Only the owner of `org.projectluma.Borrow1` gets an answer; the object exists only while
 that name does. A locked computer answers with nothing.
@@ -32,7 +35,7 @@ coordinates).
 
 Hop shows another device; a person moves a window there, on over the edge of Hop, and lets go.
 
-1. The button is held and the pointer is 24 px outside the picture: `luma-hop-viewer` calls `PullOut` of **its** Shell.
+1. The left button alone is held and the pointer is 24 px outside the picture: `luma-hop-viewer` calls `PullOut` of **its** Shell.
 2. The Shell asks `DragOut(device)`. `luma-borrowd` passes it to the host's `luma-borrowd`, that one to its Shell.
    Empty is the usual answer (a selection, a scroll bar): nothing happens, on neither side.
 3. The host's Shell ends the move, puts the window back and draws a dashed outline in its place. The viewer's Shell takes
@@ -56,4 +59,6 @@ On the viewer's, for the owner of `org.projectluma.Hop`:
 
 | Method | |
 |---|---|
-| `PullOut(device s, options a{sv}) -> b` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels. True: the pointer is the Shell's now; send no release to the host until the next press or until the pointer is back |
+| `PullOut(device s, options a{sv}) -> outcome s` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels; `touch b`. The answer comes when it is over: `nothing` (go on as if nothing had been asked), `gone` (release the button there: here it was let go or taken back), `back` (the pointer is over the picture again with the button down, and the window moves on with it) |
+
+Until the answer the viewer sends no release for that button, also when it loses the keyboard: the Shell has the pointer.
