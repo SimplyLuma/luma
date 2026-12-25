@@ -42,6 +42,10 @@ pub struct Shared {
 
 pub struct Invite { pub device: String, pub window: u64, pub answer: tokio::sync::oneshot::Sender<Result<(), Problem>> }
 
+/// LUMA_BORROW_TRACE, in a rig: what happens when, by the clock luma-borrow-view's trace uses.
+macro_rules! trace { ($($a:tt)*) => { if tracing() { eprintln!("HOST t={} {}", boottime().as_micros(), format_args!($($a)*)); } } }
+fn tracing() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| crate::dev("LUMA_BORROW_TRACE").is_some()) }
+
 /// Why a connection ends; said to the other side in `Goodbye`.
 type End = Problem;
 
@@ -314,6 +318,7 @@ impl<'a> Serve<'a> {
         let (todo, ack) = self.input.take(p);
         let _ = self.conn.send_datagram(Datagram::InputAck(wire::InputAck { sequence: ack }).encode());
         if !may { return; }
+        if !todo.is_empty() { trace!("input {ack} rtt {}", self.conn.conn.rtt().as_micros()); }
         let now = Instant::now();
         self.out.pace.values_mut().for_each(|p| p.active = now);
         for t in todo {
@@ -324,6 +329,7 @@ impl<'a> Serve<'a> {
     fn shown(&mut self, window: u32, frame: u32) {
         let Some(states) = self.out.states.get_mut(&window) else { return };
         let Some(at) = states.iter().position(|s| s.0 == frame) else { return };
+        trace!("shown {frame} of {}", states.len());
         let (_, _, surfaces) = states.drain(..=at).last().unwrap();
         for (s, f) in surfaces { if let Some(d) = self.out.surfaces.get_mut(&s) { d.encoder.get_mut().unwrap().shown(f); } }
     }
@@ -389,6 +395,7 @@ impl<'a> Serve<'a> {
         wire::Wire::put(&head, &mut data);
         data.extend_from_slice(coded.data);
         (d.frame, d.size) = (frame, (width, height));
+        trace!("picture {frame} input {input} bytes {} unacked {} cwnd {}", data.len(), self.unacked.load(Relaxed), self.conn.conn.stats().path.cwnd);
         let mut s = self.conn.open_uni(line::PIXELS).await.map_err(|_| Problem::HostFailed)?;
         let (unacked, n) = (self.unacked.clone(), data.len() as u64);
         unacked.fetch_add(n, Relaxed);
@@ -417,7 +424,7 @@ impl<'a> Serve<'a> {
         let stats = self.conn.conn.stats().path;
         if self.unacked.load(Relaxed) > (stats.cwnd / 2).max(32 * 1024) { return; }
         let due = self.out.due(now, stats.rtt);
-        for session in due { self.host(ToHost::FrameDone { conn: self.id, session }).await; }
+        for session in due { trace!("frame_done"); self.host(ToHost::FrameDone { conn: self.id, session }).await; }
     }
 }
 

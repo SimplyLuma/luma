@@ -164,7 +164,7 @@ def lock():
     seat("pc", "lock-session"); until("the pc locks", lambda: root("pc", "loginctl show-session $(loginctl show-user tester -p Display --value) -p LockedHint") == "LockedHint=yes")
     time.sleep(1); w = shown("One"); n = len(said("One", "text")); hands("surface", "click", w["x"] + 300, w["y"] + 330, "type", "locked")
     until("a locked pc goes on working for the surface", lambda: len(said("One", "text")) >= n + 6); shot("pc", "pc-locked"); assert states("surface") == ["shown"]
-    seat("pc", "unlock-session")
+    seat("pc", "unlock-session"); hands("pc", "move", 640, 400, "move", 660, 420)
 
 
 def lost_compositor():
@@ -206,7 +206,7 @@ def others(after):
 def ends():
     """Every way a window ends while it is borrowed, alone and with company."""
     if shown("One"): call("surface", "GiveBack", session("surface")); until("nothing is borrowed", lambda: not states("pc"), quiet=True)
-    for extra in ("", "dialog", "second", "popup"):
+    for extra in os.environ.get("ENDS", ",dialog,second,popup").split(","):
         for how in ("closed there", "killed", "ended", "part", "given back", "luma-borrowd killed"):
             name = f"{how}{extra and ' with a ' + extra}"
             if how == "part" and extra not in ("dialog", "second") or how == "closed there" and extra == "dialog": continue
@@ -215,7 +215,10 @@ def ends():
             borrow(w); until(f"{name}: on the surface", lambda: shown("One"), quiet=True); time.sleep(.8)
             if extra == "dialog": until(f"{name}: the dialog too", lambda: any(x["title"] == "A question" for x in rows("surface")), quiet=True)
             if extra == "popup": shot("surface", "popup")
-            if how == "closed there": x = shown("One"); hands("surface", "click", x["x"] + x["w"] - 24, x["y"] + 22)
+            if how == "closed there":
+                x = shown("One")
+                # With a menu open the first click only closes the menu, as it does at home.
+                for _ in range(1 + (extra == "popup")): hands("surface", "click", x["x"] + x["w"] - 24, x["y"] + 22); time.sleep(.5)
             elif how == "killed": root("pc", "systemctl --user -M tester@ kill -s KILL rig-One")
             elif how == "ended": stop("One")
             elif how == "part": root("pc", "systemctl --user -M tester@ kill -s USR1 rig-One")

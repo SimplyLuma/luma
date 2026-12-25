@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The picture of a window in the hand: a PNG another computer sent, as RGBA for the Shell. Reads all of stdin, writes
 //! width and height (u32, little endian) and the pixels. Before the first byte is read the process gives up everything
-//! but reading, writing and ending (seccomp strict), so all its memory is there before.
+//! but reading, writing and ending (seccomp), so all its memory is there before.
 use std::alloc::{GlobalAlloc, Layout};
 use std::io::{Read, Write};
 use std::ptr::null_mut;
@@ -37,11 +37,23 @@ unsafe impl GlobalAlloc for Arena {
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { let p = self.alloc(l); if !p.is_null() { p.write_bytes(0, l.size()); } p }
 }
 
-fn end(code: i32) -> ! {
-    // SAFETY: the only way to end that is left: exit_group isn't allowed any more.
-    unsafe { libc::syscall(libc::SYS_exit, code); }
-    unreachable!()
+/// From here on read, write and exit, everything else ends the process.
+fn lock_in() -> bool {
+    use libc::{sock_filter as Op, BPF_ABS, BPF_JEQ, BPF_JMP, BPF_K, BPF_LD, BPF_RET, BPF_W};
+    const ARCH: u32 = if cfg!(target_arch = "x86_64") { 0xc000_003e } else if cfg!(target_arch = "aarch64") { 0xc000_00b7 } else { panic!("which one?") };
+    let op = |code, jt, jf, k| Op { code: code as u16, jt, jf, k };
+    let load = |k| op(BPF_LD | BPF_W | BPF_ABS, 0, 0, k);
+    let end = |k| op(BPF_RET | BPF_K, 0, 0, k);
+    let mut f = vec![load(4), op(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, ARCH), end(libc::SECCOMP_RET_KILL_PROCESS), load(0)];
+    for n in [libc::SYS_read, libc::SYS_write, libc::SYS_exit_group, libc::SYS_rt_sigreturn] { f.extend([op(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, n as u32), end(libc::SECCOMP_RET_ALLOW)]); }
+    f.push(end(libc::SECCOMP_RET_KILL_PROCESS));
+    let p = libc::sock_fprog { len: f.len() as u16, filter: f.as_mut_ptr() };
+    // SAFETY: plain calls; the kernel copies the filter.
+    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &p as *const _) == 0 }
 }
+
+/// Without anything that runs at the end of a program.
+fn end(code: i32) -> ! { unsafe { libc::_exit(code) } }
 
 fn decode(data: &[u8], out: &mut Vec<u8>) -> Option<(u32, u32)> {
     let mut d = png::Decoder::new_with_limits(std::io::Cursor::new(data), png::Limits { bytes: 16 * 1024 * 1024 });
@@ -58,8 +70,7 @@ fn main() {
     let mut data = Vec::with_capacity(INPUT);
     let mut out = Vec::with_capacity(8 + (SIDE * SIDE * 4) as usize);
     let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
-    // SAFETY: plain calls.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_STRICT) != 0 } { std::process::exit(3); }
+    if !lock_in() { end(3); }
     let mut piece = [0; 64 * 1024];
     loop {
         match stdin.read(&mut piece) { Ok(0) => break, Ok(n) if data.len() + n <= INPUT => data.extend_from_slice(&piece[..n]), _ => end(1) }

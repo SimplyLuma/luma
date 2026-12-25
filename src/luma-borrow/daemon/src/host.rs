@@ -164,6 +164,8 @@ pub struct Host {
     /// Every session has its own seat in Mutter, the viewer has one pair of hands: the session its pointer is in, and
     /// the one its keys go to.
     hands: HashMap<ConnId, Hands>,
+    /// Where the pointer was last, by connection.
+    at: HashMap<ConnId, (u32, f64, f64)>,
     table: watch::Sender<Vec<Info>>,
 }
 
@@ -177,7 +179,7 @@ impl Mutter {
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
         conn.display().get_registry(&qh, ());
-        let mut host = Host { qh, manager: None, sessions: BTreeMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), conns: HashMap::new(), hands: HashMap::new(), table };
+        let mut host = Host { qh, manager: None, sessions: BTreeMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), conns: HashMap::new(), hands: HashMap::new(), at: HashMap::new(), table };
         queue.roundtrip(&mut host).map_err(|e| e.to_string())?;
         Ok(host.manager.is_some().then_some(Mutter { conn, queue, host }))
     }
@@ -241,6 +243,7 @@ impl Host {
                 let Some(id) = self.mine(conn, at.window).map(|w| w.session) else { return };
                 self.point(conn, Some(id));
                 if let Some((w, s)) = self.mine(conn, at.window).map(|w| (w, &self.sessions[&w.session])) { s.seat.pointer_motion(Some(&w.proxy), fixed(at.x), fixed(at.y)); }
+                self.at.insert(conn, (at.window, fixed(at.x), fixed(at.y)));
             }
             ToHost::Input { conn, what } => self.input(conn, what),
             ToHost::Keymap { conn, keymap } => for s in self.sessions.values().filter(|s| s.conn == Some(conn)) { set_keymap(&s.seat, &keymap); },
@@ -263,6 +266,7 @@ impl Host {
             ToHost::Gone { conn } => {
                 self.conns.remove(&conn);
                 self.hands.remove(&conn);
+                self.at.remove(&conn);
                 let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn)).map(|(id, _)| *id).collect();
                 for id in ids {
                     let why = if self.sessions[&id].waiting { self.sessions[&id].why } else { wire::Why::Line };
@@ -404,8 +408,12 @@ impl Host {
         let target = self.mine(conn, named).map(|w| (w.session, w.proxy.clone()));
         if named != 0 && target.is_none() { return; }
         match &e {
-            InputEvent::Leave => self.point(conn, None),
-            InputEvent::Move { .. } => self.point(conn, target.as_ref().map(|t| t.0)),
+            InputEvent::Leave => { self.at.remove(&conn); self.point(conn, None) }
+            InputEvent::Move { window, x, y } => { self.at.insert(conn, (*window, fixed(*x), fixed(*y))); self.point(conn, target.as_ref().map(|t| t.0)) }
+            // A menu that a click closed leaves the pointer in no window until it moves (Mutter): the next click counts too.
+            InputEvent::Button { down: true, .. } => if let Some((w, x, y)) = self.at.get(&conn).copied() {
+                if let Some((w, s)) = self.mine(conn, w).map(|w| (w, &self.sessions[&w.session])) { if !s.waiting && s.buttons.is_empty() { s.seat.pointer_motion(Some(&w.proxy), x, y); } }
+            },
             InputEvent::Focus { .. } => self.focus(conn, target.as_ref().map(|t| t.0)),
             _ => {}
         }
