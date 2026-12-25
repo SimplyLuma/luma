@@ -1210,8 +1210,8 @@ msgstr "Zastosować zmiany?"
 
 #: shell/cc-luma-view-displays.c:214
 #, c-format
-msgid "Keep these settings? Going back in %d s"
-msgstr "Zachować? Powrót za %d s"
+msgid "Reverts in %d s"
+msgstr "Powrót za %d s"
 
 #: shell/cc-luma-view-displays.c:216
 msgid "Revert"

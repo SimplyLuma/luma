@@ -42,6 +42,13 @@ class SettingsDisplaysPage(unittest.TestCase):
         self.assertIn('"Landscape", C_("Display rotation", "Landscape"), "Portrait right", _("Portrait right")', added)
         self.assertIn('"join", C_("Displays", "Join"), "mirror", C_("Displays", "Mirror")', added)
 
+    def test_the_countdown_fits_a_phone(self):
+        # A chip is ellipsized at its end, and 360 px leave about 16 characters beside Revert and Keep.
+        catalog = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
+        polish = re.search(r'^msgid "Reverts in %d s"\nmsgstr "(.+)"$', catalog, re.M).group(1)
+        self.assertIn(("Reverts in %d s", True), self.texts)
+        self.assertLessEqual(len(polish % 15), 16)
+
 
 if __name__ == "__main__":
     unittest.main()
