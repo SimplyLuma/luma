@@ -36,6 +36,15 @@ Dialogs always follow their parent.
 session instead of the compositor (GTK's `inhibit`, portals) are not seen here; neither is sleep: `luma-borrowd`
 holds logind's lock.
 
+**Screen.** The application of a borrowed window is on none of this computer's monitors, and there may not be one.
+Toolkits take a window on no `wl_output` for hidden (WebKit then stops drawing), so that client gets one more
+`wl_output`, `BORROW-1`, with the viewer's scale and refresh rate (`create_output`, `set_mode`) and the size of its work
+area (`set_work_area`; 1920x1080 until that comes), as long as it has a borrowed window (`meta-borrow-screen.c`). Nobody
+else sees it. So `set_work_area` right after `window`.
+
+**Places.** A dialog is in the middle of its parent, inside the viewer's work area; a menu fits around its parent in it.
+When a menu closes under the pointer, the pointer is on what was below without a new `pointer_motion`.
+
 **What nobody else pays:** all hooks test `meta_borrow_active` or `window->borrow` first, both zero.
 
 Order on the wire to `luma-borrowd`: `window`, `title`, `app_id`, `size_limits`, then per state: `surface`, `shm_buffer`
