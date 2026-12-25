@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Two Luma computers in two VMs with a line between them: real sign-in, SELinux enforcing, a compositor that asks for the
 # setgid group, luma-hop-auth, Connect Sync against its tests' Hub, luma-borrow-view.
-#   vms.sh up | install | account | line clean|bad|cut | do pc|surface CMD (as the person) | root pc|surface CMD
+#   vms.sh up | install | account | line clean|cut | do pc|surface CMD (as the person) | root pc|surface CMD
 #          | shot pc|surface FILE | down
 # Needs in $V: key, base.qcow2 (a Luma image, only read), share/ (rpm/*.rpm, files/ laid over /, sync-tests/).
 set -u
@@ -25,7 +25,7 @@ case "${1:-}" in
         -netdev user,id=n,hostfwd=tcp:127.0.0.1:$(port $m)-:22 -device virtio-net-pci,netdev=n,mac=52:54:00:77:01:0$n \
         -netdev socket,id=p,$side=127.0.0.1:2303 -device virtio-net-pci,netdev=p,mac=52:54:00:77:02:0$n \
         -virtfs local,path="$V/share",mount_tag=w,security_model=none,readonly=on \
-        -device virtio-vga -device virtio-tablet-pci -device virtio-keyboard-pci -device virtio-multitouch-pci -display none \
+        -device virtio-vga -device virtio-tablet-pci -device virtio-keyboard-pci -display none \
         -audiodev none,id=a -device intel-hda -device hda-output,audiodev=a \
         -serial file:$m/serial.log -qmp unix:$m/qmp,server,nowait -daemonize -pidfile $m/pid </dev/null || exit 1
     done
@@ -39,9 +39,10 @@ case "${1:-}" in
     person pc python3 /var/w/joined.py hub; person surface python3 /var/w/joined.py door; sleep 2
     person pc python3 /var/w/joined.py first && T=200 person surface python3 /var/w/joined.py second "$(person pc cat /home/tester/.rig/words)" ;;
   line)
+    # The image has no tc: a line that is slow or loses packets is rig.sh's business.
     for m in pc surface; do
-      case ${2:-} in clean) q=true ;; bad) q="tc qdisc add dev \$i root netem delay 40ms loss 2% rate 5mbit limit 200" ;; cut) q="tc qdisc add dev \$i root netem loss 100%" ;; *) exit 2 ;; esac
-      root $m "i=\$(cat /run/line); tc qdisc del dev \$i root 2>/dev/null; $q" || exit 1
+      case ${2:-} in clean) q=true ;; cut) q="nft add table inet rig; nft add chain inet rig in '{ type filter hook input priority -300; }'; nft add rule inet rig in iifname \$i drop" ;; *) exit 2 ;; esac
+      root $m "i=\$(cat /run/line); nft delete table inet rig 2>/dev/null; $q" || exit 1
     done ;;
   do) shift; person "$@" ;;
   root) shift; root "$@" ;;

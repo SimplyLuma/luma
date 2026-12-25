@@ -82,6 +82,8 @@ impl Line {
         if n != self.heard { (self.heard, self.at) = (n, Instant::now()); }
         self.at.elapsed() > SILENT
     }
+    /// Not a word for a moment. Alone it means nothing; with a new address from the other side, its program is another.
+    pub fn quiet(&self) -> bool { self.at.elapsed() > Duration::from_secs(3) }
     /// Late enough to say so.
     pub fn slow(&self) -> bool { self.conn.rtt() > Duration::from_millis(250) || self.at.elapsed() > Duration::from_secs(3) }
 }

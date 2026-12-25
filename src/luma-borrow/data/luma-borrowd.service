@@ -7,6 +7,9 @@ ConditionPathExists=|/usr/lib/luma/features.d/borrow
 ConditionPathExists=|/etc/luma/features.d/borrow
 After=graphical-session.target
 PartOf=graphical-session.target
+# It ends when Mutter's connection does: only a new start has the group to connect again. The windows are home by then,
+# and it must never give up for good.
+StartLimitIntervalSec=0
 
 [Service]
 # Setgid luma-borrow: NoNewPrivileges=, and every option that implies it, would take the group away. It gives the group

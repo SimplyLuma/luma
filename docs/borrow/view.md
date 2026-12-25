@@ -19,6 +19,9 @@ One packet is one message of at most 128 KiB: `u8 kind`, body as in the wire cra
 | `m` | `Motion` | The newest position only counts |
 | `e` | `u32 time_ms`, `InputEvent` | In order; `luma-borrowd` numbers and repeats them |
 
+After a break the host opens every window again. The view keeps its windows, so `luma-borrowd` passes a `WindowOpen` on once
+only, and `WindowClosed` for what closed meanwhile. Frame numbers go on rising.
+
 `luma-borrowd` checks sizes (`length`, the 64 KiB packet) and passes everything on. It never looks into pictures.
 A frame whose stream was reset is never given to the view. The view ends when the socket closes, and its windows with
 it; when the view ends first, the session is *waiting*.

@@ -25,7 +25,7 @@ def call(m, method, *a): return do(m, *B, f"org.projectluma.Borrow1.{method}", *
 def prop(m, name): return do(m, *B, "org.freedesktop.DBus.Properties.Get", "org.projectluma.Borrow1", name)
 def states(m): return re.findall(r"'state': <'(\w+)'>", prop(m, "Sessions"))
 def session(m): return re.search(r"'session': <'(\w+)'>", prop(m, "Sessions"))[1]
-def failed(m, request): return re.findall(rf"request {request}: ([\w-]+)", root(m, "journalctl -b --no-pager -t luma-borrowd -o cat | tail -40"))
+def failed(m, request): return re.findall(rf"request {request}: ([\w-]+)", root(m, f"journalctl -b --no-pager -t luma-borrowd -o cat --since -{int(time.time() - start) + 1}s | tail -40"))
 def log(name):
     out = []
     for l in do("pc", "cat", f"/run/user/1000/{name}.log", check=False).splitlines():
@@ -47,6 +47,7 @@ def until(what, f, seconds=20):
 
 
 def app(name, *more):
+    root("pc", f"systemctl --user -M tester@ stop rig-{name} 2>/dev/null; true")
     do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", "python3", "/var/w/app.py", name, f"/run/user/1000/{name}.log", *more)
     return until(f"{name} runs on the pc", lambda: next((w for w in rows("pc") if w["title"] == name), None))
 def shown(title): return next((w for w in rows("surface") if w["title"] == title and w["tag"].startswith("borrow:")), None)
@@ -80,14 +81,120 @@ def typing():
     time.sleep(.6); shot("surface", "typed")
 
 
+def pick(entry):
+    """The menu of the app, by hand: a popup of a borrowed window."""
+    w = shown("One"); hands("surface", "click", w["x"] + w["w"] - 128, w["y"] + 22); time.sleep(.8)
+    if entry == 1: shot("surface", "menu")
+    hands("surface", *sum((["key", "down"] for _ in range(entry - 1)), []), "key", "ret")
+
+
 def menu():
-    w = shown("One"); hands("surface", "click", w["x"] + w["w"] - 128, w["y"] + 24); time.sleep(1); shot("surface", "menu")
-    n = len(rows("surface"))
-    hands("surface", "key", "down", "key", "ret")
-    until("an entry of the menu was picked", lambda: said("One", "picked"))
+    pick(1); until("an entry of the menu was picked", lambda: said("One", "picked"))
 
 
-STEPS = [first, typing, menu]
+def dialog():
+    if not shown("One"): borrow(next(x for x in rows("pc") if x["title"] == "One")); until("borrowed again", lambda: shown("One")); time.sleep(1)
+    pick(3); until("the dialog opened on the pc, its window is on the surface", lambda: said("One", "dialog"))
+    d = until("it is on the surface, over its window", lambda: next((w for w in rows("surface") if w["title"] == "A question" and w["parent"]), None))
+    time.sleep(.6); shot("surface", "dialog")
+    hands("surface", "click", d["x"] + d["w"] / 2, d["y"] + d["h"] - 60)
+    until("its button works", lambda: said("One", "yes")); until("and it closed there", lambda: not any(w["title"] == "A question" for w in rows("surface")))
+
+
+def second_window():
+    pick(2); w = until("a new window of the app comes along", lambda: shown("One two"))
+    assert not any(x["title"] == "One two" and not x["hidden"] for x in rows("pc")), "it opened on the pc"
+    assert states("surface") == ["shown"], "one session"
+    hands("surface", "click", w["x"] + w["w"] - 24, w["y"] + 22); until("closed from there", lambda: said("One", "closed") and not shown("One two"))
+
+
+def touch():
+    w = shown("One"); root("surface", f"python3 /var/w/finger.py {w['x'] + 200} {w['y'] + 100}")
+    t = until("a finger is a finger in the app", lambda: said("One", "touch"))[-1]
+    assert abs(t["x"] - 200) < 4 and abs(t["y"] - 54) < 4, t
+    root("surface", f"python3 /var/w/finger.py {w['x'] + 200} {w['y'] + 100} {w['x'] + 400} {w['y'] + 120}")
+    d = until("it drags", lambda: said("One", "dragged") and [x for x in said("One", "dragged") if x["x"] > 150])[-1]
+    assert abs(d["x"] - 200) < 12, d
+
+
+def second_session():
+    w = app("Two", "long"); borrow(w)
+    until("a second app without a password", lambda: shown("Two")); until("two sessions", lambda: states("surface") == ["shown"] * 2)
+    # After a finger Mutter wants a click before it gives the wheel to any window, its own computer's too.
+    w = shown("Two"); hands("surface", "click", w["x"] + 300, w["y"] + 300); root("surface", "python3 /var/w/finger.py wheel 6; python3 /var/w/finger.py wheel -8")
+    until("the wheel scrolls it", lambda: (said("Two", "scrolled") or [{"to": 0}])[-1]["to"] > 20 or max([x["to"] for x in said("Two", "scrolled")] or [0]) > 100); time.sleep(.8); shot("surface", "two")
+    n = len(said("One", "text")); p = len(said("One", "press")); hands("surface", "click", w["x"] + 300, w["y"] + 300, "type", "xyz"); until("keys go to the one that is clicked", lambda: said("Two", "text")); assert (len(said("One", "text")), len(said("One", "press"))) == (n, p), "the other window heard it too"
+    sid = next(re.search(r"'session': <'(\w+)'>", x)[1] for x in re.findall(r"\{[^{}]*\}", prop("surface", "Sessions")) if "RigTwo" in x or "'Two'" in x)
+    call("surface", "GiveBack", sid)
+    until("given back alone", lambda: states("surface") == ["shown"] and not shown("Two")); until("on the pc again", lambda: any(x["title"] == "Two" and not x["hidden"] for x in rows("pc")))
+
+
+def resize():
+    w = shown("One"); hands("surface", "click", w["x"] + w["w"] - 57, w["y"] + 22)
+    until("maximised: the app draws at the new size", lambda: shown("One")["max"] and said("One", "size")[-1]["w"] > 1200); time.sleep(.7); shot("surface", "maximised")
+    m = shown("One"); hands("surface", "click", m["x"] + m["w"] - 57, m["y"] + 22); until("and back", lambda: said("One", "size")[-1]["w"] == 700)
+
+
+def goes_on(words):
+    """Without a click: the keys are where they were."""
+    time.sleep(.6); hands("surface", "type", words)
+    until(f"typing goes on without a click: {words}", lambda: (said("One", "text") or [{}])[-1].get("text", "").endswith(words))
+
+
+def line():
+    w = shown("One"); hands("surface", "click", w["x"] + 300, w["y"] + 330)
+    vms("line", "cut"); until("a lost line: both wait", lambda: states("pc") == ["waiting"] and "'line': <'lost'>" in prop("surface", "Sessions"), 40)
+    vms("line", "clean"); until("the line is back: shown again", lambda: states("pc") == ["shown"] and states("surface") == ["shown"], 60); goes_on("after the line")
+
+
+def seat(m, verb): root(m, "loginctl " + verb + " $(loginctl list-sessions --no-legend | grep seat0 | awk '{print $1}')")
+
+
+def lock():
+    seat("surface", "lock-session"); until("the surface locks: the window waits", lambda: states("pc") == ["waiting"], 25)
+    seat("surface", "unlock-session"); until("unlocked: shown again", lambda: states("pc") == ["shown"] and states("surface") == ["shown"], 25); goes_on("after the lock")
+    seat("pc", "lock-session"); until("the pc locks", lambda: root("pc", "loginctl show-session $(loginctl list-sessions --no-legend | grep seat0 | awk '{print $1}') -p LockedHint") == "LockedHint=yes")
+    time.sleep(1); w = shown("One"); n = len(said("One", "text")); hands("surface", "click", w["x"] + 300, w["y"] + 330, "type", "locked")
+    until("a locked pc goes on working for the surface", lambda: len(said("One", "text")) >= n + 6); shot("pc", "pc-locked"); assert states("surface") == ["shown"]
+    seat("pc", "unlock-session")
+
+
+def lost_compositor():
+    """luma-borrowd on the pc loses its connection to Mutter (here: it is killed, eight times in a row at the end)."""
+    root("pc", "pkill -KILL -x luma-borrowd"); until("the window is on the pc's screen, in its size", lambda: any(x["title"] == "One" and not x["hidden"] and x["w"] == 700 for x in rows("pc")))
+    until("and gone from the surface", lambda: not shown("One") and states("surface") == [], 30)
+    for _ in range(8): root("pc", "pkill -KILL -x luma-borrowd; true"); time.sleep(2.3)
+    until("it is there again", lambda: "'reachable': <true>" in prop("pc", "Devices"), 30)
+    w = next(x for x in rows("pc") if x["title"] == "One")
+    def again():
+        r = borrow(w); time.sleep(2)
+        if "need-password" in failed("surface", r): print("     (it asks for the password again)"); password(r, PW); time.sleep(2)
+        return shown("One")
+    until("and borrows again", again, 60); time.sleep(1)
+
+
+def back():
+    before = said("One", "size")[-1]; call("surface", "GiveBack", session("surface"))
+    until("given back", lambda: states("pc") == [] and states("surface") == []); until("on the pc's screen, in its size", lambda: any(x["title"] == "One" and not x["hidden"] and x["w"] == 700 for x in rows("pc")))
+    shot("pc", "pc-back"); return before
+
+
+def show_on():
+    w = next(x for x in rows("pc") if x["title"] == "One"); call("pc", "ShowOn", device("pc"), w["id"], "{}")
+    until("Show on: it went to the surface from the pc", lambda: shown("One") and states("pc") == ["shown"])
+    call("pc", "GiveBack", session("pc")); until("Bring back on the pc", lambda: states("surface") == [] and not shown("One"))
+
+
+def revoke():
+    w = next(x for x in rows("pc") if x["title"] == "One")
+    if not shown("One"): borrow(w); until("shown", lambda: shown("One"))
+    call("pc", "Revoke", device("pc")); until("revoked: gone from the surface at once", lambda: not shown("One"), 6)
+    r = borrow(w); until("the password is asked for again", lambda: "need-password" in failed("surface", r))
+
+
+# dialog and second_window last: until Mutter tells the Shell (skip-taskbar), a window that ends while it is borrowed crashes
+# the host's Shell when the next app opens or ends.
+STEPS = [first, typing, menu, touch, second_session, resize, line, lock, lost_compositor, back, show_on, dialog, second_window, revoke]
 if __name__ == "__main__":
     os.makedirs(f"{VM}/out", exist_ok=True)
     names = sys.argv[1:]

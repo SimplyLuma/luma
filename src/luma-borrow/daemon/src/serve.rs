@@ -123,6 +123,9 @@ async fn invited(shared: &Arc<Shared>, lane: &mut Lane, device: &str, i: &wire::
     }
 }
 
+/// The highest number any connection used: a viewer that comes back takes a lower one for an old picture.
+static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// One surface: its encoder keeps the pictures the next one may build on.
 struct Drawn { encoder: std::sync::Mutex<Encoder>, frame: u32, size: (u32, u32), since: Instant }
 
@@ -181,7 +184,7 @@ impl<'a> Serve<'a> {
     fn new(conn: &'a Conn, shared: &'a Arc<Shared>, peer: Peer, id: u64) -> Self {
         let (to_me, from_host) = mpsc::unbounded_channel();
         let device = shared.grants.device(&peer.key, boottime()).unwrap_or_default();
-        Serve { conn, shared, peer, id, device, keymap: Default::default(), to_me, from_host: Some(from_host), out: Out::default(), takes: VecDeque::new(),
+        Serve { conn, shared, peer, id, device, keymap: Default::default(), to_me, from_host: Some(from_host), out: Out { frame: FRAMES.load(Relaxed), ..Default::default() }, takes: VecDeque::new(),
                 input: Default::default(), waiting: false, unacked: Default::default() }
     }
 
@@ -212,6 +215,8 @@ impl<'a> Serve<'a> {
             }
         }
     }
+
+    fn next(&mut self) { self.out.frame += 1; FRAMES.fetch_max(self.out.frame, Relaxed); }
 
     fn may_show(&self) -> bool { self.shared.grants.allowed(&self.peer, For::Show, boottime()) == Decision::Allowed }
 
@@ -315,7 +320,7 @@ impl<'a> Serve<'a> {
             FromHost::WindowGone(w) => { self.out.window_of.remove(&w); self.out.states.remove(&w); self.out.last.remove(&w); Ok(()) }
             FromHost::Frame { session, state, new } => {
                 if self.waiting || !self.may_show() { return Ok(()); }
-                self.out.frame += 1;
+                self.next();
                 for (surface, pic) in new { self.picture(surface, Some(&pic)).await?; }
                 if let Some(p) = self.out.pace.get_mut(&session) { p.active = Instant::now(); }
                 self.state(lane, state).await
@@ -377,7 +382,7 @@ impl<'a> Serve<'a> {
         if self.waiting || self.unacked.load(Relaxed) > 0 { return Ok(()); }
         let Some(s) = self.out.surfaces.iter().find(|(_, d)| d.since.elapsed() > REST && d.encoder.lock().unwrap().inexact()).map(|(s, _)| *s) else { return Ok(()) };
         let Some(state) = self.out.last.values().find(|w| w.surfaces.as_slice().iter().any(|f| f.surface == s)).cloned() else { return Ok(()) };
-        self.out.frame += 1;
+        self.next();
         self.picture(s, None).await?;
         self.state(lane, state).await
     }

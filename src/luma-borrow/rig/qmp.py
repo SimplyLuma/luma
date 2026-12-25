@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A VM's screen and hands, from outside: nothing in the VM knows of the test.
 qmp.py SOCKET STEP…   shot FILE.png · move X Y · click X Y [left|right] · down|up BUTTON · key ctrl+n … · type TEXT ·
-scroll N (wheel, down) · touch X Y · swipe X Y X2 Y2 · wait SECONDS"""
+wait SECONDS"""
 import json, socket, sys, time
 
 s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1]); f = s.makefile("rw")
@@ -28,12 +28,6 @@ def press(combo):
     for k in reversed(keys): key(k, False)
 
 
-def finger(kind, x=0, y=0):
-    if kind == "end": send(("mtt", {"type": "end", "slot": 0, "tracking-id": -1, "axis": "x", "value": 0})); return
-    if kind == "begin": send(("mtt", {"type": "begin", "slot": 0, "tracking-id": 7, "axis": "x", "value": 0}))
-    for axis, v in (("x", x * 32767 / W), ("y", y * 32767 / H)): send(("mtt", {"type": "data", "slot": 0, "tracking-id": 7, "axis": axis, "value": int(v)}))
-
-
 json.loads(f.readline()); do("qmp_capabilities")
 a = sys.argv[2:]
 while a:
@@ -50,13 +44,5 @@ while a:
     elif k == "type":
         for c in a.pop(0):
             press(("shift+" if c.isupper() else "") + KEYS.get(c, c.lower())); time.sleep(.03)
-    elif k == "scroll":
-        c = int(n())
-        for _ in range(abs(c)): button("wheel-down" if c > 0 else "wheel-up", True); button("wheel-down" if c > 0 else "wheel-up", False); time.sleep(.03)
-    elif k == "touch": x, y = n(), n(); finger("begin", x, y); time.sleep(.08); finger("end")
-    elif k == "swipe":
-        x, y, x2, y2 = n(), n(), n(), n(); finger("begin", x, y)
-        for i in range(1, 21): finger("data", x + (x2 - x) * i / 20, y + (y2 - y) * i / 20); time.sleep(.016)
-        finger("end")
     else: raise SystemExit(f"what is {k}?")
     time.sleep(.05)

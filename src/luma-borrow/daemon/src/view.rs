@@ -94,6 +94,8 @@ pub async fn invite(node: &Node, me: &(String, String), to: &Where, window: u64)
 
 /// The process that shows one session, and the socket to it.
 struct View {
+    /// The host opened a window again that this has: it had let go of everything, for whatever reason.
+    awake: bool,
     fd: Arc<AsyncFd<OwnedFd>>,
     windows: HashSet<u32>,
     info: Info,
@@ -140,7 +142,7 @@ impl View {
             }
             let _ = from.send((id, None)).await;
         });
-        Ok(View { fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid }, _child: child })
+        Ok(View { awake: false, fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid }, _child: child })
     }
 
     /// A view that doesn't read for ten seconds is gone.
@@ -201,7 +203,44 @@ fn sealed(data: &[u8]) -> io::Result<OwnedFd> {
 
 struct Want { session: Option<SessionId>, window: u64, force: bool, sent: bool }
 
+/// Which session's view the person's pointer and keys are in. The views are programs of their own: one says that the
+/// focus left it after the next one said that it has it, and that must not take it away again.
+#[derive(Default)]
+struct In {
+    pointer: Option<SessionId>,
+    keys: Option<SessionId>,
+    /// The window with the keys, and the last word on shift and caps lock: said again after a break, because the host
+    /// lets go of everything while a session waits and the view has no reason to repeat it.
+    window: u32,
+    modifiers: Option<wire::InputEvent>,
+}
+
+impl In {
+    fn passes(&mut self, from: SessionId, e: &wire::InputEvent) -> bool {
+        use wire::InputEvent as E;
+        match e {
+            E::Focus { window } if *window != 0 || self.keys == Some(from) => self.window = *window,
+            E::Modifiers { .. } => self.modifiers = Some(e.clone()),
+            _ => {}
+        }
+        let (place, window) = match e {
+            E::Focus { window } => (&mut self.keys, *window),
+            E::Leave => (&mut self.pointer, 0),
+            E::Move { window, .. } => (&mut self.pointer, *window),
+            _ => return true,
+        };
+        if window != 0 { *place = Some(from); return true; }
+        if *place == Some(from) { *place = None; true } else { false }
+    }
+}
+
+/// Requests of this program's own, to have a session back. Those of the bus count up from 1.
+const RESUME: u32 = 1 << 31;
+
 struct Remote {
+    hands: In,
+    /// Which session each resume asked for.
+    resumes: HashMap<u32, SessionId>,
     around: Arc<Around>,
     device: String,
     views: HashMap<SessionId, View>,
@@ -221,7 +260,7 @@ struct Remote {
 pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx: mpsc::Receiver<Do>) {
     let (tx, mut views) = mpsc::channel(256);
     let device = to.borrow().device.clone();
-    let mut r = Remote { around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
+    let mut r = Remote { hands: In::default(), resumes: HashMap::new(), around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
                          input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good" };
     let mut pause = Duration::from_millis(500);
     loop {
@@ -233,7 +272,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
         match dial(&r.around.node, &at).await {
             Ok(conn) => {
                 let t = Instant::now();
-                let end = r.connected(&conn, &mut rx, &mut views).await;
+                let end = r.connected(&conn, &to, &mut rx, &mut views).await;
                 conn.conn.close(0u32.into(), b"");
                 log::info!("connection to {} ended: {end:?}", r.device);
                 if t.elapsed() > Duration::from_secs(30) { pause = Duration::from_millis(500); }
@@ -246,11 +285,18 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
             }
         }
         r.lost().await;
-        tokio::select! {
-            _ = tokio::time::sleep(pause) => pause = (pause * 2).min(Duration::from_secs(15)),
-            _ = to.changed() => {}
-            m = rx.recv() => match m { Some(m) => r.offline(m), None => return },
-            Some((id, None)) = views.recv() => r.close(&id),
+        let next = tokio::time::Instant::now() + pause;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(next) => { pause = (pause * 2).min(Duration::from_secs(15)); break }
+                _ = to.changed() => break,
+                m = rx.recv() => { match m { Some(m) => r.offline(m), None => return } break }
+                Some((id, m)) = views.recv() => match m {
+                    None => { r.close(&id); break }
+                    // Only where the keys are counts now.
+                    Some(m) => if let Some((b'e', b)) = m.split_first() { if let Some(Ok(e)) = b.get(4..).map(|b| <wire::InputEvent as wire::Wire>::get(&mut wire::Reader(b))) { r.hands.passes(id, &e); } }
+                },
+            }
         }
     }
 }
@@ -291,7 +337,7 @@ impl Remote {
         self.tell();
     }
 
-    async fn connected(&mut self, conn: &Conn, rx: &mut mpsc::Receiver<Do>, views: &mut mpsc::Receiver<(SessionId, Option<Vec<u8>>)>) -> Result<(), Problem> {
+    async fn connected(&mut self, conn: &Conn, to: &watch::Receiver<Where>, rx: &mut mpsc::Receiver<Do>, views: &mut mpsc::Receiver<(SessionId, Option<Vec<u8>>)>) -> Result<(), Problem> {
         let me = self.around.me.borrow().clone();
         let mut lane = greet(conn, &me, &self.device).await?;
         let mut env = self.around.env.clone();
@@ -308,7 +354,7 @@ impl Remote {
                 biased;
                 m = views.recv() => { let (id, m) = m.unwrap(); self.from_view(&mut lane, conn, id, m).await?; }
                 m = lane.next(false) => match m? {
-                    Control::Failed(f) if f.request == 0 => {
+                    Control::Failed(f) if f.request == 0 || !self.granted => {
                         if f.problem == Problem::NeedPassword || f.problem == Problem::WrongPassword || f.problem == Problem::LockedOut { asked_password = true; }
                         self.wants.keys().for_each(|id| self.failed(*id, f.problem));
                     }
@@ -318,10 +364,11 @@ impl Remote {
                         let e = env.borrow_and_update().clone();
                         lane.say(&Control::Environment(e)).await?;
                         // What was here comes back; what was asked for meanwhile comes now.
-                        for id in self.views.keys().copied().collect::<Vec<_>>() { self.take(&mut lane, 0, Some(id), 0, false).await?; }
+                        self.resumes = self.views.keys().enumerate().map(|(n, id)| (RESUME + n as u32, *id)).collect();
+                        for (request, id) in self.resumes.clone() { self.take(&mut lane, request, Some(id), 0, false).await?; }
                         self.wants(&mut lane).await?;
                     }
-                    m if self.granted => self.said(&mut lane, m).await?,
+                    m if self.granted => { self.said(&mut lane, m).await?; if self.refocus() { let p = self.input.packet(false); let _ = conn.send_datagram(p); } }
                     _ => return Err(Problem::Protocol),
                 },
                 d = conn.read_datagram() => if let Ok(Datagram::InputAck(a)) = Datagram::parse(&d.map_err(|_| Problem::HostFailed)?) { self.input.ack(a.sequence) },
@@ -347,12 +394,23 @@ impl Remote {
                 _ = tick.tick() => {
                     let l = if line.lost() { "lost" } else if line.slow() { "slow" } else { "good" };
                     if l != self.line && self.granted { self.line = l; self.tell(); }
+                    // It started again and listens elsewhere: no use in waiting for this connection to run out.
+                    if line.quiet() && to.has_changed().unwrap_or(false) { return Err(Problem::HostFailed); }
                     if self.input.stuck() { return Err(Problem::HostFailed); }
                     // Nothing borrowed and nothing asked for: no reason to stay.
                     if self.granted && self.views.is_empty() && self.wants.is_empty() { return Ok(()); }
                 }
             }
         }
+    }
+
+    /// The session with the keys is awake again: the host hears where they are.
+    fn refocus(&mut self) -> bool {
+        let Some(v) = self.hands.keys.and_then(|id| self.views.get_mut(&id)).filter(|v| v.awake && v.windows.contains(&self.hands.window)) else { return false };
+        v.awake = false;
+        self.input.event(wire::InputEvent::Focus { window: self.hands.window });
+        if let Some(m) = self.hands.modifiers.clone() { self.input.event(m); }
+        true
     }
 
     async fn wants(&mut self, lane: &mut Lane) -> Result<(), Problem> {
@@ -386,8 +444,9 @@ impl Remote {
             }
             Control::Failed(f) => {
                 if self.wants.remove(&f.request).is_some() { self.failed(f.request, f.problem); }
-                // A session of before that is gone there. Locked: it comes with the next Environment.
-                else if f.problem != Problem::ViewerLocked { let waiting: Vec<_> = self.views.values().filter(|v| v.info.state == wire::State::Waiting).map(|v| v.info.id).collect(); waiting.iter().for_each(|id| self.close(id)); }
+                // A session of before that is gone there: its program ended, or luma-borrowd did and the window went home.
+                // Locked: it comes with the next Environment.
+                else if let Some(id) = self.resumes.remove(&f.request).filter(|_| f.problem != Problem::ViewerLocked) { self.close(&id); }
             }
             Control::SessionState(s) => match s.state {
                 wire::State::Waiting => if let Some(v) = self.views.get_mut(&s.session) { v.info.state = s.state; v.control(&Control::SessionState(s)).await; self.tell(); },
@@ -396,10 +455,13 @@ impl Remote {
             Control::WindowOpen(w) => {
                 let Some(v) = self.views.get_mut(&w.session) else { return Ok(()) };
                 if !v.windows.contains(&w.window) && (self.windows.contains_key(&w.window) || self.windows.len() >= MAX_WINDOWS) { return Err(Problem::Protocol); }
-                v.windows.insert(w.window);
+                let new = v.windows.insert(w.window);
+                v.awake |= !new;
                 self.windows.insert(w.window, w.session);
                 if w.kind == wire::Kind::Toplevel && v.info.app_id.is_empty() || w.parent == 0 { (v.info.app_id, v.info.title) = (w.app_id.as_str().into(), w.title.as_str().into()); }
-                v.control(&Control::WindowOpen(w)).await;
+                // After a break the host opens everything again; the view has kept its windows.
+                let m = if new { Control::WindowOpen(w) } else { Control::WindowTitle(wire::WindowTitle { window: w.window, title: Text::new(w.title.as_str()) }) };
+                v.control(&m).await;
                 self.tell();
             }
             Control::Cursor(_) | Control::CursorPicture(_) | Control::Drag(_) | Control::TextAround(_) => for v in self.views.values() { v.control(&m).await; },
@@ -440,14 +502,17 @@ impl Remote {
     /// From luma-borrow-view, which decodes hostile pictures: it may only speak for its own windows.
     async fn from_view(&mut self, lane: &mut Lane, conn: &Conn, id: SessionId, m: Option<Vec<u8>>) -> Result<(), Problem> {
         let Some(v) = self.views.get(&id) else { return Ok(()) };
+        // Nothing goes to the host while this computer is locked. Such an event gets no number either: the host counts on
+        // for the whole connection and takes no gap for lost and no lower one for new.
+        let may = self.granted && self.around.env.borrow().lock == wire::ScreenLock::Unlocked;
         let ok = m.as_deref().and_then(|m| {
             let (kind, body) = m.split_first()?;
             let mine = |w: u32| w == 0 || v.windows.contains(&w);
             match kind {
-                b'm' => <wire::Motion as wire::Wire>::get(&mut wire::Reader(body)).ok().map(|m| if mine(m.window) { self.input.motion(m); None } else { None }),
+                b'm' => <wire::Motion as wire::Wire>::get(&mut wire::Reader(body)).ok().map(|m| { if mine(m.window) { self.hands.pointer = Some(id); if may { self.input.motion(m); } } None }),
                 b'e' => <wire::InputEvent as wire::Wire>::get(&mut wire::Reader(body.get(4..)?)).ok().map(|e| {
                     let w = match &e { wire::InputEvent::Focus { window } | wire::InputEvent::TouchDown { window, .. } | wire::InputEvent::Move { window, .. } | wire::InputEvent::Pen { window, .. } => *window, _ => 0 };
-                    if mine(w) { self.input.event(e); }
+                    if mine(w) && self.hands.passes(id, &e) && may { self.input.event(e); }
                     None
                 }),
                 b'c' => {
@@ -463,7 +528,7 @@ impl Remote {
             // It ended, or says what it can't: the window waits on the host.
             None => { log::warn!("luma-borrow-view ended"); if self.granted { lane.say(&Control::PutAway(wire::PutAway { session: id })).await?; } self.close(&id); }
             Some(Some(m)) => if self.granted { lane.say(&m).await? },
-            Some(None) => if self.granted && self.around.env.borrow().lock == wire::ScreenLock::Unlocked { let p = self.input.packet(false); let _ = conn.send_datagram(p); } else { self.input = InputTx::default(); },
+            Some(None) => if may { let p = self.input.packet(false); let _ = conn.send_datagram(p); },
         }
         Ok(())
     }
@@ -483,4 +548,19 @@ async fn picture(mut s: luma_hop_net::quinn::RecvStream, room: Arc<Semaphore>, t
         Some(Some((p, data)))
     };
     if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(60), read).await { let _ = tx.send(p).await; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wire::InputEvent as E;
+    #[test]
+    fn a_late_goodbye_takes_nothing_away() {
+        let (one, two, mut h) = ([1; 16], [2; 16], In::default());
+        assert!(h.passes(one, &E::Focus { window: 5 }) && h.passes(two, &E::Focus { window: 9 }));
+        assert!(!h.passes(one, &E::Focus { window: 0 }), "it is in two already");
+        assert!(h.passes(two, &E::Focus { window: 0 }) && !h.passes(two, &E::Focus { window: 0 }));
+        assert!(h.passes(one, &E::Move { window: 5, x: 0, y: 0 }) && h.passes(two, &E::Move { window: 9, x: 0, y: 0 }));
+        assert!(!h.passes(one, &E::Leave) && h.passes(two, &E::Leave) && h.passes(one, &E::Key { key: 1, down: false }));
+    }
 }

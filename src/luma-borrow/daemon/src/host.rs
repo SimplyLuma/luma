@@ -92,6 +92,8 @@ struct Session {
     title: String,
     keys: HashSet<u32>,
     buttons: HashSet<u32>,
+    /// Closed while nobody was told: said first when the viewer is back.
+    gone: Vec<u32>,
     /// The text field that wants an input method.
     text: wire::TextInput,
 }
@@ -107,7 +109,18 @@ struct Window {
     limits: Option<[u32; 4]>,
     /// WindowOpen was sent to the viewer that has it now.
     open: bool,
+    /// It was sent to a viewer once.
+    known: bool,
     surfaces: HashSet<u32>,
+}
+
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+struct Hands { pointer: Option<SessionId>, keys: Option<SessionId> }
+
+impl Hands {
+    /// The session that is told the pointer or the focus left it. `to`: where they are now.
+    fn point(&mut self, to: Option<SessionId>) -> Option<SessionId> { std::mem::replace(&mut self.pointer, to).filter(|old| Some(*old) != to) }
+    fn focus(&mut self, to: Option<SessionId>) -> Option<SessionId> { std::mem::replace(&mut self.keys, to).filter(|old| Some(*old) != to) }
 }
 
 #[derive(Default)]
@@ -144,6 +157,9 @@ pub struct Host {
     windows: HashMap<u32, Window>,
     surfaces: HashMap<u32, Surface>,
     conns: HashMap<ConnId, mpsc::UnboundedSender<FromHost>>,
+    /// Every session has its own seat in Mutter, the viewer has one pair of hands: the session its pointer is in, and
+    /// the one its keys go to.
+    hands: HashMap<ConnId, Hands>,
     table: watch::Sender<Vec<Info>>,
 }
 
@@ -157,7 +173,7 @@ impl Mutter {
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
         conn.display().get_registry(&qh, ());
-        let mut host = Host { qh, manager: None, sessions: BTreeMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), conns: HashMap::new(), table };
+        let mut host = Host { qh, manager: None, sessions: BTreeMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), conns: HashMap::new(), hands: HashMap::new(), table };
         queue.roundtrip(&mut host).map_err(|e| e.to_string())?;
         Ok(host.manager.is_some().then_some(Mutter { conn, queue, host }))
     }
@@ -218,6 +234,8 @@ impl Host {
             }
             ToHost::Do { conn, what } => self.control(conn, what),
             ToHost::Motion { conn, at } => {
+                let Some(id) = self.mine(conn, at.window).map(|w| w.session) else { return };
+                self.point(conn, Some(id));
                 if let Some((w, s)) = self.mine(conn, at.window).map(|w| (w, &self.sessions[&w.session])) { s.seat.pointer_motion(Some(&w.proxy), fixed(at.x), fixed(at.y)); }
             }
             ToHost::Input { conn, what } => self.input(conn, what),
@@ -231,6 +249,7 @@ impl Host {
             }
             ToHost::Gone { conn } => {
                 self.conns.remove(&conn);
+                self.hands.remove(&conn);
                 let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn)).map(|(id, _)| *id).collect();
                 for id in ids {
                     self.pause(&id);
@@ -271,7 +290,7 @@ impl Host {
         set_keymap(&seat, keymap);
         output.attach_window((t.window >> 32) as u32, t.window as u32, t.width as i32, t.height as i32);
         self.sessions.insert(luma_hop_net::keys::random(), Session { output, seat, n, device, conn: Some(conn), waiting: false, asked: Some(t.request), first: t.window,
-            app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new(), text: Default::default() });
+            app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new(), gone: vec![], text: Default::default() });
         Ok(())
     }
 
@@ -293,7 +312,10 @@ impl Host {
     fn wake(&mut self, id: &SessionId) {
         let Some(s) = self.sessions.get_mut(id) else { return };
         s.waiting = false;
+        let (conn, gone) = (s.conn, std::mem::take(&mut s.gone));
+        for window in gone { self.say(conn, FromHost::Say(Control::WindowClosed(wire::WindowClosed { window }))); }
         for f in self.surfaces.values_mut().filter(|f| self.windows.get(&f.window).is_some_and(|w| w.session == *id)) { (f.shown, f.new) = (false, None); }
+        let s = &self.sessions[id];
         s.output.set_waiting(0);
         s.output.frame_done();
     }
@@ -317,6 +339,7 @@ impl Host {
         }
         w.proxy.give_back();
         if w.open { self.say(conn, FromHost::Say(Control::WindowClosed(wire::WindowClosed { window: n }))); }
+        else if let Some(s) = self.sessions.get_mut(&w.session).filter(|s| w.known && s.gone.len() < 4096) { s.gone.push(n); }
         self.say(conn, FromHost::WindowGone(n));
     }
 
@@ -345,13 +368,38 @@ impl Host {
         }
     }
 
-    /// The seat a viewer's hands are on: the session of the window named last.
+    fn point(&mut self, conn: ConnId, to: Option<SessionId>) {
+        let left = self.hands.entry(conn).or_default().point(to);
+        if let Some(s) = left.and_then(|id| self.sessions.get(&id)) { s.seat.pointer_motion(None, 0.0, 0.0); }
+    }
+
+    fn focus(&mut self, conn: ConnId, to: Option<SessionId>) {
+        let left = self.hands.entry(conn).or_default().focus(to);
+        if let Some(s) = left.and_then(|id| self.sessions.get_mut(&id)) {
+            s.keys.drain().for_each(|k| s.seat.key(k, 0));
+            s.seat.keyboard_focus(None);
+        }
+    }
+
+    /// An event that names a window goes to its session, a press to the one the hands are in. A release goes to
+    /// whoever has the key or button down.
     fn input(&mut self, conn: ConnId, e: InputEvent) {
         let named = match &e { InputEvent::Focus { window } | InputEvent::TouchDown { window, .. } | InputEvent::Move { window, .. } | InputEvent::Pen { window, .. } => *window, _ => 0 };
         let target = self.mine(conn, named).map(|w| (w.session, w.proxy.clone()));
         if named != 0 && target.is_none() { return; }
-        // Everything else goes to every session of this connection that has the focus or the pointer; Mutter knows which.
-        for (_, s) in self.sessions.iter_mut().filter(|(id, s)| s.conn == Some(conn) && !s.waiting && target.as_ref().map_or(true, |t| t.0 == **id || named == 0)) {
+        match &e {
+            InputEvent::Leave => self.point(conn, None),
+            InputEvent::Move { .. } => self.point(conn, target.as_ref().map(|t| t.0)),
+            InputEvent::Focus { .. } => self.focus(conn, target.as_ref().map(|t| t.0)),
+            _ => {}
+        }
+        let hands = self.hands.get(&conn).copied().unwrap_or_default();
+        let only = match &e {
+            InputEvent::Button { down: true, .. } | InputEvent::Axis { .. } => Some(hands.pointer),
+            InputEvent::Key { down: true, .. } | InputEvent::Commit { .. } | InputEvent::Preedit { .. } | InputEvent::Delete { .. } => Some(hands.keys),
+            _ => None,
+        };
+        for (_, s) in self.sessions.iter_mut().filter(|(id, s)| s.conn == Some(conn) && !s.waiting && target.as_ref().map_or(true, |t| t.0 == **id) && only.map_or(true, |o| o == Some(**id))) {
             let (seat, w) = (&s.seat, target.as_ref().map(|t| &t.1));
             match &e {
                 InputEvent::Leave => seat.pointer_motion(None, 0.0, 0.0),
@@ -427,7 +475,7 @@ impl Dispatch<wl_output::LumaBorrowOutputV1, u32> for Host {
                 let native = (id_hi as u64) << 32 | id_lo as u64;
                 let w = *window.data::<u32>().unwrap();
                 let parent = parent.and_then(|p| p.data::<u32>().copied()).unwrap_or(0);
-                h.windows.insert(w, Window { proxy: window, session: id, native, kind, parent, app_id: String::new(), title: String::new(), limits: None, open: false, surfaces: HashSet::new() });
+                h.windows.insert(w, Window { proxy: window, session: id, native, kind, parent, app_id: String::new(), title: String::new(), limits: None, open: false, known: false, surfaces: HashSet::new() });
                 let s = h.sessions.get_mut(&id).unwrap();
                 if s.first == native {
                     if let Some(request) = s.asked.take() {
@@ -484,7 +532,7 @@ impl Dispatch<wl_window::LumaBorrowWindowV1, u32> for Host {
                 // Without any picture yet (the first one failed) there is no window to show; it comes with a later frame.
                 if h.sessions[&id].waiting || !w.surfaces.iter().any(|s| h.surfaces.get(s).is_some_and(|f| f.shown)) { return; }
                 if !open {
-                    w.open = true;
+                    (w.open, w.known) = (true, true);
                     let m = Control::WindowOpen(wire::WindowOpen { session: id, viewer: 0, window: *n, kind: w.kind, parent: w.parent, app_id: Text::new(&w.app_id), title: Text::new(&w.title) });
                     let l = w.limits.map(|l| limits(*n, l));
                     h.say(conn, FromHost::Say(m));
@@ -595,5 +643,22 @@ impl Dispatch<wl_seat::LumaBorrowSeatV1, u32> for Host {
                 if text.len() <= 4000 { h.say(conn, FromHost::Say(Control::TextAround(wire::TextAround { text: Text::new(&text), cursor, anchor }))); }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Two sessions, one pair of hands: the one that is left is told so once, and only when it is another.
+    #[test]
+    fn one_pair_of_hands() {
+        let (a, b) = ([1; 16], [2; 16]);
+        let mut h = Hands::default();
+        assert_eq!((h.point(Some(a)), h.focus(Some(a))), (None, None));
+        assert_eq!(h.point(Some(a)), None);
+        assert_eq!(h.point(Some(b)), Some(a), "a click in b must not press in a");
+        assert_eq!(h, Hands { pointer: Some(b), keys: Some(a) });
+        assert_eq!(h.focus(Some(b)), Some(a));
+        assert_eq!((h.point(None), h.point(None)), (Some(b), None));
     }
 }
