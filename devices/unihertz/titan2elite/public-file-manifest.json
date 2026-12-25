@@ -76,8 +76,8 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "03ba9c007b7ce1e1b7cca40f23c53e6aff7617cbab98538627e2c6ab81db2783",
-    "bytes": 11504
+    "sha256": "57cd44f1d7e8135ec36ad7ccd33cba5d3dc0ca2ea01e92384919733ea8c540b3",
+    "bytes": 12494
   },
   {
     "path": "devices/unihertz/titan2elite/boot.toml",
@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "03fa135dadef5bf58e9ad36606f9740723ba962552412078e0251ef8fd1168ab",
-    "bytes": 22946
+    "sha256": "6880b23db76b4c8d6abaf6c24fb5213fba7114d35cd487dcc13337ca9e40a089",
+    "bytes": 23616
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10916,8 +10916,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/50-luma-titan2e-platform.preset",
-    "sha256": "9671236a8eef5b5e21610752667c40c0dab09ce9703092ed1d099a2a6357daad",
-    "bytes": 707
+    "sha256": "251137b605ee2dc147f1ea39cf86bc27640818153bdb6d959b37e12a5832cedd",
+    "bytes": 746
   },
   {
     "path": "src/luma-titan2e-platform/50-titan2e-watchdog.conf",
@@ -10943,6 +10943,11 @@
     "path": "src/luma-titan2e-platform/78-luma-titan2e-modem.rules",
     "sha256": "3f5cd07f0d66128d865e03933e4890aa1b6ed43f77ea73a8538b5874d0c2bd01",
     "bytes": 1230
+  },
+  {
+    "path": "src/luma-titan2e-platform/79-luma-titan2e-keyboard.rules",
+    "sha256": "e29ad5f14fdd3ce03e80e41107c34467f2f5509f3a0661d992bb739dfcdbb007",
+    "bytes": 263
   },
   {
     "path": "src/luma-titan2e-platform/PROVENANCE.md",
@@ -11045,6 +11050,16 @@
     "bytes": 1714
   },
   {
+    "path": "src/luma-titan2e-platform/luma-titan2e-key-light",
+    "sha256": "2897c4a1af045010b510ed9e76b7302b17edb462fa465378103b7b260dec45c1",
+    "bytes": 1927
+  },
+  {
+    "path": "src/luma-titan2e-platform/luma-titan2e-key-light.service",
+    "sha256": "b2996a1cf0645ee4d80418af1f5575fca28892a751a07e23a0f01e8ead8f1e41",
+    "bytes": 780
+  },
+  {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-fs",
     "sha256": "576e04310c02f701d85143e304c7f167322c469d7b20c81a490f82969ea6cba1",
     "bytes": 5256
@@ -11108,6 +11123,11 @@
     "path": "src/luma-titan2e-platform/test-esim.py",
     "sha256": "103a6c14ba5e86da9aa508ae55796d9004df7b4a36179ac62d221958b0a2a5af",
     "bytes": 77936
+  },
+  {
+    "path": "src/luma-titan2e-platform/test-key-light.py",
+    "sha256": "9fa988c2e41ca4c697e63bbc420893c2962e34188e8d26e16d24b890f3c830e7",
+    "bytes": 2830
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",

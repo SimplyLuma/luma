@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Titan 2 Elite keyboard backlight on typing
+# Only while the keyboard is there: no restart loop on a kernel without it.
+BindsTo=dev-input-titan2e\x2dkeyboard.device
+After=dev-input-titan2e\x2dkeyboard.device
+ConditionPathExists=/sys/class/leds/white:kbd_backlight/brightness
+
+[Service]
+ExecStart=/usr/libexec/luma-titan2e-key-light
+Restart=on-failure
+RestartSec=4s
+LimitCORE=0
+DevicePolicy=closed
+DeviceAllow=/dev/input/titan2e-keyboard r
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+ReadWritePaths=/sys/class/leds/white:kbd_backlight/brightness
+StandardInput=null
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,58 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+"""Illuminate the built-in keyboard on activity, without interpreting keystrokes."""
+
+import os
+from pathlib import Path
+import select
+import signal
+import time
+
+LED = Path("/sys/class/leds/white:kbd_backlight")
+KEYBOARD = Path("/dev/input/titan2e-keyboard")  # 79-luma-titan2e-keyboard.rules
+
+
+def illuminate(fd, brightness, level, seconds):
+    try:
+        brightness.write_text(str(level))
+        deadline = time.monotonic() + seconds
+        while True:
+            timeout = max(0, deadline - time.monotonic()) if deadline else None
+            if select.select([fd], [], [], timeout)[0]:
+                # Discard the entire batch. Only readiness matters here.
+                if not os.read(fd, 4096):
+                    return
+                if not deadline:
+                    brightness.write_text(str(level))
+                deadline = time.monotonic() + seconds
+            elif deadline:
+                brightness.write_text("0")
+                deadline = 0
+    finally:
+        brightness.write_text("0")
+
+
+def stop(*_):
+    raise SystemExit(0)
+
+
+def main():
+    level = int(os.getenv("KEY_LIGHT_LEVEL", "5"))
+    seconds = int(os.getenv("KEY_LIGHT_SECONDS", "12"))
+    if (
+        not 1 <= level <= int((LED / "max_brightness").read_text())
+        or not 1 <= seconds <= 300
+    ):
+        raise SystemExit("Check KEY_LIGHT_LEVEL and KEY_LIGHT_SECONDS")
+    with KEYBOARD.open("rb", buffering=0) as dev:
+        number = os.fstat(dev.fileno()).st_rdev
+        path = Path(f"/sys/dev/char/{os.major(number)}:{os.minor(number)}/device")
+        if (path / "name").read_text().strip() != "AW9523B keyboard":
+            raise SystemExit("Unexpected input device")
+        signal.signal(signal.SIGTERM, stop)
+        illuminate(dev.fileno(), LED / "brightness", level, seconds)
+
+
+if __name__ == "__main__":
+    main()
