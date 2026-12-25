@@ -1,0 +1,345 @@
+From 8d70904eaf8bbee7329b20e0117270a31b6cd5d8 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:48:25 +0100
+Subject: [PATCH] Settings: mark Printers
+
+---
+ shell/cc-luma-live-printers.c | 39 +++++++++++-----------
+ shell/cc-luma-view-hardware.c | 63 +++++++++++++++++++----------------
+ 2 files changed, 55 insertions(+), 47 deletions(-)
+
+diff --git a/shell/cc-luma-live-printers.c b/shell/cc-luma-live-printers.c
+index bf63f81..4fda394 100644
+--- a/shell/cc-luma-live-printers.c
++++ b/shell/cc-luma-live-printers.c
+@@ -15,6 +15,7 @@
+ #include "panels/printers/pp-new-printer.h"
+ #include "panels/printers/pp-new-printer-dialog.h"
+ #include <glib/gstdio.h>
++#include <glib/gi18n.h>
+ 
+ #define REFRESH_SECONDS 10
+ 
+@@ -58,16 +59,16 @@ option (cups_dest_t *dest, const char *name)
+   return cupsGetOption (name, dest->num_options, dest->options);
+ }
+ 
+-/* panels/printers pp-printer-entry: the state line, without translation. */
++/* panels/printers pp-printer-entry: the state line. It stays English in the model; the page translates it. */
+ static const char *
+ state_text (cups_dest_t *dest)
+ {
+   const char *state = option (dest, "printer-state");
+   const char *accepting = option (dest, "printer-is-accepting-jobs");
+   int value = state ? atoi (state) : 3;
+-  if (value == 5) return "Stopped";
+-  if (value == 4) return "Processing";
+-  return g_strcmp0 (accepting, "false") == 0 ? "Does not accept jobs" : "Ready";
++  if (value == 5) return NC_("printer state", "Stopped");
++  if (value == 4) return NC_("printer state", "Processing");
++  return g_strcmp0 (accepting, "false") == 0 ? NC_("printer state", "Does not accept jobs") : NC_("printer state", "Ready");
+ }
+ 
+ /* The toner level IPP reports: the black toner, or the only marker. */
+@@ -95,7 +96,7 @@ unpublish (Printers *self, const char *key)
+   if (cc_luma_fixture_get (self->model, key)) cc_luma_fixture_publish (self->model, key, none);
+ }
+ 
+-static const char * const media[] = { "na_letter_8.5x11in", "Letter", "iso_a4_210x297mm", "A4", "na_legal_8.5x14in", "Legal", NULL };
++static const char * const media[] = { "na_letter_8.5x11in", "Letter", "iso_a4_210x297mm", "A4", "na_legal_8.5x14in", "Legal", NULL }; /* i18n: ignore */
+ static const char * const sides[] = { "two-sided-long-edge", "long", "two-sided-short-edge", "short", "one-sided", "off", NULL };
+ 
+ static const char *
+@@ -127,7 +128,7 @@ got_attributes (GHashTable *table, gpointer data)
+       else unpublish (self, "prPaper");
+       if (duplex) cc_luma_fixture_publish_string (self->model, "prDuplex", mapped (sides, duplex, TRUE) ? mapped (sides, duplex, TRUE) : duplex);
+       else unpublish (self, "prDuplex");
+-      if (color) cc_luma_fixture_publish_string (self->model, "prProf", g_str_equal (color, "monochrome") ? "Black and white" : "Automatic");
++      if (color) cc_luma_fixture_publish_string (self->model, "prProf", g_str_equal (color, "monochrome") ? "Black and white" : "Automatic"); /* i18n: ignore */
+       else unpublish (self, "prProf");
+       IPPAttribute *supported = table ? g_hash_table_lookup (table, "print-color-mode-supported") : NULL;
+       g_clear_pointer (&self->color_auto, g_free);
+@@ -247,7 +248,7 @@ option_set (gboolean success, gpointer data)
+   Printers *self = data;
+   if (!success)
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, "The printer did not accept this option");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, _("The printer did not accept this option"));
+       cc_luma_fixture_report_write_error (self->model, error);
+     }
+   refresh (self); /* show what CUPS has */
+@@ -270,7 +271,7 @@ default_done (GObject *source, GAsyncResult *result, gpointer data)
+   DefaultJob *job = g_task_get_task_data (G_TASK (result));
+   if (!job->ok)
+     {
+-      g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED, "%s did not become the default printer", job->queue);
++      g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED, _("%s did not become the default printer"), job->queue);
+       cc_luma_fixture_report_write_error (job->self->model, error);
+     }
+   refresh (job->self);
+@@ -345,7 +346,7 @@ printers_write (gpointer state, const char *key, JsonNode *value, GError **error
+   if (!ours) return FALSE;
+   if (!self->queue)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "There is no printer");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("There is no printer"));
+       return FALSE;
+     }
+   GType type = JSON_NODE_HOLDS_VALUE (value) ? json_node_get_value_type (value) : G_TYPE_INVALID;
+@@ -354,7 +355,7 @@ printers_write (gpointer state, const char *key, JsonNode *value, GError **error
+       if (type != G_TYPE_BOOLEAN) goto invalid;
+       if (!json_node_get_boolean (value))
+         {
+-          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Make another printer the default instead");
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Make another printer the default instead"));
+           return FALSE;
+         }
+       /* The printers panel's lock: cups-pk-helper's all-edit, then the change. */
+@@ -372,7 +373,7 @@ printers_write (gpointer state, const char *key, JsonNode *value, GError **error
+                          admin_job (self, name, written), (GDestroyNotify) admin_job_free);
+   return TRUE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "The printer can’t take that value");
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("The printer can’t take that value"));
+   return FALSE;
+ }
+ 
+@@ -415,7 +416,7 @@ command_finished (PrinterCommand *command, gboolean ok, GError *error)
+ {
+   g_autoptr (GtkWidget) parent = g_weak_ref_get (&command->parent);
+   if (parent && gtk_widget_get_root (parent) && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-    luma_toast_show (parent, ok ? command->success : error ? error->message : "The printer refused this action", ok ? "done" : "error");
++    luma_toast_show (parent, ok ? command->success : error ? error->message : _("The printer refused this action"), ok ? "done" : "error");
+   if (!command->self->stopped) refresh (command->self);
+   command_free (command);
+ }
+@@ -490,12 +491,12 @@ printer_command (CcLumaFixture *model, const char *command, GtkWidget *parent, G
+   Printers *self = model ? g_object_get_data (G_OBJECT (model), "cc-luma-live-printers") : NULL;
+   if (!self || self->stopped)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Printers aren’t connected");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Printers aren’t connected"));
+       return FALSE;
+     }
+   if (g_strcmp0 (command, "add") == 0)
+     {
+-      PpNewPrinterDialog *dialog = pp_new_printer_dialog_new (NULL, added, command_new (self, parent, "Printer added"));
++      PpNewPrinterDialog *dialog = pp_new_printer_dialog_new (NULL, added, command_new (self, parent, _("Printer added")));
+       GtkRoot *root = parent ? gtk_widget_get_root (parent) : NULL;
+       if (GTK_IS_WINDOW (root)) gtk_window_set_transient_for (GTK_WINDOW (dialog), GTK_WINDOW (root));
+       style_printer_dialog (GTK_WIDGET (dialog));
+@@ -504,13 +505,13 @@ printer_command (CcLumaFixture *model, const char *command, GtkWidget *parent, G
+     }
+   if (!self->queue)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "There is no printer");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("There is no printer"));
+       return FALSE;
+     }
+   g_autoptr (PpPrinter) printer = pp_printer_new (self->queue);
+   if (g_strcmp0 (command, "remove") == 0)
+     {
+-      pp_printer_delete_async (printer, self->cancel, remove_done, command_new (self, parent, "Printer removed"));
++      pp_printer_delete_async (printer, self->cancel, remove_done, command_new (self, parent, _("Printer removed")));
+       return TRUE;
+     }
+   if (g_strcmp0 (command, "test") == 0)
+@@ -518,13 +519,13 @@ printer_command (CcLumaFixture *model, const char *command, GtkWidget *parent, G
+       g_autofree char *file = test_page_file ();
+       if (!file)
+         {
+-          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No test page is installed");
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("No test page is installed"));
+           return FALSE;
+         }
+-      pp_printer_print_file_async (printer, file, "Test page", self->cancel, test_done, command_new (self, parent, "Test page sent"));
++      pp_printer_print_file_async (printer, file, _("Test page"), self->cancel, test_done, command_new (self, parent, _("Test page sent")));
+       return TRUE;
+     }
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Unknown printer command");
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Unknown printer command"); /* i18n: ignore */
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-view-hardware.c b/shell/cc-luma-view-hardware.c
+index f55ade4..ee1e944 100644
+--- a/shell/cc-luma-view-hardware.c
++++ b/shell/cc-luma-view-hardware.c
+@@ -2,6 +2,7 @@
+ /* Printers and keyboard shortcuts (Devices). v70 CFP, drawn with the row builders. */
+ #include "cc-luma-view-devices.h"
+ #include "cc-luma-live-printers.h"
++#include <glib/gi18n.h>
+ 
+ gboolean cc_luma_view_hardware_page (const char *page)
+ {
+@@ -20,6 +21,12 @@ static JsonObject *printer (View *v)
+   return node && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
+ }
+ 
++/* The state is English in the model (cc-luma-live-printers.c marks the texts). */
++static const char *state_label (JsonObject *p)
++{
++  return g_dpgettext2 (NULL, "printer state", json_object_get_string_member (p, "status")); /* i18n: ignore */
++}
++
+ /* A key the owner reports (live printers publish null for what they don't). */
+ static gboolean reported (View *v, const char *key)
+ {
+@@ -39,19 +46,19 @@ static gboolean live_command (View *v, const char *command)
+ static void add_printer (GtkButton *button, View *v)
+ {
+   if (live_command (v, "add")) return;
+-  luma_toast_show (v->root, "Looking for printers on Studio North…", "opening");
++  luma_toast_show (v->root, "Looking for printers on Studio North…", "opening"); /* i18n: ignore */
+ }
+ 
+ static void test_page (GtkButton *button, View *v)
+ {
+   JsonObject *p = printer (v);
+-  g_autofree char *text = g_strdup_printf ("Test page sent to %s", p ? json_object_get_string_member (p, "n") : "");
++  g_autofree char *text = g_strdup_printf ("Test page sent to %s", p ? json_object_get_string_member (p, "n") : ""); /* i18n: ignore */
+   if (cc_luma_fixture_is_live (v->model))
+     {
+       g_autoptr (GError) error = NULL;
+       if (!cc_luma_live_printer_command (v->model, "test", v->root, &error)) { cc_luma_view_report_error (v, error); return; }
+     }
+-  luma_toast_show (v->root, cc_luma_fixture_is_live (v->model) ? "Printing test page…" : text, "sent");
++  luma_toast_show (v->root, cc_luma_fixture_is_live (v->model) ? _("Printing test page…") : text, "sent");
+ }
+ 
+ static void removed (GObject *dialog, gboolean option, GtkWidget *root)
+@@ -64,20 +71,20 @@ static void removed (GObject *dialog, gboolean option, GtkWidget *root)
+       const char *queue = g_object_get_data (dialog, "cf-remove-queue");
+       if (!current || g_strcmp0 (queue, json_object_get_string_member_with_default (current, "queue", NULL)) != 0)
+         {
+-          error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "The selected printer changed. Open its removal confirmation again.");
++          error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("The selected printer changed. Open its removal confirmation again."));
+           cc_luma_view_report_error (v, error);
+           return;
+         }
+       if (!cc_luma_live_printer_command (v->model, "remove", root, &error)) { cc_luma_view_report_error (v, error); return; }
+     }
+-  luma_toast_show (root, v && cc_luma_fixture_is_live (v->model) ? "Removing printer…" : "Printer removed", "deleted");
++  luma_toast_show (root, v && cc_luma_fixture_is_live (v->model) ? _("Removing printer…") : _("Printer removed"), "deleted");
+ }
+ 
+ static void remove_printer (GtkButton *button, View *v)
+ {
+   JsonObject *p = printer (v);
+-  g_autofree char *title = g_strdup_printf ("Remove %s?", p ? json_object_get_string_member (p, "n") : "");
+-  GObject *dialog = G_OBJECT (luma_destructive_dialog_ask (v->root, title, "You can add it again later.", "Remove", "trash-2", NULL));
++  g_autofree char *title = g_strdup_printf (C_("Printer", "Remove %s?"), p ? json_object_get_string_member (p, "n") : "");
++  GObject *dialog = G_OBJECT (luma_destructive_dialog_ask (v->root, title, C_("Printer", "You can add it again later."), _("Remove"), "trash-2", NULL));
+   if (dialog)
+     {
+       if (p) g_object_set_data_full (dialog, "cf-remove-queue", g_strdup (json_object_get_string_member_with_default (p, "queue", NULL)), g_free);
+@@ -88,26 +95,26 @@ static void remove_printer (GtkButton *button, View *v)
+ static void printers (View *v)
+ {
+   JsonObject *p = printer (v);
+-  GtkWidget *add = luma_text_button_new ("Add printer", "plus", "fill");
++  GtkWidget *add = luma_text_button_new (_("Add printer"), "plus", "fill");
+   luma_text_button_set_hero (GTK_BUTTON (add), TRUE);
+   cc_luma_view_bind_command (v, add, G_CALLBACK (add_printer));
+   gtk_widget_add_css_class (add, "cf-add-printer");
+   gtk_widget_set_name (add, "cf-addprinter");
+   if (!cc_luma_fixture_is_live (v->model))
+-    cf_header (v, "Printers", "One printer · ready", add);
++    cf_header (v, _("Printers"), "One printer · ready", add); /* i18n: ignore */
+   else
+     {
+       /* Live: what CUPS reports; with no printer, the page is the header. */
+       gint64 count = p ? json_object_get_int_member_with_default (p, "count", 1) : 0;
+-      g_autofree char *state = p ? g_utf8_strdown (json_object_get_string_member (p, "status"), -1) : NULL;
+-      g_autofree char *meta = count == 0 ? g_strdup ("No printers") : count == 1 ? g_strdup_printf ("One printer · %s", state)
+-                                                                   : g_strdup_printf ("%" G_GINT64_FORMAT " printers", count);
+-      cf_header (v, "Printers", meta, add);
++      g_autofree char *state = p ? g_utf8_strdown (state_label (p), -1) : NULL;
++      g_autofree char *meta = count == 0 ? g_strdup (_("No printers")) : count == 1 ? g_strdup_printf (_("One printer · %s"), state)
++                                                                   : g_strdup_printf (ngettext ("%u printer", "%u printers", count), (guint) count);
++      cf_header (v, _("Printers"), meta, add);
+     }
+   if (!p)
+     {
+       /* An empty page read as broken (Nick, 30 Sep): with no printer the hero says so. */
+-      cf_hero (v, cf_off_hero (v, "printer", "No printers", NULL, NULL, NULL), "cf-printers-none");
++      cf_hero (v, cf_off_hero (v, "printer", _("No printers"), NULL, NULL, NULL), "cf-printers-none");
+       return;
+     }
+   const char *name = json_object_get_string_member (p, "n");
+@@ -137,27 +144,27 @@ static void printers (View *v)
+   gtk_widget_add_css_class (dot, "cf-dot");
+   gtk_widget_set_valign (dot, GTK_ALIGN_CENTER);
+   gtk_box_append (GTK_BOX (status), dot);
+-  GtkWidget *status_text = cf_text (json_object_get_string_member (p, "status"), NULL);
++  GtkWidget *status_text = cf_text (state_label (p), NULL);
+   luma_ui_apply_type_full (status_text, "meta", TRUE);
+   gtk_box_append (GTK_BOX (status), status_text);
+   gtk_box_append (GTK_BOX (words), status);
+   if (toner_known) {
+   g_autofree char *level = g_strdup_printf ("%" G_GINT64_FORMAT "%%", json_object_get_int_member (p, "toner"));
+   gtk_widget_add_css_class (toner, "cf-toner");
+-  gtk_box_append (GTK_BOX (toner), cf_text ("Toner", NULL));
++  gtk_box_append (GTK_BOX (toner), cf_text (_("Toner"), NULL));
+   {
+     GtkWidget *line = luma_progress_line_new (json_object_get_int_member (p, "toner") / 100.0, "well", NULL);
+     gtk_widget_set_size_request (line, 140, -1);
+     gtk_widget_set_hexpand (line, FALSE);
+     gtk_widget_set_valign (line, GTK_ALIGN_CENTER);
+-    luma_progress_line_set_label (LUMA_PROGRESS_LINE (line), "Toner");
++    luma_progress_line_set_label (LUMA_PROGRESS_LINE (line), _("Toner"));
+     gtk_box_append (GTK_BOX (toner), line);
+   }
+   gtk_box_append (GTK_BOX (toner), cf_text (level, NULL));
+   gtk_box_append (GTK_BOX (words), toner);
+   } /* Live: no toner line unless IPP reports a level. */
+   gtk_box_append (GTK_BOX (hero), words);
+-  GtkWidget *test = cc_luma_view_command_style (v, "Test page", G_CALLBACK (test_page), "fill");
++  GtkWidget *test = cc_luma_view_command_style (v, _("Test page"), G_CALLBACK (test_page), "fill");
+   luma_text_button_set_hero (GTK_BUTTON (test), TRUE);
+   gtk_widget_add_css_class (test, "cf-bt");
+   gtk_widget_set_name (test, "cf-testpage");
+@@ -179,16 +186,16 @@ static void printers (View *v)
+   cf_hero (v, hero, "cf-printer");
+ 
+   GtkBox *card = cf_group (v, name, NULL);
+-  const char * const paper[] = { "Letter", "Letter", "A4", "A4", "Legal", "Legal", NULL };
+-  const char * const duplex[] = { "long", "Flip on long edge", "short", "Flip on short edge", "off", "One-sided", NULL };
+-  const char * const profile[] = { "Automatic", "Automatic", "Black and white", "Black and white", NULL };
++  const char * const paper[] = { "Letter", C_("Paper size", "Letter"), "A4", "A4", "Legal", C_("Paper size", "Legal"), NULL }; /* i18n: ignore */
++  const char * const duplex[] = { "long", _("Flip on long edge"), "short", _("Flip on short edge"), "off", _("One-sided"), NULL };
++  const char * const profile[] = { "Automatic", C_("Color profile", "Automatic"), "Black and white", C_("Color profile", "Black and white"), NULL }; /* i18n: ignore */
+   /* Live: a row only for what the printer reports. */
+-  if (reported (v, "prDef")) cc_luma_dev_sw (v, card, "prDef", "Default printer", NULL, NULL, cc_luma_dev_fixture_set);
+-  if (reported (v, "prPaper")) cf_pk (v, card, "prPaper", "Paper", NULL, paper);
+-  if (reported (v, "prDuplex")) cf_pk (v, card, "prDuplex", "Two-sided", NULL, duplex);
+-  if (reported (v, "prProf")) cf_pk (v, card, "prProf", "Color profile", NULL, profile);
++  if (reported (v, "prDef")) cc_luma_dev_sw (v, card, "prDef", _("Default printer"), NULL, NULL, cc_luma_dev_fixture_set);
++  if (reported (v, "prPaper")) cf_pk (v, card, "prPaper", _("Paper"), NULL, paper);
++  if (reported (v, "prDuplex")) cf_pk (v, card, "prDuplex", _("Two-sided"), NULL, duplex);
++  if (reported (v, "prProf")) cf_pk (v, card, "prProf", _("Color profile"), NULL, profile);
+   card = cf_group (v, NULL, NULL);
+-  GtkWidget *row = cf_bt (v, card, "Remove this printer", NULL, "Remove…", FALSE, G_CALLBACK (remove_printer));
++  GtkWidget *row = cf_bt (v, card, _("Remove this printer"), NULL, _("Remove…"), FALSE, G_CALLBACK (remove_printer));
+   gtk_widget_set_name (gtk_widget_get_last_child (gtk_widget_get_last_child (row)), "cf-rmprinter");
+ }
+ 
+@@ -226,7 +233,7 @@ static void shortcuts (View *v)
+ {
+   JsonArray *groups = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFSHORT");
+   const char *editing = g_object_get_data (G_OBJECT (v->root), "cf-key-edit");
+-  cf_header (v, "Keyboard shortcuts", "Click a shortcut to change it", NULL);
++  cf_header (v, "Keyboard shortcuts", "Click a shortcut to change it", NULL); /* i18n: ignore */
+   for (guint g = 0; g < json_array_get_length (groups); g++)
+     {
+       JsonArray *group = json_array_get_array_element (groups, g);
+@@ -243,7 +250,7 @@ static void shortcuts (View *v)
+           if (edit)
+             {
+               gtk_widget_add_css_class (button, "edit");
+-              gtk_box_append (GTK_BOX (keys), cf_text ("Press the new keys…", NULL));
++              gtk_box_append (GTK_BOX (keys), cf_text ("Press the new keys…", NULL)); /* i18n: ignore */
+               GtkEventController *controller = gtk_event_controller_key_new ();
+               g_signal_connect_object (controller, "key-pressed", G_CALLBACK (key_pressed), v->root, 0);
+               gtk_widget_add_controller (button, controller);

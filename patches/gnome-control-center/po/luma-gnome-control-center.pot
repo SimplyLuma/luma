@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 23:44+0100\n"
+"POT-Creation-Date: 2026-12-26 03:49+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1217,6 +1217,51 @@ msgstr ""
 msgid "This battery has no charge limit"
 msgstr ""
 
+#: shell/cc-luma-live-printers.c:251
+msgid "The printer did not accept this option"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:274
+#, c-format
+msgid "%s did not become the default printer"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:349 shell/cc-luma-live-printers.c:508
+msgid "There is no printer"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:358
+msgid "Make another printer the default instead"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:376
+msgid "The printer can’t take that value"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:419
+msgid "The printer refused this action"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:494
+msgid "Printers aren’t connected"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:499
+msgid "Printer added"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:514 shell/cc-luma-view-hardware.c:80
+msgid "Printer removed"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:522
+msgid "No test page is installed"
+msgstr ""
+
+#: shell/cc-luma-live-printers.c:525
+msgid "Test page sent"
+msgstr ""
+
 #: shell/cc-luma-live-search.c:202
 msgid "Search results are locked by policy"
 msgstr ""
@@ -2284,7 +2329,7 @@ msgstr ""
 msgid "Choose the other display to move the shelf"
 msgstr ""
 
-#: shell/cc-luma-view-displays.c:404
+#: shell/cc-luma-view-displays.c:404 shell/cc-luma-view-hardware.c:196
 msgid "Color profile"
 msgstr ""
 
@@ -2308,6 +2353,102 @@ msgstr ""
 msgid "Show this screen on a TV or another display"
 msgstr ""
 
+#: shell/cc-luma-view-hardware.c:61
+msgid "Printing test page…"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:74
+msgid "The selected printer changed. Open its removal confirmation again."
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:80
+msgid "Removing printer…"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:86
+#, c-format
+msgctxt "Printer"
+msgid "Remove %s?"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:87
+msgctxt "Printer"
+msgid "You can add it again later."
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:98
+msgid "Add printer"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:104 shell/cc-luma-view-hardware.c:112
+#: shell/cc-luma-window.c:39
+msgid "Printers"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:110 shell/cc-luma-view-hardware.c:117
+msgid "No printers"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:110
+#, c-format
+msgid "One printer · %s"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:111
+#, c-format
+msgid "%u printer"
+msgid_plural "%u printers"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-hardware.c:154 shell/cc-luma-view-hardware.c:160
+msgid "Toner"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:189
+msgctxt "Paper size"
+msgid "Legal"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:189
+msgctxt "Paper size"
+msgid "Letter"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "Flip on long edge"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "Flip on short edge"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "One-sided"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:191
+msgctxt "Color profile"
+msgid "Automatic"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:191
+msgctxt "Color profile"
+msgid "Black and white"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:193
+msgid "Default printer"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:198
+msgid "Remove this printer"
+msgstr ""
+
+#: shell/cc-luma-view-hardware.c:198
+msgid "Remove…"
+msgstr ""
+
 #: shell/cc-luma-view-keyboard.c:17
 msgid "Use"
 msgstr ""
@@ -2322,7 +2463,7 @@ msgstr ""
 msgid "Use %s"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:41 shell/cc-luma-view-keyboard.c:200
+#: shell/cc-luma-view-keyboard.c:41 shell/cc-luma-view-keyboard.c:202
 msgid "Add a layout"
 msgstr ""
 
@@ -2330,77 +2471,77 @@ msgstr ""
 msgid "Search layouts"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:144
+#: shell/cc-luma-view-keyboard.c:155
 msgid "Hold for accents and symbols"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:153
+#: shell/cc-luma-view-keyboard.c:157
 msgctxt "keyboard key"
 msgid "Compose"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:155
+#: shell/cc-luma-view-keyboard.c:158
 msgid "Press a key to try it"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:167
+#: shell/cc-luma-view-keyboard.c:169
 #, c-format
 msgid "%s · one layout"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:168
+#: shell/cc-luma-view-keyboard.c:170
 #, c-format
 msgid "%s · %u layout"
 msgid_plural "%s · %u layouts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-keyboard.c:176
+#: shell/cc-luma-view-keyboard.c:178
 msgid "Layouts"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:190
+#: shell/cc-luma-view-keyboard.c:192
 msgid "In use"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:209
+#: shell/cc-luma-view-keyboard.c:211
 msgid "Same layout in every window"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:210
+#: shell/cc-luma-view-keyboard.c:212
 msgid "Each window remembers its layout"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:212
+#: shell/cc-luma-view-keyboard.c:214
 msgid "Typing special characters"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:213 shell/cc-luma-view-keyboard.c:214
+#: shell/cc-luma-view-keyboard.c:215 shell/cc-luma-view-keyboard.c:216
 msgctxt "keyboard key"
 msgid "Menu"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:215
+#: shell/cc-luma-view-keyboard.c:217
 msgid "Accents and symbols key"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:215
+#: shell/cc-luma-view-keyboard.c:217
 msgid "Hold it and type a letter"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:216
+#: shell/cc-luma-view-keyboard.c:218
 msgid "Compose key"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:216
+#: shell/cc-luma-view-keyboard.c:218
 msgid "Press it, then two characters: o then e makes œ"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:218
+#: shell/cc-luma-view-keyboard.c:220
 msgid "Keyboard shortcuts"
 msgstr ""
 
-#: shell/cc-luma-view-keyboard.c:218
+#: shell/cc-luma-view-keyboard.c:220
 msgid "See and change them"
 msgstr ""
 
@@ -3153,10 +3294,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:29
 msgid "Home Screen"
-msgstr ""
-
-#: shell/cc-luma-window.c:39
-msgid "Printers"
 msgstr ""
 
 #: shell/cc-luma-window.c:41
