@@ -5,10 +5,15 @@ The Hop host (system user luma-hop) talks to it over a SOCK_SEQPACKET socket,
 one request per connection: header lines ``key=value``, an empty line, and for
 ``op=verify`` the password as the rest of the packet. Settings and the shell use
 org.projectluma.HopAuth1 on the system bus.
+
+luma-borrowd (docs/borrow) asks ``op=check`` on the same socket: is this the
+password of the account that runs you? Same PAM service and lockout, whether Hop
+is on or off; nothing is unlocked and nobody is signed in.
 """
 
 from __future__ import annotations
 
+import grp
 import json
 import os
 import pwd
@@ -26,11 +31,13 @@ from . import pam, policy, system
 PAM_SERVICE = "luma-hop"
 SOCKET_PATH = "/run/luma-hop/auth.sock"
 HOST_USER = "luma-hop"
+BORROW_GROUP = "luma-borrow"   # /usr/libexec/luma-borrowd is setgid to it; it has no members
 HOST_UNITS = ("luma-hop-host.service",)
 BUS_NAME = "org.projectluma.HopAuth1"
 OBJECT_PATH = "/org/projectluma/HopAuth1"
 MAX_PACKET = 4096
 IDLE_EXIT = 600
+OWNER_STATE = "auth-state.json"
 
 ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 ROUTES = ("local", "direct", "relayed")
@@ -109,10 +116,7 @@ class Daemon:
         self.last_activity = time.monotonic()
         self.loop = GLib.MainLoop()
         self.config = self._load("config.json", {"enabled": False})
-        try:
-            self.state = policy.State.from_json(json.dumps(self._load("auth-state.json", {})))
-        except (ValueError, TypeError):
-            self.state = policy.State()
+        self.state = self._load_state(OWNER_STATE)   # of the account that turned Hop on
 
     # -- files -------------------------------------------------------------
     def _load(self, name, default):
@@ -132,9 +136,24 @@ class Daemon:
             os.fsync(handle.fileno())
         os.replace(path + ".new", path)
 
-    def _save_state(self):
-        self.state.prune(time.time())
-        self._store("auth-state.json", self.state.to_json())
+    def _load_state(self, name: str) -> policy.State:
+        try:
+            return policy.State.from_json(json.dumps(self._load(name, {})))
+        except (ValueError, TypeError, AttributeError):
+            return policy.State()
+
+    def _save_state(self, state: policy.State | None = None, name: str = OWNER_STATE):
+        state = self.state if state is None else state
+        state.prune(time.time())
+        self._store(name, state.to_json())
+
+    def _account_state(self, uid: int) -> tuple[policy.State, str]:
+        """The lockout of one account's password: Hop and op=check count together. Accounts other than Hop's have
+        their own, so nobody can pause somebody else's Hop."""
+        if uid == self.config.get("owner_uid"):
+            return self.state, OWNER_STATE
+        name = f"auth-state-{uid}.json"
+        return self._load_state(name), name
 
     def owner(self) -> tuple[str, int] | None:
         """The account that turned Hop on (P-4), if it is still a person's account."""
@@ -249,6 +268,39 @@ class Daemon:
         self._emit_properties()
         return format_reply(result="ok", action=action, presence=presence, approval=approval)
 
+    def check(self, header: dict[str, str], secret: memoryview, uid: int) -> bytes:
+        """luma-borrowd: is this the password of ``uid``, the account it runs as? It names a device for the lockout
+        and never an account. Only the answer comes back: nothing opens, on this screen or elsewhere."""
+        device = header.get("device", "")
+        if not ID_RE.match(device):
+            return format_reply(result="error", detail="bad request")
+        ids = {"device": device, "name": clean_name(header.get("name", ""))}
+        try:
+            user = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            user = ""
+        if not user or uid < 1000 or uid == 65534:
+            self.audit.write("check-refused", result="account", **ids)
+            return format_reply(result="error", detail="not a person's account")
+        state, name = self._account_state(uid)
+        now = time.time()
+        verdict, retry = state.check(device, now)
+        if verdict != "ok":
+            self.audit.write("check-refused", result=verdict, **ids)
+            return format_reply(result=verdict, retry_after=retry)
+        if self.checker(PAM_SERVICE, user, secret):
+            state.record_success(device)
+            self._save_state(state, name)
+            self.audit.write("check-ok", **ids)
+            return format_reply(result="ok")
+        verdict, retry = state.record_failure(device, now)
+        self._save_state(state, name)
+        self.audit.write("check-failed", result=verdict, **ids)
+        if verdict == "paused":
+            self.audit.write("paused", detail=f"{policy.TARGET_FAILURES} wrong passwords in 24 hours", **ids)
+            self._emit_properties()
+        return format_reply(result=verdict, retry_after=retry)
+
     def end(self, connection: str, by: str) -> bytes:
         entry = self.connections.pop(connection, None)
         if entry is None:
@@ -340,8 +392,9 @@ class Daemon:
         pam.lock_memory(buffer)
         try:
             conn.settimeout(10)
-            pid, uid, _gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            if uid not in self.allowed_uids():
+            pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            borrow = gid == self.borrow_gid()
+            if not borrow and uid not in self.allowed_uids():
                 self.audit.write("caller-refused", detail=f"uid {uid}")
                 return
             length = conn.recv_into(buffer, MAX_PACKET + 1)
@@ -356,7 +409,11 @@ class Daemon:
                 return
             with self.lock:
                 self.last_activity = time.monotonic()
-                reply = self.handle(header, secret, pid, lambda: still_there(conn))
+                if borrow:   # its one question, also when it runs as Hop's owner; nobody else may ask it
+                    reply = self.check(header, secret, uid) if header.get("op") == "check" else \
+                        format_reply(result="error", detail="unknown op")
+                else:
+                    reply = self.handle(header, secret, pid, lambda: still_there(conn))
             try:
                 conn.sendall(reply)
             except OSError:
@@ -368,6 +425,15 @@ class Daemon:
         finally:
             pam.wipe(buffer)
             conn.close()
+
+    @staticmethod
+    def borrow_gid() -> int:
+        """The group of luma-borrowd, -1 when it isn't installed. Only that setgid program can have it, so another
+        program of the same person can't guess passwords here."""
+        try:
+            return grp.getgrnam(BORROW_GROUP).gr_gid
+        except KeyError:
+            return -1
 
     def allowed_uids(self) -> set[int]:
         # Root, the system Hop host, and a Hop host running in the owner's own session
@@ -465,10 +531,11 @@ class Daemon:
             def then(allowed):
                 if not allowed:
                     return denied()
-                with self.lock:
-                    self.state.resume()
-                    self._save_state()
-                    self.audit.write("resumed")
+                try:
+                    uid = self._caller_uid(sender)
+                except GLib.Error:
+                    return denied()
+                self.resume(uid)
                 self._emit_properties()
                 invocation.return_value(None)
             self._authorize(sender, "org.projectluma.hop.enable", then)
@@ -513,12 +580,29 @@ class Daemon:
         else:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
 
+    def resume(self, uid: int):
+        """The owner's Hop, and what op=check paused for the caller's own account."""
+        with self.lock:
+            self.state.resume()
+            self._save_state()
+            state, name = self._account_state(uid)
+            if state.paused:
+                state.resume()
+                self._save_state(state, name)
+            self.audit.write("resumed")
+
     def set_enabled(self, enabled: bool, uid: int):
         with self.lock:
             if enabled:
                 entry = pwd.getpwuid(uid)
                 if uid < 1000 or uid == 65534:
                     raise ValueError("Hop is turned on from a person's account")
+                if uid != self.config.get("owner_uid"):
+                    # Each password keeps its own count: what op=check counted for this account goes on with Hop.
+                    before, (self.state, _name) = self.config.get("owner_uid"), self._account_state(uid)
+                    if isinstance(before, int):
+                        self._save_state(self._load_state(OWNER_STATE), f"auth-state-{before}.json")
+                    self._save_state()
                 self.config = {"enabled": True, "owner": entry.pw_name, "owner_uid": uid,
                                "ask_own_devices": bool(self.config.get("ask_own_devices"))}
             else:

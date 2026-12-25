@@ -265,6 +265,102 @@ class DaemonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             daemon.parse_request(memoryview(bytearray(b"op=verify" + b"x" * 2000)))
 
+    # -- op=check, luma-borrowd's question ------------------------------
+    def ask(self, d, password, op="check", device="mac", borrow=True, **extra):
+        """Over the real socket: who may ask is decided by the caller's group."""
+        d.borrow_gid = lambda: os.getgid() if borrow else -1
+        d.allowed_uids = lambda: {os.getuid()}
+        caller, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        caller.sendall(request(op, password.encode(), device=device, name="Mac", **extra))
+        d.serve_client(conn)
+        reply = caller.recv(4096).decode()
+        caller.close()
+        return dict(line.split("=", 1) for line in reply.splitlines())
+
+    def as_person(self, uid=1000):
+        """The tests may run as root in a build root: every uid is a person's account with this name."""
+        entry = pwd.getpwuid(os.getuid())
+        patch = unittest.mock.patch.object(daemon.pwd, "getpwuid", lambda _uid: entry)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return uid
+
+    def test_check_says_yes_or_no_and_opens_nothing(self):
+        uid = self.as_person()
+        for state in ("locked", "signed-out", "attended"):
+            d = self.make(state)
+            header, secret = daemon.parse_request(request("check", CANARY.encode(), device="mac", name="Mac"))
+            self.assertEqual(d.check(header, secret, uid), b"result=ok\n")
+            self.assertEqual((self.target.calls, d.connections), ([], {}), state)
+            self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "run", "last-sign-in")))
+            header, secret = daemon.parse_request(request("check", b"nope", device="mac", name="Mac"))
+            self.assertTrue(d.check(header, secret, uid).startswith(b"result=wrong\n"))
+
+    def test_check_works_while_hop_is_off_and_counts_on_when_it_goes_on(self):
+        uid = self.as_person()
+        d = self.make()
+        d.config, d.owner = {"enabled": False}, lambda: None
+        for expected in ("wrong",) * 4 + ("locked-out",):
+            header, secret = daemon.parse_request(request("check", b"nope", device="mac"))
+            self.assertIn(f"result={expected}\n".encode(), d.check(header, secret, uid))
+        d.set_enabled(True, uid)
+        me = pwd.getpwuid(uid)
+        d.owner = lambda: (me.pw_name, uid)
+        self.assertEqual(self.verify(d, CANARY)["result"], "locked-out")
+
+    def test_check_and_hop_share_one_lockout(self):
+        uid = self.as_person()
+        d = self.make()
+        d.config["owner_uid"] = uid
+        for i in range(3):
+            self.verify(d, "nope", connection=f"c{i}")
+        header, secret = daemon.parse_request(request("check", b"nope", device="mac"))
+        self.assertIn(b"result=wrong", d.check(header, secret, uid))
+        self.assertEqual(self.verify(d, "nope", connection="c8")["result"], "locked-out")
+        header, secret = daemon.parse_request(request("check", CANARY.encode(), device="mac"))
+        self.assertIn(b"result=locked-out", d.check(header, secret, uid))
+
+    def test_another_account_cannot_pause_hop(self):
+        self.as_person()
+        d = self.make()
+        d.config["owner_uid"] = 1000
+        for i in range(25):
+            header, secret = daemon.parse_request(request("check", b"nope", device=f"d{i}"))
+            last = d.check(header, secret, 1001)
+        self.assertIn(b"result=paused", last)
+        self.assertEqual(self.verify(d, CANARY)["result"], "ok")
+        header, secret = daemon.parse_request(request("check", CANARY.encode(), device="new"))
+        self.assertIn(b"result=paused", d.check(header, secret, 1001))
+        d.resume(1001)
+        header, secret = daemon.parse_request(request("check", CANARY.encode(), device="new"))
+        self.assertIn(b"result=ok", d.check(header, secret, 1001))
+
+    def test_check_refuses_accounts_that_are_no_persons(self):
+        d = self.make()
+        for uid in (0, 999, 65534, 4_000_000_000):
+            header, secret = daemon.parse_request(request("check", CANARY.encode(), device="mac"))
+            self.assertIn(b"result=error", d.check(header, secret, uid))
+
+    def test_only_luma_borrowd_may_check_and_it_may_nothing_else(self):
+        d = self.make("locked")
+        d.check = lambda header, secret, uid: b"result=ok\nasked=1\n"
+        self.assertEqual(self.ask(d, CANARY)["asked"], "1")
+        # Hop's own callers, the owner's programs among them, can't ask it.
+        self.assertEqual(self.ask(d, CANARY, borrow=False), {"result": "error", "detail": "unknown op"})
+        for op in ("verify", "state", "end", "audit"):
+            self.assertEqual(self.ask(d, CANARY, op=op, connection="c1", route="local")["result"], "error", op)
+        self.assertEqual((self.target.calls, d.connections), ([], {}))
+
+    def test_a_stranger_is_not_answered(self):
+        d = self.make("locked")
+        d.borrow_gid, d.allowed_uids = lambda: -1, lambda: set()
+        caller, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        caller.sendall(request("check", CANARY.encode(), device="mac"))
+        d.serve_client(conn)
+        with self.assertRaises(ConnectionResetError):   # hung up without reading
+            caller.recv(4096)
+        caller.close()
+
     def test_host_audit_whitelist(self):
         d = self.make()
         header, _ = daemon.parse_request(request("audit", event="tunnel-refused", device="x1", result="bad key"))

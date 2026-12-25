@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Hop host asks for password checks here (docs/hop/security.md P-3). Who may ask is
-# checked with SO_PEERCRED: root, user luma-hop, and the owner while Hop is on.
+# checked with SO_PEERCRED: root, user luma-hop, and the owner while Hop is on; luma-borrowd,
+# by its group, for op=check only.
 [Unit]
 Description=Luma Hop password check socket
 
