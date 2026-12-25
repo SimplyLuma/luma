@@ -37,7 +37,6 @@
         "shell/cc-luma-live-nearby.c",
         "shell/cc-luma-live-notifications.c",
         "shell/cc-luma-live-openh264.c",
-        "shell/cc-luma-live-power.c",
         "shell/cc-luma-live-printers.c",
         "shell/cc-luma-live-privacy.c",
         "shell/cc-luma-live-proxy.c",

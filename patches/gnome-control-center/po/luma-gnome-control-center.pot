@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 10:38+0100\n"
+"POT-Creation-Date: 2026-12-25 13:14+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -972,6 +972,61 @@ msgstr ""
 msgid "Enter a text value"
 msgstr ""
 
+#: shell/cc-luma-live-power.c:67
+#, c-format
+msgid "%d min"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:68
+#, c-format
+msgid "%d h"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:69
+#, c-format
+msgid "%d h %d min"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:177
+#, c-format
+msgid "About %s left"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:178
+msgid "On battery"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:178
+#, c-format
+msgid "On battery · about %s left"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:184
+#, c-format
+msgid "Full in %s"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:185
+#, c-format
+msgid "Charging · full in %s"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:190
+msgid "Plugged in · not charging"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:194
+msgid "Battery level unknown"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:416
+msgid "Power modes aren’t available"
+msgstr ""
+
+#: shell/cc-luma-live-power.c:431
+msgid "This battery has no charge limit"
+msgstr ""
+
 #: shell/cc-luma-live-sound.c:329
 msgid "That sound isn’t playing now"
 msgstr ""
@@ -1120,6 +1175,150 @@ msgstr ""
 
 #: shell/cc-luma-view-appearance.c:418
 msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+msgid "6 AM"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+msgid "6 PM"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+msgid "Midnight"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+msgid "Noon"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:470
+msgid "No battery"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:470 shell/cc-luma-window.c:36
+msgid "Power"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Balanced"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Performance"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Power saver"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Fast, runs warmer"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Longer battery"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Speed and battery"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:525
+msgid "Charge to full"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:525
+msgid "Uses the whole battery. It wears out faster."
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:526
+msgid "Stop at 80%"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:526
+msgid "The battery lasts more years"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:528
+msgid "Connected devices"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:538
+msgid "Saving power"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:539
+msgid "Automatic brightness"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:539
+msgid "Follows the light in the room"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:540
+msgid "Dim when idle"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:541
+msgid "Power saver when low"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:541
+msgid "Turns on at 20%"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:548
+msgid "Turn the screen off after"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:550
+msgid "Sleep"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:556
+msgid "Sleep on battery"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:557 shell/cc-luma-view-devices.c:560
+msgctxt "Sleep"
+msgid "After"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:559
+msgid "Sleep when plugged in"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Nothing"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Power off"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Sleep"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:566
+msgid "Hold it to power off or restart"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:566
+msgid "Power button"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:567
+msgid "Battery percentage"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:567
+msgid "Shown in the shelf"
 msgstr ""
 
 #: shell/cc-luma-view-displays.c:152
@@ -1390,22 +1589,6 @@ msgstr ""
 
 #: shell/cc-luma-view-mixer.c:1197
 msgid "Other sounds"
-msgstr ""
-
-#: shell/cc-luma-view-nightlight.c:77
-msgid "6 AM"
-msgstr ""
-
-#: shell/cc-luma-view-nightlight.c:77
-msgid "6 PM"
-msgstr ""
-
-#: shell/cc-luma-view-nightlight.c:77
-msgid "Midnight"
-msgstr ""
-
-#: shell/cc-luma-view-nightlight.c:77
-msgid "Noon"
 msgstr ""
 
 #: shell/cc-luma-view-nightlight.c:173 shell/cc-luma-view.c:680
@@ -2095,10 +2278,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:29
 msgid "Home Screen"
-msgstr ""
-
-#: shell/cc-luma-window.c:36
-msgid "Power"
 msgstr ""
 
 #: shell/cc-luma-window.c:37
