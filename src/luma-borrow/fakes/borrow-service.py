@@ -5,8 +5,10 @@
   dbus-run-session -- sh -c 'python3 fakes/borrow-service.py & sleep 1; gdbus call --session \
     -d org.projectluma.Borrow1 -o /org/projectluma/Borrow1 -m org.projectluma.Borrow1.Borrow dev-pc "" 42 "{}"'
 
-A device "dev-locked" asks for a password ("wrong" is wrong), "dev-off" cannot be reached. A session goes
-to "waiting" when the file $BORROW_FAKE_LOST exists and comes back when it goes. No user content.
+A device "dev-locked" asks for a password ("wrong" is wrong, "lock" locks out), "dev-off" cannot be reached. While
+the file $BORROW_FAKE_LOST exists a session is "waiting", asleep if it says "asleep"; if it says "slow" the line
+is slow. Wake takes the file away. $BORROW_FAKE_APP is the app's id,
+$BORROW_FAKE_VIEWER a file with the pid that shows it. No user content.
 """
 import os
 import pathlib
@@ -16,6 +18,7 @@ from gi.repository import Gio, GLib
 NAME, PATH = "org.projectluma.Borrow1", "/org/projectluma/Borrow1"
 XML = (pathlib.Path(__file__).resolve().parent.parent / "dbus" / f"{NAME}.xml").read_text()
 NAMES = {"dev-pc": "Gaming PC", "dev-surface": "Surface Pro", "dev-locked": "Studio PC", "dev-off": "Old laptop"}
+CLASSES = {"dev-surface": "tablet", "dev-off": "laptop"}
 
 
 class Fake:
@@ -23,11 +26,11 @@ class Fake:
         self.sessions, self.granted, self.asked, self.requests, self.bus = {}, {"dev-pc", "dev-surface"}, {}, 0, None
 
     def dictionary(self, **values):
-        types = {"windows": "at", "granted": "b", "reachable": "b", "window": "t"}
+        types = {"windows": "at", "granted": "b", "reachable": "b", "window": "t", "pid": "u"}
         return {k: GLib.Variant(types.get(k, "s"), v) for k, v in values.items()}
 
     def devices(self):
-        return [self.dictionary(id=i, name=n, **{"class": "computer"}, reachable=i != "dev-off", granted=i in self.granted)
+        return [self.dictionary(id=i, name=n, **{"class": CLASSES.get(i, "computer")}, reachable=i != "dev-off", granted=i in self.granted)
                 for i, n in NAMES.items()]
 
     def emit(self, signal, value):
@@ -49,8 +52,11 @@ class Fake:
         if device not in self.granted:
             self.asked[request] = (device, window, direction)
             return self.emit("Failed", GLib.Variant("(us)", (request, "need-password")))
-        s = {"session": f"fake-{request}", "device": device, "name": NAMES[device], "direction": direction, "app_id": "org.projectluma.Notes",
+        s = {"session": f"fake-{request}", "device": device, "name": NAMES[device], "direction": direction, "app_id": os.environ.get("BORROW_FAKE_APP", "org.projectluma.Notes"),
              "title": "Groceries", "state": "shown", "windows": [window or request], "line": "good", "engine": "luma"}
+        # The process whose tagged windows count, as luma-borrow-view's would.
+        viewer = pathlib.Path(os.environ.get("BORROW_FAKE_VIEWER", "/nonexistent"))
+        s["pid"] = int(viewer.read_text()) if viewer.exists() and direction == "borrowed" else 0
         self.sessions[s["session"]] = s
         self.changed(s)
 
@@ -58,6 +64,8 @@ class Fake:
         s = self.sessions.get(session)
         if s:
             s["state"] = state
+            if state == "waiting":
+                s["why"], s["windows"] = "put-away", []
             if state == "here":
                 del self.sessions[session]
             self.changed(s)
@@ -70,8 +78,8 @@ class Fake:
             reply = GLib.Variant("(u)", (self.requests,))
             GLib.idle_add(self.start, self.requests, device, window, "borrowed" if method == "Borrow" else "lent")
         elif method == "Authenticate" and a[0] in self.asked:
-            if a[1] == "wrong":
-                self.emit("Failed", GLib.Variant("(us)", (a[0], "wrong-password")))
+            if a[1] in ("wrong", "lock"):
+                self.emit("Failed", GLib.Variant("(us)", (a[0], "wrong-password" if a[1] == "wrong" else "locked-out")))
             else:
                 pending = self.asked.pop(a[0])
                 self.granted.add(pending[0])
@@ -82,6 +90,8 @@ class Fake:
                 self.end(s, "here")
         elif method == "GiveBack":
             self.end(a[0], "here")
+        elif method == "Wake":
+            pathlib.Path(os.environ.get("BORROW_FAKE_LOST", "/nonexistent")).unlink(missing_ok=True)
         elif method == "PutAway":
             self.end(a[0], "waiting")
         elif method == "WindowsOn":
@@ -89,11 +99,13 @@ class Fake:
         invocation.return_value(reply)
 
     def poll(self):
-        lost = os.environ.get("BORROW_FAKE_LOST")
+        lost = pathlib.Path(os.environ.get("BORROW_FAKE_LOST", "/nonexistent"))
+        says = lost.read_text().strip() if lost.exists() else "good"
+        state, line, why = {"good": ("shown", "good", ""), "slow": ("shown", "slow", "")}.get(
+            says, ("waiting", "lost", "asleep" if says == "asleep" else "line"))
         for s in list(self.sessions.values()):
-            state = ("waiting", "lost") if lost and os.path.exists(lost) else ("shown", "good")
-            if lost and (s["state"], s["line"]) != state:
-                s["state"], s["line"] = state
+            if s.get("why") != "put-away" and (s["state"], s["line"], s.get("why", "")) != (state, line, why):
+                s["state"], s["line"], s["why"] = state, line, why
                 self.changed(s)
         return True
 

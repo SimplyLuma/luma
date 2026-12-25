@@ -22,6 +22,8 @@
     <method name="GiveBack"><arg name="session" type="s" direction="in"/></method>
     <!-- Viewer: leave it running and waiting on the host. -->
     <method name="PutAway"><arg name="session" type="s" direction="in"/></method>
+    <!-- Viewer: wake the host of a waiting session and resume it; SessionChanged follows. -->
+    <method name="Wake"><arg name="session" type="s" direction="in"/></method>
     <!-- The host's password for the pair, after Failed "need-password". Only from the Shell. -->
     <method name="Authenticate"><arg name="request" type="u" direction="in"/><arg name="password" type="s" direction="in"/></method>
     <!-- Settings: DEVICE has to give the password again; ends what it shows. -->
@@ -31,7 +33,7 @@
 
     <!-- session s, device s, name s, direction s ("borrowed" here from there, "lent" there from here), app_id s, title s,
          state s ("here", "shown", "waiting", "ended"), windows at (MetaWindow ids on this device; empty when borrowed, the Shell knows those by their tag),
-         line s ("good", "slow", "lost"), engine s,
+         line s ("good", "slow", "lost"), why s (while waiting: "line", "asleep", "locked", "put-away"), engine s,
          pid u (borrowed: the luma-borrow-view that luma-borrowd started; a window's tag counts only from this process, view.md) -->
     <signal name="SessionChanged"><arg name="session" type="a{sv}"/></signal>
     <!-- reason: need-password, wrong-password, locked-out, viewer-locked, off, unreachable, not-found, cant-leave, busy, too-many, failed. -->
