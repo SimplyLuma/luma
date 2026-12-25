@@ -11,7 +11,7 @@ is slow. Wake takes the file away. $BORROW_FAKE_APP is the app's id,
 $BORROW_FAKE_VIEWER a file with the pid that shows it. No user content.
 
 The drag: $BORROW_FAKE_HOST is a command that runs its arguments on the other computer (ssh, or nothing for this
-one), where another fake holds the name; `... --ask METHOD ARGS` there asks its Shell. $BORROW_FAKE_VIEW is a
+one), where another fake holds the name; `... --ask METHOD ARGS` there asks its Shell, or it (Lend, Return). $BORROW_FAKE_VIEW is a
 command that plays luma-borrow-view: it gets TAG, PICTURE, WIDTH and HEIGHT.
 """
 import os
@@ -74,7 +74,7 @@ class Fake:
     def drag(self, method, device, args, invocation):
         try:
             if method == "DragOut":
-                got = self.host("DragOut", "s", "this")
+                got = self.host("DragOut", "s", "dev-surface")
                 reply = GLib.Variant("(a{sv})", (got.get_child_value(0).unpack() and {k: v for k, v in self.raw(got)} or {},)) if got else None
                 threading.Thread(target=self.fetch, args=(got,), daemon=True).start()
             elif method == "DragPicture":
@@ -112,12 +112,32 @@ class Fake:
 
     def show(self, s, window, options):
         command = os.environ.get("BORROW_FAKE_VIEW")
-        if not command or window not in self.pictures or s["direction"] != "borrowed":
+        if not command or s["direction"] != "borrowed":
+            return
+        for _ in range(500):  # the drag's picture is on its way
+            if window in self.pictures:
+                break
+            time.sleep(.01)
+        else:
             return
         path = f"/tmp/borrow-fake-{s['session']}.png"
         self.pictures[window].savev(path, "png", [], [])
         view = subprocess.Popen([*shlex.split(command), f"borrow:{s['session']}:1", path, str(options.get("width", 800)), str(options.get("height", 600))])
         self.views[s["session"]], s["pid"], s["windows"] = view, view.pid, []
+
+    # The other end of a session that began over there.
+    def lend(self, method, session, window):
+        if method == "Lend":
+            s = {"session": session, "device": "dev-surface", "name": NAMES["dev-surface"], "direction": "lent", "app_id": os.environ.get("BORROW_FAKE_APP", "org.projectluma.Notes"),
+                 "title": "Groceries", "state": "shown", "windows": [window], "line": "good", "engine": "luma", "request": 0}
+            self.sessions[session] = s
+            self.changed(s)
+        else:
+            self.end(session, "here")
+
+    def tell(self, method, s, window=0):
+        if s["direction"] == "borrowed" and os.environ.get("BORROW_FAKE_HOST"):
+            threading.Thread(target=self.host, args=(method, "st", s["session"], window), daemon=True).start()
 
     def start(self, request, device, window, direction, options={}):
         if device == "dev-off" or device not in NAMES:
@@ -131,6 +151,7 @@ class Fake:
         viewer = pathlib.Path(os.environ.get("BORROW_FAKE_VIEWER", "/nonexistent"))
         s["pid"] = int(viewer.read_text()) if viewer.exists() and direction == "borrowed" else 0
         self.show(s, window, options)
+        self.tell("Lend", s, window)
         self.sessions[s["session"]] = s
         self.changed(s)
 
@@ -143,6 +164,7 @@ class Fake:
             if state == "here":
                 if s["session"] in self.views:
                     self.views.pop(s["session"]).terminate()
+                self.tell("Return", s)
                 del self.sessions[session]
             self.changed(s)
 
@@ -203,7 +225,7 @@ def ask(method, text):
         sys.stdout.write(b"".join(iter(lambda: s.recv(65536), b"")).decode())
 
 
-def answers(bus):
+def answers(fake, bus):
     import socket
     pathlib.Path(SOCKET).unlink(missing_ok=True)
     listener = socket.socket(socket.AF_UNIX)
@@ -213,6 +235,10 @@ def answers(bus):
         s, _ = listener.accept()
         with s:
             method, _, text = b"".join(iter(lambda: s.recv(65536), b"")).decode().partition(" ")
+            if method in ("Lend", "Return"):
+                GLib.idle_add(lambda a=(method, *GLib.Variant.parse(None, text).unpack()): fake.lend(*a) and False)
+                s.sendall(b"()")
+                continue
             try:
                 s.sendall(bus.call_sync(*SHELL, method, GLib.Variant.parse(None, text), None, Gio.DBusCallFlags.NONE, 10000, None).print_(True).encode())
             except GLib.Error as e:
@@ -226,7 +252,7 @@ def main():
 
     def acquired(bus, _name):
         fake.bus = bus
-        threading.Thread(target=answers, args=(bus,), daemon=True).start()
+        threading.Thread(target=answers, args=(fake, bus), daemon=True).start()
         bus.register_object(PATH, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], fake.call,
                             lambda _b, _s, _p, _i, name: fake.property(name), None)
 
