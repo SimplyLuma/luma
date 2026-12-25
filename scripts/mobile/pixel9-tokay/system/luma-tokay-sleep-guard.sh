@@ -12,7 +12,8 @@ enter)
 	# emergency calls. Once a line has registered here, the modem always
 	# wakes the phone: out of coverage must not cost a call.
 	w=enabled
-	case $(timeout 5 mmcli -m any -K 2>/dev/null | sed -n 's/^modem.3gpp.registration-state *: *//p') in
+	# ModemManager lets go of the modem before this runs: ask its log.
+	case $(timeout 5 journalctl -b -q -u ModemManager -o cat -r -n 1 -g 'registration state changed' | sed 's/.*-> *//; s/).*//') in
 	home*|roaming*) touch $s/line-ok ;;
 	idle|denied) [ -e $s/line-ok ] || w=disabled ;;
 	esac
