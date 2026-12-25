@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# A fixed name for the built-in keyboard. by-path only has one while udev takes it for a full keyboard.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="AW9523B keyboard", SYMLINK+="input/titan2e-keyboard", TAG+="systemd"
