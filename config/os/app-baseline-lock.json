@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "9ddc6ef856abb3621268b09d073958591161b828abc1b51be7de5200d592e694"
+      "manifest_sha256": "697cb7c530a15309d98027f16d2ea8e72852876ac9bc60a8ce9b395deb9a57e9"
     },
     "x86_64": {
-      "manifest_sha256": "bcfc24256cbd551b063d8aa48b8c6a2eabbcd2165e84c04b4aceb332312e4209"
+      "manifest_sha256": "4dc52b414f0cfd607e2b873c2e0c7e5d13e36dfec4f184ef664a84f031ee76a6"
     }
   },
   "applications": {
@@ -35,16 +35,11 @@
     },
     "org.projectluma.Ari": {
       "commits": {
-        "aarch64": "d9d4922a827d38de929cf86b325d4dc373b3139efe5f719266f1c219857100d6",
-        "x86_64": "b2e99562dfd2621fc36e5985c86ad0eb02f7b8ed01956ae3c9f87bb62059e858"
+        "aarch64": "6c19fd00a05df5e0234a0605b38fc6cbb487ce07758934d30e41a1c1e9da9a47",
+        "x86_64": "a993df92be48fac9d59488c16acc460159b927b0e40959519563fb69f51c833f"
       },
-      "source_sha256": "51192da4caa8573b2b884177ebd28f89fe1f3f9aaf72bcb52242ac6b9efec780",
-      "version": "0.2.3",
-      "pending": {
-        "reason": "Ari's provider sheet scrolls in a small window (ari_ui); rebuild and reseal after merge",
-        "expires": "2027-01-05",
-        "source_sha256": "6cd6c549a5e64bccbd3653b1a57efb4832246fcb186041da4a8c446fb74a01bd"
-      }
+      "source_sha256": "f02a6b3becbc14402a1d1ada0d3c34c95e2e1cf9ec866de16d77b75cf446dcad",
+      "version": "0.2.4"
     },
     "org.projectluma.Calendar": {
       "commits": {
@@ -178,16 +173,11 @@
     },
     "org.projectluma.Phone": {
       "commits": {
-        "aarch64": "7f5aafd649c546e0593b53d86cbd29b4f3daa1955d4b447a66227a7706d7ed52",
-        "x86_64": "6a63fa3194cbffac8b71b00ede596fd85e59fd6f597fc928af04e5a18e4323f0"
+        "aarch64": "2c564a1834837fcb428d3c0ed4b078c5943a648812b0ebbd12d3d2d5623f322f",
+        "x86_64": "cd2492d0f938fce5d22abf062bf7af1c42a43b55d66f0a308421cc96b678bc0b"
       },
-      "source_sha256": "1becef667b694066461e59810caa5ef32f7113a242bc75678a2ed8927d927e09",
-      "version": "0.1.14",
-      "pending": {
-        "reason": "Emergency calls (phone_emergency.py): Phone is rebuilt and resealed in the next app round",
-        "expires": "2027-01-05",
-        "source_sha256": "317cb11ddcfe21d62d2b79e4ddbdc6d6f2d276aeddfc86b543e473058dbf6be6"
-      }
+      "source_sha256": "8baa68b38fed189ccb8369ef1bc6f77362578ec58c714b9d5b2b8eeaf43feead",
+      "version": "0.1.15"
     },
     "org.projectluma.Photos": {
       "commits": {
