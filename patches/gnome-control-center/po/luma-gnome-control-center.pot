@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:57+0100\n"
+"POT-Creation-Date: 2026-12-25 08:41+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -298,11 +298,11 @@ msgstr ""
 msgid "Bottom"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:817
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:210
 msgid "Left"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:817
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:210
 msgid "Right"
 msgstr ""
 
@@ -746,6 +746,66 @@ msgstr ""
 msgid "That wallpaper isn’t installed"
 msgstr ""
 
+#: shell/cc-luma-live-sound.c:329
+msgid "That sound isn’t playing now"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:331
+msgid "Volume out of range"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:377
+msgid "Unknown alert sound"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:404
+msgid "The sound service isn’t connected"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:413
+msgid "That output isn’t connected"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:424
+msgid "No output is connected"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:426
+msgid "Mute is on or off"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:434
+msgid "This output has no balance"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:435
+msgid "Balance out of range"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:451
+msgid "The output refused that configuration"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:454
+msgid "This output has no such configuration"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:462
+msgid "That microphone isn’t connected"
+msgstr ""
+
+#: shell/cc-luma-live-sound.c:477
+msgid "That app isn’t playing now"
+msgstr ""
+
+#: shell/cc-luma-live-vibration.c:68 shell/cc-luma-live-vibration.c:76
+msgid "This setting can’t be changed"
+msgstr ""
+
+#: shell/cc-luma-sound.c:10
+msgid "Invalid sound setting"
+msgstr ""
+
 #: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
 msgid "Dark"
 msgstr ""
@@ -790,6 +850,198 @@ msgstr ""
 
 #: shell/cc-luma-view-appearance.c:418
 msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:262
+msgid "Nothing playing"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:263
+#, c-format
+msgid "%u app playing"
+msgid_plural "%u apps playing"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: "2 apps playing · Speakers at 40%".
+#: shell/cc-luma-view-mixer.c:272
+#, c-format
+msgid "%s · %s at %d%%"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:393
+#, c-format
+msgid "Output for %s"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:400
+msgid "Main output"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:400
+#, c-format
+msgid "Main output (%s)"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:560
+#, c-format
+msgid "%s · Paused at %s"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:563
+#, c-format
+msgid "%s · Paused"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:604
+msgid "Alerts, clicks and the screenshot sound"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:605
+msgid "New message sounds"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:606
+msgid "Ringtone and calls"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:672 shell/cc-luma-view-sound.c:51
+msgid "System sounds"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:680
+#, c-format
+msgid "%s volume"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:1146 shell/cc-luma-view-sound.c:244
+msgid "Volume mixer"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:1149
+msgid "Each app’s volume needs the Luma sound service"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:1149
+msgid "The volume mixer isn’t available"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:1187
+msgid "Playing now"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:1197
+msgid "Other sounds"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:20 shell/cc-luma-view-sound.c:146
+msgid "No output"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:23
+#, c-format
+msgid "Playing through %s · %d%%"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:42
+msgid "Apps playing sound now, and system sounds"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:42
+msgid "Volume by app"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:66 shell/cc-luma-view-sound.c:245
+msgid "Alert sound"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:146
+msgid "Connect speakers or a TV over HDMI"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:149
+#, c-format
+msgid "Volume %d%%"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:208
+msgid "Mono"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:208
+msgid "Stereo"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:209
+msgid "Configuration"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Playing…"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Plays a sound from each speaker in turn"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:214
+msgid "Test"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:217
+msgid "Lets the volume go past 100%. Sound may distort."
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:217
+msgid "Over-amplification"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:233
+msgid "Input volume"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:236
+msgid "Level"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:236
+msgid "Speak to test it"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:237
+msgid "Microphone level"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:242
+msgid "More"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:244
+msgid "Each app’s volume, level and output"
+msgstr ""
+
+#: shell/cc-luma-view-sound.c:245
+msgid "The sound when something needs you"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c:2719
+msgid "Using the other copy"
+msgstr ""
+
+#: shell/cc-luma-view-vibration.c:83
+msgid "For calls, messages and touch"
+msgstr ""
+
+#: shell/cc-luma-view-vibration.c:83
+msgid "Vibration"
+msgstr ""
+
+#: shell/cc-luma-view-vibration.c:84
+msgid "Strength"
+msgstr ""
+
+#: shell/cc-luma-view-vibration.c:103
+msgid "Vibrate when typing"
 msgstr ""
 
 #: shell/cc-luma-view-windows.c:71
@@ -954,6 +1206,10 @@ msgstr ""
 
 #: shell/cc-luma-view-windows.c:307
 msgid "Apps on every workspace"
+msgstr ""
+
+#: shell/cc-luma-view.c:1307
+msgid "Choose a file to import"
 msgstr ""
 
 #: shell/cc-luma-window.c:23 shell/cc-luma-window.c:58
