@@ -40,11 +40,32 @@ Not supported yet: the proximity, rotation, light and compass sensors, GPS
 (location is Wi-Fi based), and call audio over Bluetooth or USB-C headsets. The boot
 image is signed with the AOSP test key, which the unlocked bootloader accepts.
 
+## Optional Fn navigation
+
+By default Fn and Alt both type the symbols printed on the keys. With
+patch 0071, run the following to enable the navigation layer until reboot.
+Use `0` to restore the default. Alt keeps the printed symbols.
+
+```sh
+echo 1 | sudo tee /sys/module/aw9523b_keypad/parameters/fn_navigation
+```
+
+Open **Keyboard Guide** to see the layout and test key releases. The test
+only receives key events in its focused pad and does not save a history.
+
+- Fn + W/A/S/D moves up/left/down/right. Hold Shift to select.
+- Fn + Q sends Escape, Fn + Space or E sends Tab, Fn + Backspace sends Delete.
+- Fn + U/O sends Home/End and Fn + Y/H sends Page Up/Down.
+- Fn + C sends Ctrl+C. Other unassigned letters also send Ctrl combinations.
+  Fn + Alt + any letter sends Ctrl plus that letter, including the navigation keys.
+- On a US layout, Fn + T/G types brackets, or braces with Shift. Fn + B/N
+  sends backslash/backtick, and Fn + M/P sends semicolon/equals.
+
 ## Sources
 
 | What | Where |
 | --- | --- |
-| Kernel | [MT6878-mainline/linux](https://github.com/MT6878-mainline/linux) `12f2e9f0` plus [`patches/linux-mt6878`](../../../patches/linux-mt6878), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.0-luma-titan2e-m2-gbc8cc196b48d`. |
+| Kernel | [MT6878-mainline/linux](https://github.com/MT6878-mainline/linux) `12f2e9f0` plus [`patches/linux-mt6878`](../../../patches/linux-mt6878), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.0-luma-titan2e-m2-g4b7a06afb74e`. |
 | Initramfs | [`config/mobile/titan2e-initramfs/init`](../../../config/mobile/titan2e-initramfs/init) and the static BusyBox from Fedora `busybox-1.37.0-7.fc44`, built into the kernel. It boots the newest OSTree deployment on the card and counts its boots. |
 | Boot image | [`scripts/packages/build-titan2e-kernel.sh`](../../../scripts/packages/build-titan2e-kernel.sh): Android v4 boot image with an AVB hash footer, and the `titan2e-kernel-modules` RPM. |
 | Wi-Fi and Bluetooth drivers | MediaTek's MT6878 GPL drivers with [`packaging/titan2e-connsys`](../../../packaging/titan2e-connsys), built by [`scripts/packages/build-titan2e-connsys-modules.sh`](../../../scripts/packages/build-titan2e-connsys-modules.sh). |

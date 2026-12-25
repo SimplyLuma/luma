@@ -50,6 +50,12 @@ Source45: luma-titan2e-key-light
 Source46: luma-titan2e-key-light.service
 Source47: test-key-light.py
 Source48: 79-luma-titan2e-keyboard.rules
+Source42: luma-titan2e-keyboard
+Source43: org.projectluma.TitanKeyboard.desktop
+Source44: titan2e-keyboard-tr.po
+BuildRequires: gettext
+BuildRequires: desktop-file-utils
+Requires: gtk3
 BuildArch: noarch
 BuildRequires: systemd-rpm-macros
 BuildRequires: python3
@@ -126,8 +132,14 @@ install -D -m 0644 %{SOURCE40} %{buildroot}%{_unitdir}/luma-titan2e-modem-prime.
 install -D -m 0755 %{SOURCE45} %{buildroot}%{_libexecdir}/luma-titan2e-key-light
 install -D -m 0644 %{SOURCE46} %{buildroot}%{_unitdir}/luma-titan2e-key-light.service
 install -D -m 0644 %{SOURCE48} %{buildroot}%{_udevrulesdir}/79-luma-titan2e-keyboard.rules
+install -D -m 0755 %{SOURCE42} %{buildroot}%{_libexecdir}/luma-titan2e-keyboard
+install -D -m 0644 %{SOURCE43} %{buildroot}%{_datadir}/applications/org.projectluma.TitanKeyboard.desktop
+install -d %{buildroot}%{_datadir}/locale/tr/LC_MESSAGES
+msgfmt %{SOURCE44} -o %{buildroot}%{_datadir}/locale/tr/LC_MESSAGES/luma-titan2e-keyboard.mo
 
 %check
+desktop-file-validate %{SOURCE43}
+python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("%{SOURCE42}").read_text())'
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE38}
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE41}
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE47}
@@ -171,6 +183,9 @@ systemctl --no-reload preset luma-titan2e-audio.service luma-titan2e-modem.servi
 
 %files
 %defattr(-,root,root,0755)
+%{_libexecdir}/luma-titan2e-keyboard
+%{_datadir}/applications/org.projectluma.TitanKeyboard.desktop
+%lang(tr) %{_datadir}/locale/tr/LC_MESSAGES/luma-titan2e-keyboard.mo
 %{_libexecdir}/luma-titan2e-boot-ok
 %{_libexecdir}/luma-titan2e-key-light
 %{_unitdir}/luma-titan2e-key-light.service

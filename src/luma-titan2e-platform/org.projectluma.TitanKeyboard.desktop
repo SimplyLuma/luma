@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+[Desktop Entry]
+Type=Application
+Name=Keyboard Guide
+Name[tr]=Klavye Rehberi
+Comment=Learn Titan shortcuts and test key releases
+Comment[tr]=Titan kısayollarını ve tuş bırakma olaylarını dene
+Exec=/usr/libexec/luma-titan2e-keyboard
+Icon=input-keyboard
+Categories=Utility;
+Keywords=Fn;Alt;Keyboard;Titan;Terminal;
+Keywords[tr]=Fn;Alt;Klavye;Titan;Terminal;
+Terminal=false
+StartupNotify=false
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactor=handset;

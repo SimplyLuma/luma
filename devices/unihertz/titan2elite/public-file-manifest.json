@@ -41,7 +41,7 @@
   },
   {
     "path": "config/mobile/titan2e-kernel-source.json",
-    "sha256": "e019f5bfc649e6cf21f83c73ae751489eac450172dee1dae0649ccda6ac81a38",
+    "sha256": "68d0c4be723460475dd8f701ea1e6f84691b6cde4ca6316497100ca927a84a06",
     "bytes": 2263
   },
   {
@@ -76,8 +76,8 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "57cd44f1d7e8135ec36ad7ccd33cba5d3dc0ca2ea01e92384919733ea8c540b3",
-    "bytes": 12494
+    "sha256": "105a5441619301dc5d20c4658679a214066aa60662d68942b3d567864c7db23e",
+    "bytes": 13461
   },
   {
     "path": "devices/unihertz/titan2elite/boot.toml",
@@ -86,7 +86,7 @@
   },
   {
     "path": "devices/unihertz/titan2elite/device.toml",
-    "sha256": "7cddc03e00404e6f3a4180bb5ae00ebce5c05dfda26394fae9ae4e1b81b2579d",
+    "sha256": "5bff201a6a6f97d525b97ec9a86e5c8db06645e6690a0dd2cf868f161378ebbe",
     "bytes": 1705
   },
   {
@@ -96,12 +96,12 @@
   },
   {
     "path": "devices/unihertz/titan2elite/source-pins.json",
-    "sha256": "5df9d31fbe9a7b7c310ed629b0a7e2d0bab2b5c9962c9db01e4dffb033782c20",
+    "sha256": "178963c7ddc417d1fdb3f167b41669c89dcf1b69075f48bca33b93830a4fc50c",
     "bytes": 4184
   },
   {
     "path": "devices/unihertz/titan2elite/tests/test_unihertz_titan2elite.py",
-    "sha256": "8cc5b10429046d716b067597fea58af29bd67a783cfdffbb7da30acf0a9b16a6",
+    "sha256": "6047fab080d17a9c18ead44423334e9865af124c5b0c969bf20bf2b018314705",
     "bytes": 9921
   },
   {
@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "6880b23db76b4c8d6abaf6c24fb5213fba7114d35cd487dcc13337ca9e40a089",
-    "bytes": 23616
+    "sha256": "8611057b253f48d3114df8cff412a4ff282b2565b855975bc200ec48a91cc42a",
+    "bytes": 24425
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10505,9 +10505,14 @@
     "bytes": 6162
   },
   {
+    "path": "patches/linux-mt6878/0071-Input-aw9523b-add-opt-in-Fn-navigation.patch",
+    "sha256": "23bd725ca6493f5d5500eaccce7d7dc1afc8f736471545a6ce7e3acbff77e5f0",
+    "bytes": 7708
+  },
+  {
     "path": "patches/linux-mt6878/README.md",
-    "sha256": "69af91066a4fde3dcee0f23796a738e2954ed31022e67ae292d27c1c43beeca1",
-    "bytes": 3163
+    "sha256": "52a5d819068e31e80a28844823a6b399e369052c88a08e265c0b8c78ff445d39",
+    "bytes": 3257
   },
   {
     "path": "patches/lpac/0004-profile-management-protected-selectors.patch",
@@ -10651,8 +10656,8 @@
   },
   {
     "path": "scripts/packages/build-luma-titan2e-platform.sh",
-    "sha256": "4053d0010c4f07100cbfe3e84ff7646edeabf1d84bca3154680e8732c44b5e43",
-    "bytes": 1250
+    "sha256": "acd772e3a897c4bc4219622ca37ee87640895c621745bee3d367ab494d58a9d7",
+    "bytes": 1277
   },
   {
     "path": "scripts/packages/build-mesa.sh",
@@ -11060,6 +11065,11 @@
     "bytes": 780
   },
   {
+    "path": "src/luma-titan2e-platform/luma-titan2e-keyboard",
+    "sha256": "e081150bc37586b8692c181b9b0ae0caafd27894e6b4aab9fdb010cef53577e0",
+    "bytes": 9155
+  },
+  {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-fs",
     "sha256": "576e04310c02f701d85143e304c7f167322c469d7b20c81a490f82969ea6cba1",
     "bytes": 5256
@@ -11110,6 +11120,11 @@
     "bytes": 457
   },
   {
+    "path": "src/luma-titan2e-platform/org.projectluma.TitanKeyboard.desktop",
+    "sha256": "8f415a7308e7d8b42f18af972e5f7a6874d05be8a31d35f8b44863cd68cb93c2",
+    "bytes": 490
+  },
+  {
     "path": "src/luma-titan2e-platform/phoc-titan2e.ini",
     "sha256": "98a622078dc0c2cbfe42203d69e20868657a68d183da0d572a4d76a4d083e3d2",
     "bytes": 89
@@ -11128,6 +11143,11 @@
     "path": "src/luma-titan2e-platform/test-key-light.py",
     "sha256": "9fa988c2e41ca4c697e63bbc420893c2962e34188e8d26e16d24b890f3c830e7",
     "bytes": 2830
+  },
+  {
+    "path": "src/luma-titan2e-platform/titan2e-keyboard-tr.po",
+    "sha256": "a6a4c89ddeb5006e5010b96c64a741af220537fb47e0c0623ac1ae1e52f40414",
+    "bytes": 2422
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",
@@ -11176,7 +11196,7 @@
   },
   {
     "path": "third-party-source-register.json",
-    "sha256": "b9a4d6d5438c2d5043d3d8d551d9303eb3ff3692605bc5ba555b6308ef934502",
+    "sha256": "9fc592069a0803697f55cace94c30ce394f0b92520c5500e5097cc3e8fa89692",
     "bytes": 395294
   },
   {

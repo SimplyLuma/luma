@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# Turkish translation of the Titan 2 Elite keyboard guide.
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-titan2e-keyboard\n"
+"Language: tr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Keyboard Guide"
+msgstr "Klavye Rehberi"
+
+msgid "Close"
+msgstr "Kapat"
+
+msgid "Key test"
+msgstr "Tuş testi"
+
+msgid "Tap here and press a key"
+msgstr "Buraya dokun ve bir tuşa bas"
+
+msgid "Ready"
+msgstr "Hazır"
+
+msgid "Press a key or shortcut"
+msgstr "Bir harfe veya kısayola bas"
+
+msgid "Pressed"
+msgstr "Basılı"
+
+msgid "Released"
+msgstr "Bırakıldı"
+
+msgid "Navigation"
+msgstr "İmleç ve gezinme"
+
+msgid "Space"
+msgstr "Boşluk"
+
+msgid "Backspace"
+msgstr "Sil"
+
+msgid "Fn + Space or E"
+msgstr "Fn + Boşluk / E"
+
+msgid "Fn + Backspace"
+msgstr "Fn + Sil"
+
+msgid "Terminal and editing"
+msgstr "Terminal ve düzenleme"
+
+msgid "Fn + Alt + letter"
+msgstr "Fn + Alt + harf"
+
+msgid "Ctrl + letter"
+msgstr "Ctrl + harf"
+
+msgid "Copy / paste"
+msgstr "Kopyala / yapıştır"
+
+msgid "Shift + Fn + Space"
+msgstr "Shift + Fn + Boşluk"
+
+msgid "Backtab"
+msgstr "Geri sekme"
+
+msgid "Shift + Fn + arrow"
+msgstr "Shift + Fn + yön"
+
+msgid "Select text"
+msgstr "Metin seç"
+
+msgid "Programming"
+msgstr "Kod yazarken"
+
+msgid "Alt + letter"
+msgstr "Alt + harf"
+
+msgid "Printed symbol"
+msgstr "Basılı simge"
+
+msgid "Double-tap Shift"
+msgstr "Shift iki kez"
+
+msgid "Hold Fn or Alt first, then press the letter. Neither modifier sends a character by itself."
+msgstr "Önce Fn veya Alt tuşunu basılı tut, sonra harfe bas. Bu iki tuş tek başına bir karakter göndermez."
+
+msgid "The test only runs in this window. No keys are saved. Tap the close button to exit."
+msgstr "Test yalnızca bu pencerede çalışır. Yazdığın tuşlar kaydedilmez. Test alanından çıkmak için başlıktaki kapatma düğmesine dokun."
+
+msgid "Fn currently types the same symbols as Alt. To enable the shortcuts below until reboot, run this in Terminal. Use 0 to switch back."
+msgstr "Fn şu anda Alt ile aynı sembolleri yazıyor. Aşağıdaki kısayolları yeniden başlatana kadar açmak için Terminal’de bu komutu çalıştır. Kapatmak için 0 kullan."
+
+msgid "This kernel does not expose Fn navigation. You can still test the standard keyboard above."
+msgstr "Bu çekirdek Fn ile gezinmeyi desteklemiyor. Standart klavyeyi yukarıda deneyebilirsin."
