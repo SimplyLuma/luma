@@ -229,6 +229,59 @@ class ChargerTest(unittest.TestCase):
         self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS - 1))
         self.assertEqual(self.advance(1.1), "off")
 
+    def silent(self, **battery):
+        """No charger in and a battery that says nothing: ticks until 'off'."""
+        self.fs.supply("qcom-battmgr-bat", **(battery or {"capacity": "", "status": "Unknown"}))
+        self.fs.supply("qcom-battmgr-usb", online=0)
+        self.assertIsNone(self.charger.tick())
+        self.assertLessEqual(self.charger.timeout(), charger.POLL_SECONDS)
+        self.assertIsNone(self.advance(charger.SILENT_SECONDS - 1))
+        self.assertLessEqual(self.charger.timeout(), 1.0)
+        self.assertEqual(self.advance(1.1), "off")
+
+    def test_a_stack_that_never_comes_up_powers_off_in_the_end(self):
+        self.silent()
+
+    def test_nonsense_is_no_battery_level(self):
+        for value in ("-1", "-61", "255", "65535", "n/a"):
+            with self.subTest(value):
+                self.charger.unplugged_since = self.charger.offline_since = None
+                self.silent(capacity=value, status="Discharging")
+
+    def test_nonsense_does_not_keep_the_phone_from_starting(self):
+        self.fs.supply("qcom-battmgr-bat", capacity="-61", status="Unknown")
+        self.charger.key(True)
+        self.assertEqual(self.advance(charger.LONG_PRESS_SECONDS), "start")
+
+    def test_a_battery_that_vanishes_does_not_keep_the_phone_on(self):
+        self.silent(capacity=60, status="Discharging", present=0)
+
+    def test_a_battery_that_comes_and_goes_does_not_keep_the_phone_on(self):
+        self.fs.supply("qcom-battmgr-usb", online=0)
+        outcome, waited = None, 0
+        while outcome is None and waited < 2 * charger.SILENT_SECONDS:
+            self.fs.supply("qcom-battmgr-bat", capacity=60 if waited % 10 else "", status="Unknown")
+            outcome, waited = self.advance(5), waited + 5
+        self.assertEqual(outcome, "off")
+        self.assertLessEqual(waited, charger.SILENT_SECONDS + 5)
+
+    def test_a_silent_battery_charges_as_long_as_the_charger_is_in(self):
+        self.fs.supply("qcom-battmgr-bat", capacity="", status="Unknown")
+        self.fs.supply("qcom-battmgr-usb", online=1)
+        for _ in range(100):
+            self.assertIsNone(self.advance(charger.POLL_SECONDS))
+
+    def test_a_late_stack_still_gets_ten_seconds(self):
+        self.fs.supply("qcom-battmgr-bat", capacity="", status="Unknown")
+        self.fs.supply("qcom-battmgr-usb", online=0)
+        self.assertIsNone(self.charger.tick())
+        self.assertIsNone(self.advance(200))
+        self.fs.supply("qcom-battmgr-bat", capacity=5, status="Charging")
+        self.assertIsNone(self.advance(1))
+        self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS - 1))
+        self.fs.supply("qcom-battmgr-usb", online=1)
+        self.assertIsNone(self.advance(1))
+
     def test_flat_on_a_charger_that_cannot_keep_up_powers_off(self):
         self.fs.supply("qcom-battmgr-bat", capacity=2, status="Discharging")
         self.assertIsNone(self.charger.tick())
