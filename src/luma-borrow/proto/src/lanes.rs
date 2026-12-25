@@ -59,6 +59,10 @@ pub enum InputEvent {
     DismissPopups,
     /// Text from the viewer's input method; feature TEXT_INPUT.
     Commit { text: crate::Text<1000> },
+    /// Text being composed; empty ends it. Cursor in bytes, -1 hides it. TEXT_INPUT.
+    Preedit { text: crate::Text<1000>, begin: i32, end: i32 },
+    /// Bytes around the cursor, without the selection. TEXT_INPUT.
+    Delete { before: u32, after: u32 },
 }
 
 macro_rules! input_events { ($($id:literal => $v:ident { $($f:ident),* }),* $(,)?) => {
@@ -77,6 +81,7 @@ input_events! {
     4 => Focus { window }, 5 => Key { key, down }, 6 => Modifiers { depressed, latched, locked, group },
     7 => TouchDown { window, id, x, y }, 8 => TouchMove { id, x, y }, 9 => TouchUp { id }, 10 => TouchCancel {},
     11 => DismissPopups {}, 12 => Commit { text },
+    13 => Preedit { text, begin, end }, 14 => Delete { before, after },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -29,7 +29,7 @@ fn golden_files() {
         }
     }
     let ids: std::collections::BTreeSet<u16> = viewer.iter().chain(&host).map(Control::id).collect();
-    assert_eq!(ids.len(), 26, "every message has a sample");
+    assert_eq!(ids.len(), 30, "every message has a sample");
     for (i, d) in samples::datagrams().iter().enumerate() {
         let bytes = d.encode();
         assert!(bytes.len() <= MAX_DATAGRAM);
@@ -77,6 +77,10 @@ fn hostile_lengths() {
     assert!(Datagram::parse(&[b'i'; 1201]).is_err());
     let bad = Control::Take(Take { width: 40000, scale120: 120, refresh_mhz: 60000, ..Default::default() });
     assert!(check(&bad).is_err());
+    let cursor = CursorPicture { width: 120, height: 120, scale120: 120, pixels: List::new(vec![0; 57600]).unwrap(), ..Default::default() };
+    assert!(encode(&Control::CursorPicture(cursor.clone())).len() < MAX_CONTROL);
+    assert!(check(&Control::CursorPicture(cursor.clone())).is_ok());
+    assert!(check(&Control::CursorPicture(CursorPicture { height: 119, ..cursor })).is_err());
 }
 
 #[test]

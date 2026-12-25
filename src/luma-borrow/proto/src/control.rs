@@ -145,6 +145,16 @@ wire_struct! {
     /// Bottom first.
     Surface { surface: u32, lane: Lane, frame: u32, x: i32, y: i32, width: u32, height: u32 }
     Cursor { shape: u32 }
+    /// A pointer the app drew itself, in place of Cursor: premultiplied BGRA rows without padding.
+    /// The hotspot is in its pixels, `scale120` says how many make a logical one.
+    CursorPicture { width: u16, height: u16, hotspot_x: i16, hotspot_y: i16, scale120: u16, pixels: List<u8, 57600> }
+    /// FEATURE_TEXT_INPUT. A text field wants the viewer's input method (hint and purpose of
+    /// text-input-v3) or not; the place is its cursor's, in the window geometry.
+    TextInput { window: u32, active: bool, hint: u32, purpose: u32, x: i32, y: i32, width: i32, height: i32 }
+    /// FEATURE_TEXT_INPUT. Cursor and anchor in bytes of the text.
+    TextAround { text: Text<4000>, cursor: u32, anchor: u32 }
+    /// The app wants the screen to stay on, as for a film.
+    WindowAwake { window: u32, awake: bool }
     Drag { active: bool }
 
     /// Viewer to host.
@@ -181,7 +191,8 @@ wire_messages! {
         0x0301 => Granted, 0x0302 => Sessions, 0x0303 => Shown, 0x0304 => Failed,
         0x0305 => WindowOpen, 0x0306 => WindowTitle, 0x0307 => WindowLimits, 0x0308 => WindowAsk,
         0x0309 => WindowClosed, 0x030a => WindowState, 0x030b => Cursor, 0x030c => Drag,
-        0x030d => SessionState,
+        0x030d => SessionState, 0x030e => CursorPicture, 0x030f => TextInput, 0x0310 => TextAround,
+        0x0311 => WindowAwake,
     }
 }
 
@@ -221,6 +232,15 @@ pub fn check(m: &Control) -> Result<(), crate::Error> {
         Control::WindowState(s) => {
             size(s.width, s.height)?;
             s.surfaces.as_slice().iter().try_for_each(|s| size(s.width, s.height))
+        }
+        Control::CursorPicture(c) => {
+            let (w, h) = (c.width as usize, c.height as usize);
+            let fits = (1..=120).contains(&w) && (1..=120).contains(&h) && c.pixels.as_slice().len() == w * h * 4;
+            if fits && c.scale120 >= 30 { Ok(()) } else { Err(Invalid("cursor")) }
+        }
+        Control::TextAround(t) => {
+            let end = t.text.as_str().len() as u32;
+            if t.cursor <= end && t.anchor <= end { Ok(()) } else { Err(Invalid("text cursor")) }
         }
         Control::Environment(e) if !(50..=400).contains(&e.text_percent) => Err(Invalid("text size")),
         _ => Ok(()),
