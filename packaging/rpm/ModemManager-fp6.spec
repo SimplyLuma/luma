@@ -10,7 +10,7 @@
 
 Name: ModemManager
 Version: 1.25.95
-Release: 0.14.luma14%{?dist}
+Release: 0.15.luma15%{?dist}
 Summary: Mobile broadband manager with native eSIM profile operations and FP6 GNSS
 License: GPL-2.0-or-later
 URL: https://gitlab.freedesktop.org/mobile-broadband/ModemManager
@@ -47,6 +47,8 @@ Patch8: 0009-broadband-modem-ignore-access-technology-from-unregistered-domains.
 Patch9: 0010-broadband-modem-enable-5GS-registration-reports.patch
 Patch10: 0011-broadband-modem-initial-EPS-bearer-settings-through-the-external-data-service.patch
 Patch11: 0012-iface-modem-voice-keep-calls-not-yet-started-on-call-list-reports.patch
+Patch12: 0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch
+Patch13: 0014-broadband-bearer-external-hand-out-both-families-of-an-IPv4v6-PDN.patch
 
 Requires: libmbim-utils
 Requires: libqmi-utils
@@ -231,6 +233,13 @@ cp -a cli/mmcli-completion %{buildroot}%{_datadir}/bash-completion/completions/m
 %{_datadir}/vala/vapi/libmm-glib.*
 
 %changelog
+* Mon Dec 21 2026 Project Luma - 0.15.luma15
+- External data service bearers take a static IPv4 configuration and the
+  granted PDP type from the service, so IPv4-only subscriptions get data on
+  modems without DHCP on their net ports.
+- An IPv4v6 request keeps its IPv6 configuration on IPv6-only and dual-stack
+  networks.
+
 * Fri Oct 23 2026 Project Luma - 0.14.luma14
 - Keep calls created but not yet started when the call list is reported, so
   call list polling no longer terminates a call before it is dialled.

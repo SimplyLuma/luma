@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name: luma-titan2e-platform
 Version: 0.1.0
-Release: 1.luma.57%{?dist}
+Release: 1.luma.58%{?dist}
 Summary: Unihertz Titan 2 Elite platform adapters
 License: Apache-2.0
 Source0: luma-titan2e-boot-ok
@@ -208,6 +208,14 @@ systemctl --no-reload preset luma-titan2e-audio.service luma-titan2e-modem.servi
 %{_datadir}/libcamera/configuration.yaml
 
 %changelog
+* Mon Dec 21 2026 Project Luma - 0.1.0-1.luma.58
+- Mobile data on IPv4-only subscriptions: a data call the network grants as
+  IPv4 is bound to the net port it names (0x0125) and its address, MTU and
+  name servers are passed to ModemManager, instead of being refused.
+- A refused data call is activated again on the next connect.
+- The initial attach asks for IPv4v6 instead of IPv6 only.
+- A reconnect reads the IPv4 address the network assigned this time.
+
 * Sat Oct 24 2026 Project Luma - 0.1.0-1.luma.57
 - Restart the phone once after the modem's first run on a fresh install, when
   its new carrier configuration takes effect; never twice, not during a call.
