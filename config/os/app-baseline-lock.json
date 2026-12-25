@@ -103,7 +103,7 @@
       "pending": {
         "reason": "Connect asks for the account when its relay page opens (application.py); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
         "expires": "2027-01-05",
-        "source_sha256": "8fc6ef8eb06c77ded701929ee08bbcf715498191b6f46f37e065e8987c14f18e"
+        "source_sha256": "28692b579bab4619ee18e3d377fb47e60b77ef3dde222ff0594c82a7773987bc"
       }
     },
     "org.projectluma.Contacts": {

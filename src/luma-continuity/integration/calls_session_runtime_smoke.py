@@ -85,7 +85,7 @@ def daemon_server():
     def refresh():
         model.state.update(account_status='signed_in',service_status='ready',stale=False,
             identity={'account_id':account},valid_until=time.time()+15,lease_deadline_monotonic=time.monotonic()+15)
-    refresh();model.refresh=refresh
+    refresh();model.refresh=model.renew_lease=refresh
     daemon=Daemon(bus,model,observe_environment=False)
     # Only suppress launching an external installed Phone process in this
     # private fixture; the actual shared app is activated below.
