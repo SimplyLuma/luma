@@ -4,9 +4,9 @@
 
 | Caller | Uses |
 |---|---|
-| Hop viewer | The drag leaves its edge: `Borrow(device, "", window, {x, y, source: "hop"})`. The window under the pointer comes from the host's Shell over Hop's own tunnel (`window-at x y` → id) |
+| Hop viewer | Nothing here: it tells its Shell that a drag leaves (`PullOut`, shell.md) |
 | Glide | `Borrow` or `ShowOn` when a drag crosses (`source: "glide"`) |
-| Shell | Edge, tab and badge for windows in `windows` of sessions with direction `borrowed`; the placeholder and "Bring back" for `lent`; `ShowOn` in the window menu; `WindowsOn` for "Bring here"; the password box and `Authenticate` |
+| Shell | The drag: `DragOut`, `DragPicture`, `DragBack`, `Borrow`. Edge, tab and badge for windows in `windows` of sessions with direction `borrowed`; the placeholder and "Bring back" for `lent`; `ShowOn` in the window menu; `WindowsOn` for "Bring here"; the password box and `Authenticate` |
 | Settings | `Devices`, `Revoke`, the person's own switch |
 | Depot | `Devices`; icons that live elsewhere come later (`Borrow` with a session and `source: "icon"`) |
 
