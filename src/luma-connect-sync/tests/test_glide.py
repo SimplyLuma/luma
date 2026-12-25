@@ -64,6 +64,17 @@ class GlideZone(Base):
         self.surface.hop.withdraw()
         self.assertEqual(self.dell.hop.peers(), [])
 
+    def test_borrow_zone_is_separate(self) -> None:
+        from luma_connect_sync import borrow
+        for d in (self.dell, self.surface):
+            d.hop = hop.Hop(d.engine, d.account, d.hub.device, d.glide.devices, networks=d.glide.networks)
+            d.borrow = borrow.Borrow(d.engine, d.account, d.hub.device, d.glide.devices, networks=d.glide.networks)
+        self.assertEqual(self.surface.borrow.publish(47190, KEY), "published")
+        self.assertEqual([(p["device"], p["port"], unb64(p["key"])) for p in self.dell.borrow.peers()], [(self.surface.hub.device, 47190, KEY)])
+        self.assertEqual((self.dell.hop.peers(), self.dell.glide.peers()), ([], []))
+        self.surface.borrow.withdraw()
+        self.assertEqual(self.dell.borrow.peers(), [])
+
     def test_withdraw(self) -> None:
         self.surface.glide.publish(47120, KEY)
         self.surface.glide.withdraw()

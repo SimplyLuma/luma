@@ -70,6 +70,7 @@ APART = {
     "glide": "live: where this device listens",
     "hop": "live: where this device listens",
     "nearby": "live: where this device listens",
+    "borrow": "live: where this device listens",
     "camera": "live: this device's camera offer and the asks for it",
     "device-profiles": "the device itself: its model, form and CPU",
 }
@@ -154,7 +155,7 @@ def _zones(path: Path) -> set[str]:
             {zone for (value,) in db.execute("SELECT value FROM kv WHERE key='zone_generations'") for zone in json.loads(value)}
 
 
-LABELS = ("apps", "keychain", "keychain-tv", "wifi", "continue", "clipboard", "glide", "hop", "nearby", "camera", "device-profiles",
+LABELS = ("apps", "keychain", "keychain-tv", "wifi", "continue", "clipboard", "glide", "hop", "nearby", "borrow", "camera", "device-profiles",
           "api-directory", *(f"settings-{c}-{k}" for c in ("appearance", "settings", "wallpaper", "keyboard", "dock")
                              for k in ("shared", "computer", "handheld", "tv", "phone", "tablet")))
 
