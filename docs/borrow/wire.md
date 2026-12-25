@@ -17,7 +17,7 @@ both device keys; `Hello.device` must be the device of that key, else `NotMine`.
 
 **Who may borrow** is one function in `luma-borrowd`: `grants::allowed(peer, now) -> Decision`. It is asked
 before `Granted`, before every `Take`, and when the member list, the grants or a screen lock change. Today: on the
-member list, password proved once (`luma-hop-auth`, `op=verify`, lockout as Hop's), viewer has a screen lock and
+member list, password proved once (`luma-hop-auth`, `op=check`: the lockout is Hop's, nothing is unlocked or signed in, and only `luma-borrowd` may ask), viewer has a screen lock and
 is unlocked (`Environment.lock`; locking it stops pictures and input at once and the session waits; the host cannot check more). A
 stricter rule changes that function only.
 
