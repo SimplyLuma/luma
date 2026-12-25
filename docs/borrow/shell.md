@@ -51,7 +51,7 @@ On the host's `BorrowShell1`, for `luma-borrowd`:
 
 | Method | |
 |---|---|
-| `DragOut(device s) -> a{sv}` | The keys above, `x` and `y` where it went back to, `width` and `height` as it was under the pointer, and `grab_x grab_y d` (the pointer in the frame, 0 to 1), `radius i`, `scale d` (screen pixels for one unit). `device`: who asks, for the rule above |
+| `DragOut(device s) -> a{sv}` | The keys above, `x` and `y` where it went back to, from the corner of the primary screen, which is the one Hop shows, `width` and `height` as it was under the pointer, and `grab_x grab_y d` (the pointer in the frame, 0 to 1), `radius i`, `scale d` (screen pixels for one unit). `device`: who asks, for the rule above |
 | `Held(device s) -> held b` | Whether a window that could leave is being moved; the same rule, no side effect. For the hint at a full screen Hop's lower edge |
 | `DragPicture(window t) -> ay` | PNG of the frame. The viewer's `luma-borrowd` decodes it (memory safe, size checked), never the Shell |
 | `DragBack(window t, moving b)` | |
