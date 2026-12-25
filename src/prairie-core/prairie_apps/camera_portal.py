@@ -11,6 +11,7 @@ gi.require_version('Gst', '1.0')
 from gi.repository import Gio, GLib, Gst
 from .camera_backend import (
     CameraDevice,
+    _effective_mount_rotation,
     _preview_saturation,
     _still_capture_profile,
     _viewfinder_profile,
@@ -19,6 +20,38 @@ from .camera_backend import (
 PORTAL = 'org.freedesktop.portal.Desktop'
 PATH = '/org/freedesktop/portal/desktop'
 CAMERA = 'org.freedesktop.portal.Camera'
+
+
+def _portal_rotation(props) -> int:
+    """Read api.libcamera.rotation, tolerating string or int property values.
+
+    PipeWire/libcamera exposes the DT rotation as a node property. Depending
+    on the PipeWire version it arrives as a string ("90") or an int (90).
+    Returns 0 when the property is absent or unparseable — the safe identity
+    default for standard webcams.
+    """
+    for key in ('api.libcamera.rotation', 'api.libcamera.Rotation'):
+        raw = None
+        try:
+            raw = props.get_string(key)
+        except Exception:
+            raw = None
+        if raw is None:
+            try:
+                raw = props.get_value(key)
+            except Exception:
+                raw = None
+        if raw is None:
+            continue
+        try:
+            return int(raw) % 360
+        except (TypeError, ValueError):
+            pass
+        try:
+            return int(str(raw).strip()) % 360
+        except (TypeError, ValueError):
+            continue
+    return 0
 
 
 class CameraPortal:
@@ -143,10 +176,18 @@ class CameraPortal:
             # (the corresponding Gst properties do not exist and are
             # skipped by _set_if_supported).
             path = props.get_string('api.libcamera.path') or identifier
+            # PipeWire delivers frames in raw sensor orientation (rotation is
+            # metadata only — verified on reatoll: zero portrait sizes in
+            # EnumFormat across all 6 nodes). Read the DT rotation libcamera
+            # reports and carry it into CameraDevice.rotation so the capture
+            # pipelines can apply the videoflip transform. The FP6 +180
+            # correction is baked in here via _effective_mount_rotation().
+            rotation = _effective_mount_rotation(path, _portal_rotation(props))
             _still_w, _still_h, focus = _still_capture_profile(path)
             devices.append(CameraDevice(identifier=identifier,
                 label=label,
-                location=location, preview_width=width, preview_height=height,
+                location=location, rotation=rotation,
+                preview_width=width, preview_height=height,
                 viewfinder_width=width, viewfinder_height=height,
                 still_width=width, still_height=height,
                 focus_position=focus,

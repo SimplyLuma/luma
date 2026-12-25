@@ -727,12 +727,14 @@ class CameraWindow(AppWindow):
         if device.managed_stream:
             viewfinder_caps = f"video/x-raw,width={device.viewfinder_width},height={device.viewfinder_height}"
         preview_caps.set_property("caps", Gst.Caps.from_string(viewfinder_caps))
+        # PipeWire delivers frames in raw sensor orientation (rotation is
+        # metadata only). Apply the mount rotation transform on the managed
+        # path too — device.rotation carries the DT value from the portal
+        # (plus any device-specific correction baked in at enumeration).
         rotation = image_rotation_from_mount(
             device.rotation,
             front_facing=device.location == "front",
         )
-        if device.managed_stream:
-            rotation = 0
         flip.set_property(
             "video-direction",
             video_direction_for_transform(
@@ -1105,16 +1107,25 @@ class CameraWindow(AppWindow):
         )
         aspect = self._surface.capture_aspect(device)
         self._configure_crop(crop, device.still_width, device.still_height, aspect)
-        self._capture_dimensions = output_dimensions(device.still_width, device.still_height, aspect)
+        capture_width, capture_height = output_dimensions(device.still_width, device.still_height, aspect)
         output_caps.set_property("caps", Gst.Caps.from_string(
-            f"video/x-raw,width={self._capture_dimensions[0]},height={self._capture_dimensions[1]}"))
+            f"video/x-raw,width={capture_width},height={capture_height}"))
         valve.set_property("drop", True)
+        # PipeWire delivers frames in raw sensor orientation (rotation is
+        # metadata only). Apply the mount rotation transform on the managed
+        # path too — device.rotation carries the DT value from the portal.
         rotation = image_rotation_from_mount(
             device.rotation,
             front_facing=device.location == "front",
         )
-        if device.managed_stream:
-            rotation = 0
+        # videoflip sits AFTER output_caps in the still pipeline: a 90/270
+        # rotation swaps the encoded JPEG dimensions relative to the
+        # capsfilter. Record the post-rotation dimensions so the session
+        # tray matches the saved file.
+        if rotation in (90, 270):
+            self._capture_dimensions = (capture_height, capture_width)
+        else:
+            self._capture_dimensions = (capture_width, capture_height)
         flip.set_property(
             "video-direction",
             video_direction_for_transform(rotation, mirror_horizontal=device.location == "front" and self.state.mirror),
@@ -1365,7 +1376,7 @@ class CameraWindow(AppWindow):
         if flip is None:
             return
         device = self._devices[self.state.source]
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(
+        rotation = image_rotation_from_mount(
             device.rotation, front_facing=device.location == "front")
         flip.set_property("video-direction", video_direction_for_transform(
             rotation, mirror_horizontal=device.location == "front" and enabled))

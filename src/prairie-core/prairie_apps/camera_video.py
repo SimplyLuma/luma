@@ -55,7 +55,7 @@ class VideoRecording:
         output.set_property("caps", Gst.Caps.from_string(
             f"video/x-raw,width={device.preview_width},height={device.preview_height}"))
         flip = make("videoflip", "video-mount")
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(device.rotation, front_facing=device.location == "front")
+        rotation = image_rotation_from_mount(device.rotation, front_facing=device.location == "front")
         flip.set_property("video-direction", video_direction_for_transform(rotation, mirror_horizontal=mirror and device.location == "front"))
         tee = make("tee", "video-tee")
         preview_queue = make("queue", "video-preview-queue")

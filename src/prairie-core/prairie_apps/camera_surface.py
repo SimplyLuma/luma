@@ -693,7 +693,11 @@ class CameraSurface:
         if not self.phone:
             return self.values["aspect"]
         ratio = portrait(self.values["aspect"])
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(
+        # PipeWire delivers frames in raw sensor orientation (rotation is
+        # metadata only). Honor the mount rotation on the managed path too:
+        # for 90/270 the pre-rotation crop ratio is inverted (1/ratio) so the
+        # post-rotation saved photo has the requested portrait aspect.
+        rotation = image_rotation_from_mount(
             device.rotation, front_facing=device.location == "front")
         return 1 / ratio if rotation in (90, 270) else ratio
 

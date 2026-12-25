@@ -100,6 +100,14 @@ _SENSOR_MODEL_BY_PATH = {
 
 _MISSING = object()
 
+# K1 kernel renames some sensor compatible strings (e.g. the reatoll tele
+# sensor's "samsung,s5k3m5" becomes "samsung,s5k3m5sx"). Normalize model
+# names so profile tables keyed by the original model still resolve
+# regardless of which name libcamera reports through api.libcamera.Model.
+_SENSOR_MODEL_ALIASES = {
+    "s5k3m5sx": "s5k3m5",
+}
+
 
 def _profile_entry(table: dict, identifier: str, default):
     """Look up a profile by device-tree path, then by sensor model name.
@@ -109,7 +117,8 @@ def _profile_entry(table: dict, identifier: str, default):
     (resolved from the path through _SENSOR_MODEL_BY_PATH). The path key
     wins so a device-specific override always beats the shared model entry.
     An identifier that is already a model name matches its model key
-    directly on the first lookup.
+    directly on the first lookup. K1-renamed model names (e.g. s5k3m5sx)
+    resolve through _SENSOR_MODEL_ALIASES to the canonical profile key.
     """
     entry = table.get(identifier, _MISSING)
     if entry is not _MISSING:
@@ -119,6 +128,16 @@ def _profile_entry(table: dict, identifier: str, default):
         entry = table.get(model, _MISSING)
         if entry is not _MISSING:
             return entry
+    # K1 kernel model rename: normalize aliased identifiers (s5k3m5sx) and
+    # aliased path-resolved models to the canonical profile-table key.
+    for candidate in (identifier, model):
+        if candidate is None:
+            continue
+        alias = _SENSOR_MODEL_ALIASES.get(candidate)
+        if alias is not None:
+            entry = table.get(alias, _MISSING)
+            if entry is not _MISSING:
+                return entry
     return default
 
 # The FP6 device tree describes the S5KKD1SP front sensor as mounted at 90
@@ -128,6 +147,33 @@ def _profile_entry(table: dict, identifier: str, default):
 _FP6_MOUNT_ROTATIONS = {
     "/base/soc@0/cci@ac16000/i2c-bus@1/camera@3d": 270,
 }
+
+# Physical FP6 acceptance found every mount-derived preview exactly upside
+# down: the DT-reported mount rotations are 180 degrees off from the physical
+# sensor orientation. This correction is FP6-specific empirical data. It is
+# baked into CameraDevice.rotation at enumeration time by
+# _effective_mount_rotation() (same mechanism as _FP6_MOUNT_ROTATIONS above)
+# so the generic image_rotation_from_mount() stays device-agnostic and
+# reatoll / desktop devices never inherit the FP6 offset.
+_FP6_MOUNT_ROTATION_CORRECTION = 180
+
+# Device-tree path prefixes identifying Fairphone 6 hardware. Used to scope
+# the FP6-specific +180 mount rotation correction to FP6 devices only.
+_FP6_PATH_PREFIXES = ("/base/soc@0/cci@ac15000/", "/base/soc@0/cci@ac16000/")
+
+
+def _effective_mount_rotation(identifier: str, reported: int) -> int:
+    """Return the mount rotation with device-specific corrections applied.
+
+    FP6 devices carry an empirical +180 correction (their DT mount angles
+    were found 180 degrees off during physical acceptance). All other
+    devices — reatoll, desktop webcams, anything else — get the reported
+    value unchanged, so image_rotation_from_mount() stays fully generic.
+    """
+    mount = _FP6_MOUNT_ROTATIONS.get(identifier, reported)
+    if identifier.startswith(_FP6_PATH_PREFIXES):
+        mount = (mount + _FP6_MOUNT_ROTATION_CORRECTION) % 360
+    return mount
 
 # OV13B10's smaller 1364x768 mode caps exposure at 8.245 ms.  This request
 # selects the 2080x1170 mode (16.553 ms ceiling). Keep this FP6 hardware
@@ -234,17 +280,20 @@ def image_rotation_from_mount(
     display_rotation: int = 0,
     front_facing: bool = False,
 ) -> int:
-    """Return Android-compatible clockwise image rotation in degrees."""
+    """Return Android-compatible clockwise image rotation in degrees.
+
+    Generic mount-to-image rotation with no device-specific corrections.
+    Device-specific empirical corrections (the FP6 +180) are baked into
+    CameraDevice.rotation at enumeration time by _effective_mount_rotation(),
+    not applied here — otherwise every device (reatoll, desktop webcams)
+    would inherit the FP6-specific offset.
+    """
 
     sensor = mount_rotation % 360
     display = display_rotation % 360
     if front_facing:
-        rotation = (sensor + display) % 360
-    else:
-        rotation = (sensor - display + 360) % 360
-    # Physical FP6 acceptance found every mount-derived preview exactly
-    # upside down. Keep this correction shared by preview, stills, and taps.
-    return (rotation + 180) % 360
+        return (sensor + display) % 360
+    return (sensor - display + 360) % 360
 
 
 def video_direction_for_transform(
@@ -440,7 +489,7 @@ def list_camera_devices() -> tuple[CameraDevice, ...]:
                 identifier=identifier,
                 label=label,
                 location=location,
-                rotation=_FP6_MOUNT_ROTATIONS.get(identifier, rotations.get(identifier, 0)),
+                rotation=_effective_mount_rotation(identifier, rotations.get(identifier, 0)),
                 preview_width=preview_width,
                 preview_height=preview_height,
                 viewfinder_width=viewfinder_width,

@@ -184,7 +184,7 @@ class CameraFrames:
             return
         caps = f"{device.stream_format},width={device.preview_width},height={device.preview_height}"
         parts[1].set_property("caps", Gst.Caps.from_string(caps))
-        rotation = 0 if device.managed_stream else image_rotation_from_mount(
+        rotation = image_rotation_from_mount(
             device.rotation, front_facing=device.location == "front")
         parts[4].set_property("video-direction", video_direction_for_transform(rotation))
         for queue in (view[0], still[0]):
