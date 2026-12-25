@@ -16,7 +16,7 @@ wire_enum! {
     Kind { Toplevel = 0, Dialog = 1, Popup = 2 }
     /// What an app asks its window manager for (luma_borrow_window_v1.ask).
     Ask { Move = 0, Resize = 1, Menu = 2, Minimize = 3, Maximize = 4, Unmaximize = 5, Fullscreen = 6,
-          Unfullscreen = 7, ToggleMaximize = 8 }
+          Unfullscreen = 7, ToggleMaximize = 8, Activate = 9 }
     Lane { Pixels = 0, Scene = 1, Video = 2 }
     Problem {
         /// The message broke the protocol. The connection closes.
