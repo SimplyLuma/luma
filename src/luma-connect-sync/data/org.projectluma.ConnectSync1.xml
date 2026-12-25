@@ -241,6 +241,12 @@
     <!-- HopPeers: the same shape as GlidePeers, from the hop zone. -->
     <method name="HopPeers"><arg name="json" type="s" direction="out"/></method>
     <signal name="HopPeersChanged"/>
+    <!-- Borrow (docs/borrow): luma-borrowd offers its port and transport key (Ed25519, 32 bytes) while it runs. Refused
+         to every other program. BorrowPeers: the same shape as GlidePeers, from the borrow zone. -->
+    <method name="PublishBorrowOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="status" type="s" direction="out"/></method>
+    <method name="WithdrawBorrowOffer"/>
+    <method name="BorrowPeers"><arg name="json" type="s" direction="out"/></method>
+    <signal name="BorrowPeersChanged"/>
     <!-- Nearby (ADR-059/060), for luma-nearbyd: offer this device's QUIC port, Ed25519 transport public key and its
          "my devices" token key (32 bytes each), sealed to the account's other devices for ten minutes; renew every
          five. Returns published|unchanged|no_readers. -->

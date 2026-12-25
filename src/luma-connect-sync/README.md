@@ -56,6 +56,8 @@ Callers: Notes and Viola in their Flatpak sandboxes (app id from
 (not Yjs) in room `tabs`, and commits the durable copy a few seconds after the
 last change. luma-hop (on the host, known by its executable) has one room,
 `signals`, for Hop's sealed connection offers; nothing in it is stored.
+luma-borrowd has the same in a room of its own (known by its setgid group,
+`callers.is_borrowd`; it is hidden from /proc).
 
 ## Keys
 

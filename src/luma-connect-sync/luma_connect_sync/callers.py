@@ -308,6 +308,25 @@ def broker_credentials(connection, sender: str) -> Credentials:
     return (owner if isinstance(owner, int) else -1), (pid if isinstance(pid, int) else 0), pidfd, label
 
 
+BORROW_GROUP = "luma-borrow"
+
+
+def is_borrowd(connection, sender: str, *, group: str = BORROW_GROUP) -> bool:
+    """The caller is luma-borrowd (docs/borrow). It hides itself from the person's other programs, because it may ask
+    the compositor for their windows, so /proc says nothing about it. Its file is setgid to a group without members
+    and it connects to the bus before it gives the group up: the kernel told the broker the groups of whoever opened
+    this connection (SO_PEERCRED, SO_PEERGROUPS), and no other program of the person can have that one."""
+    import grp
+    from gi.repository import Gio, GLib
+    try:
+        gid = grp.getgrnam(group).gr_gid
+        values = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionCredentials",
+                                      GLib.Variant("(s)", (sender,)), GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    except (KeyError, GLib.Error):
+        return False
+    return values.get("UnixUserID") == os.getuid() and gid in (values.get("UnixGroupIDs") or ())
+
+
 def name_owner(connection, name: str) -> str:
     from gi.repository import Gio, GLib
     try:
