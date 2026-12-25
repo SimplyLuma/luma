@@ -1,0 +1,266 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+"""A local cheat sheet. Only handle keys delivered to our own focused test pad."""
+
+import gettext
+from pathlib import Path
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib, Pango
+
+APP_ID = "org.projectluma.TitanKeyboard"
+tr = gettext.translation("luma-titan2e-keyboard", fallback=True).gettext
+NAVIGATION = Path("/sys/module/aw9523b_keypad/parameters/fn_navigation")
+STYLE = b"""
+window .content { padding: 12px 14px; }
+.keyboard-title { font-weight: bold; font-size: 19px; }
+.keyboard-section { font-weight: bold; font-size: 14px; margin-top: 7px; }
+.keyboard-row { padding: 5px 8px; border-bottom: 1px solid alpha(currentColor, 0.09); }
+.keyboard-chord { font-family: monospace; font-weight: bold; }
+.keyboard-pad { border-radius: 13px; padding: 9px; background: alpha(@theme_selected_bg_color, 0.12); border: 1px solid alpha(@theme_selected_bg_color, 0.45); }
+.keyboard-pad.active { background: alpha(#e5a50a, 0.18); border-color: #e5a50a; }
+.keyboard-pad.ok { background: alpha(#2ec27e, 0.13); border-color: alpha(#2ec27e, 0.8); }
+.keyboard-pad:focus { outline: none; }
+.keyboard-status { font-size: 14px; font-weight: bold; }
+.keyboard-note { font-size: 13px; }
+"""
+NAMES = {
+    "Left": "←",
+    "Up": "↑",
+    "Right": "→",
+    "Down": "↓",
+    "space": tr("Space"),
+    "Control_L": "Ctrl",
+    "Control_R": "Ctrl",
+    "Shift_L": "Shift",
+    "Shift_R": "Shift",
+    "ISO_Left_Tab": "Shift + Tab",
+    "Escape": "Esc",
+    "Return": "Enter",
+    "BackSpace": tr("Backspace"),
+    "Prior": "Page Up",
+    "Next": "Page Down",
+}
+
+
+def label(text, style="", x=0):
+    widget = Gtk.Label(label=text, xalign=x)
+    if style:
+        widget.get_style_context().add_class(style)
+    return widget
+
+
+def build(app):
+    if app.get_active_window():
+        app.get_active_window().present()
+        return
+    css = Gtk.CssProvider()
+    css.load_from_data(STYLE)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    win = Gtk.ApplicationWindow(application=app, title=tr("Keyboard Guide"))
+    win.set_default_size(390, 520)
+    win.set_icon_name("input-keyboard")
+    win.set_decorated(False)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+    body.get_style_context().add_class("content")
+    win.add(body)
+    head = Gtk.Box(spacing=8)
+    head.pack_start(
+        Gtk.Image.new_from_icon_name("input-keyboard-symbolic", Gtk.IconSize.BUTTON),
+        False,
+        False,
+        0,
+    )
+    head.pack_start(label(tr("Keyboard Guide"), "keyboard-title"), True, True, 0)
+    close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
+    close.get_accessible().set_name(tr("Close"))
+    close.connect("clicked", lambda *_: win.close())
+    head.pack_end(close, False, False, 0)
+    body.pack_start(head, False, False, 0)
+    pad = Gtk.EventBox(can_focus=True)
+    pad.get_style_context().add_class("keyboard-pad")
+    check = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    status = label(tr("Key test"), "keyboard-title", 0.5)
+    status.set_max_width_chars(18)
+    status.set_ellipsize(Pango.EllipsizeMode.END)
+    note = label(tr("Tap here and press a key"), "keyboard-note", 0.5)
+    note.set_line_wrap(True)
+    note.set_max_width_chars(28)
+    check.add(status)
+    check.add(note)
+    pad.add(check)
+    body.pack_start(pad, False, False, 0)
+    down = {}
+    chord = ""
+    clear_id = 0
+
+    def cancel_clear():
+        nonlocal clear_id, chord
+        if clear_id:
+            GLib.source_remove(clear_id)
+            clear_id = 0
+        chord = ""
+
+    def clear_last():
+        nonlocal clear_id, chord
+        clear_id = 0
+        chord = ""
+        if not down and pad.has_focus():
+            display(tr("Ready"), tr("Press a key or shortcut"))
+        return False
+
+    def display(key, message, tone=""):
+        status.set_text(key)
+        note.set_text(message)
+        for style in ("active", "ok"):
+            pad.get_style_context().remove_class(style)
+        if tone:
+            pad.get_style_context().add_class(tone)
+
+    def reset(*_):
+        cancel_clear()
+        down.clear()
+        display(tr("Key test"), tr("Tap here and press a key"))
+        return False
+
+    def engage(*_):
+        if down:
+            return True
+        cancel_clear()
+        pad.grab_focus()
+        display(tr("Ready"), tr("Press a key or shortcut"))
+        return True
+
+    def pressed(_, ev):
+        nonlocal chord
+        cancel_clear()
+        name = Gdk.keyval_name(ev.keyval) or "?"
+        name = NAMES.get(name, name.upper() if len(name) == 1 else name)
+        down[ev.hardware_keycode] = name
+        chord = " + ".join(list(down.values())[-4:])
+        display(chord, tr("Pressed"), "active")
+        return True
+
+    def released(_, ev):
+        nonlocal clear_id
+        if ev.hardware_keycode in down:
+            del down[ev.hardware_keycode]
+            if not down:
+                display(chord, tr("Released"), "ok")
+                clear_id = GLib.timeout_add(1400, clear_last)
+            else:
+                display(" + ".join(list(down.values())[-4:]), tr("Pressed"), "active")
+        return True
+
+    pad.connect("button-press-event", engage)
+    pad.connect("key-press-event", pressed)
+    pad.connect("key-release-event", released)
+    pad.connect("focus-out-event", reset)
+    win.connect("focus-out-event", reset)
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    body.pack_start(scroll, True, True, 0)
+    table = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    scroll.add(table)
+
+    def section(title):
+        table.add(label(title, "keyboard-section"))
+
+    def row(a, b):
+        line = Gtk.Box(spacing=8)
+        line.get_style_context().add_class("keyboard-row")
+        line.pack_start(label(a, "keyboard-chord"), False, False, 0)
+        action = label(b, "", 1)
+        action.set_line_wrap(True)
+        action.set_max_width_chars(16)
+        line.pack_end(action, True, True, 0)
+        table.add(line)
+
+    def info(text):
+        notice = label(text, "keyboard-note")
+        notice.set_line_wrap(True)
+        notice.set_max_width_chars(34)
+        notice.set_margin_top(7)
+        table.add(notice)
+
+    try:
+        enabled = NAVIGATION.read_text().strip() == "Y"
+    except OSError:
+        enabled = None
+    if enabled is False:
+        info(
+            tr(
+                "Fn currently types the same symbols as Alt. To enable the shortcuts below until reboot, run this in Terminal. Use 0 to switch back."
+            )
+        )
+        cmd = label("echo 1 | sudo tee " + str(NAVIGATION), "keyboard-chord")
+        cmd.set_line_wrap(True)
+        cmd.set_line_wrap_mode(Pango.WrapMode.CHAR)
+        cmd.set_selectable(True)
+        cmd.set_max_width_chars(28)
+        table.add(cmd)
+    if enabled is not None:
+        section(tr("Navigation"))
+        arrows = Gtk.Box(spacing=5, homogeneous=True)
+        arrows.get_style_context().add_class("keyboard-row")
+        arrows.add(label("Fn +", "keyboard-chord"))
+        for key, direction in zip("WASD", "↑←↓→"):
+            arrows.add(label(key + " " + direction, "keyboard-chord", 0.5))
+        table.add(arrows)
+        row(tr("Fn + Space or E"), "Tab")
+        row("Fn + Q", "Esc")
+        row(tr("Fn + Backspace"), "Delete")
+        row("Fn + U / O", "Home / End")
+        row("Fn + Y / H", "Page Up / Down")
+        section(tr("Terminal and editing"))
+        row("Fn + C", "Ctrl + C")
+        row("Fn + X / V / Z", "Ctrl + X / V / Z")
+        row("Fn + R / F", "Ctrl + R / F")
+        row(tr("Fn + Alt + letter"), tr("Ctrl + letter"))
+        row("Fn + Shift + C / V", tr("Copy / paste"))
+        row(tr("Shift + Fn + Space"), tr("Backtab"))
+        row(tr("Shift + Fn + arrow"), tr("Select text"))
+        section(tr("Programming"))
+        row(tr("Alt + letter"), tr("Printed symbol"))
+        row("Fn + T / G", "[   ]")
+        row("Shift + Fn + T / G", "{   }")
+        row("Fn + B / N", "\\    `")
+        row("Fn + M / P", ";    =")
+        row("Shift + Fn + B / N", "|    ~")
+        row("Shift + Alt + N / M", "<    >")
+        row(tr("Double-tap Shift"), "Caps Lock")
+        info(
+            tr(
+                "Hold Fn or Alt first, then press the letter. Neither modifier sends a character by itself."
+            )
+        )
+    else:
+        info(
+            tr(
+                "This kernel does not expose Fn navigation. You can still test the standard keyboard above."
+            )
+        )
+    info(
+        tr(
+            "The test only runs in this window. No keys are saved. Tap the close button to exit."
+        )
+    )
+    win.connect("destroy", lambda *_: cancel_clear())
+    win.show_all()
+    engage()
+
+
+def main():
+    GLib.set_application_name(tr("Keyboard Guide"))
+    GLib.set_prgname(APP_ID)
+    app = Gtk.Application(application_id=APP_ID)
+    app.connect("activate", build)
+    app.run()
+
+
+if __name__ == "__main__":
+    main()

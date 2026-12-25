@@ -46,11 +46,17 @@ Source38: test-esim.py
 Source39: luma-titan2e-modem-prime
 Source40: luma-titan2e-modem-prime.service
 Source41: test-connsys-fw.py
+Source42: luma-titan2e-keyboard
+Source43: org.projectluma.TitanKeyboard.desktop
+Source44: titan2e-keyboard-tr.po
 Source45: luma-titan2e-key-light
 Source46: luma-titan2e-key-light.service
 Source47: test-key-light.py
 Source48: 79-luma-titan2e-keyboard.rules
 BuildArch: noarch
+BuildRequires: gettext
+BuildRequires: desktop-file-utils
+Requires: gtk3
 BuildRequires: systemd-rpm-macros
 BuildRequires: python3
 Requires: python3
@@ -123,11 +129,17 @@ install -D -m 0755 %{SOURCE32} %{buildroot}%{_sbindir}/luma-titan2e-boot-android
 install -D -m 0755 %{SOURCE39} %{buildroot}%{_libexecdir}/luma-titan2e-modem-prime
 install -D -m 0644 %{SOURCE40} %{buildroot}%{_unitdir}/luma-titan2e-modem-prime.service
 
+install -D -m 0755 %{SOURCE42} %{buildroot}%{_libexecdir}/luma-titan2e-keyboard
+install -D -m 0644 %{SOURCE43} %{buildroot}%{_datadir}/applications/org.projectluma.TitanKeyboard.desktop
+install -d %{buildroot}%{_datadir}/locale/tr/LC_MESSAGES
+msgfmt %{SOURCE44} -o %{buildroot}%{_datadir}/locale/tr/LC_MESSAGES/luma-titan2e-keyboard.mo
 install -D -m 0755 %{SOURCE45} %{buildroot}%{_libexecdir}/luma-titan2e-key-light
 install -D -m 0644 %{SOURCE46} %{buildroot}%{_unitdir}/luma-titan2e-key-light.service
 install -D -m 0644 %{SOURCE48} %{buildroot}%{_udevrulesdir}/79-luma-titan2e-keyboard.rules
 
 %check
+desktop-file-validate %{SOURCE43}
+python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("%{SOURCE42}").read_text())'
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE38}
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE41}
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE47}
@@ -171,6 +183,9 @@ systemctl --no-reload preset luma-titan2e-audio.service luma-titan2e-modem.servi
 
 %files
 %defattr(-,root,root,0755)
+%{_libexecdir}/luma-titan2e-keyboard
+%{_datadir}/applications/org.projectluma.TitanKeyboard.desktop
+%lang(tr) %{_datadir}/locale/tr/LC_MESSAGES/luma-titan2e-keyboard.mo
 %{_libexecdir}/luma-titan2e-boot-ok
 %{_libexecdir}/luma-titan2e-key-light
 %{_unitdir}/luma-titan2e-key-light.service
