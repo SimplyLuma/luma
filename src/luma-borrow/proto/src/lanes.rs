@@ -29,7 +29,8 @@ wire_struct! {
     /// Every datagram repeats the events the host has not acknowledged, oldest first, and the
     /// newest pointer position. Position and events carry one order: `after` is the sequence of
     /// the last event before the position.
-    InputPacket { after: u32, motion: List<Motion, 1>, events: List<Event, 32> }
+    /// `number` goes up with every datagram: a position from an older one is stale.
+    InputPacket { after: u32, motion: List<Motion, 1>, events: List<Event, 32>, number: u32 }
     InputAck { sequence: u32 }
     /// A scene frame that fits, sent a second time 8 ms after its stream bytes.
     SceneRepeat { surface: u32, history: u32, frame: u32, input: u32, data: List<u8, 1100> }
@@ -63,6 +64,9 @@ pub enum InputEvent {
     Preedit { text: crate::Text<1000>, begin: i32, end: i32 },
     /// Bytes around the cursor, without the selection. TEXT_INPUT.
     Delete { before: u32, after: u32 },
+    /// Where the pointer is, in order with what follows. Sent before Button and Axis when it moved since the
+    /// last event: the datagram with that position may be lost.
+    Move { window: u32, x: i32, y: i32 },
 }
 
 macro_rules! input_events { ($($id:literal => $v:ident { $($f:ident),* }),* $(,)?) => {
@@ -82,6 +86,7 @@ input_events! {
     7 => TouchDown { window, id, x, y }, 8 => TouchMove { id, x, y }, 9 => TouchUp { id }, 10 => TouchCancel {},
     11 => DismissPopups {}, 12 => Commit { text },
     13 => Preedit { text, begin, end }, 14 => Delete { before, after },
+    15 => Move { window, x, y },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
