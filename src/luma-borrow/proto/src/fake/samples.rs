@@ -14,7 +14,7 @@ pub fn conversation() -> (Vec<Control>, Vec<Control>) {
         Control::Prove(Prove { password: Secret::new("example password") }),
         Control::Environment(Environment {
             form: Form::Desktop, input: 1 | 2 | 8, dark: true, text_percent: 100, accent: 0x7a5cff,
-            locale: Text::new("de_DE.UTF-8"), decodes: 1 | 2,
+            locale: Text::new("de_DE.UTF-8"), decodes: 1 | 2, lock: ScreenLock::Unlocked,
             keymap: Keymap { rules: Text::new("evdev"), model: Text::new("pc105"), layout: Text::new("de"), repeat_rate: 33, repeat_delay: 500, ..Default::default() },
             ..Default::default()
         }),
@@ -25,6 +25,7 @@ pub fn conversation() -> (Vec<Control>, Vec<Control>) {
         Control::FrameShown(FrameShown { window: 1, frame: 1 }),
         Control::Refresh(Refresh { surface: 1 }),
         Control::WindowClose(WindowClose { window: 2 }),
+        Control::Invite(Invite { request: 9, window: 7 }),
         Control::PutAway(PutAway { session: SESSION }),
         Control::GiveBack(GiveBack { session: SESSION }),
         Control::Goodbye(Goodbye { problem: Problem::Off, detail: Text::new("") }),
@@ -61,7 +62,8 @@ pub fn datagrams() -> Vec<Datagram> {
     let event = |sequence, what| Event { sequence, time_ms: 1000 + sequence, what };
     vec![
         Datagram::Input(InputPacket {
-            after: 17,
+            after: 18,
+            number: 40,
             motion: List::new(vec![Motion { window: 1, x: 20 * 256, y: 30 * 256 }]).unwrap(),
             events: List::new([
                 InputEvent::Focus { window: 1 }, InputEvent::Modifiers { depressed: 1, latched: 0, locked: 0, group: 0 },
@@ -72,10 +74,11 @@ pub fn datagrams() -> Vec<Datagram> {
                 InputEvent::TouchUp { id: 7 }, InputEvent::TouchCancel, InputEvent::DismissPopups, InputEvent::Leave,
                 InputEvent::Commit { text: Text::new("がç") },
                 InputEvent::Preedit { text: Text::new("にほ"), begin: 6, end: 6 }, InputEvent::Delete { before: 3, after: 0 },
+                InputEvent::Move { window: 1, x: 256, y: -256 },
                 InputEvent::Pen { window: 1, x: 2560, y: 5120, pressure: 30000, tilt_x: -1550, tilt_y: 2000, eraser: false, contact: 1 },
             ].into_iter().zip(1..).map(|(w, i)| event(i, w)).collect()).unwrap(),
         }),
-        Datagram::InputAck(InputAck { sequence: 17 }),
+        Datagram::InputAck(InputAck { sequence: 18 }),
         Datagram::SceneRepeat(SceneRepeat { surface: 1, history: 1, frame: 2, input: 3, data: List::new(vec![0x28, 0xb5, 0x2f, 0xfd]).unwrap() }),
         Datagram::Video(VideoPart { surface: 3, frame: 1, parts: 1, key: true, codec: 2, time_us: 5, data: List::new(vec![0, 0, 0, 1]).unwrap(), ..Default::default() }),
         Datagram::Sound(SoundPart { session: SESSION, sequence: 1, time_us: 10_000, opus: List::new(vec![0xfc, 0xff, 0xfe]).unwrap() }),
