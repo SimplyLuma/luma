@@ -1,0 +1,472 @@
+From 9d2582055d131799865455b6bf56196d5b8f0cd1 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:38:15 +0100
+Subject: [PATCH] Settings: mark Displays and Night Light
+
+---
+ shell/cc-luma-displays.c        | 11 ++---
+ shell/cc-luma-live-displays.c   | 43 +++++++++---------
+ shell/cc-luma-view-displays.c   | 80 +++++++++++++++++----------------
+ shell/cc-luma-view-nightlight.c | 27 +++++------
+ 4 files changed, 83 insertions(+), 78 deletions(-)
+
+diff --git a/shell/cc-luma-displays.c b/shell/cc-luma-displays.c
+index 985f305..a6169ce 100644
+--- a/shell/cc-luma-displays.c
++++ b/shell/cc-luma-displays.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-displays.h"
++#include <glib/gi18n.h>
+ #include <gio/gio.h>
+ #include <math.h>
+ #include <stdio.h>
+@@ -7,7 +8,7 @@
+ 
+ static gboolean invalid (GError **error)
+ {
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid display configuration"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Invalid display configuration")); return FALSE;
+ }
+ static gboolean string_in (JsonNode *node, const char * const *values)
+ {
+@@ -52,7 +53,7 @@ static gboolean number_member (JsonObject *o, const char *name)
+ static gboolean live_validate (CcLumaFixture *model)
+ {
+   const char *join[] = { "join", "mirror", NULL };
+-  const char *rotations[] = { "Landscape", "Portrait right", "Portrait left", "Landscape, flipped", NULL };
++  const char *rotations[] = { "Landscape", "Portrait right", "Portrait left", "Landscape, flipped", NULL }; /* i18n: ignore */
+   JsonNode *catalog_node = json_object_get_member (cc_luma_fixture_get_data (model), "CFDISP");
+   if (!catalog_node || !JSON_NODE_HOLDS_OBJECT (catalog_node)) return FALSE;
+   JsonObject *catalog = json_node_get_object (catalog_node);
+@@ -97,10 +98,10 @@ gboolean cc_luma_displays_validate (CcLumaFixture *model)
+   if (cc_luma_displays_live_shape (model)) return live_validate (model);
+   const char *join[] = { "join", "mirror", NULL }, *ids[] = { "int", "ext", NULL };
+   const char *scales[] = { "100", "125", "150", "175", "200", NULL };
+-  const char *rotations[] = { "Landscape", "Portrait right", "Portrait left", "Landscape, flipped", NULL };
++  const char *rotations[] = { "Landscape", "Portrait right", "Portrait left", "Landscape, flipped", NULL }; /* i18n: ignore */
+   const char *sides[] = { "top", "left", "right", NULL };
+-  const char *internal_profiles[] = { "Built-in, factory calibrated", "sRGB", NULL };
+-  const char *external_profiles[] = { "Dell U2723QE", "sRGB", "Display P3", NULL };
++  const char *internal_profiles[] = { "Built-in, factory calibrated", "sRGB", NULL }; /* i18n: ignore */
++  const char *external_profiles[] = { "Dell U2723QE", "sRGB", "Display P3", NULL }; /* i18n: ignore */
+   JsonNode *catalog_node = json_object_get_member (cc_luma_fixture_get_data (model), "CFDISP");
+   if (!catalog_node || !JSON_NODE_HOLDS_OBJECT (catalog_node) ||
+       !string_in (cc_luma_fixture_get (model, "join"), join) ||
+diff --git a/shell/cc-luma-live-displays.c b/shell/cc-luma-live-displays.c
+index a3744eb..2eb06be 100644
+--- a/shell/cc-luma-live-displays.c
++++ b/shell/cc-luma-live-displays.c
+@@ -14,6 +14,7 @@
+ #include "panels/display/cc-display-config-manager.h"
+ #include "panels/display/cc-display-config.h"
+ #include "panels/display/cc-display-arrangement.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -27,7 +28,7 @@ typedef struct {
+   CcLumaReadyGate *gate;
+ } Displays;
+ 
+-static const char *rotations[] = { "Landscape", "Portrait right", "Landscape, flipped", "Portrait left" };
++static const char *rotations[] = { "Landscape", "Portrait right", "Landscape, flipped", "Portrait left" }; /* i18n: ignore */
+ static const CcDisplayRotation rotation_values[] = { CC_DISPLAY_ROTATION_NONE, CC_DISPLAY_ROTATION_90,
+                                                      CC_DISPLAY_ROTATION_180, CC_DISPLAY_ROTATION_270 };
+ 
+@@ -382,21 +383,21 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+   if (g_str_equal (key, "dsel")) return TRUE; /* which display the page shows: nothing to apply */
+   if (g_str_equal (key, "display.revert")) return discard (self, error);
+   if (g_str_equal (key, "display.keep")) {
+-    if (!self->preview || !self->draft) return refuse (error, "Apply the changes before keeping them");
++    if (!self->preview || !self->draft) return refuse (error, _("Apply the changes before keeping them"));
+     if (!cc_display_config_apply_preview (self->draft, TRUE, error)) return FALSE;
+     self->preview = FALSE; return discard (self, error);
+   }
+   if (g_str_equal (key, "display.apply")) {
+-    if (!self->draft || self->preview) return refuse (error, "There are no pending display changes");
++    if (!self->draft || self->preview) return refuse (error, _("There are no pending display changes"));
+     if (!cc_display_config_apply_preview (self->draft, FALSE, error)) return FALSE;
+     self->preview = TRUE; self->remaining = 15;
+     self->timer = g_timeout_add_seconds (1, preview_tick, self);
+     queue_publish (self); return TRUE;
+   }
+-  if (self->preview) return refuse (error, "Keep or revert the preview before changing displays again");
++  if (self->preview) return refuse (error, _("Keep or revert the preview before changing displays again"));
+   gboolean ours = g_str_equal (key, "join") || g_str_has_prefix (key, "arr.") || (g_str_has_prefix (key, "d.") && strchr (key + 2, '.'));
+   if (!ours) return FALSE;
+-  if (!cc_display_config_manager_get_apply_allowed (self->manager)) return refuse (error, "Display changes aren’t allowed now");
++  if (!cc_display_config_manager_get_apply_allowed (self->manager)) return refuse (error, _("Display changes aren’t allowed now"));
+   if (!self->draft) {
+     self->original = cc_display_config_manager_get_current (self->manager);
+     self->draft = cc_display_config_manager_get_current (self->manager);
+@@ -405,7 +406,7 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+   CcDisplayMonitor *monitors[MAX_DISPLAYS];
+   char ids[MAX_DISPLAYS][8];
+   guint n = displays_of (config, monitors, ids);
+-  if (!n) return refuse (error, "The displays changed");
++  if (!n) return refuse (error, _("The displays changed"));
+   GType type = value && JSON_NODE_HOLDS_VALUE (value) ? json_node_get_value_type (value) : G_TYPE_INVALID;
+   const char *text = type == G_TYPE_STRING ? json_node_get_string (value) : NULL;
+   const char *field = NULL;
+@@ -415,7 +416,7 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+       g_autofree char *id = g_strndup (key + 2, strchr (key + 2, '.') - (key + 2));
+       field = strchr (key + 2, '.') + 1;
+       monitor = monitor_by_id (config, id);
+-      if (!monitor) return refuse (error, "That display isn’t connected");
++      if (!monitor) return refuse (error, _("That display isn’t connected"));
+     }
+   /* The arrangement: the second of exactly two against the first. */
+   CcDisplayMonitor *internal = monitors[0], *external = n == 2 ? monitors[1] : NULL;
+@@ -430,7 +431,7 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+           g_autolist (CcDisplayMode) modes = NULL;
+           cc_display_config_set_cloning (config, TRUE);
+           modes = cc_display_config_generate_cloning_modes (config);
+-          if (!modes) return refuse (error, "These displays can’t show the same picture");
++          if (!modes) return refuse (error, _("These displays can’t show the same picture"));
+           for (GList *l = cc_display_config_get_monitors (config); l; l = l->next)
+             cc_display_monitor_set_compatible_clone_mode (l->data, modes->data);
+         }
+@@ -444,19 +445,19 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+             }
+           snap_and_normalize (config);
+         }
+-      else return refuse (error, "Unknown display arrangement");
++      else return refuse (error, _("Unknown display arrangement"));
+     }
+   else if (g_str_equal (key, "arr.side") || g_str_equal (key, "arr.off"))
+     {
+-      if (!external) return refuse (error, "Drag works with two displays");
++      if (!external) return refuse (error, _("Drag works with two displays"));
+       const char *side = g_str_equal (key, "arr.side") ? text : json_node_get_string (cc_luma_fixture_get (self->model, "arr.side"));
+       double off = g_str_equal (key, "arr.off") && (type == G_TYPE_DOUBLE || type == G_TYPE_INT64) ? json_node_get_double (value) :
+                    json_node_get_double (cc_luma_fixture_get (self->model, "arr.off"));
+-      if (!isfinite (off) || !side) return refuse (error, "Invalid arrangement");
++      if (!isfinite (off) || !side) return refuse (error, _("Invalid arrangement"));
+       if (g_str_equal (side, "top")) cc_display_monitor_set_position (external, ix + (int) round ((iw - ew) * off), iy - eh);
+       else if (g_str_equal (side, "left")) cc_display_monitor_set_position (external, ix - ew, iy + (int) round ((ih - eh) * off));
+       else if (g_str_equal (side, "right")) cc_display_monitor_set_position (external, ix + iw, iy + (int) round ((ih - eh) * off));
+-      else return refuse (error, "Invalid arrangement");
++      else return refuse (error, _("Invalid arrangement"));
+       cc_display_config_snap_outputs (config);
+     }
+   else if (!g_strcmp0 (field, "res") || !g_strcmp0 (field, "hz"))
+@@ -465,7 +466,7 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+       int w = 0, h = 0;
+       double hz = mode ? cc_display_mode_get_freq_f (mode) : 60;
+       if (mode) cc_display_mode_get_resolution (mode, &w, &h);
+-      if (!text) return refuse (error, "Invalid display mode");
++      if (!text) return refuse (error, _("Invalid display mode"));
+       if (!g_strcmp0 (field, "res"))
+         {
+           /* Split on " × " as the page writes it; sscanf's multibyte literal
+@@ -474,12 +475,12 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+           char *a = NULL, *b = NULL;
+           guint64 pw = g_strv_length (parts) == 2 ? g_ascii_strtoull (parts[0], &a, 10) : 0;
+           guint64 ph = pw ? g_ascii_strtoull (parts[1], &b, 10) : 0;
+-          if (!pw || !ph || *a || *b || pw > G_MAXINT || ph > G_MAXINT) return refuse (error, "Invalid resolution");
++          if (!pw || !ph || *a || *b || pw > G_MAXINT || ph > G_MAXINT) return refuse (error, _("Invalid resolution"));
+           w = (int) pw; h = (int) ph;
+         }
+       if (!g_strcmp0 (field, "hz")) hz = g_ascii_strtod (text, NULL);
+       CcDisplayMode *next = find_mode (monitor, w, h, hz);
+-      if (!next) return refuse (error, "The display has no such mode");
++      if (!next) return refuse (error, _("The display has no such mode"));
+       if (cc_display_config_is_cloning (config)) cc_display_config_set_mode_on_all_outputs (config, next);
+       else cc_display_monitor_set_mode (monitor, next);
+     }
+@@ -493,7 +494,7 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+       for (guint i = 0; scales && i < scales->len; i++)
+         if (!best || fabs (g_array_index (scales, double, i) - scale) < fabs (best - scale)) best = g_array_index (scales, double, i);
+       if (!best || fabs (best - scale) > .05 || !cc_display_config_is_scaled_mode_valid (config, mode, best))
+-        return refuse (error, "The display can’t use that scale");
++        return refuse (error, _("The display can’t use that scale"));
+       cc_display_monitor_set_scale (monitor, best);
+     }
+   else if (!g_strcmp0 (field, "rot"))
+@@ -502,20 +503,20 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+       for (guint i = 0; i < G_N_ELEMENTS (rotations) && !set; i++)
+         if (g_strcmp0 (text, rotations[i]) == 0 && cc_display_monitor_supports_rotation (monitor, rotation_values[i]))
+           cc_display_monitor_set_rotation (monitor, rotation_values[i]), set = TRUE;
+-      if (!set) return refuse (error, "The display can’t turn that way");
++      if (!set) return refuse (error, _("The display can’t turn that way"));
+     }
+   else if (!g_strcmp0 (field, "pos"))
+     {
+       /* Dragged in the diagram: its new logical spot, then GNOME's snapping. */
+       int x, y;
+-      if (!text || sscanf (text, "%d,%d", &x, &y) != 2) return refuse (error, "Invalid position");
++      if (!text || sscanf (text, "%d,%d", &x, &y) != 2) return refuse (error, _("Invalid position"));
+       cc_display_monitor_set_position (monitor, x, y);
+       snap_dragged (config, monitor);
+       normalize (config);
+     }
+   else if (!g_strcmp0 (field, "primary"))
+     {
+-      if (type != G_TYPE_BOOLEAN) return refuse (error, "Invalid main display");
++      if (type != G_TYPE_BOOLEAN) return refuse (error, _("Invalid main display"));
+       /* Making one display the main one already cleared the other. */
+       if (!json_node_get_boolean (value)) return TRUE;
+       cc_display_monitor_set_primary (monitor, TRUE);
+@@ -523,11 +524,11 @@ displays_write (gpointer state, const char *key, JsonNode *value, GError **error
+   else if (!g_strcmp0 (field, "hdr"))
+     {
+       CcDisplayColorMode mode = type == G_TYPE_BOOLEAN && json_node_get_boolean (value) ? CC_DISPLAY_COLOR_MODE_BT2100 : CC_DISPLAY_COLOR_MODE_DEFAULT;
+-      if (!cc_display_monitor_supports_color_mode (monitor, mode)) return refuse (error, "This display has no HDR");
++      if (!cc_display_monitor_supports_color_mode (monitor, mode)) return refuse (error, _("This display has no HDR"));
+       cc_display_monitor_set_color_mode (monitor, mode);
+     }
+   else
+-    return refuse (error, "This display setting has no owner yet");
++    return refuse (error, _("This display setting has no owner yet"));
+   /* Rotation, scaling and mode changes resize the logical rectangles too. */
+   if (!cc_display_config_is_cloning (config)) snap_and_normalize (config);
+   queue_publish (self);
+diff --git a/shell/cc-luma-view-displays.c b/shell/cc-luma-view-displays.c
+index 4f8c5f0..24da9fa 100644
+--- a/shell/cc-luma-view-displays.c
++++ b/shell/cc-luma-view-displays.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-view-devices.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ #include <stdio.h>
+ 
+@@ -147,9 +148,9 @@ static GtkWidget *arrangement_new (View *v)
+     const char *id = ids[i];
+     GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+     g_autofree char *key = g_strdup_printf ("d.%s.primary", id), *res = g_strdup_printf ("d.%s.res", id);
+-    const char *name = live ? json_object_get_string_member (json_object_get_object_member (catalog, id), "n") : i ? "Dell" : "Built-in";
+-    GtkWidget *title = cf_text (self->mirror ? "Both" : name, "cf-mon-title");
+-    GtkWidget *sub = cf_text (self->mirror ? (live ? cc_luma_view_text (v, res) : "3840 × 2160") : cc_luma_view_flag (v, key) ? "Main" : "", "cf-mon-sub");
++    const char *name = live ? json_object_get_string_member (json_object_get_object_member (catalog, id), "n") : i ? "Dell" : "Built-in"; /* i18n: ignore */
++    GtkWidget *title = cf_text (self->mirror ? _("Both") : name, "cf-mon-title");
++    GtkWidget *sub = cf_text (self->mirror ? (live ? cc_luma_view_text (v, res) : "3840 × 2160") : cc_luma_view_flag (v, key) ? C_("Display", "Main") : "", "cf-mon-sub");
+     gtk_label_set_xalign (GTK_LABEL (title), .5); gtk_label_set_xalign (GTK_LABEL (sub), .5);
+     /* The name stays inside its tile: one line, ellipsized; the whole name on hover. */
+     gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
+@@ -192,7 +193,7 @@ static gboolean display_tick (gpointer data)
+   if (!cc_luma_display_draft_tick (v->display_draft, &error)) { v->display_timer = 0; cc_luma_view_report_error (v, error); return G_SOURCE_REMOVE; }
+   if (!cc_luma_display_draft_remaining (v->display_draft)) {
+     v->display_timer = 0; luma_action_center_hide_bar (v->center); cc_luma_view_queue_refresh (v);
+-    luma_toast_show (v->root, "Display settings put back", "done"); return G_SOURCE_REMOVE;
++    luma_toast_show (v->root, _("Display settings put back"), "done"); return G_SOURCE_REMOVE;
+   }
+   display_bar (v); return G_SOURCE_CONTINUE;
+ }
+@@ -210,10 +211,10 @@ static void live_display_bar (View *v)
+   if (!cc_luma_view_flag (v, "display.pending")) { luma_action_center_hide_bar (v->center); return; }
+   gboolean preview = cc_luma_view_flag (v, "display.preview");
+   JsonNode *remaining = cc_luma_fixture_get (v->model, "display.remaining");
+-  g_autofree char *message = preview ? g_strdup_printf ("Keep these settings? Going back in %d s", (int) json_node_get_int (remaining)) : g_strdup ("Display changes are ready to apply");
++  g_autofree char *message = preview ? g_strdup_printf (_("Keep these settings? Going back in %d s"), (int) json_node_get_int (remaining)) : g_strdup (_("Display changes are ready to apply"));
+   g_autoptr(LumaBarItem) context = luma_bar_item_new_chip (message, NULL, FALSE);
+-  g_autoptr(LumaBarItem) cancel = luma_bar_item_new_action (NULL, preview ? "Revert" : "Cancel", NULL);
+-  g_autoptr(LumaBarItem) apply = luma_bar_item_new_action (NULL, preview ? "Keep" : "Apply", NULL);
++  g_autoptr(LumaBarItem) cancel = luma_bar_item_new_action (NULL, preview ? _("Revert") : _("Cancel"), NULL);
++  g_autoptr(LumaBarItem) apply = luma_bar_item_new_action (NULL, preview ? _("Keep") : _("Apply"), NULL);
+   luma_bar_item_set_primary (apply, TRUE);
+   g_object_set_data (G_OBJECT (cancel), "cf-display-action", "display.revert");
+   g_object_set_data (G_OBJECT (apply), "cf-display-action", preview ? "display.keep" : "display.apply");
+@@ -229,19 +230,19 @@ static void display_finished (LumaBarItem *item, GtkWidget *root)
+   if (revert) {
+     g_autoptr (GError) error = NULL;
+     if (!cc_luma_display_draft_revert (v->display_draft, &error)) { cc_luma_view_report_error (v, error); return; }
+-    cc_luma_view_queue_refresh (v); luma_toast_show (root, "Display settings put back", "done");
++    cc_luma_view_queue_refresh (v); luma_toast_show (root, _("Display settings put back"), "done");
+   } else cc_luma_display_draft_keep (v->display_draft);
+   if (v->display_timer) { g_source_remove (v->display_timer); v->display_timer = 0; }
+   luma_action_center_hide_bar (v->center);
+ }
+ static void display_bar (View *v)
+ {
+-  g_autofree char *countdown = g_strdup_printf ("Going back in %u s", cc_luma_display_draft_remaining (v->display_draft));
++  g_autofree char *countdown = g_strdup_printf (_("Going back in %u s"), cc_luma_display_draft_remaining (v->display_draft));
+   /* v70 #cf-bar: the question and the countdown sit in the one-line bar, then Go back and Keep. */
+-  g_autoptr (LumaBarItem) question = luma_bar_item_new_chip ("Keep these display settings?", NULL, FALSE);
++  g_autoptr (LumaBarItem) question = luma_bar_item_new_chip (_("Keep these display settings?"), NULL, FALSE);
+   g_autoptr (LumaBarItem) count = luma_bar_item_new_chip (countdown, NULL, FALSE);
+-  g_autoptr (LumaBarItem) revert = luma_bar_item_new_action (NULL, "Go back", NULL);
+-  g_autoptr (LumaBarItem) keep = luma_bar_item_new_action (NULL, "Keep", NULL);
++  g_autoptr (LumaBarItem) revert = luma_bar_item_new_action (NULL, _("Go back"), NULL);
++  g_autoptr (LumaBarItem) keep = luma_bar_item_new_action (NULL, _("Keep"), NULL);
+   luma_bar_item_set_primary (keep, TRUE); g_object_set_data (G_OBJECT (revert), "cf-revert", GINT_TO_POINTER (TRUE));
+   g_signal_connect_object (revert, "activated", G_CALLBACK (display_finished), v->root, 0);
+   g_signal_connect_object (keep, "activated", G_CALLBACK (display_finished), v->root, 0);
+@@ -318,20 +319,21 @@ void cc_luma_view_displays_render (View *v)
+   guint count = live ? json_object_get_size (displays) : 2;
+   g_autoptr (GList) members = live ? json_object_get_members (displays) : NULL;
+   const char *id = mirror ? (live ? members->data : "ext") : cc_luma_view_text (v, "dsel");
+-  const char *joining[] = { "join", "Join", "mirror", "Mirror", NULL };
++  const char *joining[] = { "join", C_("Displays", "Join"), "mirror", C_("Displays", "Mirror"), NULL };
+   const char *scales[] = { "100", "100%", "125", "125%", "150", "150%", "175", "175%", "200", "200%", NULL };
+-  const char *rotations[] = { "Landscape", "Landscape", "Portrait right", "Portrait right", "Portrait left", "Portrait left", "Landscape, flipped", "Landscape, flipped", NULL };
+-  const char *internal_profiles[] = { "Built-in, factory calibrated", "Built-in, factory calibrated", "sRGB", "sRGB", NULL };
+-  const char *external_profiles[] = { "Dell U2723QE", "Dell U2723QE", "sRGB", "sRGB", "Display P3", "Display P3", NULL };
+-  const char *numbers[] = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight" };
+-  g_autofree char *meta = count <= 1 ? g_strdup ("One display") :
+-    g_strdup_printf (mirror ? "%s displays · showing the same thing" : count == 2 ? "%s displays · one desk across both" : "%s displays · one desk across them all",
+-                     count <= G_N_ELEMENTS (numbers) ? numbers[count - 1] : "Several");
+-  cf_header (v, "Displays", meta, NULL);
++  const char *rotations[] = { "Landscape", _("Landscape"), "Portrait right", _("Portrait right"), "Portrait left", _("Portrait left"), "Landscape, flipped", _("Landscape, flipped"), NULL }; /* i18n: ignore */
++  const char *internal_profiles[] = { "Built-in, factory calibrated", "Built-in, factory calibrated", "sRGB", "sRGB", NULL }; /* i18n: ignore */
++  const char *external_profiles[] = { "Dell U2723QE", "Dell U2723QE", "sRGB", "sRGB", "Display P3", "Display P3", NULL }; /* i18n: ignore */
++  const char *numbers[] = { _("Two displays"), _("Three displays"), _("Four displays"), _("Five displays"),
++    _("Six displays"), _("Seven displays"), _("Eight displays") };
++  g_autofree char *meta = count <= 1 ? g_strdup (_("One display")) :
++    g_strdup_printf (mirror ? _("%s · showing the same thing") : count == 2 ? _("%s · one desk across both") : _("%s · one desk across them all"),
++                     count - 2 < G_N_ELEMENTS (numbers) ? numbers[count - 2] : _("Several displays"));
++  cf_header (v, _("Displays"), meta, NULL);
+   GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   if (count >= 2)
+     {
+-      GtkWidget *join = proven (v, cc_luma_dev_seg (v, "join", "Multiple displays", joining, FALSE, display_set), "join");
++      GtkWidget *join = proven (v, cc_luma_dev_seg (v, "join", _("Multiple displays"), joining, FALSE, display_set), "join");
+       luma_mode_switch_set_compact (LUMA_MODE_SWITCH (join), FALSE); /* v70 hero .seg: 36 tall */
+       gtk_widget_add_css_class (join, "cf-join");
+       gtk_widget_set_halign (join, GTK_ALIGN_CENTER);
+@@ -343,15 +345,15 @@ void cc_luma_view_displays_render (View *v)
+   g_signal_connect_object (arrangement, "arranged", G_CALLBACK (arranged), v->root, 0);
+   g_signal_connect_object (arrangement, "moved", G_CALLBACK (moved), v->root, 0);
+   gtk_box_append (GTK_BOX (content), arrangement);
+-  GtkWidget *hint = cf_text (mirror ? "Both displays show the same picture" : count < 2 ? "" : "Drag to match where your displays sit on the desk", "cf-hint");
++  GtkWidget *hint = cf_text (mirror ? _("Both displays show the same picture") : count < 2 ? "" : _("Drag to match where your displays sit on the desk"), "cf-hint");
+   if (count < 2) gtk_widget_set_visible (hint, FALSE);
+   gtk_label_set_xalign (GTK_LABEL (hint), .5);
+   gtk_box_append (GTK_BOX (content), hint);
+   cf_hero (v, content, "cf-displays");
+   cc_luma_view_tv_mode_rows (v);
+   JsonObject *catalog = json_object_get_object_member (json_object_get_object_member (cc_luma_fixture_get_data (v->model), "CFDISP"), id);
+-  GtkBox *card = cf_group (v, mirror ? "Both displays" : json_object_get_string_member (catalog, "n"), NULL);
+-  const char *fields[] = { "res", "hz" }, *titles[] = { "Resolution", "Refresh rate" };
++  GtkBox *card = cf_group (v, mirror ? _("Both displays") : json_object_get_string_member (catalog, "n"), NULL);
++  const char *fields[] = { "res", "hz" }, *titles[] = { _("Resolution"), _("Refresh rate") };
+   for (guint i = 0; i < 2; i++) {
+     JsonArray *values = json_object_get_array_member (catalog, fields[i]);
+     g_auto (GStrv) choices = g_new0 (char *, 2 * json_array_get_length (values) + 1);
+@@ -378,36 +380,36 @@ void cc_luma_view_displays_render (View *v)
+     }
+   g_ptr_array_add (live_scales, NULL);
+   /* Live: a picker of the scales the mode supports (Nick, 30 Sep); the fixture keeps v70's segments. */
+-  if (live) proven (v, cc_luma_dev_pk (v, card, scale_key, "Scale", "How big things look", (const char * const *) live_scales->pdata), scale_key);
+-  else cc_luma_dev_sg (v, card, scale_key, "Scale", "How big things look", scales, FALSE, display_set);
+-  proven (v, cc_luma_dev_pk (v, card, rot_key, "Orientation", NULL, rotations), rot_key);
++  if (live) proven (v, cc_luma_dev_pk (v, card, scale_key, _("Scale"), _("How big things look"), (const char * const *) live_scales->pdata), scale_key);
++  else cc_luma_dev_sg (v, card, scale_key, _("Scale"), _("How big things look"), scales, FALSE, display_set);
++  proven (v, cc_luma_dev_pk (v, card, rot_key, _("Orientation"), NULL, rotations), rot_key);
+   g_autofree char *hdr_key = g_strdup_printf ("d.%s.hdr", id), *bright_key = g_strdup_printf ("d.%s.bright", id);
+   if (live) {
+     /* Live: HDR where the display supports it; brightness has no owner here. */
+-    proven (v, cc_luma_dev_sw (v, card, hdr_key, "HDR", "Brighter highlights in videos and photos that support it", NULL, display_set), hdr_key);
+-    proven (v, cc_luma_dev_rg (v, card, bright_key, "Brightness", NULL, 5, 100, 1, NULL, NULL, percent, display_set), bright_key);
++    proven (v, cc_luma_dev_sw (v, card, hdr_key, "HDR", _("Brighter highlights in videos and photos that support it"), NULL, display_set), hdr_key);
++    proven (v, cc_luma_dev_rg (v, card, bright_key, _("Brightness"), NULL, 5, 100, 1, NULL, NULL, percent, display_set), bright_key);
+   }
+-  else if (g_str_equal (id, "ext")) cc_luma_dev_sw (v, card, "d.ext.hdr", "HDR", "Brighter highlights in videos and photos that support it", NULL, display_set);
+-  else cc_luma_dev_rg (v, card, "d.int.bright", "Brightness", NULL, 5, 100, 1, NULL, NULL, percent, display_set);
++  else if (g_str_equal (id, "ext")) cc_luma_dev_sw (v, card, "d.ext.hdr", "HDR", _("Brighter highlights in videos and photos that support it"), NULL, display_set);
++  else cc_luma_dev_rg (v, card, "d.int.bright", _("Brightness"), NULL, 5, 100, 1, NULL, NULL, percent, display_set);
+   if (!mirror && count >= 2) {
+-    GtkWidget *primary = proven (v, cc_luma_dev_sw (v, card, primary_key, "Main display", "Holds the shelf and new windows", NULL, display_set), primary_key);
++    GtkWidget *primary = proven (v, cc_luma_dev_sw (v, card, primary_key, _("Main display"), _("Holds the shelf and new windows"), NULL, display_set), primary_key);
+     if (cc_luma_view_flag (v, primary_key)) {
+       gtk_widget_set_sensitive (primary, FALSE);
+       gtk_widget_add_css_class (primary, "locked");
+       /* v70's title on the row; on the row's content here so the row keeps its name. */
+-      gtk_widget_set_tooltip_text (gtk_button_get_child (GTK_BUTTON (primary)), "Choose the other display to move the shelf");
++      gtk_widget_set_tooltip_text (gtk_button_get_child (GTK_BUTTON (primary)), _("Choose the other display to move the shelf"));
+       gtk_widget_set_has_tooltip (primary, FALSE);
+     }
+   }
+-  proven (v, cc_luma_dev_pk (v, card, profile_key, "Color profile", NULL, g_str_equal (id, "ext") ? external_profiles : internal_profiles), profile_key);
++  proven (v, cc_luma_dev_pk (v, card, profile_key, _("Color profile"), NULL, g_str_equal (id, "ext") ? external_profiles : internal_profiles), profile_key);
+   card = cf_group (v, NULL, NULL);
+-  cf_nv (v, card, "nightlight", "Night Light", "Warmer colors at night, easier on the eyes", cc_luma_view_flag (v, "night") ? "On" : "Off", cf_lead_icon ("moon"));
++  cf_nv (v, card, "nightlight", _("Night Light"), _("Warmer colors at night, easier on the eyes"), cc_luma_view_flag (v, "night") ? _("On") : _("Off"), cf_lead_icon ("moon"));
+   /* Beam while luma-nearbyd's Beam1 is on the bus; without it, the Cast page (gcc 0016) */
+   if (cc_luma_view_flag (v, "beamOwned"))
+-    cf_nv (v, card, "display-beam", "Beam", "Put your screen on another screen, or let others beam here",
+-           cc_luma_view_flag (v, "beamOn") ? "On" : "Off", cf_lead_icon ("cast"));
++    cf_nv (v, card, "display-beam", _("Beam"), _("Put your screen on another screen, or let others beam here"),
++           cc_luma_view_flag (v, "beamOn") ? _("On") : _("Off"), cf_lead_icon ("cast"));
+   else if (cc_luma_fixture_is_live (v->model))
+-    cf_nv (v, card, "display-cast", "Cast", "Show this screen on a TV or another display", NULL, cf_lead_icon ("cast"));
++    cf_nv (v, card, "display-cast", _("Cast"), _("Show this screen on a TV or another display"), NULL, cf_lead_icon ("cast"));
+   cc_luma_view_tv_display_rows (v);
+   cc_luma_dev_prune (v);
+   if (cc_luma_fixture_is_live (v->model)) {
+diff --git a/shell/cc-luma-view-nightlight.c b/shell/cc-luma-view-nightlight.c
+index ba1178b..89ed3b8 100644
+--- a/shell/cc-luma-view-nightlight.c
++++ b/shell/cc-luma-view-nightlight.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ /* Night Light (v70 CFP.nightlight). */
+ #include "cc-luma-view-devices.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ static gboolean night_set (View *v, const char *key, JsonNode *value, GError **error)
+@@ -73,7 +74,7 @@ static GtkWidget *night_hero (View *v)
+   gboolean sun = g_str_equal (cc_luma_view_text (v, "nightWhen"), "sun");
+   double a = hours (cc_luma_view_text (v, "nightFrom"));
+   double b = hours (cc_luma_view_text (v, "nightTo"));
+-  const char *labels[] = { "Midnight", "6 AM", "Noon", "6 PM", "Midnight", NULL };
++  const char *labels[] = { _("Midnight"), _("6 AM"), _("Noon"), _("6 PM"), _("Midnight"), NULL };
+   g_autoptr (GDateTime) now = g_date_time_new_now_local ();
+   GtkWidget *hero = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   GtkWidget *temp = place_box ("cf-temp");
+@@ -169,7 +170,7 @@ static void night_time_row (View *v, GtkBox *card, const char *key,
+   GtkWidget *popover = gtk_popover_new ();
+   GtkWidget *body = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+   GtkWidget *fields = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-  GtkWidget *save = gtk_button_new_with_label ("Done");
++  GtkWidget *save = gtk_button_new_with_label (_("Done"));
+   gtk_widget_add_css_class (save, "suggested-action");
+   gtk_widget_set_margin_top (body, 12);
+   gtk_widget_set_margin_bottom (body, 12);
+@@ -187,7 +188,7 @@ static void night_time_row (View *v, GtkBox *card, const char *key,
+       gtk_spin_button_set_update_policy (spin, GTK_UPDATE_IF_VALID);
+       gtk_editable_set_width_chars (GTK_EDITABLE (spin), 2);
+       gtk_editable_set_max_width_chars (GTK_EDITABLE (spin), 2);
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (spin), GTK_ACCESSIBLE_PROPERTY_LABEL, i ? "Minute" : "Hour", -1);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (spin), GTK_ACCESSIBLE_PROPERTY_LABEL, i ? _("Minute") : _("Hour"), -1);
+       if (i || !twelve_hour) g_signal_connect (spin, "output", G_CALLBACK (minute_output), NULL);
+     }
+   gtk_spin_button_set_value (edit->hour, twelve_hour ? ((hour + 11) % 12 + 1) : hour);
+@@ -204,7 +205,7 @@ static void night_time_row (View *v, GtkBox *card, const char *key,
+       const char *periods[] = {am, pm, NULL};
+       edit->period = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (periods));
+       gtk_drop_down_set_selected (edit->period, hour >= 12);
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (edit->period), GTK_ACCESSIBLE_PROPERTY_LABEL, "AM or PM", -1);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (edit->period), GTK_ACCESSIBLE_PROPERTY_LABEL, _("AM or PM"), -1);
+       gtk_box_append (GTK_BOX (fields), GTK_WIDGET (edit->period));
+     }
+   gtk_box_append (GTK_BOX (body), cc_luma_view_label (title, "body", FALSE));
+@@ -225,16 +226,16 @@ void cc_luma_view_nightlight_render (View *v)
+   gboolean twelve_hour = g_str_equal (clock_format, "12h");
+   g_autofree char *from = night_time_caption (cc_luma_view_text (v, "nightFrom"), twelve_hour);
+   g_autofree char *to = night_time_caption (cc_luma_view_text (v, "nightTo"), twelve_hour);
+-  g_autofree char *meta = !cc_luma_view_flag (v, "night") ? g_strdup ("Off") :
+-    !manual ? g_strdup ("From sunset to sunrise") :
+-    g_strdup_printf ("From %s to %s", from, to);
+-  cf_header (v, "Night Light", meta, cf_top_switch (v, "night"));
++  g_autofree char *meta = !cc_luma_view_flag (v, "night") ? g_strdup (_("Off")) :
++    !manual ? g_strdup (_("From sunset to sunrise")) :
++    g_strdup_printf (_("From %s to %s"), from, to);
++  cf_header (v, _("Night Light"), meta, cf_top_switch (v, "night"));
+   cf_hero (v, night_hero (v), "cf-nightlight");
+   GtkBox *card = cf_group (v, NULL, NULL);
+-  cc_luma_dev_rd (v, card, "nightWhen", "sun", "Sunset to sunrise", "Follows the sun where you are", night_set);
+-  cc_luma_dev_rd (v, card, "nightWhen", "manual", "Set times", NULL, night_set);
+-  night_time_row (v, card, "nightFrom", "Starts at", manual);
+-  night_time_row (v, card, "nightTo", "Ends at", manual);
++  cc_luma_dev_rd (v, card, "nightWhen", "sun", _("Sunset to sunrise"), _("Follows the sun where you are"), night_set);
++  cc_luma_dev_rd (v, card, "nightWhen", "manual", _("Set times"), NULL, night_set);
++  night_time_row (v, card, "nightFrom", _("Starts at"), manual);
++  night_time_row (v, card, "nightTo", _("Ends at"), manual);
+   card = cf_group (v, NULL, NULL);
+-  cc_luma_dev_rg (v, card, "nightT", "Color temperature", NULL, 0, 100, 1, "Cooler", "Warmer", NULL, night_set);
++  cc_luma_dev_rg (v, card, "nightT", _("Color temperature"), NULL, 0, 100, 1, _("Cooler"), _("Warmer"), NULL, night_set);
+ }

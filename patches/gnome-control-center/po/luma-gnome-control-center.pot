@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 09:06+0100\n"
+"POT-Creation-Date: 2026-12-25 10:38+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -492,7 +492,7 @@ msgstr ""
 msgid "Separate screen"
 msgstr ""
 
-#: panels/display/cc-cast-page.c:104
+#: panels/display/cc-cast-page.c:104 shell/cc-luma-view-displays.c:329
 msgid "One display"
 msgstr ""
 
@@ -640,10 +640,6 @@ msgstr ""
 msgid "Show this screen on a TV, display or meeting room"
 msgstr ""
 
-#: panels/display/cc-display-panel.blp:223
-msgid "Cast"
-msgstr ""
-
 #: panels/display/cc-display-panel.c:683
 msgid "Display hardware"
 msgstr ""
@@ -745,8 +741,88 @@ msgstr ""
 msgid "Your password has been changed. The keyring holding saved Wi-Fi passwords and website logins could not be changed with it, so you will be asked for the old one when you log in. Saved Passwords can put that right."
 msgstr ""
 
+#: shell/cc-luma-displays.c:11
+msgid "Invalid display configuration"
+msgstr ""
+
 #: shell/cc-luma-live-appearance.c:204
 msgid "That wallpaper isn’t installed"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:386
+msgid "Apply the changes before keeping them"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:391
+msgid "There are no pending display changes"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:397
+msgid "Keep or revert the preview before changing displays again"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:400
+msgid "Display changes aren’t allowed now"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:409
+msgid "The displays changed"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:419
+msgid "That display isn’t connected"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:434
+msgid "These displays can’t show the same picture"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:448
+msgid "Unknown display arrangement"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:452
+msgid "Drag works with two displays"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:456 shell/cc-luma-live-displays.c:460
+msgid "Invalid arrangement"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:469
+msgid "Invalid display mode"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:478
+msgid "Invalid resolution"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:483
+msgid "The display has no such mode"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:497
+msgid "The display can’t use that scale"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:506
+msgid "The display can’t turn that way"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:512
+msgid "Invalid position"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:519
+msgid "Invalid main display"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:527
+msgid "This display has no HDR"
+msgstr ""
+
+#: shell/cc-luma-live-displays.c:531
+msgid "This display setting has no owner yet"
 msgstr ""
 
 #: shell/cc-luma-live-network.c:66 shell/cc-luma-view.c:1024
@@ -1046,6 +1122,194 @@ msgstr ""
 msgid "A frame takes a little colour from its album, photo or folder"
 msgstr ""
 
+#: shell/cc-luma-view-displays.c:152
+msgid "Both"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:153
+msgctxt "Display"
+msgid "Main"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:196 shell/cc-luma-view-displays.c:233
+msgid "Display settings put back"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:214
+msgid "Display changes are ready to apply"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:214
+#, c-format
+msgid "Keep these settings? Going back in %d s"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:216
+msgid "Revert"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:217 shell/cc-luma-view-displays.c:245
+msgid "Keep"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:240
+#, c-format
+msgid "Going back in %u s"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:242
+msgid "Keep these display settings?"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:244
+msgid "Go back"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:322
+msgctxt "Displays"
+msgid "Join"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:322
+msgctxt "Displays"
+msgid "Mirror"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Landscape, flipped"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Portrait left"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Portrait right"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Five displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Four displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Three displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Two displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Eight displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Seven displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Six displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · one desk across both"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · one desk across them all"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · showing the same thing"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:331
+msgid "Several displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:336
+msgid "Multiple displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:348
+msgid "Both displays show the same picture"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:348
+msgid "Drag to match where your displays sit on the desk"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:355
+msgid "Both displays"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:356
+msgid "Refresh rate"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:356
+msgid "Resolution"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:383 shell/cc-luma-view-displays.c:384
+msgid "How big things look"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:383 shell/cc-luma-view-displays.c:384
+msgid "Scale"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:389 shell/cc-luma-view-displays.c:392
+msgid "Brighter highlights in videos and photos that support it"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:390 shell/cc-luma-view-displays.c:393
+msgid "Brightness"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:395
+msgid "Holds the shelf and new windows"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:395
+msgid "Main display"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:400
+msgid "Choose the other display to move the shelf"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:404
+msgid "Color profile"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:406
+msgid "Warmer colors at night, easier on the eyes"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:409
+msgid "Beam"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:409
+msgid "Put your screen on another screen, or let others beam here"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:412
+msgid "Cast"
+msgstr ""
+
+#: shell/cc-luma-view-displays.c:412
+msgid "Show this screen on a TV or another display"
+msgstr ""
+
 #: shell/cc-luma-view-mixer.c:262
 msgid "Nothing playing"
 msgstr ""
@@ -1126,6 +1390,71 @@ msgstr ""
 
 #: shell/cc-luma-view-mixer.c:1197
 msgid "Other sounds"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "6 AM"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "6 PM"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "Midnight"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "Noon"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:173 shell/cc-luma-view.c:680
+msgid "Done"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:208
+msgid "AM or PM"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:230
+msgid "From sunset to sunrise"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:231
+#, c-format
+msgid "From %s to %s"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:235
+msgid "Follows the sun where you are"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:235
+msgid "Sunset to sunrise"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:236
+msgid "Set times"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:237
+msgid "Starts at"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:238
+msgid "Ends at"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Color temperature"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Cooler"
+msgstr ""
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Warmer"
 msgstr ""
 
 #: shell/cc-luma-view-sound.c:20 shell/cc-luma-view-sound.c:146
@@ -1465,10 +1794,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:656
 msgid "Point a phone’s camera at the code."
-msgstr ""
-
-#: shell/cc-luma-view.c:680
-msgid "Done"
 msgstr ""
 
 #: shell/cc-luma-view.c:809

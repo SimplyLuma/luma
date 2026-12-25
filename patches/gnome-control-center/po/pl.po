@@ -1106,3 +1106,336 @@ msgstr "Wybierz włączone albo wyłączone"
 #: shell/cc-luma-live-network.c:1141
 msgid "Enter a text value"
 msgstr "Wpisz tekst"
+
+#: panels/display/cc-cast-page.c:104 shell/cc-luma-view-displays.c:329
+msgid "One display"
+msgstr "Jeden ekran"
+
+#: shell/cc-luma-displays.c:11
+msgid "Invalid display configuration"
+msgstr "Nieprawidłowa konfiguracja ekranów"
+
+#: shell/cc-luma-live-displays.c:386
+msgid "Apply the changes before keeping them"
+msgstr "Zastosuj zmiany, zanim je zachowasz"
+
+#: shell/cc-luma-live-displays.c:391
+msgid "There are no pending display changes"
+msgstr "Nie ma zmian ekranu do zastosowania"
+
+#: shell/cc-luma-live-displays.c:397
+msgid "Keep or revert the preview before changing displays again"
+msgstr "Zachowaj albo cofnij bieżące zmiany, zanim zmienisz coś jeszcze"
+
+#: shell/cc-luma-live-displays.c:400
+msgid "Display changes aren’t allowed now"
+msgstr "Zmiana ustawień ekranu jest teraz niedozwolona"
+
+#: shell/cc-luma-live-displays.c:409
+msgid "The displays changed"
+msgstr "Zmieniły się podłączone ekrany"
+
+#: shell/cc-luma-live-displays.c:419
+msgid "That display isn’t connected"
+msgstr "Ten ekran nie jest podłączony"
+
+#: shell/cc-luma-live-displays.c:434
+msgid "These displays can’t show the same picture"
+msgstr "Te ekrany nie mogą pokazywać tego samego obrazu"
+
+#: shell/cc-luma-live-displays.c:448
+msgid "Unknown display arrangement"
+msgstr "Nieznany układ ekranów"
+
+#: shell/cc-luma-live-displays.c:452
+msgid "Drag works with two displays"
+msgstr "Przeciąganie działa przy dwóch ekranach"
+
+#: shell/cc-luma-live-displays.c:456 shell/cc-luma-live-displays.c:460
+msgid "Invalid arrangement"
+msgstr "Nieprawidłowy układ ekranów"
+
+#: shell/cc-luma-live-displays.c:469
+msgid "Invalid display mode"
+msgstr "Nieprawidłowy tryb ekranu"
+
+#: shell/cc-luma-live-displays.c:478
+msgid "Invalid resolution"
+msgstr "Nieprawidłowa rozdzielczość"
+
+#: shell/cc-luma-live-displays.c:483
+msgid "The display has no such mode"
+msgstr "Ten ekran nie ma takiego trybu"
+
+#: shell/cc-luma-live-displays.c:497
+msgid "The display can’t use that scale"
+msgstr "Ten ekran nie obsługuje takiej skali"
+
+#: shell/cc-luma-live-displays.c:506
+msgid "The display can’t turn that way"
+msgstr "Ten ekran nie obsługuje takiej orientacji"
+
+#: shell/cc-luma-live-displays.c:512
+msgid "Invalid position"
+msgstr "Nieprawidłowe położenie"
+
+#: shell/cc-luma-live-displays.c:519
+msgid "Invalid main display"
+msgstr "Nieprawidłowy ekran główny"
+
+#: shell/cc-luma-live-displays.c:527
+msgid "This display has no HDR"
+msgstr "Ten ekran nie obsługuje HDR"
+
+#: shell/cc-luma-live-displays.c:531
+msgid "This display setting has no owner yet"
+msgstr "Tego ustawienia ekranu nie można jeszcze zmienić"
+
+#: shell/cc-luma-view-displays.c:152
+msgid "Both"
+msgstr "Oba"
+
+#: shell/cc-luma-view-displays.c:153
+msgctxt "Display"
+msgid "Main"
+msgstr "Główny"
+
+#: shell/cc-luma-view-displays.c:196 shell/cc-luma-view-displays.c:233
+msgid "Display settings put back"
+msgstr "Cofnięto zmiany ekranu"
+
+#: shell/cc-luma-view-displays.c:214
+msgid "Display changes are ready to apply"
+msgstr "Można zastosować zmiany ekranu"
+
+#: shell/cc-luma-view-displays.c:214
+#, c-format
+msgid "Keep these settings? Going back in %d s"
+msgstr "Czy zachować te ustawienia? Powrót za %d s"
+
+#: shell/cc-luma-view-displays.c:216
+msgid "Revert"
+msgstr "Cofnij"
+
+#: shell/cc-luma-view-displays.c:217 shell/cc-luma-view-displays.c:245
+msgid "Keep"
+msgstr "Zachowaj"
+
+#: shell/cc-luma-view-displays.c:240
+#, c-format
+msgid "Going back in %u s"
+msgstr "Powrót za %u s"
+
+#: shell/cc-luma-view-displays.c:242
+msgid "Keep these display settings?"
+msgstr "Czy zachować te ustawienia ekranu?"
+
+#: shell/cc-luma-view-displays.c:244
+msgid "Go back"
+msgstr "Cofnij"
+
+#: shell/cc-luma-view-displays.c:322
+msgctxt "Displays"
+msgid "Join"
+msgstr "Połącz"
+
+#: shell/cc-luma-view-displays.c:322
+msgctxt "Displays"
+msgid "Mirror"
+msgstr "Powiel"
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Landscape, flipped"
+msgstr "Pozioma (odwrócona)"
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Portrait left"
+msgstr "Pionowa (w lewo)"
+
+#: shell/cc-luma-view-displays.c:324
+msgid "Portrait right"
+msgstr "Pionowa (w prawo)"
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Five displays"
+msgstr "Pięć ekranów"
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Four displays"
+msgstr "Cztery ekrany"
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Three displays"
+msgstr "Trzy ekrany"
+
+#: shell/cc-luma-view-displays.c:327
+msgid "Two displays"
+msgstr "Dwa ekrany"
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Eight displays"
+msgstr "Osiem ekranów"
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Seven displays"
+msgstr "Siedem ekranów"
+
+#: shell/cc-luma-view-displays.c:328
+msgid "Six displays"
+msgstr "Sześć ekranów"
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · one desk across both"
+msgstr "%s · jeden wspólny pulpit"
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · one desk across them all"
+msgstr "%s · jeden wspólny pulpit"
+
+#: shell/cc-luma-view-displays.c:330
+#, c-format
+msgid "%s · showing the same thing"
+msgstr "%s · pokazują to samo"
+
+#: shell/cc-luma-view-displays.c:331
+msgid "Several displays"
+msgstr "Wiele ekranów"
+
+#: shell/cc-luma-view-displays.c:336
+msgid "Multiple displays"
+msgstr "Wiele ekranów"
+
+#: shell/cc-luma-view-displays.c:348
+msgid "Both displays show the same picture"
+msgstr "Oba ekrany pokazują ten sam obraz"
+
+#: shell/cc-luma-view-displays.c:348
+msgid "Drag to match where your displays sit on the desk"
+msgstr "Przeciągnij ekrany tak, jak stoją na biurku"
+
+#: shell/cc-luma-view-displays.c:355
+msgid "Both displays"
+msgstr "Oba ekrany"
+
+#: shell/cc-luma-view-displays.c:356
+msgid "Refresh rate"
+msgstr "Częstotliwość odświeżania"
+
+#: shell/cc-luma-view-displays.c:356
+msgid "Resolution"
+msgstr "Rozdzielczość"
+
+#: shell/cc-luma-view-displays.c:383 shell/cc-luma-view-displays.c:384
+msgid "How big things look"
+msgstr "Wielkość tekstu i innych elementów"
+
+#: shell/cc-luma-view-displays.c:383 shell/cc-luma-view-displays.c:384
+msgid "Scale"
+msgstr "Skalowanie"
+
+#: shell/cc-luma-view-displays.c:389 shell/cc-luma-view-displays.c:392
+msgid "Brighter highlights in videos and photos that support it"
+msgstr "Większa jasność obrazu w zgodnych filmach i zdjęciach"
+
+#: shell/cc-luma-view-displays.c:390 shell/cc-luma-view-displays.c:393
+msgid "Brightness"
+msgstr "Jasność"
+
+#: shell/cc-luma-view-displays.c:395
+msgid "Holds the shelf and new windows"
+msgstr "Dock i nowe okna pojawiają się tutaj"
+
+#: shell/cc-luma-view-displays.c:395
+msgid "Main display"
+msgstr "Ekran główny"
+
+#: shell/cc-luma-view-displays.c:400
+msgid "Choose the other display to move the shelf"
+msgstr "Wybierz drugi ekran, aby przenieść Dock"
+
+#: shell/cc-luma-view-displays.c:404
+msgid "Color profile"
+msgstr "Profil kolorów"
+
+#: shell/cc-luma-view-displays.c:406
+msgid "Warmer colors at night, easier on the eyes"
+msgstr "Cieplejsze kolory wieczorem, mniej męczące dla oczu"
+
+#: shell/cc-luma-view-displays.c:409
+msgid "Beam"
+msgstr "Beam"
+
+#: shell/cc-luma-view-displays.c:409
+msgid "Put your screen on another screen, or let others beam here"
+msgstr "Wyślij obraz na inny ekran albo odbierz go od innych"
+
+#: shell/cc-luma-view-displays.c:412
+msgid "Cast"
+msgstr "Cast"
+
+#: shell/cc-luma-view-displays.c:412
+msgid "Show this screen on a TV or another display"
+msgstr "Wyświetl obraz z tego ekranu na TV lub innym ekranie"
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "6 AM"
+msgstr "6:00"
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "6 PM"
+msgstr "18:00"
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "Midnight"
+msgstr "Północ"
+
+#: shell/cc-luma-view-nightlight.c:77
+msgid "Noon"
+msgstr "Południe"
+
+#: shell/cc-luma-view-nightlight.c:208
+msgid "AM or PM"
+msgstr "Przed południem lub po południu"
+
+#: shell/cc-luma-view-nightlight.c:230
+msgid "From sunset to sunrise"
+msgstr "Od zachodu do wschodu słońca"
+
+#: shell/cc-luma-view-nightlight.c:231
+#, c-format
+msgid "From %s to %s"
+msgstr "Od %s do %s"
+
+#: shell/cc-luma-view-nightlight.c:235
+msgid "Follows the sun where you are"
+msgstr "Zależnie od Twojej lokalizacji"
+
+#: shell/cc-luma-view-nightlight.c:235
+msgid "Sunset to sunrise"
+msgstr "Od zachodu do wschodu słońca"
+
+#: shell/cc-luma-view-nightlight.c:236
+msgid "Set times"
+msgstr "Wybrane godziny"
+
+#: shell/cc-luma-view-nightlight.c:237
+msgid "Starts at"
+msgstr "Od"
+
+#: shell/cc-luma-view-nightlight.c:238
+msgid "Ends at"
+msgstr "Do"
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Color temperature"
+msgstr "Temperatura kolorów"
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Cooler"
+msgstr "Chłodniejsze"
+
+#: shell/cc-luma-view-nightlight.c:240
+msgid "Warmer"
+msgstr "Cieplejsze"
