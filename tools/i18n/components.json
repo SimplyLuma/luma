@@ -37,7 +37,6 @@
         "shell/cc-luma-live-keyboard.c",
         "shell/cc-luma-live-layer-shell.c",
         "shell/cc-luma-live-nearby.c",
-        "shell/cc-luma-live-network.c",
         "shell/cc-luma-live-notifications.c",
         "shell/cc-luma-live-openh264.c",
         "shell/cc-luma-live-power.c",

@@ -991,3 +991,118 @@ msgstr "Brak ustawień pasujących do „%s”"
 #: shell/cc-luma-view.c:2355
 msgid "This action is not available yet."
 msgstr "Ta funkcja nie jest jeszcze dostępna."
+
+#: shell/cc-luma-live-network.c:81 shell/cc-luma-live-network.c:85
+msgid "Wrong password"
+msgstr "Nieprawidłowe hasło"
+
+#: shell/cc-luma-live-network.c:86
+msgid "The network didn’t answer"
+msgstr "Sieć nie odpowiada"
+
+#: shell/cc-luma-live-network.c:287
+msgctxt "Wi-Fi signal"
+msgid "Weak"
+msgstr "Słaby"
+
+#: shell/cc-luma-live-network.c:288
+msgctxt "Wi-Fi signal"
+msgid "Fair"
+msgstr "Średni"
+
+#: shell/cc-luma-live-network.c:289
+msgctxt "Wi-Fi signal"
+msgid "Good"
+msgstr "Dobry"
+
+#: shell/cc-luma-live-network.c:290
+msgctxt "Wi-Fi signal"
+msgid "Excellent"
+msgstr "Doskonały"
+
+#: shell/cc-luma-live-network.c:592
+#, c-format
+msgid "%s, channel %u"
+msgstr "%s, kanał %u"
+
+#: shell/cc-luma-live-network.c:595
+#, c-format
+msgid "Connected · %s · %s"
+msgstr "Połączono · %s · %s"
+
+#: shell/cc-luma-live-network.c:764
+msgid "Join a network to change its settings"
+msgstr "Połącz się z siecią, aby zmienić jej ustawienia"
+
+#: shell/cc-luma-live-network.c:842 shell/cc-luma-live-network.c:950
+#: shell/cc-luma-live-network.c:1149
+msgid "This computer has no Wi‑Fi"
+msgstr "Ten komputer nie ma Wi‑Fi"
+
+#: shell/cc-luma-live-network.c:844
+msgid "Turn on Wi‑Fi to join a network"
+msgstr "Włącz Wi‑Fi, aby połączyć się z siecią"
+
+#: shell/cc-luma-live-network.c:846
+msgid "That network is out of range"
+msgstr "Ta sieć jest poza zasięgiem"
+
+#: shell/cc-luma-live-network.c:914 shell/cc-luma-live-network.c:988
+msgid "The password needs 8 to 63 characters"
+msgstr "Hasło musi mieć od 8 do 63 znaków"
+
+#: shell/cc-luma-live-network.c:930
+msgid "A network is still being forgotten"
+msgstr "Trwa jeszcze usuwanie innej sieci"
+
+#: shell/cc-luma-live-network.c:941
+msgid "This network isn’t saved on this computer"
+msgstr "Ta sieć nie jest zapisana na tym komputerze"
+
+#: shell/cc-luma-live-network.c:943
+msgid "Forgetting network…"
+msgstr "Usuwanie sieci…"
+
+#: shell/cc-luma-live-network.c:981
+msgid "The hotspot name must contain 1 to 32 bytes of text"
+msgstr "Nazwa hotspotu musi mieć od 1 do 32 bajtów"
+
+#: shell/cc-luma-live-network.c:983 shell/cc-luma-live-network.c:1146
+msgid "Choose an available hotspot band"
+msgstr "Wybierz dostępną częstotliwość hotspotu"
+
+#: shell/cc-luma-live-network.c:986
+msgid "This Wi‑Fi adapter cannot create a password-protected hotspot"
+msgstr "Ta karta Wi‑Fi nie może utworzyć hotspotu z hasłem"
+
+#: shell/cc-luma-live-network.c:1056
+msgid "This computer has no Wi‑Fi to share a connection with"
+msgstr "Ten komputer nie ma Wi‑Fi, przez które można udostępnić połączenie"
+
+#: shell/cc-luma-live-network.c:1104
+msgid "This computer has no Ethernet port"
+msgstr "Ten komputer nie ma portu Ethernet"
+
+#: shell/cc-luma-live-network.c:1114
+msgid "Add a VPN first"
+msgstr "Najpierw dodaj VPN"
+
+#: shell/cc-luma-live-network.c:1124
+msgid "Settings has closed"
+msgstr "Ustawienia zostały zamknięte"
+
+#: shell/cc-luma-live-network.c:1125
+msgid "NetworkManager isn’t running"
+msgstr "Usługa NetworkManager nie działa"
+
+#: shell/cc-luma-live-network.c:1135
+msgid "Invalid value"
+msgstr "Nieprawidłowa wartość"
+
+#: shell/cc-luma-live-network.c:1138
+msgid "Choose On or Off"
+msgstr "Wybierz włączone albo wyłączone"
+
+#: shell/cc-luma-live-network.c:1141
+msgid "Enter a text value"
+msgstr "Wpisz tekst"

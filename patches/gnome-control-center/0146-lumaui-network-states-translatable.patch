@@ -1,0 +1,320 @@
+From 39526186c044045eb9ab6a0a7f03882dd6aa018c Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 09:06:42 +0100
+Subject: [PATCH] Settings: mark the network states and errors
+
+---
+ shell/cc-luma-live-network.c | 102 ++++++++++++++++++++---------------
+ 1 file changed, 58 insertions(+), 44 deletions(-)
+
+diff --git a/shell/cc-luma-live-network.c b/shell/cc-luma-live-network.c
+index 5ce292e..3756782 100644
+--- a/shell/cc-luma-live-network.c
++++ b/shell/cc-luma-live-network.c
+@@ -7,6 +7,7 @@
+ #include "cc-luma-live.h"
+ #include <NetworkManager.h>
+ #include <gio/gio.h>
++#include <glib/gi18n.h>
+ #include <string.h>
+ #include "panels/network/qrcodegen.h"
+ #include <luma-ui.h>
+@@ -62,7 +63,7 @@ static void join_settled (Net *n, gboolean connected, const char *why)
+   if (!name || n->stopped) return;
+   g_autofree char *serial = g_strdup_printf ("%s\n%" G_GINT64_FORMAT, name, g_get_monotonic_time ());
+   cc_luma_fixture_publish_string (n->model, connected ? "joinDone" : "joinFailed", serial);
+-  g_autofree char *message = connected ? g_strdup_printf ("Connected to %s", name) : g_strdup (why);
++  g_autofree char *message = connected ? g_strdup_printf (_("Connected to %s"), name) : g_strdup (why);
+   notice (n, message, !connected);
+ }
+ static void trying_state (NMDevice *device, guint state, guint old, guint reason, Net *n)
+@@ -77,12 +78,12 @@ static void trying_state (NMDevice *device, guint state, guint old, guint reason
+   else if (state == NM_DEVICE_STATE_NEED_AUTH && old > NM_DEVICE_STATE_PREPARE && luma_ui_tv_posture ())
+     {
+       nm_device_disconnect_async (device, NULL, NULL, NULL);
+-      join_settled (n, FALSE, "Wrong password");
++      join_settled (n, FALSE, _("Wrong password"));
+     }
+   else if (state == NM_DEVICE_STATE_FAILED)
+     join_settled (n, FALSE, reason == NM_DEVICE_STATE_REASON_NO_SECRETS || reason == NM_DEVICE_STATE_REASON_SUPPLICANT_DISCONNECT
+-                              ? "Wrong password" : reason == NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT
+-                              ? "The network didn’t answer" : "Couldn’t join the network");
++                              ? _("Wrong password") : reason == NM_DEVICE_STATE_REASON_SUPPLICANT_TIMEOUT
++                              ? _("The network didn’t answer") : _("Couldn’t join the network"));
+ }
+ static void watch_join (Net *n, NMDevice *device, const char *name)
+ {
+@@ -191,7 +192,7 @@ hotspot_connection (Net *n, NMDeviceWifi *dev)
+     {
+       NMRemoteConnection *c = g_ptr_array_index (all, i);
+       if (!is_hotspot (NM_CONNECTION (c))) continue;
+-      if (!found || g_strcmp0 (nm_connection_get_id (NM_CONNECTION (c)), "Hotspot") == 0) found = c;
++      if (!found || g_strcmp0 (nm_connection_get_id (NM_CONNECTION (c)), "Hotspot") == 0) found = c; /* i18n: ignore */
+     }
+   return found;
+ }
+@@ -248,23 +249,30 @@ bars (guint8 strength)
+ {
+   return strength < 40 ? 1 : strength < 50 ? 2 : strength < 80 ? 3 : 4;
+ }
++/* English, for comparing; security_text() is what the page shows. */
+ static const char *
+ ap_security (NMAccessPoint *ap)
+ {
+   NM80211ApSecurityFlags wpa = nm_access_point_get_wpa_flags (ap), rsn = nm_access_point_get_rsn_flags (ap);
+-  if ((wpa | rsn) & NM_802_11_AP_SEC_KEY_MGMT_802_1X) return "Enterprise";
++  if ((wpa | rsn) & NM_802_11_AP_SEC_KEY_MGMT_802_1X) return N_("Enterprise");
+   if (rsn & NM_802_11_AP_SEC_KEY_MGMT_SAE) return "WPA3";
+   if (rsn & NM_802_11_AP_SEC_KEY_MGMT_PSK) return "WPA2";
+   if (wpa & NM_802_11_AP_SEC_KEY_MGMT_PSK) return "WPA";
+-  if (rsn & NM_802_11_AP_SEC_KEY_MGMT_OWE) return "Enhanced Open";
++  if (rsn & NM_802_11_AP_SEC_KEY_MGMT_OWE) return N_("Enhanced Open");
+   if (nm_access_point_get_flags (ap) & NM_802_11_AP_FLAGS_PRIVACY) return "WEP";
+-  return "Open";
++  return "Open"; /* i18n: ignore */
++}
++static const char *
++security_text (NMAccessPoint *ap)
++{
++  const char *security = ap_security (ap);
++  return g_str_equal (security, "Open") ? C_("Wi-Fi security", "Open") : _(security); /* i18n: ignore */
+ }
+ static gboolean
+ ap_locked (NMAccessPoint *ap)
+ {
+   const char *security = ap_security (ap);
+-  return !g_str_equal (security, "Open") && !g_str_equal (security, "Enhanced Open");
++  return !g_str_equal (security, "Open") && !g_str_equal (security, "Enhanced Open"); /* i18n: ignore */
+ }
+ static const char *
+ band_text (guint32 frequency)
+@@ -274,8 +282,13 @@ band_text (guint32 frequency)
+ static const char *
+ signal_word (int bars_lit)
+ {
+-  static const char *words[] = { "Weak", "Fair", "Good", "Excellent" };
+-  return words[CLAMP (bars_lit, 1, 4) - 1];
++  switch (CLAMP (bars_lit, 1, 4))
++    {
++    case 1: return C_("Wi-Fi signal", "Weak");
++    case 2: return C_("Wi-Fi signal", "Fair");
++    case 3: return C_("Wi-Fi signal", "Good");
++    default: return C_("Wi-Fi signal", "Excellent");
++    }
+ }
+ static char *
+ first_address (NMIPConfig *config, gboolean prefer_global)
+@@ -298,7 +311,7 @@ dns_text (NMConnection *c)
+   for (guint i = 0; ip4 && i < nm_setting_ip_config_get_num_dns (ip4); i++)
+     g_ptr_array_add (servers, (gpointer) nm_setting_ip_config_get_dns (ip4, i));
+   g_ptr_array_add (servers, NULL);
+-  if (servers->len == 1) return g_strdup ("Automatic");
++  if (servers->len == 1) return g_strdup (_("Automatic"));
+   return g_strjoinv (", ", (char **) servers->pdata);
+ }
+ static char *
+@@ -454,7 +467,7 @@ network_entry (const char *name, NMAccessPoint *ap, gboolean known)
+   json_object_set_boolean_member (o, "lock", ap_locked (ap));
+   if (known) json_object_set_boolean_member (o, "known", TRUE);
+   /* Enterprise networks sign in through NetworkManager's prompt, not the page's form. */
+-  if (g_str_equal (ap_security (ap), "Enterprise")) json_object_set_boolean_member (o, "ent", TRUE);
++  if (g_str_equal (ap_security (ap), "Enterprise")) json_object_set_boolean_member (o, "ent", TRUE); /* i18n: ignore */
+   json_object_set_string_member (o, "band", band_text (nm_access_point_get_frequency (ap)));
+   return o;
+ }
+@@ -467,8 +480,9 @@ publish_wired_and_vpn (Net *n, JsonObject *extra)
+   JsonObject *wired = json_object_new ();
+   NMDeviceState state = eth ? nm_device_get_state (eth) : NM_DEVICE_STATE_UNKNOWN;
+   gboolean carrier = eth && nm_device_ethernet_get_carrier (NM_DEVICE_ETHERNET (eth));
+-  const char *text = !eth ? "No Ethernet port" : state == NM_DEVICE_STATE_ACTIVATED ? "Connected" :
+-    !carrier ? "Cable unplugged" : state > NM_DEVICE_STATE_DISCONNECTED && state < NM_DEVICE_STATE_ACTIVATED ? "Connecting…" : "Not connected";
++  /* English: the page compares it, and translates it where it shows. */
++  const char *text = !eth ? N_("No Ethernet port") : state == NM_DEVICE_STATE_ACTIVATED ? N_("Connected") :
++    !carrier ? N_("Cable unplugged") : state > NM_DEVICE_STATE_DISCONNECTED && state < NM_DEVICE_STATE_ACTIVATED ? N_("Connecting…") : N_("Not connected");
+   watch (n, eth);
+   json_object_set_boolean_member (wired, "present", eth != NULL);
+   json_object_set_boolean_member (wired, "carrier", carrier);
+@@ -575,17 +589,17 @@ refresh (gpointer data)
+       guint32 frequency = nm_access_point_get_frequency (active_ap), rate = nm_device_wifi_get_bitrate (dev);
+       /* libnm numbers 2.4 and 5 GHz channels; 6 GHz ones start at 5955 MHz = 1. */
+       guint channel = frequency > 5925 ? (frequency - 5950) / 5 : nm_utils_wifi_freq_to_channel (frequency);
+-      g_autofree char *band = g_strdup_printf ("%s, channel %u", band_text (frequency), channel);
++      g_autofree char *band = g_strdup_printf (_("%s, channel %u"), band_text (frequency), channel);
+       g_autofree char *speed = rate >= 1000000 ? g_strdup_printf ("%.1f Gb/s", rate / 1000000.0) : g_strdup_printf ("%u Mb/s", rate / 1000);
+       g_autofree char *v4 = first_address (ip4, FALSE), *v6 = first_address (ip6, TRUE), *dns = dns_text (NM_CONNECTION (current));
+-      g_autofree char *summary = g_strdup_printf ("Connected · %s · %s", ap_security (active_ap), band_text (frequency));
++      g_autofree char *summary = g_strdup_printf (_("Connected · %s · %s"), security_text (active_ap), band_text (frequency));
+       JsonObject *details = json_object_new ();
+       watch (n, ip4); watch (n, ip6);
+       json_object_set_string_member (codes, network, svg);
+       json_object_set_string_member (details, "summary", summary);
+       json_object_set_string_member (details, "signal", signal_word (bars (nm_access_point_get_strength (active_ap))));
+       json_object_set_string_member (details, "speed", rate ? speed : "");
+-      json_object_set_string_member (details, "security", ap_security (active_ap));
++      json_object_set_string_member (details, "security", security_text (active_ap));
+       json_object_set_string_member (details, "band", band);
+       json_object_set_string_member (details, "ipv4", v4 ? v4 : "");
+       json_object_set_string_member (details, "ipv6", v6 ? v6 : "");
+@@ -725,7 +739,7 @@ deleted (GObject *source, GAsyncResult *result, gpointer data)
+   g_assert (request->pending > 0);
+   if (--request->pending) return;
+   n->forget_pending = 0;
+-  if (!request->failed) notice (n, "Network forgotten", FALSE);
++  if (!request->failed) notice (n, _("Network forgotten"), FALSE);
+   queue_refresh (n);
+   net_unref (n);
+   g_free (request);
+@@ -747,7 +761,7 @@ static gboolean
+ edit_current (Net *n, const char *key, JsonNode *value, GError **error)
+ {
+   NMRemoteConnection *remote = current_connection (wifi_device (n));
+-  if (!remote) return fail (error, "Join a network to change its settings");
++  if (!remote) return fail (error, _("Join a network to change its settings"));
+   g_autoptr (NMConnection) copy = nm_simple_connection_new_clone (NM_CONNECTION (remote));
+   NMSettingConnection *s = nm_connection_get_setting_connection (copy);
+   if (g_str_equal (key, "autoJoin"))
+@@ -825,11 +839,11 @@ join (Net *n, const char *name, const char *password, gboolean hidden, GError **
+   gboolean tv = luma_ui_tv_posture ();
+   NMDeviceWifi *dev = wifi_device (n);
+   NMAccessPoint *ap = dev && name ? strongest_ap (dev, name) : NULL;
+-  if (!dev) return fail (error, "This computer has no Wi‑Fi");
++  if (!dev) return fail (error, _("This computer has no Wi‑Fi"));
+   if (!nm_client_wireless_get_enabled (n->client) || !nm_client_wireless_hardware_get_enabled (n->client))
+-    return fail (error, "Turn on Wi‑Fi to join a network");
+-  if (!name || !*name) return fail (error, "Type the network’s name");
+-  if (!ap && !hidden) return fail (error, "That network is out of range");
++    return fail (error, _("Turn on Wi‑Fi to join a network"));
++  if (!name || !*name) return fail (error, _("Type the network’s name"));
++  if (!ap && !hidden) return fail (error, _("That network is out of range"));
+   watch_join (n, NM_DEVICE (dev), name);
+   if (ap)
+     {
+@@ -897,7 +911,7 @@ join (Net *n, const char *name, const char *password, gboolean hidden, GError **
+                       length == 5 || length == 13 || length == 10 || length == 26 ? NM_WEP_KEY_TYPE_KEY : NM_WEP_KEY_TYPE_PASSPHRASE, NULL);
+       else
+         {
+-          if (length < 8 || length > 64 || (length == 64 && strspn (password, "0123456789abcdefABCDEF") != 64)) { g_object_unref (sec); return fail (error, "The password needs 8 to 63 characters"); }
++          if (length < 8 || length > 64 || (length == 64 && strspn (password, "0123456789abcdefABCDEF") != 64)) { g_object_unref (sec); return fail (error, _("The password needs 8 to 63 characters")); }
+           g_object_set (sec, NM_SETTING_WIRELESS_SECURITY_KEY_MGMT,
+                         (rsn & NM_802_11_AP_SEC_KEY_MGMT_SAE) && !(rsn & NM_802_11_AP_SEC_KEY_MGMT_PSK) ? "sae" : "wpa-psk",
+                         NM_SETTING_WIRELESS_SECURITY_PSK, password, NULL);
+@@ -913,7 +927,7 @@ static gboolean
+ forget (Net *n, const char *name, GError **error)
+ {
+   g_autoptr (GPtrArray) saved = saved_networks (n);
+-  if (n->forget_pending) return fail (error, "A network is still being forgotten");
++  if (n->forget_pending) return fail (error, _("A network is still being forgotten"));
+   Forget *request = g_new0 (Forget, 1);
+   request->net = net_ref (n);
+   for (guint i = 0; i < saved->len; i++)
+@@ -924,16 +938,16 @@ forget (Net *n, const char *name, GError **error)
+       nm_remote_connection_delete_async (g_ptr_array_index (saved, i), n->cancel, deleted, request);
+     }
+   if (!request->pending)
+-    { net_unref (n); g_free (request); return fail (error, "This network isn’t saved on this computer"); }
++    { net_unref (n); g_free (request); return fail (error, _("This network isn’t saved on this computer")); }
+   n->forget_pending = request->pending;
+-  notice (n, "Forgetting network…", FALSE);
++  notice (n, _("Forgetting network…"), FALSE);
+   return TRUE;
+ }
+ static gboolean
+ disconnect_wifi (Net *n, GError **error)
+ {
+   NMDeviceWifi *dev = wifi_device (n);
+-  if (!dev) return fail (error, "This computer has no Wi‑Fi");
++  if (!dev) return fail (error, _("This computer has no Wi‑Fi"));
+   nm_device_disconnect_async (NM_DEVICE (dev), n->cancel, disconnected, net_ref (n));
+   return TRUE;
+ }
+@@ -964,20 +978,20 @@ hotspot_settings (Net *n, NMDeviceWifi *dev, NMRemoteConnection *existing, char
+   NMDeviceWifiCapabilities caps = nm_device_wifi_get_capabilities (dev);
+   NMSetting *s;
+   if (!name || !*name || strlen (name) > 32 || !g_utf8_validate (name, -1, NULL))
+-    { g_object_unref (c); fail (error, "The hotspot name must contain 1 to 32 bytes of text"); return NULL; }
++    { g_object_unref (c); fail (error, _("The hotspot name must contain 1 to 32 bytes of text")); return NULL; }
+   if (band && !g_str_equal (band, "auto") && !g_str_equal (band, "2") && !g_str_equal (band, "5"))
+-    { g_object_unref (c); fail (error, "Choose an available hotspot band"); return NULL; }
++    { g_object_unref (c); fail (error, _("Choose an available hotspot band")); return NULL; }
+   if (!(caps & (NM_WIFI_DEVICE_CAP_AP | NM_WIFI_DEVICE_CAP_ADHOC)) ||
+       !(caps & (NM_WIFI_DEVICE_CAP_RSN | NM_WIFI_DEVICE_CAP_WPA)))
+-    { g_object_unref (c); fail (error, "This Wi‑Fi adapter cannot create a password-protected hotspot"); return NULL; }
++    { g_object_unref (c); fail (error, _("This Wi‑Fi adapter cannot create a password-protected hotspot")); return NULL; }
+   if (password && *password && !valid_password (password))
+-    { g_object_unref (c); fail (error, "The password needs 8 to 63 characters"); return NULL; }
++    { g_object_unref (c); fail (error, _("The password needs 8 to 63 characters")); return NULL; }
+   if (!password || !*password) { g_free (password); password = random_wpa_key (); }
+   if (!nm_connection_get_setting_connection (c))
+     {
+       s = nm_setting_connection_new ();
+       g_autofree char *uuid = nm_utils_uuid_generate ();
+-      g_object_set (s, NM_SETTING_CONNECTION_TYPE, NM_SETTING_WIRELESS_SETTING_NAME, NM_SETTING_CONNECTION_ID, "Hotspot",
++      g_object_set (s, NM_SETTING_CONNECTION_TYPE, NM_SETTING_WIRELESS_SETTING_NAME, NM_SETTING_CONNECTION_ID, "Hotspot", /* i18n: ignore */
+                     NM_SETTING_CONNECTION_UUID, uuid, NM_SETTING_CONNECTION_AUTOCONNECT, FALSE, NULL);
+       nm_connection_add_setting (c, s);
+     }
+@@ -1039,7 +1053,7 @@ apply_hotspot (Net *n, gboolean activate, GError **error)
+   NMDeviceWifi *dev = wifi_device (n);
+   NMRemoteConnection *existing;
+   g_autofree char *password = NULL;
+-  if (!dev) return fail (error, "This computer has no Wi‑Fi to share a connection with");
++  if (!dev) return fail (error, _("This computer has no Wi‑Fi to share a connection with"));
+   existing = hotspot_connection (n, dev);
+   if (!existing && !activate) return TRUE; /* saved when the hotspot is first turned on */
+   g_autoptr (NMConnection) settings = hotspot_settings (n, dev, existing, &password, error);
+@@ -1087,7 +1101,7 @@ static gboolean
+ write_wired (Net *n, gboolean on, GError **error)
+ {
+   NMDevice *eth = ethernet_device (n);
+-  if (!eth) return fail (error, "This computer has no Ethernet port");
++  if (!eth) return fail (error, _("This computer has no Ethernet port"));
+   if (on) nm_client_activate_connection_async (n->client, NULL, eth, NULL, n->cancel, activated, net_ref (n));
+   else nm_device_disconnect_async (eth, n->cancel, disconnected, net_ref (n));
+   return TRUE;
+@@ -1097,7 +1111,7 @@ write_vpn (Net *n, gboolean on, GError **error)
+ {
+   NMConnection *c = first_vpn (n);
+   NMActiveConnection *active = active_for (n, c);
+-  if (!c) return fail (error, "Add a VPN first");
++  if (!c) return fail (error, _("Add a VPN first"));
+   if (on && !active) nm_client_activate_connection_async (n->client, c, NULL, NULL, n->cancel, activated, net_ref (n));
+   else if (!on && active) nm_client_deactivate_connection_async (n->client, active, n->cancel, deactivated, net_ref (n));
+   return TRUE;
+@@ -1107,8 +1121,8 @@ net_write (gpointer state, const char *key, JsonNode *value, GError **error)
+ {
+   Net *n = state;
+   if (!g_strv_contains (owned, key)) return FALSE;
+-  if (n->stopped) return fail (error, "Settings has closed");
+-  if (!n->client || !nm_client_get_nm_running (n->client)) return fail (error, "NetworkManager isn’t running");
++  if (n->stopped) return fail (error, _("Settings has closed"));
++  if (!n->client || !nm_client_get_nm_running (n->client)) return fail (error, _("NetworkManager isn’t running"));
+   notice (n, "", FALSE);
+   if (g_str_equal (key, "CFNETS.disconnect")) return disconnect_wifi (n, error);
+   if (g_str_equal (key, "CFNETS.join") && JSON_NODE_HOLDS_OBJECT (value))
+@@ -1118,21 +1132,21 @@ net_write (gpointer state, const char *key, JsonNode *value, GError **error)
+                    json_object_get_string_member_with_default (o, "psk", NULL),
+                    json_object_get_boolean_member_with_default (o, "hidden", FALSE), error);
+     }
+-  if (!value || !JSON_NODE_HOLDS_VALUE (value)) return fail (error, "Invalid value");
++  if (!value || !JSON_NODE_HOLDS_VALUE (value)) return fail (error, _("Invalid value"));
+   if ((g_str_equal (key, "hotspot") || g_str_equal (key, "eth")) &&
+       json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+-    return fail (error, "Choose On or Off");
++    return fail (error, _("Choose On or Off"));
+   if ((g_str_equal (key, "hsName") || g_str_equal (key, "hsPass") || g_str_equal (key, "hsBand")) &&
+       json_node_get_value_type (value) != G_TYPE_STRING)
+-    return fail (error, "Enter a text value");
++    return fail (error, _("Enter a text value"));
+   if (g_str_equal (key, "hsBand") &&
+       g_strcmp0 (json_node_get_string (value), "auto") != 0 &&
+       g_strcmp0 (json_node_get_string (value), "2") != 0 &&
+       g_strcmp0 (json_node_get_string (value), "5") != 0)
+-    return fail (error, "Choose an available hotspot band");
++    return fail (error, _("Choose an available hotspot band"));
+   if (g_str_equal (key, "wifi"))
+     {
+-      if (!wifi_device (n) && json_node_get_boolean (value)) return fail (error, "This computer has no Wi‑Fi");
++      if (!wifi_device (n) && json_node_get_boolean (value)) return fail (error, _("This computer has no Wi‑Fi"));
+       nm_client_dbus_set_property (n->client, NM_DBUS_PATH, NM_DBUS_INTERFACE, "WirelessEnabled",
+                                    g_variant_new_boolean (json_node_get_boolean (value)), -1, n->cancel, property_set, net_ref (n));
+       return TRUE;
