@@ -11,12 +11,14 @@ both device keys; `Hello.device` must be the device of that key, else `NotMine`.
 1. Both send `Hello`. The version is the smaller `max_version`, if both allow it; else `Goodbye(Version)`.
 2. The host sends `Granted`, or `Failed(NeedPassword)` and waits for `Prove`. Nothing but `Hello`, `Prove` and
    `Goodbye` is accepted before `Granted`. 10 s for `Hello`, 120 s for `Prove`, three tries for each connection.
+   `Invite` is allowed too: "Show on" dials the device that is to show the window and asks it to borrow, and that device
+   then connects back as the viewer, with every rule above.
 3. The viewer sends `Environment`, then what it likes.
 
 **Who may borrow** is one function in `luma-borrowd`: `grants::allowed(peer, now) -> Decision`. It is asked
 before `Granted`, before every `Take`, and when the member list, the grants or a screen lock change. Today: on the
 member list, password proved once (`luma-hop-auth`, `op=verify`, lockout as Hop's), viewer has a screen lock and
-is unlocked (`Environment` is refused from a viewer that says otherwise; the host cannot check more). A
+is unlocked (`Environment.lock`; locking it stops pictures and input at once and the session waits; the host cannot check more). A
 stricter rule changes that function only.
 
 ## Growing
@@ -29,6 +31,9 @@ stricter rule changes that function only.
 - A change that fits none of this is `luma-borrow/2`; both are offered for a year.
 
 ## Lanes
+
+`InputPacket.number` goes up by one with every datagram; a `motion` from an older one than the last is dropped. A viewer
+puts `Move` before `Button` and `Axis` when the pointer moved since the last event: positions are not repeated.
 
 | Lane | Carrier | Priority | When late |
 |---|---|---|---|

@@ -29,7 +29,7 @@ fn golden_files() {
         }
     }
     let ids: std::collections::BTreeSet<u16> = viewer.iter().chain(&host).map(Control::id).collect();
-    assert_eq!(ids.len(), 30, "every message has a sample");
+    assert_eq!(ids.len(), 31, "every message has a sample");
     for (i, d) in samples::datagrams().iter().enumerate() {
         let bytes = d.encode();
         assert!(bytes.len() <= MAX_DATAGRAM);
@@ -88,6 +88,7 @@ fn input_once_and_in_order() {
     let event = |sequence| Event { sequence, time_ms: 0, what: InputEvent::Key { key: sequence, down: true } };
     let packet = |after, range: std::ops::RangeInclusive<u32>| InputPacket {
         after,
+        number: 1,
         motion: List::new(vec![Motion { window: 1, x: after as i32, y: 0 }]).unwrap(),
         events: List::new(range.map(event).collect()).unwrap(),
     };

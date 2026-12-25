@@ -24,6 +24,9 @@ The keymap is sent when the viewer's focus enters a client and the local one whe
 (`meta-borrow-text.c`), not to the input method of this computer. `text_input` says when a field wants text,
 `text_commit`, `text_preedit` and `text_delete` bring it. The text around the cursor of a password field is not told.
 
+**Pen.** The application sees one tablet with a pen and an eraser (`meta-borrow-pen.c`), with pressure and tilt.
+An application without tablet support gets the pointer.
+
 **New windows.** A window that a client opens within 3 s of the viewer's click, key or finger, and a new window of any
 app that is activated with a token from the viewer's input (a link), comes along as a toplevel nobody asked for. A
 window that was there before stays and asks for attention only; one the viewer has already gets `ask activate`.
