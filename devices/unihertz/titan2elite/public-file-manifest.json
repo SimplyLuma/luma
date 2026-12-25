@@ -76,7 +76,7 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "6afd864cf6d7e1a4e459015aabd103c5a2f537639e511b0d8e0b4c0f749de9da",
+    "sha256": "03ba9c007b7ce1e1b7cca40f23c53e6aff7617cbab98538627e2c6ab81db2783",
     "bytes": 11504
   },
   {
@@ -116,8 +116,8 @@
   },
   {
     "path": "packaging/rpm/ModemManager-fp6.spec",
-    "sha256": "9404dd12d79389698dfcb86e9b78c6371db83c89a6c18ae7c3c92b4021ea782f",
-    "bytes": 11480
+    "sha256": "973291b30402d06e5ef35898cbf01d853ab06d2ada1ebb1596776ae854cc189c",
+    "bytes": 11990
   },
   {
     "path": "packaging/rpm/callaudiod.spec",
@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "e638b2c941c36617bd6cca6ad9142deaca42f7ed523ac9593021b6811f55409b",
-    "bytes": 22486
+    "sha256": "03fa135dadef5bf58e9ad36606f9740723ba962552412078e0251ef8fd1168ab",
+    "bytes": 22946
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10585,14 +10585,24 @@
     "bytes": 1369
   },
   {
+    "path": "patches/modemmanager-fp6/0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch",
+    "sha256": "84ccdb52c892e3a2ff4d4090f9c5777cd7e8fc306881fd961e9a4d21a62e45e2",
+    "bytes": 8182
+  },
+  {
+    "path": "patches/modemmanager-fp6/0014-broadband-bearer-external-hand-out-both-families-of-an-IPv4v6-PDN.patch",
+    "sha256": "ea3c5377ea95c9f2eb08cbc412c7104979655a9ffe07177c98ca678391bb7d3f",
+    "bytes": 2253
+  },
+  {
     "path": "patches/modemmanager-fp6/README.md",
-    "sha256": "9eaf3d99ef297b28e0ae50fefd12e4242c4e9ad6548c35a6ec8c247fedf64aac",
-    "bytes": 3652
+    "sha256": "9d5573806d08fab835284bb1bd82476bf5bb83fb32ea61edf50295bd91aa829b",
+    "bytes": 4442
   },
   {
     "path": "scripts/mobile/build-fp6-gnss-rpm.sh",
-    "sha256": "28257948594f319fb8916950b20c6e5dc8a1cdfbe514e72e895a9dadd783cc07",
-    "bytes": 8454
+    "sha256": "e6cb5ba6028e43ba25881edc483794b6b09be672ecfe90a9e33338a39ae4fb1d",
+    "bytes": 8708
   },
   {
     "path": "scripts/mobile/build-fp6-libcamera.sh",
@@ -10621,8 +10631,8 @@
   },
   {
     "path": "scripts/mobile/verify-fp6-gnss-rpm-bundle.sh",
-    "sha256": "6ac4d8ff63e297f9d92f5559122c637fefc2b2e16e73bf3b6dc659ef28f768a0",
-    "bytes": 7595
+    "sha256": "ea2da09dbbb7eaef07d2ff2f131c4d9330ed75ca2c2c9d691d0486c8ecec24f2",
+    "bytes": 8213
   },
   {
     "path": "scripts/packages/build-callaudiod.sh",
@@ -10951,8 +10961,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-modemd",
-    "sha256": "00f8564c2296b8188b6017729c27b8fa7d6d551f2e213bbd0f7c7ed6dba716fa",
-    "bytes": 83734
+    "sha256": "875d3dd8cfc1deffadf4db822080493412746999d4ec604b9a4d14f6ef850303",
+    "bytes": 87078
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-audio-up",
@@ -11096,8 +11106,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",
-    "sha256": "d34215ad00125d4aed035156a359f348da7e418ca9ec279f9f4e3e6e8b316582",
-    "bytes": 74387
+    "sha256": "103a6c14ba5e86da9aa508ae55796d9004df7b4a36179ac62d221958b0a2a5af",
+    "bytes": 77936
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",

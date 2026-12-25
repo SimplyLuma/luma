@@ -851,7 +851,11 @@ def modem_boot_config():
 # for its IA APN (NW_IA_IND); without one LTE attach is denied with no cause.
 # Stock's RIL answers with APN_SET_IA on the subscription's protocol, then
 # allows data on it (DATA_SET_DATA_ALLOW). Field layout as stock sends it:
-# 0x8106/0x8105 empty, 0x0101 APN, 0x0102 2, 0x0103 1, 0x0104 0.
+# 0x8106/0x8105 empty, 0x0101 APN, 0x0102 PDP type, 0x0103 1, 0x0104 0.
+# PDP type: 1 IPv4, 2 IPv6, 3 both (as in PDP_TYPES). An IPv4-only network can
+# refuse an IPv6 attach (Vodafone UK: ESM cause 28, EMM cause 19), which leaves
+# the phone on 2G; asked for both, it grants what it has.
+IA_PDP_TYPE = b'\x03'
 APN_SET_IA = 0x0101
 DATA_SET_DATA_ALLOW = 0x020d
 NW_SET_RADIO_STATE = 0x0403
@@ -872,7 +876,7 @@ SIM_IDENTITY = {}           # protocol -> (ICCID, IMSI, SPN) of the subscription
 
 
 def ia_tlvs(apn):
-    return [(0x8106, b'\0'), (0x0101, apn.encode() + b'\0'), (0x0102, b'\x02'),
+    return [(0x8106, b'\0'), (0x0101, apn.encode() + b'\0'), (0x0102, IA_PDP_TYPE),
             (0x0103, b'\x01'), (0x0104, b'\x00'), (0x8105, b'\0')]
 
 
@@ -1382,6 +1386,15 @@ class Indications:
 # AT+CGACT? lists no contexts, so the activation state is tracked here. The
 # confirmation also carries the network's IPv6 name servers (PCO) in 0x0113
 # and 0x0114.
+#
+# A network may grant a narrower PDP type than asked for: an IPv4-only
+# subscription (Vodafone UK) answers IPv4v6 with IPv4 in 0x0103. That
+# confirmation has no 0x0108; its interface is ccmni<0x0125> (u32), and it
+# carries the IPv4 address in 0x0104, the MTU in 0x0123 and the name server in
+# 0x010e (repeated in 0x7ffe). The modem serves no DHCP on the interface, so
+# the address goes to ModemManager as a static configuration. The gateway in
+# 0x0121 is outside the /32 and is not passed on: the default route goes
+# through the interface.
 DATA_DEACT_CALL = 0x0203        # 0x0101 cid
 # Stock's data switch on the data SIM (0x0100 1 = mobile data on, 0x0101 0,
 # 0x0103 0); without it a bound PDN gets its router advertisement but no traffic.
@@ -1390,6 +1403,10 @@ DATA_ON = [(0x0100, b'\x01'), (0x0101, b'\x00'), (0x0103, b'\x00')]
 DATA_CID = 2                    # the IMS PDN is cid 1
 PDP_TYPES = {'ipv4': ('IP', 1), 'ipv6': ('IPV6', 2), 'ipv4v6': ('IPV4V6', 3)}
 DATA_DNS6 = (0x0113, 0x0114)
+DATA_DNS4 = (0x010e, 0x7ffe)
+DATA_GRANTED = {1: 'ipv4', 2: 'ipv6', 3: 'ipv4v6'}
+# D-Bus types of the settings returned to ModemManager's external bearer
+DATA_SETTING_TYPES = {'dns4': 'as', 'dns6': 'as', 'ip-type': 's', 'address4': 's', 'prefix4': 'u', 'mtu': 'u'}
 # A context re-activated within a fraction of a second of its deactivation
 # (NetworkManager reconnecting) gets its router advertisement but no traffic;
 # activations 5 s or more apart work.
@@ -1492,6 +1509,50 @@ def data_call_dns6(fields):
     return list(dict.fromkeys(dns))
 
 
+def data_call_settings(fields):
+    """ModemManager bearer settings from a DATA_ACT_CALL confirmation."""
+    import socket
+    settings = {'dns6': data_call_dns6(fields)}
+    pdp = fields.get(0x0103, b'')
+    granted = DATA_GRANTED.get(pdp[0]) if pdp else None
+    if granted:
+        settings['ip-type'] = granted
+    mtu = fields.get(0x0123, b'')
+    if len(mtu) == 4 and 576 <= u32(mtu) <= 65535:
+        settings['mtu'] = u32(mtu)
+    address = fields.get(0x0104, b'')
+    if granted in ('ipv4', 'ipv4v6') and len(address) == 4 and any(address):
+        settings['address4'] = socket.inet_ntoa(address)
+        settings['prefix4'] = 32
+        settings['dns4'] = list(dict.fromkeys(
+            socket.inet_ntoa(fields[t]) for t in DATA_DNS4 if len(fields.get(t, b'')) == 4 and any(fields[t])))
+    return settings
+
+
+def context_address4(reply, cid):
+    """The IPv4 address AT+CGPADDR reports for cid (None if it names none)."""
+    import socket
+    line = re.search(r'\+CGPADDR:\s*%d\s*,([^\r\n]*)' % cid, reply)
+    for field in line.group(1).split(',') if line else ():
+        field = field.strip().strip('"')
+        if re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', field) and field != '0.0.0.0':
+            try:
+                socket.inet_aton(field)
+            except OSError:
+                continue
+            return field
+    return None
+
+
+def data_call_interface(fields):
+    """The net port a confirmed data call is bound to (None if not named)."""
+    if fields.get(0x0108):
+        return 'ccmni%d' % (fields[0x0108][0] + 1)
+    if len(fields.get(0x0125, b'')) == 4:
+        return 'ccmni%d' % u32(fields[0x0125])
+    return None
+
+
 def data_call_tlvs(apn, pdp, interface):
     return [(0x0101, apn.encode() + b'\0'), (0x0102, struct.pack('<I', 1)),
             (0x0103, bytes([pdp])), (0x0104, bytes([pdp])), (0x0105, b'\x00'),
@@ -1582,12 +1643,23 @@ class DataCalls:
             pdp = {name: code for name, code in PDP_TYPES.values()}.get(defined.group(1) if defined else '', pdp)
             result, fields = ind.request_tlvs('DATA_ACT_CALL internet', DATA_ACT_CALL, self.ps,
                                               data_call_tlvs(apn, pdp, cid - 1), 30.0)
-            if result != 0 or not fields.get(0x0108):
+            interface = data_call_interface(fields) if result == 0 else None
+            if interface is None:
+                self.active.discard(cid)        # a later connect activates again
                 raise OSError('data call refused')
-            interface = 'ccmni%d' % (fields[0x0108][0] + 1)
-            settings = {'dns6': data_call_dns6(fields)}
+            settings = data_call_settings(fields)
+        elif settings.get('address4'):
+            # Activated again on the same binding: no confirmation names the
+            # address, and the network may have assigned another one.
+            try:
+                address = context_address4(ind.at('AT+CGPADDR=%d' % cid, self.ps), cid)
+            except OSError:
+                address = None
+            settings = {**settings, 'address4': address or settings['address4']}
         self.bound[cid] = (interface, apn, settings)
-        log('ps%d data: cid %d on %s, %d name servers' % (self.ps, cid, interface, len(settings['dns6'])))
+        log('ps%d data: cid %d on %s, %s, %d name servers' % (
+            self.ps, cid, interface, settings.get('ip-type', 'type not reported'),
+            len(settings['dns6']) + len(settings.get('dns4', []))))
         return interface, cid, settings
 
     def reactivate_wait(self, cid=DATA_CID):
@@ -1688,7 +1760,7 @@ class DataService:
                     self.wait_until_ready()
                     interface, cid, settings = self.ind.submit(lambda ind: self.data.connect(ind, *args))
                     invocation.return_value(GLib.Variant('(sua{sv})', (interface, cid, {
-                        key: GLib.Variant('as', value) for key, value in settings.items()})))
+                        key: GLib.Variant(DATA_SETTING_TYPES[key], value) for key, value in settings.items()})))
                     self.check_data_path(cid, interface, settings)
                 elif name == 'GetInitialEpsBearerSettings':
                     invocation.return_value(GLib.Variant('(a{sv})', ({

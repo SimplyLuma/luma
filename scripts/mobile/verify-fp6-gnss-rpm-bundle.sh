@@ -116,6 +116,12 @@ verify_component modemmanager "$FP6_GNSS_MODEMMANAGER_VERSION" \
 [ "${PATCH_0012_IFACE_MODEM_VOICE_KEEP_CALLS_NOT_YET_STARTED_ON_CALL_LIST_REPORTS_PATCH_SHA256:-}" = \
   "$(hash "$repo_root/patches/modemmanager-fp6/0012-iface-modem-voice-keep-calls-not-yet-started-on-call-list-reports.patch")" ] ||
   die 'ModemManager unstarted call patch hash differs'
+[ "${PATCH_0013_BROADBAND_BEARER_EXTERNAL_STATIC_IPV4_SETTINGS_FROM_THE_EXTERNAL_DATA_SERVICE_PATCH_SHA256:-}" = \
+  "$(hash "$repo_root/patches/modemmanager-fp6/0013-broadband-bearer-external-static-IPv4-settings-from-the-external-data-service.patch")" ] ||
+  die 'ModemManager external static IPv4 patch hash differs'
+[ "${PATCH_0014_BROADBAND_BEARER_EXTERNAL_HAND_OUT_BOTH_FAMILIES_OF_AN_IPV4V6_PDN_PATCH_SHA256:-}" = \
+  "$(hash "$repo_root/patches/modemmanager-fp6/0014-broadband-bearer-external-hand-out-both-families-of-an-IPv4v6-PDN.patch")" ] ||
+  die 'ModemManager external IPv4v6 family patch hash differs'
 
 printf 'FP6 GNSS RPM bundle verification: PASS\n'
 printf 'packages_installed=false\ngnss_enabled=false\nphone_accessed=false\n'
