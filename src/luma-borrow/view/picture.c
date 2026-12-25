@@ -259,6 +259,9 @@ pixels_message (const PixelStream *head, const uint8_t *data)
   if (head->base)
     {
       base = surface_frame (s, head->base);
+      /* It was slower than a frame with a newer base, for which its own was dropped. Another one is coming. */
+      if ((!base || !base->pixels) && head->base < s->newest_base)
+        return;
       if (!base || !base->pixels)
         {
           uint8_t body[4];
