@@ -1,0 +1,415 @@
+From 258bb25cc1431150a4b18777339442921b1b74a2 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:17:50 +0100
+Subject: [PATCH] Settings: mark Bluetooth
+
+---
+ shell/cc-luma-bluetooth.c      |  3 +-
+ shell/cc-luma-live-bluetooth.c | 61 +++++++++++++++++-----------------
+ shell/cc-luma-view-bluetooth.c | 51 ++++++++++++++--------------
+ 3 files changed, 59 insertions(+), 56 deletions(-)
+
+diff --git a/shell/cc-luma-bluetooth.c b/shell/cc-luma-bluetooth.c
+index 8f22e04..c56af7f 100644
+--- a/shell/cc-luma-bluetooth.c
++++ b/shell/cc-luma-bluetooth.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-bluetooth.h"
+ #include <gio/gio.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ static gboolean string_member (JsonObject *o, const char *key)
+ {
+@@ -69,7 +70,7 @@ static gboolean live_command (CcLumaFixture *model, const char *command, const c
+ }
+ static gboolean invalid (GError **error)
+ {
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown Bluetooth device or invalid fixture data");
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Unknown Bluetooth device or invalid fixture data"));
+   return FALSE;
+ }
+ gboolean cc_luma_bluetooth_connect (CcLumaFixture *model, const char *id, gboolean connected, GError **error)
+diff --git a/shell/cc-luma-live-bluetooth.c b/shell/cc-luma-live-bluetooth.c
+index d962903..308ea19 100644
+--- a/shell/cc-luma-live-bluetooth.c
++++ b/shell/cc-luma-live-bluetooth.c
+@@ -14,6 +14,7 @@
+ #include "cc-luma-live.h"
+ #include <gio/gio.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "bluetooth"
+ /* The Wi‑Fi pages' model check reads "bt" too. */
+@@ -96,7 +97,7 @@ default_adapter (Bt *b)
+       GDBusProxy *a = interface_of (l->data, "org.bluez.Adapter1");
+       if (!a) continue;
+       if (!found) found = a;
+-      else if (prop_bool (a, "Powered") && !prop_bool (found, "Powered")) { g_object_unref (found); found = a; }
++      else if (prop_bool (a, "Powered") && !prop_bool (found, "Powered")) { g_object_unref (found); found = a; } /* i18n: ignore */
+       else g_object_unref (a);
+     }
+   g_list_free_full (list, g_object_unref);
+@@ -119,7 +120,7 @@ static gboolean
+ powered (Bt *b)
+ {
+   g_autoptr (GDBusProxy) adapter = default_adapter (b);
+-  return prop_bool (adapter, "Powered") && !rfkill_flag (b, "AirplaneMode") && !rfkill_flag (b, "BluetoothAirplaneMode") &&
++  return prop_bool (adapter, "Powered") && !rfkill_flag (b, "AirplaneMode") && !rfkill_flag (b, "BluetoothAirplaneMode") && /* i18n: ignore */
+          !rfkill_flag (b, "BluetoothHardwareAirplaneMode");
+ }
+ /* The device's freedesktop icon (bluetooth_type_to_icon) as a Lucide face. */
+@@ -127,16 +128,16 @@ static void
+ face (const char *icon, const char **lucide, const char **kind)
+ {
+   static const struct { const char *prefix, *lucide, *kind; } faces[] = {
+-    { "audio-headphones", "headphones", "Headphones" }, { "audio-headset", "headphones", "Headset" },
+-    { "audio-speakers", "speaker", "Speaker" }, { "audio-card", "volume-2", "Speaker" },
+-    { "input-mouse", "mouse", "Mouse" }, { "input-tablet", "mouse", "Tablet" }, { "input-keyboard", "keyboard", "Keyboard" },
+-    { "input-gaming", "gamepad-2", "Game controller" }, { "phone", "smartphone", "Phone" },
+-    { "computer", "monitor", "Computer" }, { "video-display", "monitor", "Display" }, { "printer", "printer", "Printer" },
+-    { "camera", "camera", "Camera" }, { "multimedia-player", "volume-2", "Media player" }, { "watch", "watch", "Watch" },
++    { "audio-headphones", "headphones", NC_("Device type", "Headphones") }, { "audio-headset", "headphones", NC_("Device type", "Headset") },
++    { "audio-speakers", "speaker", NC_("Device type", "Speaker") }, { "audio-card", "volume-2", NC_("Device type", "Speaker") },
++    { "input-mouse", "mouse", NC_("Device type", "Mouse") }, { "input-tablet", "mouse", NC_("Device type", "Tablet") }, { "input-keyboard", "keyboard", NC_("Device type", "Keyboard") },
++    { "input-gaming", "gamepad-2", NC_("Device type", "Game controller") }, { "phone", "smartphone", NC_("Device type", "Phone") },
++    { "computer", "monitor", NC_("Device type", "Computer") }, { "video-display", "monitor", NC_("Device type", "Display") }, { "printer", "printer", NC_("Device type", "Printer") },
++    { "camera", "camera", NC_("Device type", "Camera") }, { "multimedia-player", "volume-2", NC_("Device type", "Media player") }, { "watch", "watch", NC_("Device type", "Watch") },
+   };
+   for (guint i = 0; icon && i < G_N_ELEMENTS (faces); i++)
+-    if (g_str_has_prefix (icon, faces[i].prefix)) { *lucide = faces[i].lucide; *kind = faces[i].kind; return; }
+-  *lucide = "bluetooth"; *kind = "Device";
++    if (g_str_has_prefix (icon, faces[i].prefix)) { *lucide = faces[i].lucide; *kind = g_dpgettext2 (NULL, "Device type", faces[i].kind); return; } /* i18n: ignore */
++  *lucide = "bluetooth"; *kind = C_("Device type", "Device");
+ }
+ /* A device of the default adapter by address (the page's id). */
+ static GDBusProxy *
+@@ -173,16 +174,16 @@ refresh (gpointer data)
+       g_autoptr (GVariant) owner = NULL, address = NULL, alias = NULL, name = NULL, icon = NULL, percent = NULL;
+       const char *lucide, *kind, *path = g_dbus_object_get_object_path (l->data);
+       if (!d || g_strcmp0 (prop_string (d, "Adapter", &owner), g_dbus_proxy_get_object_path (adapter)) != 0) continue;
+-      const char *id = prop_string (d, "Address", &address), *label = prop_string (d, "Alias", &alias);
+-      if (!label || !*label) label = prop_string (d, "Name", &name);
++      const char *id = prop_string (d, "Address", &address), *label = prop_string (d, "Alias", &alias); /* i18n: ignore */
++      if (!label || !*label) label = prop_string (d, "Name", &name); /* i18n: ignore */
+       if (!id || !label || !*label) continue; /* nameless devices aren't offered */
+-      face (prop_string (d, "Icon", &icon), &lucide, &kind);
++      face (prop_string (d, "Icon", &icon), &lucide, &kind); /* i18n: ignore */
+       JsonObject *o = json_object_new ();
+       json_object_set_string_member (o, "id", id);
+       json_object_set_string_member (o, "n", label);
+       json_object_set_string_member (o, "i", lucide);
+       json_object_set_string_member (o, "kind", kind);
+-      if (prop_bool (d, "Paired") || prop_bool (d, "Trusted"))
++      if (prop_bool (d, "Paired") || prop_bool (d, "Trusted")) /* i18n: ignore */
+         {
+           json_object_set_boolean_member (o, "on", prop_bool (d, "Connected"));
+           percent = battery ? g_dbus_proxy_get_cached_property (battery, "Percentage") : NULL;
+@@ -229,11 +230,11 @@ fail (GError **error, const char *message)
+   return FALSE;
+ }
+ static void
+-warn (Bt *b, GError *error, const char *what)
++warn (Bt *b, GError *error, const char *problem)
+ {
+   if (b->stopped || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+   if (error) {
+-    g_autofree char *message = g_strdup_printf ("Could not %s: %s", what, error->message);
++    g_autofree char *message = g_strconcat (problem, ": ", error->message, NULL);
+     cc_luma_fixture_publish_string (b->model, "btError", message);
+   }
+   queue_refresh (b);
+@@ -244,7 +245,7 @@ power_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
+   Bt *b = data;
+-  warn (b, error, "change power");
++  warn (b, error, _("Could not change power"));
+   bt_unref (b);
+ }
+ static void
+@@ -253,7 +254,7 @@ connect_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
+   Bt *b = data;
+-  warn (b, error, "connect");
++  warn (b, error, _("Could not connect"));
+   bt_unref (b);
+ }
+ static void
+@@ -262,7 +263,7 @@ call_done (GObject *source, GAsyncResult *result, gpointer data)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+   Bt *b = data;
+-  warn (b, error, "change a device");
++  warn (b, error, _("Could not change a device"));
+   bt_unref (b);
+ }
+ /* ── Pairing agent (BluetoothSettingsWidget's, org.bluez.Agent1) ─────────
+@@ -400,7 +401,7 @@ paired (GObject *source, GAsyncResult *result, gpointer data)
+       g_dbus_proxy_call (p->device, "Connect", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, p->bt->cancel, connect_done, bt_ref (p->bt));
+     }
+   if (pairing_current (p)) {
+-    warn (p->bt, error, "pair");
++    warn (p->bt, error, _("Could not pair"));
+     if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) agent_stop (p->bt);
+   }
+   g_object_unref (p->device);
+@@ -417,7 +418,7 @@ agent_registered (GObject *source, GAsyncResult *result, gpointer data)
+   if (pairing_current (p) && error && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+     {
+       agent_stop (p->bt);
+-      warn (p->bt, error, "start pairing");
++      warn (p->bt, error, _("Could not start pairing"));
+     }
+   if (error || !pairing_current (p))
+     {
+@@ -444,7 +445,7 @@ static void discovery_done (GObject *source, GAsyncResult *result, gpointer data
+       g_clear_error (&error);
+     }
+     if (error && d->starting) g_clear_pointer (&d->bt->scanning, g_free);
+-    warn (d->bt, error, d->starting ? "look for devices" : "stop looking for devices");
++    warn (d->bt, error, d->starting ? _("Could not look for devices") : _("Could not stop looking for devices"));
+   }
+   bt_unref (d->bt);g_free (d->adapter);g_free (d);
+ }
+@@ -479,18 +480,18 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+ {
+   Bt *b = state;
+   if (!g_strv_contains (owned, key)) return FALSE;
+-  if (b->stopped) return fail (error, "Bluetooth Settings has closed");
++  if (b->stopped) return fail (error, _("Bluetooth Settings has closed"));
+   /* Discovery renews in the background while the page is open. It must
+    * not dismiss an unrelated connection/pairing failure; only a new explicit
+    * power or device intent replaces that notice. */
+   if (!g_str_equal (key, "CFNEAR.scan"))
+     cc_luma_fixture_publish_string (b->model, "btError", "");
+   g_autoptr (GDBusProxy) adapter = default_adapter (b);
+-  if (!adapter) return fail (error, "This computer has no Bluetooth");
++  if (!adapter) return fail (error, _("This computer has no Bluetooth"));
+   if (g_str_equal (key, "bt"))
+     {
+       gboolean on = JSON_NODE_HOLDS_VALUE (value) && json_node_get_boolean (value);
+-      if (on && rfkill_flag (b, "BluetoothHardwareAirplaneMode")) return fail (error, "A hardware switch keeps Bluetooth off");
++      if (on && rfkill_flag (b, "BluetoothHardwareAirplaneMode")) return fail (error, _("A hardware switch keeps Bluetooth off"));
+       if (!on) { g_clear_handle_id (&b->scan_lease, g_source_remove); stop_scan (b); agent_stop (b); }
+       /* Rfkill owns airplane mode; the adapter owns its actual Powered state. */
+       if (has_rfkill (b))
+@@ -512,7 +513,7 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       gboolean on = JSON_NODE_HOLDS_VALUE (value) && json_node_get_boolean (value);
+       g_clear_handle_id (&b->scan_lease, g_source_remove);
+       if (!on) { stop_scan (b); return TRUE; }
+-      if (!powered (b)) return fail (error, "Bluetooth is off");
++      if (!powered (b)) return fail (error, _("Bluetooth is off"));
+       if (g_strcmp0 (b->scanning, g_dbus_proxy_get_object_path (adapter)) != 0)
+         {
+           if (b->scanning) discovery (b, b->scanning, FALSE, NULL);
+@@ -526,7 +527,7 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   const char *id = JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING ?
+     json_node_get_string (value) : NULL;
+   g_autoptr (GDBusProxy) d = find_device (b, id);
+-  if (!d) return fail (error, "That device is no longer around");
++  if (!d) return fail (error, _("That device is no longer around"));
+   const char *path = g_dbus_proxy_get_object_path (d);
+   if (g_str_equal (key, "CFBT.connect") || g_str_equal (key, "CFBT.disconnect"))
+     {
+@@ -537,9 +538,9 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (g_str_equal (key, "CFNEAR.pair"))
+     {
+       g_autoptr (GDBusProxy) proxy = g_object_ref (d);
+-      if (b->pairing) return fail (error, "Finish pairing the other device first");
++      if (b->pairing) return fail (error, _("Finish pairing the other device first"));
+       g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (agent_xml, NULL);
+-      if (!client_bus (b)) return fail (error, "Bluetooth is not ready");
++      if (!client_bus (b)) return fail (error, _("Bluetooth is not ready"));
+       b->system = g_object_ref (client_bus (b));
+       b->agent = g_dbus_connection_register_object (b->system, AGENT_PATH, node->interfaces[0], &agent_vtable, b, NULL, error);
+       if (!b->agent) { g_clear_object (&b->system); return FALSE; }
+@@ -553,7 +554,7 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     }
+   if (g_str_equal (key, "CFNEAR.confirm") || g_str_equal (key, "CFNEAR.cancel"))
+     {
+-      if (!b->pairing || g_strcmp0 (path, b->pairing) != 0) return fail (error, "That device isn’t pairing");
++      if (!b->pairing || g_strcmp0 (path, b->pairing) != 0) return fail (error, _("That device isn’t pairing"));
+       if (g_str_equal (key, "CFNEAR.cancel"))
+         {
+           if (!b->asking)
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+index bec3211..48cd107 100644
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-view-private.h"
+ #include "cc-luma-rows.h"
+ #include "cc-luma-bluetooth.h"
++#include <glib/gi18n.h>
+ 
+ static void scan_release (View *v)
+ {
+@@ -144,7 +145,7 @@ static gboolean device_paired (gpointer data)
+   else
+     {
+       v->near_count = v->near_count ? v->near_count - 1 : 0;
+-      g_autofree char *message = g_strdup_printf ("%s is connected", device_name);
++      g_autofree char *message = g_strdup_printf ("%s is connected", device_name); /* i18n: ignore */
+       luma_toast_show (v->root, message, "done");
+     }
+   g_clear_pointer (&v->pairing, g_free); cc_luma_view_queue_refresh (v);
+@@ -182,7 +183,7 @@ static void pair_confirm (GtkButton *button, View *v) { pair_answer (button, v,
+ static void pair_cancel (GtkButton *button, View *v) { pair_answer (button, v, "CFNEAR.cancel"); }
+ static void send_files (GtkButton *button, View *v)
+ {
+-  luma_toast_show (v->root, "Choose files, then a device", "done");
++  luma_toast_show (v->root, "Choose files, then a device", "done"); /* i18n: ignore */
+ }
+ static void device_undone (LumaToast *toast, GtkWidget *root)
+ {
+@@ -191,7 +192,7 @@ static void device_undone (LumaToast *toast, GtkWidget *root)
+   g_autoptr (GError) error = NULL;
+   if (!v || !undo) return;
+   if (cc_luma_bluetooth_undo (undo, &error))
+-    { cc_luma_view_queue_refresh (v); luma_toast_show (root, "Device restored", "undone"); }
++    { cc_luma_view_queue_refresh (v); luma_toast_show (root, "Device restored", "undone"); } /* i18n: ignore */
+   else luma_toast_show (root, error->message, "error");
+ }
+ static void device_forgotten (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+@@ -204,7 +205,7 @@ static void device_forgotten (LumaDestructiveDialog *dialog, gboolean checked, G
+   cc_luma_view_queue_refresh (v);
+   if (cc_luma_fixture_is_live (v->model))
+     { cc_luma_bluetooth_undo_free (undo); return; } /* actual owner readback removes the row */
+-  LumaToast *toast = luma_toast_show_with_undo (root, "Device forgotten", "deleted");
++  LumaToast *toast = luma_toast_show_with_undo (root, "Device forgotten", "deleted"); /* i18n: ignore */
+   g_object_set_data_full (G_OBJECT (toast), "cf-device-undo", undo, (GDestroyNotify) cc_luma_bluetooth_undo_free);
+   g_signal_connect_object (toast, "undo", G_CALLBACK (device_undone), root, 0);
+ }
+@@ -212,9 +213,9 @@ static void device_forget (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+-  g_autofree char *title = g_strdup_printf ("Forget %s?", (char *) g_object_get_data (G_OBJECT (button), "cf-device-name"));
++  g_autofree char *title = g_strdup_printf (C_("Bluetooth device", "Forget %s?"), (char *) g_object_get_data (G_OBJECT (button), "cf-device-name"));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "You’ll need to pair it again to use it.", "Forget", "trash-2", NULL);
++    _("You’ll need to pair it again to use it."), _("Forget"), "trash-2", NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cf-device", g_strdup (g_object_get_data (G_OBJECT (button), "cf-device")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (device_forgotten), v->root, 0);
+ }
+@@ -296,16 +297,16 @@ static GtkWidget *nearby_tile (View *v, JsonObject *d)
+   gboolean pairing = live ? json_object_get_boolean_member_with_default (d, "pairing", FALSE) : g_strcmp0 (v->pairing, id) == 0;
+   gboolean confirm = live && json_object_get_boolean_member_with_default (d, "confirm", FALSE);
+   g_autofree char *prompt = pairing && confirm && json_object_has_member (d, "code") ?
+-    g_strdup_printf ("Does it show %s?", json_object_get_string_member (d, "code")) :
+-    pairing && confirm ? g_strdup ("Allow it to pair?") :
++    g_strdup_printf (_("Does it show %s?"), json_object_get_string_member (d, "code")) :
++    pairing && confirm ? g_strdup (_("Allow it to pair?")) :
+     pairing && json_object_has_member (d, "code") ?
+-    g_strdup_printf ("Type %s on it, then Return", json_object_get_string_member (d, "code")) : NULL;
++    g_strdup_printf (_("Type %s on it, then Return"), json_object_get_string_member (d, "code")) : NULL;
+   GtkWidget *tile = gtk_button_new ();
+   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+   GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
+   GtkWidget *icon = luma_ui_icon_new (json_object_get_string_member (d, "i"));
+   GtkWidget *name = cf_text (json_object_get_string_member (d, "n"), "cf-ndev-name");
+-  GtkWidget *what = cf_text (pairing ? (prompt ? prompt : "Pairing…") : json_object_get_string_member (d, "kind"), "cf-ndev-kind");
++  GtkWidget *what = cf_text (pairing ? (prompt ? prompt : _("Pairing…")) : json_object_get_string_member (d, "kind"), "cf-ndev-kind");
+   gtk_widget_set_halign (icon, GTK_ALIGN_START);
+   gtk_widget_add_css_class (icon, "cf-ndev-icon");
+   gtk_label_set_wrap (GTK_LABEL (what), TRUE);
+@@ -410,7 +411,7 @@ static GtkWidget *discovery_search (View *v)
+   if (!search)
+     {
+       search = gtk_search_entry_new ();
+-      g_object_set (search, "placeholder-text", "Search devices", NULL);
++      g_object_set (search, "placeholder-text", _("Search devices"), NULL);
+       gtk_widget_set_name (search, "cf-bt-search");
+       gtk_widget_add_css_class (search, "cf-input");
+       g_object_set_data_full (G_OBJECT (v->root), "cf-bt-search", g_object_ref_sink (search), g_object_unref);
+@@ -433,11 +434,11 @@ void cc_luma_view_bluetooth_render (View *v)
+   if (live && on && !v->scan_timer) v->scan_timer = g_idle_add (scan_next, v);
+   for (guint i = 0; i < json_array_get_length (saved); i++)
+     connected_count += json_object_get_boolean_member (json_array_get_object_element (saved, i), "on");
+-  g_autofree char *meta = on ? g_strdup_printf ("%u connected · visible as “%s”", connected_count, cc_luma_view_text (v, "devName")) : g_strdup ("Bluetooth is off");
+-  cc_luma_view_header (v, "Bluetooth", meta, "bt");
++  g_autofree char *meta = on ? g_strdup_printf (ngettext ("%u connected · visible as “%s”", "%u connected · visible as “%s”", connected_count), connected_count, cc_luma_view_text (v, "devName")) : g_strdup (_("Bluetooth is off"));
++  cc_luma_view_header (v, _("Bluetooth"), meta, "bt");
+   if (!on)
+     {
+-      hero_body = cf_off_hero (v, "bluetooth", "Bluetooth is off", NULL, "bt", G_CALLBACK (bluetooth_on));
++      hero_body = cf_off_hero (v, "bluetooth", _("Bluetooth is off"), NULL, "bt", G_CALLBACK (bluetooth_on));
+       cf_hero (v, hero_body, "cf-bt-hero");
+       g_hash_table_remove_all (row_cache (v));
+       return;
+@@ -446,8 +447,8 @@ void cc_luma_view_bluetooth_render (View *v)
+   {
+     GtkWidget *scan = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+     GtkWidget *pulse = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+-    GtkWidget *what = cf_text ("Looking for devices", "cf-scan-title");
+-    GtkWidget *how = cf_text ("Put a device in pairing mode and it appears here", "cf-scan-sub");
++    GtkWidget *what = cf_text (_("Looking for devices"), "cf-scan-title");
++    GtkWidget *how = cf_text (_("Put a device in pairing mode and it appears here"), "cf-scan-sub");
+     gtk_widget_add_css_class (scan, "cf-scan");
+     gtk_widget_add_css_class (pulse, "cf-pulse");
+     gtk_widget_set_valign (pulse, GTK_ALIGN_CENTER);
+@@ -501,7 +502,7 @@ void cc_luma_view_bluetooth_render (View *v)
+         DiscoveryRow *item = g_ptr_array_index (devices, i);
+         JsonObject *d = item->device;
+         if (i == 0 || item->unnamed != previous_unnamed)
+-          gtk_box_append (GTK_BOX (list), cf_text (item->unnamed ? "Unnamed devices" : "Nearby devices", "cf-scan-sub"));
++          gtk_box_append (GTK_BOX (list), cf_text (item->unnamed ? _("Unnamed devices") : _("Nearby devices"), "cf-scan-sub"));
+         previous_unnamed = item->unnamed;
+         if (live && json_object_get_boolean_member_with_default (d, "confirm", FALSE)) confirming = d;
+         GtkWidget *tile = row_lookup (v, d, FALSE);
+@@ -512,7 +513,7 @@ void cc_luma_view_bluetooth_render (View *v)
+         g_object_set_data_full (G_OBJECT (tile), "cf-bt-search-terms", g_utf8_casefold (terms, -1), g_free);
+         gtk_box_append (GTK_BOX (list), tile);
+       }
+-    GtkWidget *empty = cf_text ("No matching devices", "cf-scan-sub");
++    GtkWidget *empty = cf_text (_("No matching devices"), "cf-scan-sub");
+     g_object_set_data (G_OBJECT (v->root), "cf-bt-search-empty", empty);
+     gtk_box_append (GTK_BOX (list), empty);
+     gtk_box_append (GTK_BOX (hero_body), list);
+@@ -522,8 +523,8 @@ void cc_luma_view_bluetooth_render (View *v)
+     {
+       /* The device asks this computer to confirm: never accepted on its own. */
+       GtkWidget *answer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-      GtkWidget *cancel = cc_luma_view_command (v, "Cancel", G_CALLBACK (pair_cancel));
+-      GtkWidget *pair = cc_luma_view_command_style (v, "Pair", G_CALLBACK (pair_confirm), "key");
++      GtkWidget *cancel = cc_luma_view_command (v, _("Cancel"), G_CALLBACK (pair_cancel));
++      GtkWidget *pair = cc_luma_view_command_style (v, _("Pair"), G_CALLBACK (pair_confirm), "key");
+       const char *id = json_object_get_string_member (confirming, "id");
+       g_object_set_data_full (G_OBJECT (cancel), "cf-device", g_strdup (id), g_free);
+       g_object_set_data_full (G_OBJECT (pair), "cf-device", g_strdup (id), g_free);
+@@ -536,7 +537,7 @@ void cc_luma_view_bluetooth_render (View *v)
+       gtk_box_append (GTK_BOX (hero_body), answer);
+     }
+   cf_hero (v, hero_body, "cf-bt-hero");
+-  GtkBox *rows = cf_group (v, "Your devices", NULL);
++  GtkBox *rows = cf_group (v, _("Your devices"), NULL);
+   for (guint i = 0; i < json_array_get_length (saved); i++)
+     {
+       JsonObject *d = json_array_get_object_element (saved, i);
+@@ -546,13 +547,13 @@ void cc_luma_view_bluetooth_render (View *v)
+       JsonNode *battery = json_object_get_member (d, "bat");
+       const char *name = json_object_get_string_member (d, "n");
+       g_autofree char *status = active && battery && !JSON_NODE_HOLDS_NULL (battery) ?
+-        g_strdup_printf ("Connected · %" G_GINT64_FORMAT "%% battery", json_node_get_int (battery)) : g_strdup (active ? "Connected" : "Not connected");
+-      GtkWidget *button = cc_luma_view_command (v, active ? "Disconnect" : "Connect", G_CALLBACK (device_connection));
++        g_strdup_printf (_("Connected · %d%% battery"), (int) json_node_get_int (battery)) : g_strdup (active ? _("Connected") : _("Not connected"));
++      GtkWidget *button = cc_luma_view_command (v, active ? _("Disconnect") : _("Connect"), G_CALLBACK (device_connection));
+       g_object_set_data_full (G_OBJECT (button), "cf-device", g_strdup (json_object_get_string_member (d, "id")), g_free);
+       g_object_set_data (G_OBJECT (button), "cf-connected", GINT_TO_POINTER (active));
+       GtkWidget *actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+       gtk_box_append (GTK_BOX (actions), button);
+-      g_autofree char *accessible = g_strdup_printf ("Forget %s", name);
++      g_autofree char *accessible = g_strdup_printf (_("Forget %s"), name);
+       GtkWidget *forget = icon_button ("x", accessible);
+       g_object_set_data_full (G_OBJECT (forget), "cf-device", g_strdup (json_object_get_string_member (d, "id")), g_free);
+       g_object_set_data_full (G_OBJECT (forget), "cf-device-name", g_strdup (name), g_free);
+@@ -576,5 +577,5 @@ void cc_luma_view_bluetooth_render (View *v)
+   /* Sending files has no owner yet: left out in live mode. */
+   if (live) return;
+   rows = cf_group (v, NULL, NULL);
+-  cf_bt (v, rows, "Send files", "To a phone or computer nearby", "Send…", FALSE, G_CALLBACK (send_files));
++  cf_bt (v, rows, "Send files", "To a phone or computer nearby", "Send…", FALSE, G_CALLBACK (send_files)); /* i18n: ignore */
+ }
