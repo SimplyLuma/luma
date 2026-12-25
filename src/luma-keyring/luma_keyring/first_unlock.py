@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 from . import autounlock, repair
 from .secrets import Keyring, KeyringError
-from .state import State, read
+from .state import State, nothing_stored, read
 
 __all__ = ("Kind", "Result", "should_ask", "unlock", "set_automatic", "is_automatic",
            "enrol_with_login_password", "login_password_differs",
@@ -66,13 +66,14 @@ def is_automatic() -> bool:
 def should_ask(keyring: Keyring | None = None, autologin: bool | None = None) -> bool:
     """Whether the session starts with Luma's sheet.
 
-    An account that signs in automatically, has no device seal and whose
-    login keyring is locked: the one case nothing else opens. A sealed
-    account whose seal stopped opening is the recovery path (a notification),
-    and a keyring that does not exist yet is made when first needed.
+    Only a TV, whose keyring was never enrolled and holds something: nobody
+    unlocks a TV's screen, so its password is typed nowhere else. Everywhere
+    else the password comes from the lock screen or a sign-in, silently
+    (autounlock.follow_password), and only an app that needs a saved password
+    before that, or a keyring on a password nobody typed, brings a question.
     """
     autologin = autounlock.is_autologin() if autologin is None else autologin
-    if not autologin or is_automatic():
+    if not autologin or is_automatic() or not autounlock.tv() or nothing_stored():
         return False
     reading = read(keyring)
     return reading.state is State.LOCKED

@@ -50,11 +50,16 @@ pub struct Config {
     /// Offer and try direct paths. Off only to force the relay (tests, or a network that must not leak
     /// addresses to the peer).
     pub direct: bool,
+    /// The protocol both sides must speak (TLS ALPN). Default: Hop's, `tls::ALPN`.
+    pub alpn: Vec<u8>,
+    /// Last word on the QUIC transport of every connection: datagram buffers, windows, timeouts. Default: Hop's
+    /// settings as they are.
+    pub transport: fn(&mut quinn::TransportConfig),
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { port: 0, rendezvous: None, reflector: Some(DEFAULT_REFLECTOR.into()), account: [0; 32], port_mapping: true, relay: true, direct: true }
+        Config { port: 0, rendezvous: None, reflector: Some(DEFAULT_REFLECTOR.into()), account: [0; 32], port_mapping: true, relay: true, direct: true, alpn: tls::ALPN.to_vec(), transport: |_| {} }
     }
 }
 
@@ -223,6 +228,28 @@ impl Conn {
         let inner = self.node.upgrade()?;
         Some(route_info(&inner, &self.peer, &self.conn))
     }
+
+    /// A stream to the peer. What waits on a stream of a higher priority goes out first; Hop's are all 0.
+    pub async fn open_uni(&self, priority: i32) -> io::Result<quinn::SendStream> {
+        let s = self.conn.open_uni().await.map_err(io::Error::other)?;
+        s.set_priority(priority).map_err(io::Error::other)?;
+        Ok(s)
+    }
+
+    pub async fn open_bi(&self, priority: i32) -> io::Result<(quinn::SendStream, quinn::RecvStream)> {
+        let (s, r) = self.conn.open_bi().await.map_err(io::Error::other)?;
+        s.set_priority(priority).map_err(io::Error::other)?;
+        Ok((s, r))
+    }
+
+    /// Sent once, never again. The oldest unsent ones are dropped when the buffer is full.
+    pub fn send_datagram(&self, data: Vec<u8>) -> io::Result<()> {
+        self.conn.send_datagram(data.into()).map_err(io::Error::other)
+    }
+
+    pub async fn read_datagram(&self) -> io::Result<Vec<u8>> {
+        self.conn.read_datagram().await.map(Vec::from).map_err(io::Error::other)
+    }
 }
 
 fn now_ms() -> u64 {
@@ -257,7 +284,7 @@ impl Node {
         ecfg.grease_quic_bit(false);
         let endpoint = quinn::Endpoint::new_with_abstract_socket(
             ecfg,
-            Some(tls::server(&id, trust.clone())),
+            Some(tls::server(&id, trust.clone(), &cfg)),
             Arc::new(HopSocket(shared.clone())),
             Arc::new(quinn::TokioRuntime),
         )?;
@@ -377,7 +404,7 @@ impl Node {
         };
         let conn = inner
             .endpoint
-            .connect_with(tls::client(&inner.id, peer), virt, "luma-hop")
+            .connect_with(tls::client(&inner.id, peer, &inner.cfg), virt, "luma-hop")
             .map_err(|e| io::Error::other(e.to_string()))?
             .await
             .map_err(|e| io::Error::other(e.to_string()))?;
@@ -391,7 +418,7 @@ impl Node {
         let conn = self
             .inner
             .endpoint
-            .connect_with(tls::client(&self.inner.id, peer), addr, "luma-hop")
+            .connect_with(tls::client(&self.inner.id, peer, &self.inner.cfg), addr, "luma-hop")
             .map_err(|e| io::Error::other(e.to_string()))?
             .await
             .map_err(|e| io::Error::other(e.to_string()))?;

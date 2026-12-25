@@ -2019,3 +2019,221 @@ msgstr "Podążanie za kursorem"
 #: shell/cc-luma-view-devices.c:854
 msgid "Invert colors"
 msgstr "Odwróć kolory"
+
+#: panels/display/cc-cast-page.c:333 shell/cc-luma-view-bluetooth.c:556
+#, c-format
+msgid "Forget %s"
+msgstr "Usuń %s"
+
+#: shell/cc-luma-bluetooth.c:73
+msgid "Unknown Bluetooth device or invalid fixture data"
+msgstr "Nieznane urządzenie Bluetooth albo błędne dane"
+
+#: shell/cc-luma-live-bluetooth.c:131
+msgctxt "Device type"
+msgid "Headphones"
+msgstr "Słuchawki"
+
+#: shell/cc-luma-live-bluetooth.c:131
+msgctxt "Device type"
+msgid "Headset"
+msgstr "Zestaw słuchawkowy"
+
+#: shell/cc-luma-live-bluetooth.c:132
+msgctxt "Device type"
+msgid "Speaker"
+msgstr "Głośnik"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Keyboard"
+msgstr "Klawiatura"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Mouse"
+msgstr "Mysz"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Tablet"
+msgstr "Tablet"
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Game controller"
+msgstr "Kontroler do gier"
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Phone"
+msgstr "Telefon"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Computer"
+msgstr "Komputer"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Display"
+msgstr "Ekran"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Printer"
+msgstr "Drukarka"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Camera"
+msgstr "Kamera"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Media player"
+msgstr "Odtwarzacz multimediów"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Watch"
+msgstr "Zegarek"
+
+#: shell/cc-luma-live-bluetooth.c:140
+msgctxt "Device type"
+msgid "Device"
+msgstr "Urządzenie"
+
+#: shell/cc-luma-live-bluetooth.c:248
+msgid "Could not change power"
+msgstr "Nie udało się przełączyć Bluetooth"
+
+#: shell/cc-luma-live-bluetooth.c:257
+msgid "Could not connect"
+msgstr "Nie udało się połączyć"
+
+#: shell/cc-luma-live-bluetooth.c:266
+msgid "Could not change a device"
+msgstr "Nie udało się zmienić urządzenia"
+
+#: shell/cc-luma-live-bluetooth.c:404
+msgid "Could not pair"
+msgstr "Nie udało się sparować"
+
+#: shell/cc-luma-live-bluetooth.c:421
+msgid "Could not start pairing"
+msgstr "Nie udało się rozpocząć parowania"
+
+#: shell/cc-luma-live-bluetooth.c:448
+msgid "Could not look for devices"
+msgstr "Nie udało się wyszukać urządzeń"
+
+#: shell/cc-luma-live-bluetooth.c:448
+msgid "Could not stop looking for devices"
+msgstr "Nie udało się zatrzymać wyszukiwania urządzeń"
+
+#: shell/cc-luma-live-bluetooth.c:483
+msgid "Bluetooth Settings has closed"
+msgstr "Ustawienia Bluetooth zostały zamknięte"
+
+#: shell/cc-luma-live-bluetooth.c:490
+msgid "This computer has no Bluetooth"
+msgstr "Ten komputer nie ma Bluetooth"
+
+#: shell/cc-luma-live-bluetooth.c:494
+msgid "A hardware switch keeps Bluetooth off"
+msgstr "Bluetooth jest wyłączony przełącznikiem sprzętowym"
+
+#: shell/cc-luma-live-bluetooth.c:516 shell/cc-luma-view-bluetooth.c:437
+#: shell/cc-luma-view-bluetooth.c:441
+msgid "Bluetooth is off"
+msgstr "Bluetooth jest wyłączony"
+
+#: shell/cc-luma-live-bluetooth.c:530
+msgid "That device is no longer around"
+msgstr "Tego urządzenia nie ma już w pobliżu"
+
+#: shell/cc-luma-live-bluetooth.c:541
+msgid "Finish pairing the other device first"
+msgstr "Najpierw dokończ parowanie drugiego urządzenia"
+
+#: shell/cc-luma-live-bluetooth.c:543
+msgid "Bluetooth is not ready"
+msgstr "Bluetooth nie jest gotowy"
+
+#: shell/cc-luma-live-bluetooth.c:557
+msgid "That device isn’t pairing"
+msgstr "To urządzenie nie jest parowane"
+
+#: shell/cc-luma-view-bluetooth.c:216
+#, c-format
+msgctxt "Bluetooth device"
+msgid "Forget %s?"
+msgstr "Czy usunąć urządzenie %s?"
+
+#: shell/cc-luma-view-bluetooth.c:218
+msgid "You’ll need to pair it again to use it."
+msgstr "Aby znów z niego korzystać, sparuj je ponownie."
+
+#: shell/cc-luma-view-bluetooth.c:300
+#, c-format
+msgid "Does it show %s?"
+msgstr "Czy urządzenie pokazuje %s?"
+
+#: shell/cc-luma-view-bluetooth.c:301
+msgid "Allow it to pair?"
+msgstr "Czy zezwolić na parowanie?"
+
+#: shell/cc-luma-view-bluetooth.c:303
+#, c-format
+msgid "Type %s on it, then Return"
+msgstr "Wpisz na nim %s i naciśnij Enter"
+
+#: shell/cc-luma-view-bluetooth.c:309
+msgid "Pairing…"
+msgstr "Parowanie…"
+
+#: shell/cc-luma-view-bluetooth.c:414
+msgid "Search devices"
+msgstr "Szukaj urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:437
+#, c-format
+msgid "%u connected · visible as “%s”"
+msgid_plural "%u connected · visible as “%s”"
+msgstr[0] "%u połączone · widoczna nazwa: „%s”"
+msgstr[1] "%u połączone · widoczna nazwa: „%s”"
+msgstr[2] "%u połączonych · widoczna nazwa: „%s”"
+
+#: shell/cc-luma-view-bluetooth.c:450
+msgid "Looking for devices"
+msgstr "Szukanie urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:451
+msgid "Put a device in pairing mode and it appears here"
+msgstr "Włącz w urządzeniu tryb parowania, a pojawi się tutaj"
+
+#: shell/cc-luma-view-bluetooth.c:505
+msgid "Nearby devices"
+msgstr "Urządzenia w pobliżu"
+
+#: shell/cc-luma-view-bluetooth.c:505
+msgid "Unnamed devices"
+msgstr "Urządzenia bez nazwy"
+
+#: shell/cc-luma-view-bluetooth.c:516
+msgid "No matching devices"
+msgstr "Brak pasujących urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:527
+msgid "Pair"
+msgstr "Sparuj"
+
+#: shell/cc-luma-view-bluetooth.c:540
+msgid "Your devices"
+msgstr "Twoje urządzenia"
+
+#: shell/cc-luma-view-bluetooth.c:550
+#, c-format
+msgid "Connected · %d%% battery"
+msgstr "Połączone · bateria %d%%"

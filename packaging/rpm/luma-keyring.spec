@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.5%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
@@ -72,7 +72,9 @@ with how the account signs in by itself (pam_luma_keyring.so in
 gdm-password): onto the password when automatic sign-in is off, onto a
 sealed key with its recovery copy on that password when it is on. Nothing
 is told at sign-in; where only a password can open the keyring, it is asked
-for when something needs a saved password.
+for when something needs a saved password, unless the lock screen's password
+opened it first. A keyring nothing opens that holds nothing is put aside for a
+new one, and no keyring is ever made from what was typed at the lock screen.
 
 luma-keyring --check prints the state for the capability and first-boot
 checks: a login keyring that cannot be unlocked automatically is a broken
@@ -97,6 +99,9 @@ ln -s ../luma-keyring-autologin.service \
 install -d %{buildroot}%{_userunitdir}/sockets.target.wants
 ln -s ../luma-keyring-verify.socket \
   %{buildroot}%{_userunitdir}/sockets.target.wants/luma-keyring-verify.socket
+# pam_luma_keyring.so hands over the password that unlocked the screen here.
+ln -s ../luma-keyring-unlock.socket \
+  %{buildroot}%{_userunitdir}/sockets.target.wants/luma-keyring-unlock.socket
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Keyring.desktop
@@ -144,6 +149,9 @@ fi
 %{_userunitdir}/luma-keyring-verify.socket
 %{_userunitdir}/luma-keyring-verify@.service
 %{_userunitdir}/sockets.target.wants/luma-keyring-verify.socket
+%{_userunitdir}/luma-keyring-unlock.socket
+%{_userunitdir}/luma-keyring-unlock@.service
+%{_userunitdir}/sockets.target.wants/luma-keyring-unlock.socket
 %{_datadir}/applications/org.projectluma.Keyring.desktop
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 

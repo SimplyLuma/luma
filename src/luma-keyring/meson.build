@@ -19,6 +19,7 @@ python.install_sources(
   'luma_keyring/repair.py',
   'luma_keyring/secrets.py',
   'luma_keyring/service.py',
+  'luma_keyring/service_call.py',
   'luma_keyring/sheet.py',
   'luma_keyring/sheet_tv.py',
   'luma_keyring/state.py',
@@ -52,6 +53,7 @@ install_data('tools/luma-keyring-recover-standalone', install_dir: datadir / 'lu
 
 install_data('data/systemd/luma-keyring.service', 'data/systemd/luma-keyring-autologin.service',
              'data/systemd/luma-keyring-verify.socket', 'data/systemd/luma-keyring-verify@.service',
+             'data/systemd/luma-keyring-unlock.socket', 'data/systemd/luma-keyring-unlock@.service',
              install_dir: prefix / 'lib' / 'systemd' / 'user')
 install_data('data/applications/org.projectluma.Keyring.desktop', install_dir: datadir / 'applications')
 # Checking a person's own login password needs a stack of its own.

@@ -64,13 +64,14 @@ import tomllib
 from pathlib import Path
 
 from .secrets import Keyring, KeyringError
-from .state import keyring_path
+from .state import keyring_path, nothing_stored
 
 __all__ = ("autologin_users", "is_autologin", "state_dir", "credential_path", "wrap_path",
            "previous", "read_slot", "root_encrypted", "new_key", "seal_key", "unseal_key",
            "wrap_key", "make_wrap", "unwrap_key", "password_id", "WrongPassword",
            "password_changed", "wrap_is_stale", "stored_unencrypted", "ensure",
-           "enrol_user", "pam_rewrap", "install_recovery_tool", "read_secrets",
+           "enrol_user", "pam_rewrap", "pam_login", "screen_unlocked", "note_wants_password",
+           "install_recovery_tool", "read_secrets",
            "no_core_dumps", "Result")
 
 log = logging.getLogger("luma-keyring")
@@ -208,6 +209,27 @@ def credential_path(home: Path | None = None) -> Path:
 
 def wrap_path(home: Path | None = None) -> Path:
     return state_dir(home) / "login.wrap"
+
+
+def has_seal(home: Path | None = None) -> bool:
+    credential = credential_path(home)
+    return os.path.lexists(credential) or os.path.lexists(pending(credential))
+
+
+def wants_password_path() -> Path:
+    """In the session's runtime directory: a password typed at the lock screen would help."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / "luma-keyring" / "wants-password"
+
+
+def password_tried_path() -> Path:
+    """Next to it: the account's own password was typed in this session and did not open the keyring."""
+    return wants_password_path().with_name("password-tried")
+
+
+def _leave(path: Path) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
 
 
 def pending(path: Path) -> Path:
@@ -859,11 +881,7 @@ def pam_login(user: str, password: str, wait: float = DAEMON_WAIT_SECONDS) -> bo
     automatic = is_autologin(user)
 
     def work() -> bool:
-        from .repair import onto_device_key, onto_login_password
-
-        credential = credential_path()  # HOME is the account's (_as_user)
-        sealed = os.path.lexists(credential) or os.path.lexists(pending(credential))
-        if not sealed and not automatic:
+        if not has_seal() and not automatic:  # HOME is the account's (_as_user)
             return True
         from gi.repository import GLib
 
@@ -877,17 +895,96 @@ def pam_login(user: str, password: str, wait: float = DAEMON_WAIT_SECONDS) -> bo
             if not _wait_for_daemon(keyring, wait):
                 log.info("no keyring daemon on the session bus; left on the device key")
                 return False
-        if automatic:
-            outcome = onto_device_key(password, keyring)
-            log.info("password sign-in: %s", "keyring on the device key" if outcome.ok
-                     else "keyring left as it is")
-            return outcome.ok
-        outcome = onto_login_password(password, keyring)
-        log.info("password sign-in: %s", "keyring follows the password" if outcome.ok
-                 else "keyring left on the device key")
-        return outcome.ok
+        return follow_password(password, keyring, automatic, "password sign-in")
 
     return _as_user(account, work)
+
+
+def follow_password(password: str, keyring: Keyring, automatic: bool, when: str) -> bool:
+    """The login keyring follows a password just accepted, whatever state it was in.
+
+    Onto a sealed key where the account signs in automatically, onto the
+    password where it does not. One that nothing opens and that holds nothing
+    is put aside and made anew; one that holds something is left for the
+    question asked when an app needs it (repair.unlock_when_used).
+    """
+    from . import repair
+
+    def follow():
+        return (repair.onto_device_key if automatic else repair.onto_login_password)(password, keyring)
+
+    outcome = follow()
+    if not outcome.ok and nothing_stored():
+        collection = keyring.collection()
+        if collection is None or collection.locked:
+            if start_fresh_on_device(keyring) == Result.STARTED_FRESH:
+                outcome = follow()
+            else:
+                # Nothing can be sealed here: a new one on the password, which
+                # pam_gnome_keyring opens each time it is typed.
+                outcome = repair.start_again(password, keyring, verify=lambda _password: True)
+    if outcome.ok:
+        log.info("%s: keyring %s", when, "on the device key" if automatic else "follows the password")
+    else:
+        log.info("%s: keyring left as it is", when)
+        try:
+            _leave(password_tried_path())  # it takes an older one: the question says so
+        except OSError as error:
+            log.info("%s", error)
+    return outcome.ok
+
+
+# -- the lock screen -------------------------------------------------------------
+def wants_password(keyring: Keyring, automatic: bool | None = None) -> bool:
+    """Whether the password typed at the lock screen has something to put right.
+
+    An account that signs in automatically types its password there and
+    nowhere else. In a session where all is well this is False, and an unlock
+    starts nothing (pam_luma_keyring.so looks for the file only).
+    """
+    automatic = is_autologin() if automatic is None else automatic
+    sealed = has_seal()
+    if not automatic and not sealed:
+        return False  # pam_gnome_keyring itself keeps these in step
+    collection = keyring.collection()
+    if collection is None or collection.locked or not automatic:
+        return True
+    return not sealed or not wrap_path().exists() or wrap_is_stale()
+
+
+def note_wants_password(keyring: Keyring, automatic: bool | None = None) -> bool:
+    """Leave, or take away, the file that says so."""
+    path = wants_password_path()
+    try:
+        wanted = wants_password(keyring, automatic)
+        if wanted:
+            _leave(path)
+        else:
+            path.unlink(missing_ok=True)
+    except (OSError, KeyringError) as error:
+        log.info("the lock screen's password will not be used: %s", error)
+        return False
+    return wanted
+
+
+def screen_unlocked(password: str, keyring: Keyring | None = None, automatic: bool | None = None,
+                    wait: float = DAEMON_WAIT_SECONDS) -> bool:
+    """The session was unlocked with PASSWORD (luma-keyring-unlock.socket): put right what it can.
+
+    Silent, in the session itself, as at a password sign-in. The password was
+    accepted before pam_luma_keyring.so sent it.
+    """
+    automatic = is_autologin() if automatic is None else automatic
+    if not automatic and not has_seal():
+        return True
+    keyring = keyring or Keyring()
+    if not _wait_for_daemon(keyring, 0.5):
+        keyring.activate()
+        if not _wait_for_daemon(keyring, wait):
+            return False
+    done = follow_password(password, keyring, automatic, "screen unlock")
+    note_wants_password(keyring, automatic)
+    return done
 
 
 def stored_unencrypted() -> bool:
@@ -961,18 +1058,20 @@ def started_fresh_marker(home: Path | None = None) -> Path:
 
 
 def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
-    """A TV whose device seal no longer opens its login keyring.
+    """A login keyring that nothing here opens, put aside for a new one.
 
-    That keyring was re-made or re-keyed under a password (a password login,
-    a keyring created while the seal's was missing), and a TV has no one to
-    type it. Rather than ask, which a remote cannot answer, the TV keeps that
-    keyring aside, unopened and untouched, and starts a new login keyring on
-    a new random keyring key sealed to this device exactly as enrolment seals
-    one: it opens by itself from then on and nothing is stored readable. The
-    old recovery copy goes aside with it (it no longer matched). There is no
-    password copy of the new key until a password is given somewhere it can
-    be typed (luma-keyring --enable-auto-unlock on a computer, or Settings).
+    Used where nobody is asked: the keyring holds nothing, or this is a TV
+    (a remote cannot type its password). And where the person chose to start
+    fresh. The old keyring is kept next to the new one, unopened and
+    untouched, its seal and recovery copy next to theirs, and a new login
+    keyring is made on a new random keyring key sealed to this device exactly
+    as enrolment seals one: it opens by itself from then on and nothing is
+    stored readable. There is no password copy of the new key until the
+    password is typed (the lock screen, a sign-in, a password change).
     Nothing changes if the device cannot seal a key.
+
+    The new seal is written before the old keyring moves: a crash in between
+    leaves a pending seal, and the next session makes the keyring with it.
     """
     import datetime
 
@@ -985,10 +1084,11 @@ def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
     stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d-%H%M%S")
     credential, wrap = credential_path(), wrap_path()
     path = keyring_path()
+    held_nothing = nothing_stored(path)
     kept = path.with_name(f"{path.name}.kept-{stamp}")
+    write_private(pending(credential), sealed)
     if path.exists():
         path.rename(kept)
-    write_private(pending(credential), sealed)
     try:
         keyring.create_login(key)
     except KeyringError as error:
@@ -997,25 +1097,38 @@ def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
             kept.rename(path)
         log.warning("start fresh: a new keyring could not be made: %s", error)
         return Result.SEAL_UNUSABLE
-    if wrap.exists():
-        wrap.rename(wrap.with_name(f"{wrap.name}.kept-{stamp}"))
+    discard_pending(wrap)
+    for slot in (wrap, credential):
+        # The old slots stay with the old keyring, should the seal open again one day.
+        if os.path.lexists(slot):
+            slot.rename(slot.with_name(f"{slot.name}.kept-{stamp}"))
     promote(credential)
     try:
         keyring.unlock_with(key)
     except KeyringError as error:
         log.info("start fresh: the new keyring did not open straight away: %s", error)
-    write_private(started_fresh_marker(), str(kept.name if kept.exists() else "").encode())
-    log.warning("start fresh: the old login keyring is kept as %s", kept.name)
+    if kept.exists():
+        if not held_nothing:
+            write_private(started_fresh_marker(), kept.name.encode())
+        log.warning("start fresh: the old login keyring%s is kept as %s",
+                    " (nothing in it)" if held_nothing else "", kept.name)
     return Result.STARTED_FRESH
 
 
 def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
-           unseal=unseal_key, wait: float = DAEMON_WAIT_SECONDS) -> str:
-    """Open the login keyring without a prompt where that is the policy."""
+           unseal=unseal_key, wait: float = DAEMON_WAIT_SECONDS, settled: bool = False) -> str:
+    """Open the login keyring without a prompt where that is the policy.
+
+    One that nothing opens and that holds nothing is put aside and made anew,
+    nobody asked: that is how a PIN mistyped at the lock screen of a device
+    with no keyring yet used to leave it. `settled` (the session is up, PAM is
+    done) does the same for an account that signs in with a password or a
+    fingerprint.
+    """
     autologin = is_autologin() if autologin is None else autologin
     credential = credential_path()
     sealed = credential.exists() or pending(credential).exists()
-    if not autologin and not sealed:
+    if not autologin and not sealed and not (settled and nothing_stored()):
         return Result.NOT_AUTOLOGIN
 
     keyring = keyring or Keyring()
@@ -1032,7 +1145,7 @@ def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
         # Also after automatic sign-in is turned off: the keyring is on the
         # keyring key until the person moves it back.
         result = open_with_slots(keyring, unseal, create=autologin)
-        if result == Result.SEAL_UNUSABLE and autologin and tv():
+        if result == Result.SEAL_UNUSABLE and (nothing_stored() or (autologin and tv())):
             return start_fresh_on_device(keyring)
         return result
 
@@ -1049,6 +1162,8 @@ def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
             # Stored readable: onto a sealed key where the device can keep one.
             result = seal_unattended(keyring, "")
             return Result.UNLOCKED if result == Result.UNLOCKED else Result.UNENCRYPTED
+    if nothing_stored() and start_fresh_on_device(keyring) == Result.STARTED_FRESH:
+        return Result.STARTED_FRESH
     return Result.NEEDS_PASSWORD
 
 

@@ -14,6 +14,12 @@ public keys (RFC 7250) between ADR-054 device transport keys, so the relay carri
 A device is accepted only if the caller's `Trust` check admits its key (the account's member bundle,
 security.md I-1).
 
+## Other services
+
+A service with a node of its own sets `Config::alpn`; nodes with different ones never connect. `Config::transport` has the
+last word on datagram buffers, windows and timeouts. `Conn::open_uni` and `open_bi` take a priority, `Conn::send_datagram`
+sends once. The defaults are Hop's.
+
 ## How it works
 
 - **One UDP socket** carries STUN-framed control packets and QUIC. They are told apart by the first
