@@ -1,0 +1,10 @@
+[package]
+name = "luma-borrow-pixels"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Encoder of pixel codec 0 for luma-borrowd (docs/borrow/pixels.md)"
+links = "luma-borrow-pixels"
+
+[build-dependencies]
+cc = "1"
