@@ -41,7 +41,7 @@
   },
   {
     "path": "config/mobile/titan2e-kernel-source.json",
-    "sha256": "850116863c28710508f63546e74e06fbd8fb8b8dc2866d3b586247f4af9b341c",
+    "sha256": "e019f5bfc649e6cf21f83c73ae751489eac450172dee1dae0649ccda6ac81a38",
     "bytes": 2263
   },
   {
@@ -76,7 +76,7 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "8c7c81e5813d30786910d5f360a4f8ba74baa92f21e297abd78d2e2355658bb7",
+    "sha256": "6afd864cf6d7e1a4e459015aabd103c5a2f537639e511b0d8e0b4c0f749de9da",
     "bytes": 11504
   },
   {
@@ -86,7 +86,7 @@
   },
   {
     "path": "devices/unihertz/titan2elite/device.toml",
-    "sha256": "443661929eee8a27c79de7b4337836489d7b67e662c93c18dce3b7c4bed173d1",
+    "sha256": "7cddc03e00404e6f3a4180bb5ae00ebce5c05dfda26394fae9ae4e1b81b2579d",
     "bytes": 1705
   },
   {
@@ -96,12 +96,12 @@
   },
   {
     "path": "devices/unihertz/titan2elite/source-pins.json",
-    "sha256": "2b56516fc4601395cd8e3feadaf602b7b0af438d67f9174fcdf0b38f5ae666fe",
+    "sha256": "5df9d31fbe9a7b7c310ed629b0a7e2d0bab2b5c9962c9db01e4dffb033782c20",
     "bytes": 4184
   },
   {
     "path": "devices/unihertz/titan2elite/tests/test_unihertz_titan2elite.py",
-    "sha256": "6aea34d79af1afb9f456258bb5b771ab5e1ea201835fa0aa090dfe8f3a3daeab",
+    "sha256": "8cc5b10429046d716b067597fea58af29bd67a783cfdffbb7da30acf0a9b16a6",
     "bytes": 9921
   },
   {
@@ -10475,9 +10475,39 @@
     "bytes": 10943
   },
   {
+    "path": "patches/linux-mt6878/0065-drm-sysfb-simpledrm-carry-the-panel-refresh-rate-and.patch",
+    "sha256": "b430f29eda10520e963615ea91b86dcf513fdecf92849d5fd04ec2a96dd41817",
+    "bytes": 6769
+  },
+  {
+    "path": "patches/linux-mt6878/0066-soc-mediatek-titan2e-dsi-kick-switch-the-panel-refre.patch",
+    "sha256": "877060ba65870e804f32135f53881378d73e7685933c74242f870a51b9f92af9",
+    "bytes": 6757
+  },
+  {
+    "path": "patches/linux-mt6878/0067-arm64-dts-mediatek-titan2-elite-run-the-panel-at-120.patch",
+    "sha256": "4b0dd65ea65c48e67f318e825e3a4a35f57eb83d260a6e17d3c702d3563a759d",
+    "bytes": 2001
+  },
+  {
+    "path": "patches/linux-mt6878/0068-Input-focaltech-spi-read-8-bytes-per-touch-point.patch",
+    "sha256": "ef052f061f3aeebd93afcb48ba7506f81fc412cc8c5e752a6136c742af8be5f5",
+    "bytes": 1507
+  },
+  {
+    "path": "patches/linux-mt6878/0069-Input-focaltech-spi-read-only-the-points-a-report-co.patch",
+    "sha256": "f8c2769edd47deb10115c6b98dd12a109b412731cd5bf79ff9f74e91009cff37",
+    "bytes": 2782
+  },
+  {
+    "path": "patches/linux-mt6878/0070-Input-aw9523b-rescan-until-all-keys-are-up.patch",
+    "sha256": "44fc9c3220eeaa33cad2496474f35cd8a0edd4cecb437326caa4e1273e8b9a35",
+    "bytes": 6162
+  },
+  {
     "path": "patches/linux-mt6878/README.md",
-    "sha256": "e0dc3d2306151f8b372ca865429b63a5616db9495d8a8749e1957c749c72b4ef",
-    "bytes": 2612
+    "sha256": "69af91066a4fde3dcee0f23796a738e2954ed31022e67ae292d27c1c43beeca1",
+    "bytes": 3163
   },
   {
     "path": "patches/lpac/0004-profile-management-protected-selectors.patch",
@@ -11116,7 +11146,7 @@
   },
   {
     "path": "third-party-source-register.json",
-    "sha256": "57721c5318951723bf0593fbabd0703d0413cc6e15d100fe01686b77735cabd1",
+    "sha256": "b9a4d6d5438c2d5043d3d8d551d9303eb3ff3692605bc5ba555b6308ef934502",
     "bytes": 395294
   },
   {
