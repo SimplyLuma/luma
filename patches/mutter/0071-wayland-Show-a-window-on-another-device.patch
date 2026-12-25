@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 16:22:37 -0600
+Date: Fri, 25 Dec 2026 16:49:32 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -29,23 +29,23 @@ counter or pointer that is zero without a borrowed window.
  src/compositor/meta-shaped-texture.c          |   13 +
  src/core/constraints.c                        |   24 +
  src/core/window-private.h                     |    3 +
- src/core/window.c                             |    9 +-
+ src/core/window.c                             |   13 +-
  src/meson.build                               |   11 +
  src/tests/borrow-tests.c                      |  267 +++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1385 +++++++++++++++
+ src/tests/wayland-test-clients/borrow.c       | 1424 +++++++++++++++
  src/tests/wayland-test-clients/meson.build    |    3 +
  .../wayland-test-client-utils.c               |   10 +-
  src/wayland/meta-borrow-pen.c                 |  310 ++++
  src/wayland/meta-borrow-pen.h                 |   48 +
- src/wayland/meta-borrow-seat.c                | 1531 +++++++++++++++++
+ src/wayland/meta-borrow-seat.c                | 1533 +++++++++++++++++
  src/wayland/meta-borrow-seat.h                |  103 ++
  src/wayland/meta-borrow-surface.c             |  719 ++++++++
  src/wayland/meta-borrow-surface.h             |   50 +
- src/wayland/meta-borrow-text.c                |  414 +++++
+ src/wayland/meta-borrow-text.c                |  415 +++++
  src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1094 ++++++++++++
- src/wayland/meta-borrow.h                     |  117 ++
+ src/wayland/meta-borrow.c                     | 1147 ++++++++++++
+ src/wayland/meta-borrow.h                     |  118 ++
  src/wayland/meta-wayland-activation.c         |   22 +
  .../meta-wayland-color-representation.c       |   18 +
  .../meta-wayland-color-representation.h       |    4 +
@@ -75,7 +75,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 50 files changed, 6815 insertions(+), 18 deletions(-)
+ 50 files changed, 6913 insertions(+), 20 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-pen.c
@@ -183,7 +183,7 @@ index 505b340..4cadd60 100644
     * kept in size_hints.min_aspect and max_aspect, like an ICCCM aspect hint,
     * but applies to the frame rectangle less this fixed size (the client's
 diff --git a/src/core/window.c b/src/core/window.c
-index d749506..fd4f1d3 100644
+index d749506..216b97b 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -83,6 +83,7 @@
@@ -204,6 +204,24 @@ index d749506..fd4f1d3 100644
    return (meta_window_located_on_workspace (window, workspace) &&
            meta_window_showing_on_its_workspace (window));
  }
+@@ -6093,7 +6097,7 @@ meta_window_recalc_features (MetaWindow *window)
+   old_has_move_func = window->has_move_func;
+   old_has_resize_func = window->has_resize_func;
+   old_always_sticky = window->always_sticky;
+-  old_skip_taskbar = window->skip_taskbar;
++  old_skip_taskbar = meta_window_is_skip_taskbar (window);
+ 
+   /* Use MWM hints initially */
+   if (window->client_type == META_WINDOW_CLIENT_TYPE_X11)
+@@ -6246,7 +6250,7 @@ meta_window_recalc_features (MetaWindow *window)
+               window->skip_taskbar,
+               window->skip_pager);
+ 
+-  if (old_skip_taskbar != window->skip_taskbar)
++  if (old_skip_taskbar != meta_window_is_skip_taskbar (window))
+     g_object_notify_by_pspec (G_OBJECT (window), obj_props[PROP_SKIP_TASKBAR]);
+ 
+   if (old_always_sticky != window->always_sticky)
 @@ -6924,7 +6928,7 @@ meta_window_is_skip_taskbar (MetaWindow *window)
  {
    g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
@@ -549,10 +567,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..fdef31a
+index 0000000..18d1a7a
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1385 @@
+@@ -0,0 +1,1424 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -1464,6 +1482,43 @@ index 0000000..fdef31a
 +  WAIT (n_remotes == 1 && remotes[0].width == 500 && remotes[0].height == 400);
 +}
 +
++/* A window that has a dialog and a menu when it is taken, and an application
++ * that maximizes a window before it is shown. */
++static void
++taken_with_company (Remote *win)
++{
++  WaylandSurface *dialog, *big;
++
++  dialog = wayland_surface_new (app, "borrow-dialog", 90, 60, 0xff888888);
++  xdg_toplevel_set_parent (dialog->xdg_toplevel, app_surface->xdg_toplevel);
++  wl_surface_commit (dialog->wl_surface);
++  settle ();
++  luma_borrow_output_v1_attach_window (output, id_hi, id_lo, 500, 400);
++  n_remotes = 0;
++  WAIT (n_remotes == 2 && remotes[0].frames > 0 && remotes[1].frames > 0);
++  g_assert_cmpint (remotes[0].kind, ==, LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL);
++  g_assert_cmpint (remotes[1].kind, ==, LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (20), wl_fixed_from_int (30));
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++  settle ();
++  big = wayland_surface_new (app, "borrow-big", 120, 80, 0xff123456);
++  xdg_toplevel_set_maximized (big->xdg_toplevel);
++  wl_surface_commit (big->wl_surface);
++  WAIT (n_remotes == 3 && remotes[2].frames > 0 &&
++        remotes[2].ask == LUMA_BORROW_WINDOW_V1_ASK_MAXIMIZE + 1);
++  /* Gone before anybody heard of it. */
++  g_object_unref (wayland_surface_new (app, "borrow-never", 120, 80, 0xff123456));
++  g_clear_object (&big);
++  g_clear_object (&dialog);
++  WAIT (remotes[1].closed && remotes[2].closed);
++  g_assert_cmpint (n_remotes, ==, 3);
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300 && app_surface->height == 200);
++  settle ();
++}
++
 +static void
 +start_borrowd (void)
 +{
@@ -1911,6 +1966,8 @@ index 0000000..fdef31a
 +  test_driver_sync_point (other->test_driver, 5, NULL);
 +  wait_for_sync_event (other, 4);
 +
++  taken_with_company (win);
++
 +  /* luma-borrowd dies: nothing is lost. */
 +  attach (500, 400);
 +  wl_display_disconnect (borrowd->display);
@@ -2346,10 +2403,10 @@ index 0000000..16e909a
 +void meta_borrow_pen_leave (MetaBorrowPen *pen);
 diff --git a/src/wayland/meta-borrow-seat.c b/src/wayland/meta-borrow-seat.c
 new file mode 100644
-index 0000000..3c8d089
+index 0000000..8201d73
 --- /dev/null
 +++ b/src/wayland/meta-borrow-seat.c
-@@ -0,0 +1,1531 @@
+@@ -0,0 +1,1533 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -2542,7 +2599,9 @@ index 0000000..3c8d089
 +
 +      if (!serial)
 +        {
++          /* An application that has gone home opens its windows at home. */
 +          if (client && seat->input_client == client &&
++              meta_borrow_seat_for_client (client) == seat &&
 +              g_get_monotonic_time () - seat->input_time_us < ANSWER_US)
 +            return seat;
 +          continue;
@@ -4773,10 +4832,10 @@ index 0000000..2c64bf9
 +                                 uint32_t           order);
 diff --git a/src/wayland/meta-borrow-text.c b/src/wayland/meta-borrow-text.c
 new file mode 100644
-index 0000000..6acfa95
+index 0000000..4d72aeb
 --- /dev/null
 +++ b/src/wayland/meta-borrow-text.c
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,415 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -4971,7 +5030,8 @@ index 0000000..6acfa95
 +                                             text->state.purpose);
 +      if (!text->state.enabled)
 +        continue;
-+      if (changes & CHANGED_PLACE && window && window->borrow)
++      if (changes & CHANGED_PLACE && window && window->borrow &&
++          window->borrow->resource)
 +        luma_borrow_seat_v1_send_text_place (
 +          seat, window->borrow->resource,
 +          text->state.place.x - window->custom_frame_extents.left,
@@ -5248,10 +5308,10 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..393bf82
+index 0000000..cc4ac98
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
-@@ -0,0 +1,1094 @@
+@@ -0,0 +1,1147 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -5401,6 +5461,35 @@ index 0000000..393bf82
 +  luma_borrow_window_v1_send_idle_inhibit (bw->resource, inhibited);
 +}
 +
++static const struct luma_borrow_window_v1_interface window_interface;
++
++static void window_resource_destroyed (struct wl_resource *resource);
++
++/* libwayland takes the numbers of new objects in the order they were made, so
++ * an object is made when it is sent and not before. */
++static void
++introduce_window (MetaBorrowWindow   *bw,
++                  struct wl_resource *parent)
++{
++  uint64_t id = meta_window_get_id (bw->window);
++  uint32_t what;
++  GList *l;
++
++  bw->resource = wl_resource_create (wl_resource_get_client (bw->output->resource),
++                                     &luma_borrow_window_v1_interface, 1, 0);
++  wl_resource_set_implementation (bw->resource, &window_interface, bw,
++                                  window_resource_destroyed);
++  luma_borrow_output_v1_send_window (bw->output->resource, bw->resource,
++                                     id >> 32, (uint32_t) id, bw->kind, parent);
++  for (what = 0; what <= META_BORROW_ASK_ACTIVATE; what++)
++    if (bw->early_asks & 1 << what)
++      luma_borrow_window_v1_send_ask (bw->resource, what, 0);
++
++  for (l = bw->output->windows; l; l = l->next)
++    if (!((MetaBorrowWindow *) l->data)->resource)
++      meta_borrow_window_queue_export (l->data);
++}
++
 +static gboolean
 +export_window (gpointer user_data)
 +{
@@ -5417,20 +5506,18 @@ index 0000000..393bf82
 +  if (!surface || !meta_wayland_surface_get_buffer (surface))
 +    return G_SOURCE_REMOVE;
 +
-+  if (bw->frame == 0)
++  if (!bw->resource)
 +    {
-+      uint64_t id = meta_window_get_id (bw->window);
-+
 +      parent = meta_window_get_transient_for (bw->window);
++      if (parent && parent->borrow && !parent->borrow->resource)
++        return G_SOURCE_REMOVE; /* The parent comes first, and calls again. */
 +      if (bw->toplevel == bw && parent && parent->borrow)
 +        {
 +          bw->kind = LUMA_BORROW_WINDOW_V1_KIND_DIALOG;
 +          bw->toplevel = parent->borrow->toplevel;
 +        }
-+      luma_borrow_output_v1_send_window (bw->output->resource, bw->resource,
-+                                         id >> 32, (uint32_t) id, bw->kind,
-+                                         parent && parent->borrow
-+                                         ? parent->borrow->resource : NULL);
++      introduce_window (bw, parent && parent->borrow
++                            ? parent->borrow->resource : NULL);
 +      luma_borrow_window_v1_send_title (bw->resource,
 +                                        meta_window_get_title (bw->window) ?: "");
 +      luma_borrow_window_v1_send_app_id (bw->resource,
@@ -5574,7 +5661,10 @@ index 0000000..393bf82
 +
 +  if (!bw)
 +    return FALSE;
-+  luma_borrow_window_v1_send_ask (bw->resource, what, value);
++  if (bw->resource)
++    luma_borrow_window_v1_send_ask (bw->resource, what, value);
++  else
++    bw->early_asks |= 1 << what;
 +  return TRUE;
 +}
 +
@@ -5618,6 +5708,21 @@ index 0000000..393bf82
 +  META_WINDOW_GET_CLASS (window)->main_monitor_changed (window, window->monitor);
 +}
 +
++/* The only place that changes window->borrow, because meta_window_is_skip_taskbar()
++ * depends on it. The Shell counts the windows of an application by the
++ * notifications of skip-taskbar: each has to be a change, and no change may go
++ * without. A wrong count ends the Shell when the next application opens. */
++static void
++set_borrow (MetaWindow       *window,
++            MetaBorrowWindow *bw)
++{
++  gboolean before = meta_window_is_skip_taskbar (window);
++
++  window->borrow = bw;
++  if (meta_window_is_skip_taskbar (window) != before)
++    g_object_notify (G_OBJECT (window), "skip-taskbar");
++}
++
 +static void
 +detach_window (MetaBorrowWindow *bw)
 +{
@@ -5632,18 +5737,25 @@ index 0000000..393bf82
 +  g_clear_signal_handler (&bw->title_id, window);
 +  g_hash_table_remove_all (bw->surfaces);
 +  bw->window = NULL;
-+  window->borrow = NULL;
++  /* A window that ends does not appear in task lists for its last moment. */
++  if (window->unmanaging)
++    window->skip_taskbar = TRUE;
++  set_borrow (window, NULL);
 +  meta_window_uninhibit_suspend_state (window);
 +  meta_wayland_idle_inhibit_update ();
 +}
++
++static void borrow_window_free (MetaBorrowWindow *bw);
 +
 +static void
 +on_unmanaging (MetaWindow       *window,
 +               MetaBorrowWindow *bw)
 +{
 +  detach_window (bw);
-+  if (bw->frame)
++  if (bw->resource)
 +    luma_borrow_window_v1_send_closed (bw->resource);
++  else
++    borrow_window_free (bw); /* Nobody heard of it. */
 +}
 +
 +static void
@@ -5651,7 +5763,7 @@ index 0000000..393bf82
 +                  GParamSpec       *pspec,
 +                  MetaBorrowWindow *bw)
 +{
-+  if (bw->frame)
++  if (bw->resource)
 +    luma_borrow_window_v1_send_title (bw->resource,
 +                                      meta_window_get_title (window) ?: "");
 +}
@@ -5693,7 +5805,6 @@ index 0000000..393bf82
 +  update_geometry_scale (window);
 +  set_surfaces_scale (window);
 +  meta_window_update_visibility (window);
-+  g_object_notify (G_OBJECT (window), "skip-taskbar");
 +  if (toplevel)
 +    {
 +      MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
@@ -5778,7 +5889,12 @@ index 0000000..393bf82
 +static void
 +window_resource_destroyed (struct wl_resource *resource)
 +{
-+  MetaBorrowWindow *bw = wl_resource_get_user_data (resource);
++  borrow_window_free (wl_resource_get_user_data (resource));
++}
++
++static void
++borrow_window_free (MetaBorrowWindow *bw)
++{
 +  MetaBorrowOutput *output = bw->output;
 +  GList *l;
 +
@@ -5822,17 +5938,13 @@ index 0000000..393bf82
 +  bw->surfaces = g_hash_table_new_full (NULL, NULL, NULL,
 +                                        (GDestroyNotify) meta_borrow_surface_free);
 +  bw->seen = g_hash_table_new (NULL, NULL);
-+  bw->resource = wl_resource_create (wl_resource_get_client (output->resource),
-+                                     &luma_borrow_window_v1_interface, 1, 0);
-+  wl_resource_set_implementation (bw->resource, &window_interface, bw,
-+                                  window_resource_destroyed);
 +  bw->unmanaging_id = g_signal_connect (window, "unmanaging",
 +                                        G_CALLBACK (on_unmanaging), bw);
 +  bw->title_id = g_signal_connect (window, "notify::title",
 +                                   G_CALLBACK (on_title_changed), bw);
 +  output->windows = g_list_prepend (output->windows, bw);
 +
-+  window->borrow = bw;
++  set_borrow (window, bw);
 +  if (pixel_scale != 1)
 +    {
 +      MtkRectangle rect = bw->saved_rect;
@@ -5943,7 +6055,6 @@ index 0000000..393bf82
 +{
 +  attach_window (output, window, NULL, LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL);
 +  meta_window_update_visibility (window);
-+  g_object_notify (G_OBJECT (window), "skip-taskbar");
 +}
 +
 +/* The parent is named after the window was made, and before it is shown. */
@@ -5968,7 +6079,7 @@ index 0000000..393bf82
 +
 +  if (window->borrow)
 +    {
-+      if (window->borrow->frame)
++      if (window->borrow->resource)
 +        meta_borrow_window_ask (window, META_BORROW_ASK_ACTIVATE, 0);
 +      return TRUE;
 +    }
@@ -6031,7 +6142,6 @@ index 0000000..393bf82
 +  bw->height = CLAMP (height, 0, 32768);
 +  attach_existing_transients (bw);
 +  meta_window_update_visibility (window);
-+  g_object_notify (G_OBJECT (window), "skip-taskbar");
 +  send_configure (bw);
 +}
 +
@@ -6226,7 +6336,10 @@ index 0000000..393bf82
 +    {
 +      MetaBorrowWindow *bw = output->windows->data;
 +
-+      wl_resource_destroy (bw->resource);
++      if (bw->resource)
++        wl_resource_destroy (bw->resource);
++      else
++        borrow_window_free (bw);
 +    }
 +  if (display)
 +    g_clear_signal_handler (&output->window_created_id, display);
@@ -6348,10 +6461,10 @@ index 0000000..393bf82
 +}
 diff --git a/src/wayland/meta-borrow.h b/src/wayland/meta-borrow.h
 new file mode 100644
-index 0000000..16476be
+index 0000000..962dc33
 --- /dev/null
 +++ b/src/wayland/meta-borrow.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,118 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -6417,7 +6530,8 @@ index 0000000..16476be
 +{
 +  MetaBorrowOutput *output;
 +  MetaWindow *window; /* NULL once the application closed it */
-+  struct wl_resource *resource;
++  struct wl_resource *resource; /* NULL until the viewer is told */
++  uint32_t early_asks; /* asked for before that, 1 << MetaBorrowAsk */
 +  MetaBorrowWindow *toplevel; /* itself for a toplevel */
 +  unsigned int kind;
 +  unsigned int states;
