@@ -20,15 +20,18 @@ enum {
   OP_FLAT = 2,   /* u32 colour */
   OP_NEW = 3,    /* pixels */
   OP_DELTA = 4,  /* i16 dx, i16 dy: pixels, added to base bytewise */
-  OP_INDEX = 5,  /* u8 count - 1, colours, one byte a pixel */
+  OP_INDEX = 5,  /* u8 count, colours for the end of the slice's table; then its places, one byte a pixel */
   OP_SMOOTH = 6, /* bytes against their left and upper neighbours, by channel */
   OP_PHOTO = 7,  /* JPEG, in the strip of the slice */
+  OP_INDEX_NEW = 8, /* as OP_INDEX, with an empty table */
 };
 
 typedef void (*PoolJob) (void *data, int item, int worker);
 typedef struct Pool Pool;
 Pool *pool_new (int threads);
 void pool_free (Pool *pool);
+/* Otherwise with the first job that is worth it. */
+void pool_start (Pool *pool);
 int pool_size (const Pool *pool);
 void pool_run (Pool *pool, PoolJob job, void *data, int items);
 

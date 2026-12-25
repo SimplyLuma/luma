@@ -116,9 +116,12 @@ read_slice (LbpDecoder *d, Worker *w, Slice *slice)
 {
   const LbpTarget *to = &d->to, *base = d->base.pixels ? &d->base : NULL;
   int columns = (to->width + COLUMN - 1) / COLUMN, slice_rows = slice->y1 - slice->y0, strip_rows = 0, strip_at = 0;
-  /* Every row its own op with a full colour table is far beyond what an encoder writes. */
+  /* Every row its own op with new colours for all its pixels is far beyond what an encoder writes. */
   size_t most = 4 + (size_t) columns * (size_t) slice_rows * (3 + 4 + COLUMN * 4), length, ops_length;
   unsigned long long said;
+  /* Places without a colour are see-through. One more, so that a full table has an end to point at. */
+  uint8_t colours[257][4] = { { 0 } };
+  int n_colours = 0;
   In ops, body;
 
   said = ZSTD_getFrameContentSize (slice->zstd, slice->zstd_length);
@@ -153,9 +156,9 @@ read_slice (LbpDecoder *d, Worker *w, Slice *slice)
             case OP_SKIP: case OP_NEW: break;
             case OP_MOVE: case OP_FLAT: case OP_DELTA: if (!need (&ops, 4)) return LBP_ERROR_DATA; break;
             case OP_SMOOTH: if (!need (&ops, 1)) return LBP_ERROR_DATA; break;
-            case OP_INDEX:
+            case OP_INDEX: case OP_INDEX_NEW:
               count = need (&ops, 1);
-              if (!count || !need (&ops, ((size_t) *count + 1) * 4))
+              if (!count || !need (&ops, (size_t) *count * 4))
                 return LBP_ERROR_DATA;
               break;
             case OP_PHOTO:
@@ -236,14 +239,20 @@ read_slice (LbpDecoder *d, Worker *w, Slice *slice)
                 }
               break;
             case OP_INDEX:
+            case OP_INDEX_NEW:
               {
-                uint8_t colours[256][4] = { { 0 } };
                 const uint8_t *count = need (&ops, 1);
 
-                if (!count || !(arg = need (&ops, ((size_t) *count + 1) * 4)) ||
+                if (kind == OP_INDEX_NEW)
+                  {
+                    memset (colours, 0, sizeof colours);
+                    n_colours = 0;
+                  }
+                if (!count || n_colours + *count > 256 || !(arg = need (&ops, (size_t) *count * 4)) ||
                     !(in = need (&body, (size_t) width * (size_t) rows)))
                   return LBP_ERROR_DATA;
-                memcpy (colours, arg, ((size_t) *count + 1) * 4);
+                memcpy (colours[n_colours], arg, (size_t) *count * 4);
+                n_colours += *count;
                 for (int r = 0; r < rows; r++)
                   {
                     uint8_t *p = at (to, x, y + r);
@@ -394,6 +403,8 @@ lbp_decoder_new (int threads)
       if (!d->workers[i].zstd || !d->workers[i].jpeg)
         goto failed;
     }
+  /* Now: the caller may lock itself in later. */
+  pool_start (d->pool);
   return d;
 failed:
   lbp_decoder_free (d);

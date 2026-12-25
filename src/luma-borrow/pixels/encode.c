@@ -46,6 +46,8 @@ typedef struct
   Bytes ops, body;
   uint32_t colour_keys[1024], colours[256];
   uint16_t colour_index[1024];
+  int n_colours;
+  bool no_index;
 } Worker;
 
 typedef struct { int y0, y1; Bytes out; size_t zstd_length, jpeg_length; uint32_t photo, moved, fresh; } Slice;
@@ -77,6 +79,7 @@ struct LbpEncoder
   size_t *row_lossy;
   size_t *column_dirty;
   size_t *column_photo;
+  size_t *column_new;
 };
 
 static bool
@@ -183,9 +186,10 @@ free_picture (LbpEncoder *e)
   free (e->row_lossy);
   free (e->column_dirty);
   free (e->column_photo);
+  free (e->column_new);
   e->column = NULL;
   e->marks = NULL;
-  e->row_lossy = e->column_dirty = e->column_photo = NULL;
+  e->row_lossy = e->column_dirty = e->column_photo = e->column_new = NULL;
   for (int i = 0; i < pool_size (e->pool); i++)
     {
       free (e->workers[i].head);
@@ -221,7 +225,8 @@ set_size (LbpEncoder *e, int width, int height)
   e->row_lossy = calloc ((size_t) height, sizeof (size_t));
   e->column_dirty = calloc ((size_t) e->columns, sizeof (size_t));
   e->column_photo = calloc ((size_t) e->columns, sizeof (size_t));
-  if (!e->column || !e->marks || !e->row_lossy || !e->column_dirty || !e->column_photo)
+  e->column_new = calloc ((size_t) e->columns, sizeof (size_t));
+  if (!e->column_new || !e->column || !e->marks || !e->row_lossy || !e->column_dirty || !e->column_photo)
     goto failed;
   for (int i = 0; i < pool_size (e->pool); i++)
     {
@@ -423,10 +428,13 @@ match_length (const LbpEncoder *e, int c, int y, int dy)
 
   if (y + dy < 0)
     return 0;
-  while (y < end && !(cur->cell[(size_t) y * columns + (size_t) c] & CELL_SAME) &&
+  /* Through cells that did not change as well: the gaps between lines of text are no reason to stop. */
+  while (y < end &&
          cur->hash[(size_t) y * columns + (size_t) c] == base->hash[(size_t) (y + dy) * columns + (size_t) c] &&
          !memcmp (pixel (e, cur, c * COLUMN, y), pixel (e, base, c * COLUMN, y + dy), n))
     y++;
+  while (y > from && (cur->cell[(size_t) (y - 1) * columns + (size_t) c] & CELL_SAME))
+    y--;
   return y - from;
 }
 
@@ -482,7 +490,7 @@ job_column (void *data, int c, int worker_index)
 #define CELL(y) cell[(size_t) (y) * columns]
 #define HASH(s, y) (s)->hash[(size_t) (y) * columns + (size_t) c]
   column->n = 0;
-  e->column_photo[c] = 0;
+  e->column_photo[c] = e->column_new[c] = 0;
   for (int y = 0; y < height; y++)
     dirty += !(CELL (y) & CELL_SAME);
   e->column_dirty[c] = (size_t) dirty;
@@ -553,6 +561,8 @@ job_column (void *data, int c, int worker_index)
         for (int i = from; i < y; i++)
           CELL (i) = (CELL (i) & ~CELL_LOSSY) | (base->cell[(size_t) (i + run.dy) * columns + (size_t) c] & CELL_LOSSY);
       /* New rows in one run; a few flat rows among them are not worth their own. */
+      if (run.op == OP_NEW)
+        e->column_new[c] += (size_t) run.rows;
       if (run.op == OP_NEW || (run.op == OP_FLAT && run.rows < 4 && unmatched >= 0))
         {
           if (unmatched >= 0)
@@ -604,8 +614,16 @@ usual_move (const LbpEncoder *e)
 
 /* Pass 3, slices: write it down. */
 
+static void
+forget_colours (Worker *w)
+{
+  memset (w->colour_index, 0xff, sizeof w->colour_index);
+  w->n_colours = 0;
+}
+
+/* Place of a colour in the table of the slice; new ones go to its end. */
 static int
-colour_of (Worker *w, uint32_t v, int *n)
+colour_of (Worker *w, uint32_t v)
 {
   uint32_t k = (v * 2654435761u) >> 22;
 
@@ -613,12 +631,75 @@ colour_of (Worker *w, uint32_t v, int *n)
     k = (k + 1) & 1023;
   if (w->colour_index[k] != 0xffff)
     return w->colour_index[k];
-  if (*n == 256)
+  if (w->n_colours == 256)
     return -1;
   w->colour_keys[k] = v;
-  w->colour_index[k] = (uint16_t) *n;
-  w->colours[*n] = v;
-  return (*n)++;
+  w->colour_index[k] = (uint16_t) w->n_colours;
+  w->colours[w->n_colours] = v;
+  return w->n_colours++;
+}
+
+static void
+restore_colours (Worker *w, const uint32_t *colours, int n)
+{
+  forget_colours (w);
+  for (int i = 0; i < n; i++)
+    colour_of (w, colours[i]);
+}
+
+/* The rows as places in the table. False, and nothing happened, when they have too many colours. */
+static bool
+write_index (LbpEncoder *e, Worker *w, int c, int y, int rows, uint8_t *out)
+{
+  int width = column_width (e, c), before = w->n_colours, most = 64 + width * rows / 4, op = OP_INDEX;
+  uint32_t old[256];
+  uint8_t added;
+
+  memcpy (old, w->colours, (size_t) before * 4);
+
+retry:
+  for (int r = 0; r < rows; r++)
+    {
+      const uint8_t *p = pixel (e, e->cur, c * COLUMN, y + r);
+
+      for (int x = 0; x < width; x++, p += 4)
+        {
+          int k = colour_of (w, get32 (p));
+
+          if (k < 0 && op == OP_INDEX)
+            {
+              /* Full: once more with an empty table. */
+              op = OP_INDEX_NEW;
+              forget_colours (w);
+              goto retry;
+            }
+          if (k < 0 || w->n_colours - (op == OP_INDEX ? before : 0) > most)
+            {
+              restore_colours (w, old, before);
+              return false;
+            }
+          out[r * width + x] = (uint8_t) k;
+        }
+    }
+  if (w->n_colours - (op == OP_INDEX ? before : 0) == 256)
+    {
+      restore_colours (w, old, before);
+      return false;
+    }
+  if (op == OP_INDEX_NEW)
+    before = 0;
+  added = (uint8_t) (w->n_colours - before);
+  w->ops.data[w->ops.n - 3] = (uint8_t) op;
+  bytes_add (&w->ops, &added, 1);
+  for (int i = before; i < w->n_colours; i++)
+    {
+      uint8_t b[4];
+
+      put32 (b, w->colours[i]);
+      bytes_add (&w->ops, b, 4);
+    }
+  w->body.n += (size_t) (width * rows);
+  return true;
 }
 
 static void
@@ -665,16 +746,14 @@ count_wrong (const LbpEncoder *e, int c, int y, int rows, int dy, int stop)
 static void
 write_new (LbpEncoder *e, Worker *w, Slice *slice, int c, int y, int rows, int near_dy)
 {
-  int width = column_width (e, c), total = width * rows, colours = 0, edges = 0, wrong, dy = 0;
+  int width = column_width (e, c), total = width * rows, edges = 0, wrong, dy = 0;
   uint8_t *out;
-  bool index = true, opaque = true;
+  bool opaque = true;
 
   slice->fresh += (uint32_t) rows;
   put_op (&w->ops, OP_NEW, rows);
   if (!bytes_room (&w->body, (size_t) total * 4) || w->ops.failed)
     return;
-  out = w->body.data + w->body.n;
-  memset (w->colour_index, 0xff, sizeof w->colour_index);
   for (int r = 0; r < rows; r++)
     {
       const uint8_t *p = pixel (e, e->cur, c * COLUMN, y + r);
@@ -687,15 +766,6 @@ write_new (LbpEncoder *e, Worker *w, Slice *slice, int c, int y, int rows, int n
           edges += v != left;
           opaque &= p[3] == 255;
           left = v;
-          if (index)
-            {
-              int k = colour_of (w, v, &colours);
-
-              if (k < 0)
-                index = false;
-              else
-                *out++ = (uint8_t) k;
-            }
         }
     }
   if (e->base && !e->refine)
@@ -727,20 +797,10 @@ write_new (LbpEncoder *e, Worker *w, Slice *slice, int c, int y, int rows, int n
           return;
         }
     }
-  if (index && (colours <= 32 || colours * 8 < total))
-    {
-      uint8_t b[1 + 256 * 4];
-
-      w->ops.data[w->ops.n - 3] = OP_INDEX;
-      b[0] = (uint8_t) (colours - 1);
-      for (int i = 0; i < colours; i++)
-        put32 (b + 1 + i * 4, w->colours[i]);
-      bytes_add (&w->ops, b, 1 + (size_t) colours * 4);
-      w->body.n += (size_t) total;
-      return;
-    }
   out = w->body.data + w->body.n;
-  if (!index && edges > total * 2 / 3)
+  if (!w->no_index && write_index (e, w, c, y, rows, out))
+    return;
+  if (edges > total * 2 / 3)
     {
       uint8_t planes = opaque ? 3 : 4;
 
@@ -883,20 +943,16 @@ write_exact (LbpEncoder *e, Worker *w, Slice *slice, int c, int y, int rows)
     }
 }
 
+/* The commands of a slice into ops, what they need into body. */
 static void
-job_slice (void *data, int item, int worker_index)
+write_slice (LbpEncoder *e, Worker *w, Slice *slice, int *strip)
 {
-  LbpEncoder *e = data;
-  Worker *w = &e->workers[worker_index];
-  Slice *slice = &e->slices[item];
-  int strip = 0, level;
-  size_t length, bound;
-  uint8_t head[4];
+  uint8_t head[4] = { 0 };
 
-  slice->out.n = 0;
-  slice->zstd_length = slice->jpeg_length = 0;
+  *strip = 0;
   slice->photo = slice->moved = slice->fresh = 0;
   w->ops.n = w->body.n = 0;
+  forget_colours (w);
   bytes_add (&w->ops, head, 4);
   for (int c = 0; c < e->columns; c++)
     {
@@ -926,28 +982,64 @@ job_slice (void *data, int item, int worker_index)
           if (run->op == OP_SKIP && e->refine)
             write_exact (e, w, slice, c, y, rows);
           else
-            write_run (e, w, slice, c, run, y, rows, near_dy, &strip);
+            write_run (e, w, slice, c, run, y, rows, near_dy, strip);
         }
     }
-  if (w->ops.failed || w->body.failed)
-    {
-      slice->out.failed = true;
-      w->ops.failed = w->body.failed = false;
-      return;
-    }
-  put32 (w->ops.data, (uint32_t) (w->ops.n - 4));
-  length = w->ops.n + w->body.n;
+  if (!w->ops.failed)
+    put32 (w->ops.data, (uint32_t) (w->ops.n - 4));
+}
+
+/* ops and body, packed to the end of `out`. The new length of `out`; 0: no memory. */
+static size_t
+pack (Worker *w, Bytes *out)
+{
+  size_t length = w->ops.n + w->body.n, bound = ZSTD_compressBound (length);
+  int level = length < 128 * 1024 ? 6 : length < 1024 * 1024 ? 3 : 1;
+
   bytes_add (&w->ops, w->body.data, w->body.n);
-  bound = ZSTD_compressBound (length);
-  if (w->ops.failed || !bytes_room (&slice->out, bound))
+  if (w->ops.failed || w->body.failed || !bytes_room (out, bound))
     {
-      slice->out.failed = true;
-      w->ops.failed = false;
-      return;
+      w->ops.failed = w->body.failed = false;
+      return 0;
     }
-  level = length < 64 * 1024 ? 6 : length < 1024 * 1024 ? 3 : 1;
-  length = ZSTD_compressCCtx (w->zstd, slice->out.data, slice->out.size, w->ops.data, length, level);
-  if (ZSTD_isError (length))
+  length = ZSTD_compressCCtx (w->zstd, out->data + out->n, out->size - out->n, w->ops.data, length, level);
+  return ZSTD_isError (length) ? 0 : out->n + length;
+}
+
+static void
+job_slice (void *data, int item, int worker_index)
+{
+  LbpEncoder *e = data;
+  Worker *w = &e->workers[worker_index];
+  Slice *slice = &e->slices[item];
+  int strip = 0;
+  size_t length;
+  bool small;
+
+  slice->out.n = 0;
+  slice->zstd_length = slice->jpeg_length = 0;
+  w->no_index = false;
+  write_slice (e, w, slice, &strip);
+  small = w->body.n && w->ops.n + w->body.n < 128 * 1024 && !e->refine && !e->lossy;
+  length = pack (w, &slice->out);
+  if (length && small)
+    {
+      /* Packing is quick here: colour table or plain pixels, whichever is shorter. */
+      size_t first = length;
+
+      w->no_index = true;
+      write_slice (e, w, slice, &strip);
+      slice->out.n = first;
+      length = pack (w, &slice->out);
+      if (length && length - first < first)
+        {
+          memmove (slice->out.data, slice->out.data + first, length - first);
+          length -= first;
+        }
+      else
+        length = length ? first : 0;
+    }
+  if (!length)
     {
       slice->out.failed = true;
       return;
@@ -994,7 +1086,7 @@ int
 lbp_encoder_encode (LbpEncoder *e, const LbpPicture *p, LbpCoded *out)
 {
   Stored *newest = NULL, *newest_sent = NULL;
-  size_t dirty = 0, photo = 0, exact = 0, total, lossy = 0;
+  size_t dirty = 0, photo = 0, fresh = 0, exact = 0, total, lossy = 0;
   uint8_t *head;
 
   if (!e || !p || !out || !p->frame || p->quality < 0 || p->quality > 100)
@@ -1055,6 +1147,7 @@ lbp_encoder_encode (LbpEncoder *e, const LbpPicture *p, LbpCoded *out)
     {
       dirty += e->column_dirty[c];
       photo += e->column_photo[c];
+      fresh += e->column_new[c];
       if (e->column[c].size < 0)
         {
           e->column[c].size = e->column[c].n;
@@ -1069,7 +1162,8 @@ lbp_encoder_encode (LbpEncoder *e, const LbpPicture *p, LbpCoded *out)
   /* Photos need about 2 bytes a pixel exact, everything else next to nothing. */
   e->lossy = p->budget && !e->refine && photo * COLUMN * 2 > p->budget;
 
-  total = (dirty + exact) * COLUMN * 4;
+  /* Small frames in one piece: they are quick anyway and pack better. */
+  total = (fresh + exact + dirty / 16) * COLUMN * 4;
   e->n_slices = max_int (1, min_int (min_int (pool_size (e->pool) * 4, MAX_SLICES), (int) (total / (192 * 1024))));
   e->n_slices = min_int (e->n_slices, max_int (1, e->block_rows / 4));
   for (int i = 0; i < e->n_slices; i++)
