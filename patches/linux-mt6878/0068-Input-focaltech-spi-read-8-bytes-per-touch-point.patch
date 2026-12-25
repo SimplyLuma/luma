@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dippydocus <122271146+dippydocus@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:35:32 +0000
+Subject: [PATCH] Input: focaltech-spi: read 8 bytes per touch point
+
+The controller (chip 0x5572, firmware 0xf1) sends 8 bytes per touch point,
+not 6. The first point starts at the same offset either way, so one finger
+worked, but every further point was decoded from the wrong offset: the
+second finger was reported in slot 8 at x = 0, with its real x as y, and a
+third contact that did not exist came and went in slot 2 at y = 0.
+
+Use the right length, so that two-finger gestures work.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/input/touchscreen/focaltech-spi.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/touchscreen/focaltech-spi.c b/drivers/input/touchscreen/focaltech-spi.c
+index 6177bef05..e4cfc9d09 100644
+--- a/drivers/input/touchscreen/focaltech-spi.c
++++ b/drivers/input/touchscreen/focaltech-spi.c
+@@ -36,8 +36,8 @@
+ #define FTS_REG_FW_VER		0xa6
+ 
+ #define FTS_MAX_POINTS		10
+-#define FTS_POINT_LEN		6
+-/* Data from register 0x01: a 4-byte header ([1] low nibble = point count), then 6 bytes per point. */
++#define FTS_POINT_LEN		8
++/* Data from register 0x01: a 4-byte header ([1] low nibble = point count), then 8 bytes per point. */
+ #define FTS_HDR_POINTS		4
+ #define FTS_DATA_LEN		(FTS_HDR_POINTS + FTS_POINT_LEN * FTS_MAX_POINTS)
+ 
+-- 
+2.56.1
+
