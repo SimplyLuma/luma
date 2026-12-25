@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 16:02:13 -0600
+Date: Fri, 25 Dec 2026 16:07:26 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -44,7 +44,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-borrow-surface.h             |   43 +
  src/wayland/meta-borrow-text.c                |  414 +++++
  src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1073 ++++++++++++
+ src/wayland/meta-borrow.c                     | 1082 ++++++++++++
  src/wayland/meta-borrow.h                     |  117 ++
  src/wayland/meta-wayland-activation.c         |   22 +
  .../meta-wayland-color-representation.c       |   18 +
@@ -75,7 +75,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 50 files changed, 6707 insertions(+), 18 deletions(-)
+ 50 files changed, 6716 insertions(+), 18 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-pen.c
@@ -5161,10 +5161,10 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..1615369
+index 0000000..ece969b
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
-@@ -0,0 +1,1073 @@
+@@ -0,0 +1,1082 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -5722,6 +5722,7 @@ index 0000000..1615369
 +               unsigned int      kind)
 +{
 +  MetaBorrowWindow *bw = g_new0 (MetaBorrowWindow, 1);
++  int pixel_scale = meta_window_wayland_get_geometry_scale (window);
 +
 +  bw->output = output;
 +  bw->window = window;
@@ -5745,7 +5746,15 @@ index 0000000..1615369
 +  output->windows = g_list_prepend (output->windows, bw);
 +
 +  window->borrow = bw;
-+  update_geometry_scale (window);
++  if (pixel_scale != 1)
++    {
++      MtkRectangle rect = bw->saved_rect;
++
++      update_geometry_scale (window);
++      rect.width /= pixel_scale;
++      rect.height /= pixel_scale;
++      meta_window_config_set_rect (window->config, rect);
++    }
 +  meta_window_inhibit_suspend_state (window);
 +  meta_wayland_idle_inhibit_update ();
 +  meta_borrow_seat_prepare_client (output->seat, window);
