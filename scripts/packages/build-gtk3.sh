@@ -41,11 +41,8 @@ output_dir="$repo_root/build/packages/gtk3"
 mkdir -p "$cache_dir" "$output_dir"
 
 srpm="$cache_dir/$GTK3_SRPM"
-if [ ! -f "$srpm" ]; then
-  curl --fail --location --retry 3 --output "$srpm.partial" \
-    "https://dl.fedoraproject.org/pub/fedora/linux/updates/44/Everything/source/tree/Packages/g/$GTK3_SRPM"
-  mv "$srpm.partial" "$srpm"
-fi
+bash "$repo_root/scripts/packages/fetch-source-rpm.sh" \
+  "$srpm" "$GTK3_SRPM_SHA256" "$GTK3_SRPM_URL"
 
 printf '%s  %s\n' "$GTK3_SRPM_SHA256" "$srpm" |
   sha256sum --check --status || {
