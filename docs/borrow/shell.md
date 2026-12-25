@@ -51,7 +51,8 @@ On the host's `BorrowShell1`, for `luma-borrowd`:
 
 | Method | |
 |---|---|
-| `DragOut(device s) -> a{sv}` | The keys above, `x` and `y` where it went back to, `width` and `height` as it was under the pointer, and `grab_x grab_y d` (the pointer in the frame, 0 to 1), `radius i`, `scale d` (screen pixels for one unit). `device`: who asks, for the rule above |
+| `DragOut(device s) -> a{sv}` | The keys above, `x` and `y` where it went back to, from the corner of the primary screen, which is the one Hop shows, `width` and `height` as it was under the pointer, and `grab_x grab_y d` (the pointer in the frame, 0 to 1), `radius i`, `scale d` (screen pixels for one unit). `device`: who asks, for the rule above |
+| `Held(device s) -> held b` | Whether a window that could leave is being moved; the same rule, no side effect. For the hint at a full screen Hop's lower edge |
 | `DragPicture(window t) -> ay` | PNG of the frame. The viewer's `luma-borrowd` decodes it (memory safe, size checked), never the Shell |
 | `DragBack(window t, moving b)` | |
 
@@ -59,6 +60,6 @@ On the viewer's, for the owner of `org.projectluma.Hop`:
 
 | Method | |
 |---|---|
-| `PullOut(device s, options a{sv}) -> outcome s` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels; `touch b`; `push b`: Hop is full screen and the pointer at the lower edge, where the Shell waits for a push past it. The answer comes when it is over: `nothing` (go on as if nothing had been asked), `gone` (release the button there: here it was let go or taken back), `back` (the pointer is over the picture again with the button down, and the window moves on with it) |
+| `PullOut(device s, options a{sv}) -> outcome s` | `x y width height d`: the picture in the window (its surface's coordinates), `shown_x shown_y shown_width shown_height i`: the part of the screen it shows, in screen pixels; `touch b`; `push b`: Hop is full screen and the pointer near the lower edge; the Shell asks `Held`, shows the way and waits for a push past the edge. The answer comes when it is over: `nothing` (go on as if nothing had been asked), `gone` (release the button there: here it was let go or taken back), `back` (the pointer is over the picture again with the button down, and the window moves on with it) |
 
 Until the answer the viewer sends no release for that button, also when it loses the keyboard: the Shell has the pointer.

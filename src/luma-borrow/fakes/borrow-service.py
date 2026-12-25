@@ -77,6 +77,8 @@ class Fake:
                 got = self.host("DragOut", "s", "dev-surface")
                 reply = GLib.Variant("(a{sv})", (got.get_child_value(0).unpack() and {k: v for k, v in self.raw(got)} or {},)) if got else None
                 threading.Thread(target=self.fetch, args=(got,), daemon=True).start()
+            elif method == "Held":
+                reply = self.host("Held", "s", "dev-surface")
             elif method == "DragPicture":
                 for _ in range(200):
                     if args[1] in self.pictures:
@@ -176,7 +178,7 @@ class Fake:
             reply = GLib.Variant("(u)", (self.requests,))
             GLib.timeout_add(int(os.environ.get("BORROW_FAKE_DELAY", 0)), lambda *a: self.start(*a) and False, self.requests, device, window,
                              "borrowed" if method == "Borrow" else "lent", a[-1])
-        elif method in ("DragOut", "DragPicture", "DragBack"):
+        elif method in ("DragOut", "Held", "DragPicture", "DragBack"):
             threading.Thread(target=self.drag, args=(method, a[0], a, invocation), daemon=True).start()
             return
         elif method == "SetAllowed":

@@ -28,6 +28,7 @@ pub fn conversation() -> (Vec<Control>, Vec<Control>) {
         Control::Invite(Invite { request: 9, window: 7 }),
         Control::ListWindows(ListWindows { request: 10 }),
         Control::DragOut(DragOut { request: 11 }),
+        Control::Held(Held { request: 12 }),
         Control::DragBack(DragBack { window: 42, moving: true }),
         Control::PutAway(PutAway { session: SESSION }),
         Control::GiveBack(GiveBack { session: SESSION }),
@@ -58,6 +59,7 @@ pub fn conversation() -> (Vec<Control>, Vec<Control>) {
         Control::SessionState(SessionState { session: SESSION, state: State::Waiting, why: Why::PutAway, ..Default::default() }),
         Control::Windows(Windows { request: 10, windows: List::new(vec![Lendable { window: 42, session: SESSION, app_id: Text::new("org.projectluma.Notes"), title: Text::new("Groceries"), x: 10, y: 40, width: 1100, height: 720 }]).unwrap() }),
         Control::DragWindow(DragWindow { request: 11, window: 42, app_id: Text::new("org.projectluma.Notes"), title: Text::new("Groceries"), x: 10, y: 40, width: 1100, height: 720, grab_x: 32768, grab_y: 900, radius: 12, scale120: 240 }),
+        Control::HeldNow(HeldNow { request: 12, held: true }),
     ];
     (viewer, host)
 }

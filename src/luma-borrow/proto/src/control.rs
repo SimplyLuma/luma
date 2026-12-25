@@ -185,6 +185,8 @@ wire_struct! {
     /// The person pulls something over the edge of Hop: is it a window? Answered by DragWindow. Allowed before Granted: the
     /// host decides by its own live Hop session (wire.md, "The drag").
     DragOut { request: u32 }
+    /// Is a window being moved there now? Changes nothing, answered by HeldNow under the rule of DragOut.
+    Held { request: u32 }
     /// It stays there; `moving`: the pointer is over it again, with the button down.
     DragBack { window: u64, moving: bool }
 
@@ -193,6 +195,7 @@ wire_struct! {
     Windows { request: u32, windows: List<Lendable, 128> }
     /// In the host's stage coordinates. `session` is zero unless it is out already.
     Lendable { window: u64, session: SessionId, app_id: Text<128>, title: Text<128>, x: i32, y: i32, width: u32, height: u32 }
+    HeldNow { request: u32, held: bool }
     /// `window` 0: nothing is being moved. Else its picture follows by itself, on a stream PictureStream. x and y are where it
     /// went back to, the size is as it was in the hand, grab the pointer's place in it (65535 is the right or lower edge),
     /// `scale120` the screen's pixels for one unit.
@@ -214,12 +217,12 @@ wire_messages! {
         0x0201 => Prove, 0x0202 => Environment, 0x0203 => ListSessions, 0x0204 => Take,
         0x0205 => WindowConfigure, 0x0206 => WorkArea, 0x0207 => WindowClose, 0x0208 => FrameShown,
         0x0209 => Refresh, 0x020a => GiveBack, 0x020b => PutAway, 0x020c => Invite,
-        0x020d => ListWindows, 0x020e => DragOut, 0x020f => DragBack,
+        0x020d => ListWindows, 0x020e => DragOut, 0x020f => DragBack, 0x0210 => Held,
         0x0301 => Granted, 0x0302 => Sessions, 0x0303 => Shown, 0x0304 => Failed,
         0x0305 => WindowOpen, 0x0306 => WindowTitle, 0x0307 => WindowLimits, 0x0308 => WindowAsk,
         0x0309 => WindowClosed, 0x030a => WindowState, 0x030b => Cursor, 0x030c => Drag,
         0x030d => SessionState, 0x030e => CursorPicture, 0x030f => TextInput, 0x0310 => TextAround,
-        0x0311 => WindowAwake, 0x0312 => Windows, 0x0313 => DragWindow,
+        0x0311 => WindowAwake, 0x0312 => Windows, 0x0313 => DragWindow, 0x0314 => HeldNow,
     }
 }
 
