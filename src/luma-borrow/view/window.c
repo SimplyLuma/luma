@@ -18,7 +18,7 @@ enum { ACTIVATED = 1, MAXIMIZED = 2, FULLSCREEN = 4, TILED_LEFT = 8, TILED_RIGHT
 /* A window nobody sees gets no frame callbacks. The host is told now and then, so it does not think we are gone. */
 #define HIDDEN_US 1000000
 /* An app may refuse a size. Then the compositor is answered with what there is. */
-#define ANSWER_US 500000
+#define ANSWER_US 3000000
 
 static void show_if_complete (Window *w);
 
