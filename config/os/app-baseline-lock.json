@@ -99,7 +99,12 @@
         "x86_64": "643839e262b7fd8b944681bf1a1f1fc25d433a6be0215f6dcfab482a831f8800"
       },
       "source_sha256": "f0b04a8151fd9f3b70443c5d0ee5a69ca7cb413d838d57a9e207976a16438bc4",
-      "version": "0.68.0"
+      "version": "0.68.0",
+      "pending": {
+        "reason": "Connect asks for the account when its relay page opens (application.py); the installed app works unchanged with the new service. Rebuild and reseal in the next app round",
+        "expires": "2027-01-05",
+        "source_sha256": "8fc6ef8eb06c77ded701929ee08bbcf715498191b6f46f37e065e8987c14f18e"
+      }
     },
     "org.projectluma.Contacts": {
       "commits": {

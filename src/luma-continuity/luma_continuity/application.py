@@ -1563,6 +1563,8 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         toolbar=Adw.ToolbarView();toolbar.add_top_bar(Adw.HeaderBar());toolbar.set_content(holder);dialog.set_child(toolbar)
         self.relay_refresh=fill
         dialog.connect('closed',lambda *_:setattr(self,'relay_refresh',None))
+        # The account and its computers are read rarely in the background: ask now that they are shown.
+        if self.proxy:self.proxy.call('Refresh',None,Gio.DBusCallFlags.NONE,5000,None,None)
         dialog.present(self)
 
     def _message_devices(self, page, ready):
