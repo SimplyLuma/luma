@@ -109,6 +109,18 @@ gboolean luma_hop_remote_view_get_clipboard_shared(LumaHopRemoteView *self);
  * clipboard sharing off. Emits "files-offered" (guint n_files = the number of items given). */
 void luma_hop_remote_view_send_files(LumaHopRemoteView *self, GListModel *files);
 
+/* A drag that leaves the picture ("pulled-out", docs/borrow/shell.md). Whoever answers the signal asks elsewhere
+ * whether a window is being moved and says here how it ended. Until then the held button stays down on the host,
+ * whatever happens to the pointer and the keyboard here. */
+typedef enum {
+  LUMA_HOP_PULL_NOTHING,       /* nothing to pull: the drag goes on as it was */
+  LUMA_HOP_PULL_GONE,          /* over: the button comes up on the host */
+  LUMA_HOP_PULL_BACK,          /* the pointer is over the picture again with the button down */
+} LumaHopPullEnd;
+void luma_hop_remote_view_pull_ended(LumaHopRemoteView *self, LumaHopPullEnd end);
+/* What is drawn where: @drawn in widget coordinates, @shown the part of the desktop it shows, in remote pixels. */
+void luma_hop_remote_view_get_picture(LumaHopRemoteView *self, graphene_rect_t *drawn, GdkRectangle *shown);
+
 void luma_hop_remote_view_send_keys(LumaHopRemoteView *self, LumaHopSpecialKeys keys);
 
 /* STALLED: the transport received nothing for 2 s. gnome-remote-desktop sends network auto-detect RTT requests
@@ -118,6 +130,8 @@ void luma_hop_remote_view_send_keys(LumaHopRemoteView *self, LumaHopSpecialKeys 
  * Signals:
  *   "disconnected" (int reason = LumaHopEndReason, const char *detail = FreeRDP's error name and text)
  *   "files-offered" (guint n_files)
+ *   "pulled-out" (gboolean touch, gboolean push): the left button or one finger went down in the picture and is now
+ *     PULL_OUT px outside it; push: full screen, and the pointer is at the lower edge. Answered with luma_hop_remote_view_pull_ended(); without a handler the drag goes on at the picture's rim.
  * Properties: state, desktop-width, desktop-height, shown-width, shown-height, n-monitors, focused-monitor, fit,
  *   dynamic-resolution, input-mode, clipboard-shared. */
 

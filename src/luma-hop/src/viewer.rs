@@ -372,6 +372,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>, 
         let hop = is_hop_viewer(&client);
         let mut cmd = client_command(&client, &sock, &creds.0, &creds.2, &peer.name, &peer.class,
                                      ctl.as_ref().map(|c| c.id.as_str()), &opts.extra);
+        if hop { cmd.env("LUMA_HOP_DEVICE", &peer.device); }
         let mut c = cmd.spawn().map_err(|e| format!("{client}: {e}"))?;
         let mut stdin = c.stdin.take().unwrap();
         stdin.write_all(format!("{}\n", creds.1).as_bytes()).await.map_err(|e| e.to_string())?;
