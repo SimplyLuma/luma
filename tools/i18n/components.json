@@ -61,7 +61,6 @@
         "shell/cc-luma-preferences.c",
         "shell/cc-luma-privacy.c",
         "shell/cc-luma-properties.c",
-        "shell/cc-luma-rows.c",
         "shell/cc-luma-search-locations.c",
         "shell/cc-luma-services.c",
         "shell/cc-luma-shell.c",
@@ -86,7 +85,6 @@
         "shell/cc-luma-view-sync.c",
         "shell/cc-luma-view-system.c",
         "shell/cc-luma-view-tv.c",
-        "shell/cc-luma-view.c",
         "shell/luma-live-conn-probe.c"
       ]
     },

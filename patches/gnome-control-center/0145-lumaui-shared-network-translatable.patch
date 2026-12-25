@@ -1,0 +1,765 @@
+From 017d879c1f4a8153f47c908979fc3b3c35c6d2f7 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:57:52 +0100
+Subject: [PATCH] Settings: mark Wi-Fi, Network and shared text
+
+---
+ shell/cc-luma-rows.c |  37 +++----
+ shell/cc-luma-view.c | 237 ++++++++++++++++++++++---------------------
+ 2 files changed, 143 insertions(+), 131 deletions(-)
+
+diff --git a/shell/cc-luma-rows.c b/shell/cc-luma-rows.c
+index c5e9986..6cc46a7 100644
+--- a/shell/cc-luma-rows.c
++++ b/shell/cc-luma-rows.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
++#include <glib/gi18n.h>
+ #include <math.h>
+ 
+ GtkWidget *cf_text (const char *text, const char *cls)
+@@ -61,13 +62,13 @@ static const char *parent_of (View *v, const char **parent_title)
+     }
+   if (g_str_has_prefix (v->page, "app:") || g_str_equal (v->page, "all-files")) parent = "apps";
+   /* Sync sits under the Luma account, which it calls Luma Connect (mockups/connect-sync). */
+-  if (g_strcmp0 (v->page, "sync") == 0) { *parent_title = "Luma Connect"; return "me"; }
+-  if (v->live_lock || v->live_permission) { *parent_title = "Privacy & Security"; return "privacy"; }
++  if (g_strcmp0 (v->page, "sync") == 0) { *parent_title = "Luma Connect"; return "me"; } /* i18n: ignore */
++  if (v->live_lock || v->live_permission) { *parent_title = N_("Privacy & Security"); return "privacy"; }
+   for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
+     {
+       JsonObject *page = json_array_get_object_element (pages, i);
+       if (g_str_equal (json_object_get_string_member (page, "id"), parent))
+-        *parent_title = json_object_get_string_member_with_default (page, "title", NULL);
++        *parent_title = json_object_get_string_member_with_default (page, "title", NULL); /* English: _() where it shows */
+     }
+   return *parent_title ? parent : NULL;
+ }
+@@ -113,14 +114,14 @@ static void spill_allocate (GtkWidget *w, int width, int height, int baseline)
+ /* TV posture: a page the island lists takes the TV mockup's title and one line
+  * (luma-tv-settings.html); a desktop, tablet or phone keeps the page's own words. */
+ static const struct { const char *page, *title, *meta; } tv_heads[] = {
+-  { "wifi", "Wi‑Fi", "The network this TV is on." },
+-  { "bluetooth", "Bluetooth", "Remotes, controllers and headphones." },
+-  { "displays", "Display", "The picture on this TV." },
+-  { "sound", "Sound", "Where sound goes, and how loud." },
+-  { "appearance", "Appearance", "Wallpaper, accent and text." },
+-  { "apps", "Apps", "What’s installed on this TV." },
+-  { "a11y", "Accessibility", "Make the TV easier to see, hear and use." },
+-  { "about", "About", "This TV." },
++  { "wifi", N_("Wi‑Fi"), N_("The network this TV is on.") },
++  { "bluetooth", N_("Bluetooth"), N_("Remotes, controllers and headphones.") },
++  { "displays", N_("Display"), N_("The picture on this TV.") },
++  { "sound", N_("Sound"), N_("Where sound goes, and how loud.") },
++  { "appearance", N_("Appearance"), N_("Wallpaper, accent and text.") },
++  { "apps", N_("Apps"), N_("What’s installed on this TV.") },
++  { "a11y", N_("Accessibility"), N_("Make the TV easier to see, hear and use.") },
++  { "about", N_("About"), N_("This TV.") },
+ };
+ 
+ GtkLabel *cf_header (View *v, const char *title, const char *meta, GtkWidget *top)
+@@ -131,8 +132,8 @@ GtkLabel *cf_header (View *v, const char *title, const char *meta, GtkWidget *to
+   for (guint i = 0; !parent && v->page && luma_ui_tv_posture () && i < G_N_ELEMENTS (tv_heads); i++)
+     if (g_str_equal (v->page, tv_heads[i].page))
+       {
+-        title = tv_heads[i].title;
+-        meta = tv_heads[i].meta;
++        title = _(tv_heads[i].title);
++        meta = _(tv_heads[i].meta);
+         tv_words = TRUE;
+       }
+   GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+@@ -173,7 +174,7 @@ GtkLabel *cf_header (View *v, const char *title, const char *meta, GtkWidget *to
+       GtkWidget *back = gtk_button_new ();
+       GtkWidget *content = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
+       gtk_box_append (GTK_BOX (content), luma_ui_icon_new ("chevron-left"));
+-      gtk_box_append (GTK_BOX (content), cf_text (parent_title, NULL));
++      gtk_box_append (GTK_BOX (content), cf_text (_(parent_title), NULL));
+       gtk_button_set_child (GTK_BUTTON (back), content);
+       gtk_widget_add_css_class (back, "cf-back");
+       gtk_widget_set_halign (back, GTK_ALIGN_START);
+@@ -240,8 +241,8 @@ static GtkWidget *switch_button (View *v, const char *key, const char *label, co
+ 
+ GtkWidget *cf_top_switch (View *v, const char *key)
+ {
+-  GtkWidget *button = switch_button (v, key, "Turn on or off", "cf-top");
+-  gtk_widget_set_tooltip_text (button, "Turn on or off");
++  GtkWidget *button = switch_button (v, key, _("Turn on or off"), "cf-top");
++  gtk_widget_set_tooltip_text (button, _("Turn on or off"));
+   GtkWidget *visual = g_object_get_data (G_OBJECT (button), "cf-switch");
+   gtk_button_set_child (GTK_BUTTON (button), visual);
+   return button;
+@@ -701,7 +702,7 @@ static void copy_clicked (GtkButton *button, GtkWidget *root)
+ {
+   const char *value = g_object_get_data (G_OBJECT (button), "cf-copy");
+   gdk_clipboard_set_text (gtk_widget_get_clipboard (root), value);
+-  luma_toast_show (root, "Copied", "copied");
++  luma_toast_show (root, _("Copied"), "copied");
+ }
+ 
+ GtkWidget *cf_vl (View *v, GtkBox *card, const char *title, const char *value, const char *subtitle,
+@@ -711,7 +712,7 @@ GtkWidget *cf_vl (View *v, GtkBox *card, const char *title, const char *value, c
+   gtk_box_append (GTK_BOX (trail), cf_value (value, mono));
+   if (copy)
+     {
+-      GtkWidget *button = luma_icon_button_new ("copy", "Copy");
++      GtkWidget *button = luma_icon_button_new ("copy", _("Copy"));
+       luma_icon_button_set_size (GTK_BUTTON (button), "row");
+       gtk_widget_add_css_class (button, "cf-copy");
+       g_object_set_data_full (G_OBJECT (button), "cf-copy", g_strdup (copy), g_free);
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index a9d34d1..02a4264 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -115,26 +115,26 @@ static void go_to (GtkWidget *root, const char *target)
+   if (v->router && v->router (v->root, target, v->router_data)) return;
+   if (v->live_lock || v->live_permission) {
+     if (!g_str_equal (target, v->page)) {
+-      g_autoptr(GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Live Settings backend is not connected for page: %s", target);
++      g_autoptr(GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Live Settings backend is not connected for page: %s", target); /* i18n: ignore */
+       cc_luma_view_report_error (v, error);
+     }
+     return;
+   }
+   if (v->search_locations && !g_str_equal (target, "search-places")) {
+     g_autoptr(GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-      "Live Settings backend is not connected for page: %s", target);
++      "Live Settings backend is not connected for page: %s", target); /* i18n: ignore */
+     cc_luma_view_report_error (v, error);
+     return;
+   }
+   if (!page_supported (target))
+     {
+       g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-        "Settings page is not ported yet: %s", target);
++        "Settings page is not ported yet: %s", target); /* i18n: ignore */
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+   if (!page_valid (v->model, target)) {
+-    g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", target);
++    g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", target); /* i18n: ignore */
+     cc_luma_view_report_error (v, error); return;
+   }
+   g_free (v->page);
+@@ -276,12 +276,12 @@ static void pick_selected (GSimpleAction *action, GVariant *parameter, GtkWidget
+   g_variant_get (parameter, "(&s&s)", &key, &value);
+   if (action && !pick_offered (v, key, value))
+     {
+-      g_autoptr (GError) refused = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "“%s” isn’t one of this page’s choices", value);
++      g_autoptr (GError) refused = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "“%s” isn’t one of this page’s choices", value); /* i18n: ignore */
+       cc_luma_view_report_error (v, refused);
+       return;
+     }
+   if (v->live_permission) {
+-    g_autoptr(GError) unsupported = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This picker has no native permission owner");
++    g_autoptr(GError) unsupported = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This picker has no native permission owner"); /* i18n: ignore */
+     cc_luma_view_report_error (v, unsupported); return;
+   }
+   if (v->live_lock) { cc_luma_live_lock_pick (v, key, value); return; }
+@@ -297,7 +297,7 @@ static void pick_selected (GSimpleAction *action, GVariant *parameter, GtkWidget
+     json_node_set_string (n, value);
+     if (own && cc_luma_a11y_set (v->model, key, n, &error)) cc_luma_view_queue_refresh (v);
+     else {
+-      if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "This picker does not belong to the current accessibility page");
++      if (!error) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "This picker does not belong to the current accessibility page"); /* i18n: ignore */
+       cc_luma_view_report_error (v, error);
+     }
+     return;
+@@ -364,7 +364,7 @@ static void open_picker (GtkButton *button, GtkWidget *root)
+   GtkWidget *menu = luma_floating_menu_new (pick->key);
+   luma_floating_menu_set_picker (LUMA_FLOATING_MENU (menu), TRUE); /* v70 .cfpop: under the picker, the choice checked */
+   if (g_strv_length (pick->choices) / 2 >= 15) /* a long list (time zones, languages) can be searched */
+-    luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), "Search");
++    luma_floating_menu_set_search (LUMA_FLOATING_MENU (menu), _("Search"));
+   for (guint i = 0; pick->choices[i]; i += 2)
+     {
+       g_autoptr(GVariant) target = g_variant_ref_sink (g_variant_new ("(ssst)", pick->key, pick->choices[i], pick->page, pick->generation));
+@@ -468,7 +468,7 @@ static void forget_undone (LumaToast *toast, GtkWidget *root)
+   g_autoptr (GError) error = NULL;
+   if (!v || !undo) return;
+   if (cc_luma_network_undo_restore (undo, &error))
+-    { cc_luma_view_queue_refresh (v); luma_toast_show (root, "Network restored", "undone"); }
++    { cc_luma_view_queue_refresh (v); luma_toast_show (root, _("Network restored"), "undone"); }
+   else luma_toast_show (root, error->message, "error");
+ }
+ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+@@ -493,7 +493,7 @@ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, G
+   if (g_str_equal (v->page, "wifi-net"))
+     { g_free (v->page); v->page = g_strdup ("wifi"); }
+   cc_luma_view_queue_refresh (v);
+-  LumaToast *toast = luma_toast_show_with_undo (v->root, "Network forgotten", "deleted");
++  LumaToast *toast = luma_toast_show_with_undo (v->root, _("Network forgotten"), "deleted");
+   g_object_set_data_full (G_OBJECT (toast), "cf-undo", undo, (GDestroyNotify) cc_luma_network_undo_free);
+   g_signal_connect_object (toast, "undo", G_CALLBACK (forget_undone), v->root, 0);
+ }
+@@ -502,16 +502,16 @@ static void forget_clicked (GtkButton *button, GtkWidget *root)
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v || (!cc_luma_fixture_key_verified (v->model, "CFKNOWN.forget") && cc_luma_view_delegated (v))) return;
+   const char *name = g_object_get_data (G_OBJECT (button), "cf-network");
+-  g_autofree char *title = g_strdup_printf ("Forget %s?", name);
++  g_autofree char *title = g_strdup_printf (_("Forget %s?"), name);
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "This computer won’t join it on its own any more, and the password is removed.", "Forget", "trash-2", NULL);
++    _("This computer won’t join it on its own any more, and the password is removed."), _("Forget"), "trash-2", NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cf-network", g_strdup (name), g_free);
+   /* Disconnect if the view disappears while the window modal remains open. */
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (forget_confirmed), v->root, 0);
+ }
+ static GtkWidget *forget_button (View *v, const char *name)
+ {
+-  GtkWidget *button = cf_button ("Forget", NULL, FALSE);
++  GtkWidget *button = cf_button (_("Forget"), NULL, FALSE);
+   g_object_set_data_full (G_OBJECT (button), "cf-network", g_strdup (name), g_free);
+   g_signal_connect_object (button, "clicked", G_CALLBACK (forget_clicked), v->root, 0);
+   return button;
+@@ -526,11 +526,11 @@ static GtkWidget *nav_row (View *v, GtkBox *rows, const char *title, const char
+   gtk_box_append (rows, r);
+   return r;
+ }
+-static const char * const duration_choices[] = { "4", "4 seconds", "6", "6 seconds", "10", "10 seconds", "0", "Until dismissed", NULL };
+-static const char * const hiding_choices[] = { "never", "Never", "touch", "When a window touches it", "always", "Until you point at it", NULL };
+-static const char * const metered_choices[] = { "auto", "Automatic", "yes", "Yes", "no", "No", NULL };
+-static const char * const band_choices[] = { "auto", "Automatic", "5", "5 GHz", "2", "2.4 GHz", NULL };
+-static const char * const proxy_choices[] = { "off", "Off", "auto", "Automatic", "manual", "Manual", NULL };
++static const char * const duration_choices[] = { "4", "4 seconds", "6", "6 seconds", "10", "10 seconds", "0", "Until dismissed", NULL }; /* i18n: ignore */
++static const char * const hiding_choices[] = { "never", "Never", "touch", "When a window touches it", "always", "Until you point at it", NULL }; /* i18n: ignore */
++static const char * const metered_choices[] = { "auto", N_("Automatic"), "yes", N_("Yes"), "no", N_("No"), NULL };
++static const char * const band_choices[] = { "auto", N_("Automatic"), "5", "5 GHz", "2", "2.4 GHz", NULL };
++static const char * const proxy_choices[] = { "off", N_("Off"), "auto", N_("Automatic"), "manual", N_("Manual"), NULL };
+ static gboolean picker_value_allowed (const char *key, const char *value)
+ {
+   const char * const *choices = g_str_equal (key, "metered") ? metered_choices :
+@@ -540,13 +540,19 @@ static gboolean picker_value_allowed (const char *key, const char *value)
+     if (g_str_equal (value, choices[i])) return TRUE;
+   return FALSE;
+ }
++static GtkWidget *choice_row (View *v, GtkBox *card, const char *key, const char *title, const char *subtitle, const char * const *choices)
++{
++  const char *shown[9] = { NULL }; /* the value as it is, its name translated */
++  for (guint i = 0; choices[i]; i++) shown[i] = i % 2 ? _(choices[i]) : choices[i];
++  return cf_pk (v, card, key, title, subtitle, shown);
++}
+ void cc_luma_view_header (View *v, const char *title, const char *subtitle, const char *switch_key)
+ {
+   GtkWidget *top = NULL;
+   if (switch_key && g_str_equal (switch_key, "dnd"))
+     {
+       top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+-      gtk_box_append (GTK_BOX (top), cf_text ("Do Not Disturb", "cf-topl"));
++      gtk_box_append (GTK_BOX (top), cf_text (_("Do Not Disturb"), "cf-topl"));
+       gtk_box_append (GTK_BOX (top), cf_top_switch (v, switch_key));
+     }
+   else if (switch_key)
+@@ -604,25 +610,25 @@ static void hidden_joined (LumaBarItem *action, GtkWidget *root)
+       GtkWidget *name = named_widget (GTK_WIDGET (v->center), "cf-hidden-name");
+       GtkWidget *password = named_widget (GTK_WIDGET (v->center), "cf-hidden-password");
+       const char *text = name ? gtk_editable_get_text (GTK_EDITABLE (name)) : "";
+-      if (!*text) { luma_toast_show (root, "Type the network’s name", "error"); return; }
++      if (!*text) { luma_toast_show (root, _("Type the network’s name"), "error"); return; }
+       if (!live_join (v, text, password ? gtk_editable_get_text (GTK_EDITABLE (password)) : "", TRUE)) return;
+     }
+   luma_action_center_hide_bar (v->center);
+-  luma_toast_show (root, "Looking for the network…", "done");
++  luma_toast_show (root, _("Looking for the network…"), "done");
+ }
+ static void hidden_clicked (GtkButton *button, View *v)
+ {
+   if (button && !cc_luma_fixture_key_verified (v->model, "CFNETS.join") && cc_luma_view_delegated (v)) return;
+-  LumaActionEditor *editor = new_editor (v, "Join a hidden network", "wifi", "Type its name exactly as it was set up.", "Cancel");
++  LumaActionEditor *editor = new_editor (v, _("Join a hidden network"), "wifi", _("Type its name exactly as it was set up."), _("Cancel"));
+   GtkWidget *name = gtk_entry_new (), *password = gtk_entry_new ();
+-  gtk_entry_set_placeholder_text (GTK_ENTRY (name), "Type here");
+-  gtk_entry_set_placeholder_text (GTK_ENTRY (password), "Required");
++  gtk_entry_set_placeholder_text (GTK_ENTRY (name), _("Type here"));
++  gtk_entry_set_placeholder_text (GTK_ENTRY (password), _("Required"));
+   gtk_entry_set_visibility (GTK_ENTRY (password), FALSE);
+   gtk_widget_set_name (name, "cf-hidden-name");
+   gtk_widget_set_name (password, "cf-hidden-password");
+-  luma_action_editor_add_field (editor, "Network name", name);
+-  luma_action_editor_add_field (editor, "Password", password);
+-  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action (NULL, "Join", NULL);
++  luma_action_editor_add_field (editor, _("Network name"), name);
++  luma_action_editor_add_field (editor, _("Password"), password);
++  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action (NULL, _("Join"), NULL);
+   luma_bar_item_set_primary (primary, TRUE);
+   g_signal_connect_object (primary, "activated", G_CALLBACK (hidden_joined), v->root, 0);
+   luma_action_editor_set_primary (editor, primary);
+@@ -638,16 +644,16 @@ static void share_clicked (GtkButton *button, View *v)
+   JsonObject *data = cc_luma_fixture_get_data (v->model);
+   JsonObject *wifi_data = json_object_get_object_member (data, "CFWIFI");
+   JsonObject *codes = json_object_get_object_member (wifi_data, "share_codes");
+-  const char *name = *cc_luma_view_text (v, "net") ? cc_luma_view_text (v, "net") : "Studio North";
++  const char *name = *cc_luma_view_text (v, "net") ? cc_luma_view_text (v, "net") : "Studio North"; /* i18n: ignore */
+   const char *svg = json_object_get_string_member (codes, name);
+   g_autoptr (GError) error = NULL;
+   if (!svg || !*svg)
+-    { luma_toast_show (v->root, "This network’s password isn’t available to share", "error"); return; }
++    { luma_toast_show (v->root, _("This network’s password isn’t available to share"), "error"); return; }
+   g_autoptr (GInputStream) stream = g_memory_input_stream_new_from_data (svg, strlen (svg), NULL);
+   g_autoptr (GdkPixbuf) pixbuf = gdk_pixbuf_new_from_stream_at_scale (stream, 180, 180, TRUE, NULL, &error);
+   if (!pixbuf) { luma_toast_show (v->root, error->message, "error"); return; }
+-  g_autofree char *title = g_strdup_printf ("Join %s", name);
+-  LumaActionEditor *editor = new_editor (v, title, "qr-code", "Point a phone’s camera at the code.", NULL);
++  g_autofree char *title = g_strdup_printf (_("Join %s"), name);
++  LumaActionEditor *editor = new_editor (v, title, "qr-code", _("Point a phone’s camera at the code."), NULL);
+   /* v70 .cflacb + .cfqrw.big: the code, 20 below it the words. */
+   GtkWidget *body = gtk_box_new (GTK_ORIENTATION_VERTICAL, 20);
+   gtk_widget_set_margin_top (body, 20);    /* .cflacb 14 + .cfqrw.big 6 */
+@@ -661,7 +667,7 @@ static void share_clicked (GtkButton *button, View *v)
+   gtk_widget_set_name (picture, "cf-share-code");
+   gtk_box_append (GTK_BOX (body), picture);
+   GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-  GtkWidget *caption = cc_luma_view_label ("Password", "meta", TRUE);
++  GtkWidget *caption = cc_luma_view_label (_("Password"), "meta", TRUE);
+   GtkWidget *password = cc_luma_view_label (json_object_get_string_member (wifi_data, "share_password"), "mono-small", FALSE);
+   gtk_widget_set_halign (caption, GTK_ALIGN_CENTER);
+   gtk_widget_set_halign (password, GTK_ALIGN_CENTER);
+@@ -671,7 +677,7 @@ static void share_clicked (GtkButton *button, View *v)
+   gtk_box_append (GTK_BOX (words), password);
+   gtk_box_append (GTK_BOX (body), words);
+   luma_action_editor_set_body (editor, body);
+-  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action (NULL, "Done", NULL);
++  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action (NULL, _("Done"), NULL);
+   luma_bar_item_set_primary (primary, TRUE);
+   g_signal_connect_object (primary, "activated", G_CALLBACK (share_done), v->root, 0);
+   luma_action_editor_set_primary (editor, primary);
+@@ -800,7 +806,7 @@ static void join_clicked (GtkButton *button, View *v)
+       if (!*text && g_strcmp0 (gtk_widget_get_name (password), "cf-join-password") == 0 &&
+           g_object_get_data (G_OBJECT (password), "cf-saved"))
+         { if (live_join (v, v->joining, NULL, FALSE)) { g_clear_pointer (&v->joining, g_free); cc_luma_view_queue_refresh (v); } return; }
+-      if (!*text) { luma_toast_show (v->root, "Type the password", "error"); return; }
++      if (!*text) { luma_toast_show (v->root, _("Type the password"), "error"); return; }
+       g_free (v->join_last); v->join_last = g_strdup (text);
+       if (live_join (v, v->joining, text, FALSE)) { g_clear_pointer (&v->joining, g_free); cc_luma_view_queue_refresh (v); }
+       return;
+@@ -813,10 +819,10 @@ static void wifi_on (GtkButton *button, View *v)
+   if (cc_luma_fixture_set_flag (v->model, "wifi", TRUE, &error)) cc_luma_view_queue_refresh (v);
+   else luma_toast_show (v->root, error->message, "error");
+ }
++static const char *const signal_names[] = { N_("Weak signal"), N_("Fair signal"), N_("Good signal"), N_("Excellent signal") };
+ /* v70 cfBars: four rising bars, the lit ones ink. */
+ GtkWidget *cf_signal_bars (int strength, gboolean big)
+ {
+-  static const char *names[] = { "Weak signal", "Fair signal", "Good signal", "Excellent signal" };
+   GtkWidget *bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   strength = CLAMP (strength, 1, 4);
+   gtk_widget_add_css_class (bars, "cf-sig");
+@@ -832,7 +838,7 @@ GtkWidget *cf_signal_bars (int strength, gboolean big)
+       gtk_widget_set_valign (bar, GTK_ALIGN_END);
+       gtk_box_append (GTK_BOX (bars), bar);
+     }
+-  gtk_widget_set_tooltip_text (bars, names[strength - 1]);
++  gtk_widget_set_tooltip_text (bars, _(signal_names[strength - 1]));
+   return bars;
+ }
+ /* A scan's report changes only the Nearby list most of the time (signal, order, networks coming
+@@ -883,7 +889,7 @@ static void nearby_row (View *v, GtkBox *rows, JsonObject *network)
+   const char *name = json_object_get_string_member (network, "n");
+   gboolean saved = json_object_has_member (network, "known") && json_object_get_boolean_member (network, "known");
+   gboolean locked = json_object_get_boolean_member (network, "lock");
+-  const char *state = g_strcmp0 (v->connecting, name) == 0 ? "Connecting…" : saved ? "Saved" : NULL;
++  const char *state = g_strcmp0 (v->connecting, name) == 0 ? _("Connecting…") : saved ? _("Saved") : NULL;
+   GtkWidget *wrap = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   GtkWidget *item = cf_row (NULL, cf_signal_bars (json_object_get_int_member (network, "sig"), FALSE), name, state,
+                             locked ? luma_ui_icon_new ("lock") : NULL, TRUE);
+@@ -905,8 +911,8 @@ static void nearby_row (View *v, GtkBox *rows, JsonObject *network)
+   if (g_strcmp0 (v->joining, name) == 0 && saved && locked && luma_ui_tv_posture () && !v->join_change)
+     {
+       GtkWidget *actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-      GtkWidget *connect = cc_luma_view_command_style (v, "Connect", G_CALLBACK (saved_connect), "key");
+-      GtkWidget *change = cc_luma_view_command (v, "Change password", G_CALLBACK (saved_change));
++      GtkWidget *connect = cc_luma_view_command_style (v, _("Connect"), G_CALLBACK (saved_connect), "key");
++      GtkWidget *change = cc_luma_view_command (v, _("Change password"), G_CALLBACK (saved_change));
+       GtkWidget *forget = forget_button (v, name);
+       gtk_widget_add_css_class (actions, "cf-joinf");
+       gtk_widget_set_name (actions, "cf-saved-actions");
+@@ -923,22 +929,22 @@ static void nearby_row (View *v, GtkBox *rows, JsonObject *network)
+     {
+       GtkWidget *form = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+       GtkWidget *password = gtk_password_entry_new ();
+-      GtkWidget *cancel = cc_luma_view_command (v, "Cancel", G_CALLBACK (join_cancelled));
+-      GtkWidget *join = cc_luma_view_command_style (v, "Join", G_CALLBACK (join_clicked), "key");
++      GtkWidget *cancel = cc_luma_view_command (v, _("Cancel"), G_CALLBACK (join_cancelled));
++      GtkWidget *join = cc_luma_view_command_style (v, _("Join"), G_CALLBACK (join_clicked), "key");
+       gtk_widget_add_css_class (form, "cf-joinf");
+       gtk_widget_set_name (form, "cf-join-form");
+       gtk_widget_set_name (password, "cf-join-password");
+       g_object_set_data_full (G_OBJECT (password), "cf-network", g_strdup (name), g_free);
+       gtk_widget_add_css_class (password, "cf-field");
+       gboolean tv_change = saved && luma_ui_tv_posture () && v->join_change;
+-      g_object_set (password, "placeholder-text", tv_change ? "New password" : saved ? "New password, or Join with the saved one" : "Password", NULL);
++      g_object_set (password, "placeholder-text", tv_change ? _("New password") : saved ? _("New password, or Join with the saved one") : _("Password"), NULL);
+       if (saved && !tv_change) g_object_set_data (G_OBJECT (password), "cf-saved", GINT_TO_POINTER (TRUE));
+-      g_autofree char *accessible = g_strdup_printf ("Password for %s", name);
++      g_autofree char *accessible = g_strdup_printf (_("Password for %s"), name);
+       gtk_accessible_update_property (GTK_ACCESSIBLE (password), GTK_ACCESSIBLE_PROPERTY_LABEL, accessible, -1);
+       gtk_widget_set_tooltip_text (password, accessible);
+       gtk_widget_set_hexpand (password, TRUE);
+       /* The keyboard's action key joins (TV posture); Enter in the field does the same. */
+-      luma_ui_set_keyboard_action (password, "Join");
++      luma_ui_set_keyboard_action (password, _("Join"));
+       g_signal_connect_object (password, "activate", G_CALLBACK (join_activated), v->root, 0);
+       gtk_widget_add_css_class (cancel, "cf-bt");
+       gtk_widget_add_css_class (join, "cf-bt");
+@@ -968,7 +974,7 @@ GtkWidget *cf_off_hero (View *v, const char *icon, const char *title, const char
+   if (subtitle) gtk_box_append (GTK_BOX (box), cf_text (subtitle, "cf-off-sub"));
+   if (key)
+     {
+-      GtkWidget *on = cc_luma_view_command_style (v, "Turn on", turn_on, "key");
++      GtkWidget *on = cc_luma_view_command_style (v, _("Turn on"), turn_on, "key");
+       gtk_widget_add_css_class (on, "cf-bt");
+       g_autofree char *name = g_strconcat ("cf-", key, "-on", NULL);
+       gtk_widget_set_name (on, name);
+@@ -1015,10 +1021,15 @@ static void join_outcome (View *v)
+   if (luma_ui_tv_posture ())
+     {
+       const char *why = cc_luma_view_text (v, "netError");
+-      g_autofree char *said = refused ? g_strdup (*why ? why : "Couldn’t join the network") : g_strdup_printf ("Connected to %s", name);
++      g_autofree char *said = refused ? g_strdup (*why ? why : _("Couldn’t join the network")) : g_strdup_printf (_("Connected to %s"), name);
+       luma_toast_show (v->root, said, refused ? "error" : "done");
+     }
+ }
++static char *networks_nearby (JsonArray *nets)
++{
++  guint count = json_array_get_length (nets);
++  return g_strdup_printf (ngettext ("%u network nearby", "%u networks nearby", count), count);
++}
+ static void wifi (View *v)
+ {
+   join_outcome (v);
+@@ -1030,8 +1041,8 @@ static void wifi (View *v)
+   const char *network = cc_luma_view_text (v, "net");
+   JsonArray *nets = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFNETS");
+   JsonArray *known = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFKNOWN");
+-  g_autofree char *meta = !enabled ? g_strdup ("Wi‑Fi is off") :
+-    *network ? g_strdup_printf ("Connected to %s", network) : g_strdup_printf ("%u networks nearby", json_array_get_length (nets));
++  g_autofree char *meta = !enabled ? g_strdup (_("Wi‑Fi is off")) :
++    *network ? g_strdup_printf (_("Connected to %s"), network) : networks_nearby (nets);
+   JsonObject *current = NULL;
+   GtkWidget *hero_body;
+   cc_luma_view_header (v, "Wi‑Fi", meta, "wifi");
+@@ -1042,25 +1053,24 @@ static void wifi (View *v)
+       if (g_str_equal (json_object_get_string_member (n, "n"), network)) current = n;
+     }
+   if (!present)
+-    hero_body = cf_off_hero (v, "wifi", "No Wi‑Fi adapter", "Connect a Wi‑Fi adapter to find networks", NULL, NULL);
++    hero_body = cf_off_hero (v, "wifi", _("No Wi‑Fi adapter"), _("Connect a Wi‑Fi adapter to find networks"), NULL, NULL);
+   else if (!hardware)
+-    hero_body = cf_off_hero (v, "wifi", "Wi‑Fi is disabled by hardware", "Check the computer’s wireless switch or airplane-mode key", NULL, NULL);
++    hero_body = cf_off_hero (v, "wifi", _("Wi‑Fi is disabled by hardware"), _("Check the computer’s wireless switch or airplane-mode key"), NULL, NULL);
+   else if (!enabled)
+-    hero_body = cf_off_hero (v, "wifi", "Wi‑Fi is off", NULL, "wifi", G_CALLBACK (wifi_on));
++    hero_body = cf_off_hero (v, "wifi", _("Wi‑Fi is off"), NULL, "wifi", G_CALLBACK (wifi_on));
+   else if (!current)
+-    hero_body = cf_off_hero (v, "wifi", connecting ? "Connecting…" : "Not connected", connecting ? "Waiting for the network" : "Pick a network below", NULL, NULL);
++    hero_body = cf_off_hero (v, "wifi", connecting ? _("Connecting…") : _("Not connected"), connecting ? _("Waiting for the network") : _("Pick a network below"), NULL, NULL);
+   else
+     {
+-      const char *signals[] = { "Weak", "Fair", "Good", "Excellent" };
+       gint signal = CLAMP (json_object_get_int_member (current, "sig"), 1, 4);
+-      g_autofree char *detail = g_strdup_printf ("%s signal · %s · %s", signals[signal - 1],
+-        json_object_get_boolean_member (current, "lock") ? "Secured" : "Open",
+-        g_str_equal (cc_luma_view_text (v, "metered"), "yes") ? "Metered" : "Unlimited data");
++      g_autofree char *detail = g_strdup_printf ("%s · %s · %s", _(signal_names[signal - 1]),
++        json_object_get_boolean_member (current, "lock") ? _("Secured") : C_("Wi-Fi security", "Open"),
++        g_str_equal (cc_luma_view_text (v, "metered"), "yes") ? _("Metered") : _("Unlimited data"));
+       GtkWidget *big = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+       GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+       GtkWidget *actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-      GtkWidget *share = cc_luma_view_command_style (v, "Share", G_CALLBACK (share_clicked), "fill");
+-      GtkWidget *details = cf_button ("Details", "fill", FALSE);
++      GtkWidget *share = cc_luma_view_command_style (v, _("Share"), G_CALLBACK (share_clicked), "fill");
++      GtkWidget *details = cf_button (_("Details"), "fill", FALSE);
+       luma_text_button_set_hero (GTK_BUTTON (share), TRUE);
+       luma_text_button_set_hero (GTK_BUTTON (details), TRUE);
+       hero_body = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+@@ -1110,7 +1120,7 @@ static void wifi (View *v)
+   g_free (v->wifi_sig); v->wifi_sig = wifi_signature (v);
+   if (enabled)
+     {
+-      GtkBox *near = cf_group (v, "Nearby", NULL);
++      GtkBox *near = cf_group (v, C_("Wi-Fi networks", "Nearby"), NULL);
+       g_set_weak_pointer (&v->wifi_near, GTK_WIDGET (near));
+       for (guint i = 0; i < json_array_get_length (nets); i++)
+         {
+@@ -1118,16 +1128,16 @@ static void wifi (View *v)
+           if (!g_str_equal (json_object_get_string_member (n, "n"), network))
+             nearby_row (v, near, n);
+         }
+-      cf_bt (v, near, "Hidden network", "Join a network that doesn’t show its name", "Join…", FALSE, G_CALLBACK (hidden_clicked));
++      cf_bt (v, near, _("Hidden network"), _("Join a network that doesn’t show its name"), _("Join…"), FALSE, G_CALLBACK (hidden_clicked));
+     }
+   {
+-    GtkBox *more = cf_group (v, "More", NULL);
++    GtkBox *more = cf_group (v, _("More"), NULL);
+     g_autofree char *count = g_strdup_printf ("%u", json_array_get_length (known));
+-    cf_nv (v, more, "wifi-known", "Known networks", "Networks this computer joins on its own", count, NULL);
+-    cf_nv (v, more, "hotspot", "Hotspot", "Share this computer’s connection", cc_luma_view_flag (v, "hotspot") ? "On" : "Off", NULL);
++    cf_nv (v, more, "wifi-known", _("Known networks"), _("Networks this computer joins on its own"), count, NULL);
++    cf_nv (v, more, "hotspot", _("Hotspot"), _("Share this computer’s connection"), cc_luma_view_flag (v, "hotspot") ? _("On") : _("Off"), NULL);
+     /* Live: only where the system has radios airplane mode can turn off. */
+     if (cc_luma_fixture_get (v->model, "airplane"))
+-      cf_sw (v, more, "airplane", "Airplane mode", "Turns off Wi‑Fi, Bluetooth and mobile data", NULL);
++      cf_sw (v, more, "airplane", _("Airplane mode"), _("Turns off Wi‑Fi, Bluetooth and mobile data"), NULL);
+   }
+ }
+ /* The Nearby list brought up to date in place: rows whose network and what it shows are unchanged
+@@ -1193,7 +1203,7 @@ static gboolean wifi_update_nearby (View *v)
+   /* the header's count, as the page would say it */
+   if (v->subtitle && cc_luma_view_flag (v, "wifi") && !*network)
+     {
+-      g_autofree char *meta = g_strdup_printf ("%u networks nearby", json_array_get_length (nets));
++      g_autofree char *meta = networks_nearby (nets);
+       gtk_label_set_text (v->subtitle, meta);
+     }
+   return TRUE;
+@@ -1202,7 +1212,7 @@ static void copy_value (LumaBarItem *item, GtkWidget *root)
+ {
+   const char *value = g_object_get_data (G_OBJECT (item), "cf-value");
+   gdk_clipboard_set_text (gtk_widget_get_clipboard (root), value);
+-  luma_toast_show (root, "Copied", "copied");
++  luma_toast_show (root, _("Copied"), "copied");
+ }
+ static GtkWidget *fixed_value (View *v, const char *value, const char *name, const char *caption, gboolean copy)
+ {
+@@ -1211,7 +1221,7 @@ static GtkWidget *fixed_value (View *v, const char *value, const char *name, con
+   if (copy)
+     {
+       g_autoptr (LumaBarItem) item = luma_bar_item_new_action ("copy", NULL, NULL);
+-      g_autofree char *tooltip = g_strdup_printf ("Copy %s", caption);
++      g_autofree char *tooltip = g_strdup_printf (_("Copy %s"), caption);
+       luma_bar_item_set_tooltip (item, tooltip);
+       g_object_set_data_full (G_OBJECT (item), "cf-value", g_strdup (value), g_free);
+       g_signal_connect_object (item, "activated", G_CALLBACK (copy_value), v->root, 0);
+@@ -1237,29 +1247,29 @@ static void wifi_details (View *v)
+   const char *net = cc_luma_view_text (v, "net");
+   const char *ipv4 = live_detail (v, "current", "ipv4", "192.168.10.24");
+   const char *ipv6 = live_detail (v, "current", "ipv6", "fe80::9a3b:2cff:fe41:7d10");
+-  cc_luma_view_header (v, *net ? net : "Network", live_detail (v, "current", "summary", "Connected · WPA3 · 5 GHz"), NULL);
++  cc_luma_view_header (v, *net ? net : _("Network"), live_detail (v, "current", "summary", "Connected · WPA3 · 5 GHz"), NULL); /* i18n: ignore */
+   network_notice (v);
+   settings = cf_group (v, NULL, NULL);
+-  gtk_widget_set_name (cf_sw (v, settings, "autoJoin", "Join automatically", NULL, NULL), "cf-auto-join");
+-  gtk_widget_set_name (cf_sw (v, settings, "allUsers", "Available to everyone on this computer", NULL, NULL), "cf-all-users");
+-  cf_pk (v, settings, "metered", "Metered", "Luma holds back big downloads on metered networks", metered_choices);
+-  connection = cf_group (v, "Connection", NULL);
+-  cf_vl (v, connection, "Signal", live_detail (v, "current", "signal", "Excellent"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, connection, "Speed", live_detail (v, "current", "speed", "1.2 Gb/s"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, connection, "Security", live_detail (v, "current", "security", "WPA3"), NULL, FALSE, NULL, NULL);
+-  cf_vl (v, connection, "Band", live_detail (v, "current", "band", "5 GHz, channel 149"), NULL, FALSE, NULL, NULL);
+-  addresses = cf_group (v, "Addresses", NULL);
++  gtk_widget_set_name (cf_sw (v, settings, "autoJoin", _("Join automatically"), NULL, NULL), "cf-auto-join");
++  gtk_widget_set_name (cf_sw (v, settings, "allUsers", _("Available to everyone on this computer"), NULL, NULL), "cf-all-users");
++  choice_row (v, settings, "metered", _("Metered"), _("Luma holds back big downloads on metered networks"), metered_choices);
++  connection = cf_group (v, _("Connection"), NULL);
++  cf_vl (v, connection, _("Signal"), live_detail (v, "current", "signal", "Excellent"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  cf_vl (v, connection, _("Speed"), live_detail (v, "current", "speed", "1.2 Gb/s"), NULL, FALSE, NULL, NULL);
++  cf_vl (v, connection, _("Security"), live_detail (v, "current", "security", "WPA3"), NULL, FALSE, NULL, NULL);
++  cf_vl (v, connection, _("Band"), live_detail (v, "current", "band", "5 GHz, channel 149"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
++  addresses = cf_group (v, _("Addresses"), NULL);
+   cf_vl (v, addresses, "IPv4", ipv4, NULL, TRUE, ipv4, NULL);
+   cf_vl (v, addresses, "IPv6", ipv6, NULL, TRUE, ipv6, NULL);
+-  cf_vl (v, addresses, "Router", live_detail (v, "current", "router", "192.168.10.1"), NULL, TRUE, NULL, NULL);
+-  cf_vl (v, addresses, "DNS", live_detail (v, "current", "dns", "Automatic"), NULL, FALSE, NULL, NULL);
++  cf_vl (v, addresses, _("Router"), live_detail (v, "current", "router", "192.168.10.1"), NULL, TRUE, NULL, NULL);
++  cf_vl (v, addresses, "DNS", live_detail (v, "current", "dns", "Automatic"), NULL, FALSE, NULL, NULL); /* i18n: ignore */
+   actions = cf_group (v, NULL, NULL);
+   if (cc_luma_fixture_is_live (v->model)) {
+-    GtkWidget *row = cf_bt (v, actions, "Disconnect", "Keep the saved password", "Disconnect", FALSE, G_CALLBACK (wifi_disconnected));
++    GtkWidget *row = cf_bt (v, actions, _("Disconnect"), _("Keep the saved password"), _("Disconnect"), FALSE, G_CALLBACK (wifi_disconnected));
+     gtk_widget_set_name (row, "cf-wifi-disconnect");
+   }
+-  cf_bt (v, actions, "Share this network", "Show a code a phone can scan", "Share…", FALSE, G_CALLBACK (share_clicked));
+-  GtkWidget *row = cf_bt (v, actions, "Forget this network", "The password is removed from this computer", "Forget…", TRUE, NULL);
++  cf_bt (v, actions, _("Share this network"), _("Show a code a phone can scan"), _("Share…"), FALSE, G_CALLBACK (share_clicked));
++  GtkWidget *row = cf_bt (v, actions, _("Forget this network"), _("The password is removed from this computer"), _("Forget…"), TRUE, NULL);
+   GtkWidget *forget = gtk_widget_get_first_child (gtk_widget_get_last_child (row));
+   g_object_set_data_full (G_OBJECT (forget), "cf-network", g_strdup (net), g_free);
+   gtk_widget_set_name (forget, "cf-forget");
+@@ -1269,13 +1279,13 @@ static void known_networks (View *v)
+ {
+   JsonArray *known = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFKNOWN");
+   JsonArray *nets = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFNETS");
+-  g_autofree char *meta = g_strdup_printf ("%u networks", json_array_get_length (known));
++  g_autofree char *meta = g_strdup_printf (ngettext ("%u network", "%u networks", json_array_get_length (known)), json_array_get_length (known));
+   GtkBox *rows;
+-  cc_luma_view_header (v, "Known networks", meta, NULL);
++  cc_luma_view_header (v, _("Known networks"), meta, NULL);
+   network_notice (v);
+   rows = cf_group (v, NULL, NULL);
+   if (!json_array_get_length (known))
+-    cf_row (rows, cf_lead_icon ("wifi"), "No saved networks", "Networks you join will appear here", NULL, FALSE);
++    cf_row (rows, cf_lead_icon ("wifi"), _("No saved networks"), _("Networks you join will appear here"), NULL, FALSE);
+   for (guint i = 0; i < json_array_get_length (known); i++)
+     {
+       const char *name = json_array_get_string_element (known, i);
+@@ -1285,22 +1295,22 @@ static void known_networks (View *v)
+       GtkWidget *forget = forget_button (v, name);
+       gtk_widget_add_css_class (forget, "cf-bt");
+       cf_row (rows, cf_lead_icon (current ? "wifi" : nearby ? "wifi-high" : "wifi-low"), name,
+-              current ? "Connected" : nearby ? "In range" : "Not nearby", forget, FALSE);
++              current ? _("Connected") : nearby ? _("In range") : _("Not nearby"), forget, FALSE);
+     }
+ }
+ static void hotspot (View *v)
+ {
+   GtkBox *rows;
+   gboolean on = cc_luma_view_flag (v, "hotspot");
+-  cc_luma_view_header (v, "Hotspot", on ? "Other devices can join this computer" : "Off", "hotspot");
++  cc_luma_view_header (v, _("Hotspot"), on ? _("Other devices can join this computer") : _("Off"), "hotspot");
+   if (on)
+     {
+       /* TODO: the QR hero (v70 cfQR) with the network name and password. */
+     }
+   rows = cf_group (v, NULL, NULL);
+-  cf_tx (v, rows, "hsName", "Network name", NULL, FALSE);
+-  cf_tx (v, rows, "hsPass", "Password", NULL, TRUE);
+-  cf_pk (v, rows, "hsBand", "Band", NULL, band_choices);
++  cf_tx (v, rows, "hsName", _("Network name"), NULL, FALSE);
++  cf_tx (v, rows, "hsPass", _("Password"), NULL, TRUE);
++  choice_row (v, rows, "hsBand", _("Band"), NULL, band_choices);
+ }
+ static void vpn_add (GtkButton *button, View *v)
+ {
+@@ -1310,29 +1320,30 @@ static void network (View *v)
+ {
+   GtkBox *wired, *vpn, *proxy;
+   gboolean vpn_on = cc_luma_view_flag (v, "vpn"), live = cc_luma_fixture_is_live (v->model);
+-  const char *cable = live_detail (v, "wired", "state", "Cable unplugged");
+-  const char *vpn_name = live_detail (v, "vpn", "name", "Studio North VPN");
+-  g_autofree char *meta = g_strdup_printf ("%s · VPN %s", cable, vpn_on ? "on" : "off");
+-  cc_luma_view_header (v, "Network", meta, NULL);
+-  wired = cf_group (v, "Wired", NULL);
+-  GtkWidget *ethernet = cf_sw (v, wired, "eth", "Ethernet", cable, cf_lead_icon ("ethernet-port"));
++  const char *cable = live_detail (v, "wired", "state", N_("Cable unplugged"));
++  const char *cable_text = *cable ? _(cable) : "";
++  const char *vpn_name = live_detail (v, "vpn", "name", "Studio North VPN"); /* i18n: ignore */
++  g_autofree char *meta = g_strdup_printf (vpn_on ? _("%s · VPN on") : _("%s · VPN off"), cable_text);
++  cc_luma_view_header (v, _("Network"), meta, NULL);
++  wired = cf_group (v, _("Wired"), NULL);
++  GtkWidget *ethernet = cf_sw (v, wired, "eth", _("Ethernet"), cable_text, cf_lead_icon ("ethernet-port"));
+   gtk_widget_set_name (ethernet, "cf-ethernet");
+   /* Fixture: v70's unplugged cable. Live: locked until a cable is in. */
+-  if (!live || g_str_equal (cable, "Cable unplugged") || g_str_equal (cable, "No Ethernet port"))
++  if (!live || g_str_equal (cable, N_("Cable unplugged")) || g_str_equal (cable, N_("No Ethernet port")))
+     {
+       gtk_widget_set_sensitive (ethernet, FALSE);
+       gtk_widget_add_css_class (ethernet, "locked");
+-      gtk_widget_set_tooltip_text (ethernet, "Plug in a cable to use Ethernet");
++      gtk_widget_set_tooltip_text (ethernet, _("Plug in a cable to use Ethernet"));
+     }
+   /* Live with no VPN: the group has nothing to show. */
+   vpn = !live || *vpn_name ? cf_group (v, "VPN", NULL) : NULL;
+   if (*vpn_name)
+-    gtk_widget_set_name (cf_sw (v, vpn, "vpn", vpn_name, vpn_on ? "Connected" : live_detail (v, "vpn", "type", "WireGuard"),
++    gtk_widget_set_name (cf_sw (v, vpn, "vpn", vpn_name, vpn_on ? _("Connected") : live_detail (v, "vpn", "type", "WireGuard"),
+                                 cf_lead_icon ("shield")), "cf-vpn");
+   /* Importing a VPN has no owner yet: left out in live mode. */
+   if (!live)
+   {
+-    GtkWidget *add = luma_add_row_new ("Add a VPN", "plus", NULL);
++    GtkWidget *add = luma_add_row_new (_("Add a VPN"), "plus", NULL);
+     GtkWidget *holder = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+     gtk_widget_add_css_class (holder, "cf-row");
+     gtk_widget_add_css_class (holder, "cf-addrow");
+@@ -1342,8 +1353,8 @@ static void network (View *v)
+     gtk_box_append (GTK_BOX (holder), add);
+     gtk_box_append (vpn, holder);
+   }
+-  proxy = cf_group (v, "Proxy", NULL);
+-  cf_pk (v, proxy, "proxy", "Proxy", "For networks that require one", proxy_choices);
++  proxy = cf_group (v, _("Proxy"), NULL);
++  choice_row (v, proxy, "proxy", _("Proxy"), _("For networks that require one"), proxy_choices);
+ }
+ static void render_page (View *v)
+ {
+@@ -1797,7 +1808,7 @@ void cc_luma_view_island_set (View *v, const char *title, GtkLabel *meta, const
+       if (v->list_handler) v->list_handler (v->root, v->island, FALSE, v->list_data);
+     }
+   luma_title_island_set_title (LUMA_TITLE_ISLAND (v->island), title, summary && *summary ? summary : NULL);
+-  g_autofree char *back = g_strdup_printf ("Back to %s", parent ? parent_title : "Settings");
++  g_autofree char *back = g_strdup_printf (_("Back to %s"), parent ? _(parent_title) : _("Settings"));
+   luma_title_island_set_lead (LUMA_TITLE_ISLAND (v->island), LUMA_TITLE_ISLAND_LEAD_BACK, back);
+   g_free (v->island_parent);
+   v->island_parent = g_strdup (parent);
+@@ -1838,12 +1849,12 @@ static GtkWidget *new_view (CcLumaFixture *model, const char *page, CcLumaLiveLo
+   if (!page) page = "wifi";
+   if (!page_supported (page))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Settings page is not ported yet: %s", page);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Settings page is not ported yet: %s", page); /* i18n: ignore */
+       return NULL;
+     }
+   if (!live_lock && !live_permission && !page_valid (model, page))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", page);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", page); /* i18n: ignore */
+       return NULL;
+     }
+   v = g_new0 (View, 1);
+@@ -1984,7 +1995,7 @@ static gboolean capture_variant (GtkWidget *root, GdkFrameClock *clock, gpointer
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   v->variant_tick = 0;
+   if (g_str_equal (v->variant, "wifi-join"))
+-    { g_free (v->joining); v->joining = g_strdup ("Priya’s phone"); render (v); }
++    { g_free (v->joining); v->joining = g_strdup ("Priya’s phone"); render (v); } /* i18n: ignore */
+   else if (g_str_equal (v->variant, "wifi-hidden")) hidden_clicked (NULL, v);
+   else if (g_str_equal (v->variant, "wifi-share")) share_clicked (NULL, v);
+   else if (g_str_equal (v->variant, "wifi-metered"))
+@@ -2043,7 +2054,7 @@ void cc_luma_view_report_error (View *v, const GError *error)
+   g_clear_error (&v->image_error);
+   v->image_error = error && error->domain == CC_LUMA_WRITE_DELEGATED ?
+     g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-                         "This change is not supported yet.") : g_error_copy (error);
++                         _("This change is not supported yet.")) : g_error_copy (error);
+   if (v->error_handler) v->error_handler (v->root, v->image_error, v->error_data);
+   else if ((cc_luma_fixture_is_live (v->model) || v->live_lock || v->live_permission) && gtk_widget_get_root (v->root))
+     luma_toast_show (v->root, v->image_error->message, "error");
+@@ -2205,7 +2216,7 @@ static void search_render (View *v)
+         { g_object_unref (scratch); continue; }
+       for (guint j = 0; pages && j < json_array_get_length (pages); j++)
+         if (g_str_equal (json_object_get_string_member (json_array_get_object_element (pages, j), "id"), id))
+-          title = json_object_get_string_member (json_array_get_object_element (pages, j), "title");
++          title = _(json_object_get_string_member (json_array_get_object_element (pages, j), "title"));
+       page_match = title && !g_str_has_prefix (id, "app:") && contains (title, needle);
+       g_free (v->page); v->page = g_strdup (id);
+       v->body = GTK_BOX (scratch);
+@@ -2252,8 +2263,8 @@ static void search_render (View *v)
+   g_free (v->page); v->page = g_steal_pointer (&saved_page);
+   v->body = saved_body;
+   {
+-    g_autofree char *title = count ? g_strdup_printf ("%u result%s", count, count > 1 ? "s" : "") : g_strdup ("No results");
+-    g_autofree char *meta = count ? g_strdup_printf ("For “%s”. Change them right here.", v->query) : g_strdup_printf ("Nothing matches “%s”", v->query);
++    g_autofree char *title = count ? g_strdup_printf (ngettext ("%u result", "%u results", count), count) : g_strdup (_("No results"));
++    g_autofree char *meta = count ? g_strdup_printf (_("For “%s”. Change them right here."), v->query) : g_strdup_printf (_("Nothing matches “%s”"), v->query);
+     char *page = v->page;
+     v->page = (char *) "search-results";
+     cf_header (v, title, meta, NULL);
+@@ -2274,14 +2285,14 @@ static void search_render (View *v)
+               JsonNode *up = json_object_get_member (p, "parent");
+               if (g_str_equal (json_object_get_string_member (p, "id"), id))
+                 {
+-                  name = json_object_get_string_member (p, "title");
++                  name = _(json_object_get_string_member (p, "title"));
+                   if (up && json_node_get_value_type (up) == G_TYPE_STRING) parent = json_node_get_string (up);
+                 }
+             }
+           if (g_str_has_prefix (id, "app:")) name = cc_luma_fixture_app_name (v->model, id + 4);
+           for (guint j = 0; parent && pages && j < json_array_get_length (pages); j++)
+             if (g_str_equal (json_object_get_string_member (json_array_get_object_element (pages, j), "id"), parent))
+-              parent_name = json_object_get_string_member (json_array_get_object_element (pages, j), "title");
++              parent_name = _(json_object_get_string_member (json_array_get_object_element (pages, j), "title"));
+           g_autofree char *crumb_text = parent_name ? g_strdup_printf ("%s › %s", parent_name, name ? name : id) : g_strdup (name ? name : id);
+           GtkWidget *crumb = gtk_button_new ();
+           GtkWidget *content = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
+@@ -2341,7 +2352,7 @@ gboolean cc_luma_view_delegated (View *v)
+    * replace that view or let the fixture manufacture success. Native actions
+    * remove this guard only when their owning service is connected. */
+   g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-                                                "This action is not available yet.");
++                                                _("This action is not available yet."));
+   cc_luma_view_report_error (v, error);
+   return TRUE;
+ }
