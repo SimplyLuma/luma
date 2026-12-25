@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "1d154c1bc87628926a7ef886ec53b31b122f9ee4dd22a4cfaed1a277c0b6d6d9",
-    "bytes": 22387
+    "sha256": "e638b2c941c36617bd6cca6ad9142deaca42f7ed523ac9593021b6811f55409b",
+    "bytes": 22486
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10961,8 +10961,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-connsys-fw",
-    "sha256": "a54d1604a7ab3c6d70ad9a0147bd002a3afb233d33a03142db3df3d3e184c046",
-    "bytes": 5937
+    "sha256": "fc382bafa5c356cea48181519b62edf4c1949aba163310ce93948f953e9d9690",
+    "bytes": 7748
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-connsys-up",
@@ -11058,6 +11058,11 @@
     "path": "src/luma-titan2e-platform/phoc-titan2e.ini",
     "sha256": "98a622078dc0c2cbfe42203d69e20868657a68d183da0d572a4d76a4d083e3d2",
     "bytes": 89
+  },
+  {
+    "path": "src/luma-titan2e-platform/test-connsys-fw.py",
+    "sha256": "3c66aadc45e13dfbcbf066f90adaf411dc430e5f0b4ade72d1ffe63f1178ee3a",
+    "bytes": 6832
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",

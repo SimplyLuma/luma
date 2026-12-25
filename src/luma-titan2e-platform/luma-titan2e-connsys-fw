@@ -46,11 +46,15 @@ def lp_extents(super_dev, name):
         if t[b:b + 36].split(b'\0')[0].decode() != name:
             continue
         first, num = struct.unpack_from('<II', t, b + 40)
+        if first + num > en or es < 24 or eo + (first + num) * es > len(t):
+            raise RuntimeError('invalid extent table in ' + name)
         out = []
         for e in range(first, first + num):
-            sectors, ttype, data, _ = struct.unpack_from('<QIQI', t, eo + e * es)
+            sectors, ttype, data, source = struct.unpack_from('<QIQI', t, eo + e * es)
             if ttype != 0:
                 raise RuntimeError('non-linear extent in ' + name)
+            if source != 0:
+                raise RuntimeError('unsupported backing device in ' + name)
             out.append((data * 512, sectors * 512))
         return out
     return []
@@ -86,6 +90,44 @@ def copy(src_dir, files, tmp):
         shutil.copyfile(p, os.path.join(tmp, dst))
 
 
+def linear_table(extents, capacity, device):
+    """Describe a partition in LP order, using 512-byte device-mapper sectors."""
+    cursor = 0
+    table = []
+    for start, length in extents:
+        if (start <= 0 or length <= 0 or start % 512 or length % 512
+                or start + length > capacity):
+            raise RuntimeError('invalid vendor extent')
+        table.append(f'{cursor} {length // 512} linear {device} {start // 512}')
+        cursor += length // 512
+    if not table:
+        raise RuntimeError('empty vendor mapping')
+    return '\n'.join(table)
+
+
+def mount_fragmented_vendor(super_dev, extents):
+    capacity = int(subprocess.check_output(
+        ['blockdev', '--getsize64', super_dev], text=True).strip())
+    device = os.stat(super_dev).st_rdev
+    table = linear_table(extents, capacity, f'{os.major(device)}:{os.minor(device)}')
+    name = 'titan2e-vendor-' + os.urandom(8).hex()
+    subprocess.run(['dmsetup', 'create', name, '--readonly', '--table', table],
+                   check=True)
+    try:
+        mount = mount_ro('/dev/mapper/' + name, ('erofs', 'ext4'))
+    except Exception:
+        subprocess.run(['dmsetup', 'remove', name], check=True)
+        raise
+    try:
+        # The read-only loop holds a reference until umount() detaches it.
+        subprocess.run(['dmsetup', 'remove', '--deferred', name], check=True)
+    except Exception:
+        umount(*mount)
+        subprocess.run(['dmsetup', 'remove', name], check=True)
+        raise
+    return mount
+
+
 def vendor_mount():
     super_dev = os.path.join(BYNAME, 'super')
     ext = []
@@ -93,8 +135,10 @@ def vendor_mount():
         ext = lp_extents(super_dev, name)
         if ext:
             break
-    if len(ext) != 1:
-        raise RuntimeError('vendor partition not found as one extent in super')
+    if not ext:
+        raise RuntimeError('vendor partition not found in super')
+    if len(ext) > 1:
+        return mount_fragmented_vendor(super_dev, ext)
     return mount_ro(super_dev, ('erofs', 'ext4'), *ext[0])
 
 

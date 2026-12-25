@@ -45,6 +45,7 @@ Source37: org.projectluma.Titan2e.Modem1.conf
 Source38: test-esim.py
 Source39: luma-titan2e-modem-prime
 Source40: luma-titan2e-modem-prime.service
+Source41: test-connsys-fw.py
 BuildArch: noarch
 BuildRequires: systemd-rpm-macros
 BuildRequires: python3
@@ -55,6 +56,7 @@ Requires: lpac-titan2e >= 2.3.0-6.luma1
 Requires: luma-phosh
 Requires: bluez
 Requires: util-linux
+Requires: device-mapper
 Requires: kmod
 Requires: linux-firmware >= 20260309
 Requires: alsa-ucm
@@ -119,6 +121,7 @@ install -D -m 0644 %{SOURCE40} %{buildroot}%{_unitdir}/luma-titan2e-modem-prime.
 
 %check
 PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE38}
+PYTHONDONTWRITEBYTECODE=1 python3 %{SOURCE41}
 
 %post
 %systemd_post luma-titan2e-boot-ok.service luma-titan2e-boot-bless.service luma-titan2e-growfs.service luma-titan2e-connsys.service luma-titan2e-gpu.service luma-titan2e-modem.service luma-titan2e-modem-prime.service luma-titan2e-audio.service
