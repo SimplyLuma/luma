@@ -46,6 +46,18 @@ class SettingsBluetoothPage(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.added)
 
+    def test_a_device_kind_stays_english_in_the_model(self):
+        # The TV's Remotes page looks for some of them; the Bluetooth page translates what it shows.
+        patch = (PATCHES / "0153-lumaui-bluetooth-kind-in-the-model.patch").read_text(encoding="utf-8")
+        self.assertIn("+    if (g_str_has_prefix (icon, faces[i].prefix)) { *lucide = faces[i].lucide; *kind = faces[i].kind; return; }", patch)
+        self.assertIn('*kind = NC_("Device type", "Device");', patch)
+        self.assertEqual(patch.count("kind_text (d)"), 2)
+        remotes = (PATCHES / "0091-lumaui-tv-pages.patch").read_text(encoding="utf-8")
+        kinds = re.search(r"const kinds\[\] = \{ (.+), NULL \}", remotes)[1]
+        for kind in re.findall(r'"([^"]+)"', kinds):
+            with self.subTest(kind=kind):
+                self.assertIn(f'NC_("Device type", "{kind}")', self.added + patch)
+
 
 if __name__ == "__main__":
     unittest.main()
