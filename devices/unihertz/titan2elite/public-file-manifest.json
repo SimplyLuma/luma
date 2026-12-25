@@ -76,8 +76,8 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "105a5441619301dc5d20c4658679a214066aa60662d68942b3d567864c7db23e",
-    "bytes": 13461
+    "sha256": "b162293bef5dbdaafa9d3bf8692b76f726f6ba94a3ac00a3a91af7deea3eaf92",
+    "bytes": 13545
   },
   {
     "path": "devices/unihertz/titan2elite/boot.toml",
@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "8611057b253f48d3114df8cff412a4ff282b2565b855975bc200ec48a91cc42a",
-    "bytes": 24425
+    "sha256": "365fa205309a95b172d1e9a900e8adfebf5258b871dbc29c6387698fc5bdf363",
+    "bytes": 25228
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10921,8 +10921,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/50-luma-titan2e-platform.preset",
-    "sha256": "251137b605ee2dc147f1ea39cf86bc27640818153bdb6d959b37e12a5832cedd",
-    "bytes": 746
+    "sha256": "f11c5e3443c0e99f00249d5f6981b5758d35448fc3e1b88b6fb33e8f92459766",
+    "bytes": 788
   },
   {
     "path": "src/luma-titan2e-platform/50-titan2e-watchdog.conf",
@@ -11030,6 +11030,11 @@
     "bytes": 39155
   },
   {
+    "path": "src/luma-titan2e-platform/luma-titan2e-fn-shortcuts.service",
+    "sha256": "c4f6b8a7cc8cdf905e772bacaa4e4b0661dcc1999934c58fe522cbe41c75ddc3",
+    "bytes": 476
+  },
+  {
     "path": "src/luma-titan2e-platform/luma-titan2e-gpu-up",
     "sha256": "86307c51d8148a42f548af5220065623d983fa3fd095063c86791e8bbc0dca9a",
     "bytes": 1848
@@ -11066,8 +11071,13 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-keyboard",
-    "sha256": "e081150bc37586b8692c181b9b0ae0caafd27894e6b4aab9fdb010cef53577e0",
-    "bytes": 9155
+    "sha256": "40dce4eef2df327b2dc77f28be7b734a4f0e599e1d6f3d69ada55f584ef34b8c",
+    "bytes": 8963
+  },
+  {
+    "path": "src/luma-titan2e-platform/luma-titan2e-keyboard-set",
+    "sha256": "d1916de6cb4073ba037d141ec4699c43760e55728bd369ade508dbc3740ce54c",
+    "bytes": 606
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-fs",
@@ -11125,6 +11135,11 @@
     "bytes": 490
   },
   {
+    "path": "src/luma-titan2e-platform/org.projectluma.titan2e.keyboard.policy",
+    "sha256": "e1da9943f899aa67be5e369fd8d837f1f429932b2182652ad937c6ae1807e951",
+    "bytes": 1017
+  },
+  {
     "path": "src/luma-titan2e-platform/phoc-titan2e.ini",
     "sha256": "98a622078dc0c2cbfe42203d69e20868657a68d183da0d572a4d76a4d083e3d2",
     "bytes": 89
@@ -11146,8 +11161,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/titan2e-keyboard-tr.po",
-    "sha256": "a6a4c89ddeb5006e5010b96c64a741af220537fb47e0c0623ac1ae1e52f40414",
-    "bytes": 2422
+    "sha256": "9a9ff9fcce4e6b98bfac00e215bdcbed0996934ff950bc79cd1306ef8ffc976b",
+    "bytes": 1889
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",

@@ -11,9 +11,6 @@ msgstr ""
 msgid "Keyboard Guide"
 msgstr "Klavye Rehberi"
 
-msgid "Close"
-msgstr "Kapat"
-
 msgid "Key test"
 msgstr "Tuş testi"
 
@@ -32,23 +29,47 @@ msgstr "Basılı"
 msgid "Released"
 msgstr "Bırakıldı"
 
-msgid "Navigation"
-msgstr "İmleç ve gezinme"
-
 msgid "Space"
 msgstr "Boşluk"
 
 msgid "Backspace"
 msgstr "Sil"
 
-msgid "Fn + Space or E"
-msgstr "Fn + Boşluk / E"
+msgid "Fn shortcuts"
+msgstr "Fn kısayolları"
+
+msgid "Fn moves the cursor and adds the keys this keyboard doesn't have."
+msgstr "Fn imleci hareket ettirir ve bu klavyede olmayan tuşları ekler."
+
+msgid "Light the keys while you type"
+msgstr "Yazarken tuşları aydınlat"
+
+msgid "The light goes off a few seconds after the last key."
+msgstr "Işık son tuştan birkaç saniye sonra söner."
+
+msgid "That couldn't be changed. Try again."
+msgstr "Bu değiştirilemedi. Tekrar dene."
+
+msgid "Move"
+msgstr "Gezinme"
+
+msgid "Arrow keys"
+msgstr "Yön tuşları"
+
+msgid "Shift + Fn + W A S D"
+msgstr "Shift + Fn + W A S D"
+
+msgid "Select text"
+msgstr "Metin seç"
+
+msgid "More keys"
+msgstr "Diğer tuşlar"
+
+msgid "Fn + E or Space"
+msgstr "Fn + E veya Boşluk"
 
 msgid "Fn + Backspace"
 msgstr "Fn + Sil"
-
-msgid "Terminal and editing"
-msgstr "Terminal ve düzenleme"
 
 msgid "Fn + Alt + letter"
 msgstr "Fn + Alt + harf"
@@ -56,23 +77,8 @@ msgstr "Fn + Alt + harf"
 msgid "Ctrl + letter"
 msgstr "Ctrl + harf"
 
-msgid "Copy / paste"
-msgstr "Kopyala / yapıştır"
-
-msgid "Shift + Fn + Space"
-msgstr "Shift + Fn + Boşluk"
-
-msgid "Backtab"
-msgstr "Geri sekme"
-
-msgid "Shift + Fn + arrow"
-msgstr "Shift + Fn + yön"
-
-msgid "Select text"
-msgstr "Metin seç"
-
-msgid "Programming"
-msgstr "Kod yazarken"
+msgid "Always"
+msgstr "Her zaman"
 
 msgid "Alt + letter"
 msgstr "Alt + harf"
@@ -80,17 +86,8 @@ msgstr "Alt + harf"
 msgid "Printed symbol"
 msgstr "Basılı simge"
 
-msgid "Double-tap Shift"
+msgid "Shift twice"
 msgstr "Shift iki kez"
 
-msgid "Hold Fn or Alt first, then press the letter. Neither modifier sends a character by itself."
-msgstr "Önce Fn veya Alt tuşunu basılı tut, sonra harfe bas. Bu iki tuş tek başına bir karakter göndermez."
-
-msgid "The test only runs in this window. No keys are saved. Tap the close button to exit."
-msgstr "Test yalnızca bu pencerede çalışır. Yazdığın tuşlar kaydedilmez. Test alanından çıkmak için başlıktaki kapatma düğmesine dokun."
-
-msgid "Fn currently types the same symbols as Alt. To enable the shortcuts below until reboot, run this in Terminal. Use 0 to switch back."
-msgstr "Fn şu anda Alt ile aynı sembolleri yazıyor. Aşağıdaki kısayolları yeniden başlatana kadar açmak için Terminal’de bu komutu çalıştır. Kapatmak için 0 kullan."
-
-msgid "This kernel does not expose Fn navigation. You can still test the standard keyboard above."
-msgstr "Bu çekirdek Fn ile gezinmeyi desteklemiyor. Standart klavyeyi yukarıda deneyebilirsin."
+msgid "Keys are only shown in the key test. Nothing is saved."
+msgstr "Tuşlar yalnızca tuş testinde gösterilir. Hiçbir şey kaydedilmez."

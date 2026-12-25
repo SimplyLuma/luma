@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Disabled unless somebody turns Fn shortcuts on in Keyboard Guide.
+[Unit]
+Description=Titan 2 Elite Fn shortcuts
+ConditionPathIsReadWrite=/sys/module/aw9523b_keypad/parameters/fn_navigation
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1 >/sys/module/aw9523b_keypad/parameters/fn_navigation'
+ExecStop=/bin/sh -c 'echo 0 >/sys/module/aw9523b_keypad/parameters/fn_navigation'
+
+[Install]
+WantedBy=multi-user.target

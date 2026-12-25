@@ -40,15 +40,13 @@ Not supported yet: the proximity, rotation, light and compass sensors, GPS
 (location is Wi-Fi based), and call audio over Bluetooth or USB-C headsets. The boot
 image is signed with the AOSP test key, which the unlocked bootloader accepts.
 
-## Optional Fn navigation
+## Optional Fn shortcuts
 
-By default Fn and Alt both type the symbols printed on the keys. With
-patch 0071, run the following to enable the navigation layer until reboot.
-Use `0` to restore the default. Alt keeps the printed symbols.
-
-```sh
-echo 1 | sudo tee /sys/module/aw9523b_keypad/parameters/fn_navigation
-```
+By default Fn is a key of its own, as on stock Android, and Alt types the
+symbols printed on the keys. Turn on **Fn shortcuts** in **Keyboard Guide** to
+use Fn for the cursor and for keys this keyboard doesn't have. The choice stays
+after a restart. The same from a terminal:
+`sudo systemctl enable --now luma-titan2e-fn-shortcuts.service`.
 
 Open **Keyboard Guide** to see the layout and test key releases. The test
 only receives key events in its focused pad and does not save a history.
@@ -145,7 +143,7 @@ works with the defaults below; bring your own keys to replace them.
 
 ## Optional keyboard lighting while typing
 
-To light the keyboard on activity, run
+Turn on **Light the keys while you type** in **Keyboard Guide**, or run
 `sudo systemctl enable --now luma-titan2e-key-light.service`.
 It turns the backlight on at level 5 of 12 when started, keeps it on
 while you type, and switches it off after 12 seconds of inactivity.

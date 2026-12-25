@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# luma-titan2e-keyboard-set fn|light on|off: the two keyboard switches of Keyboard Guide.
+# Run through pkexec (org.projectluma.titan2e.keyboard). It takes nothing else.
+set -eu
+PATH=/usr/bin
+case ${1-} in
+fn) unit=luma-titan2e-fn-shortcuts.service ;;
+light) unit=luma-titan2e-key-light.service ;;
+*) echo "usage: luma-titan2e-keyboard-set fn|light on|off" >&2; exit 2 ;;
+esac
+case ${2-} in
+on) exec systemctl enable --now "$unit" ;;
+off) exec systemctl disable --now "$unit" ;;
+*) echo "usage: luma-titan2e-keyboard-set fn|light on|off" >&2; exit 2 ;;
+esac

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Project Luma</vendor>
+  <vendor_url>https://projectluma.org</vendor_url>
+
+  <action id="org.projectluma.titan2e.keyboard">
+    <description>Change the keyboard's Fn shortcuts and light</description>
+    <description xml:lang="tr">Klavyenin Fn kısayollarını ve ışığını değiştir</description>
+    <message>Authentication is required to change the keyboard</message>
+    <message xml:lang="tr">Klavyeyi değiştirmek için kimlik doğrulama gerekiyor</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/luma-titan2e-keyboard-set</annotate>
+  </action>
+</policyconfig>
