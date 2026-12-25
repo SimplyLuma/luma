@@ -14,8 +14,10 @@
 # The exit status is the number of failures.
 set -uo pipefail
 out=$(realpath -m "$1"); xml=$(realpath "$2"); here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd); mkdir -p "$out"; cd "$out" || exit 1
-wayland-scanner client-header "$xml" borrow.h && wayland-scanner private-code "$xml" borrow.c || exit 1
-gcc -O1 -w -I. -o ctl "$here/ctl.c" borrow.c $(pkg-config --cflags --libs wayland-client egl glesv2) || exit 1
+if [ -n "${CTL:-}" ]; then cp "$CTL" ctl || exit 1; else # built elsewhere, for an image without a compiler
+  wayland-scanner client-header "$xml" borrow.h && wayland-scanner private-code "$xml" borrow.c || exit 1
+  gcc -O1 -w -I. -o ctl "$here/ctl.c" borrow.c $(pkg-config --cflags --libs wayland-client egl glesv2) || exit 1
+fi
 XDG_RUNTIME_DIR=$(mktemp -d); export XDG_RUNTIME_DIR XDG_DATA_HOME="$out/data" GSETTINGS_BACKEND=memory GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo here
 mkdir -p "$XDG_DATA_HOME/applications"
 for n in a b c; do printf '[Desktop Entry]\nType=Application\nName=Borrow %s\nExec=true\n' $n >"$XDG_DATA_HOME/applications/org.example.borrow.$n.desktop"; done
