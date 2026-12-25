@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+import gc
 import os
 from pathlib import Path
 import shutil
@@ -156,6 +157,7 @@ class CameraWindow(AppWindow):
         self._capture_frame_count = 0
         self._capture_release_count = 0
         self._capture_sample_received = False
+        self._capture_retry_count = 0
         self._devices = ()
         self._timer_source = 0
         self._last_capture_path: Path | None = None
@@ -926,7 +928,14 @@ class CameraWindow(AppWindow):
         self._switch_wait_count += 1
         if current != Gst.State.NULL and self._switch_wait_count < 40:
             return GLib.SOURCE_CONTINUE
+        # NULL reached — block briefly to ensure pipewiresrc fully
+        # disconnects from PipeWire and the kernel CAMSS media-controller
+        # links are released. Without this, the links stay enabled and the
+        # next camera's link setup fails with EBUSY.
+        pipeline.get_state(Gst.SECOND)
         self._stopping_pipeline = None
+        del pipeline
+        gc.collect()
         self._finish_camera_switch()
         return GLib.SOURCE_REMOVE
 
@@ -991,6 +1000,7 @@ class CameraWindow(AppWindow):
             f"{self._capture_focus_position}",
             flush=True,
         )
+        self._capture_retry_count = 0
         self._capture_button.set_sensitive(False)
         self._switch_button.set_sensitive(False)
         paintable = self._picture.get_paintable()
@@ -1030,7 +1040,22 @@ class CameraWindow(AppWindow):
         self._switch_wait_count += 1
         if current != Gst.State.NULL and self._switch_wait_count < 40:
             return GLib.SOURCE_CONTINUE
+        # NULL reached — block briefly to ensure pipewiresrc fully
+        # disconnects from PipeWire and the kernel CAMSS media-controller
+        # links (msm_csiphy -> msm_csid) are released. Without this the
+        # links stay enabled and the still pipeline's link setup fails
+        # with EBUSY, stalling caps negotiation before the first frame.
+        pipeline.get_state(Gst.SECOND)
         self._stopping_pipeline = None
+        del pipeline
+        gc.collect()
+        # Settle briefly before acquiring the sensor again — the VFE
+        # driver releases links asynchronously even after the GStreamer
+        # state change completes.
+        GLib.timeout_add(300, self._settle_and_start_still)
+        return GLib.SOURCE_REMOVE
+
+    def _settle_and_start_still(self) -> bool:
         self._start_still_capture()
         return GLib.SOURCE_REMOVE
 
@@ -1138,9 +1163,35 @@ class CameraWindow(AppWindow):
         self._capture_sample_received = False
         result = pipeline.set_state(Gst.State.PLAYING)
         if result is Gst.StateChangeReturn.FAILURE:
+            if self._capture_retry_count < 1:
+                self._capture_retry_count += 1
+                print(
+                    "Prairie Camera still-capture start failed; "
+                    "retrying after CAMSS settle delay",
+                    flush=True,
+                )
+                self._teardown_failed_capture(pipeline)
+                GLib.timeout_add(1500, self._retry_still_capture)
+                return
             self._finish_capture("The high-resolution camera could not start.")
             return
         GLib.timeout_add_seconds(20, self._on_capture_timeout, pipeline)
+
+    def _teardown_failed_capture(self, pipeline: Gst.Pipeline) -> None:
+        """Release a failed still pipeline without resuming the preview."""
+        if pipeline is self._capture_pipeline:
+            self._capture_pipeline = None
+        if self._capture_bus is not None:
+            self._capture_bus.remove_signal_watch()
+            self._capture_bus = None
+        pipeline.set_state(Gst.State.NULL)
+        pipeline.get_state(Gst.SECOND)
+        gc.collect()
+
+    def _retry_still_capture(self) -> bool:
+        if self._capture_device is not None and self._capture_pipeline is None:
+            self._start_still_capture()
+        return GLib.SOURCE_REMOVE
 
     def _on_still_settle_frame(
         self,
@@ -1241,6 +1292,18 @@ class CameraWindow(AppWindow):
                 f"Prairie Camera still-capture error: {error.message}; {debug}",
                 flush=True,
             )
+            # A not-negotiated error means the PipeWire/media-controller
+            # link setup failed (EBUSY from the CAMSS driver while the
+            # previous preview session's links are still being released).
+            # Retry once after a longer settle delay before giving up.
+            if (
+                self._capture_retry_count < 1
+                and "not-negotiated" in (debug or "")
+            ):
+                self._capture_retry_count += 1
+                self._teardown_failed_capture(pipeline)
+                GLib.timeout_add(1500, self._retry_still_capture)
+                return
             self._finish_capture(error.message)
 
     def _on_capture_timeout(self, pipeline: Gst.Pipeline) -> bool:
@@ -1269,8 +1332,14 @@ class CameraWindow(AppWindow):
         self._capture_release_count += 1
         if current != Gst.State.NULL and self._capture_release_count < 40:
             return GLib.SOURCE_CONTINUE
+        # NULL reached — block to ensure pipewiresrc fully disconnects and
+        # CAMSS links are released before the preview pipeline re-acquires
+        # the sensor. Without this the preview resume fails with EBUSY.
+        pipeline.get_state(Gst.SECOND)
         if pipeline is self._capture_pipeline:
             self._capture_pipeline = None
+        del pipeline
+        gc.collect()
         self._resume_preview_after_capture()
         return GLib.SOURCE_REMOVE
 

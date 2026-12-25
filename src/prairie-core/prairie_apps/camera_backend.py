@@ -64,14 +64,62 @@ def create_camera_source(device: CameraDevice, name: str):
 
 _CAMERA_LINE = re.compile(r"^\s*\d+:\s+(.+?)\s+\((/.+)\)\s*$")
 
-# libcamera does not promise discovery order. Bind the FP6's product-facing
+# libcamera does not promise discovery order. Bind each device's product-facing
 # names and default cycle to the physical media-graph identities so a reboot
 # cannot relabel Main as Wide or make the selfie sensor the startup camera.
-_FP6_CAMERA_PRESENTATION = {
+_CAMERA_PRESENTATION = {
+    # Fairphone 6
     "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a": ("Main", 0),
     "/base/soc@0/cci@ac15000/i2c-bus@1/camera@36": ("Wide", 1),
     "/base/soc@0/cci@ac16000/i2c-bus@1/camera@3d": ("Front", 2),
+    # Realme 6 Pro (reatoll)
+    "/base/soc@0/cci@ac4a000/i2c-bus@0/camera@2d": ("Main", 0),
+    "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@2d": ("Tele", 1),
+    "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@22": ("Wide", 2),
+    "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@17": ("Macro", 3),
+    "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@10": ("Front", 4),
+    "/base/soc@0/cci@ac4a000/i2c-bus@0/camera@10": ("Front Wide", 5),
 }
+
+# libcamera identifies a sensor by its model name (api.libcamera.Model,
+# node.nick) while the kernel media graph identifies the same sensor by its
+# device-tree path. Map each known path to its model so profile tables can
+# carry sensor-model keys that serve every device using the same sensor,
+# without per-device path tables. Device-tree path keys always win over
+# sensor-model keys, so a device-specific override beats the shared entry.
+_SENSOR_MODEL_BY_PATH = {
+    # Realme 6 Pro (reatoll) — verified against gst-camera-enum.log I2C
+    # addresses and camera-capture-crash-readonly.log media-graph paths.
+    "/base/soc@0/cci@ac4a000/i2c-bus@0/camera@2d": "s5kgw1",
+    "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@10": "imx471",
+    "/base/soc@0/cci@ac4a000/i2c-bus@0/camera@10": "gc8054",
+    "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@2d": "s5k3m5",
+    "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@17": "gc2375h",
+    "/base/soc@0/cci@ac4b000/i2c-bus@0/camera@22": "hi846",
+}
+
+_MISSING = object()
+
+
+def _profile_entry(table: dict, identifier: str, default):
+    """Look up a profile by device-tree path, then by sensor model name.
+
+    Profile tables carry two key kinds: device-tree paths (matching the
+    cam --list identifier directly) and libcamera sensor model names
+    (resolved from the path through _SENSOR_MODEL_BY_PATH). The path key
+    wins so a device-specific override always beats the shared model entry.
+    An identifier that is already a model name matches its model key
+    directly on the first lookup.
+    """
+    entry = table.get(identifier, _MISSING)
+    if entry is not _MISSING:
+        return entry
+    model = _SENSOR_MODEL_BY_PATH.get(identifier)
+    if model is not None:
+        entry = table.get(model, _MISSING)
+        if entry is not _MISSING:
+            return entry
+    return default
 
 # The FP6 device tree describes the S5KKD1SP front sensor as mounted at 90
 # degrees, the same as the IMX896 main sensor, and the front preview, stills
@@ -102,6 +150,15 @@ _VIEWFINDER_PROFILES = {
     "/base/soc@0/cci@ac15000/i2c-bus@1/camera@36": (1600, 900, 15),
     "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a": (1600, 900, 15),
     "/base/soc@0/cci@ac16000/i2c-bus@1/camera@3d": (1600, 900, 15),
+    # reatoll (sensor model keys): same software-ISP bandwidth ceiling as
+    # FP6; the 2MP macro sensor gets a smaller viewfinder matching its
+    # native 1600x1200 array.
+    "s5kgw1": (1600, 900, 15),
+    "s5k3m5": (1600, 900, 15),
+    "hi846": (1600, 900, 15),
+    "imx471": (1600, 900, 15),
+    "gc8054": (1600, 900, 15),
+    "gc2375h": (1280, 720, 15),
 }
 
 _PREVIEW_SATURATION = {
@@ -119,11 +176,22 @@ _STILL_CAPTURE_PROFILES: dict[str, tuple[int, int, float | None]] = {
     "/base/soc@0/cci@ac15000/i2c-bus@1/camera@36": (2560, 1920, 29.0),
     "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a": (2560, 1920, 35.0),
     "/base/soc@0/cci@ac16000/i2c-bus@1/camera@3d": (2560, 1920, None),
+    # reatoll (sensor model keys): same bounded 4.9 MP 4:3 ceiling as FP6
+    # (near 20 MB per CPU-ISP ABGR buffer). Focus positions stay None until
+    # reatoll's bu64253 AF full-sweep optima are validated on hardware; the
+    # still path then falls back to the preview AF result. The 2MP macro
+    # sensor uses its native 1600x1200 array.
+    "s5kgw1": (2560, 1920, None),
+    "s5k3m5": (2560, 1920, None),
+    "hi846": (2560, 1920, None),
+    "imx471": (2560, 1920, None),
+    "gc8054": (2560, 1920, None),
+    "gc2375h": (1600, 1200, None),
 }
 
 
 def _preview_source_size(identifier: str) -> tuple[int, int]:
-    return _PREVIEW_SOURCE_SIZES.get(identifier, (1920, 1080))
+    return _profile_entry(_PREVIEW_SOURCE_SIZES, identifier, (1920, 1080))
 
 
 def _viewfinder_profile(
@@ -131,18 +199,19 @@ def _viewfinder_profile(
     source_width: int = 1920,
     source_height: int = 1080,
 ) -> tuple[int, int, int]:
-    return _VIEWFINDER_PROFILES.get(
+    return _profile_entry(
+        _VIEWFINDER_PROFILES,
         identifier,
         (source_width, source_height, 30),
     )
 
 
 def _still_capture_profile(identifier: str) -> tuple[int, int, float | None]:
-    return _STILL_CAPTURE_PROFILES.get(identifier, (1920, 1080, None))
+    return _profile_entry(_STILL_CAPTURE_PROFILES, identifier, (1920, 1080, None))
 
 
 def _preview_saturation(identifier: str) -> float | None:
-    return _PREVIEW_SATURATION.get(identifier)
+    return _profile_entry(_PREVIEW_SATURATION, identifier, None)
 
 
 def still_focus_position(
@@ -351,7 +420,7 @@ def list_camera_devices() -> tuple[CameraDevice, ...]:
         normalized = name.casefold()
         location = "front" if "front" in normalized else "back" if "back" in normalized else "external"
         ordinal = sum(device.location == location for device in devices) + 1
-        presentation = _FP6_CAMERA_PRESENTATION.get(identifier)
+        presentation = _CAMERA_PRESENTATION.get(identifier)
         if presentation is not None:
             label = presentation[0]
         elif location == "front":
@@ -388,7 +457,7 @@ def list_camera_devices() -> tuple[CameraDevice, ...]:
     return tuple(
         sorted(
             devices,
-            key=lambda device: _FP6_CAMERA_PRESENTATION.get(
+            key=lambda device: _CAMERA_PRESENTATION.get(
                 device.identifier,
                 (device.label, 10 if device.location == "back" else 20),
             )[1],

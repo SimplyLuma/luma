@@ -9,7 +9,12 @@ import uuid
 import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import Gio, GLib, Gst
-from .camera_backend import CameraDevice
+from .camera_backend import (
+    CameraDevice,
+    _preview_saturation,
+    _still_capture_profile,
+    _viewfinder_profile,
+)
 
 PORTAL = 'org.freedesktop.portal.Desktop'
 PATH = '/org/freedesktop/portal/desktop'
@@ -120,11 +125,33 @@ class CameraPortal:
             location = 'front' if location in ('front', 'CameraLocationFront') else 'back' if location in ('back', 'CameraLocationBack') else 'external'
             seen.add(identifier)
             label = 'Front camera' if location == 'front' else 'Rear camera' if location == 'back' else props.get_string('node.description') or candidate.get_display_name()
+            # Resolve the device-tree path for profile lookup: the portal
+            # identifier (object.serial/node.name) is a PipeWire name, not
+            # the media-graph identity the profile tables are keyed by.
+            #
+            # pipewiresrc can only negotiate the single format the PipeWire
+            # node is currently streaming (configured by WirePlumber/libcamera).
+            # Although the node advertises many sizes in its caps, requesting
+            # any resolution other than the active one fails negotiation: the
+            # media-controller link setup returns EBUSY and pipewiresrc
+            # reports not-negotiated. The profile tables carry each sensor's
+            # native still/viewfinder modes for the libcamerasrc path
+            # (FP6/desktop); on the portal/pipewiresrc path all stream
+            # dimensions must stay at the caps-negotiated preview size.
+            # The profile lookup still provides focus_position and
+            # preview_saturation, which are safe metadata on pipewiresrc
+            # (the corresponding Gst properties do not exist and are
+            # skipped by _set_if_supported).
+            path = props.get_string('api.libcamera.path') or identifier
+            _still_w, _still_h, focus = _still_capture_profile(path)
             devices.append(CameraDevice(identifier=identifier,
                 label=label,
                 location=location, preview_width=width, preview_height=height,
                 viewfinder_width=width, viewfinder_height=height,
-                still_width=width, still_height=height, portal_device=candidate))
+                still_width=width, still_height=height,
+                focus_position=focus,
+                preview_saturation=_preview_saturation(path),
+                portal_device=candidate))
         return tuple(devices)
 
     def close(self):
