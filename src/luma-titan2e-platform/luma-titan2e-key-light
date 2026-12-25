@@ -10,7 +10,7 @@ import signal
 import time
 
 LED = Path("/sys/class/leds/white:kbd_backlight")
-KEYBOARD = Path("/dev/input/by-path/platform-11e01000.i2c-event-kbd")
+KEYBOARD = Path("/dev/input/titan2e-keyboard")  # 79-luma-titan2e-keyboard.rules
 
 
 def illuminate(fd, brightness, level, seconds):

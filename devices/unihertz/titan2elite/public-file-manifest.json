@@ -146,8 +146,8 @@
   },
   {
     "path": "packaging/rpm/luma-titan2e-platform.spec",
-    "sha256": "09877814dbb1219d19192c8111124f6d95e2a368bf00ab7b2c6a96c0bbe8361b",
-    "bytes": 22976
+    "sha256": "f8ed085633fbb12d7c8f07bb232ce3f0f0d2ddd53557be36a92f4734fe7fee7b",
+    "bytes": 23156
   },
   {
     "path": "packaging/rpm/mesa.spec",
@@ -10935,6 +10935,11 @@
     "bytes": 1230
   },
   {
+    "path": "src/luma-titan2e-platform/79-luma-titan2e-keyboard.rules",
+    "sha256": "e29ad5f14fdd3ce03e80e41107c34467f2f5509f3a0661d992bb739dfcdbb007",
+    "bytes": 263
+  },
+  {
     "path": "src/luma-titan2e-platform/PROVENANCE.md",
     "sha256": "40747c37505bdfa0f605846c91602c91dee21f7d53c97b9f38e4aa57c25a2d34",
     "bytes": 3221
@@ -11036,13 +11041,13 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-key-light",
-    "sha256": "a26f51a55f88e3a615df5f03da798980e412e1b124a07242b598212e3ac7f9b8",
-    "bytes": 1916
+    "sha256": "2897c4a1af045010b510ed9e76b7302b17edb462fa465378103b7b260dec45c1",
+    "bytes": 1927
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-key-light.service",
-    "sha256": "1be350e12aac158de33e09fb3510c3af49c2655624c0de5882d6130d1451055e",
-    "bytes": 674
+    "sha256": "b2996a1cf0645ee4d80418af1f5575fca28892a751a07e23a0f01e8ead8f1e41",
+    "bytes": 780
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-modem-fs",
