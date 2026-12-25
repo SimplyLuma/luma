@@ -1,0 +1,2127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 16:10:36 -0600
+Subject: [PATCH] Windows from and on the person's other computers
+
+luma-borrowd (org.projectluma.Borrow1, docs/borrow) shows a running app's
+window on another of the person's computers. This is its part in the Shell.
+
+Where the window is used: an orange edge with a glow that calms after two
+seconds, a tab "From <device>" with Give back, a badge on the app's icon,
+and the last picture, blurred, while the other computer is away. The edge
+is a child of the window's actor, so it is right in the stack, the overview
+and every animation, and the app cannot reach it; the window picker, which
+draws its own pictures, gets it separately. A window is borrowed when its
+tag names a session and its process is the one luma-borrowd started for it.
+A window without room above it has the tab folded into its top edge.
+
+Where the app runs: "Show on" in the window menu, the blurred last picture
+in the window's place with Bring back, and the password once per pair.
+
+Without the service, or while it is not available, there is one name watch
+and nothing else. Every word is in lumaBorrowStrings.js.
+---
+ data/gnome-shell-theme.gresource.xml |   1 +
+ data/theme/luma-borrow.css           |  83 +++
+ js/js-resources.gresource.xml        |   4 +
+ js/ui/boxpointer.js                  |   6 +
+ js/ui/dash.js                        |   5 +-
+ js/ui/lumaBorrow.js                  | 858 +++++++++++++++++++++++++++
+ js/ui/lumaBorrowEdge.js              | 720 ++++++++++++++++++++++
+ js/ui/lumaBorrowStrings.js           |  64 ++
+ js/ui/lumaGrid.js                    |   9 +
+ js/ui/lumaWindowCorners.js           |   5 +
+ js/ui/lumaWindowRing.js              | 151 +++++
+ js/ui/main.js                        |  12 +
+ js/ui/windowMenu.js                  |   2 +
+ 13 files changed, 1919 insertions(+), 1 deletion(-)
+ create mode 100644 data/theme/luma-borrow.css
+ create mode 100644 js/ui/lumaBorrow.js
+ create mode 100644 js/ui/lumaBorrowEdge.js
+ create mode 100644 js/ui/lumaBorrowStrings.js
+ create mode 100644 js/ui/lumaWindowRing.js
+
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+index be3a069..248e152 100644
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -12,6 +12,7 @@
+     <file>luma-capture.css</file>
+     <file>luma-seal.css</file>
+     <file>luma-share.css</file>
++    <file>luma-borrow.css</file>
+     <file>luma-glide.css</file>
+     <file>luma-continue.css</file>
+     <file>luma-beam.css</file>
+diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
+new file mode 100644
+index 0000000..412e553
+--- /dev/null
++++ b/data/theme/luma-borrow.css
+@@ -0,0 +1,83 @@
++/* A window from another of the person's computers (lumaBorrow.js,
++ * lumaBorrowEdge.js). The LumaUI pair is borrow / borrow-glow: dark #ff8f31 and
++ * #fa6e1d, light #f16a00 and #e34d00; its ink is #1c0e02 on both. The line and
++ * the glow are images (lumaBorrowEdge.js has the same numbers). */
++
++.luma-borrow-tab {
++  font-family: 'Figtree', system-ui, sans-serif;
++  font-size: 13px;
++  font-weight: 650;
++  color: #1c0e02;
++  background-color: #ff8f31;
++  border-radius: 12px 12px 0 0; }
++.luma-borrow-tab-light { background-color: #f16a00; }
++.luma-borrow-tab-fold { border-radius: 0 0 12px 12px; }
++.luma-borrow-tab-row { padding: 0 6px 0 12px; spacing: 8px; }
++.luma-borrow-tab-quiet .luma-borrow-tab-row { padding-right: 12px; }
++.luma-borrow-tab-folded .luma-borrow-tab-row { padding: 0 14px; }
++.luma-borrow-tab-icon { icon-size: 15px; }
++.luma-borrow-tab-folded .luma-borrow-tab-icon { icon-size: 13px; }
++.luma-borrow-tab-button {
++  height: 22px;
++  padding: 0 9px;
++  border-radius: 8px;
++  color: #1c0e02;
++  background-color: rgba(28, 14, 2, 0.14); }
++.luma-borrow-tab-button:hover { background-color: rgba(28, 14, 2, 0.22); }
++.luma-borrow-tab-button:active { background-color: rgba(28, 14, 2, 0.3); }
++.luma-borrow-tab-button:focus { box-shadow: inset 0 0 0 2px rgba(28, 14, 2, 0.7); }
++.luma-borrow-tab-button:insensitive { color: rgba(28, 14, 2, 0.5); }
++
++/* The still is dark in both modes, so what stands on it is light. */
++.luma-borrow-cover { font-family: 'Figtree', system-ui, sans-serif; color: #f3f4f5; }
++.luma-borrow-still { background-color: #17191d; }
++.luma-borrow-note-icon { icon-size: 27px; margin-bottom: 14px; color: #ff8f31; }
++.luma-borrow-note-title { font-size: 18px; font-weight: 650; }
++.luma-borrow-note-body { margin-top: 6px; font-size: 14px; font-weight: 500; color: rgba(243, 244, 245, 0.66); }
++.luma-borrow-note-buttons { margin-top: 18px; spacing: 8px; }
++.luma-borrow-button {
++  height: 36px;
++  padding: 0 16px;
++  border-radius: 12px;
++  font-size: 13px;
++  font-weight: 600;
++  color: #f3f4f5;
++  background-color: rgba(255, 255, 255, 0.12); }
++.luma-borrow-button:hover { background-color: rgba(255, 255, 255, 0.18); }
++.luma-borrow-button:active { background-color: rgba(255, 255, 255, 0.24); }
++.luma-borrow-button:focus { box-shadow: inset 0 0 0 2px rgba(243, 244, 245, 0.7); }
++.luma-borrow-button-key { color: #1b1e22; background-color: #eceeed; }
++.luma-borrow-button-key:hover { color: #1b1e22; background-color: #ffffff; }
++.luma-borrow-button-key:active { color: #1b1e22; background-color: #d9dcdb; }
++.luma-borrow-button-key:focus { box-shadow: 0 0 0 2px rgba(243, 244, 245, 0.55); }
++
++/* 20 across at the icon's lower right, cut out of the shelf by a dark ring. */
++.luma-borrow-badge {
++  width: 20px;
++  height: 20px;
++  border-radius: 12px;
++  border: 2px solid rgba(16, 18, 24, 0.85);
++  color: #1c0e02;
++  background-color: #ff8f31; }
++.luma-borrow-badge-light { background-color: #f16a00; }
++.luma-borrow-badge.luma-borrow-badge-light { border-color: #f1f2f3; }
++.luma-borrow-badge-icon { icon-size: 12px; }
++
++.luma-borrow-flyout { padding: 6px; }
++.luma-borrow-flyout-arrow { icon-size: 14px; }
++.luma-borrow-device { min-width: 190px; }
++.luma-borrow-device-note { font-size: 12px; padding-left: 18px; opacity: 0.66; }
++
++.luma-borrow-card-mark {
++  width: 56px;
++  height: 56px;
++  border-radius: 28px;
++  color: #1c0e02;
++  background-color: #ff8f31; }
++.luma-borrow-card-icon { icon-size: 26px; }
++.luma-borrow-flyout-item:checked { background-color: rgba(255, 255, 255, 0.1); }
++.luma-surface-light .luma-borrow-flyout-item:checked { background-color: rgba(35, 44, 52, 0.08); }
++
++/* Around the window's card in the window picker (lumaGrid.js); radius 9 there. */
++.luma-borrow-card-edge { border: 3px solid #ff8f31; border-radius: 12px; box-shadow: 0 0 14px rgba(255, 143, 49, 0.5); }
++.luma-borrow-card-edge-light { border-color: #f16a00; box-shadow: 0 0 14px rgba(241, 106, 0, 0.5); }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index c0cd0d9..424fac8 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -93,6 +93,7 @@
+     <file>ui/lumaSettingsSearch.js</file>
+     <file>ui/lumaDisplayArrival.js</file>
+     <file>ui/lumaWindowCorners.js</file>
++    <file>ui/lumaWindowRing.js</file>
+     <file>ui/lumaWindowWatch.js</file>
+     <file>ui/lumaSession.js</file>
+     <file>ui/lumaContinue.js</file>
+@@ -135,6 +136,9 @@
+     <file>ui/lumaSealCopy.js</file>
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
++    <file>ui/lumaBorrow.js</file>
++    <file>ui/lumaBorrowEdge.js</file>
++    <file>ui/lumaBorrowStrings.js</file>
+     <file>ui/lumaGlide.js</file>
+     <file>ui/lumaNearby.js</file>
+     <file>ui/lumaConnectSync.js</file>
+diff --git a/js/ui/boxpointer.js b/js/ui/boxpointer.js
+index 8d4f426..5829f75 100644
+--- a/js/ui/boxpointer.js
++++ b/js/ui/boxpointer.js
+@@ -277,6 +277,12 @@ export const BoxPointer = GObject.registerClass({
+         }
+         this._lumaShadow.allocate(childBox);
+         this.bin.allocate(childBox);
++
++        // A menu beside this one, in the same grab, places itself.
++        for (const child of this) {
++            if (child._floats)
++                child.allocate_preferred_size(child.fixed_x, child.fixed_y);
++        }
+     }
+ 
+     _drawBorder(area) {
+diff --git a/js/ui/dash.js b/js/ui/dash.js
+index 355502d..dd28c86 100644
+--- a/js/ui/dash.js
++++ b/js/ui/dash.js
+@@ -11,6 +11,7 @@ import * as AppFavorites from './appFavorites.js';
+ import * as DND from './dnd.js';
+ import * as IconGrid from './iconGrid.js';
+ import * as DockBadges from './lumaDockBadges.js';
++import {attachBadge as attachBorrowBadge} from './lumaBorrow.js';
+ import {badgeAccessibleName} from './lumaDockBadgeModel.js';
+ import * as DockWindows from './lumaDockWindows.js';
+ import * as Main from './main.js';
+@@ -51,11 +52,13 @@ class DashIcon extends AppDisplay.AppIcon {
+         const frame = new St.Widget({x_align: artworkBin.x_align});
+         baseIcon._box.replace_child(artworkBin, frame);
+         frame.add_child(artworkBin);
+-        return DockBadges.attachBadge(frame, artworkBin, this.app.get_id(), {
++        const badge = DockBadges.attachBadge(frame, artworkBin, this.app.get_id(), {
+             artwork: () => baseIcon.icon,
+             isHovered: () => this.hover,
+             onChanged: () => this._syncBadgeName(),
+         });
++        attachBorrowBadge(frame, this.app.get_id());
++        return badge;
+     }
+ 
+     badgeAccessibleName(name) {
+diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
+new file mode 100644
+index 0000000..cc45655
+--- /dev/null
++++ b/js/ui/lumaBorrow.js
+@@ -0,0 +1,858 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// A running app's window, shown and used on another of the person's computers
++// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
++// the Shell:
++//
++// - On the computer that shows it: the orange edge and the tab with Give back
++//   (lumaBorrowEdge.js), a badge on the app's icon, the last picture under a
++//   note while the other computer cannot be reached.
++// - On the computer it runs on: "Show on" in the window menu, the blurred
++//   last picture in the window's place with Bring back, the same badge.
++// - The other computer's password, once for each pair.
++//
++// Without org.projectluma.Borrow1 on the bus, or while it says Available is
++// false, one name watch is all there is: no actors, no signals, no menu item.
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Graphene from 'gi://Graphene';
++import Meta from 'gi://Meta';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as Signals from '../misc/signals.js';
++import {DBusSenderChecker} from '../misc/util.js';
++import * as Layout from './layout.js';
++import * as Main from './main.js';
++import * as ModalDialog from './modalDialog.js';
++import * as PopupMenu from './popupMenu.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {BorrowEdge, Cover, GLYPHS, Picture, Still, glyph, isLight, loadStylesheet, reduceMotion, stageScale} from './lumaBorrowEdge.js';
++import {Strings} from './lumaBorrowStrings.js';
++import {windowCornerRadius} from './lumaWindowCorners.js';
++
++const NAME = 'org.projectluma.Borrow1';
++const PATH = '/org/projectluma/Borrow1';
++// What luma-borrowd asks this Shell, on org.gnome.Shell (docs/borrow/shell.md).
++const SHELL_PATH = '/org/projectluma/BorrowShell';
++const SHELL_INTERFACE = `
++<node>
++  <interface name="org.projectluma.BorrowShell1">
++    <method name="Windows"><arg name="windows" type="aa{sv}" direction="out"/></method>
++    <method name="WindowAt"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/>
++      <arg name="window" type="a{sv}" direction="out"/></method>
++  </interface>
++</node>`;
++const SEAL_STYLESHEET = 'resource:///org/gnome/shell/theme/luma-seal.css';
++
++const log = message => console.log(`Luma Borrow: ${message}`);
++
++export class Borrow extends Signals.EventEmitter {
++    constructor() {
++        super();
++        this.available = false;
++        this.devices = [];
++        this.sessions = new Map();
++        this._tagged = new Map();        // MetaWindow -> session id its tag names
++        this._edges = new Map();         // MetaWindow -> BorrowEdge
++        this._places = new Map();        // session id -> Placeholder
++        this._pictures = new Map();      // window id -> Picture taken before ShowOn
++        this._requests = new Map();      // request -> {device, lend}
++        this._signals = [];
++        Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
++            () => this._start(), () => this._stop());
++    }
++
++    // ── The bus ──────────────────────────────────────────────────────────
++
++    async _call(method, params = null, reply = null) {
++        const value = await Gio.DBus.session.call(NAME, PATH, NAME, method, params,
++            reply ? new GLib.VariantType(reply) : null, Gio.DBusCallFlags.NO_AUTO_START, 30000, null);
++        return value?.recursiveUnpack() ?? [];
++    }
++
++    _try(method, params) {
++        this._call(method, params).catch(e => log(`${method}: ${e.message}`));
++    }
++
++    _start() {
++        this._checker = new DBusSenderChecker([NAME]);
++        this._exported = Gio.DBusExportedObject.wrapJSObject(SHELL_INTERFACE, this);
++        this._exported.export(Gio.DBus.session, SHELL_PATH);
++        const subscribe = (iface, member, arg0, callback) => this._signals.push(
++            Gio.DBus.session.signal_subscribe(NAME, iface, member, PATH, arg0, Gio.DBusSignalFlags.NONE,
++                (_c, _s, _p, _i, _m, params) => callback(...params.recursiveUnpack())));
++        subscribe('org.freedesktop.DBus.Properties', 'PropertiesChanged', NAME,
++            (_name, changed, invalidated) => invalidated.length ? this._load() : this._take(changed));
++        subscribe(NAME, 'SessionChanged', null, session => this._sessionChanged(session));
++        subscribe(NAME, 'Failed', null, (request, reason) => this._failed(request, reason));
++        this._load();
++    }
++
++    async _load() {
++        try {
++            const reply = await Gio.DBus.session.call(NAME, PATH, 'org.freedesktop.DBus.Properties', 'GetAll',
++                new GLib.Variant('(s)', [NAME]), new GLib.VariantType('(a{sv})'),
++                Gio.DBusCallFlags.NO_AUTO_START, 5000, null);
++            this._take(reply.recursiveUnpack()[0]);
++        } catch (e) {
++            log(`properties: ${e.message}`);
++        }
++    }
++
++    _take({Available, Devices, Sessions}) {
++        if (Devices)
++            this.devices = Devices;
++        if (Sessions)
++            this.sessions = new Map(Sessions.map(s => [s.session, s]));
++        if (Available !== undefined)
++            this.available = Available;
++        this._sync();
++    }
++
++    _stop() {
++        this._exported?.unexport();
++        this._exported = null;
++        this._signals.forEach(id => Gio.DBus.session.signal_unsubscribe(id));
++        this._signals = [];
++        this.available = false;
++        this.devices = [];
++        this.sessions.clear();
++        this._requests.clear();
++        [...this._pictures.keys()].forEach(id => this._forget(id));
++        this._card?.close();
++        this._sync();
++    }
++
++    _sessionChanged(session) {
++        if (session.state === 'here' || session.state === 'ended')
++            this.sessions.delete(session.session);
++        else
++            this.sessions.set(session.session, session);
++        if (this._card?.device === session.device && session.state === 'shown')
++            this._card.succeed();
++        this._sync();
++    }
++
++    // ── What luma-borrowd asks ───────────────────────────────────────────
++
++    // Windows that can be shown elsewhere, the topmost first. X11 windows and
++    // windows that are themselves from another computer can not.
++    _lendable() {
++        return global.get_window_actors().map(a => a.meta_window).reverse().filter(w =>
++            w.get_window_type() === Meta.WindowType.NORMAL && w.get_client_type() === Meta.WindowClientType.WAYLAND &&
++            !w.is_skip_taskbar() && !w.get_transient_for() && !this.sessionOf(w));
++    }
++
++    _describeWindow(window) {
++        const app = Shell.WindowTracker.get_default().get_window_app(window);
++        const frame = window.get_frame_rect();
++        return {
++            window: new GLib.Variant('t', window.get_id()),
++            app_id: new GLib.Variant('s', (app?.get_id() ?? '').replace(/\.desktop$/, '')),
++            title: new GLib.Variant('s', window.get_title() ?? ''),
++            x: new GLib.Variant('i', frame.x), y: new GLib.Variant('i', frame.y),
++            width: new GLib.Variant('i', frame.width), height: new GLib.Variant('i', frame.height),
++        };
++    }
++
++    async _answer(invocation, type, value) {
++        try {
++            await this._checker.checkInvocation(invocation);
++        } catch (e) {
++            invocation.return_gerror(e);
++            return;
++        }
++        // Nothing about windows leaves a locked computer.
++        invocation.return_value(new GLib.Variant(`(${type})`, [value(!Main.sessionMode.isLocked)]));
++    }
++
++    WindowsAsync(_params, invocation) {
++        this._answer(invocation, 'aa{sv}', open => open ? this._lendable().map(w => this._describeWindow(w)) : []);
++    }
++
++    WindowAtAsync([x, y], invocation) {
++        this._answer(invocation, 'a{sv}', open => {
++            // The window seen there, even when it is not one that can leave.
++            const window = open && global.get_window_actors().map(a => a.meta_window).reverse().find(w => {
++                const f = w.get_frame_rect();
++                return w.showing_on_its_workspace() && !w.minimized && w.get_workspace()?.active &&
++                    x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
++            });
++            return window && this._lendable().includes(window) ? this._describeWindow(window) : {};
++        });
++    }
++
++    device(id) {
++        return this.devices.find(d => d.id === id) ?? null;
++    }
++
++    // ── Windows ──────────────────────────────────────────────────────────
++
++    _sync() {
++        const live = this.available ? [...this.sessions.values()] : [];
++        if (this.available && !this._watching) {
++            this._watching = true;
++            global.display.connectObject('window-created', (_d, window) => this._windowCreated(window), this);
++            global.get_window_actors().forEach(a => this._claim(a.meta_window));
++        } else if (!this.available && this._watching) {
++            this._watching = false;
++            global.display.disconnectObject(this);
++            this._tagged.clear();
++        }
++
++        const wanted = new Map();
++        const byId = new Map(live.length
++            ? global.get_window_actors().map(a => [a.meta_window.get_id(), a.meta_window]) : []);
++        for (const session of live.filter(s => s.direction === 'borrowed')) {
++            for (const id of session.windows ?? []) {
++                const window = byId.get(id);
++                if (window)
++                    wanted.set(window, session);
++            }
++            for (const window of this._tagged.keys()) {
++                if (this._isOurs(window, session))
++                    wanted.set(window, session);
++            }
++        }
++        for (const [window, edge] of this._edges) {
++            if (!wanted.has(window)) {
++                this._edges.delete(window);
++                edge.leave();
++            }
++        }
++        for (const [window, session] of wanted) {
++            let edge = this._edges.get(window);
++            if (!edge) {
++                // A dialog wears the edge; the tab is on the window it belongs to.
++                const parent = window.get_transient_for();
++                edge = new BorrowEdge(window, {device: session.name, withTab: !parent || !wanted.has(parent)});
++                edge.connect('give-back', () => this.giveBack(session.session));
++                edge.connect('wake', () => this._try('Wake', new GLib.Variant('(s)', [session.session])));
++                edge.connect('put-away', () => this._try('PutAway', new GLib.Variant('(s)', [session.session])));
++                edge.connect('destroy', () => this._edges.delete(window));
++                this._edges.set(window, edge);
++            }
++            edge.setState(session);
++        }
++
++        for (const [id, place] of this._places) {
++            const session = live.find(s => s.session === id);
++            if (!session || session.direction !== 'lent') {
++                this._places.delete(id);
++                place.vanish();
++            }
++        }
++        for (const session of live.filter(s => s.direction === 'lent')) {
++            const place = this._places.get(session.session);
++            if (place)
++                place.setSession(session);
++            else
++                this._addPlace(session, byId);
++        }
++        this._syncBadges(wanted, live, byId);
++    }
++
++    // luma-borrow-view names its windows "borrow:<session>:<window>" before
++    // they show (xdg-toplevel tag), so the edge comes up with the window. Any
++    // app can set such a tag; it counts only from the process luma-borrowd
++    // started for that session (docs/borrow/view.md).
++    _claim(window) {
++        const session = /^borrow:(.+):\d+$/.exec(window.get_tag?.() ?? '')?.[1];
++        if (!session || this._tagged.has(window))
++            return;
++        this._tagged.set(window, session);
++        window.connectObject('unmanaged', () => this._tagged.delete(window), this);
++    }
++
++    _isOurs(window, session) {
++        if (this._tagged.get(window) !== session.session || !window.get_compositor_private())
++            return false;
++        if (session.pid > 0 && window.get_pid() === session.pid)
++            return true;
++        if (session.pid > 0 && !window._lumaBorrowRefused) {
++            window._lumaBorrowRefused = true;
++            log(`process ${window.get_pid()} tags its window as borrowed, but ${session.pid} shows that session: no edge`);
++        }
++        return false;
++    }
++
++    _windowCreated(window) {
++        this._claim(window);
++        const id = window.get_id();
++        if (this._tagged.has(window) || [...this.sessions.values()].some(s => s.windows?.includes(id))) {
++            // Its actor and frame come with the first commit.
++            const actor = window.get_compositor_private();
++            actor?.connectObject('first-frame', () => this._sync(), this);
++            this._sync();
++        }
++    }
++
++    _addPlace(session, byId) {
++        const id = session.windows?.find(w => this._pictures.has(w) || byId.has(w));
++        const window = byId.get(id);
++        const picture = this._pictures.get(id) ?? (window ? Picture.of(window) : null);
++        for (const w of session.windows ?? [])
++            this._pictures.delete(w);
++        const frame = picture?.frame ?? window?.get_frame_rect();
++        if (!frame?.width)
++            return;
++        const place = new Placeholder({
++            session, picture, frame,
++            app: this.appOf(session, window),
++            deviceClass: this.device(session.device)?.class,
++            workspace: picture?.workspace ?? window?.get_workspace() ?? global.workspace_manager.get_active_workspace(),
++            radius: picture?.radius ?? 15,
++        });
++        place.connect('primary', () => {
++            place.setButtons(null);
++            this.giveBack(session.session);
++        });
++        this._places.set(session.session, place);
++        if (picture) {
++            const still = picture.still ?? new Still(picture, picture.radius ?? 15);
++            putUnderWindows(still);
++            global.window_group.set_child_above_sibling(still, place);
++            still.fade();
++        }
++    }
++
++    // The app's desktop entry on this device; the window's own app if it is
++    // not known here under that name.
++    appOf(session, window = null) {
++        const system = Shell.AppSystem.get_default();
++        return system.lookup_app(`${session.app_id}.desktop`) ??
++            (window ? Shell.WindowTracker.get_default().get_window_app(window) : null);
++    }
++
++    // ── The icon's badge ─────────────────────────────────────────────────
++
++    _syncBadges(wanted, live, byId) {
++        const badges = new Map();
++        for (const [window, session] of wanted) {
++            const app = Shell.WindowTracker.get_default().get_window_app(window) ?? this.appOf(session);
++            if (app)
++                badges.set(app.get_id(), 'computer');
++        }
++        for (const session of live.filter(s => s.direction === 'lent')) {
++            const app = this.appOf(session, byId.get(session.windows?.[0]));
++            if (app && !badges.has(app.get_id()))
++                badges.set(app.get_id(), 'computer');
++        }
++        const same = badges.size === (this._badges?.size ?? 0) &&
++            [...badges].every(([id, kind]) => this._badges.get(id) === kind);
++        this._badges = badges;
++        if (!same)
++            this.emit('badges-changed');
++    }
++
++    badgeFor(desktopId) {
++        return this._badges?.get(desktopId) ?? null;
++    }
++
++    _forget(id) {
++        this._pictures.get(id)?.still?.destroy();
++        this._pictures.delete(id);
++    }
++
++    // ── What a person asks for ───────────────────────────────────────────
++
++    async showOn(device, window) {
++        const id = window.get_id();
++        // Mutter hides the window as soon as it is shown elsewhere.
++        const picture = Picture.of(window);
++        if (picture) {
++            picture.workspace = window.get_workspace();
++            picture.radius = windowCornerRadius(window);
++            this._pictures.set(id, picture);
++            // Under the window until it is gone, so nothing flashes through.
++            picture.still = new Still(picture, picture.radius);
++            putUnderWindows(picture.still);
++            picture.still.connect('destroy', () => (picture.still = null));
++            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
++                if (this._pictures.get(id) === picture)
++                    this._forget(id);
++                return GLib.SOURCE_REMOVE;
++            });
++        }
++        try {
++            const [request] = await this._call('ShowOn',
++                new GLib.Variant('(sta{sv})', [device.id, id, {source: new GLib.Variant('s', 'menu')}]), '(u)');
++            this._requests.set(request, {device: device.id, lend: true, window: id});
++        } catch (e) {
++            this._forget(id);
++            log(`ShowOn: ${e.message}`);
++            this._say('failed', device, true);
++        }
++    }
++
++    giveBack(session) {
++        this._try('GiveBack', new GLib.Variant('(s)', [session]));
++    }
++
++    sessionOf(window) {
++        const id = window.get_id();
++        return [...this.sessions.values()].find(s => s.direction === 'borrowed' &&
++            (this._isOurs(window, s) || s.windows?.includes(id))) ?? null;
++    }
++
++    // The edge around a card that shows the window's picture.
++    cardEdge(window) {
++        const session = this.available ? this.sessionOf(window) : null;
++        if (!session)
++            return null;
++        loadStylesheet();
++        const edge = new St.Widget({
++            style_class: `luma-borrow-card-edge ${isLight() ? 'luma-borrow-card-edge-light' : ''}`,
++            reactive: false, accessible_name: Strings.from(session.name),
++        });
++        Shell.util_set_hidden_from_pick(edge, true);
++        return edge;
++    }
++
++    // ── What went wrong ──────────────────────────────────────────────────
++
++    _failed(request, reason) {
++        const asked = this._requests.get(request);
++        // The signal may overtake the reply that names the request.
++        if (!asked && !this._late?.has(request)) {
++            (this._late ??= new Set()).add(request);
++            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
++                this._failed(request, reason);
++                this._late.delete(request);
++                return GLib.SOURCE_REMOVE;
++            });
++            return;
++        }
++        const device = this.device(asked?.device) ?? {id: '', name: Strings.anotherDevice()};
++        if (reason === 'need-password') {
++            this._card?.close();
++            this._card = new PasswordCard({
++                device, lend: !!asked?.lend,
++                submit: password => this._try('Authenticate', new GLib.Variant('(us)', [request, password])),
++                closed: card => {
++                    if (this._card === card)
++                        this._card = null;
++                },
++            });
++            return;
++        }
++        if ((reason === 'wrong-password' || reason === 'locked-out') && this._card) {
++            this._card.refuse(reason);
++            return;
++        }
++        this._requests.delete(request);
++        if (asked?.window)
++            this._forget(asked.window);
++        this._card?.close();
++        this._say(reason, device, !!asked?.lend);
++    }
++
++    _say(reason, device, lend) {
++        const text = Strings.failed[reason] ?? Strings.failed.failed;
++        Main.notifyError(lend ? Strings.failedTitleLend(device.name) : Strings.failedTitle(device.name), text());
++    }
++
++    // ── The window menu ──────────────────────────────────────────────────
++
++    extendWindowMenu(menu, window) {
++        if (!this.available)
++            return;
++        const session = this.sessionOf(window);
++        if (session) {
++            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
++            menu.addAction(Strings.giveBackTo(session.name), () => this.giveBack(session.session));
++            return;
++        }
++        if (!this.devices.length || window.get_transient_for() || window.is_skip_taskbar())
++            return;
++        loadStylesheet();
++        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
++        const near = d => d.reachable ? 0 : 1;
++        const devices = [...this.devices].sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name));
++        menu.addMenuItem(new FlyoutMenuItem(menu, Strings.showOn(), devices.map(device => ({
++            label: device.name,
++            icon: GLYPHS[device.class] ?? GLYPHS.computer,
++            note: device.reachable ? Strings.nearby() : Strings.away(),
++            sensitive: !!device.reachable,
++            activate: () => this.showOn(device, window),
++        }))));
++    }
++}
++
++// ── The badge on an app's icon ─────────────────────────────────────────────
++
++const Badge = GObject.registerClass(
++class BorrowBadge extends St.Bin {
++    _init(desktopId) {
++        super._init({
++            style_class: 'luma-borrow-badge', reactive: false, visible: false,
++            x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END,
++            x_expand: true, y_expand: true,
++            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
++            child: glyph('computer', 'luma-borrow-badge-icon'),
++        });
++        Shell.util_set_hidden_from_pick(this, true);
++        // It hangs a little below the artwork.
++        this.translation_y = 4 * stageScale();
++        this._desktopId = desktopId;
++        Main.lumaBorrow.connectObject('badges-changed', () => this._sync(true), this);
++        this._sync(false);
++    }
++
++    _sync(animate) {
++        const show = !!Main.lumaBorrow.badgeFor(this._desktopId);
++        if (show === this.visible)
++            return;
++        if (show) {
++            loadStylesheet();
++            this.set_style_class_name(`luma-borrow-badge ${isLight() ? 'luma-borrow-badge-light' : ''}`);
++        }
++        this.remove_all_transitions();
++        this.visible = show;
++        if (show && animate && !reduceMotion()) {
++            this.set_scale(0.4, 0.4);
++            this.ease({scale_x: 1, scale_y: 1, duration: 260, mode: Clutter.AnimationMode.EASE_OUT_BACK});
++        }
++    }
++});
++
++/** Puts the badge at the lower right of an icon's artwork, inside its frame. */
++export function attachBadge(frame, desktopId) {
++    if (Main.lumaBorrow)
++        frame.add_child(new Badge(desktopId));
++}
++
++// Over the wallpaper, under every window. Mutter puts what it does not know on
++// top whenever it restacks.
++function putUnderWindows(actor) {
++    if (actor.get_parent())
++        return;
++    const lower = () => global.window_group.set_child_above_sibling(actor, Main.layoutManager._backgroundGroup);
++    global.window_group.add_child(actor);
++    lower();
++    global.display.connectObject('restacked', lower, actor);
++}
++
++// ── The window's place on the computer it runs on ──────────────────────────
++
++const Placeholder = GObject.registerClass(
++class BorrowPlaceholder extends Cover {
++    _init({session, picture, frame, app, deviceClass, workspace, radius}) {
++        super._init({picture, blur: 26, saturation: 0.7, brightness: 0.6,
++            icon: deviceClass in GLYPHS ? deviceClass : 'laptop', mode: isLight() ? 'light' : 'dark'});
++        this._app = app?.get_name() ?? session.title ?? Strings.aWindow();
++        this._workspace = workspace;
++        this.add_style_class_name('luma-borrow-place');
++        this.set_position(frame.x, frame.y);
++        this.place(frame.width, frame.height, radius, stageScale());
++        putUnderWindows(this);
++        global.workspace_manager.connectObject('active-workspace-changed', () => this._syncWorkspace(), this);
++        Main.layoutManager.connectObject('monitors-changed', () => this._keepOnScreen(), this);
++        this.setSession(session);
++        this._syncWorkspace();
++        // With its picture it is there already and blurs; without, it fades in.
++        if (!picture)
++            this.appear();
++    }
++
++    setSession(session) {
++        if (session.state === 'waiting')
++            this.setText(Strings.waitsFor(this._app, session.name), Strings.runsHere());
++        else
++            this.setText(Strings.isOn(this._app, session.name), Strings.runsHere());
++        this.setButtons(Strings.bringBack());
++    }
++
++    _syncWorkspace() {
++        this.visible = !this._workspace || this._workspace.index() < 0 || this._workspace.active;
++    }
++
++    _keepOnScreen() {
++        const index = Main.layoutManager.findIndexForActor(this);
++        const area = Main.layoutManager.getWorkAreaForMonitor(index >= 0 ? index : Main.layoutManager.primaryIndex);
++        this.set_position(
++            Math.max(area.x, Math.min(this.x, area.x + area.width - this.width)),
++            Math.max(area.y, Math.min(this.y, area.y + area.height - this.height)));
++    }
++});
++
++// ── A menu item that opens a second menu beside the first ──────────────────
++
++const DeviceItem = GObject.registerClass(
++class BorrowDeviceItem extends PopupMenu.PopupBaseMenuItem {
++    _init({label, icon, note, sensitive}) {
++        super._init({style_class: 'luma-borrow-device'});
++        this.setOrnament(PopupMenu.Ornament.HIDDEN);
++        this.add_child(new St.Icon({
++            gicon: Gio.ThemedIcon.new(icon), style_class: 'popup-menu-icon', y_align: Clutter.ActorAlign.CENTER,
++        }));
++        this.label = new St.Label({text: label, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++        this.add_child(this.label);
++        this.add_child(new St.Label({text: note, style_class: 'luma-borrow-device-note', y_align: Clutter.ActorAlign.CENTER}));
++        this.label_actor = this.label;
++        this.accessible_name = `${label}, ${note}`;
++        this.setSensitive(sensitive);
++    }
++});
++
++const FlyoutMenuItem = GObject.registerClass(
++class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
++    _init(menu, label, entries) {
++        super._init({activate: false, hover: true, style_class: 'luma-borrow-flyout-item'});
++        this.setOrnament(PopupMenu.Ornament.HIDDEN);
++        this.label = new St.Label({text: label, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++        this.add_child(this.label);
++        this.add_child(new St.Icon({
++            gicon: Gio.ThemedIcon.new(GLYPHS.chevron), style_class: 'popup-menu-arrow luma-borrow-flyout-arrow',
++            y_align: Clutter.ActorAlign.CENTER,
++        }));
++        this.label_actor = this.label;
++        this._parentMenu = menu;
++        this._closeId = 0;
++
++        // It lives in the first menu's actor: one grab, one Escape, one click
++        // outside for both.
++        this._list = new PopupMenu.PopupMenuSection();
++        this._panel = new St.Bin({
++            style_class: 'popup-menu-content luma-borrow-flyout', child: this._list.actor,
++            reactive: true, track_hover: true, visible: false,
++        });
++        this._panel._floats = true;
++        this._material = SurfaceMaterials.bindSurface(this._panel, {cornerRadii: 15});
++        this._material.setFloatingRecipe({radius: 28, saturation: 1.5});
++        menu.actor.add_child(this._panel);
++        global.focus_manager.add_group(this._panel);
++        for (const entry of entries) {
++            const item = new DeviceItem(entry);
++            item.connect('activate', () => {
++                menu.close();
++                entry.activate();
++            });
++            this._list.addMenuItem(item);
++        }
++        this.connect('notify::active', () => this._syncHover());
++        this.connect('notify::allocation', () => this.active && this._open());
++        this._panel.connect('notify::hover', () => this._syncHover());
++        this._panel.connect('key-press-event', (_a, event) => {
++            const back = this.text_direction === Clutter.TextDirection.RTL ? Clutter.KEY_Right : Clutter.KEY_Left;
++            if (event.get_key_symbol() !== back)
++                return Clutter.EVENT_PROPAGATE;
++            this._shut();
++            this.grab_key_focus();
++            return Clutter.EVENT_STOP;
++        });
++        menu.connectObject('open-state-changed', (_m, open) => !open && this._shut(), this);
++        this.connect('destroy', () => {
++            if (this._closeId)
++                GLib.source_remove(this._closeId);
++            this._closeId = 0;
++        });
++    }
++
++    get _inside() {
++        return this._panel.hover || this._list._getMenuItems().some(i => i.active);
++    }
++
++    // Moving across the gap, or along a corner, does not lose it.
++    _syncHover() {
++        if (this.active || this._inside) {
++            if (this._closeId)
++                GLib.source_remove(this._closeId);
++            this._closeId = 0;
++            if (this.active)
++                this._open();
++            this.checked = true;
++            return;
++        }
++        this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
++            this._closeId = 0;
++            if (!this.active && !this._inside)
++                this._shut();
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    _open() {
++        if (this._panel.visible || !this.has_allocation())
++            return;
++        this._panel.visible = true;
++        const {actor, box} = this._parentMenu;
++        const scale = stageScale();
++        const gap = 7 * scale;
++        const [bx, by] = box.get_transformed_position();
++        const [ax, ay] = actor.get_transformed_position();
++        const [, iy] = this.get_transformed_position();
++        const [, width] = this._panel.get_preferred_width(-1);
++        const [, height] = this._panel.get_preferred_height(width);
++        const monitor = Main.layoutManager.findMonitorForActor(actor) ?? Main.layoutManager.primaryMonitor;
++        const rtl = this.text_direction === Clutter.TextDirection.RTL;
++        const right = bx + box.width + gap;
++        const left = bx - gap - width;
++        const fitsRight = right + width <= monitor.x + monitor.width - gap;
++        const x = rtl ? left >= monitor.x + gap ? left : right : fitsRight ? right : left;
++        const top = Math.min(iy - 12 * scale, monitor.y + monitor.height - height - gap);
++        this._panel.set_position(Math.round(x - ax), Math.round(Math.max(monitor.y + gap, top, by - height) - ay));
++        this._panel.remove_all_transitions();
++        this._panel.opacity = 0;
++        this._panel.translation_x = reduceMotion() ? 0 : (x > bx ? -6 : 6) * scale;
++        this._panel.ease({opacity: 255, translation_x: 0, duration: 140, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    _shut() {
++        this.checked = false;
++        this._panel.hide();
++    }
++
++    vfunc_key_press_event(event) {
++        const symbol = event.get_key_symbol();
++        const forward = this.text_direction === Clutter.TextDirection.RTL ? Clutter.KEY_Left : Clutter.KEY_Right;
++        if ([forward, Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(symbol)) {
++            this._open();
++            this._panel.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
++            return Clutter.EVENT_STOP;
++        }
++        return super.vfunc_key_press_event(event);
++    }
++});
++
++// ── The password, once for each pair ───────────────────────────────────────
++
++const PasswordCard = GObject.registerClass(
++class BorrowPasswordCard extends ModalDialog.ModalDialog {
++    _init({device, lend, submit, closed}) {
++        super._init({styleClass: 'luma-seal-chrome', shellReactive: true, shouldFadeIn: false, shouldFadeOut: false});
++        loadStylesheet();
++        St.ThemeContext.get_for_stage(global.stage).get_theme()
++            .load_stylesheet(Gio.File.new_for_uri(SEAL_STYLESHEET));
++        this.device = device.id;
++        this._submit = submit;
++        this.dialogLayout.hide();
++
++        const scrim = new St.Widget({style_class: 'luma-seal-scrim', opacity: 0});
++        scrim.add_constraint(new Clutter.BindConstraint({source: this, coordinate: Clutter.BindCoordinate.SIZE}));
++        this.insert_child_below(scrim, null);
++        this._scrim = scrim;
++        const screen = new St.Widget({layout_manager: new Clutter.BinLayout()});
++        screen.add_constraint(new Layout.MonitorConstraint({primary: true}));
++        this._holder = new St.Widget({
++            layout_manager: new Clutter.BinLayout(), opacity: 0,
++            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, x_expand: true, y_expand: true,
++            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
++        });
++        screen.add_child(this._holder);
++        this.add_child(screen);
++        const shadow = new St.Widget({style_class: 'luma-seal-shadow', x_expand: true, y_expand: true});
++        this._holder.add_child(shadow);
++        const title = lend ? Strings.passwordTitleLend(device.name) : Strings.passwordTitle(device.name);
++        const body = lend ? Strings.passwordBodyLend(device.name) : Strings.passwordBody(device.name);
++        const card = new St.BoxLayout({
++            style_class: 'luma-seal-card', orientation: Clutter.Orientation.VERTICAL, x_expand: true,
++            reactive: true, accessible_role: Atk.Role.DIALOG, accessible_name: title,
++        });
++        card.request_mode = Clutter.RequestMode.HEIGHT_FOR_WIDTH;
++        this._holder.add_child(card);
++        SurfaceMaterials.bindSurface(card, {cornerRadii: 24 * stageScale(), classActors: [this._holder, shadow]});
++        global.focus_manager.add_group(card);
++
++        card.add_child(new St.Bin({
++            style_class: `luma-borrow-card-mark ${isLight() ? 'luma-borrow-badge-light' : ''}`,
++            x_align: Clutter.ActorAlign.CENTER,
++            child: glyph(device.class ?? 'computer', 'luma-borrow-card-icon'),
++        }));
++        for (const [style, text] of [['luma-seal-title', title], ['luma-seal-body', body]]) {
++            const label = new St.Label({style_class: style, text, x_expand: true});
++            label.clutter_text.set({line_wrap: true, line_alignment: 1, ellipsize: 0});
++            card.add_child(label);
++        }
++        const field = new St.BoxLayout({style_class: 'luma-seal-field', x_expand: true});
++        this._field = field;
++        this._entry = new St.PasswordEntry({
++            style_class: 'luma-seal-entry', can_focus: true, x_expand: true,
++            y_align: Clutter.ActorAlign.CENTER, hint_text: Strings.passwordHint(), accessible_name: Strings.passwordHint(),
++        });
++        this._entry.clutter_text.connect('activate', () => this._send());
++        this._entry.clutter_text.connect('text-changed', () => this._syncButtons());
++        this._entry.clutter_text.connect('key-focus-in', () => field.add_style_pseudo_class('focus'));
++        this._entry.clutter_text.connect('key-focus-out', () => field.remove_style_pseudo_class('focus'));
++        field.add_child(this._entry);
++        card.add_child(field);
++        this._status = new St.Label({style_class: 'luma-seal-status', x_align: Clutter.ActorAlign.CENTER});
++        card.add_child(this._status);
++        const actions = new St.BoxLayout({style_class: 'luma-seal-actions', x_expand: true});
++        actions.layout_manager.homogeneous = true;
++        const cancel = new St.Button({
++            style_class: 'luma-seal-button luma-seal-cancel', label: Strings.cancel(), can_focus: true, x_expand: true});
++        cancel.connect('clicked', () => this.close());
++        this._allow = new St.Button({
++            style_class: 'luma-seal-button luma-seal-allow', label: Strings.allow(), can_focus: true, x_expand: true});
++        this._allow.connect('clicked', () => this._send());
++        actions.add_child(cancel);
++        actions.add_child(this._allow);
++        card.add_child(actions);
++        this.setInitialKeyFocus(this._entry);
++        this._syncButtons();
++        Main.sessionMode.connectObject('updated', () => Main.sessionMode.isLocked && this.close(), this);
++        this.connect('closed', () => {
++            this._entry.set_text('');
++            closed(this);
++            this.destroy();
++        });
++        this.open();
++        scrim.ease({opacity: 255, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        if (!reduceMotion())
++            this._holder.set_scale(0.97, 0.97);
++        this._holder.ease({opacity: 255, scale_x: 1, scale_y: 1, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
++    }
++
++    _syncButtons() {
++        this._allow.reactive = !this._busy && this._entry.get_text().length > 0;
++        this._allow.can_focus = this._allow.reactive;
++    }
++
++    _send() {
++        const password = this._entry.get_text();
++        if (this._busy || !password)
++            return;
++        this._busy = true;
++        this._status.text = Strings.checking();
++        this._status.remove_style_class_name('luma-seal-status-error');
++        this._syncButtons();
++        this._submit(password);
++    }
++
++    refuse(reason) {
++        this._busy = false;
++        this._entry.set_text('');
++        this._status.text = reason === 'locked-out' ? Strings.lockedOut() : Strings.wrongPassword();
++        this._status.add_style_class_name('luma-seal-status-error');
++        this._field.add_style_pseudo_class('error');
++        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 900, () => {
++            if (this._entry?.get_stage())
++                this._field.remove_style_pseudo_class('error');
++            return GLib.SOURCE_REMOVE;
++        });
++        this._syncButtons();
++        this._entry.grab_key_focus();
++    }
++
++    succeed() {
++        this._entry.set_text('');
++        this.popModal();
++        this._scrim.ease({opacity: 0, duration: 180});
++        this._holder.ease({
++            opacity: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => this.close(),
++        });
++    }
++
++    vfunc_key_press_event(event) {
++        if (event.get_key_symbol() === Clutter.KEY_Escape) {
++            this.close();
++            return Clutter.EVENT_STOP;
++        }
++        return super.vfunc_key_press_event(event);
++    }
++});
+diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
+new file mode 100644
+index 0000000..3394a0d
+--- /dev/null
++++ b/js/ui/lumaBorrowEdge.js
+@@ -0,0 +1,720 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// What the Shell draws on a window that comes from another computer: the
++// orange edge with its glow, the tab "From <device>" with Give back, and the
++// cover over the last picture while that computer cannot be reached. The
++// cover is also what stands in the window's place on the computer it runs on.
++//
++// The edge is a child of the window's own actor. It is therefore in the right
++// place in the stack, in the overview, in Alt-Tab and in every animation of
++// the window, and the app cannot reach it.
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Cogl from 'gi://Cogl';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Meta from 'gi://Meta';
++import Pango from 'gi://Pango';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {Strings} from './lumaBorrowStrings.js';
++import {textureOrigin, windowCornerRadius} from './lumaWindowCorners.js';
++import {WindowRing, band, over, shadow} from './lumaWindowRing.js';
++
++const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
++
++// The LumaUI pair borrow / borrow-glow: dark oklch(.76 .17 55) and
++// oklch(.70 .19 45), light oklch(.68 .19 48) and oklch(.62 .20 42).
++const BORROW = {dark: [255, 143, 49], light: [241, 106, 0]};
++const GLOW = {dark: [250, 110, 29], light: [227, 77, 0]};
++
++const LINE = 3;
++const TAB_HEIGHT = 30;
++// Folded into a window with no room above it: what stays of the tab.
++const FOLD_HEIGHT = 20;
++// Folded on a full screen window: only a lip to reach for.
++const LIP_HEIGHT = 5;
++
++const ISLAND = {width: 112, height: 26};
++
++const CALM_AFTER_MS = 2000;
++const CALM_MS = 900;
++const SHOW_MS = 260;
++const FOLD_MS = 220;
++const COVER_MS = 320;
++
++export const GLYPHS = {
++    computer: 'lumaui-monitor-symbolic', laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
++    handheld: 'lumaui-smartphone-symbolic', phone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
++    slow: 'lumaui-wifi-high-symbolic', chevron: 'lumaui-chevron-right-symbolic',
++};
++
++export const reduceMotion = () => !St.Settings.get().enable_animations;
++export const stageScale = () => St.ThemeContext.get_for_stage(global.stage).scale_factor;
++export const isLight = () => SurfaceMaterials.LIGHT_FAMILY.has(SurfaceMaterials.effectiveTreatment());
++
++let stylesheetLoaded = false;
++export function loadStylesheet() {
++    if (stylesheetLoaded)
++        return;
++    stylesheetLoaded = true;
++    St.ThemeContext.get_for_stage(global.stage).get_theme()
++        .load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++}
++
++export function glyph(name, styleClass) {
++    return new St.Icon({
++        gicon: Gio.ThemedIcon.new(GLYPHS[name] ?? GLYPHS.computer),
++        style_class: styleClass,
++        y_align: Clutter.ActorAlign.CENTER,
++    });
++}
++
++// ── The edge ───────────────────────────────────────────────────────────────
++
++// Outside: the line on the window's outline, a dark hairline on both sides so
++// it stands on any wallpaper, and the glow. Inside, for a window that fills
++// the screen, the same line just within its outline.
++function profiles(mode, contrast) {
++    const [line, glow] = [BORROW[mode], GLOW[mode]];
++    const width = contrast ? LINE + 1 : LINE;
++    const hair = contrast ? 1 : 0.25;
++    return {
++        rest: {
++            key: `borrow-${mode}-${contrast}`, inside: 1, reach: contrast ? width + 1 : 46,
++            paint: (p, d, px) => {
++                if (!contrast) {
++                    over(p, glow, 0.28 * shadow(d - width, 40, 2) * band(d, 0, 999, px));
++                    over(p, line, 0.55 * shadow(d - width, 14, 0) * band(d, 0, 999, px));
++                }
++                over(p, [0, 0, 0], hair * band(d, width, width + 1, px));
++                over(p, line, band(d, 0, width, px));
++            },
++        },
++        // Only what the first two seconds have on top of the resting glow.
++        fresh: {
++            key: `borrow-fresh-${mode}`, inside: 0, reach: 78,
++            paint: (p, d, px) => {
++                over(p, glow, 0.36 * shadow(d - width, 70, 8) * band(d, width, 999, px));
++                over(p, line, 0.42 * shadow(d - width, 18, 2) * band(d, width, 999, px));
++            },
++        },
++        inner: {
++            key: `borrow-inner-${mode}-${contrast}`, inside: width + 1, reach: 0,
++            paint: (p, d, px) => {
++                over(p, [0, 0, 0], hair * band(d, -width - 1, -width, px));
++                over(p, line, band(d, -width, 0, px));
++            },
++        },
++        innerFresh: {
++            key: `borrow-inner-fresh-${mode}`, inside: 30, reach: 0,
++            paint: (p, d, px) => over(p, line, 0.45 * shadow(-d - width, 26, 0) * band(d, -999, -width, px)),
++        },
++    };
++}
++
++/** The tab: whose window it is, and the way back. */
++const Tab = GObject.registerClass({
++    Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}},
++}, class BorrowTab extends St.Widget {
++    _init({device, quiet = false}) {
++        super._init({
++            style_class: 'luma-borrow-tab',
++            layout_manager: new Clutter.BinLayout(),
++            reactive: true, track_hover: true,
++            accessible_role: Atk.Role.TOOL_BAR,
++        });
++        this._device = device;
++        this._quiet = quiet;
++        this._row = new St.BoxLayout({style_class: 'luma-borrow-tab-row', y_expand: true, x_expand: true});
++        this._icon = glyph('computer', 'luma-borrow-tab-icon');
++        this._label = new St.Label({style_class: 'luma-borrow-tab-label', y_align: Clutter.ActorAlign.CENTER});
++        this._label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        this._button = new St.Button({
++            style_class: 'luma-borrow-tab-button', label: Strings.giveBack(), can_focus: true,
++            y_align: Clutter.ActorAlign.CENTER, visible: !quiet,
++        });
++        this._button.connect('clicked', () => {
++            this._button.reactive = false;
++            this.emit('give-back');
++        });
++        this._row.add_child(this._icon);
++        this._row.add_child(this._label);
++        this._row.add_child(this._button);
++        this.add_child(this._row);
++        if (quiet)
++            this.add_style_class_name('luma-borrow-tab-quiet');
++        // The tab is a piece of the window's frame: it moves the window.
++        this.connect('button-press-event', (_a, event) => {
++            if (event.get_button() === Clutter.BUTTON_PRIMARY)
++                this.emit('drag', event);
++            return Clutter.EVENT_STOP;
++        });
++        this.connect('touch-event', (_a, event) => {
++            if (event.type() === Clutter.EventType.TOUCH_BEGIN)
++                this.emit('unfold');
++            return Clutter.EVENT_PROPAGATE;
++        });
++        this.connect('notify::hover', () => this.emit('unfold'));
++        this._button.connect('notify::hover', () => this.emit('unfold'));
++        this.setLine('good');
++    }
++
++    setText(text, icon = 'computer') {
++        this._label.text = text;
++        this._icon.gicon = Gio.ThemedIcon.new(GLYPHS[icon]);
++        this.accessible_name = text;
++    }
++
++    setLine(line) {
++        if (line === 'slow')
++            this.setText(Strings.slow(this._device), 'slow');
++        else
++            this.setText(Strings.from(this._device));
++    }
++
++    enableGiveBack() {
++        this._button.reactive = true;
++    }
++
++    showGiveBack(show) {
++        this._button.visible = show && !this._quiet;
++        if (this._button.visible)
++            this.remove_style_class_name('luma-borrow-tab-quiet');
++        else
++            this.add_style_class_name('luma-borrow-tab-quiet');
++    }
++
++    // 'above' stands on the window; 'fold' and 'lip' hang into it.
++    setShape(shape, mode) {
++        for (const name of ['fold', 'light', 'folded'])
++            this.remove_style_class_name(`luma-borrow-tab-${name}`);
++        if (mode === 'light')
++            this.add_style_class_name('luma-borrow-tab-light');
++        if (shape !== 'above')
++            this.add_style_class_name('luma-borrow-tab-fold');
++        if (shape === 'fold' || shape === 'lip')
++            this.add_style_class_name('luma-borrow-tab-folded');
++        this._label.visible = shape === 'above' || shape === 'open';
++        this._button.visible = this._label.visible && !this._quiet &&
++            !this.has_style_class_name('luma-borrow-tab-quiet');
++        this._icon.visible = shape !== 'lip';
++    }
++});
++
++/** The edge, the glow, the tab and the cover of one borrowed window. */
++export const BorrowEdge = GObject.registerClass({
++    Signals: {'give-back': {}, 'wake': {}, 'put-away': {}},
++}, class BorrowEdge extends Clutter.Actor {
++    _init(window, {device, withTab = true}) {
++        super._init({reactive: false});
++        loadStylesheet();
++        this._window = window;
++        this._device = device;
++        this._actor = window.get_compositor_private();
++        this._unfolded = false;
++        this._calm = false;
++
++        const p = profiles('dark', false);
++        this._fresh = new WindowRing(p.fresh);
++        this._ring = new WindowRing(p.rest);
++        this.add_child(this._fresh);
++        this.add_child(this._ring);
++        this._tab = withTab ? new Tab({device}) : null;
++        if (this._tab) {
++            this.add_child(this._tab);
++            this._tab.connect('give-back', () => this.emit('give-back'));
++            this._tab.connect('drag', (_t, event) => this._drag(event));
++            this._tab.connect('unfold', () => this._syncFold());
++            // Text gets its final size with the style and the display's scale.
++            for (const signal of ['style-changed', 'resource-scale-changed'])
++                this._tab._label.connect(signal, () => this._placeTabLater());
++        }
++        // Not a surface: Mutter paints it with the window and never hands it
++        // to the app.
++        this._actor.add_child(this);
++
++        window.connectObject(
++            'position-changed', () => this.follow(),
++            'size-changed', () => this.follow(),
++            'notify::fullscreen', () => this.follow(),
++            'notify::maximized-horizontally', () => this.follow(),
++            'notify::maximized-vertically', () => this.follow(), this);
++        global.display.connectObject('workareas-changed', () => this.follow(), this);
++        St.Settings.get().connectObject('notify::high-contrast', () => this._restyle(),
++            'notify::color-scheme', () => this._restyle(), this);
++        St.ThemeContext.get_for_stage(global.stage).connectObject('changed', () => this._restyle(), this);
++        this.connect('destroy', () => this._onDestroy());
++        this._restyle();
++        this._enter();
++    }
++
++    _onDestroy() {
++        for (const id of [this._calmId, this._foldId, this._coverId]) {
++            if (id)
++                GLib.source_remove(id);
++        }
++        this._calmId = this._foldId = this._coverId = 0;
++        if (this._placeId)
++            global.compositor.get_laters().remove(this._placeId);
++        this._placeId = 0;
++        this._holdScreen(false);
++    }
++
++    // It lights up, and calms down after two seconds.
++    _enter() {
++        this.opacity = 0;
++        this.ease({opacity: 255, duration: SHOW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        if (reduceMotion() || St.Settings.get().high_contrast) {
++            this._settle(false);
++            return;
++        }
++        this._calmId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CALM_AFTER_MS, () => {
++            this._calmId = 0;
++            this._settle(true);
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    _settle(animate) {
++        this._calm = true;
++        this._syncFold();
++        this._fresh.ease({
++            opacity: 0, duration: animate ? CALM_MS : 0, mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
++            onStopped: done => done && this._fresh.hide(),
++        });
++    }
++
++    _restyle() {
++        this._mode = isLight() ? 'light' : 'dark';
++        this._contrast = St.Settings.get().high_contrast;
++        this._profiles = profiles(this._mode, this._contrast);
++        this._shape = null;
++        this.follow();
++    }
++
++    // A window that fills its monitor, or touches its rim, has the line
++    // within its own outline.
++    _isInset(rect, monitor) {
++        if (this._window.is_fullscreen() || this._window.is_maximized())
++            return true;
++        return !!monitor && (rect.x - LINE < monitor.x || rect.y - LINE < monitor.y ||
++            rect.x + rect.width + LINE > monitor.x + monitor.width ||
++            rect.y + rect.height + LINE > monitor.y + monitor.height) &&
++            // Half off the screen is only being moved.
++            rect.x >= monitor.x && rect.y >= monitor.y &&
++            rect.x + rect.width <= monitor.x + monitor.width &&
++            rect.y + rect.height <= monitor.y + monitor.height;
++    }
++
++    follow() {
++        const rect = this._window.get_frame_rect();
++        const buffer = this._window.get_buffer_rect();
++        if (!rect.width || !rect.height)
++            return;
++        const scale = stageScale();
++        const index = this._window.get_monitor();
++        const monitor = Main.layoutManager.monitors[index];
++        const radius = Math.round(windowCornerRadius(this._window) * 2) / 2;
++        const resolution = Math.ceil(global.display.get_monitor_scale(Math.max(0, index)) || 1) * scale;
++        const inset = this._isInset(rect, monitor);
++
++        this.set_position(rect.x - buffer.x, rect.y - buffer.y);
++        this._ring.profile = inset ? this._profiles.inner : this._profiles.rest;
++        this._fresh.profile = inset ? this._profiles.innerFresh : this._profiles.fresh;
++        this._ring.place(rect.width, rect.height, radius, scale, resolution);
++        this._fresh.place(rect.width, rect.height, radius, scale, resolution);
++        this._cover?.place(rect.width, rect.height, radius, scale);
++
++        const room = monitor ? rect.y - monitor.y : 0;
++        this._folded = inset || room < (TAB_HEIGHT + LINE) * scale || !!this._window.assignedTile;
++        this._width = rect.width;
++        this._scale = scale;
++        this._holdScreen(this._window.is_fullscreen());
++        this._syncFold();
++    }
++
++    // Mutter can put a full screen window on the display without drawing the
++    // Shell. The edge is a promise, so that window is drawn.
++    _holdScreen(hold) {
++        if (hold === !!this._held)
++            return;
++        this._held = hold;
++        if (hold)
++            global.compositor.disable_unredirect();
++        else
++            global.compositor.enable_unredirect();
++    }
++
++    _syncFold() {
++        if (!this._tab || !this._width)
++            return;
++        const open = this._tab.hover || this._tab._button.hover || !this._calm || !!this._cover;
++        if (open !== this._unfolded && this._folded && this._calm && !open) {
++            // Leaves a moment to come back to it.
++            this._foldId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
++                this._foldId = 0;
++                this._unfolded = this._tab.hover || this._tab._button.hover;
++                this._shapeTab();
++                return GLib.SOURCE_REMOVE;
++            });
++            return;
++        }
++        this._unfolded = open;
++        this._shapeTab();
++    }
++
++    _shapeTab() {
++        const shape = !this._folded ? 'above'
++            : this._unfolded ? 'open'
++                : this._window.is_fullscreen() ? 'lip' : 'fold';
++        const key = `${shape}:${this._mode}`;
++        if (key === this._shape) {
++            this._placeTab();
++            return;
++        }
++        const first = !this._shape;
++        this._shape = key;
++        this._tab.setShape(shape, this._mode);
++        const height = {above: TAB_HEIGHT, open: TAB_HEIGHT, fold: FOLD_HEIGHT, lip: LIP_HEIGHT}[shape] * this._scale;
++        this._tab.remove_transition('height');
++        if (first || reduceMotion() || shape === 'above')
++            this._tab.height = height;
++        else
++            this._tab.ease({height, duration: FOLD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
++        this._placeTab();
++    }
++
++    _placeTabLater() {
++        this._placeId ||= global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
++            this._placeId = 0;
++            this._placeTab();
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    _placeTab() {
++        if (!this._tab || !this._width)
++            return;
++        const scale = this._scale;
++        const most = Math.max(TAB_HEIGHT * scale, this._width - 56 * scale);
++        const [, natural] = this._tab._row.get_preferred_width(-1);
++        const width = Math.min(Math.ceil(natural), most);
++        const above = this._shape?.startsWith('above');
++        let x = (this._width - width) / 2;
++        if (!above && !this._window.is_fullscreen())
++            x = this._besideIsland(x, width);
++        this._tab.set_width(width);
++        this._tab.set_position(Math.round(x), above ? -(TAB_HEIGHT + LINE - 1) * scale : 0);
++    }
++
++    // The island hangs from the middle of the screen's top; a tab folded into
++    // a window up there stands beside it.
++    _besideIsland(x, width) {
++        const rect = this._window.get_frame_rect();
++        const monitor = Main.layoutManager.monitors[this._window.get_monitor()];
++        if (!monitor || rect.y - monitor.y > ISLAND.height * this._scale)
++            return x;
++        const middle = monitor.x + monitor.width / 2 - rect.x;
++        const half = ISLAND.width / 2 * this._scale;
++        if (x > middle + half || x + width < middle - half)
++            return x;
++        const room = this._width - 28 * this._scale - width;
++        return middle + half <= room ? middle + half : Math.max(28 * this._scale, middle - half - width);
++    }
++
++    _drag(event) {
++        if (!this._window.allows_move())
++            return;
++        const backend = global.stage.get_context().get_backend();
++        const sprite = backend.get_sprite(global.stage, event) ?? backend.get_pointer_sprite(global.stage);
++        this._window.begin_grab_op(Meta.GrabOp.MOVING, sprite, event.get_time(), null);
++    }
++
++    // The app picture taken while it was live is the one to blur.
++    setState({state, line, why = ''}) {
++        const away = state === 'waiting';
++        this._tab?.setLine(line);
++        this._tab?.enableGiveBack();
++        if (!away) {
++            if (this._coverId)
++                GLib.source_remove(this._coverId);
++            this._coverId = 0;
++            this._dropCover();
++            this._tab?.showGiveBack(true);
++            this._shape = null;
++            this.follow();
++            return;
++        }
++        if (this._cover) {
++            this._describe(why);
++            return;
++        }
++        // A line that comes back at once shows nothing.
++        this._why = why;
++        this._coverId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, why === 'asleep' ? 0 : 700, () => {
++            this._coverId = 0;
++            this._raiseCover();
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    _raiseCover() {
++        this._cover = new Cover({blur: 14, saturation: 0.35, brightness: 0.55, picture: Picture.of(this._window)});
++        this._cover.connect('primary', () => {
++            this._cover.setText(Strings.waking(this._device), Strings.safe());
++            this._cover.setButtons(null, Strings.putAway());
++            this.emit('wake');
++        });
++        this._cover.connect('secondary', () => this.emit('put-away'));
++        this.insert_child_below(this._cover, this._fresh);
++        this._describe(this._why);
++        this._tab?.showGiveBack(false);
++        this._shape = null;
++        this.follow();
++        this._cover.appear();
++    }
++
++    _describe(why) {
++        if (why === 'asleep') {
++            this._cover.setText(Strings.asleep(this._device), Strings.safe());
++            this._cover.setButtons(Strings.wake(), Strings.putAway());
++        } else {
++            this._cover.setText(Strings.waiting(this._device), Strings.safe());
++            this._cover.setButtons(null, Strings.putAway());
++        }
++    }
++
++    _dropCover() {
++        const cover = this._cover;
++        this._cover = null;
++        cover?.vanish();
++    }
++
++    leave() {
++        this.reactive = false;
++        this.ease({
++            opacity: 0, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
++            onStopped: () => this.destroy(),
++        });
++    }
++});
++
++// ── The cover ──────────────────────────────────────────────────────────────
++
++/** A still of a window, and where its frame is in it. */
++export class Picture {
++    static of(window) {
++        const actor = window.get_compositor_private();
++        const own = actor?.get_children().filter(c => c instanceof BorrowEdge).map(c => [c, c.opacity]) ?? [];
++        try {
++            // The app alone, without what the Shell draws on it.
++            own.forEach(([edge]) => (edge.opacity = 0));
++            const [frame, buffer] = [window.get_frame_rect(), window.get_buffer_rect()];
++            const content = actor.paint_to_content(null);
++            if (!content || !frame.width)
++                return null;
++            return new Picture(content, frame, buffer);
++        } catch (e) {
++            console.log(`Luma Borrow: no picture of the window: ${e.message}`);
++            return null;
++        } finally {
++            own.forEach(([edge, opacity]) => (edge.opacity = opacity));
++        }
++    }
++
++    constructor(content, frame, buffer) {
++        this.content = content;
++        this.frame = {x: frame.x, y: frame.y, width: frame.width, height: frame.height};
++        this.offset = [frame.x - buffer.x, frame.y - buffer.y];
++        this.size = [buffer.width, buffer.height];
++    }
++}
++
++const COVER_DECLARATIONS = `
++uniform vec2 origin;
++uniform vec2 extent;
++uniform vec2 size;
++uniform float radius;
++uniform float scale;
++uniform float saturation;
++uniform float brightness;
++`;
++const COVER_CODE = `
++vec2 half_size = size * 0.5;
++vec2 q = abs(origin + cogl_tex_coord_in[0].st * extent - half_size) - (half_size - vec2(radius));
++float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
++vec3 c = cogl_color_out.rgb;
++c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, saturation) * brightness;
++cogl_color_out = vec4(c, 1.0) * clamp(0.5 - d * scale, 0.0, 1.0) * cogl_color_in.a;
++`;
++
++const CoverEffect = GObject.registerClass(
++class BorrowCoverEffect extends Shell.GLSLEffect {
++    vfunc_build_pipeline() {
++        this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, COVER_DECLARATIONS, COVER_CODE, false);
++    }
++
++    // The texture is a little larger than the actor.
++    vfunc_paint_target(node, paintContext) {
++        const texture = this.get_texture();
++        if (this.actor && texture) {
++            const scale = Math.max(1, Math.ceil(this.actor.get_resource_scale()));
++            this.set('origin', textureOrigin(this.actor));
++            this.set('extent', [texture.get_width() / scale, texture.get_height() / scale]);
++            this.set('scale', [scale]);
++        }
++        super.vfunc_paint_target(node, paintContext);
++    }
++
++    set(name, values) {
++        this.set_uniform_float(this.get_uniform_location(name), values.length, values);
++    }
++});
++
++/** The window's picture as it was, with its corners. */
++export const Still = GObject.registerClass(
++class BorrowStill extends St.Widget {
++    _init(picture, radius) {
++        const {frame, offset, size} = picture;
++        super._init({clip_to_allocation: true, x: frame.x, y: frame.y, width: frame.width, height: frame.height});
++        const effect = new CoverEffect();
++        for (const [name, value] of Object.entries({saturation: [1], brightness: [1],
++            size: [frame.width, frame.height], radius: [radius * stageScale()]}))
++            effect.set(name, value);
++        this.add_effect(effect);
++        this.add_child(new Clutter.Actor({
++            content: picture.content, x: -offset[0], y: -offset[1], width: size[0], height: size[1],
++        }));
++        Shell.util_set_hidden_from_pick(this, true);
++    }
++
++    fade() {
++        this.ease({opacity: 0, duration: COVER_MS, mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
++            onStopped: () => this.destroy()});
++    }
++});
++
++export const Cover = GObject.registerClass({
++    Signals: {'primary': {}, 'secondary': {}},
++}, class BorrowCover extends St.Widget {
++    _init({picture = null, blur, saturation, brightness, icon = null, mode = 'dark'}) {
++        super._init({
++            style_class: 'luma-borrow-cover', reactive: true,
++            accessible_role: Atk.Role.PANEL,
++        });
++        loadStylesheet();
++        this._picture = picture;
++        this._still = new St.Widget({style_class: 'luma-borrow-still', clip_to_allocation: true});
++        this._effect = new CoverEffect();
++        this._effect.set('saturation', [saturation]);
++        this._effect.set('brightness', [brightness]);
++        this._still.add_effect(this._effect);
++        if (picture) {
++            this._image = new Clutter.Actor({content: picture.content});
++            this._image.add_effect(new Shell.BlurEffect({
++                mode: Shell.BlurMode.ACTOR, radius: blur * stageScale(), brightness: 1,
++            }));
++            this._still.add_child(this._image);
++        }
++        this.add_child(this._still);
++
++        this._note = new St.BoxLayout({
++            style_class: 'luma-borrow-note', orientation: Clutter.Orientation.VERTICAL,
++        });
++        if (icon) {
++            const mark = glyph(icon, `luma-borrow-note-icon luma-borrow-note-icon-${mode}`);
++            mark.x_align = Clutter.ActorAlign.CENTER;
++            this._note.add_child(mark);
++        }
++        this._title = this._line('luma-borrow-note-title');
++        this._body = this._line('luma-borrow-note-body');
++        this._buttons = new St.BoxLayout({style_class: 'luma-borrow-note-buttons', x_align: Clutter.ActorAlign.CENTER});
++        this._note.add_child(this._title);
++        this._note.add_child(this._body);
++        this._note.add_child(this._buttons);
++        this.add_child(this._note);
++        this._primary = this._button('luma-borrow-button luma-borrow-button-key', 'primary');
++        this._secondary = this._button('luma-borrow-button', 'secondary');
++        this._note.connect('style-changed', () => this._centre());
++    }
++
++    _line(styleClass) {
++        const label = new St.Label({style_class: styleClass, x_align: Clutter.ActorAlign.CENTER});
++        label.clutter_text.set({
++            line_wrap: true, ellipsize: Pango.EllipsizeMode.NONE, line_alignment: Pango.Alignment.CENTER,
++        });
++        return label;
++    }
++
++    _button(styleClass, signal) {
++        const button = new St.Button({style_class: styleClass, can_focus: true, visible: false});
++        button.connect('clicked', () => this.emit(signal));
++        this._buttons.add_child(button);
++        return button;
++    }
++
++    setText(title, body) {
++        this._title.text = title;
++        this._body.text = body;
++        this.accessible_name = `${title}. ${body}`;
++        this._centre();
++    }
++
++    setButtons(primary, secondary = null) {
++        for (const [button, label] of [[this._primary, primary], [this._secondary, secondary]]) {
++            button.label = label ?? '';
++            button.visible = !!label;
++        }
++        this._centre();
++    }
++
++    place(width, height, radius, scale) {
++        this.set_size(width, height);
++        this._still.set_size(width, height);
++        this._effect.set('size', [width, height]);
++        this._effect.set('radius', [radius * scale]);
++        if (this._image) {
++            // The still keeps its shape when the window has another one now.
++            const fit = Math.max(width / this._picture.frame.width, height / this._picture.frame.height);
++            this._image.set_size(this._picture.size[0] * fit, this._picture.size[1] * fit);
++            this._image.set_position((width - this._picture.frame.width * fit) / 2 - this._picture.offset[0] * fit,
++                (height - this._picture.frame.height * fit) / 2 - this._picture.offset[1] * fit);
++        }
++        // A small window keeps the title and the buttons.
++        this._body.visible = height > 180 * scale && width > 260 * scale;
++        this._centre();
++    }
++
++    _centre() {
++        if (!this.width)
++            return;
++        const most = Math.max(0, this.width - 32 * stageScale());
++        this._note.set_size(-1, -1);
++        const [, natural] = this._note.get_preferred_width(-1);
++        const width = Math.min(natural, most);
++        const [, height] = this._note.get_preferred_height(width);
++        this._note.set_size(width, height);
++        this._note.set_position(Math.round((this.width - width) / 2), Math.round((this.height - height) / 2));
++    }
++
++    appear() {
++        this.opacity = 0;
++        this.ease({opacity: 255, duration: COVER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    vanish(onDone = null) {
++        this.reactive = false;
++        this.ease({
++            opacity: 0, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
++            onStopped: () => {
++                this.destroy();
++                onDone?.();
++            },
++        });
++    }
++});
+diff --git a/js/ui/lumaBorrowStrings.js b/js/ui/lumaBorrowStrings.js
+new file mode 100644
+index 0000000..627095c
+--- /dev/null
++++ b/js/ui/lumaBorrowStrings.js
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Every word the Shell shows for a window from another of the person's
++// computers. The feature's internal name is "borrow"; its public name is not
++// chosen, so it appears nowhere but here.
++
++const fill = (text, ...names) => text.format(...names);
++
++export const Strings = {
++    // The tab on the window's edge.
++    from: device => fill(_('From %s'), device),
++    slow: device => fill(_('From %s · slow connection'), device),
++    giveBack: () => _('Give back'),
++    giveBackTo: device => fill(_('Give back to %s'), device),
++    letGo: device => fill(_('Let go to borrow from %s'), device),
++    letGoThere: device => fill(_('Let go to show it on %s'), device),
++
++    // Over the window while its computer cannot be reached.
++    waiting: device => fill(_('Waiting for %s'), device),
++    asleep: device => fill(_('%s is asleep'), device),
++    waking: device => fill(_('Waking %s…'), device),
++    safe: () => _('The window is safe there, just as you left it.'),
++    wake: () => _('Wake it up'),
++    putAway: () => _('Put away'),
++
++    // In the window's place on the computer it runs on.
++    isOn: (app, device) => fill(C_('app name, device name', '%s is on %s'), app, device),
++    runsHere: () => _('It still runs here. Your work stays on this computer.'),
++    waitsFor: (app, device) => fill(C_('app name, device name', '%s is waiting for %s'), app, device),
++    bringBack: () => _('Bring back'),
++    aWindow: () => _('This window'),
++
++    // The window menu.
++    showOn: () => _('Show on'),
++    nearby: () => C_('close to this device', 'Nearby'),
++    away: () => C_('a device that cannot be reached', 'Away'),
++
++    // The password, once for each pair of devices.
++    passwordTitle: device => fill(_('Use windows from %s?'), device),
++    passwordBody: device => fill(_('Enter the password of %s. You only do this once.'), device),
++    passwordTitleLend: device => fill(_('Show windows on %s?'), device),
++    passwordBodyLend: device => fill(_('Enter your password once. After that, %s can show windows of this computer.'), device),
++    passwordHint: () => _('Password'),
++    wrongPassword: () => _('That didn’t work. Try again.'),
++    lockedOut: () => _('Too many tries. Wait a moment, then try again.'),
++    checking: () => _('Checking…'),
++    allow: () => _('Allow'),
++    cancel: () => _('Cancel'),
++    showPassword: () => _('Show password'),
++
++    // Why a window did not come.
++    failedTitle: device => fill(_('Can’t show the window from %s'), device),
++    failedTitleLend: device => fill(_('Can’t show the window on %s'), device),
++    anotherDevice: () => _('your other device'),
++    failed: {
++        'viewer-locked': () => _('Set up a screen lock on this device first.'),
++        'off': () => _('Showing windows on other devices is switched off there.'),
++        'unreachable': () => _('It can’t be reached right now.'),
++        'not-found': () => _('The window is no longer open.'),
++        'cant-leave': () => _('This app can’t be shown on another device yet.'),
++        'busy': () => _('The window is already shown on another device.'),
++        'too-many': () => _('Too many windows are shown there already.'),
++        'failed': () => _('Something went wrong. Try again.'),
++    },
++};
+diff --git a/js/ui/lumaGrid.js b/js/ui/lumaGrid.js
+index b40e253..81a4e6e 100644
+--- a/js/ui/lumaGrid.js
++++ b/js/ui/lumaGrid.js
+@@ -245,6 +245,9 @@ class GridCard extends St.Widget {
+         this._rounded = new RoundedPreview();
+         this._body.add_effect(this._rounded);
+         this._edge = new St.Widget({reactive: false});
++        // The preview is the app's own picture: a window from another of the
++        // person's computers wears its orange edge here too.
++        this._borrow = Main.lumaBorrow?.cardEdge(window) ?? null;
+         this._header = new St.BoxLayout({clip_to_allocation: true, style: 'spacing: 6px;'});
+         const app = Shell.WindowTracker.get_default().get_window_app(window);
+         const icon = app?.create_icon_texture(20) ?? new St.Icon({
+@@ -269,6 +272,8 @@ class GridCard extends St.Widget {
+             opacity: 0, reactive: false, can_focus: false});
+         this._close.connect('clicked', () => this.closeWindow());
+         this.add_child(this._edge);
++        if (this._borrow)
++            this.add_child(this._borrow);
+         this.add_child(this._body);
+         this.add_child(this._header);
+         this.add_child(this._close);
+@@ -396,6 +401,10 @@ class GridCard extends St.Widget {
+         const offsetY = Math.round((height - natural.height * fit) / 2);
+         allocate(this._body, offsetX, 28 * scale + offsetY, natural.width, natural.height);
+         this._body.set_scale(fit, fit);
++        if (this._borrow) {
++            allocate(this._borrow, offsetX - 3 * scale, 25 * scale + offsetY,
++                Math.round(natural.width * fit) + 6 * scale, Math.round(natural.height * fit) + 6 * scale);
++        }
+         allocate(this._close, width - 23 * scale, 25 * scale,
+             26 * scale, 26 * scale);
+         this._rounded.setShape(natural.width, natural.height,
+diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
+index ea1450b..5e96102 100644
+--- a/js/ui/lumaWindowCorners.js
++++ b/js/ui/lumaWindowCorners.js
+@@ -170,6 +170,11 @@ class WindowCornerMask extends Shell.GLSLEffect {
+     }
+ });
+ 
++/** Where an offscreen effect's texture sits in its actor's coordinates. */
++export function textureOrigin(actor) {
++    return WindowCornerMask.prototype._textureOrigin(actor);
++}
++
+ // Whether the window's process draws Luma's radius itself. Unreadable
+ // processes (other users, sandboxes) are masked: the mask is the same curve
+ // libadwaita draws, so a libadwaita app masked by mistake looks unchanged.
+diff --git a/js/ui/lumaWindowRing.js b/js/ui/lumaWindowRing.js
+new file mode 100644
+index 0000000..f1516de
+--- /dev/null
++++ b/js/ui/lumaWindowRing.js
+@@ -0,0 +1,151 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// A ring around a window, drawn as a function of the distance to the window's
++// outline alone. Every outline outside a rounded rectangle is the same
++// rectangle grown by the distance, so eight pieces -- four corners, four
++// edges -- whose images depend only on the radius and the display's scale
++// make the whole ring. Moving or resizing the window moves and stretches the
++// pieces and draws nothing; an idle ring costs nothing.
++
++import Clutter from 'gi://Clutter';
++import Cogl from 'gi://Cogl';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Graphene from 'gi://Graphene';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++const images = new Map();
++
++// Coverage of the band from a to b at distance d, antialiased over px.
++export function band(d, a, b, px) {
++    const cover = v => Math.min(1, Math.max(0, v / px + 0.5));
++    return cover(d - a) * cover(b - d);
++}
++
++// What a CSS box-shadow of this blur and spread leaves at distance d past the
++// box: a Gaussian of half the blur, integrated.
++export function shadow(d, blur, spread) {
++    const t = (d - spread) / (Math.SQRT2 * blur / 2);
++    // Abramowitz and Stegun 7.1.26.
++    const x = Math.abs(t);
++    const k = 1 / (1 + 0.3275911 * x);
++    const erf = 1 - ((((1.061405429 * k - 1.453152027) * k + 1.421413741) * k - 0.284496736) * k +
++        0.254829592) * k * Math.exp(-x * x);
++    return 0.5 * (1 - (t < 0 ? -erf : erf));
++}
++
++// Source over: [r, g, b, a] on top of a premultiplied pixel.
++export function over(pixel, [r, g, b], a) {
++    for (const [i, v] of [r, g, b].entries())
++        pixel[i] = v * a + pixel[i] * (1 - a);
++    pixel[3] = a + pixel[3] * (1 - a);
++}
++
++// 'corner' is a (reach + corner) square on the window's corner; 'edge' is one
++// pixel along the edge and the ring's whole depth across it. Inside the
++// window the distance is negative.
++function image(profile, kind, radius, corner, resolution) {
++    const key = `${profile.key}:${kind}:${radius}:${corner}:${resolution}`;
++    let content = images.get(key);
++    if (content)
++        return content;
++    const extent = profile.reach + (kind === 'corner' ? corner : profile.inside);
++    const size = Math.max(1, Math.ceil(extent * resolution));
++    const [width, height] = kind === 'corner' ? [size, size] : [1, size];
++    const px = 1 / resolution;
++    const data = new Uint8Array(width * height * 4);
++    const pixel = [0, 0, 0, 0];
++    for (let y = 0; y < height; y++) {
++        for (let x = 0; x < width; x++) {
++            const across = extent - (y + 0.5) * px;
++            let d = across - profile.inside;
++            if (kind === 'corner') {
++                const v = across - (corner - radius);
++                const u = extent - (x + 0.5) * px - (corner - radius);
++                d = Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0) - radius;
++            }
++            pixel.fill(0);
++            profile.paint(pixel, d, px);
++            const i = (y * width + x) * 4;
++            data[i] = Math.round(pixel[2]);
++            data[i + 1] = Math.round(pixel[1]);
++            data[i + 2] = Math.round(pixel[0]);
++            data[i + 3] = Math.round(255 * pixel[3]);
++        }
++    }
++    const coglContext = global.stage.context.get_backend().get_cogl_context();
++    content = St.ImageContent.new_with_preferred_size(width, height);
++    content.set_bytes(coglContext, new GLib.Bytes(data), Cogl.PixelFormat.BGRA_8888_PRE,
++        width, height, width * 4);
++    images.set(key, content);
++    return content;
++}
++
++const PIECES = [
++    ['corner', 0], ['corner', 90], ['corner', 180], ['corner', 270],
++    ['edge', 0], ['edge', 90], ['edge', 180], ['edge', 270],
++];
++
++/**
++ * profile: key (cache name), reach (how far out it goes), inside (how far
++ * in), paint(pixel, d, px) over a premultiplied pixel.
++ */
++export const WindowRing = GObject.registerClass(
++class LumaWindowRing extends Clutter.Actor {
++    _init(profile) {
++        super._init({reactive: false});
++        this._profile = profile;
++        this._pieces = PIECES.map(([kind, angle]) => {
++            const piece = new Clutter.Actor({
++                content_gravity: Clutter.ContentGravity.RESIZE_FILL,
++                pivot_point: new Graphene.Point({x: 0, y: 0}),
++                rotation_angle_z: angle,
++            });
++            piece.set_content_scaling_filters(Clutter.ScalingFilter.LINEAR,
++                Clutter.ScalingFilter.LINEAR);
++            piece._kind = kind;
++            piece._angle = angle;
++            this.add_child(piece);
++            return piece;
++        });
++        this._drawn = '';
++        Shell.util_set_hidden_from_pick(this, true);
++    }
++
++    set profile(profile) {
++        this._profile = profile;
++    }
++
++    // Lays the ring around a w by h rectangle at this actor's origin.
++    place(w, h, radius, scale, resolution) {
++        // A square window still needs room for the part inside it.
++        const corner = Math.max(radius, this._profile.inside) * scale;
++        const drawn = `${this._profile.key}:${radius}:${resolution}`;
++        if (drawn !== this._drawn) {
++            this._drawn = drawn;
++            for (const piece of this._pieces)
++                piece.set_content(image(this._profile, piece._kind, radius, corner / scale, resolution));
++        }
++        const reach = this._profile.reach * scale;
++        const deep = reach + this._profile.inside * scale;
++        const side = reach + corner;
++        const alongW = Math.max(0, w - 2 * corner);
++        const alongH = Math.max(0, h - 2 * corner);
++        const boxes = {
++            'corner:0': [-reach, -reach, side, side],
++            'corner:90': [w + reach, -reach, side, side],
++            'corner:180': [w + reach, h + reach, side, side],
++            'corner:270': [-reach, h + reach, side, side],
++            'edge:0': [corner, -reach, alongW, deep],
++            'edge:90': [w + reach, corner, alongH, deep],
++            'edge:180': [w - corner, h + reach, alongW, deep],
++            'edge:270': [-reach, h - corner, alongH, deep],
++        };
++        for (const piece of this._pieces) {
++            const [x, y, width, height] = boxes[`${piece._kind}:${piece._angle}`];
++            piece.set_position(x, y);
++            piece.set_size(width, height);
++            piece.visible = width > 0 && height > 0;
++        }
++    }
++});
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 622c52c..2cb07cf 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -46,6 +46,7 @@ import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
+ import * as LumaConnectSync from './lumaConnectSync.js';
++import * as LumaBorrow from './lumaBorrow.js';
+ import * as LumaGlide from './lumaGlide.js';
+ import * as LumaBeam from './lumaBeamApproval.js';
+ import * as NotificationDaemon from './notificationDaemon.js';
+@@ -88,6 +89,7 @@ export let lumaSession = null;
+ export let lumaNearby = null;
+ export let lumaShare = null;
+ export let lumaConnectSync = null;
++export let lumaBorrow = null;
+ export let lumaGlide = null;
+ export let lumaBeam = null;
+ export let runDialog = null;
+@@ -413,6 +415,16 @@ async function _initializeUI() {
+         }
+     }
+ 
++    // Windows from and on the person's other computers (docs/borrow). One
++    // name watch until luma-borrowd is on the bus.
++    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
++        try {
++            lumaBorrow = new LumaBorrow.Borrow();
++        } catch (e) {
++            logError(e, 'Luma Borrow could not be started');
++        }
++    }
++
+     // Glide (ADR-063): the edge picker and the session pills for keyboard
+     // and mouse across the person's own devices. Idle until luma-glide is on
+     // the bus.
+diff --git a/js/ui/windowMenu.js b/js/ui/windowMenu.js
+index 35b1cd3..74327c8 100644
+--- a/js/ui/windowMenu.js
++++ b/js/ui/windowMenu.js
+@@ -185,6 +185,8 @@ export class WindowMenu extends PopupMenu.PopupMenu {
+             }
+         }
+ 
++        Main.lumaBorrow?.extendWindowMenu(this, window);
++
+         this.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+ 
+         item = this.addAction(_('Close'), event => {
