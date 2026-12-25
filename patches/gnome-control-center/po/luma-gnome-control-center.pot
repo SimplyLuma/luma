@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 08:57+0100\n"
+"POT-Creation-Date: 2026-12-25 09:06+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -749,6 +749,153 @@ msgstr ""
 msgid "That wallpaper isn’t installed"
 msgstr ""
 
+#: shell/cc-luma-live-network.c:66 shell/cc-luma-view.c:1024
+#: shell/cc-luma-view.c:1045
+#, c-format
+msgid "Connected to %s"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:81 shell/cc-luma-live-network.c:85
+msgid "Wrong password"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:86 shell/cc-luma-view.c:1024
+msgid "Couldn’t join the network"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:86
+msgid "The network didn’t answer"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:269 shell/cc-luma-view.c:1067
+msgctxt "Wi-Fi security"
+msgid "Open"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:287
+msgctxt "Wi-Fi signal"
+msgid "Weak"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:288
+msgctxt "Wi-Fi signal"
+msgid "Fair"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:289
+msgctxt "Wi-Fi signal"
+msgid "Good"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:290
+msgctxt "Wi-Fi signal"
+msgid "Excellent"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:484 shell/cc-luma-view.c:1332
+msgid "No Ethernet port"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:485 shell/cc-luma-view.c:892
+#: shell/cc-luma-view.c:1062
+msgid "Connecting…"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:592
+#, c-format
+msgid "%s, channel %u"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:595
+#, c-format
+msgid "Connected · %s · %s"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:742 shell/cc-luma-view.c:496
+msgid "Network forgotten"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:764
+msgid "Join a network to change its settings"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:842 shell/cc-luma-live-network.c:950
+#: shell/cc-luma-live-network.c:1149
+msgid "This computer has no Wi‑Fi"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:844
+msgid "Turn on Wi‑Fi to join a network"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:845 shell/cc-luma-view.c:613
+msgid "Type the network’s name"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:846
+msgid "That network is out of range"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:914 shell/cc-luma-live-network.c:988
+msgid "The password needs 8 to 63 characters"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:930
+msgid "A network is still being forgotten"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:941
+msgid "This network isn’t saved on this computer"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:943
+msgid "Forgetting network…"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:981
+msgid "The hotspot name must contain 1 to 32 bytes of text"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:983 shell/cc-luma-live-network.c:1146
+msgid "Choose an available hotspot band"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:986
+msgid "This Wi‑Fi adapter cannot create a password-protected hotspot"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1056
+msgid "This computer has no Wi‑Fi to share a connection with"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1104
+msgid "This computer has no Ethernet port"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1114
+msgid "Add a VPN first"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1124
+msgid "Settings has closed"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1125
+msgid "NetworkManager isn’t running"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1135
+msgid "Invalid value"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1138
+msgid "Choose On or Off"
+msgstr ""
+
+#: shell/cc-luma-live-network.c:1141
+msgid "Enter a text value"
+msgstr ""
+
 #: shell/cc-luma-live-sound.c:329
 msgid "That sound isn’t playing now"
 msgstr ""
@@ -1259,10 +1406,6 @@ msgstr ""
 msgid "Network restored"
 msgstr ""
 
-#: shell/cc-luma-view.c:496
-msgid "Network forgotten"
-msgstr ""
-
 #: shell/cc-luma-view.c:507 shell/cc-luma-view.c:514
 msgid "Forget"
 msgstr ""
@@ -1281,10 +1424,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:555
 msgid "Do Not Disturb"
-msgstr ""
-
-#: shell/cc-luma-view.c:613
-msgid "Type the network’s name"
 msgstr ""
 
 #: shell/cc-luma-view.c:617
@@ -1352,10 +1491,6 @@ msgstr ""
 msgid "Weak signal"
 msgstr ""
 
-#: shell/cc-luma-view.c:892 shell/cc-luma-view.c:1062
-msgid "Connecting…"
-msgstr ""
-
 #: shell/cc-luma-view.c:892
 msgid "Saved"
 msgstr ""
@@ -1383,15 +1518,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:977
 msgid "Turn on"
-msgstr ""
-
-#: shell/cc-luma-view.c:1024 shell/cc-luma-view.c:1045
-#, c-format
-msgid "Connected to %s"
-msgstr ""
-
-#: shell/cc-luma-view.c:1024
-msgid "Couldn’t join the network"
 msgstr ""
 
 #: shell/cc-luma-view.c:1031
@@ -1427,11 +1553,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:1062
 msgid "Waiting for the network"
-msgstr ""
-
-#: shell/cc-luma-view.c:1067
-msgctxt "Wi-Fi security"
-msgid "Open"
 msgstr ""
 
 #: shell/cc-luma-view.c:1067
@@ -1591,10 +1712,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:1329
 msgid "Ethernet"
-msgstr ""
-
-#: shell/cc-luma-view.c:1332
-msgid "No Ethernet port"
 msgstr ""
 
 #: shell/cc-luma-view.c:1336
