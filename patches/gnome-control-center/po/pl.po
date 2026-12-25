@@ -1206,12 +1206,12 @@ msgstr "Cofnięto zmiany ekranu"
 
 #: shell/cc-luma-view-displays.c:214
 msgid "Display changes are ready to apply"
-msgstr "Można zastosować zmiany ekranu"
+msgstr "Zastosować zmiany?"
 
 #: shell/cc-luma-view-displays.c:214
 #, c-format
 msgid "Keep these settings? Going back in %d s"
-msgstr "Czy zachować te ustawienia? Powrót za %d s"
+msgstr "Zachować? Powrót za %d s"
 
 #: shell/cc-luma-view-displays.c:216
 msgid "Revert"
