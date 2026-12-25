@@ -37,6 +37,19 @@ class SettingsNotificationsSearchPages(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(polish.get(text))
 
+    def test_polish_errors_fit_a_phone(self):
+        """An error is one line in a message at the bottom; about 43 letters fit at 360 px."""
+        catalog = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
+        errors = set()
+        for line in self.added.splitlines():
+            if "g_set_error" in line or "new_error" in line or "g_error_new" in line:
+                errors.update(re.findall(r'\b_\("([^"]+)"\)', line))
+        self.assertGreater(len(errors), 12)
+        for text in errors:
+            with self.subTest(text=text):
+                polish = re.search(rf'^msgid "{re.escape(text)}"\nmsgstr "(.+)"$', catalog, re.M)[1]
+                self.assertLessEqual(len(polish), 43)
+
     def test_counts_have_plural_forms(self):
         self.assertIn('ngettext ("%u app can notify you", "%u apps can notify you", count)', self.added)
         self.assertIn('ngettext ("%u folder", "%u folders", places)', self.added)
