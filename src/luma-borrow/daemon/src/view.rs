@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The viewer's end: one task for each device this one borrows from, and one luma-borrow-view for each session
+//! (docs/borrow/view.md). What the host sends is checked for size and for belonging to a session of ours, then
+//! handed on; pictures are never looked into here.
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::net::SocketAddr;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use luma_borrow_proto as wire;
+use luma_borrow_proto::{Control, Datagram, Problem, SessionId, Text};
+use luma_hop_net::{Conn, Node, PeerKey};
+use tokio::io::unix::AsyncFd;
+use tokio::sync::{mpsc, watch, Semaphore};
+
+use crate::grants::hex;
+use crate::line::{self, Control as Lane, InputTx, Line};
+
+const MAX_WINDOWS: usize = 256;
+/// KiB of pictures on their way at once.
+const MAX_TRANSIT: usize = 256 * 1024;
+const PACKET: usize = 128 * 1024;
+const INLINE: usize = 64 * 1024;
+
+pub enum Do {
+    Borrow { request: u32, session: Option<SessionId>, window: u64, force: bool },
+    GiveBack(SessionId),
+    PutAway(SessionId),
+    Password { request: u32, password: wire::Secret<1024> },
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Info { pub id: SessionId, pub app_id: String, pub title: String, pub state: wire::State, pub line: &'static str, pub pid: u32 }
+
+pub enum Said { Sessions(String, Vec<Info>), Failed(u32, Problem), Unreachable(u32) }
+
+pub struct Around {
+    pub node: Node,
+    pub me: watch::Receiver<(String, String)>,
+    pub env: watch::Receiver<wire::Environment>,
+    pub said: mpsc::UnboundedSender<Said>,
+}
+
+#[derive(Clone)]
+pub struct Where { pub device: String, pub key: PeerKey, pub addrs: Vec<SocketAddr> }
+
+/// The other device over whichever of its addresses answers first.
+pub async fn dial(node: &Node, to: &Where) -> io::Result<Conn> {
+    let mut tries = tokio::task::JoinSet::new();
+    for a in to.addrs.iter().take(8).copied() {
+        let (node, key) = (node.clone(), to.key);
+        tries.spawn(async move { tokio::time::timeout(Duration::from_secs(5), node.connect_direct(key, a)).await.map_err(io::Error::other)? });
+    }
+    let mut last = io::Error::from(io::ErrorKind::HostUnreachable);
+    while let Some(r) = tries.join_next().await {
+        match r { Ok(Ok(c)) => return Ok(c), Ok(Err(e)) => last = e, Err(_) => {} }
+    }
+    Err(last)
+}
+
+/// Hello both ways; the other side must be the device that was dialled.
+pub async fn greet(conn: &Conn, me: &(String, String), device: &str) -> Result<Lane, Problem> {
+    let mut lane = Lane::open(conn).await?;
+    let mine = line::hello(&me.0, &me.1);
+    lane.say(&Control::Hello(mine.clone())).await?;
+    let m = tokio::time::timeout(Duration::from_secs(10), lane.next(false)).await.map_err(|_| Problem::Protocol)??;
+    match m {
+        Control::Hello(h) if h.device.as_str() == device => { wire::agree(&mine, &h).ok_or(Problem::Version)?; Ok(lane) }
+        Control::Goodbye(g) => Err(g.problem),
+        _ => Err(Problem::Protocol),
+    }
+}
+
+/// "Show on": asks `to` to borrow a window of this computer.
+pub async fn invite(node: &Node, me: &(String, String), to: &Where, window: u64) -> Result<(), Problem> {
+    let conn = dial(node, to).await.map_err(|_| Problem::HostFailed)?;
+    let r = async {
+        let mut lane = greet(&conn, me, &to.device).await?;
+        lane.say(&Control::Invite(wire::Invite { request: 1, window })).await?;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(15), lane.next(false)).await.map_err(|_| Problem::HostFailed)?? {
+                Control::Shown(s) if s.request == 1 => return Ok(()),
+                Control::Failed(f) if f.request == 1 => return Err(f.problem),
+                Control::Goodbye(g) => return Err(g.problem),
+                _ => {}
+            }
+        }
+    }.await;
+    conn.conn.close(0u32.into(), b"");
+    r
+}
+
+/// The process that shows one session, and the socket to it.
+struct View {
+    fd: Arc<AsyncFd<OwnedFd>>,
+    windows: HashSet<u32>,
+    info: Info,
+    /// Killed with this.
+    _child: tokio::process::Child,
+}
+
+fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [0; 2];
+    // SAFETY: two new descriptors, owned from here on.
+    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, fds.as_mut_ptr()) } != 0 { return Err(io::Error::last_os_error()); }
+    let (a, b) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let size: libc::c_int = 1 << 20;
+    for fd in [&a, &b] { unsafe { libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, &size as *const _ as *const _, 4); } }
+    unsafe { libc::fcntl(a.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    Ok((a, b))
+}
+
+impl View {
+    fn start(id: SessionId, from: mpsc::Sender<(SessionId, Option<Vec<u8>>)>) -> io::Result<View> {
+        let (ours, theirs) = pair()?;
+        let program = crate::dev("LUMA_BORROW_VIEW").unwrap_or_else(|| "/usr/libexec/luma-borrow-view".into());
+        let mut c = tokio::process::Command::new(program);
+        c.env("LUMA_BORROW_SESSION", hex(&id)).env("LUMA_BORROW_VIEW_FD", "3").kill_on_drop(true).stdin(std::process::Stdio::null());
+        let fd = theirs.as_raw_fd();
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe { c.pre_exec(move || {
+            if fd == 3 { if libc::fcntl(3, libc::F_SETFD, 0) < 0 { return Err(io::Error::last_os_error()); } }
+            else if libc::dup2(fd, 3) < 0 { return Err(io::Error::last_os_error()); }
+            Ok(())
+        }) };
+        let child = c.spawn()?;
+        let pid = child.id().unwrap_or(0);
+        // SAFETY: the AsyncFd owns the descriptor; it stays the same open file.
+        let fd = Arc::new(unsafe { AsyncFd::register(ours) }?);
+        let reader = fd.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; PACKET];
+            loop {
+                let Ok(mut ready) = reader.readable().await else { break };
+                // SAFETY: into a buffer of that size. A descriptor sent along is not taken: the kernel closes it.
+                let n = ready.try_io(|f| match unsafe { libc::recv(f.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len(), libc::MSG_DONTWAIT) } { n if n < 0 => Err(io::Error::last_os_error()), n => Ok(n as usize) });
+                match n { Err(_) => continue, Ok(Ok(n)) if n > 0 => if from.send((id, Some(buf[..n].to_vec()))).await.is_err() { return }, _ => break }
+            }
+            let _ = from.send((id, None)).await;
+        });
+        Ok(View { fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid }, _child: child })
+    }
+
+    /// A view that doesn't read for ten seconds is gone.
+    async fn send(&self, packet: &[u8], fd: Option<RawFd>) -> bool {
+        let all = async {
+            loop {
+                let mut ready = self.fd.writable().await?;
+                match ready.try_io(|f| send_with(f.as_raw_fd(), packet, fd)) { Ok(r) => return r, Err(_) => continue }
+            }
+        };
+        matches!(tokio::time::timeout(Duration::from_secs(10), all).await, Ok(Ok(())))
+    }
+
+    async fn control(&self, m: &Control) -> bool {
+        let mut p = vec![b'c'];
+        p.extend_from_slice(&m.id().to_le_bytes());
+        p.extend_from_slice(&m.body());
+        self.send(&p, None).await
+    }
+
+    async fn picture(&self, head: &wire::PixelStream, data: &[u8]) -> bool {
+        let mut p = vec![b'p'];
+        wire::Wire::put(head, &mut p);
+        if data.len() <= INLINE { p.extend_from_slice(data); return self.send(&p, None).await; }
+        match sealed(data) { Ok(fd) => self.send(&p, Some(fd.as_raw_fd())).await, Err(e) => { log::error!("memfd: {e}"); false } }
+    }
+}
+
+fn send_with(sock: RawFd, packet: &[u8], fd: Option<RawFd>) -> io::Result<()> {
+    // SAFETY: the buffers live through the call; the control buffer is large enough for one descriptor.
+    unsafe {
+        let mut iov = libc::iovec { iov_base: packet.as_ptr() as *mut _, iov_len: packet.len() };
+        let mut space = [0u64; 4];
+        let mut m: libc::msghdr = std::mem::zeroed();
+        (m.msg_iov, m.msg_iovlen) = (&mut iov, 1);
+        if let Some(fd) = fd {
+            (m.msg_control, m.msg_controllen) = (space.as_mut_ptr() as *mut _, libc::CMSG_SPACE(4) as _);
+            let c = libc::CMSG_FIRSTHDR(&m);
+            ((*c).cmsg_level, (*c).cmsg_type, (*c).cmsg_len) = (libc::SOL_SOCKET, libc::SCM_RIGHTS, libc::CMSG_LEN(4) as _);
+            std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut RawFd, fd);
+        }
+        if libc::sendmsg(sock, &m, libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT) < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+}
+
+fn sealed(data: &[u8]) -> io::Result<OwnedFd> {
+    use std::io::Write;
+    // SAFETY: a new descriptor that belongs to the file made of it.
+    let mut f = unsafe {
+        let fd = libc::memfd_create(c"borrow-picture".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING);
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        std::fs::File::from_raw_fd(fd)
+    };
+    f.write_all(data)?;
+    unsafe { libc::fcntl(f.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL) };
+    Ok(f.into())
+}
+
+struct Want { session: Option<SessionId>, window: u64, force: bool, sent: bool }
+
+struct Remote {
+    around: Arc<Around>,
+    device: String,
+    views: HashMap<SessionId, View>,
+    windows: HashMap<u32, SessionId>,
+    surfaces: HashMap<u32, SessionId>,
+    /// Pictures of surfaces no state has named yet.
+    early: Vec<(wire::PixelStream, Vec<u8>)>,
+    wants: HashMap<u32, Want>,
+    granted: bool,
+    input: InputTx,
+    from_view: mpsc::Sender<(SessionId, Option<Vec<u8>>)>,
+    size: (u32, u32),
+    line: &'static str,
+}
+
+/// Until nothing is borrowed from `device` any more and nobody asks for more.
+pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx: mpsc::Receiver<Do>) {
+    let (tx, mut views) = mpsc::channel(256);
+    let device = to.borrow().device.clone();
+    let mut r = Remote { around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
+                         input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good" };
+    let mut pause = Duration::from_millis(500);
+    loop {
+        if r.views.is_empty() && r.wants.is_empty() {
+            match rx.recv().await { Some(m) => r.offline(m), None => return }
+            continue;
+        }
+        let at = to.borrow_and_update().clone();
+        match dial(&r.around.node, &at).await {
+            Ok(conn) => {
+                let t = Instant::now();
+                let end = r.connected(&conn, &mut rx, &mut views).await;
+                conn.conn.close(0u32.into(), b"");
+                log::info!("connection to {} ended: {end:?}", r.device);
+                if t.elapsed() > Duration::from_secs(30) { pause = Duration::from_millis(500); }
+                // Said no: trying again changes nothing. The windows wait on the host.
+                if let Err(p) = end { if p != Problem::HostFailed { r.fail_all(p); r.views.clear(); } }
+            }
+            Err(e) => {
+                log::info!("{}: {e}", r.device);
+                for id in r.wants.drain().map(|(id, _)| id).collect::<Vec<_>>() { let _ = r.around.said.send(Said::Unreachable(id)); }
+            }
+        }
+        r.lost().await;
+        tokio::select! {
+            _ = tokio::time::sleep(pause) => pause = (pause * 2).min(Duration::from_secs(15)),
+            _ = to.changed() => {}
+            m = rx.recv() => match m { Some(m) => r.offline(m), None => return },
+            Some((id, None)) = views.recv() => r.close(&id),
+        }
+    }
+}
+
+impl Remote {
+    fn tell(&self) {
+        let v = self.views.values().map(|v| Info { line: self.line, ..v.info.clone() }).collect();
+        let _ = self.around.said.send(Said::Sessions(self.device.clone(), v));
+    }
+    fn failed(&self, request: u32, p: Problem) { let _ = self.around.said.send(Said::Failed(request, p)); }
+    fn fail_all(&mut self, p: Problem) { for id in self.wants.drain().map(|(id, _)| id).collect::<Vec<_>>() { self.failed(id, p); } }
+
+    fn close(&mut self, id: &SessionId) {
+        if self.views.remove(id).is_some() {
+            self.windows.retain(|_, s| s != id);
+            self.surfaces.retain(|_, s| s != id);
+        }
+        self.tell();
+    }
+
+    fn offline(&mut self, m: Do) {
+        match m {
+            Do::Borrow { request, session, window, force } => { self.wants.insert(request, Want { session, window, force, sent: false }); }
+            Do::GiveBack(id) | Do::PutAway(id) => self.close(&id),
+            Do::Password { request, .. } => self.failed(request, Problem::HostFailed),
+        }
+    }
+
+    /// No line: the last picture stays, and the view knows.
+    async fn lost(&mut self) {
+        (self.granted, self.line) = (false, "lost");
+        self.early.clear();
+        self.surfaces.clear();
+        for v in self.views.values_mut() {
+            v.info.state = wire::State::Waiting;
+            v.control(&Control::SessionState(wire::SessionState { session: v.info.id, state: wire::State::Waiting, shown_on: Text::default() })).await;
+        }
+        self.tell();
+    }
+
+    async fn connected(&mut self, conn: &Conn, rx: &mut mpsc::Receiver<Do>, views: &mut mpsc::Receiver<(SessionId, Option<Vec<u8>>)>) -> Result<(), Problem> {
+        let me = self.around.me.borrow().clone();
+        let mut lane = greet(conn, &me, &self.device).await?;
+        let mut env = self.around.env.clone();
+        env.mark_unchanged();
+        self.input = InputTx::default();
+        let (pics_tx, mut pics) = mpsc::channel(8);
+        let room = Arc::new(Semaphore::new(MAX_TRANSIT));
+        let mut line = Line::new(conn);
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        let mut asked_password = false;
+        loop {
+            let due = self.input.due(conn.conn.rtt());
+            tokio::select! {
+                biased;
+                m = views.recv() => { let (id, m) = m.unwrap(); self.from_view(&mut lane, conn, id, m).await?; }
+                m = lane.next(false) => match m? {
+                    Control::Failed(f) if f.request == 0 => {
+                        if f.problem == Problem::NeedPassword || f.problem == Problem::WrongPassword || f.problem == Problem::LockedOut { asked_password = true; }
+                        self.wants.keys().for_each(|id| self.failed(*id, f.problem));
+                    }
+                    Control::Goodbye(g) => return Err(g.problem),
+                    Control::Granted(_) if !self.granted => {
+                        self.granted = true;
+                        let e = env.borrow_and_update().clone();
+                        lane.say(&Control::Environment(e)).await?;
+                        // What was here comes back; what was asked for meanwhile comes now.
+                        for id in self.views.keys().copied().collect::<Vec<_>>() { self.take(&mut lane, 0, Some(id), 0, false).await?; }
+                        self.wants(&mut lane).await?;
+                    }
+                    m if self.granted => self.said(&mut lane, m).await?,
+                    _ => return Err(Problem::Protocol),
+                },
+                d = conn.read_datagram() => if let Ok(Datagram::InputAck(a)) = Datagram::parse(&d.map_err(|_| Problem::HostFailed)?) { self.input.ack(a.sequence) },
+                s = conn.conn.accept_uni() => {
+                    let s = s.map_err(|_| Problem::HostFailed)?;
+                    if !self.granted { return Err(Problem::Protocol); }
+                    tokio::spawn(picture(s, room.clone(), pics_tx.clone()));
+                }
+                p = pics.recv() => match p.unwrap() { Some((head, data)) => self.picture(head, data).await, None => return Err(Problem::Protocol) },
+                m = rx.recv() => match m {
+                    None => return Ok(()),
+                    Some(Do::Borrow { request, session, window, force }) => {
+                        self.wants.insert(request, Want { session, window, force, sent: false });
+                        if self.granted { self.wants(&mut lane).await?; } else if asked_password { self.failed(request, Problem::NeedPassword); }
+                    }
+                    Some(Do::Password { password, .. }) if !self.granted => lane.say(&Control::Prove(wire::Prove { password })).await?,
+                    Some(Do::Password { .. }) => {}
+                    Some(Do::GiveBack(id)) => { if self.granted { lane.say(&Control::GiveBack(wire::GiveBack { session: id })).await?; } else { self.close(&id); } }
+                    Some(Do::PutAway(id)) => { if self.granted { lane.say(&Control::PutAway(wire::PutAway { session: id })).await?; } self.close(&id); }
+                },
+                _ = env.changed() => { let e = env.borrow_and_update().clone(); if self.granted { lane.say(&Control::Environment(e)).await?; } }
+                _ = async { match due { Some(t) => tokio::time::sleep_until(t.into()).await, None => std::future::pending().await } } => { let p = self.input.packet(true); let _ = conn.send_datagram(p); }
+                _ = tick.tick() => {
+                    let l = if line.lost() { "lost" } else if line.slow() { "slow" } else { "good" };
+                    if l != self.line && self.granted { self.line = l; self.tell(); }
+                    if self.input.stuck() { return Err(Problem::HostFailed); }
+                    // Nothing borrowed and nothing asked for: no reason to stay.
+                    if self.granted && self.views.is_empty() && self.wants.is_empty() { return Ok(()); }
+                }
+            }
+        }
+    }
+
+    async fn wants(&mut self, lane: &mut Lane) -> Result<(), Problem> {
+        for id in self.wants.iter().filter(|(_, w)| !w.sent).map(|(id, _)| *id).collect::<Vec<_>>() {
+            let w = self.wants.get_mut(&id).unwrap();
+            w.sent = true;
+            let (session, window, force) = (w.session, w.window, w.force);
+            self.take(lane, id, session, window, force).await?;
+        }
+        Ok(())
+    }
+
+    async fn take(&self, lane: &mut Lane, request: u32, session: Option<SessionId>, window: u64, force: bool) -> Result<(), Problem> {
+        lane.say(&Control::Take(wire::Take { request, session: session.unwrap_or_default(), window, way: if session.is_some() { wire::Way::Resumed } else { wire::Way::Taken },
+            engine: wire::Engine::Luma, viewer: 0, force, width: 0, height: 0, scale120: self.size.0, refresh_mhz: self.size.1 })).await
+    }
+
+    /// From the host, after Granted.
+    async fn said(&mut self, lane: &mut Lane, m: Control) -> Result<(), Problem> {
+        match m {
+            Control::Shown(s) => {
+                if let Some(v) = self.views.get_mut(&s.session) { v.info.state = wire::State::Shown; self.wants.remove(&s.request); }
+                else if self.wants.remove(&s.request).is_some() {
+                    match View::start(s.session, self.from_view.clone()) {
+                        Ok(v) => { self.views.insert(s.session, v); }
+                        Err(e) => { log::error!("luma-borrow-view: {e}"); self.failed(s.request, Problem::HostFailed); lane.say(&Control::GiveBack(wire::GiveBack { session: s.session })).await?; }
+                    }
+                } else { return Err(Problem::Protocol); }
+                self.line = "good";
+                self.tell();
+            }
+            Control::Failed(f) => {
+                if self.wants.remove(&f.request).is_some() { self.failed(f.request, f.problem); }
+                // A session of before that is gone there. Locked: it comes with the next Environment.
+                else if f.problem != Problem::ViewerLocked { let waiting: Vec<_> = self.views.values().filter(|v| v.info.state == wire::State::Waiting).map(|v| v.info.id).collect(); waiting.iter().for_each(|id| self.close(id)); }
+            }
+            Control::SessionState(s) => match s.state {
+                wire::State::Waiting => if let Some(v) = self.views.get_mut(&s.session) { v.info.state = s.state; v.control(&Control::SessionState(s)).await; self.tell(); },
+                _ => self.close(&s.session),
+            },
+            Control::WindowOpen(w) => {
+                let Some(v) = self.views.get_mut(&w.session) else { return Ok(()) };
+                if !v.windows.contains(&w.window) && (self.windows.contains_key(&w.window) || self.windows.len() >= MAX_WINDOWS) { return Err(Problem::Protocol); }
+                v.windows.insert(w.window);
+                self.windows.insert(w.window, w.session);
+                if w.kind == wire::Kind::Toplevel && v.info.app_id.is_empty() || w.parent == 0 { (v.info.app_id, v.info.title) = (w.app_id.as_str().into(), w.title.as_str().into()); }
+                v.control(&Control::WindowOpen(w)).await;
+                self.tell();
+            }
+            Control::Cursor(_) | Control::CursorPicture(_) | Control::Drag(_) | Control::TextAround(_) => for v in self.views.values() { v.control(&m).await; },
+            Control::Sessions(_) | Control::Skipped(_) => {}
+            m => {
+                let window = match &m {
+                    Control::WindowTitle(w) => w.window, Control::WindowLimits(w) => w.window, Control::WindowAsk(w) => w.window, Control::WindowClosed(w) => w.window,
+                    Control::WindowState(w) => w.window, Control::TextInput(w) => w.window, Control::WindowAwake(w) => w.window, _ => return Err(Problem::Protocol),
+                };
+                // A window of a session that was just put away.
+                let Some(id) = self.windows.get(&window).copied() else { return Ok(()) };
+                let v = self.views.get_mut(&id).unwrap();
+                v.control(&m).await;
+                match m {
+                    Control::WindowState(s) => {
+                        for f in s.surfaces.as_slice() {
+                            if *self.surfaces.entry(f.surface).or_insert(id) != id { return Err(Problem::Protocol); }
+                        }
+                        if self.surfaces.len() > 4096 { return Err(Problem::Protocol); }
+                        for (head, data) in std::mem::take(&mut self.early) { self.picture(head, data).await; }
+                    }
+                    Control::WindowTitle(t) => { v.info.title = t.title.as_str().into(); self.tell(); }
+                    Control::WindowClosed(_) => { v.windows.remove(&window); self.windows.remove(&window); }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn picture(&mut self, head: wire::PixelStream, data: Vec<u8>) {
+        match self.surfaces.get(&head.surface).and_then(|id| self.views.get(id)) {
+            Some(v) => { v.picture(&head, &data).await; }
+            None => { if self.early.len() >= wire::MAX_STREAMS { self.early.remove(0); } self.early.push((head, data)); }
+        }
+    }
+
+    /// From luma-borrow-view, which decodes hostile pictures: it may only speak for its own windows.
+    async fn from_view(&mut self, lane: &mut Lane, conn: &Conn, id: SessionId, m: Option<Vec<u8>>) -> Result<(), Problem> {
+        let Some(v) = self.views.get(&id) else { return Ok(()) };
+        let ok = m.as_deref().and_then(|m| {
+            let (kind, body) = m.split_first()?;
+            let mine = |w: u32| w == 0 || v.windows.contains(&w);
+            match kind {
+                b'm' => <wire::Motion as wire::Wire>::get(&mut wire::Reader(body)).ok().map(|m| if mine(m.window) { self.input.motion(m); None } else { None }),
+                b'e' => <wire::InputEvent as wire::Wire>::get(&mut wire::Reader(body.get(4..)?)).ok().map(|e| {
+                    let w = match &e { wire::InputEvent::Focus { window } | wire::InputEvent::TouchDown { window, .. } | wire::InputEvent::Move { window, .. } => *window, _ => 0 };
+                    if mine(w) { self.input.event(e); }
+                    None
+                }),
+                b'c' => {
+                    let m = Control::parse(u16::from_le_bytes([*body.first()?, *body.get(1)?]), &body[2..]).ok()?;
+                    let w = match &m { Control::WindowConfigure(c) => c.window, Control::WorkArea(c) => c.window, Control::WindowClose(c) => c.window, Control::FrameShown(c) => c.window, Control::Refresh(_) => 0, _ => return None };
+                    if let Control::WindowConfigure(c) = &m { wire::check(&m).ok()?; self.size = (c.scale120, c.refresh_mhz); }
+                    Some(mine(w).then_some(m))
+                }
+                _ => None,
+            }
+        });
+        match ok {
+            // It ended, or says what it can't: the window waits on the host.
+            None => { log::warn!("luma-borrow-view ended"); if self.granted { lane.say(&Control::PutAway(wire::PutAway { session: id })).await?; } self.close(&id); }
+            Some(Some(m)) => if self.granted { lane.say(&m).await? },
+            Some(None) => if self.granted && self.around.env.borrow().lock == wire::ScreenLock::Unlocked { let p = self.input.packet(false); let _ = conn.send_datagram(p); } else { self.input = InputTx::default(); },
+        }
+        Ok(())
+    }
+}
+
+/// One stream, whole. None: it broke the protocol. A stream that was reset is nothing.
+async fn picture(mut s: luma_hop_net::quinn::RecvStream, room: Arc<Semaphore>, tx: mpsc::Sender<Option<(wire::PixelStream, Vec<u8>)>>) {
+    let read = async {
+        let mut head = [0u8; 30];
+        s.read_exact(&mut head).await.ok()?;
+        let p = <wire::PixelStream as wire::Wire>::get(&mut wire::Reader(&head[1..])).ok().filter(|p| head[0] == wire::STREAM_PIXELS && p.length <= wire::MAX_PIXELS && p.length > 0
+            && (1..=16384).contains(&p.width) && (1..=16384).contains(&p.height) && p.width as u64 * p.height as u64 * 4 <= 4 * wire::MAX_PIXELS as u64 && p.frame > p.base);
+        let Some(p) = p else { return Some(None) };
+        let _room = room.acquire_many(p.length / 1024 + 1).await.ok()?;
+        let mut data = vec![0; p.length as usize];
+        s.read_exact(&mut data).await.ok()?;
+        Some(Some((p, data)))
+    };
+    if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(60), read).await { let _ = tx.send(p).await; }
+}
