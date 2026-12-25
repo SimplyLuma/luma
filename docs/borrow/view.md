@@ -10,7 +10,7 @@ One packet is one message of at most 128 KiB: `u8 kind`, body as in the wire cra
 |---|---|---|
 | `c` | `u16 type`, body of a control message | Every host message about windows, cursor, drag, text input |
 | `p` | `PixelStream`, then the bytes | More than 64 KiB: a memfd with exactly `length` bytes instead, sealed with `F_SEAL_SHRINK \| F_SEAL_WRITE` |
-| `s` | `SceneStream`, `SceneFrame`, then the bytes or a memfd | Later; refused until the lane exists |
+| `s` | `SceneStream`, `SceneFrame`, then the bytes or a memfd | For the scene helper, later; refused until the lane exists |
 | `v` | `VideoPart` | Datagrams as they came; the view puts them together |
 
 | Kind | From the view | |
@@ -23,9 +23,14 @@ One packet is one message of at most 128 KiB: `u8 kind`, body as in the wire cra
 A frame whose stream was reset is never given to the view. The view ends when the socket closes, and its windows with
 it; when the view ends first, the session is *waiting*.
 
-Windows have the host's app id and, with `xdg-toplevel-tag-v1`, the tag `borrow:<session as hex>:<window>`, by which
-the Shell knows them. `luma-borrowd` passes the session in `LUMA_BORROW_SESSION` (hex) and the icon theme's or
-`.desktop` file's business is the Shell's.
+**Who a window is.** The host's app id and, with `xdg-toplevel-tag-v1`, the tag `borrow:<session as hex>:<window>`. Both
+are set before the first commit, so the Shell knows them when the window appears. `luma-borrowd` passes the session in
+`LUMA_BORROW_SESSION` (hex). Any app can set such a tag, so by itself it proves nothing: the Shell believes it only when
+the window's process, as the compositor knows it (`meta_window_get_pid()`), is the `pid` that `luma-borrowd` has in
+`Sessions` for that session. Icons are the Shell's business.
+
+**Scenes, later.** A separate sandboxed helper (GSK, fonts) draws the scene and hands `luma-borrow-view` finished
+buffers, DMA-BUF or shm with damage, so the view itself never links GTK.
 
 **Frames.** The view shows a `WindowState` when every surface has the frame it names, on the next refresh of the
 screen, and answers `FrameShown` when the compositor has taken it. It keeps, for each surface, the newest `base` it was
