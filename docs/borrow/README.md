@@ -10,6 +10,7 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 | `mutter.md`, `src/luma-borrow/protocols/luma-borrow-host-v1.xml` | Between Mutter and `luma-borrowd` on the host |
 | `scene.md`, `luma-scene-v1.xml` | Between GTK and Mutter, and the scene bytes to the viewer |
 | `luma-surface-environment-v1.xml` | Between Mutter and LumaUI: form, touch, safe areas, dark, text size |
+| `shell.md` | Between `luma-borrowd` and the Shell: which window is borrowed, what a session looks like, which windows can leave |
 | `dbus.md`, `dbus/org.projectluma.Borrow1.xml` | Between `luma-borrowd` and Shell, Hop, Glide, Settings, Depot |
 
 ## Layout
