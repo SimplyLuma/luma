@@ -75,6 +75,7 @@ install -m 0644 \
   "$repo_root/patches/gtk3/0004-luma-window-gutter.patch" \
   "$repo_root/patches/gtk3/0005-luma-frame-child-clipping.patch" \
   "$repo_root/patches/gtk3/0006-luma-window-frame-corners.patch" \
+  "$repo_root/patches/gtk3/0007-luma-wayland-viewport-touch.patch" \
   "$rpmbuild_dir/SOURCES/"
 
 (

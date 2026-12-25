@@ -1,0 +1,41 @@
+--- a/gtk/gtkgesture.c
++++ b/gtk/gtkgesture.c
+@@ -125,6 +125,11 @@
+ #include "gtkmain.h"
+ #include "gtkintl.h"
+ #include "gtkmarshalers.h"
++#ifdef GDK_WINDOWING_WAYLAND
++#include "gtkscrolledwindow.h"
++#include "gtkviewport.h"
++#include "wayland/gdkwayland.h"
++#endif
+ #include <math.h>
+ 
+ typedef struct _GtkGesturePrivate GtkGesturePrivate;
+@@ -484,6 +489,26 @@
+   event_widget_window = gtk_widget_get_window (event_widget);
+   _get_event_coordinates (data, &event_x, &event_y);
+   window = data->event->any.window;
++
++#ifdef GDK_WINDOWING_WAYLAND
++  /* Wayland queues touch positions before the viewport moves its child.
++   * The event window can have a different origin by the time the gesture
++   * handles the next sample. Rebase the vertical coordinate so the current
++   * child offset does not feed the last scroll back into the drag. */
++  if ((data->event->type == GDK_TOUCH_UPDATE ||
++       data->event->type == GDK_TOUCH_END) &&
++      !data->event->touch.send_event &&
++      GTK_IS_SCROLLED_WINDOW (widget) &&
++      GTK_IS_VIEWPORT (gtk_bin_get_child (GTK_BIN (widget))) &&
++      gtk_widget_is_ancestor (event_widget, widget) &&
++      GDK_IS_WAYLAND_DISPLAY (gdk_window_get_display (window)))
++    {
++      gint origin_y;
++
++      if (gdk_window_get_origin (window, NULL, &origin_y))
++        event_y = data->event->touch.y_root - origin_y;
++    }
++#endif
+ 
+   while (window && window != event_widget_window)
+     {
