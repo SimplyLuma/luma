@@ -16,7 +16,10 @@ wire_enum! {
     Kind { Toplevel = 0, Dialog = 1, Popup = 2 }
     /// What an app asks its window manager for (luma_borrow_window_v1.ask).
     Ask { Move = 0, Resize = 1, Menu = 2, Minimize = 3, Maximize = 4, Unmaximize = 5, Fullscreen = 6,
-          Unfullscreen = 7, ToggleMaximize = 8 }
+          Unfullscreen = 7, ToggleMaximize = 8, Activate = 9 }
+    /// The viewer's own screen lock.
+    ScreenLock { /// It has none.
+        None = 0, Locked = 1, Unlocked = 2 }
     Lane { Pixels = 0, Scene = 1, Video = 2 }
     Problem {
         /// The message broke the protocol. The connection closes.
@@ -80,6 +83,8 @@ wire_struct! {
         keymap: Keymap,
         /// 1 H.264, 2 H.265, 4 VP9, 8 AV1: what this side decodes in hardware.
         decodes: u32,
+        /// Only an unlocked viewer sees anything. Sent again when that changes.
+        lock: ScreenLock,
     }
     Insets { left: u16, top: u16, right: u16, bottom: u16 }
     /// Names of xkeyboard-config; the host compiles them itself.
@@ -98,6 +103,9 @@ wire_struct! {
         /// Device id, when shown elsewhere.
         shown_on: Text<64>,
     }
+    /// To the device that should show it ("Show on"): borrow this window of mine. The sender is the host; it may say
+    /// this before Granted. Answered by Shown (it starts to, over a connection of its own) or Failed.
+    Invite { request: u32, window: u64 }
     /// Viewer to host: show it here. `window` 0 takes the session's windows, else one window by
     /// the host's number (the drag out of Hop and Glide know it). Answered by Shown or Failed.
     Take {
@@ -187,7 +195,7 @@ wire_messages! {
         0x0101 => Hello, 0x0102 => Goodbye,
         0x0201 => Prove, 0x0202 => Environment, 0x0203 => ListSessions, 0x0204 => Take,
         0x0205 => WindowConfigure, 0x0206 => WorkArea, 0x0207 => WindowClose, 0x0208 => FrameShown,
-        0x0209 => Refresh, 0x020a => GiveBack, 0x020b => PutAway,
+        0x0209 => Refresh, 0x020a => GiveBack, 0x020b => PutAway, 0x020c => Invite,
         0x0301 => Granted, 0x0302 => Sessions, 0x0303 => Shown, 0x0304 => Failed,
         0x0305 => WindowOpen, 0x0306 => WindowTitle, 0x0307 => WindowLimits, 0x0308 => WindowAsk,
         0x0309 => WindowClosed, 0x030a => WindowState, 0x030b => Cursor, 0x030c => Drag,
