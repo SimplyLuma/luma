@@ -13,7 +13,7 @@ use luma_borrow_proto as wire;
 use luma_borrow_proto::{Control, Datagram, Problem, SessionId, Text};
 use luma_hop_net::{Conn, Node, PeerKey};
 use tokio::io::unix::AsyncFd;
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Semaphore};
 
 use crate::grants::hex;
 use crate::line::{self, Control as Lane, InputTx, Line};
@@ -25,14 +25,27 @@ const PACKET: usize = 128 * 1024;
 const INLINE: usize = 64 * 1024;
 
 pub enum Do {
-    Borrow { request: u32, session: Option<SessionId>, window: u64, force: bool },
+    Borrow { request: u32, session: Option<SessionId>, window: u64, force: bool, size: (u32, u32) },
     GiveBack(SessionId),
     PutAway(SessionId),
     Password { request: u32, password: wire::Secret<1024> },
+    /// Something is pulled out of Hop. No answer: nothing.
+    DragOut(oneshot::Sender<wire::DragWindow>),
+    DragPicture { window: u64, answer: oneshot::Sender<Rgba> },
+    DragBack { window: u64, moving: bool },
+    Windows(oneshot::Sender<Vec<wire::Lendable>>),
+    /// Where the Shell has a window, and the free part of the screen, in stage coordinates.
+    Placed { session: SessionId, window: u64, frame: Rect, area: Rect },
+    /// Don't wait for the next try.
+    Wake,
 }
 
+pub type Rect = (i32, i32, i32, i32);
+/// Width, height, pixels.
+pub type Rgba = (u32, u32, Vec<u8>);
+
 #[derive(Clone, PartialEq, Debug)]
-pub struct Info { pub id: SessionId, pub app_id: String, pub title: String, pub state: wire::State, pub line: &'static str, pub pid: u32 }
+pub struct Info { pub id: SessionId, pub app_id: String, pub title: String, pub state: wire::State, pub line: &'static str, pub pid: u32, pub request: u32, pub why: wire::Why }
 
 pub enum Said { Sessions(String, Vec<Info>), Failed(u32, Problem), Unreachable(u32) }
 
@@ -115,7 +128,7 @@ fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 impl View {
-    fn start(id: SessionId, from: mpsc::Sender<(SessionId, Option<Vec<u8>>)>) -> io::Result<View> {
+    fn start(id: SessionId, request: u32, from: mpsc::Sender<(SessionId, Option<Vec<u8>>)>) -> io::Result<View> {
         let (ours, theirs) = pair()?;
         let program = crate::dev("LUMA_BORROW_VIEW").unwrap_or_else(|| "/usr/libexec/luma-borrow-view".into());
         let mut c = tokio::process::Command::new(program);
@@ -142,7 +155,7 @@ impl View {
             }
             let _ = from.send((id, None)).await;
         });
-        Ok(View { awake: false, fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid }, _child: child })
+        Ok(View { awake: false, fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid, request, why: Default::default() }, _child: child })
     }
 
     /// A view that doesn't read for ten seconds is gone.
@@ -201,7 +214,14 @@ fn sealed(data: &[u8]) -> io::Result<OwnedFd> {
     Ok(f.into())
 }
 
-struct Want { session: Option<SessionId>, window: u64, force: bool, sent: bool }
+struct Want { session: Option<SessionId>, window: u64, force: bool, size: (u32, u32), sent: bool }
+
+/// A connection stays this long after a drag or a list: the next thing is likely to be the borrowing.
+const LINGER: Duration = Duration::from_secs(20);
+
+/// The window in the hand. Its picture arrives by itself.
+#[derive(Default)]
+struct Held { request: u32, answer: Option<oneshot::Sender<wire::DragWindow>>, window: u64, picture: Option<Rgba>, wants: Option<oneshot::Sender<Rgba>>, failed: bool }
 
 /// Which session's view the person's pointer and keys are in. The views are programs of their own: one says that the
 /// focus left it after the next one said that it has it, and that must not take it away again.
@@ -254,6 +274,12 @@ struct Remote {
     from_view: mpsc::Sender<(SessionId, Option<Vec<u8>>)>,
     size: (u32, u32),
     line: &'static str,
+    held: Held,
+    lists: HashMap<u32, oneshot::Sender<Vec<wire::Lendable>>>,
+    /// Asked for before there was a connection.
+    first: Vec<Do>,
+    asked: u32,
+    used: Option<Instant>,
 }
 
 /// Until nothing is borrowed from `device` any more and nobody asks for more.
@@ -261,10 +287,10 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
     let (tx, mut views) = mpsc::channel(256);
     let device = to.borrow().device.clone();
     let mut r = Remote { hands: In::default(), resumes: HashMap::new(), around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
-                         input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good" };
+                         input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good", held: Held::default(), lists: HashMap::new(), first: vec![], asked: 0, used: None };
     let mut pause = Duration::from_millis(500);
     loop {
-        if r.views.is_empty() && r.wants.is_empty() {
+        if r.idle() {
             match rx.recv().await { Some(m) => r.offline(m), None => return }
             continue;
         }
@@ -282,6 +308,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
             Err(e) => {
                 log::info!("{}: {e}", r.device);
                 for id in r.wants.drain().map(|(id, _)| id).collect::<Vec<_>>() { let _ = r.around.said.send(Said::Unreachable(id)); }
+                r.first.clear();
             }
         }
         r.lost().await;
@@ -317,9 +344,15 @@ impl Remote {
         self.tell();
     }
 
+    /// Nothing borrowed, nothing asked for.
+    fn idle(&self) -> bool { self.views.is_empty() && self.wants.is_empty() && self.first.is_empty() && self.lists.is_empty() }
+
     fn offline(&mut self, m: Do) {
         match m {
-            Do::Borrow { request, session, window, force } => { self.wants.insert(request, Want { session, window, force, sent: false }); }
+            Do::DragOut(_) | Do::Windows(_) => self.first.push(m),
+            // What was in the hand went back when the line ended. Dropped: no answer.
+            Do::DragPicture { .. } | Do::DragBack { .. } | Do::Placed { .. } | Do::Wake => {}
+            Do::Borrow { request, session, window, force, size } => { self.wants.insert(request, Want { session, window, force, size, sent: false }); }
             Do::GiveBack(id) | Do::PutAway(id) => self.close(&id),
             Do::Password { request, .. } => self.failed(request, Problem::HostFailed),
         }
@@ -330,9 +363,13 @@ impl Remote {
         (self.granted, self.line) = (false, "lost");
         self.early.clear();
         self.surfaces.clear();
+        self.held = Held::default();
+        self.lists.clear();
+        self.used = None;
         for v in self.views.values_mut() {
+            if v.info.why != wire::Why::Asleep { v.info.why = wire::Why::Line; }
             v.info.state = wire::State::Waiting;
-            v.control(&Control::SessionState(wire::SessionState { session: v.info.id, state: wire::State::Waiting, shown_on: Text::default() })).await;
+            v.control(&Control::SessionState(wire::SessionState { session: v.info.id, state: wire::State::Waiting, ..Default::default() })).await;
         }
         self.tell();
     }
@@ -344,6 +381,7 @@ impl Remote {
         env.mark_unchanged();
         self.input = InputTx::default();
         let (pics_tx, mut pics) = mpsc::channel(8);
+        for m in std::mem::take(&mut self.first) { self.pull(&mut lane, m).await?; }
         let room = Arc::new(Semaphore::new(MAX_TRANSIT));
         let mut line = Line::new(conn);
         let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -365,23 +403,26 @@ impl Remote {
                         lane.say(&Control::Environment(e)).await?;
                         // What was here comes back; what was asked for meanwhile comes now.
                         self.resumes = self.views.keys().enumerate().map(|(n, id)| (RESUME + n as u32, *id)).collect();
-                        for (request, id) in self.resumes.clone() { self.take(&mut lane, request, Some(id), 0, false).await?; }
+                        for (request, id) in self.resumes.clone() { self.take(&mut lane, request, Some(id), 0, false, (0, 0)).await?; }
                         self.wants(&mut lane).await?;
                     }
+                    // Before Granted too: Hop shows that screen already.
+                    Control::DragWindow(w) => self.dragged(w),
                     m if self.granted => { self.said(&mut lane, m).await?; if self.refocus() { let p = self.input.packet(false); let _ = conn.send_datagram(p); } }
                     _ => return Err(Problem::Protocol),
                 },
                 d = conn.read_datagram() => if let Ok(Datagram::InputAck(a)) = Datagram::parse(&d.map_err(|_| Problem::HostFailed)?) { self.input.ack(a.sequence) },
                 s = conn.conn.accept_uni() => {
                     let s = s.map_err(|_| Problem::HostFailed)?;
-                    if !self.granted { return Err(Problem::Protocol); }
-                    tokio::spawn(picture(s, room.clone(), pics_tx.clone()));
+                    let held = if self.held.window != 0 || self.held.answer.is_some() { self.held.request } else { 0 };
+                    tokio::spawn(picture(s, self.granted, held, room.clone(), pics_tx.clone()));
                 }
-                p = pics.recv() => match p.unwrap() { Some((head, data)) => self.picture(head, data).await, None => return Err(Problem::Protocol) },
+                p = pics.recv() => match p.unwrap() { Came::Pixels(head, data) => self.picture(head, data).await, Came::Drag(request, p) => self.drag_picture(request, p), Came::Broken => return Err(Problem::Protocol) },
                 m = rx.recv() => match m {
                     None => return Ok(()),
-                    Some(Do::Borrow { request, session, window, force }) => {
-                        self.wants.insert(request, Want { session, window, force, sent: false });
+                    Some(m @ (Do::DragOut(_) | Do::DragPicture { .. } | Do::DragBack { .. } | Do::Windows(_) | Do::Placed { .. } | Do::Wake)) => self.pull(&mut lane, m).await?,
+                    Some(Do::Borrow { request, session, window, force, size }) => {
+                        self.wants.insert(request, Want { session, window, force, size, sent: false });
                         if self.granted { self.wants(&mut lane).await?; } else if asked_password { self.failed(request, Problem::NeedPassword); }
                     }
                     Some(Do::Password { password, .. }) if !self.granted => lane.say(&Control::Prove(wire::Prove { password })).await?,
@@ -398,7 +439,7 @@ impl Remote {
                     if line.quiet() && to.has_changed().unwrap_or(false) { return Err(Problem::HostFailed); }
                     if self.input.stuck() { return Err(Problem::HostFailed); }
                     // Nothing borrowed and nothing asked for: no reason to stay.
-                    if self.granted && self.views.is_empty() && self.wants.is_empty() { return Ok(()); }
+                    if self.idle() && self.held.answer.is_none() && self.used.map_or(self.granted, |t| t.elapsed() > LINGER) { return Ok(()); }
                 }
             }
         }
@@ -417,24 +458,69 @@ impl Remote {
         for id in self.wants.iter().filter(|(_, w)| !w.sent).map(|(id, _)| *id).collect::<Vec<_>>() {
             let w = self.wants.get_mut(&id).unwrap();
             w.sent = true;
-            let (session, window, force) = (w.session, w.window, w.force);
-            self.take(lane, id, session, window, force).await?;
+            let (session, window, force, size) = (w.session, w.window, w.force, w.size);
+            self.take(lane, id, session, window, force, size).await?;
         }
         Ok(())
     }
 
-    async fn take(&self, lane: &mut Lane, request: u32, session: Option<SessionId>, window: u64, force: bool) -> Result<(), Problem> {
+    async fn take(&self, lane: &mut Lane, request: u32, session: Option<SessionId>, window: u64, force: bool, (width, height): (u32, u32)) -> Result<(), Problem> {
         lane.say(&Control::Take(wire::Take { request, session: session.unwrap_or_default(), window, way: if session.is_some() { wire::Way::Resumed } else { wire::Way::Taken },
-            engine: wire::Engine::Luma, viewer: 0, force, width: 0, height: 0, scale120: self.size.0, refresh_mhz: self.size.1 })).await
+            engine: wire::Engine::Luma, viewer: 0, force, width, height, scale120: self.size.0, refresh_mhz: self.size.1 })).await
+    }
+
+    /// What the Shell asks for beside the sessions.
+    async fn pull(&mut self, lane: &mut Lane, m: Do) -> Result<(), Problem> {
+        self.used = Some(Instant::now());
+        match m {
+            Do::DragOut(answer) => {
+                self.asked += 1;
+                // The host lets go of the one before by itself.
+                self.held = Held { request: self.asked, answer: Some(answer), ..Default::default() };
+                lane.say(&Control::DragOut(wire::DragOut { request: self.asked })).await
+            }
+            Do::DragPicture { window, answer } => {
+                if window == 0 || window != self.held.window || self.held.failed { return Ok(()); }
+                match self.held.picture.take() { Some(p) => { let _ = answer.send(p); } None => self.held.wants = Some(answer) }
+                Ok(())
+            }
+            Do::DragBack { window, moving } => {
+                if window == self.held.window { self.held = Held::default(); }
+                lane.say(&Control::DragBack(wire::DragBack { window, moving })).await
+            }
+            // Asked from a device that never gave the password: nothing to say, and no reason to ask for it.
+            Do::Windows(answer) if self.granted => {
+                self.asked += 1;
+                self.lists.insert(self.asked, answer);
+                lane.say(&Control::ListWindows(wire::ListWindows { request: self.asked })).await
+            }
+            Do::Placed { session, window, frame, area } => {
+                let Some(window) = u32::try_from(window).ok().filter(|w| self.granted && self.views.get(&session).is_some_and(|v| v.windows.contains(w))) else { return Ok(()) };
+                let side = |v: i32| v.clamp(0, 32768) as u32;
+                lane.say(&Control::WorkArea(wire::WorkArea { window, x: area.0.saturating_sub(frame.0), y: area.1.saturating_sub(frame.1), width: side(area.2), height: side(area.3) })).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn dragged(&mut self, w: wire::DragWindow) {
+        if w.request != self.held.request { return; }
+        self.held.window = w.window;
+        if let Some(a) = self.held.answer.take() { let _ = a.send(w); }
+    }
+
+    fn drag_picture(&mut self, request: u32, p: Option<Rgba>) {
+        if request != self.held.request { return; }
+        match (p, self.held.wants.take()) { (Some(p), Some(a)) => { let _ = a.send(p); } (Some(p), None) => self.held.picture = Some(p), (None, _) => self.held.failed = true }
     }
 
     /// From the host, after Granted.
     async fn said(&mut self, lane: &mut Lane, m: Control) -> Result<(), Problem> {
         match m {
             Control::Shown(s) => {
-                if let Some(v) = self.views.get_mut(&s.session) { v.info.state = wire::State::Shown; self.wants.remove(&s.request); }
+                if let Some(v) = self.views.get_mut(&s.session) { (v.info.state, v.info.why) = (wire::State::Shown, Default::default()); self.wants.remove(&s.request); }
                 else if self.wants.remove(&s.request).is_some() {
-                    match View::start(s.session, self.from_view.clone()) {
+                    match View::start(s.session, s.request, self.from_view.clone()) {
                         Ok(v) => { self.views.insert(s.session, v); }
                         Err(e) => { log::error!("luma-borrow-view: {e}"); self.failed(s.request, Problem::HostFailed); lane.say(&Control::GiveBack(wire::GiveBack { session: s.session })).await?; }
                     }
@@ -442,14 +528,16 @@ impl Remote {
                 self.line = "good";
                 self.tell();
             }
+            Control::Windows(w) => if let Some(a) = self.lists.remove(&w.request) { let _ = a.send(w.windows.as_slice().to_vec()); },
             Control::Failed(f) => {
+                self.lists.remove(&f.request);
                 if self.wants.remove(&f.request).is_some() { self.failed(f.request, f.problem); }
                 // A session of before that is gone there: its program ended, or luma-borrowd did and the window went home.
                 // Locked: it comes with the next Environment.
                 else if let Some(id) = self.resumes.remove(&f.request).filter(|_| f.problem != Problem::ViewerLocked) { self.close(&id); }
             }
             Control::SessionState(s) => match s.state {
-                wire::State::Waiting => if let Some(v) = self.views.get_mut(&s.session) { v.info.state = s.state; v.control(&Control::SessionState(s)).await; self.tell(); },
+                wire::State::Waiting => if let Some(v) = self.views.get_mut(&s.session) { (v.info.state, v.info.why) = (s.state, s.why); v.control(&Control::SessionState(s)).await; self.tell(); },
                 _ => self.close(&s.session),
             },
             Control::WindowOpen(w) => {
@@ -534,20 +622,61 @@ impl Remote {
     }
 }
 
-/// One stream, whole. None: it broke the protocol. A stream that was reset is nothing.
-async fn picture(mut s: luma_hop_net::quinn::RecvStream, room: Arc<Semaphore>, tx: mpsc::Sender<Option<(wire::PixelStream, Vec<u8>)>>) {
+enum Came { Pixels(wire::PixelStream, Vec<u8>), Drag(u32, Option<Rgba>), Broken }
+
+/// One stream, whole. A stream that was reset is nothing. `held`: the DragOut a picture may answer.
+async fn picture(mut s: luma_hop_net::quinn::RecvStream, granted: bool, held: u32, room: Arc<Semaphore>, tx: mpsc::Sender<Came>) {
     let read = async {
-        let mut head = [0u8; 30];
+        let mut kind = [0u8];
+        s.read_exact(&mut kind).await.ok()?;
+        if kind[0] == wire::STREAM_PICTURE {
+            let mut head = [0u8; 8];
+            s.read_exact(&mut head).await.ok()?;
+            let p = <wire::PictureStream as wire::Wire>::get(&mut wire::Reader(&head)).ok()?;
+            // Of a drag that is over, or an old one: not worth the bytes.
+            if held == 0 || p.request != held { return None; }
+            if p.length > wire::MAX_PICTURE { return Some(Came::Broken); }
+            let _room = room.acquire_many(p.length / 1024 + 1).await.ok()?;
+            let mut data = vec![0; p.length as usize];
+            s.read_exact(&mut data).await.ok()?;
+            return Some(Came::Drag(p.request, decoded(data).await));
+        }
+        let mut head = [0u8; 29];
+        if !granted || kind[0] != wire::STREAM_PIXELS { return Some(Came::Broken); }
         s.read_exact(&mut head).await.ok()?;
-        let p = <wire::PixelStream as wire::Wire>::get(&mut wire::Reader(&head[1..])).ok().filter(|p| head[0] == wire::STREAM_PIXELS && p.length <= wire::MAX_PIXELS && p.length > 0
+        let p = <wire::PixelStream as wire::Wire>::get(&mut wire::Reader(&head)).ok().filter(|p| p.length <= wire::MAX_PIXELS && p.length > 0
             && (1..=16384).contains(&p.width) && (1..=16384).contains(&p.height) && p.width as u64 * p.height as u64 * 4 <= 4 * wire::MAX_PIXELS as u64 && p.frame > p.base);
-        let Some(p) = p else { return Some(None) };
+        let Some(p) = p else { return Some(Came::Broken) };
         let _room = room.acquire_many(p.length / 1024 + 1).await.ok()?;
         let mut data = vec![0; p.length as usize];
         s.read_exact(&mut data).await.ok()?;
-        Some(Some((p, data)))
+        Some(Came::Pixels(p, data))
     };
     if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(60), read).await { let _ = tx.send(p).await; }
+}
+
+/// The PNG as pixels, made by a program that can do nothing else (luma-borrow-picture).
+async fn decoded(png: Vec<u8>) -> Option<Rgba> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if png.is_empty() { return None; }
+    let program = crate::dev("LUMA_BORROW_PICTURE").unwrap_or_else(|| "/usr/libexec/luma-borrow-picture".into());
+    let mut c = tokio::process::Command::new(program).env_clear().stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).spawn()
+        .map_err(|e| log::error!("luma-borrow-picture: {e}")).ok()?;
+    let (mut to, from) = (c.stdin.take()?, c.stdout.take()?);
+    let work = async {
+        let most = 8 + (wire::MAX_PICTURE_SIDE as u64).pow(2) * 4;
+        let (mut out, mut from) = (Vec::new(), from.take(most));
+        let (sent, got) = tokio::join!(async move { to.write_all(&png).await }, from.read_to_end(&mut out));
+        sent.and(got).ok()?;
+        let side = |at: usize| Some(u32::from_le_bytes(out.get(at..at + 4)?.try_into().ok()?)).filter(|v| (1..=wire::MAX_PICTURE_SIDE).contains(v));
+        let (w, h) = (side(0)?, side(4)?);
+        if out.len() != 8 + w as usize * h as usize * 4 { return None; }
+        out.drain(..8);
+        Some((w, h, out))
+    };
+    let p = tokio::time::timeout(Duration::from_secs(10), work).await.ok().flatten();
+    if p.is_none() { log::warn!("a picture that can't be read"); }
+    p
 }
 
 #[cfg(test)]

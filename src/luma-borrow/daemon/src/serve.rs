@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use luma_borrow_proto as wire;
-use luma_borrow_proto::{Control, Datagram, Problem, SessionId, Text};
+use luma_borrow_proto::{Control, Datagram, Problem, SessionId, Text, Why};
 use luma_hop_net::Conn;
 use tokio::sync::{mpsc, watch};
 
@@ -16,6 +16,7 @@ use crate::auth;
 use crate::grants::{boottime, Decision, For, Grants, Lock, Peer};
 use crate::host::{FromHost, Pic, ToHost};
 use crate::line::{self, Control as Lane, Line};
+use crate::shell::{with_sessions, Drags, Shell};
 use luma_borrow_pixels::{Encoder, Picture};
 
 const HELLO: Duration = Duration::from_secs(10);
@@ -35,6 +36,8 @@ pub struct Shared {
     pub me: watch::Receiver<(String, String)>,
     /// "Show on": another of the account's devices asks this one to borrow its window.
     pub invites: mpsc::Sender<Invite>,
+    pub shell: Shell,
+    pub lent: watch::Receiver<Vec<crate::host::Info>>,
 }
 
 pub struct Invite { pub device: String, pub window: u64, pub answer: tokio::sync::oneshot::Sender<Result<(), Problem>> }
@@ -58,11 +61,13 @@ pub async fn connection(conn: Conn, shared: Arc<Shared>) {
 
 async fn run(conn: &Conn, shared: &Arc<Shared>) -> Result<(), (Option<Lane>, End)> {
     let Ok(Ok(mut lane)) = tokio::time::timeout(HELLO, Lane::accept(conn)).await else { return Err((None, Problem::Protocol)) };
-    match greet(conn, shared, &mut lane).await {
+    let device = shared.grants.device(&conn.peer.0, boottime()).unwrap_or_default();
+    let (drags, mut dragged) = Drags::new(shared.shell.clone(), shared.grants.clone(), conn.conn.clone(), device);
+    match greet(conn, shared, &mut lane, &drags, &mut dragged).await {
         Ok(Some(peer)) => {
             static N: AtomicU64 = AtomicU64::new(1);
             let id = N.fetch_add(1, Relaxed);
-            let r = Serve::new(conn, shared, peer, id).run(&mut lane).await;
+            let r = Serve::new(conn, shared, peer, id, drags).run(&mut lane, dragged).await;
             let _ = shared.host.send(ToHost::Gone { conn: id }).await;
             r.map_err(|p| (Some(lane), p))
         }
@@ -72,7 +77,7 @@ async fn run(conn: &Conn, shared: &Arc<Shared>) -> Result<(), (Option<Lane>, End
 }
 
 /// Hello, then the password if it is needed. None: it only came to invite.
-async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane) -> Result<Option<Peer>, End> {
+async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane, drags: &Drags, dragged: &mut mpsc::UnboundedReceiver<wire::DragWindow>) -> Result<Option<Peer>, End> {
     let g = &shared.grants;
     let me = shared.me.borrow().clone();
     let hello = line::hello(&me.0, &me.1);
@@ -83,7 +88,7 @@ async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane) -> Result<Opt
     if g.device(&peer.key, boottime()).as_deref() != Some(theirs.device.as_str()) { return Err(Problem::NotMine); }
     let version = wire::agree(&hello, &theirs).ok_or(Problem::Version)?;
     let mut tries = 0;
-    let deadline = tokio::time::Instant::now() + PROVE;
+    let mut deadline = tokio::time::Instant::now() + PROVE;
     let mut asked = false;
     loop {
         match g.allowed(&peer, For::Connect, boottime()) {
@@ -92,8 +97,13 @@ async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane) -> Result<Opt
             Decision::No(p) => return Err(p),
         }
         if !std::mem::replace(&mut asked, true) { lane.fail(0, Problem::NeedPassword).await?; }
-        let m = tokio::time::timeout_at(deadline, lane.next(true)).await.map_err(|_| Problem::NeedPassword)??;
+        let m = tokio::select! {
+            m = tokio::time::timeout_at(deadline, lane.next(true)) => m.map_err(|_| Problem::NeedPassword)??,
+            Some(w) = dragged.recv() => { if w.window != 0 { deadline = tokio::time::Instant::now() + PROVE; } lane.say(&Control::DragWindow(w)).await?; continue }
+        };
         match m {
+            Control::DragOut(d) => drags.out(d.request, peer),
+            Control::DragBack(d) => drags.back(d.window, d.moving),
             Control::Goodbye(_) => return Ok(None),
             Control::Invite(i) => { invited(shared, lane, theirs.device.as_str(), &i).await?; }
             Control::Prove(p) => {
@@ -178,19 +188,22 @@ struct Serve<'a> {
     input: line::InputRx,
     waiting: bool,
     unacked: Arc<AtomicU64>,
+    drags: Drags,
+    /// The Take of a window this connection holds.
+    drag_take: Option<(u32, u64)>,
 }
 
 impl<'a> Serve<'a> {
-    fn new(conn: &'a Conn, shared: &'a Arc<Shared>, peer: Peer, id: u64) -> Self {
+    fn new(conn: &'a Conn, shared: &'a Arc<Shared>, peer: Peer, id: u64, drags: Drags) -> Self {
         let (to_me, from_host) = mpsc::unbounded_channel();
         let device = shared.grants.device(&peer.key, boottime()).unwrap_or_default();
         Serve { conn, shared, peer, id, device, keymap: Default::default(), to_me, from_host: Some(from_host), out: Out { frame: FRAMES.load(Relaxed), ..Default::default() }, takes: VecDeque::new(),
-                input: Default::default(), waiting: false, unacked: Default::default() }
+                input: Default::default(), waiting: false, unacked: Default::default(), drags, drag_take: None }
     }
 
     async fn host(&self, m: ToHost) { let _ = self.shared.host.send(m).await; }
 
-    async fn run(mut self, lane: &mut Lane) -> Result<(), End> {
+    async fn run(mut self, lane: &mut Lane, mut dragged: mpsc::UnboundedReceiver<wire::DragWindow>) -> Result<(), End> {
         let mut changed = self.shared.grants.changed();
         let mut from_host = self.from_host.take().unwrap();
         let mut line = Line::new(self.conn);
@@ -207,8 +220,9 @@ impl<'a> Serve<'a> {
                     if let Ok(Datagram::Input(p)) = Datagram::parse(&d) { self.input(p).await; }
                 }
                 m = from_host.recv() => self.from_host(lane, m.unwrap()).await?,
+                Some(w) = dragged.recv() => lane.say(&Control::DragWindow(w)).await?,
                 _ = tick.tick() => {
-                    if line.lost() != self.waiting && self.may_show() { self.wait(line.lost()).await; }
+                    if line.lost() != self.waiting && self.may_show() { self.wait(line.lost().then_some(Why::Line)).await; }
                     self.pace().await;
                     self.rest(lane).await?;
                 }
@@ -224,15 +238,16 @@ impl<'a> Serve<'a> {
     async fn ask(&mut self) -> Result<(), End> {
         match self.shared.grants.allowed(&self.peer, For::Show, boottime()) {
             Decision::Allowed => Ok(()),
-            Decision::No(Problem::ViewerLocked) => { self.wait(true).await; Ok(()) }
+            Decision::No(Problem::ViewerLocked) => { self.wait(Some(Why::Locked)).await; Ok(()) }
             Decision::No(p) => Err(p),
         }
     }
 
-    async fn wait(&mut self, wait: bool) {
-        if std::mem::replace(&mut self.waiting, wait) == wait { return; }
-        if wait { self.forget(); }
-        self.host(ToHost::Wait { conn: self.id, wait }).await;
+    /// None: it goes on.
+    async fn wait(&mut self, why: Option<Why>) {
+        if std::mem::replace(&mut self.waiting, why.is_some()) == why.is_some() { return; }
+        if why.is_some() { self.forget(); }
+        self.host(ToHost::Wait { conn: self.id, why }).await;
     }
 
     fn forget(&mut self) {
@@ -252,16 +267,18 @@ impl<'a> Serve<'a> {
                     self.host(ToHost::Keymap { conn: self.id, keymap: e.keymap }).await;
                 }
                 self.ask().await?;
-                if self.may_show() { self.wait(false).await; }
+                if self.may_show() { self.wait(None).await; }
             }
             Control::Invite(i) => { let d = self.device.clone(); invited(self.shared, lane, &d, &i).await?; }
             Control::Hello(_) | Control::Prove(_) => return Err(Problem::Protocol),
             Control::Skipped(_) => {}
+            Control::DragOut(d) => self.drags.out(d.request, self.peer),
+            Control::DragBack(d) => self.drags.back(d.window, d.moving),
             // From here on it is about what runs on this computer.
             Control::GiveBack(_) | Control::PutAway(_) | Control::WindowClose(_) if self.waiting => self.host(ToHost::Do { conn: self.id, what: m }).await,
             m => match self.shared.grants.allowed(&self.peer, For::Show, boottime()) {
                 Decision::Allowed => self.show(lane, m).await?,
-                Decision::No(p) => if let Control::Take(t) = m { lane.fail(t.request, p).await?; },
+                Decision::No(p) => match m { Control::Take(wire::Take { request, .. }) | Control::ListWindows(wire::ListWindows { request }) => lane.fail(request, p).await?, _ => {} },
             },
         }
         Ok(false)
@@ -274,10 +291,15 @@ impl<'a> Serve<'a> {
                 while self.takes.front().is_some_and(|t| now - *t > Duration::from_secs(60)) { self.takes.pop_front(); }
                 if self.takes.len() >= TAKES_A_MINUTE { return lane.fail(take.request, Problem::TooMany).await; }
                 self.takes.push_back(now);
+                self.drag_take = Some((take.request, take.window));
                 self.host(ToHost::Take { conn: self.id, device: self.device.clone(), take, keymap: self.keymap.clone(), out: self.to_me.clone() }).await;
             }
+            Control::ListWindows(l) => {
+                let v = with_sessions(self.shared.shell.windows().await, &self.shared.lent.borrow().clone());
+                lane.say(&Control::Windows(wire::Windows { request: l.request, windows: wire::List::new(v).unwrap() })).await?;
+            }
             Control::FrameShown(f) => self.shown(f.window, f.frame),
-            Control::Refresh(_) => { self.wait(true).await; self.wait(false).await; }
+            Control::Refresh(_) => { self.wait(Some(Why::Line)).await; self.wait(None).await; }
             Control::WindowConfigure(c) => {
                 if let Some(p) = self.out.window_of.get(&c.window).and_then(|s| self.out.pace.get_mut(s)) { p.mhz = c.refresh_mhz; }
                 self.host(ToHost::Do { conn: self.id, what: Control::WindowConfigure(c) }).await;
@@ -313,7 +335,7 @@ impl<'a> Serve<'a> {
                 lane.say(&Control::WindowOpen(w)).await
             }
             FromHost::Say(m) => {
-                match &m { Control::SessionState(s) => { self.out.pace.remove(&s.session); } Control::Shown(s) => self.out.paced(s.session, Instant::now()), _ => {} }
+                match &m { Control::SessionState(s) => { self.out.pace.remove(&s.session); } Control::Shown(s) => { self.out.paced(s.session, Instant::now()); if let Some((_, w)) = self.drag_take.take_if(|t| t.0 == s.request) { self.drags.taken(w); } } _ => {} }
                 lane.say(&m).await
             }
             FromHost::SurfaceGone(s) => { self.out.surfaces.remove(&s); Ok(()) }
@@ -391,7 +413,7 @@ impl<'a> Serve<'a> {
     async fn pace(&mut self) {
         if self.waiting { return; }
         let now = Instant::now();
-        if self.out.states.values().flatten().any(|s| now - s.1 > SHOWN) { log::info!("no FrameShown for 5 s"); self.wait(true).await; return; }
+        if self.out.states.values().flatten().any(|s| now - s.1 > SHOWN) { log::info!("no FrameShown for 5 s"); self.wait(Some(Why::Line)).await; return; }
         let stats = self.conn.conn.stats().path;
         if self.unacked.load(Relaxed) > (stats.cwnd / 2).max(32 * 1024) { return; }
         let due = self.out.due(now, stats.rtt);

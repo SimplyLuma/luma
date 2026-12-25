@@ -9,6 +9,7 @@ mod host;
 mod keymap;
 mod line;
 mod serve;
+mod shell;
 mod view;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -95,7 +96,12 @@ struct Main {
     requests: VecDeque<(u32, String)>,
     host: mpsc::Sender<host::ToHost>,
     mutter: bool,
-    on: bool,
+    /// "Allow my devices to borrow": off, this computer lends nothing. Borrowing works.
+    allowed: bool,
+    /// This file is there when it is off.
+    off: PathBuf,
+    /// ShowOn: which request a window went out by.
+    sent: VecDeque<(u32, String, u64)>,
 }
 
 async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String> {
@@ -103,7 +109,7 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let session = zbus::connection::Builder::unix_stream(bus).build().await.map_err(|e| format!("the session bus: {e}"))?;
     let system = zbus::Connection::system().await.ok();
     let grants = Arc::new(Grants::open(paths.state.join("grants.json")));
-    let switch = paths.config.join("off");
+    let off = paths.config.join("off");
 
     let (table, lent) = watch::channel(vec![]);
     let compositor = match stream { Ok(s) => host::Mutter::new(s, table)?, Err(e) => { log::warn!("Wayland: {e}"); None } };
@@ -123,7 +129,8 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let (said_tx, mut said) = mpsc::unbounded_channel();
     let around = Arc::new(view::Around { node: node.clone(), me: me.clone(), env, said: said_tx });
     let (invites_tx, mut invites) = mpsc::channel(4);
-    let shared = Arc::new(serve::Shared { grants: grants.clone(), host: to_host.clone(), me: me.clone(), invites: invites_tx });
+    let shared = Arc::new(serve::Shared { grants: grants.clone(), host: to_host.clone(), me: me.clone(), invites: invites_tx, shell: shell::Shell { bus: session.clone() }, lent: lent.clone() });
+    tokio::spawn(sleep(system.clone(), to_host.clone()));
     tokio::spawn(accept(node.clone(), shared));
 
     let (ask_tx, mut ask) = mpsc::channel(64);
@@ -141,14 +148,15 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
         }
     });
 
-    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, on: false };
+    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
+    grants.set_on(m.allowed);
     let mut changed = grants.changed();
     let mut awake: Option<u32> = None;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
     loop {
         tokio::select! {
-            _ = tick.tick() => { m.on = !switch.exists(); grants.set_on(m.on); if m.on { if !feature() { return Ok(()); } } }
+            _ = tick.tick() => { m.allow(!m.off.exists()).await; if !feature() { return Ok(()); } }
             Some(n) = news.recv() => {
                 let n: account::News = n;
                 if let Some(me) = n.me { grants.set_account(&me.0); me_tx.send_if_modified(|o| *o != me && { *o = me; true }); }
@@ -158,7 +166,7 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
             Some(a) = ask.recv() => m.ask(a, &session).await,
             Some(i) = invites.recv() => {
                 let i: serve::Invite = i;
-                let r = if m.around.env.borrow().lock != ScreenLock::Unlocked { Err(Problem::ViewerLocked) } else { m.borrow(0, &i.device, view::Do::Borrow { request: 0, session: None, window: i.window, force: false }) };
+                let r = if m.around.env.borrow().lock != ScreenLock::Unlocked { Err(Problem::ViewerLocked) } else { m.borrow(0, &i.device, view::Do::Borrow { request: 0, session: None, window: i.window, force: false, size: (0, 0) }) };
                 let _ = i.answer.send(r);
             }
             Some(s) = said.recv() => match s {
@@ -184,6 +192,29 @@ async fn emit(bus: &zbus::Connection, request: u32, reason: &str) {
 
 async fn environment(system: Option<&zbus::Connection>) -> wire::Environment {
     wire::Environment { input: 1 | 8, text_percent: 100, keymap: account::keymap().await, lock: account::lock(system).await, ..Default::default() }
+}
+
+/// Tells the viewers that this computer goes to sleep, while the line is still there.
+async fn sleep(system: Option<zbus::Connection>, host: mpsc::Sender<host::ToHost>) -> Option<()> {
+    use futures_util::StreamExt;
+    const LOGIN: (&str, &str, &str) = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager");
+    let bus = system?;
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(LOGIN.0).ok()?.interface(LOGIN.2).ok()?.member("PrepareForSleep").ok()?.build();
+    let mut signals = zbus::MessageStream::for_match_rule(rule, &bus, None).await.ok()?;
+    let delay = || async {
+        let r = bus.call_method(Some(LOGIN.0), LOGIN.1, Some(LOGIN.2), "Inhibit", &("sleep", "luma-borrowd", "Windows used elsewhere say that they wait", "delay")).await.ok()?;
+        r.body().deserialize::<zbus::zvariant::OwnedFd>().ok()
+    };
+    let mut held = delay().await;
+    while let Some(Ok(m)) = signals.next().await {
+        if !m.body().deserialize::<bool>().unwrap_or(false) { held = delay().await; let _ = host.send(host::ToHost::Sleep(None)).await; continue; }
+        let (told, rx) = tokio::sync::oneshot::channel();
+        let _ = host.send(host::ToHost::Sleep(Some(told))).await;
+        // Said, and a moment for it to leave this computer.
+        if tokio::time::timeout(Duration::from_secs(1), rx).await.is_ok() { tokio::time::sleep(Duration::from_millis(150)).await; }
+        held.take();
+    }
+    Some(())
 }
 
 /// Reads the account every five minutes, when Connect Sync says something changed, and offers this device.
@@ -232,16 +263,32 @@ impl Main {
     }
 
     fn borrow(&mut self, request: u32, device: &str, what: view::Do) -> Result<(), Problem> {
-        if !self.on { return Err(Problem::Off); }
+        self.requests.push_back((request, device.to_owned()));
+        if self.requests.len() > 64 { self.requests.pop_front(); }
+        self.to(device, what)
+    }
+
+    /// To the task that has the connection to this device, or makes one.
+    fn to(&mut self, device: &str, what: view::Do) -> Result<(), Problem> {
         let o = self.offers.get(device).ok_or(Problem::NotFound)?;
         if self.remotes.get(device).map_or(true, |r| r.1.is_closed()) {
             let ((w, wr), (tx, rx)) = (watch::channel(place(o)), mpsc::channel(32));
             tokio::spawn(view::device(self.around.clone(), wr, rx));
             self.remotes.insert(device.to_owned(), (w, tx));
         }
-        self.requests.push_back((request, device.to_owned()));
-        if self.requests.len() > 64 { self.requests.pop_front(); }
         self.remotes[device].1.try_send(what).map_err(|_| Problem::TooMany)
+    }
+
+    /// Off: nothing goes out, and what is out comes home.
+    async fn allow(&mut self, allowed: bool) {
+        if std::mem::replace(&mut self.allowed, allowed) == allowed { return; }
+        self.grants.set_on(allowed);
+        if !allowed { let _ = self.host.send(host::ToHost::Return { session: None }).await; }
+    }
+
+    fn store(&self, allowed: bool) -> std::io::Result<()> {
+        if !allowed { std::fs::create_dir_all(self.off.parent().unwrap())?; return std::fs::write(&self.off, ""); }
+        match std::fs::remove_file(&self.off) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
     }
 
     fn whose(&self, id: &SessionId) -> Option<String> { self.borrowed.iter().find(|(_, v)| v.iter().any(|i| i.id == *id)).map(|(d, _)| d.clone()) }
@@ -249,28 +296,36 @@ impl Main {
     async fn ask(&mut self, a: bus::Ask, bus: &zbus::Connection) {
         use bus::Ask;
         match a {
-            Ask::Borrow { request, device, session, window, force } => if let Err(p) = self.borrow(request, &device, view::Do::Borrow { request, session, window, force }) { emit(bus, request, bus::reason(p)).await },
+            Ask::Borrow { request, device, session, window, force, size } => if let Err(p) = self.borrow(request, &device, view::Do::Borrow { request, session, window, force, size }) { emit(bus, request, bus::reason(p)).await },
             Ask::ShowOn { request, device, window } => {
-                let Some(o) = self.offers.get(&device).filter(|_| self.on && self.mutter) else { return emit(bus, request, "unreachable").await };
+                let Some(o) = self.offers.get(&device).filter(|_| self.mutter) else { return emit(bus, request, "unreachable").await };
+                if !self.allowed { return emit(bus, request, "off").await; }
+                self.sent.push_back((request, device.clone(), window));
+                if self.sent.len() > 64 { self.sent.pop_front(); }
                 let (around, to, bus) = (self.around.clone(), place(o), bus.clone());
                 tokio::spawn(async move { let me = around.me.borrow().clone(); if let Err(p) = view::invite(&around.node, &me, &to, window).await { emit(&bus, request, if p == Problem::HostFailed { "unreachable" } else { bus::reason(p) }).await; } });
             }
-            Ask::GiveBack(id) => match self.whose(&id) { Some(d) => { let _ = self.remotes[&d].1.try_send(view::Do::GiveBack(id)); } None => { let _ = self.host.send(host::ToHost::Return { session: id }).await; } },
+            Ask::GiveBack(id) => match self.whose(&id) { Some(d) => { let _ = self.remotes[&d].1.try_send(view::Do::GiveBack(id)); } None => { let _ = self.host.send(host::ToHost::Return { session: Some(id) }).await; } },
             Ask::PutAway(id) => if let Some(d) = self.whose(&id) { let _ = self.remotes[&d].1.try_send(view::Do::PutAway(id)); },
             Ask::Password { request, password } => {
                 let to = self.requests.iter().find(|r| r.0 == request).and_then(|r| self.remotes.get(&r.1));
                 match to { Some(r) => { let _ = r.1.try_send(view::Do::Password { request, password }); } None => emit(bus, request, "not-found").await }
             }
+            // Without a place to send it to the answer is dropped, and that is an answer.
+            Ask::To(device, what) => { let _ = self.to(&device, what); }
+            Ask::Session(id, what) => if let Some(d) = self.whose(&id) { let _ = self.to(&d, what); },
+            Ask::Allow { allowed, done } => { let stored = self.store(allowed).is_ok(); self.allow(allowed).await; let _ = done.send(stored); }
             Ask::Revoke { device, done } => { let _ = done.send(self.grants.revoke(&device).is_ok()); }
         }
     }
 
     fn shown(&self) -> bus::Shown {
         let name = |d: &str| self.offers.get(d).map(|o| o.name.clone()).unwrap_or_default();
-        let lent = self.lent.borrow().iter().map(|i| bus::Row { id: i.id, device: i.device.clone(), name: name(&i.device), borrowed: false, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: i.windows.clone(), line: "good", pid: 0 }).collect::<Vec<_>>();
-        let borrowed = self.borrowed.iter().flat_map(|(d, v)| v.iter().map(move |i| (d, i))).map(|(d, i)| bus::Row { id: i.id, device: d.clone(), name: name(d), borrowed: true, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: vec![], line: i.line, pid: i.pid });
+        let lent = self.lent.borrow().iter().map(|i| bus::Row { id: i.id, device: i.device.clone(), name: name(&i.device), borrowed: false, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: i.windows.clone(), line: "good", pid: 0,
+            request: self.sent.iter().rev().find(|s| s.1 == i.device && i.windows.contains(&s.2)).map_or(0, |s| s.0), why: i.why }).collect::<Vec<_>>();
+        let borrowed = self.borrowed.iter().flat_map(|(d, v)| v.iter().map(move |i| (d, i))).map(|(d, i)| bus::Row { id: i.id, device: d.clone(), name: name(d), borrowed: true, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: vec![], line: i.line, pid: i.pid, request: i.request, why: i.why });
         let devices = self.grants.devices().into_iter().map(|(d, granted)| { let o = self.offers.get(&d); (d.clone(), name(&d), o.map(|o| o.class.clone()).unwrap_or_default(), o.is_some(), granted) }).collect();
-        bus::Shown { available: self.on, sessions: lent.into_iter().chain(borrowed).collect(), devices }
+        bus::Shown { available: true, allowed: self.allowed, sessions: lent.into_iter().chain(borrowed).collect(), devices }
     }
 }
 

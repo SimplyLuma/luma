@@ -46,6 +46,8 @@ pub enum For {
     Connect,
     /// To see something, to use it, or to know what runs here.
     Show,
+    /// To pull a window it sees over the edge of Hop. `hopped`: this computer's Hop shows it this screen now.
+    Drag { hopped: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +128,11 @@ impl Grants {
         let inner = self.inner.lock().unwrap();
         if !inner.on { return Decision::No(Problem::Off); }
         let Some(device) = inner.member(&peer.key, now) else { return Decision::No(Problem::NotMine) };
-        if !inner.pairs.get(device).is_some_and(|p| p.key == hex(&peer.key)) { return Decision::No(Problem::NeedPassword); }
+        let hopped = what == For::Drag { hopped: true };
+        if !hopped && !inner.pairs.get(device).is_some_and(|p| p.key == hex(&peer.key)) { return Decision::No(Problem::NeedPassword); }
         match (peer.lock, what) {
             (Lock::Unlocked, _) | (Lock::Unsaid, For::Connect) => Decision::Allowed,
+            (Lock::Unsaid, _) if hopped => Decision::Allowed,
             _ => Decision::No(Problem::ViewerLocked),
         }
     }

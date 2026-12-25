@@ -51,12 +51,14 @@ pub enum ToHost {
     Keymap { conn: ConnId, keymap: wire::Keymap },
     /// The next frame may be drawn.
     FrameDone { conn: ConnId, session: SessionId },
-    /// The line is silent, or the viewer locked: keep the windows, ask for nothing. `false`: everything again.
-    Wait { conn: ConnId, wait: bool },
+    /// The line is silent, or the viewer locked: keep the windows, ask for nothing. None: everything again.
+    Wait { conn: ConnId, why: Option<wire::Why> },
     /// The connection ended: its sessions wait.
     Gone { conn: ConnId },
-    /// From this computer: Bring back.
-    Return { session: SessionId },
+    /// From this computer: Bring back. None: everything.
+    Return { session: Option<SessionId> },
+    /// This computer goes to sleep; the viewers hear it before the line ends. None: it is awake again.
+    Sleep(Option<tokio::sync::oneshot::Sender<()>>),
 }
 
 pub enum FromHost {
@@ -76,6 +78,7 @@ pub struct Info {
     pub state: wire::State,
     /// MetaWindow ids of the toplevels.
     pub windows: Vec<u64>,
+    pub why: wire::Why,
 }
 
 struct Session {
@@ -85,6 +88,7 @@ struct Session {
     device: String,
     conn: Option<ConnId>,
     waiting: bool,
+    why: wire::Why,
     /// The Take this session was made by, until Mutter answered.
     asked: Option<u32>,
     first: u64,
@@ -215,7 +219,7 @@ impl Host {
         let v: Vec<Info> = self.sessions.iter().filter(|(_, s)| s.asked.is_none()).map(|(id, s)| Info {
             id: *id, device: s.device.clone(), app_id: s.app_id.clone(), title: s.title.clone(),
             state: if s.conn.is_some() && !s.waiting { wire::State::Shown } else { wire::State::Waiting },
-            windows: self.windows.values().filter(|w| w.session == *id && w.kind == wire::Kind::Toplevel).map(|w| w.native).collect(),
+            windows: self.windows.values().filter(|w| w.session == *id && w.kind == wire::Kind::Toplevel).map(|w| w.native).collect(), why: s.why,
         }).collect();
         self.table.send_if_modified(|t| *t != v && { *t = v; true });
     }
@@ -243,20 +247,31 @@ impl Host {
             ToHost::FrameDone { conn, session } => {
                 if let Some(s) = self.sessions.get(&session).filter(|s| s.conn == Some(conn) && !s.waiting) { s.output.frame_done(); }
             }
-            ToHost::Wait { conn, wait } => {
-                let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn) && s.waiting != wait).map(|(id, _)| *id).collect();
-                ids.iter().for_each(|id| if wait { self.pause(id) } else { self.wake(id) });
+            ToHost::Wait { conn, why } => {
+                let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn) && s.waiting != why.is_some()).map(|(id, _)| *id).collect();
+                ids.iter().for_each(|id| if let Some(why) = why { self.pause(id, why) } else { self.wake(id) });
+            }
+            ToHost::Sleep(None) => for id in self.sessions.iter().filter(|(_, s)| s.conn.is_some() && s.why == wire::Why::Asleep).map(|(id, _)| *id).collect::<Vec<_>>() { self.wake(&id); },
+            ToHost::Sleep(Some(told)) => {
+                let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn.is_some()).map(|(id, _)| *id).collect();
+                for id in ids {
+                    self.pause(&id, wire::Why::Asleep);
+                    self.say(self.sessions[&id].conn, FromHost::Say(waiting(id, wire::Why::Asleep)));
+                }
+                let _ = told.send(());
             }
             ToHost::Gone { conn } => {
                 self.conns.remove(&conn);
                 self.hands.remove(&conn);
                 let ids: Vec<_> = self.sessions.iter().filter(|(_, s)| s.conn == Some(conn)).map(|(id, _)| *id).collect();
                 for id in ids {
-                    self.pause(&id);
+                    let why = if self.sessions[&id].waiting { self.sessions[&id].why } else { wire::Why::Line };
+                    self.pause(&id, why);
                     self.sessions.get_mut(&id).unwrap().conn = None;
                 }
             }
-            ToHost::Return { session } => self.end(&session, true),
+            ToHost::Return { session: Some(id) } => self.end(&id, true),
+            ToHost::Return { session: None } => for id in self.sessions.keys().copied().collect::<Vec<_>>() { self.end(&id, true); },
         }
         self.publish();
     }
@@ -271,9 +286,9 @@ impl Host {
                 if !t.force { return Err(Problem::Busy); }
                 let old = s.conn;
                 let shown_on = Text::new(&device);
-                self.say(old, FromHost::Say(Control::SessionState(wire::SessionState { session: id, state: wire::State::Shown, shown_on })));
+                self.say(old, FromHost::Say(Control::SessionState(wire::SessionState { session: id, state: wire::State::Shown, shown_on, why: Default::default() })));
             }
-            self.pause(&id);
+            self.pause(&id, wire::Why::Line);
             let s = self.sessions.get_mut(&id).unwrap();
             (s.conn, s.device) = (Some(conn), device);
             s.output.set_mode(t.scale120, t.refresh_mhz);
@@ -289,14 +304,15 @@ impl Host {
         let seat = output.get_seat(&self.qh, n);
         set_keymap(&seat, keymap);
         output.attach_window((t.window >> 32) as u32, t.window as u32, t.width as i32, t.height as i32);
-        self.sessions.insert(luma_hop_net::keys::random(), Session { output, seat, n, device, conn: Some(conn), waiting: false, asked: Some(t.request), first: t.window,
+        self.sessions.insert(luma_hop_net::keys::random(), Session { output, seat, n, device, conn: Some(conn), waiting: false, why: Default::default(), asked: Some(t.request), first: t.window,
             app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new(), gone: vec![], text: Default::default() });
         Ok(())
     }
 
     /// Lift everything that is held down, then keep the windows without a viewer.
-    fn pause(&mut self, id: &SessionId) {
+    fn pause(&mut self, id: &SessionId, why: wire::Why) {
         let Some(s) = self.sessions.get_mut(id) else { return };
+        s.why = why;
         s.keys.drain().for_each(|k| s.seat.key(k, 0));
         s.buttons.drain().for_each(|b| s.seat.pointer_button(b, 0));
         s.seat.touch_cancel();
@@ -311,7 +327,7 @@ impl Host {
     /// Mutter sends every surface in full after this.
     fn wake(&mut self, id: &SessionId) {
         let Some(s) = self.sessions.get_mut(id) else { return };
-        s.waiting = false;
+        (s.waiting, s.why) = (false, Default::default());
         let (conn, gone) = (s.conn, std::mem::take(&mut s.gone));
         for window in gone { self.say(conn, FromHost::Say(Control::WindowClosed(wire::WindowClosed { window }))); }
         for f in self.surfaces.values_mut().filter(|f| self.windows.get(&f.window).is_some_and(|w| w.session == *id)) { (f.shown, f.new) = (false, None); }
@@ -328,7 +344,7 @@ impl Host {
         s.seat.destroy();
         s.output.destroy();
         let state = if back { wire::State::Here } else { wire::State::Ended };
-        self.say(s.conn, FromHost::Say(Control::SessionState(wire::SessionState { session: *id, state, shown_on: Text::default() })));
+        self.say(s.conn, FromHost::Say(Control::SessionState(wire::SessionState { session: *id, state, ..Default::default() })));
     }
 
     fn drop_window(&mut self, n: u32, conn: Option<ConnId>) {
@@ -354,9 +370,9 @@ impl Host {
             Control::WindowClose(c) => if let Some(w) = self.mine(conn, c.window) { w.proxy.close(); },
             Control::GiveBack(g) => if owns(self, &g.session) { self.end(&g.session, true); },
             Control::PutAway(p) => if owns(self, &p.session) {
-                self.pause(&p.session);
+                self.pause(&p.session, wire::Why::PutAway);
                 self.sessions.get_mut(&p.session).unwrap().conn = None;
-                self.say(Some(conn), FromHost::Say(Control::SessionState(wire::SessionState { session: p.session, state: wire::State::Waiting, shown_on: Text::default() })));
+                self.say(Some(conn), FromHost::Say(waiting(p.session, wire::Why::PutAway)));
             },
             Control::ListSessions(_) => {
                 let v = self.sessions.iter().filter(|(_, s)| s.asked.is_none()).map(|(id, s)| wire::Session {
@@ -425,6 +441,8 @@ impl Host {
 
     fn session_of(&self, n: u32) -> Option<SessionId> { self.sessions.iter().find(|(_, s)| s.n == n).map(|(id, _)| *id) }
 }
+
+fn waiting(session: SessionId, why: wire::Why) -> Control { Control::SessionState(wire::SessionState { session, state: wire::State::Waiting, why, ..Default::default() }) }
 
 /// Wayland's strings end at a zero.
 fn plain(t: &Text<1000>) -> String { t.as_str().replace('\0', "") }
