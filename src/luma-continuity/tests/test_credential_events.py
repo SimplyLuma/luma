@@ -14,7 +14,7 @@ class CredentialEventTests(unittest.TestCase):
         d.latest={'account_status':'signed_in','stale':False}
         stopped=[];signals=[];scheduled=[]
         d.model=SimpleNamespace(tokens=SimpleNamespace(collection_path='/collection/login'),
-            pause_account=lambda:stopped.append('account'),refresh=lambda:None)
+            pause_account=lambda:stopped.append('account'),refresh=lambda:None,renew_lease=lambda:None)
         d.devices=SimpleNamespace(suspend=lambda:stopped.append('receiver'))
         d.calls=SimpleNamespace(suspend=lambda:stopped.append('calls'))
         d._signal=lambda:signals.append(dict(d.latest))
@@ -30,7 +30,7 @@ class CredentialEventTests(unittest.TestCase):
         self.assertTrue(d.credentials_pending)
         d._publish({'account_status':'signed_in','stale':False})
         self.assertEqual(d.latest['account_status'],'locked')
-        self.assertEqual(scheduled,[d.model.refresh])
+        self.assertEqual(scheduled,[d.model.renew_lease])
         self.assertFalse(d.credentials_pending)
         self.assertEqual(stopped,['account','receiver','calls'])
 

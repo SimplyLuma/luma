@@ -21,11 +21,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(self.timers),1);self.fire();self.assertEqual(self.runs,2)
     def test_backoff_is_bounded_and_offline_cancels_it(self):
         self.owner.request();self.fire();delays=[]
-        for _ in range(5):
+        for _ in range(8):
             self.owner.completed({'account_status':'signed_in','service_status':'unavailable','stale':True})
             delays.append(self.fire())
         self.owner.completed({'account_status':'signed_in','service_status':'unavailable','stale':True})
-        self.assertEqual(delays,[2,4,8,16,32]);self.assertEqual(self.fire(),60)
+        self.assertEqual(delays,[2,4,8,16,32,64,128,256]);self.assertEqual(self.fire(),300)
         # A server recovers without any network-change event.
         self.owner.completed({'account_status':'signed_in','service_status':'ready','valid_until':115})
         self.assertEqual(self.fire(),12)
