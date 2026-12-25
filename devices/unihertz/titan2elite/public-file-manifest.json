@@ -10921,8 +10921,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/luma-modemd",
-    "sha256": "00f8564c2296b8188b6017729c27b8fa7d6d551f2e213bbd0f7c7ed6dba716fa",
-    "bytes": 83734
+    "sha256": "93098f401e8aa08428f1357ac8aa170d6d4f2e244969e0ba494dc49353fde9c4",
+    "bytes": 83984
   },
   {
     "path": "src/luma-titan2e-platform/luma-titan2e-audio-up",
@@ -11061,8 +11061,8 @@
   },
   {
     "path": "src/luma-titan2e-platform/test-esim.py",
-    "sha256": "d34215ad00125d4aed035156a359f348da7e418ca9ec279f9f4e3e6e8b316582",
-    "bytes": 74387
+    "sha256": "7ddbf26d6e3194d7924e6736c3d993664901a5edaeb66b428264ac17fed49c65",
+    "bytes": 74380
   },
   {
     "path": "src/luma-titan2e-platform/ucm2-Titan2Elite-HiFi.conf",
