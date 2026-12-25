@@ -32,3 +32,5 @@ executable('luma-borrow-view', 'view/main.c', 'view/picture.c', 'view/window.c',
 
 test('pixels', executable('test-pixels', pixels_dir / 'tests/test-pixels.c', dependencies: pixels_dep),
   args: [meson.current_source_dir() / pixels_dir / 'tests/golden'], timeout: 300)
+test('wire', executable('test-wire', 'view/tests/test-wire.c', 'view/wire.c'),
+  args: files('proto/tests/golden/host.hex'))
