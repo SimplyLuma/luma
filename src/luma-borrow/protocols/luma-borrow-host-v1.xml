@@ -66,7 +66,7 @@
       <description summary="nobody is looking">
         1: no frames are asked for and the windows are told they are
         suspended. The windows stay attached. 0: the viewer is back; every
-        surface is sent again in full.
+        surface is sent again in full. Both release every buffer.
       </description>
       <arg name="waiting" type="uint"/>
     </request>
@@ -80,7 +80,25 @@
     <request name="get_seat">
       <arg name="id" type="new_id" interface="luma_borrow_seat_v1"/>
     </request>
+    <enum name="buffer_kind" bitfield="true">
+      <entry name="dmabuf" value="1"/>
+    </enum>
+    <request name="accept_buffers">
+      <description summary="buffers of the GPU without a copy">
+        Without this request every buffer is an shm_buffer. With dmabuf the
+        buffers of applications that draw with the GPU come as they are
+        (dmabuf_buffer), in whatever format and modifier the application and
+        the GPU agreed on. What cannot be handed on still comes as a copy.
+      </description>
+      <arg name="kinds" type="uint" enum="buffer_kind"/>
+    </request>
     <event name="window">
+      <description summary="a window is attached">
+        The answer to attach_window; or a dialog or popup of an attached
+        window; or a toplevel with no attach_window before it: a window that
+        the viewer's input has just opened, here or by starting another
+        application. give_back sends it to this computer's monitors.
+      </description>
       <arg name="window" type="new_id" interface="luma_borrow_window_v1"/>
       <arg name="id_hi" type="uint"/>
       <arg name="id_lo" type="uint"/>
@@ -120,6 +138,7 @@
       <entry name="fullscreen" value="6"/>
       <entry name="unfullscreen" value="7"/>
       <entry name="toggle_maximize" value="8" summary="a double click on the title bar"/>
+      <entry name="activate" value="9" summary="to the front, the person chose something that leads to this window"/>
     </enum>
     <request name="give_back" type="destructor">
       <description summary="the window returns to this computer's monitors"/>
@@ -182,12 +201,26 @@
         The object and its surfaces are inert. Destroy them with give_back.
       </description>
     </event>
+    <event name="idle_inhibit">
+      <description summary="the application wants the screen to stay on">
+        A film is playing, for example. It is the viewer's screen now: this
+        computer's may go dark. Starts as 0.
+      </description>
+      <arg name="active" type="uint"/>
+    </event>
   </interface>
 
   <interface name="luma_borrow_surface_v1" version="1">
     <request name="destroy" type="destructor"/>
     <request name="release_buffer">
       <description summary="the compositor may write to the buffer again"/>
+      <arg name="buffer" type="uint"/>
+    </request>
+    <request name="refuse_buffer">
+      <description summary="this dmabuf_buffer cannot be used">
+        Releases it. Its content follows as a copy, and so does everything
+        this surface shows from now on.
+      </description>
       <arg name="buffer" type="uint"/>
     </request>
     <event name="place">
@@ -201,7 +234,7 @@
       <arg name="height" type="int"/>
     </event>
     <event name="shm_buffer">
-      <description summary="a new buffer; stays valid until the surface goes or the same id comes again"/>
+      <description summary="a new buffer; stays valid until buffer_gone or the surface goes"/>
       <arg name="buffer" type="uint"/>
       <arg name="fd" type="fd"/>
       <arg name="width" type="int"/>
@@ -211,7 +244,10 @@
     </event>
     <event name="dmabuf_buffer">
       <description summary="as shm_buffer, one event per plane, planes in order">
-        Not sent by the first compositor version: buffers from the GPU arrive as shm copies.
+        The application's own buffer, after accept_buffers. Its writes are
+        done: reading may start at once. Until release_buffer the application
+        does not get it back, and it has few of them: keep one, release the
+        one before it when the next arrives. Read only.
       </description>
       <arg name="buffer" type="uint"/>
       <arg name="fd" type="fd"/>
@@ -249,6 +285,31 @@
     </event>
     <event name="gone">
       <description summary="the surface left the tree"/>
+    </event>
+    <event name="source">
+      <description summary="the part of a dmabuf_buffer that is shown">
+        In buffer pixels, before attach, when it is not the whole buffer or
+        was not at the attach before. Scaled to the size in place. A
+        shm_buffer holds the shown part only.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="yuv">
+      <description summary="how to read a dmabuf_buffer that is not RGB">
+        Coefficients and range as in color-representation-v1. Before the first
+        attach of such a buffer and when they change.
+      </description>
+      <arg name="coefficients" type="uint"/>
+      <arg name="range" type="uint"/>
+    </event>
+    <event name="buffer_gone">
+      <description summary="this buffer is not attached again">
+        Close it, once it was released. Its number does not come back.
+      </description>
+      <arg name="buffer" type="uint"/>
     </event>
   </interface>
 
@@ -315,6 +376,26 @@
     <request name="dismiss_popups">
       <description summary="a press outside the application's windows"/>
     </request>
+    <request name="text_commit">
+      <description summary="the viewer's input method commits text">
+        Ends the preedit. Each text request is one step of text-input-v3
+        (one done event); without a text field that wants it, it is ignored.
+      </description>
+      <arg name="text" type="string"/>
+    </request>
+    <request name="text_preedit">
+      <description summary="text being composed, empty: none">
+        begin and end of the cursor in bytes of the text; -1 hides it.
+      </description>
+      <arg name="text" type="string"/>
+      <arg name="begin" type="int"/>
+      <arg name="end" type="int"/>
+    </request>
+    <request name="text_delete">
+      <description summary="bytes around the cursor, without the selection"/>
+      <arg name="before" type="uint"/>
+      <arg name="after" type="uint"/>
+    </request>
     <event name="cursor">
       <description summary="cursor shape, cursor-shape-v1 number; 0 hides the pointer"/>
       <arg name="shape" type="uint"/>
@@ -322,6 +403,42 @@
     <event name="drag">
       <description summary="a drag inside the application began or ended"/>
       <arg name="active" type="uint"/>
+    </event>
+    <event name="cursor_picture">
+      <description summary="a pointer the application drew itself">
+        Replaces the last cursor. Premultiplied AR24 without padding, at most
+        120 pixels wide and high; scale120 is pixels for a logical pixel times
+        120. A larger one arrives as cursor 1.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="hotspot_x" type="int" summary="in pixels of the picture"/>
+      <arg name="hotspot_y" type="int"/>
+      <arg name="scale120" type="uint"/>
+    </event>
+    <event name="text_input">
+      <description summary="a text field wants the input method, or no longer">
+        hint and purpose as in text-input-v3. Sent again with active 1 when the
+        field asks for the on-screen keyboard once more.
+      </description>
+      <arg name="active" type="uint"/>
+      <arg name="hint" type="uint"/>
+      <arg name="purpose" type="uint"/>
+    </event>
+    <event name="text_place">
+      <description summary="where the text cursor is, in the window geometry"/>
+      <arg name="window" type="object" interface="luma_borrow_window_v1"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="text_surrounding">
+      <description summary="cursor and anchor in bytes of the text"/>
+      <arg name="text" type="string"/>
+      <arg name="cursor" type="uint"/>
+      <arg name="anchor" type="uint"/>
     </event>
   </interface>
 </protocol>

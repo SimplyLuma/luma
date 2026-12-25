@@ -59,6 +59,10 @@ of a known surface, 512 MiB for a viewer in all, 100 `Take` a minute. A broken s
 (`Goodbye(Protocol)`); a broken datagram is dropped. Pictures, scenes and video are decoded only in
 `luma-borrow-view`, in its sandbox (no network, no home, seccomp), never in `luma-borrowd`.
 
+A `WindowOpen` with kind `Toplevel` and no `Take` before it is a window the viewer's input has just opened in the session's
+app or, for a link, in another. It belongs to the session. `Commit`, `Preedit` and `Delete` are one step each for the text
+field; the viewer sends no `Key` for a key its input method used.
+
 A keymap is names, not text: the host compiles them with its own xkeyboard-config. Unknown names: `us`.
 
 ## Problems

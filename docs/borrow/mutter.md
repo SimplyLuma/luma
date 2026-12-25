@@ -20,7 +20,31 @@ computer's seat is not told. Serials come from the one display counter, so a ser
 drags, moves and activation tokens follow it. A client with windows on both sides follows the side touched last.
 The keymap is sent when the viewer's focus enters a client and the local one when it leaves.
 
+**Text.** While the viewer's keyboard is in a client, the client's text-input-v3 objects answer to the viewer
+(`meta-borrow-text.c`), not to the input method of this computer. `text_input` says when a field wants text,
+`text_commit`, `text_preedit` and `text_delete` bring it. The text around the cursor of a password field is not told.
+
+**New windows.** A window that a client opens within 3 s of the viewer's click, key or finger, and a new window of any
+app that is activated with a token from the viewer's input (a link), comes along as a toplevel nobody asked for. A
+window that was there before stays and asks for attention only; one the viewer has already gets `ask activate`.
+Dialogs always follow their parent.
+
+**Awake.** A borrowed window keeps the viewer's screen on (`idle_inhibit`), not this computer's. Apps that ask the
+session instead of the compositor (GTK's `inhibit`, portals) are not seen here; neither is sleep: `luma-borrowd`
+holds logind's lock.
+
 **What nobody else pays:** all hooks test `meta_borrow_active` or `window->borrow` first, both zero.
 
-Order on the wire to `luma-borrowd`: `window`, `title`, `app_id`, `size_limits`, then per state: `surface`, `shm_buffer`,
-`damage`, `attach`, `place` …, `done`. Buffers are written by Mutter and lent until `release_buffer`, four for a surface.
+Order on the wire to `luma-borrowd`: `window`, `title`, `app_id`, `size_limits`, then per state: `surface`, `shm_buffer`
+or `dmabuf_buffer`, `source`, `damage`, `attach`, `place` …, `done`.
+
+**Copies** are written by Mutter and lent until `release_buffer`, four for a surface. They hold what is shown: cut, turned
+upright, RGB, sRGB.
+
+**DMA-BUFs** come after `accept_buffers(dmabuf)`: the client's own buffer, in the format and modifier it chose, so mapping
+it is useless on most GPUs; import it (EGL, Vulkan, VA-API) on the device that `zwp_linux_dmabuf_v1` names. Its fences
+have signalled: Mutter applies a client's state only after the implicit fences of the DMA-BUF or the acquire point of
+linux-drm-syncobj-v1. At most two of a surface are out; a third frame waits for `release_buffer` and the newest one
+goes. The client gets `wl_buffer.release` or its release point when both Mutter and the viewer are done. Turned buffers,
+fractional parts, wl_drm buffers and other colour spaces come as copies all the same. After `refuse_buffer` a surface
+sends copies only. For an encoder that reads with the CPU do not ask for DMA-BUFs.

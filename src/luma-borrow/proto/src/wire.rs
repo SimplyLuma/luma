@@ -53,7 +53,7 @@ macro_rules! ints { ($($t:ty)*) => { $(
         }
     }
 )* } }
-ints!(u8 u16 u32 u64 i32 i64);
+ints!(u8 u16 u32 u64 i16 i32 i64);
 
 impl Wire for bool {
     fn put(&self, out: &mut Vec<u8>) {
