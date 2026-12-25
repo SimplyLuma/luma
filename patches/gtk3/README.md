@@ -41,10 +41,12 @@ launch wrapper, extension, or runtime mutation is used.
   extents, inside the work area); a theme without one keeps the edge-to-edge
   window. The window background and children are clipped to the decoration's
   rounded box, so all four corners keep the frame's radius.
-- `0007-luma-wayland-viewport-touch.patch` keeps vertical touch drags stable
-  when a viewport moves between Wayland queuing an event and GTK delivering
-  it. The scrolled window translates the recorded surface position using the
-  child window's current origin. GTK still handles taps and kinetic scrolling.
+- `0007-luma-wayland-viewport-touch.patch` keeps touch scrolling steady on
+  Wayland, vertical and horizontal. GDK translates all pending touches to the
+  content's window at once; scrolling for the first moves that window, so the
+  next ones read as a finger moving back. `GtkScrolledWindow`'s gestures take
+  the position from the root coordinates and the window's current origin
+  instead. X11, the mouse and gestures on other widgets are unchanged.
 
 Flatpak applications run their runtime's stock GTK 3, which reaches the same
 theme files through the `org.gtk.Gtk3theme.Luma` and
