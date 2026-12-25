@@ -1340,7 +1340,7 @@ msgstr ""
 
 #: shell/cc-luma-view-displays.c:214
 #, c-format
-msgid "Keep these settings? Going back in %d s"
+msgid "Reverts in %d s"
 msgstr ""
 
 #: shell/cc-luma-view-displays.c:216
