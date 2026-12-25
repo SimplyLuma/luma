@@ -581,7 +581,12 @@ show (Window *w)
   w->has_waiting = false;
   w->shown = s->frame;
   if (view.trace)
-    fprintf (stderr, "VIEW shown window=%u frame=%u t=%lld\n", w->open.window, s->frame, (long long) now_us ());
+    {
+      const Frame *f = surface_frame (w->root, root->frame);
+
+      fprintf (stderr, "VIEW shown window=%u frame=%u t=%lld size %ux%u surface %ux%u picture %u %dx%d\n", w->open.window, s->frame,
+               (long long) now_us (), s->width, s->height, root->width, root->height, root->frame, f ? f->width : 0, f ? f->height : 0);
+    }
   wl_list_for_each (surface, &view.surfaces, link)
     if (surface->window == w)
       surface_tidy (surface);
