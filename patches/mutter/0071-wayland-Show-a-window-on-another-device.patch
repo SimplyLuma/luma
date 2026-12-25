@@ -1,0 +1,4597 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 15:16:02 -0600
+Subject: [PATCH] wayland: Show a window on another device
+
+luma_borrow_host_v1 takes a window off the monitors of this computer for
+luma-borrowd. The window is hidden here and skipped by task lists; its client
+gets the viewer's size, scale and states, and draws when the viewer asks for a
+frame, with this computer locked or without a monitor. Popups and dialogs join
+before they are shown and are placed in the viewer's work area. The surface
+tree goes out as shared memory with damage.
+
+A second pointer, keyboard and touch focus sends the viewer's input to the
+wl_pointer, wl_keyboard and wl_touch objects the client already has. The seat
+of this computer is not involved: somebody else keeps the pointer, the
+keyboard focus and the layout. Serials tell whose input menus, drags, moves
+and selections answer.
+
+give_back, or the end of the connection, returns every window to its place.
+
+The global is offered to the setgid luma-borrowd only. Every hook tests a
+counter or pointer that is zero without a borrowed window.
+---
+ src/core/constraints.c                      |   24 +
+ src/core/window-private.h                   |    3 +
+ src/core/window.c                           |    5 +-
+ src/meson.build                             |    5 +
+ src/tests/borrow-tests.c                    |  200 +++
+ src/tests/meson.build                       |   11 +
+ src/tests/wayland-test-clients/borrow.c     |  668 ++++++++++
+ src/tests/wayland-test-clients/meson.build  |    3 +
+ src/wayland/meta-borrow-seat.c              | 1185 ++++++++++++++++++
+ src/wayland/meta-borrow-seat.h              |   74 ++
+ src/wayland/meta-borrow.c                   | 1213 +++++++++++++++++++
+ src/wayland/meta-borrow.h                   |  102 ++
+ src/wayland/meta-wayland-cursor-shape.c     |    6 +
+ src/wayland/meta-wayland-data-device.c      |  157 ++-
+ src/wayland/meta-wayland-data-device.h      |   12 +
+ src/wayland/meta-wayland-fractional-scale.c |    9 +
+ src/wayland/meta-wayland-gtk-shell.c        |   11 +
+ src/wayland/meta-wayland-keyboard.c         |   46 +-
+ src/wayland/meta-wayland-keyboard.h         |    6 +
+ src/wayland/meta-wayland-pointer.c          |   13 +
+ src/wayland/meta-wayland-popup.c            |   26 +-
+ src/wayland/meta-wayland-popup.h            |    2 +
+ src/wayland/meta-wayland-seat.c             |   34 +
+ src/wayland/meta-wayland-seat.h             |    4 +
+ src/wayland/meta-wayland-surface.c          |   17 +-
+ src/wayland/meta-wayland-touch.c            |   18 +-
+ src/wayland/meta-wayland-touch.h            |    4 +
+ src/wayland/meta-wayland-xdg-shell.c        |   56 +
+ src/wayland/meta-wayland.c                  |    8 +
+ 29 files changed, 3910 insertions(+), 12 deletions(-)
+ create mode 100644 src/tests/borrow-tests.c
+ create mode 100644 src/tests/wayland-test-clients/borrow.c
+ create mode 100644 src/wayland/meta-borrow-seat.c
+ create mode 100644 src/wayland/meta-borrow-seat.h
+ create mode 100644 src/wayland/meta-borrow.c
+ create mode 100644 src/wayland/meta-borrow.h
+
+diff --git a/src/core/constraints.c b/src/core/constraints.c
+index f42e8d8..36960ff 100644
+--- a/src/core/constraints.c
++++ b/src/core/constraints.c
+@@ -36,6 +36,7 @@
+ #include "core/meta-window-config-private.h"
+ #include "core/meta-workspace-manager-private.h"
+ #include "core/place.h"
++#include "wayland/meta-borrow.h"
+ #include "core/workspace-private.h"
+ #include "meta/meta-external-constraint.h"
+ #include "meta/prefs.h"
+@@ -338,6 +339,29 @@ meta_window_constrain (MetaWindow          *window,
+               orig->x, orig->y, orig->width, orig->height,
+               new->x,  new->y,  new->width,  new->height);
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      /* The viewer places and sizes the window; a popup still has to fit
++       * around its parent, in the viewer's work area. */
++      info = (ConstraintInfo) {
++        .backend = backend,
++        .orig = *orig,
++        .current = *new,
++        .temporary = *new,
++        .flags = flags,
++      };
++      meta_borrow_window_get_work_area (window, &info.work_area_monitor);
++      info.entire_monitor = info.work_area_monitor;
++      if (meta_window_get_placement_rule (window) &&
++          meta_window_get_transient_for (window))
++        constrain_custom_rule (window, &info, PRIORITY_MINIMUM, FALSE);
++      *new = info.current;
++      *temporary = info.temporary;
++      *rel_x = info.rel_x;
++      *rel_y = info.rel_y;
++      return;
++    }
++
+   setup_constraint_info (backend,
+                          &info,
+                          window,
+diff --git a/src/core/window-private.h b/src/core/window-private.h
+index 505b340..4cadd60 100644
+--- a/src/core/window-private.h
++++ b/src/core/window-private.h
+@@ -297,6 +297,9 @@ struct _MetaWindow
+   /* Placed in a tile by a tiling manager rather than by Mutter itself */
+   gboolean externally_tiled;
+ 
++  /* Luma: shown on another device, NULL for every other window. */
++  struct _MetaBorrowWindow *borrow;
++
+   /* An aspect ratio a Wayland client set through luma_window_shape_v1. It is
+    * kept in size_hints.min_aspect and max_aspect, like an ICCCM aspect hint,
+    * but applies to the frame rectangle less this fixed size (the client's
+diff --git a/src/core/window.c b/src/core/window.c
+index d749506..094f32f 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -1927,6 +1927,9 @@ static gboolean
+ meta_window_should_show_on_workspace (MetaWindow    *window,
+                                       MetaWorkspace *workspace)
+ {
++  if (G_UNLIKELY (window->borrow))
++    return FALSE;
++
+   return (meta_window_located_on_workspace (window, workspace) &&
+           meta_window_showing_on_its_workspace (window));
+ }
+@@ -6924,7 +6927,7 @@ meta_window_is_skip_taskbar (MetaWindow *window)
+ {
+   g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
+ 
+-  return window->skip_taskbar;
++  return window->skip_taskbar || window->borrow;
+ }
+ 
+ /**
+diff --git a/src/meson.build b/src/meson.build
+index e64a2a9..d1c1961 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -685,6 +685,10 @@ mutter_sources += [
+   'wayland/meta-wayland-xdg-toplevel-tag.h',
+   'wayland/meta-wayland-window-capture.c',
+   'wayland/meta-wayland-window-capture.h',
++  'wayland/meta-borrow.c',
++  'wayland/meta-borrow.h',
++  'wayland/meta-borrow-seat.c',
++  'wayland/meta-borrow-seat.h',
+   'wayland/meta-wayland-window-shape.c',
+   'wayland/meta-wayland-window-shape.h',
+   'wayland/meta-wayland-client-sandbox.c',
+@@ -1098,6 +1102,7 @@ wayland_protocols = [
+   ['linux-drm-syncobj', 'staging', 1, ],
+   # Luma: the XML is a package source (src/luma-platform/protocols in the
+   # Luma tree), installed into this private protocol directory in %prep.
++  ['luma-borrow-host-v1', 'private', ],
+   ['luma-window-capture-v1', 'private', ],
+   ['luma-window-shape-v1', 'private', ],
+   ['wlr-layer-shell-unstable-v1', 'private', ],
+diff --git a/src/tests/borrow-tests.c b/src/tests/borrow-tests.c
+new file mode 100644
+index 0000000..ac5bde3
+--- /dev/null
++++ b/src/tests/borrow-tests.c
+@@ -0,0 +1,200 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "core/meta-context-private.h"
++#include "core/window-private.h"
++#include "meta-test/meta-context-test.h"
++#include "tests/meta-test-utils.h"
++#include "tests/meta-wayland-test-driver.h"
++#include "tests/meta-wayland-test-utils.h"
++
++static MetaContext *test_context;
++static MetaWaylandTestDriver *test_driver;
++static ClutterVirtualInputDevice *pointer, *keyboard;
++static MetaVirtualMonitor *virtual_monitor;
++static MtkRectangle before, other_rect;
++static MetaWindow *app_window, *other_window;
++static gboolean finished;
++static gboolean without_devices;
++
++static void
++local_input (void)
++{
++  static float offset;
++  int64_t now = g_get_monotonic_time ();
++
++  offset = offset > 0 ? 0 : 10;
++  clutter_virtual_input_device_notify_absolute_motion (
++    pointer, now, other_rect.x + 50 + offset, other_rect.y + 50);
++  clutter_virtual_input_device_notify_button (pointer, now, CLUTTER_BUTTON_PRIMARY,
++                                              CLUTTER_BUTTON_STATE_PRESSED);
++  clutter_virtual_input_device_notify_button (pointer, now, CLUTTER_BUTTON_PRIMARY,
++                                              CLUTTER_BUTTON_STATE_RELEASED);
++  clutter_virtual_input_device_notify_keyval (keyboard, now, CLUTTER_KEY_x,
++                                              CLUTTER_KEY_STATE_PRESSED);
++  clutter_virtual_input_device_notify_keyval (keyboard, now, CLUTTER_KEY_x,
++                                              CLUTTER_KEY_STATE_RELEASED);
++}
++
++static void
++on_sync_point (MetaWaylandTestDriver *driver,
++               unsigned int           sequence,
++               struct wl_resource    *surface_resource,
++               struct wl_client      *client,
++               gpointer               user_data)
++{
++  MetaDisplay *display = meta_context_get_display (test_context);
++  static int returned;
++
++  switch (sequence)
++    {
++    case 1:
++      app_window = meta_find_window_from_title (test_context, "borrow-app");
++      other_window = meta_find_window_from_title (test_context, "borrow-other");
++      g_assert_nonnull (app_window);
++      g_assert_nonnull (other_window);
++      meta_window_move_frame (app_window, FALSE, 40, 60);
++      meta_window_move_frame (other_window, FALSE, 400, 100);
++      meta_window_get_frame_rect (app_window, &before);
++      meta_window_get_frame_rect (other_window, &other_rect);
++      meta_window_focus (other_window, g_get_monotonic_time () / 1000);
++      if (!without_devices)
++        clutter_virtual_input_device_notify_absolute_motion (
++          pointer, g_get_monotonic_time (), other_rect.x + 50, other_rect.y + 50);
++      meta_wayland_test_driver_set_property_int (
++        driver, "id-hi", (int32_t) (meta_window_get_id (app_window) >> 32));
++      meta_wayland_test_driver_set_property_int (
++        driver, "id-lo", (int32_t) meta_window_get_id (app_window));
++      g_object_set (test_context, "unsafe-mode", TRUE, NULL);
++      meta_wayland_test_driver_emit_sync_event (driver, 0);
++      break;
++    case 2:
++      g_assert_true (app_window->hidden);
++      g_assert_true (meta_window_is_skip_taskbar (app_window));
++      g_assert_true (meta_display_get_focus_window (display) == other_window);
++      local_input ();
++      break;
++    case 3:
++      g_clear_object (&virtual_monitor);
++      while (meta_monitor_manager_get_logical_monitors (
++               meta_backend_get_monitor_manager (
++                 meta_context_get_backend (test_context))))
++        g_main_context_iteration (NULL, TRUE);
++      meta_wayland_test_driver_emit_sync_event (driver, 1);
++      break;
++    case 4:
++      virtual_monitor = meta_create_test_monitor (test_context, 800, 600, 60.0f);
++      meta_wayland_test_driver_emit_sync_event (driver, 2);
++      break;
++    case 5:
++      {
++        MtkRectangle rect;
++
++        g_assert_false (app_window->hidden);
++        g_assert_null (app_window->borrow);
++        g_assert_false (meta_window_is_skip_taskbar (app_window));
++        meta_window_get_frame_rect (app_window, &rect);
++        g_assert_cmpint (rect.x, ==, before.x);
++        g_assert_cmpint (rect.y, ==, before.y);
++        g_assert_cmpint (rect.width, ==, before.width);
++        g_assert_cmpint (rect.height, ==, before.height);
++        meta_wayland_test_driver_emit_sync_event (driver, 3 + returned++);
++        break;
++      }
++    case 6:
++      finished = TRUE;
++      break;
++    }
++}
++
++static void
++borrow_window (void)
++{
++  ClutterSeat *seat =
++    meta_backend_get_default_seat (meta_context_get_backend (test_context));
++  MetaWaylandTestClient *client;
++  gulong handler_id;
++
++  pointer = clutter_seat_create_virtual_device (seat, CLUTTER_POINTER_DEVICE);
++  keyboard = clutter_seat_create_virtual_device (seat, CLUTTER_KEYBOARD_DEVICE);
++  without_devices = finished = FALSE;
++  g_object_set (test_context, "unsafe-mode", FALSE, NULL);
++  handler_id = g_signal_connect (test_driver, "sync-point",
++                                 G_CALLBACK (on_sync_point), NULL);
++  client = meta_wayland_test_client_new (test_context, "borrow");
++  meta_wayland_test_client_finish (client);
++  g_assert_true (finished);
++  g_signal_handler_disconnect (test_driver, handler_id);
++  g_clear_object (&pointer);
++  g_clear_object (&keyboard);
++}
++
++/* The computer has no pointer, keyboard or touchscreen: its applications have
++ * never asked for one, and the viewer brings all three. */
++static void
++borrow_window_without_devices (void)
++{
++  MetaWaylandTestClient *client;
++  gulong handler_id;
++
++  without_devices = TRUE;
++  finished = FALSE;
++  g_object_set (test_context, "unsafe-mode", FALSE, NULL);
++  handler_id = g_signal_connect (test_driver, "sync-point",
++                                 G_CALLBACK (on_sync_point), NULL);
++  client = meta_wayland_test_client_new_with_args (test_context, "borrow",
++                                                   "no-devices", NULL);
++  meta_wayland_test_client_finish (client);
++  g_assert_true (finished);
++  g_signal_handler_disconnect (test_driver, handler_id);
++}
++
++static void
++on_before_tests (MetaContext *context)
++{
++  test_driver =
++    meta_wayland_test_driver_new (meta_context_get_wayland_compositor (context));
++  virtual_monitor = meta_create_test_monitor (context, 800, 600, 60.0f);
++}
++
++static void
++on_after_tests (MetaContext *context)
++{
++  g_clear_object (&test_driver);
++  g_clear_object (&virtual_monitor);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_autoptr (MetaContext) context = NULL;
++
++  context = meta_create_test_context (META_CONTEXT_TEST_TYPE_HEADLESS,
++                                      META_CONTEXT_TEST_FLAG_NO_X11 |
++                                      META_CONTEXT_TEST_FLAG_TEST_CLIENT);
++  g_assert_true (meta_context_configure (context, &argc, &argv, NULL));
++  test_context = context;
++  g_test_add_func ("/wayland/borrow/no-devices", borrow_window_without_devices);
++  g_test_add_func ("/wayland/borrow/window", borrow_window);
++  g_signal_connect (context, "before-tests", G_CALLBACK (on_before_tests), NULL);
++  g_signal_connect (context, "after-tests", G_CALLBACK (on_after_tests), NULL);
++  return meta_context_test_run_tests (META_CONTEXT_TEST (context),
++                                      META_TEST_RUN_FLAG_NONE);
++}
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index 90d235d..3948e39 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1216,6 +1216,17 @@ wayland_test_cases = [
+       test_client_executables.get('hidden-pointer-client'),
+     ],
+   },
++  {
++    'name': 'borrow',
++    'suite': 'wayland',
++    'sources': [
++      'borrow-tests.c',
++      wayland_test_utils,
++    ],
++    'depends': [
++      test_client_executables.get('borrow'),
++    ],
++  },
+ ]
+ 
+ test_cases += wayland_test_cases
+diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
+new file mode 100644
+index 0000000..9e42fc4
+--- /dev/null
++++ b/src/tests/wayland-test-clients/borrow.c
+@@ -0,0 +1,668 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* A window shown on another device. This program is three clients: the
++ * application, somebody else's window on the same computer, and luma-borrowd. */
++
++#include "config.h"
++
++#include <linux/input-event-codes.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include "wayland-test-client-utils.h"
++
++#include "luma-borrow-host-v1-client-protocol.h"
++
++typedef struct
++{
++  int enters, motions, buttons, keys, axes, touches, leaves, keymap_size;
++  double x, y;
++  uint32_t serial;
++} Input;
++
++typedef struct
++{
++  struct luma_borrow_window_v1 *window;
++  uint32_t kind;
++  int x, y, width, height, frames, closed, n_surfaces;
++  uint32_t ask, ask_value, pixel, damage_area;
++  struct wl_array buffers;
++} Remote;
++
++static WaylandDisplay *app, *other, *borrowd;
++static WaylandSurface *app_surface, *other_surface;
++static Input app_input, other_input;
++static struct luma_borrow_manager_v1 *manager;
++static struct luma_borrow_output_v1 *output;
++static struct luma_borrow_seat_v1 *seat;
++static Remote remotes[8];
++static int n_remotes, n_failed, frame_callbacks, popup_done, popup_configured;
++static int drag_active = -1, drag_enters, drag_drops, drag_finished;
++static uint32_t cursor = 1000;
++static int popup_x, popup_y;
++static uint32_t id_hi, id_lo;
++
++#define noop ((void *) nothing)
++static void nothing (void) {}
++
++static void
++pump (int64_t     end,
++      const char *what)
++{
++  g_assert_cmpint (wl_display_roundtrip (borrowd->display), >=, 0);
++  if (app)
++    g_assert_cmpint (wl_display_roundtrip (app->display), >=, 0);
++  g_assert_cmpint (wl_display_roundtrip (other->display), >=, 0);
++  if (g_get_monotonic_time () > end)
++    g_error ("timed out: %s", what);
++  g_usleep (1000);
++}
++#define WAIT(expr) \
++  for (int64_t end = g_get_monotonic_time () + 3 * G_USEC_PER_SEC; !(expr);) \
++    pump (end, #expr)
++
++static void
++settle (void)
++{
++  int i;
++
++  for (i = 0; i < 25; i++)
++    {
++      wl_display_roundtrip (borrowd->display);
++      if (app)
++        wl_display_roundtrip (app->display);
++      wl_display_roundtrip (other->display);
++      g_usleep (2000);
++    }
++}
++
++/* Input as the application sees it */
++
++static void
++p_enter (void *data, struct wl_pointer *p, uint32_t serial,
++         struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
++{
++  Input *i = data;
++  i->enters++; i->serial = serial;
++  i->x = wl_fixed_to_double (x); i->y = wl_fixed_to_double (y);
++}
++static void
++p_leave (void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
++{ ((Input *) data)->leaves++; }
++static void
++p_motion (void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
++{
++  Input *i = data;
++  i->motions++; i->x = wl_fixed_to_double (x); i->y = wl_fixed_to_double (y);
++}
++static void
++p_button (void *data, struct wl_pointer *p, uint32_t serial, uint32_t t,
++          uint32_t button, uint32_t state)
++{ ((Input *) data)->buttons++; ((Input *) data)->serial = serial; }
++static void
++p_axis (void *data, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v)
++{ ((Input *) data)->axes++; }
++
++static const struct wl_pointer_listener pointer_listener = {
++  p_enter, p_leave, p_motion, p_button, p_axis, noop, noop, noop, noop, noop, noop
++};
++
++static void
++k_keymap (void *data, struct wl_keyboard *k, uint32_t f, int fd, uint32_t size)
++{ ((Input *) data)->keymap_size = size; close (fd); }
++static void
++k_key (void *data, struct wl_keyboard *k, uint32_t serial, uint32_t t,
++       uint32_t key, uint32_t state)
++{ ((Input *) data)->keys++; }
++
++static const struct wl_keyboard_listener keyboard_listener = {
++  k_keymap, noop, noop, k_key, noop, noop
++};
++
++static void
++t_down (void *data, struct wl_touch *t, uint32_t serial, uint32_t time,
++        struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y)
++{ ((Input *) data)->touches++; }
++
++static const struct wl_touch_listener touch_listener = {
++  t_down, noop, noop, noop, noop, noop, noop
++};
++
++static void
++listen_input (WaylandDisplay *display, Input *input)
++{
++  wl_pointer_add_listener (wl_seat_get_pointer (display->wl_seat),
++                           &pointer_listener, input);
++  wl_keyboard_add_listener (wl_seat_get_keyboard (display->wl_seat),
++                            &keyboard_listener, input);
++}
++
++/* luma-borrowd */
++
++typedef struct { uint32_t id, width, height, stride; uint8_t *data; } Buffer;
++typedef struct { Remote *remote; Buffer buffers[8]; int n; uint32_t area; } Surface;
++
++static void
++s_shm (void *data, struct luma_borrow_surface_v1 *s, uint32_t id, int fd,
++       int w, int h, int stride, uint32_t format)
++{
++  Surface *surface = data;
++  Buffer *b = &surface->buffers[surface->n++ % 8];
++  *b = (Buffer) { id, w, h, stride,
++                  mmap (NULL, stride * h, PROT_READ, MAP_SHARED, fd, 0) };
++  g_assert_true (b->data != MAP_FAILED);
++  close (fd);
++}
++static void
++s_damage (void *data, struct luma_borrow_surface_v1 *s, int x, int y, int w, int h)
++{ ((Surface *) data)->area += w * h; }
++static void
++s_attach (void *data, struct luma_borrow_surface_v1 *s, uint32_t id)
++{
++  Surface *surface = data;
++  int i;
++
++  for (i = 0; i < 8; i++)
++    if (surface->buffers[i].data && surface->buffers[i].id == id)
++      {
++        Buffer *b = &surface->buffers[i];
++        surface->remote->pixel =
++          *(uint32_t *) (b->data + b->height / 2 * b->stride + b->width / 2 * 4);
++      }
++  surface->remote->damage_area = surface->area;
++  surface->area = 0;
++  luma_borrow_surface_v1_release_buffer (s, id);
++}
++static void
++s_gone (void *data, struct luma_borrow_surface_v1 *s)
++{ luma_borrow_surface_v1_destroy (s); }
++
++static const struct luma_borrow_surface_v1_listener surface_listener = {
++  noop, s_shm, noop, s_damage, s_attach, noop, noop, s_gone
++};
++
++static Remote *
++remote_for (struct luma_borrow_window_v1 *window)
++{
++  int i;
++
++  for (i = 0; i < n_remotes; i++)
++    if (remotes[i].window == window)
++      return &remotes[i];
++  g_assert_not_reached ();
++}
++static void
++w_ask (void *data, struct luma_borrow_window_v1 *w, uint32_t what, uint32_t value)
++{ Remote *r = remote_for (w); r->ask = what + 1; r->ask_value = value; }
++static void
++w_surface (void *data, struct luma_borrow_window_v1 *w,
++           struct luma_borrow_surface_v1 *s)
++{
++  Surface *surface = g_new0 (Surface, 1);
++  surface->remote = remote_for (w);
++  surface->remote->n_surfaces++;
++  luma_borrow_surface_v1_add_listener (s, &surface_listener, surface);
++}
++static void
++w_done (void *data, struct luma_borrow_window_v1 *w, uint32_t frame,
++        int x, int y, int width, int height, int gx, int gy)
++{
++  Remote *r = remote_for (w);
++  r->frames = frame; r->x = x; r->y = y; r->width = width; r->height = height;
++}
++static void
++w_closed (void *data, struct luma_borrow_window_v1 *w)
++{ remote_for (w)->closed = 1; }
++
++static const struct luma_borrow_window_v1_listener window_listener = {
++  noop, noop, noop, w_ask, w_surface, w_done, w_closed
++};
++
++static void
++o_window (void *data, struct luma_borrow_output_v1 *o,
++          struct luma_borrow_window_v1 *window, uint32_t hi, uint32_t lo,
++          uint32_t kind, struct luma_borrow_window_v1 *parent)
++{
++  remotes[n_remotes++] = (Remote) { .window = window, .kind = kind };
++  luma_borrow_window_v1_add_listener (window, &window_listener, NULL);
++}
++static void
++o_failed (void *data, struct luma_borrow_output_v1 *o, uint32_t hi, uint32_t lo,
++          uint32_t reason)
++{ n_failed++; }
++
++static const struct luma_borrow_output_v1_listener output_listener = {
++  o_window, o_failed
++};
++
++static void
++seat_cursor (void *data, struct luma_borrow_seat_v1 *s, uint32_t shape)
++{ cursor = shape; }
++static void
++seat_drag (void *data, struct luma_borrow_seat_v1 *s, uint32_t active)
++{ drag_active = active; }
++
++static const struct luma_borrow_seat_v1_listener seat_listener = {
++  seat_cursor, seat_drag
++};
++
++static void
++r_global (void *data, struct wl_registry *registry, uint32_t name,
++          const char *interface, uint32_t version)
++{
++  if (g_str_equal (interface, "luma_borrow_manager_v1"))
++    manager = wl_registry_bind (registry, name, &luma_borrow_manager_v1_interface, 1);
++}
++static const struct wl_registry_listener registry_listener = { r_global, noop };
++
++static void
++frame_done (void *data, struct wl_callback *callback, uint32_t t)
++{ frame_callbacks++; wl_callback_destroy (callback); }
++static const struct wl_callback_listener frame_listener = { frame_done };
++
++static void
++paint (uint32_t color)
++{
++  struct wl_callback *callback = wl_surface_frame (app_surface->wl_surface);
++
++  wl_callback_add_listener (callback, &frame_listener, NULL);
++  draw_surface (app, app_surface->wl_surface,
++                app_surface->width, app_surface->height, color);
++  wl_surface_commit (app_surface->wl_surface);
++  wl_display_flush (app->display);
++}
++
++/* A menu in the application */
++
++static struct wl_surface *popup_wl;
++static struct xdg_surface *popup_xdg;
++static struct xdg_popup *popup;
++
++static void
++popup_configure (void *data, struct xdg_popup *p, int x, int y, int w, int h)
++{ popup_x = x; popup_y = y; }
++static void
++popup_popup_done (void *data, struct xdg_popup *p)
++{ popup_done++; }
++static const struct xdg_popup_listener popup_listener = {
++  popup_configure, popup_popup_done, noop
++};
++static void
++popup_surface_configure (void *data, struct xdg_surface *s, uint32_t serial)
++{
++  xdg_surface_ack_configure (s, serial);
++  if (!popup_configured++)
++    {
++      draw_surface (app, popup_wl, 80, 60, 0xff00ff00);
++      wl_surface_commit (popup_wl);
++    }
++}
++static const struct xdg_surface_listener popup_surface_listener = {
++  popup_surface_configure
++};
++
++static void
++open_popup (int x, int y)
++{
++  struct xdg_positioner *positioner =
++    xdg_wm_base_create_positioner (app->xdg_wm_base);
++
++  xdg_positioner_set_size (positioner, 80, 60);
++  xdg_positioner_set_anchor_rect (positioner, x, y, 1, 1);
++  xdg_positioner_set_anchor (positioner, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
++  xdg_positioner_set_gravity (positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
++  xdg_positioner_set_constraint_adjustment (
++    positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
++                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
++  popup_configured = 0;
++  popup_wl = wl_compositor_create_surface (app->compositor);
++  wl_surface_set_user_data (popup_wl, app_surface);
++  popup_xdg = xdg_wm_base_get_xdg_surface (app->xdg_wm_base, popup_wl);
++  xdg_surface_add_listener (popup_xdg, &popup_surface_listener, NULL);
++  popup = xdg_surface_get_popup (popup_xdg, app_surface->xdg_surface, positioner);
++  xdg_popup_add_listener (popup, &popup_listener, NULL);
++  xdg_popup_grab (popup, app->wl_seat, app_input.serial);
++  wl_surface_commit (popup_wl);
++}
++
++static void
++close_popup (void)
++{
++  xdg_popup_destroy (popup);
++  xdg_surface_destroy (popup_xdg);
++  wl_surface_destroy (popup_wl);
++}
++
++/* A drag in the application */
++
++static void
++source_finished (void *data, struct wl_data_source *s)
++{ drag_finished++; }
++static void
++source_send (void *data, struct wl_data_source *s, const char *type, int fd)
++{ g_assert_cmpint (write (fd, "luma", 4), ==, 4); close (fd); }
++static const struct wl_data_source_listener source_listener = {
++  noop, source_send, noop, noop, source_finished, noop
++};
++static struct wl_data_offer *drag_offer;
++static void
++dd_offer (void *data, struct wl_data_device *d, struct wl_data_offer *offer)
++{
++  static const struct wl_data_offer_listener listener = { noop, noop, noop };
++  wl_data_offer_add_listener (offer, &listener, NULL);
++}
++static void
++dd_enter (void *data, struct wl_data_device *d, uint32_t serial,
++          struct wl_surface *s, wl_fixed_t x, wl_fixed_t y,
++          struct wl_data_offer *offer)
++{
++  drag_enters++;
++  drag_offer = offer;
++  wl_data_offer_accept (offer, serial, "text/plain");
++  wl_data_offer_set_actions (offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
++                             WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++}
++static void
++dd_drop (void *data, struct wl_data_device *d)
++{ drag_drops++; }
++static const struct wl_data_device_listener data_device_listener = {
++  dd_offer, dd_enter, noop, noop, dd_drop, noop
++};
++
++static void
++attach (int width, int height)
++{
++  n_remotes = 0;
++  luma_borrow_output_v1_attach_window (output,
++                                       id_hi,
++                                       id_lo,
++                                       width, height);
++  WAIT (app_surface->width == 500 || n_failed);
++  g_assert_cmpint (n_failed, ==, 0);
++  WAIT (n_remotes == 1 && remotes[0].width == 500 && remotes[0].height == 400);
++}
++
++static void
++start_borrowd (void)
++{
++  borrowd = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_NONE);
++  manager = NULL;
++  wl_registry_add_listener (wl_display_get_registry (borrowd->display),
++                            &registry_listener, NULL);
++  wl_display_roundtrip (borrowd->display);
++  if (!manager)
++    return;
++  output = luma_borrow_manager_v1_create_output (manager, 240, 60000);
++  luma_borrow_output_v1_add_listener (output, &output_listener, NULL);
++  seat = luma_borrow_output_v1_get_seat (output);
++  luma_borrow_seat_v1_add_listener (seat, &seat_listener, NULL);
++}
++
++/* The seat of this computer has nothing; the objects come after the focus. */
++static void
++no_devices (void)
++{
++  Remote *win = &remotes[0];
++  int fd = create_anonymous_file (4096);
++
++  attach (500, 400);
++  g_assert_cmpint (write (fd, "xkb_keymap {};", 15), ==, 15);
++  luma_borrow_seat_v1_keymap (seat, fd, 4096);
++  luma_borrow_seat_v1_keyboard_focus (seat, win->window);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (20), wl_fixed_from_int (30));
++  settle ();
++  listen_input (app, &app_input);
++  WAIT (app_input.enters == 1 && app_input.keymap_size == 4096);
++  g_assert_cmpfloat (app_input.x, ==, 20);
++  g_assert_cmpfloat (app_input.y, ==, 30);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++  luma_borrow_seat_v1_key (seat, KEY_A, 1);
++  luma_borrow_seat_v1_key (seat, KEY_A, 0);
++  WAIT (app_input.buttons == 2 && app_input.keys == 2);
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300 && app_surface->height == 200);
++  test_driver_sync_point (other->test_driver, 6, NULL);
++  wl_display_roundtrip (other->display);
++}
++
++int
++main (int argc, char **argv)
++{
++  struct wl_data_source *source;
++  struct wl_data_device *data_device;
++  Remote *win = &remotes[0];
++  int fd, before, sent;
++  int fds[2];
++  char text[8] = "";
++
++  app = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_XDG_SHELL_V6);
++  other = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
++  if (argc < 2)
++    {
++      listen_input (app, &app_input);
++      listen_input (other, &other_input);
++    }
++  app_surface = wayland_surface_new (app, "borrow-app", 300, 200, 0xff0000ff);
++  wl_surface_commit (app_surface->wl_surface);
++  other_surface = wayland_surface_new (other, "borrow-other", 200, 200, 0xffff0000);
++  wl_surface_commit (other_surface->wl_surface);
++
++  /* Closed to everybody else. */
++  start_borrowd ();
++  g_assert_null (manager);
++  settle ();
++  test_driver_sync_point (other->test_driver, 1, NULL);
++  wait_for_sync_event (other, 0);
++  {
++    /* Properties are sent when the test driver is bound. */
++    g_autoptr (WaylandDisplay) late =
++      wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
++
++    id_hi = lookup_property_int (late, "id-hi");
++    id_lo = lookup_property_int (late, "id-lo");
++  }
++  start_borrowd ();
++  g_assert_nonnull (manager);
++
++  if (argc > 1)
++    {
++      no_devices ();
++      return EXIT_SUCCESS;
++    }
++
++  /* The application notices a size and a scale. */
++  attach (500, 400);
++  g_assert_cmpint (win->kind, ==, LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL);
++  WAIT (app_surface->preferred_buffer_scale == 2);
++  WAIT (win->pixel == 0xff0000ff);
++
++  /* It draws when the viewer asks. */
++  luma_borrow_output_v1_frame_done (output);
++  settle ();
++  frame_callbacks = 0;
++  paint (0xff112233);
++  settle ();
++  g_assert_cmpint (frame_callbacks, ==, 0);
++  g_assert_cmphex (win->pixel, ==, 0xff112233);
++  luma_borrow_output_v1_frame_done (output);
++  WAIT (frame_callbacks == 1);
++
++  /* The viewer's hands, while somebody works on this computer. */
++  fd = create_anonymous_file (4096);
++  g_assert_cmpint (write (fd, "xkb_keymap {};", 15), ==, 15);
++  luma_borrow_seat_v1_keymap (seat, fd, 4096);
++  luma_borrow_seat_v1_keyboard_focus (seat, win->window);
++  WAIT (app_input.keymap_size == 4096);
++  sent = other_input.keys + other_input.motions + other_input.buttons;
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (20), wl_fixed_from_int (30));
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++  luma_borrow_seat_v1_pointer_axis (seat, 0, 0, wl_fixed_from_int (15), 0, 120, 0);
++  luma_borrow_seat_v1_key (seat, KEY_A, 1);
++  luma_borrow_seat_v1_key (seat, KEY_A, 0);
++  WAIT (app_input.buttons == 2 && app_input.keys == 2 && app_input.axes == 1);
++  g_assert_cmpint (app_input.enters, ==, 1);
++  g_assert_cmpfloat (app_input.x, ==, 20);
++  g_assert_cmpfloat (app_input.y, ==, 30);
++  settle ();
++  g_assert_cmpint (other_input.keys + other_input.motions + other_input.buttons,
++                   ==, sent);
++  g_assert_cmpint (other_input.keymap_size, !=, 4096);
++  g_assert_cmpint (other_input.leaves, ==, 0);
++
++  /* Local input goes to the local window and to no other. */
++  before = app_input.keys + app_input.motions + app_input.buttons;
++  test_driver_sync_point (other->test_driver, 2, NULL);
++  WAIT (other_input.keys >= 2 && other_input.buttons >= 2 && other_input.motions >= 1);
++  settle ();
++  g_assert_cmpint (app_input.keys + app_input.motions + app_input.buttons, ==, before);
++
++  /* A touchscreen this computer does not have. */
++  wl_touch_add_listener (wl_seat_get_touch (app->wl_seat), &touch_listener, &app_input);
++  wl_display_roundtrip (app->display);
++  luma_borrow_seat_v1_touch_down (seat, win->window, 7,
++                                  wl_fixed_from_int (5), wl_fixed_from_int (5));
++  luma_borrow_seat_v1_touch_up (seat, 7);
++  WAIT (app_input.touches == 1);
++
++  /* The title bar moves the window on the viewer. */
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  WAIT (app_input.buttons == 3);
++  xdg_toplevel_move (app_surface->xdg_toplevel, app->wl_seat, app_input.serial);
++  WAIT (win->ask == LUMA_BORROW_WINDOW_V1_ASK_MOVE + 1);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++
++  /* A menu near the edge of the viewer's work area. */
++  luma_borrow_window_v1_set_work_area (win->window, -50, -50, 600, 480);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_RIGHT, 1);
++  WAIT (app_input.buttons == 5);
++  open_popup (520, 390);
++  WAIT (n_remotes == 2 && remotes[1].frames > 0);
++  g_assert_cmpint (remotes[1].kind, ==, LUMA_BORROW_WINDOW_V1_KIND_POPUP);
++  g_assert_cmpint (popup_x, ==, 470);
++  g_assert_cmpint (popup_y, ==, 370);
++  g_assert_cmpint (remotes[1].x, ==, 470);
++  g_assert_cmpint (remotes[1].y, ==, 370);
++  g_assert_cmphex (remotes[1].pixel, ==, 0xff00ff00);
++  before = other_input.motions;
++  test_driver_sync_point (other->test_driver, 2, NULL);
++  WAIT (other_input.motions > before);
++  g_assert_cmpint (popup_done, ==, 0);
++  luma_borrow_seat_v1_dismiss_popups (seat);
++  WAIT (popup_done == 1);
++  close_popup ();
++  WAIT (remotes[1].closed);
++  luma_borrow_window_v1_give_back (remotes[1].window);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_RIGHT, 0);
++
++  /* A drag inside the application. */
++  data_device = wl_data_device_manager_get_data_device (app->data_device_manager,
++                                                        app->wl_seat);
++  wl_data_device_add_listener (data_device, &data_device_listener, NULL);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (21), wl_fixed_from_int (30));
++  before = app_input.buttons;
++  settle ();
++  before = app_input.buttons;
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  WAIT (app_input.buttons == before + 1);
++  source = wl_data_device_manager_create_data_source (app->data_device_manager);
++  wl_data_source_add_listener (source, &source_listener, NULL);
++  wl_data_source_offer (source, "text/plain");
++  wl_data_source_set_actions (source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++  wl_data_device_start_drag (data_device, source, app_surface->wl_surface, NULL,
++                             app_input.serial);
++  WAIT (drag_active == 1);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (100), wl_fixed_from_int (90));
++  WAIT (drag_enters == 1);
++  settle ();
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++  WAIT (drag_drops == 1);
++  g_assert_cmpint (pipe (fds), ==, 0);
++  wl_data_offer_receive (drag_offer, "text/plain", fds[1]);
++  wl_display_flush (app->display);
++  close (fds[1]);
++  settle ();
++  g_assert_cmpint (read (fds[0], text, 4), ==, 4);
++  g_assert_cmpstr (text, ==, "luma");
++  wl_data_offer_finish (drag_offer);
++  WAIT (drag_finished == 1 && drag_active == 0);
++
++  /* No monitor at all. */
++  test_driver_sync_point (other->test_driver, 3, NULL);
++  wait_for_sync_event (other, 1);
++  frame_callbacks = 0;
++  for (before = 1; before <= 10; before++)
++    {
++      paint (0xff000000 | before);
++      settle ();
++      g_assert_cmphex (win->pixel, ==, 0xff000000 | before);
++      luma_borrow_output_v1_frame_done (output);
++      WAIT (frame_callbacks == before);
++    }
++  luma_borrow_seat_v1_key (seat, KEY_B, 1);
++  luma_borrow_seat_v1_key (seat, KEY_B, 0);
++  before = app_input.keys;
++  WAIT (app_input.keys >= 4);
++  test_driver_sync_point (other->test_driver, 4, NULL);
++  wait_for_sync_event (other, 2);
++
++  /* Nobody looks, then somebody does again. */
++  luma_borrow_output_v1_set_waiting (output, 1);
++  WAIT (wayland_surface_has_state (app_surface, XDG_TOPLEVEL_STATE_SUSPENDED));
++  luma_borrow_output_v1_set_waiting (output, 0);
++  WAIT (!wayland_surface_has_state (app_surface, XDG_TOPLEVEL_STATE_SUSPENDED));
++
++  /* Back where it was. */
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300 && app_surface->height == 200);
++  WAIT (app_surface->preferred_buffer_scale == 1);
++  test_driver_sync_point (other->test_driver, 5, NULL);
++  wait_for_sync_event (other, 3);
++
++  /* luma-borrowd dies: nothing is lost. */
++  attach (500, 400);
++  wl_display_disconnect (borrowd->display);
++  borrowd = other;
++  WAIT (app_surface->width == 300 && app_surface->height == 200);
++  test_driver_sync_point (other->test_driver, 5, NULL);
++  wait_for_sync_event (other, 4);
++
++  /* The application dies: the viewer is told, everybody else goes on. */
++  start_borrowd ();
++  attach (500, 400);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window,
++                                      wl_fixed_from_int (20), wl_fixed_from_int (30));
++  luma_borrow_seat_v1_keyboard_focus (seat, win->window);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  settle ();
++  wl_display_disconnect (app->display);
++  app = NULL;
++  WAIT (win->closed);
++  luma_borrow_seat_v1_key (seat, KEY_A, 1);
++  luma_borrow_seat_v1_pointer_motion (seat, win->window, 0, 0);
++  settle ();
++
++  test_driver_sync_point (other->test_driver, 6, NULL);
++  wl_display_roundtrip (other->display);
++  return EXIT_SUCCESS;
++}
+diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
+index 9a318b9..61e9f67 100644
+--- a/src/tests/wayland-test-clients/meson.build
++++ b/src/tests/wayland-test-clients/meson.build
+@@ -26,6 +26,9 @@ wayland_test_client_utils_deps = [
+ ]
+ 
+ wayland_test_clients = [
++  {
++    'name': 'borrow',
++  },
+   {
+     'name': 'buffer-transform',
+   },
+diff --git a/src/wayland/meta-borrow-seat.c b/src/wayland/meta-borrow-seat.c
+new file mode 100644
+index 0000000..7787f7d
+--- /dev/null
++++ b/src/wayland/meta-borrow-seat.c
+@@ -0,0 +1,1185 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow-seat.h"
++
++#include <linux/input-event-codes.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "wayland/meta-wayland-data-device.h"
++#include "wayland/meta-wayland-keyboard.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-popup.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-seat.h"
++#include "wayland/meta-wayland-surface-private.h"
++#include "wayland/meta-wayland-touch.h"
++
++#include "cursor-shape-v1-server-protocol.h"
++#include "luma-borrow-host-v1-server-protocol.h"
++
++#define N_SERIALS 64
++#define N_KEYS 32
++#define MAX_KEYMAP (1024 * 1024)
++
++typedef struct
++{
++  MetaWaylandSurface *surface;
++  gulong destroy_id;
++  int32_t id;
++} BorrowTouch;
++
++struct _MetaBorrowSeat
++{
++  MetaBorrowOutput *output;
++  GList *resources;
++
++  MetaWaylandSurface *pointer_focus;
++  gulong pointer_focus_destroy_id;
++  uint32_t pointer_serial;
++  uint32_t n_buttons;
++  MetaBorrowWindow *pointer_window;
++  float x, y; /* in pointer_window */
++
++  MetaBorrowWindow *keyboard_window;
++  MetaWaylandSurface *keyboard_focus;
++  gulong keyboard_focus_destroy_id;
++  uint32_t keys[N_KEYS];
++  int n_keys;
++  uint32_t modifiers[4];
++  int keymap_fd;
++  uint32_t keymap_size;
++  struct wl_client *keymap_client;
++
++  BorrowTouch touches[16];
++  int n_touches;
++
++  uint32_t serials[N_SERIALS];
++  unsigned int next_serial;
++
++  MetaWaylandPopupGrab *popup_grab;
++  gboolean dragging;
++};
++
++static GList *seats;
++
++static MetaWaylandSeat *
++local_seat (MetaBorrowSeat *seat)
++{
++  return seat->output->compositor->seat;
++}
++
++static uint32_t
++now_ms (void)
++{
++  return (uint32_t) (g_get_monotonic_time () / 1000);
++}
++
++static uint32_t
++new_serial (MetaBorrowSeat *seat)
++{
++  uint32_t serial =
++    wl_display_next_serial (seat->output->compositor->wayland_display);
++
++  seat->serials[seat->next_serial++ % N_SERIALS] = serial;
++  return serial;
++}
++
++MetaBorrowSeat *
++meta_borrow_seat_for_serial (uint32_t serial)
++{
++  GList *l;
++  int i;
++
++  for (l = seats; l; l = l->next)
++    for (i = 0; i < N_SERIALS; i++)
++      if (serial && ((MetaBorrowSeat *) l->data)->serials[i] == serial)
++        return l->data;
++  return NULL;
++}
++
++static struct wl_client *
++surface_client (MetaWaylandSurface *surface)
++{
++  return surface && surface->resource
++    ? wl_resource_get_client (surface->resource) : NULL;
++}
++
++MetaBorrowSeat *
++meta_borrow_seat_for_client (struct wl_client *client)
++{
++  GList *l, *w;
++
++  for (l = seats; l; l = l->next)
++    {
++      MetaBorrowSeat *seat = l->data;
++
++      for (w = seat->output->windows; w; w = w->next)
++        {
++          MetaBorrowWindow *bw = w->data;
++
++          if (bw->window &&
++              surface_client (meta_window_get_wayland_surface (bw->window)) == client)
++            return seat;
++        }
++    }
++  return NULL;
++}
++
++/* The client's own objects. */
++
++static void
++foreach_pointer (MetaBorrowSeat     *seat,
++                 MetaWaylandSurface *surface,
++                 void              (*func) (struct wl_resource *, gpointer),
++                 gpointer            data)
++{
++  MetaWaylandPointerClient *pointer_client;
++  struct wl_resource *resource;
++
++  if (!surface_client (surface))
++    return;
++  pointer_client =
++    meta_wayland_pointer_get_pointer_client (local_seat (seat)->pointer,
++                                             surface_client (surface));
++  if (!pointer_client)
++    return;
++  wl_resource_for_each (resource, &pointer_client->pointer_resources)
++    func (resource, data);
++}
++
++#define FOREACH_KEYBOARD(seat, surface, resource, i) \
++  for (int i = 0; i < 2; i++) \
++    wl_resource_for_each (resource, \
++      meta_wayland_keyboard_get_resource_list (local_seat (seat)->keyboard, i == 1)) \
++      if (wl_resource_get_client (resource) == surface_client (surface))
++
++#define FOREACH_TOUCH(seat, surface, resource) \
++  wl_resource_for_each (resource, \
++    meta_wayland_touch_get_resource_list (local_seat (seat)->touch)) \
++    if (wl_resource_get_client (resource) == surface_client (surface))
++
++/* Pointer */
++
++static MetaWaylandSurface *
++pick (MetaWaylandSurface *surface,
++      float               x,
++      float               y,
++      float              *out_x,
++      float              *out_y)
++{
++  GNode *node;
++
++  for (node = g_node_last_child (surface->applied_state.subsurface_branch_node);
++       node; node = node->prev)
++    {
++      MetaWaylandSurface *sub = node->data;
++      MtkRectangle rect;
++
++      if (sub != surface)
++        {
++          MetaWaylandSurface *found = pick (sub, x - sub->sub.x, y - sub->sub.y,
++                                            out_x, out_y);
++
++          if (found)
++            return found;
++          continue;
++        }
++
++      rect = (MtkRectangle) {
++        .width = meta_wayland_surface_get_width (surface),
++        .height = meta_wayland_surface_get_height (surface),
++      };
++      if (!surface->resource || x < 0 || y < 0 ||
++          x >= rect.width || y >= rect.height)
++        continue;
++      if (surface->input_region &&
++          !mtk_region_contains_point (surface->input_region, (int) x, (int) y))
++        continue;
++      *out_x = x;
++      *out_y = y;
++      return surface;
++    }
++  return NULL;
++}
++
++/* From the window geometry to the main surface. */
++static MetaWaylandSurface *
++window_point (MetaBorrowWindow *bw,
++              float            *x,
++              float            *y)
++{
++  if (!bw || !bw->window)
++    return NULL;
++  *x += bw->window->custom_frame_extents.left;
++  *y += bw->window->custom_frame_extents.top;
++  return meta_window_get_wayland_surface (bw->window);
++}
++
++static void
++surface_offset (MetaWaylandSurface *surface,
++                float              *x,
++                float              *y)
++{
++  while (surface->applied_state.parent)
++    {
++      *x -= surface->sub.x;
++      *y -= surface->sub.y;
++      surface = surface->applied_state.parent;
++    }
++}
++
++typedef struct
++{
++  MetaWaylandSurface *surface;
++  uint32_t serial, a, b;
++  wl_fixed_t x, y;
++} PointerEvent;
++
++static void
++send_frame (struct wl_resource *resource)
++{
++  if (wl_resource_get_version (resource) >= WL_POINTER_FRAME_SINCE_VERSION)
++    wl_pointer_send_frame (resource);
++}
++
++static void
++send_enter (struct wl_resource *resource,
++            gpointer            data)
++{
++  PointerEvent *e = data;
++
++  wl_pointer_send_enter (resource, e->serial, e->surface->resource, e->x, e->y);
++  send_frame (resource);
++}
++
++static void
++send_leave (struct wl_resource *resource,
++            gpointer            data)
++{
++  PointerEvent *e = data;
++
++  wl_pointer_send_leave (resource, e->serial, e->surface->resource);
++  send_frame (resource);
++}
++
++static void
++send_motion (struct wl_resource *resource,
++             gpointer            data)
++{
++  PointerEvent *e = data;
++
++  wl_pointer_send_motion (resource, now_ms (), e->x, e->y);
++  send_frame (resource);
++}
++
++static void
++send_button (struct wl_resource *resource,
++             gpointer            data)
++{
++  PointerEvent *e = data;
++
++  wl_pointer_send_button (resource, e->serial, now_ms (), e->a, e->b);
++  send_frame (resource);
++}
++
++static void set_pointer_focus (MetaBorrowSeat     *seat,
++                               MetaWaylandSurface *surface,
++                               float               x,
++                               float               y);
++
++static void
++on_pointer_focus_destroyed (MetaWaylandSurface *surface,
++                            MetaBorrowSeat     *seat)
++{
++  g_clear_signal_handler (&seat->pointer_focus_destroy_id, surface);
++  seat->pointer_focus = NULL;
++  seat->n_buttons = 0;
++}
++
++static void
++set_pointer_focus (MetaBorrowSeat     *seat,
++                   MetaWaylandSurface *surface,
++                   float               x,
++                   float               y)
++{
++  PointerEvent e = { .x = wl_fixed_from_double (x), .y = wl_fixed_from_double (y) };
++
++  if (seat->pointer_focus == surface)
++    return;
++
++  if (seat->pointer_focus)
++    {
++      e.surface = seat->pointer_focus;
++      e.serial = new_serial (seat);
++      if (e.surface->resource)
++        foreach_pointer (seat, e.surface, send_leave, &e);
++      g_clear_signal_handler (&seat->pointer_focus_destroy_id,
++                              seat->pointer_focus);
++      seat->pointer_focus = NULL;
++    }
++
++  if (surface)
++    {
++      MetaWaylandPointer *local = local_seat (seat)->pointer;
++
++      /* The last side touched has the client's pointer. */
++      if (surface_client (meta_wayland_pointer_get_focus_surface (local)) ==
++          surface_client (surface))
++        meta_wayland_pointer_focus_surface (local, NULL);
++
++      seat->pointer_focus = surface;
++      seat->pointer_focus_destroy_id =
++        g_signal_connect (surface, "destroy",
++                          G_CALLBACK (on_pointer_focus_destroyed), seat);
++      e.surface = surface;
++      e.serial = seat->pointer_serial = new_serial (seat);
++      foreach_pointer (seat, surface, send_enter, &e);
++    }
++}
++
++static void
++seat_pointer_motion (struct wl_client   *client,
++                     struct wl_resource *resource,
++                     struct wl_resource *window_resource,
++                     wl_fixed_t          fx,
++                     wl_fixed_t          fy)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  float x = (float) wl_fixed_to_double (fx), y = (float) wl_fixed_to_double (fy);
++  float sx = 0, sy = 0;
++  MetaBorrowWindow *bw = meta_borrow_window_from_resource (window_resource);
++  MetaWaylandSurface *surface, *target = NULL;
++  PointerEvent e;
++
++  if (!seat)
++    return;
++
++  seat->pointer_window = bw;
++  seat->x = x;
++  seat->y = y;
++  surface = window_point (bw, &x, &y);
++  if (surface)
++    target = pick (surface, x, y, &sx, &sy);
++
++  if (seat->dragging)
++    {
++      meta_wayland_data_device_borrow_drag_motion (&local_seat (seat)->data_device,
++                                                   target, sx, sy, now_ms ());
++      return;
++    }
++
++  if (seat->n_buttons > 0)
++    {
++      /* An implicit grab: the surface keeps the pointer, also outside. */
++      if (!seat->pointer_focus || !surface)
++        return;
++      sx = x;
++      sy = y;
++      if (bw->window &&
++          meta_wayland_surface_get_toplevel_window (seat->pointer_focus) !=
++          meta_wayland_surface_get_toplevel_window (surface))
++        return;
++      surface_offset (seat->pointer_focus, &sx, &sy);
++    }
++  else
++    {
++      if (seat->popup_grab && !target)
++        target = NULL;
++      if (target != seat->pointer_focus)
++        {
++          set_pointer_focus (seat, target, sx, sy);
++          return;
++        }
++    }
++
++  if (!seat->pointer_focus)
++    return;
++  e = (PointerEvent) { .surface = seat->pointer_focus,
++                       .x = wl_fixed_from_double (sx),
++                       .y = wl_fixed_from_double (sy) };
++  foreach_pointer (seat, seat->pointer_focus, send_motion, &e);
++}
++
++static void
++end_drag (MetaBorrowSeat *seat,
++          gboolean        drop)
++{
++  GList *l;
++
++  if (!seat->dragging)
++    return;
++  seat->dragging = FALSE;
++  meta_wayland_data_device_borrow_drag_end (&local_seat (seat)->data_device, drop);
++  for (l = seat->resources; l; l = l->next)
++    luma_borrow_seat_v1_send_drag (l->data, 0);
++}
++
++static void
++seat_pointer_button (struct wl_client   *client,
++                     struct wl_resource *resource,
++                     uint32_t            button,
++                     uint32_t            state)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  PointerEvent e;
++
++  if (!seat)
++    return;
++  if (seat->dragging)
++    {
++      if (state == 0)
++        {
++          end_drag (seat, TRUE);
++          seat->n_buttons = 0;
++          /* The pointer enters again where it is. */
++          seat_pointer_motion (client, resource,
++                               seat->pointer_window
++                               ? seat->pointer_window->resource : NULL,
++                               wl_fixed_from_double (seat->x),
++                               wl_fixed_from_double (seat->y));
++        }
++      return;
++    }
++  if (!seat->pointer_focus)
++    return;
++  if (state)
++    seat->n_buttons++;
++  else if (seat->n_buttons)
++    seat->n_buttons--;
++  e = (PointerEvent) { .surface = seat->pointer_focus,
++                       .serial = new_serial (seat), .a = button, .b = !!state };
++  foreach_pointer (seat, seat->pointer_focus, send_button, &e);
++}
++
++typedef struct
++{
++  uint32_t source, stop;
++  wl_fixed_t d[2];
++  int32_t v120[2];
++} AxisEvent;
++
++static void
++send_axis (struct wl_resource *resource,
++           gpointer            data)
++{
++  AxisEvent *e = data;
++  int version = wl_resource_get_version (resource);
++  int i;
++
++  if (version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
++    wl_pointer_send_axis_source (resource, e->source);
++  for (i = 0; i < 2; i++)
++    {
++      uint32_t axis = i == 0 ? WL_POINTER_AXIS_HORIZONTAL_SCROLL
++                             : WL_POINTER_AXIS_VERTICAL_SCROLL;
++
++      if (e->v120[i] && version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION)
++        wl_pointer_send_axis_value120 (resource, axis, e->v120[i]);
++      else if (e->v120[i] / 120 && version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION)
++        wl_pointer_send_axis_discrete (resource, axis, e->v120[i] / 120);
++      if (e->d[i])
++        wl_pointer_send_axis (resource, now_ms (), axis, e->d[i]);
++      if (e->stop && version >= WL_POINTER_AXIS_STOP_SINCE_VERSION)
++        wl_pointer_send_axis_stop (resource, now_ms (), axis);
++    }
++  send_frame (resource);
++}
++
++static void
++seat_pointer_axis (struct wl_client   *client,
++                   struct wl_resource *resource,
++                   uint32_t            source,
++                   wl_fixed_t          dx,
++                   wl_fixed_t          dy,
++                   int32_t             v120_x,
++                   int32_t             v120_y,
++                   uint32_t            stop)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  AxisEvent e = { MIN (source, WL_POINTER_AXIS_SOURCE_WHEEL_TILT), stop,
++                  { dx, dy }, { v120_x, v120_y } };
++
++  if (seat && seat->pointer_focus && !seat->dragging)
++    foreach_pointer (seat, seat->pointer_focus, send_axis, &e);
++}
++
++/* Keyboard */
++
++static void
++send_keymap (MetaBorrowSeat     *seat,
++             MetaWaylandSurface *surface)
++{
++  struct wl_resource *resource;
++
++  if (seat->keymap_fd < 0 || seat->keymap_client == surface_client (surface))
++    return;
++  FOREACH_KEYBOARD (seat, surface, resource, i)
++    wl_keyboard_send_keymap (resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1,
++                             seat->keymap_fd, seat->keymap_size);
++  seat->keymap_client = surface_client (surface);
++}
++
++static void
++send_modifiers (MetaBorrowSeat *seat,
++                uint32_t        serial)
++{
++  struct wl_resource *resource;
++
++  FOREACH_KEYBOARD (seat, seat->keyboard_focus, resource, i)
++    wl_keyboard_send_modifiers (resource, serial,
++                                seat->modifiers[0], seat->modifiers[1],
++                                seat->modifiers[2], seat->modifiers[3]);
++}
++
++static void
++on_keyboard_focus_destroyed (MetaWaylandSurface *surface,
++                             MetaBorrowSeat     *seat)
++{
++  g_clear_signal_handler (&seat->keyboard_focus_destroy_id, surface);
++  seat->keyboard_focus = NULL;
++}
++
++/* A client gets its own keymap back when the viewer's keyboard leaves it. */
++static void
++restore_local_keymap (MetaBorrowSeat   *seat,
++                      struct wl_client *client)
++{
++  if (!client || seat->keymap_client != client)
++    return;
++  seat->keymap_client = NULL;
++  meta_wayland_keyboard_send_keymap_to_client (local_seat (seat)->keyboard, client);
++}
++
++static void
++set_keyboard_focus (MetaBorrowSeat     *seat,
++                    MetaWaylandSurface *surface)
++{
++  MetaWaylandDataDevice *data_device = &local_seat (seat)->data_device;
++  struct wl_client *old_client = surface_client (seat->keyboard_focus);
++  struct wl_resource *resource;
++  uint32_t serial;
++
++  if (seat->keyboard_focus == surface)
++    return;
++
++  if (seat->keyboard_focus)
++    {
++      serial = new_serial (seat);
++      if (seat->keyboard_focus->resource)
++        FOREACH_KEYBOARD (seat, seat->keyboard_focus, resource, i)
++          wl_keyboard_send_leave (resource, serial,
++                                  seat->keyboard_focus->resource);
++      g_clear_signal_handler (&seat->keyboard_focus_destroy_id,
++                              seat->keyboard_focus);
++      seat->keyboard_focus = NULL;
++    }
++  if (old_client && old_client != surface_client (surface))
++    restore_local_keymap (seat, old_client);
++
++  if (surface && surface->resource)
++    {
++      MetaWaylandKeyboard *local = local_seat (seat)->keyboard;
++      struct wl_array keys;
++
++      if (surface_client (meta_wayland_keyboard_get_focus_surface (local)) ==
++          surface_client (surface))
++        meta_wayland_keyboard_set_focus (local, NULL);
++
++      seat->keyboard_focus = surface;
++      seat->keyboard_focus_destroy_id =
++        g_signal_connect (surface, "destroy",
++                          G_CALLBACK (on_keyboard_focus_destroyed), seat);
++      if (old_client != surface_client (surface))
++        meta_wayland_data_device_borrow_send_selection (data_device,
++                                                        surface_client (surface));
++      send_keymap (seat, surface);
++      wl_array_init (&keys);
++      if (seat->n_keys)
++        memcpy (wl_array_add (&keys, seat->n_keys * sizeof (uint32_t)),
++                seat->keys, seat->n_keys * sizeof (uint32_t));
++      serial = new_serial (seat);
++      FOREACH_KEYBOARD (seat, surface, resource, i)
++        wl_keyboard_send_enter (resource, serial, surface->resource, &keys);
++      wl_array_release (&keys);
++      send_modifiers (seat, serial);
++    }
++}
++
++/* The topmost grabbing popup has the keyboard. */
++static void
++sync_keyboard_focus (MetaBorrowSeat *seat)
++{
++  MetaWaylandSurface *surface = NULL;
++
++  if (seat->popup_grab && meta_wayland_popup_grab_has_popups (seat->popup_grab))
++    surface = meta_wayland_popup_grab_get_top_popup (seat->popup_grab);
++  else if (seat->keyboard_window && seat->keyboard_window->window)
++    surface = meta_window_get_wayland_surface (seat->keyboard_window->window);
++  set_keyboard_focus (seat, surface);
++}
++
++static void
++seat_keymap (struct wl_client   *client,
++             struct wl_resource *resource,
++             int                 fd,
++             uint32_t            size)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  struct stat st;
++
++  if (!seat || size == 0 || size > MAX_KEYMAP ||
++      fstat (fd, &st) != 0 || !S_ISREG (st.st_mode) || st.st_size < size)
++    {
++      close (fd);
++      if (seat)
++        wl_resource_post_error (resource,
++                                LUMA_BORROW_MANAGER_V1_ERROR_INVALID_ARGUMENT,
++                                "keymap");
++      return;
++    }
++  if (seat->keymap_fd >= 0)
++    close (seat->keymap_fd);
++  seat->keymap_fd = fd;
++  seat->keymap_size = size;
++  seat->keymap_client = NULL;
++  if (seat->keyboard_focus)
++    send_keymap (seat, seat->keyboard_focus);
++}
++
++static void
++seat_keyboard_focus (struct wl_client   *client,
++                     struct wl_resource *resource,
++                     struct wl_resource *window_resource)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++
++  if (!seat)
++    return;
++  seat->keyboard_window = meta_borrow_window_from_resource (window_resource);
++  sync_keyboard_focus (seat);
++}
++
++static void
++seat_key (struct wl_client   *client,
++          struct wl_resource *resource,
++          uint32_t            key,
++          uint32_t            state)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  struct wl_resource *keyboard;
++  uint32_t serial;
++  int k;
++
++  if (!seat)
++    return;
++  sync_keyboard_focus (seat);
++
++  for (k = 0; k < seat->n_keys && seat->keys[k] != key; k++)
++    ;
++  if (state && k == seat->n_keys && seat->n_keys < N_KEYS)
++    seat->keys[seat->n_keys++] = key;
++  else if (!state && k < seat->n_keys)
++    seat->keys[k] = seat->keys[--seat->n_keys];
++  else
++    return; /* Pressed twice, or released without a press. */
++
++  if (!seat->keyboard_focus)
++    return;
++  if (seat->dragging)
++    {
++      if (state && key == KEY_ESC)
++        end_drag (seat, FALSE);
++      return;
++    }
++  serial = new_serial (seat);
++  FOREACH_KEYBOARD (seat, seat->keyboard_focus, keyboard, i)
++    wl_keyboard_send_key (keyboard, serial, now_ms (), key, !!state);
++}
++
++static void
++seat_modifiers (struct wl_client   *client,
++                struct wl_resource *resource,
++                uint32_t            depressed,
++                uint32_t            latched,
++                uint32_t            locked,
++                uint32_t            group)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++
++  if (!seat)
++    return;
++  seat->modifiers[0] = depressed;
++  seat->modifiers[1] = latched;
++  seat->modifiers[2] = locked;
++  seat->modifiers[3] = group;
++  if (seat->keyboard_focus)
++    send_modifiers (seat, new_serial (seat));
++}
++
++/* Touch */
++
++static BorrowTouch *
++find_touch (MetaBorrowSeat *seat,
++            int32_t         id)
++{
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (seat->touches); i++)
++    if (seat->touches[i].surface && seat->touches[i].id == id)
++      return &seat->touches[i];
++  return NULL;
++}
++
++static void
++on_touch_surface_destroyed (MetaWaylandSurface *surface,
++                            BorrowTouch        *touch)
++{
++  g_clear_signal_handler (&touch->destroy_id, surface);
++  touch->surface = NULL;
++}
++
++static void
++send_touch_frame (MetaBorrowSeat     *seat,
++                  MetaWaylandSurface *surface)
++{
++  struct wl_resource *resource;
++
++  FOREACH_TOUCH (seat, surface, resource)
++    wl_touch_send_frame (resource);
++}
++
++static void
++seat_touch_down (struct wl_client   *client,
++                 struct wl_resource *resource,
++                 struct wl_resource *window_resource,
++                 int32_t             id,
++                 wl_fixed_t          fx,
++                 wl_fixed_t          fy)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  float x = (float) wl_fixed_to_double (fx), y = (float) wl_fixed_to_double (fy);
++  float sx, sy;
++  MetaWaylandSurface *surface;
++  struct wl_resource *touch_resource;
++  BorrowTouch *touch = NULL;
++  uint32_t serial;
++  size_t i;
++
++  if (!seat || find_touch (seat, id))
++    return;
++  surface = window_point (meta_borrow_window_from_resource (window_resource), &x, &y);
++  surface = surface ? pick (surface, x, y, &sx, &sy) : NULL;
++  for (i = 0; i < G_N_ELEMENTS (seat->touches) && !touch; i++)
++    if (!seat->touches[i].surface)
++      touch = &seat->touches[i];
++  if (!surface || !touch)
++    return;
++
++  touch->surface = surface;
++  touch->id = id;
++  touch->destroy_id = g_signal_connect (surface, "destroy",
++                                        G_CALLBACK (on_touch_surface_destroyed),
++                                        touch);
++  serial = new_serial (seat);
++  FOREACH_TOUCH (seat, surface, touch_resource)
++    wl_touch_send_down (touch_resource, serial, now_ms (), surface->resource, id,
++                        wl_fixed_from_double (sx), wl_fixed_from_double (sy));
++  send_touch_frame (seat, surface);
++}
++
++static void
++seat_touch_motion (struct wl_client   *client,
++                   struct wl_resource *resource,
++                   int32_t             id,
++                   wl_fixed_t          fx,
++                   wl_fixed_t          fy)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  BorrowTouch *touch = seat ? find_touch (seat, id) : NULL;
++  float x = (float) wl_fixed_to_double (fx), y = (float) wl_fixed_to_double (fy);
++  struct wl_resource *touch_resource;
++  MetaWaylandSurface *surface;
++  MetaWindow *window;
++
++  if (!touch)
++    return;
++  /* Relative to the window the finger went down in. */
++  surface = touch->surface;
++  while (surface->applied_state.parent)
++    surface = surface->applied_state.parent;
++  window = meta_wayland_surface_get_window (surface);
++  if (!window || !window->borrow)
++    return;
++  window_point (window->borrow, &x, &y);
++  surface_offset (touch->surface, &x, &y);
++  FOREACH_TOUCH (seat, touch->surface, touch_resource)
++    wl_touch_send_motion (touch_resource, now_ms (), id,
++                          wl_fixed_from_double (x), wl_fixed_from_double (y));
++  send_touch_frame (seat, touch->surface);
++}
++
++static void
++seat_touch_up (struct wl_client   *client,
++               struct wl_resource *resource,
++               int32_t             id)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++  BorrowTouch *touch = seat ? find_touch (seat, id) : NULL;
++  struct wl_resource *touch_resource;
++  uint32_t serial;
++
++  if (!touch)
++    return;
++  serial = new_serial (seat);
++  FOREACH_TOUCH (seat, touch->surface, touch_resource)
++    wl_touch_send_up (touch_resource, serial, now_ms (), id);
++  send_touch_frame (seat, touch->surface);
++  g_clear_signal_handler (&touch->destroy_id, touch->surface);
++  touch->surface = NULL;
++}
++
++static void
++cancel_touches (MetaBorrowSeat *seat)
++{
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (seat->touches); i++)
++    {
++      BorrowTouch *touch = &seat->touches[i];
++      struct wl_resource *resource;
++
++      if (!touch->surface)
++        continue;
++      FOREACH_TOUCH (seat, touch->surface, resource)
++        wl_touch_send_cancel (resource);
++      g_clear_signal_handler (&touch->destroy_id, touch->surface);
++      touch->surface = NULL;
++    }
++}
++
++static void
++seat_touch_cancel (struct wl_client   *client,
++                   struct wl_resource *resource)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++
++  if (seat)
++    cancel_touches (seat);
++}
++
++static void
++seat_dismiss_popups (struct wl_client   *client,
++                     struct wl_resource *resource)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++
++  if (seat && seat->popup_grab)
++    meta_wayland_popup_grab_finish (seat->popup_grab);
++}
++
++static void
++seat_destroy (struct wl_client   *client,
++              struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static const struct luma_borrow_seat_v1_interface seat_interface = {
++  seat_destroy,
++  seat_pointer_motion,
++  seat_pointer_button,
++  seat_pointer_axis,
++  seat_keymap,
++  seat_keyboard_focus,
++  seat_key,
++  seat_modifiers,
++  seat_touch_down,
++  seat_touch_motion,
++  seat_touch_up,
++  seat_touch_cancel,
++  seat_dismiss_popups,
++};
++
++static void
++seat_resource_destroyed (struct wl_resource *resource)
++{
++  MetaBorrowSeat *seat = wl_resource_get_user_data (resource);
++
++  if (!seat)
++    return;
++  seat->resources = g_list_remove (seat->resources, resource);
++  if (!seat->resources)
++    meta_borrow_seat_reset (seat);
++}
++
++void
++meta_borrow_seat_add_resource (MetaBorrowSeat   *seat,
++                               struct wl_client *client,
++                               uint32_t          id)
++{
++  struct wl_resource *resource =
++    wl_resource_create (client, &luma_borrow_seat_v1_interface, 1, id);
++
++  wl_resource_set_implementation (resource, &seat_interface, seat,
++                                  seat_resource_destroyed);
++  seat->resources = g_list_prepend (seat->resources, resource);
++}
++
++MetaBorrowSeat *
++meta_borrow_seat_new (MetaBorrowOutput *output)
++{
++  MetaBorrowSeat *seat = g_new0 (MetaBorrowSeat, 1);
++
++  seat->output = output;
++  seat->keymap_fd = -1;
++  seats = g_list_prepend (seats, seat);
++  return seat;
++}
++
++void
++meta_borrow_seat_reset (MetaBorrowSeat *seat)
++{
++  end_drag (seat, FALSE);
++  cancel_touches (seat);
++  if (seat->popup_grab)
++    meta_wayland_popup_grab_finish (seat->popup_grab);
++  set_pointer_focus (seat, NULL, 0, 0);
++  seat->n_buttons = 0;
++  seat->pointer_window = NULL;
++  seat->n_keys = 0;
++  memset (seat->modifiers, 0, sizeof seat->modifiers);
++  seat->keyboard_window = NULL;
++  set_keyboard_focus (seat, NULL);
++}
++
++void
++meta_borrow_seat_free (MetaBorrowSeat *seat)
++{
++  GList *l;
++
++  meta_borrow_seat_reset (seat);
++  for (l = seat->resources; l; l = l->next)
++    wl_resource_set_user_data (l->data, NULL);
++  g_list_free (seat->resources);
++  if (seat->keymap_fd >= 0)
++    close (seat->keymap_fd);
++  seats = g_list_remove (seats, seat);
++  g_free (seat);
++}
++
++/* A computer without a keyboard or touchscreen has not offered one: a client
++ * asks for the objects only when the seat says it has them. */
++void
++meta_borrow_seat_prepare_client (MetaBorrowSeat *seat,
++                                 MetaWindow     *window)
++{
++  meta_wayland_seat_borrow_capabilities (
++    local_seat (seat),
++    surface_client (meta_window_get_wayland_surface (window)), TRUE);
++}
++
++void
++meta_borrow_seat_window_gone (MetaBorrowSeat   *seat,
++                              MetaBorrowWindow *bw)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (bw->window);
++  struct wl_client *client = surface_client (surface);
++
++  if (seat->pointer_window == bw)
++    seat->pointer_window = NULL;
++  if (seat->keyboard_window == bw)
++    seat->keyboard_window = NULL;
++  if (seat->pointer_focus)
++    {
++      MetaWaylandSurface *top = seat->pointer_focus;
++
++      while (top->applied_state.parent)
++        top = top->applied_state.parent;
++      if (top == surface)
++        {
++          set_pointer_focus (seat, NULL, 0, 0);
++          seat->n_buttons = 0;
++        }
++    }
++  if (seat->keyboard_focus == surface)
++    {
++      set_keyboard_focus (seat, NULL);
++      restore_local_keymap (seat, client);
++    }
++}
++
++void
++meta_borrow_seat_popups_changed (MetaBorrowSeat       *seat,
++                                 MetaWaylandPopupGrab *grab)
++{
++  seat->popup_grab = grab;
++  /* A menu opened by a press that is still held takes the pointer. */
++  if (grab)
++    seat->n_buttons = 0;
++  sync_keyboard_focus (seat);
++}
++
++gboolean
++meta_borrow_seat_start_drag (MetaBorrowSeat   *seat,
++                             struct wl_client *client)
++{
++  GList *l;
++
++  if (!seat->n_buttons || surface_client (seat->pointer_focus) != client)
++    return FALSE;
++  set_pointer_focus (seat, NULL, 0, 0);
++  seat->n_buttons = 0;
++  seat->dragging = TRUE;
++  for (l = seat->resources; l; l = l->next)
++    luma_borrow_seat_v1_send_drag (l->data, 1);
++  return TRUE;
++}
++
++void
++meta_borrow_seat_pointer_created (struct wl_client   *client,
++                                  struct wl_resource *resource)
++{
++  GList *l;
++
++  for (l = seats; l; l = l->next)
++    {
++      MetaBorrowSeat *seat = l->data;
++      float x = seat->x, y = seat->y;
++      PointerEvent e = { .surface = seat->pointer_focus,
++                         .serial = seat->pointer_serial };
++
++      if (surface_client (seat->pointer_focus) != client ||
++          !window_point (seat->pointer_window, &x, &y))
++        continue;
++      surface_offset (seat->pointer_focus, &x, &y);
++      e.x = wl_fixed_from_double (x);
++      e.y = wl_fixed_from_double (y);
++      send_enter (resource, &e);
++    }
++}
++
++void
++meta_borrow_seat_keyboard_created (struct wl_client   *client,
++                                   struct wl_resource *resource)
++{
++  GList *l;
++
++  for (l = seats; l; l = l->next)
++    {
++      MetaBorrowSeat *seat = l->data;
++      struct wl_array keys;
++      uint32_t serial;
++
++      if (surface_client (seat->keyboard_focus) != client)
++        continue;
++      if (seat->keymap_fd >= 0)
++        wl_keyboard_send_keymap (resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1,
++                                 seat->keymap_fd, seat->keymap_size);
++      wl_array_init (&keys);
++      serial = new_serial (seat);
++      wl_keyboard_send_enter (resource, serial,
++                              seat->keyboard_focus->resource, &keys);
++      wl_keyboard_send_modifiers (resource, serial,
++                                  seat->modifiers[0], seat->modifiers[1],
++                                  seat->modifiers[2], seat->modifiers[3]);
++    }
++}
++
++gboolean
++meta_borrow_seat_has_keyboard (struct wl_client *client)
++{
++  GList *l;
++
++  for (l = seats; l; l = l->next)
++    if (surface_client (((MetaBorrowSeat *) l->data)->keyboard_focus) == client)
++      return TRUE;
++  return FALSE;
++}
++
++gboolean
++meta_borrow_seat_owns_pointer (struct wl_client *client)
++{
++  GList *l;
++
++  for (l = seats; l; l = l->next)
++    if (surface_client (((MetaBorrowSeat *) l->data)->pointer_focus) == client)
++      return TRUE;
++  return FALSE;
++}
++
++gboolean
++meta_borrow_seat_set_cursor_shape (struct wl_client *client,
++                                   uint32_t          serial,
++                                   uint32_t          shape)
++{
++  MetaBorrowSeat *seat = meta_borrow_seat_for_serial (serial);
++  GList *l;
++
++  if (!seat)
++    return FALSE;
++  if (surface_client (seat->pointer_focus) == client)
++    for (l = seat->resources; l; l = l->next)
++      luma_borrow_seat_v1_send_cursor (l->data, shape);
++  return TRUE;
++}
++
++void
++meta_borrow_seat_local_pointer (MetaWaylandPointer *pointer)
++{
++  MetaWaylandSurface *current = meta_wayland_pointer_get_current_surface (pointer);
++  GList *l;
++
++  if (!current || meta_wayland_pointer_get_focus_surface (pointer))
++    return;
++  for (l = seats; l; l = l->next)
++    {
++      MetaBorrowSeat *seat = l->data;
++
++      if (surface_client (seat->pointer_focus) == surface_client (current))
++        {
++          set_pointer_focus (seat, NULL, 0, 0);
++          seat->n_buttons = 0;
++          meta_wayland_pointer_focus_surface (pointer, current);
++        }
++    }
++}
++
++void
++meta_borrow_seat_local_keyboard (MetaWaylandKeyboard *keyboard)
++{
++  GList *l;
++
++  for (l = seats; l; l = l->next)
++    {
++      MetaBorrowSeat *seat = l->data;
++      MetaWaylandSurface *focus =
++        meta_wayland_seat_get_input_focus (local_seat (seat));
++      struct wl_client *client = surface_client (focus);
++
++      if (client && surface_client (seat->keyboard_focus) == client &&
++          !meta_wayland_keyboard_get_focus_surface (keyboard))
++        {
++          set_keyboard_focus (seat, NULL);
++          restore_local_keymap (seat, client);
++          meta_wayland_keyboard_set_focus (keyboard, focus);
++        }
++    }
++}
+diff --git a/src/wayland/meta-borrow-seat.h b/src/wayland/meta-borrow-seat.h
+new file mode 100644
+index 0000000..5358613
+--- /dev/null
++++ b/src/wayland/meta-borrow-seat.h
+@@ -0,0 +1,74 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include "wayland/meta-borrow.h"
++
++/* The second pointer, keyboard and touch focus, for one viewer. It talks to
++ * the wl_pointer, wl_keyboard and wl_touch objects a client already has; the
++ * seat of this computer is not involved. */
++
++MetaBorrowSeat * meta_borrow_seat_new (MetaBorrowOutput *output);
++
++void meta_borrow_seat_free (MetaBorrowSeat *seat);
++
++void meta_borrow_seat_add_resource (MetaBorrowSeat   *seat,
++                                    struct wl_client *client,
++                                    uint32_t          id);
++
++/* Forget held buttons, keys, touches, drags and popups. */
++void meta_borrow_seat_reset (MetaBorrowSeat *seat);
++
++void meta_borrow_seat_prepare_client (MetaBorrowSeat *seat,
++                                      MetaWindow     *window);
++
++void meta_borrow_seat_window_gone (MetaBorrowSeat   *seat,
++                                   MetaBorrowWindow *bw);
++
++/* Was this serial sent by a viewer's input? Serials come from the display's one
++ * counter, so none belongs to both seats. */
++MetaBorrowSeat * meta_borrow_seat_for_serial (uint32_t serial);
++
++MetaBorrowSeat * meta_borrow_seat_for_client (struct wl_client *client);
++
++/* The client asked for these after the viewer's focus had entered it. */
++void meta_borrow_seat_pointer_created (struct wl_client   *client,
++                                       struct wl_resource *resource);
++
++void meta_borrow_seat_keyboard_created (struct wl_client   *client,
++                                        struct wl_resource *resource);
++
++gboolean meta_borrow_seat_has_keyboard (struct wl_client *client);
++
++gboolean meta_borrow_seat_owns_pointer (struct wl_client *client);
++
++gboolean meta_borrow_seat_set_cursor_shape (struct wl_client *client,
++                                            uint32_t          serial,
++                                            uint32_t          shape);
++
++void meta_borrow_seat_popups_changed (MetaBorrowSeat       *seat,
++                                      MetaWaylandPopupGrab *grab);
++
++gboolean meta_borrow_seat_start_drag (MetaBorrowSeat   *seat,
++                                      struct wl_client *client);
++
++/* Input of this computer for a client that also has a borrowed window: the
++ * last side touched has it. */
++void meta_borrow_seat_local_pointer (MetaWaylandPointer *pointer);
++
++void meta_borrow_seat_local_keyboard (MetaWaylandKeyboard *keyboard);
+diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
+new file mode 100644
+index 0000000..4d24b62
+--- /dev/null
++++ b/src/wayland/meta-borrow.c
+@@ -0,0 +1,1213 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow.h"
++
++#include <drm_fourcc.h>
++#include <fcntl.h>
++#include <grp.h>
++#include <sys/mman.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include "compositor/meta-surface-actor.h"
++#include "core/display-private.h"
++#include "core/meta-context-private.h"
++#include "wayland/meta-borrow-seat.h"
++#include "wayland/meta-wayland-actor-surface.h"
++#include "wayland/meta-wayland-buffer.h"
++#include "wayland/meta-wayland-client-sandbox.h"
++#include "wayland/meta-wayland-filter-manager.h"
++#include "wayland/meta-wayland-presentation-time-private.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-surface-private.h"
++#include "wayland/meta-wayland-transaction.h"
++#include "wayland/meta-wayland-window-configuration.h"
++#include "wayland/meta-wayland-xdg-shell.h"
++#include "wayland/meta-window-wayland.h"
++
++#include "luma-borrow-host-v1-server-protocol.h"
++#include "presentation-time-server-protocol.h"
++#include "xdg-shell-server-protocol.h"
++
++#define BORROW_BINARY MUTTER_LIBEXECDIR "/luma-borrowd"
++#define BORROW_GROUP "luma-borrow"
++#define MAX_SLOTS 4
++
++typedef struct
++{
++  uint32_t id;
++  int width, height, stride;
++  uint8_t *data;
++  size_t size;
++  gboolean busy;
++  gboolean fresh;
++  MtkRegion *stale; /* what changed since this slot was written */
++} BorrowSlot;
++
++typedef struct
++{
++  MetaBorrowWindow *owner;
++  MetaWaylandSurface *surface; /* NULL once it is gone */
++  struct wl_resource *resource;
++  BorrowSlot slots[MAX_SLOTS];
++  MtkRegion *damage; /* not sent yet, in buffer pixels */
++  gboolean content_pending;
++  gulong destroy_id;
++} BorrowSurface;
++
++unsigned int meta_borrow_active = 0;
++
++static void queue_export (MetaBorrowWindow *bw);
++static MetaBorrowWindow * attach_window (MetaBorrowOutput *output,
++                                         MetaWindow       *window,
++                                         MetaBorrowWindow *toplevel,
++                                         unsigned int      kind);
++
++static void
++damage_surface (BorrowSurface *bs,
++                MtkRegion     *region)
++{
++  int i;
++
++  mtk_region_union (bs->damage, region);
++  for (i = 0; i < MAX_SLOTS; i++)
++    if (bs->slots[i].data)
++      mtk_region_union (bs->slots[i].stale, region);
++  bs->content_pending = TRUE;
++}
++
++static void
++damage_surface_fully (BorrowSurface *bs)
++{
++  g_autoptr (MtkRegion) all = NULL;
++
++  if (!meta_wayland_surface_get_buffer (bs->surface))
++    return;
++
++  all = mtk_region_create_rectangle (&(MtkRectangle) {
++    .width = meta_wayland_surface_get_buffer_width (bs->surface),
++    .height = meta_wayland_surface_get_buffer_height (bs->surface),
++  });
++  damage_surface (bs, all);
++}
++
++static void
++clear_slot (BorrowSlot *slot)
++{
++  g_clear_pointer (&slot->stale, mtk_region_unref);
++  if (slot->data)
++    munmap (slot->data, slot->size);
++  memset (slot, 0, sizeof *slot);
++}
++
++static void
++surface_free (gpointer data)
++{
++  BorrowSurface *bs = data;
++  int i;
++
++  if (bs->surface)
++    g_clear_signal_handler (&bs->destroy_id, bs->surface);
++  for (i = 0; i < MAX_SLOTS; i++)
++    clear_slot (&bs->slots[i]);
++  g_clear_pointer (&bs->damage, mtk_region_unref);
++  if (bs->resource)
++    {
++      luma_borrow_surface_v1_send_gone (bs->resource);
++      wl_resource_set_user_data (bs->resource, NULL);
++    }
++  g_free (bs);
++}
++
++static void
++on_surface_destroyed (MetaWaylandSurface *surface,
++                      BorrowSurface      *bs)
++{
++  MetaBorrowWindow *bw = bs->owner;
++
++  g_hash_table_remove (bw->surfaces, surface);
++  queue_export (bw);
++}
++
++static BorrowSlot *
++take_slot (BorrowSurface *bs,
++           int            width,
++           int            height)
++{
++  static uint32_t next_id;
++  BorrowSlot *slot = NULL;
++  int stride = width * 4;
++  int i, fd;
++
++  for (i = 0; i < MAX_SLOTS; i++)
++    {
++      BorrowSlot *candidate = &bs->slots[i];
++
++      if (candidate->busy)
++        continue;
++      if (candidate->data && candidate->width == width &&
++          candidate->height == height)
++        return candidate;
++      if (!slot || !candidate->data)
++        slot = candidate;
++    }
++  if (!slot)
++    return NULL;
++
++  clear_slot (slot);
++  fd = memfd_create ("luma-borrow", MFD_CLOEXEC | MFD_ALLOW_SEALING);
++  if (fd < 0)
++    return NULL;
++  slot->size = (size_t) stride * height;
++  if (ftruncate (fd, slot->size) != 0 ||
++      (slot->data = mmap (NULL, slot->size, PROT_READ | PROT_WRITE,
++                          MAP_SHARED, fd, 0)) == MAP_FAILED)
++    {
++      slot->data = NULL;
++      close (fd);
++      return NULL;
++    }
++  fcntl (fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
++  slot->id = ++next_id;
++  slot->width = width;
++  slot->height = height;
++  slot->stride = stride;
++  slot->fresh = TRUE;
++  slot->stale = mtk_region_create_rectangle (&(MtkRectangle) {
++    .width = width, .height = height });
++  luma_borrow_surface_v1_send_shm_buffer (bs->resource, slot->id, fd,
++                                          width, height, stride,
++                                          DRM_FORMAT_ARGB8888);
++  close (fd);
++  return slot;
++}
++
++/* The pixels come from the texture Mutter keeps anyway: an shm buffer has gone
++ * back to the client by now, and a GPU buffer needs no second path. */
++static gboolean
++read_pixels (BorrowSurface *bs,
++             BorrowSlot    *slot)
++{
++  MetaMultiTexture *multi = meta_wayland_surface_get_texture (bs->surface);
++  CoglTexture *texture;
++  MtkRectangle box;
++  g_autoptr (CoglTexture) sub = NULL;
++
++  if (!multi || !meta_multi_texture_is_simple (multi))
++    return FALSE;
++  texture = meta_multi_texture_get_plane (multi, 0);
++  if (cogl_texture_get_width (texture) != slot->width ||
++      cogl_texture_get_height (texture) != slot->height)
++    return FALSE;
++
++  box = mtk_region_get_extents (slot->stale);
++  if (box.width == slot->width && box.height == slot->height)
++    {
++      return cogl_texture_get_data (texture,
++                                    COGL_PIXEL_FORMAT_CAIRO_ARGB32_COMPAT,
++                                    slot->stride, slot->data) > 0;
++    }
++
++  sub = cogl_sub_texture_new (cogl_texture_get_context (texture), texture,
++                              box.x, box.y, box.width, box.height);
++  return cogl_texture_get_data (sub, COGL_PIXEL_FORMAT_CAIRO_ARGB32_COMPAT,
++                                slot->stride,
++                                slot->data + box.y * slot->stride + box.x * 4) > 0;
++}
++
++static void
++export_content (BorrowSurface *bs)
++{
++  MetaWaylandSurface *surface = bs->surface;
++  BorrowSlot *slot;
++  int i, n;
++
++  if (!bs->content_pending || !meta_wayland_surface_get_buffer (surface))
++    return;
++
++  slot = take_slot (bs, meta_wayland_surface_get_buffer_width (surface),
++                    meta_wayland_surface_get_buffer_height (surface));
++  if (!slot)
++    return; /* All with the viewer: release_buffer comes back here. */
++  if (!read_pixels (bs, slot))
++    {
++      g_warning ("borrow: this buffer cannot be read back");
++      return;
++    }
++
++  g_clear_pointer (&slot->stale, mtk_region_unref);
++  slot->stale = mtk_region_create ();
++  slot->busy = TRUE;
++
++  n = mtk_region_num_rectangles (bs->damage);
++  for (i = 0; i < n; i++)
++    {
++      MtkRectangle r = mtk_region_get_rectangle (bs->damage, i);
++
++      luma_borrow_surface_v1_send_damage (bs->resource,
++                                          r.x, r.y, r.width, r.height);
++    }
++  luma_borrow_surface_v1_send_attach (bs->resource, slot->id);
++  g_clear_pointer (&bs->damage, mtk_region_unref);
++  bs->damage = mtk_region_create ();
++  bs->content_pending = FALSE;
++}
++
++static void
++borrow_surface_destroy (struct wl_client   *client,
++                        struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static void
++borrow_surface_release_buffer (struct wl_client   *client,
++                               struct wl_resource *resource,
++                               uint32_t            id)
++{
++  BorrowSurface *bs = wl_resource_get_user_data (resource);
++  int i;
++
++  if (!bs)
++    return;
++  for (i = 0; i < MAX_SLOTS; i++)
++    if (bs->slots[i].data && bs->slots[i].id == id)
++      bs->slots[i].busy = FALSE;
++  if (bs->content_pending)
++    queue_export (bs->owner);
++}
++
++static const struct luma_borrow_surface_v1_interface borrow_surface_interface = {
++  borrow_surface_destroy,
++  borrow_surface_release_buffer,
++};
++
++static void
++borrow_surface_resource_destroyed (struct wl_resource *resource)
++{
++  BorrowSurface *bs = wl_resource_get_user_data (resource);
++
++  if (bs)
++    bs->resource = NULL;
++}
++
++static BorrowSurface *
++ensure_surface (MetaBorrowWindow   *bw,
++                MetaWaylandSurface *surface)
++{
++  BorrowSurface *bs = g_hash_table_lookup (bw->surfaces, surface);
++
++  if (bs)
++    return bs;
++
++  bs = g_new0 (BorrowSurface, 1);
++  bs->owner = bw;
++  bs->surface = surface;
++  bs->damage = mtk_region_create ();
++  bs->resource = wl_resource_create (wl_resource_get_client (bw->resource),
++                                     &luma_borrow_surface_v1_interface, 1, 0);
++  wl_resource_set_implementation (bs->resource, &borrow_surface_interface, bs,
++                                  borrow_surface_resource_destroyed);
++  bs->destroy_id = g_signal_connect (surface, "destroy",
++                                     G_CALLBACK (on_surface_destroyed), bs);
++  g_hash_table_insert (bw->surfaces, surface, bs);
++  luma_borrow_window_v1_send_surface (bw->resource, bs->resource);
++  damage_surface_fully (bs);
++  return bs;
++}
++
++static void
++export_tree (MetaBorrowWindow   *bw,
++             MetaWaylandSurface *surface,
++             int                 x,
++             int                 y,
++             uint32_t           *order)
++{
++  MetaWaylandSurface *sub;
++  GNode *node;
++
++  for (node = surface->applied_state.subsurface_branch_node->children;
++       node; node = node->next)
++    {
++      BorrowSurface *bs;
++
++      /* The surface's own leaf sits between those below and above it. */
++      sub = node->data;
++      if (sub != surface)
++        {
++          export_tree (bw, sub, x + sub->sub.x, y + sub->sub.y, order);
++          continue;
++        }
++
++      if (!meta_wayland_surface_get_buffer (sub))
++        continue;
++      bs = ensure_surface (bw, sub);
++      if (!bs->resource)
++        continue;
++      g_hash_table_add (bw->seen, sub);
++      export_content (bs);
++      luma_borrow_surface_v1_send_place (bs->resource, x, y, (*order)++,
++                                         meta_wayland_surface_get_width (sub),
++                                         meta_wayland_surface_get_height (sub));
++    }
++}
++
++static gboolean
++surface_not_seen (gpointer key,
++                  gpointer value,
++                  gpointer user_data)
++{
++  MetaBorrowWindow *bw = user_data;
++
++  return !g_hash_table_contains (bw->seen, key);
++}
++
++static void
++send_size_limits (MetaBorrowWindow *bw)
++{
++  int min_width = 0, min_height = 0, max_width = 0, max_height = 0;
++  MetaWindow *window = bw->window;
++
++  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
++    {
++      min_width = window->size_hints.min_width;
++      min_height = window->size_hints.min_height;
++    }
++  if (window->size_hints.flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE)
++    {
++      max_width = window->size_hints.max_width == G_MAXINT
++        ? 0 : window->size_hints.max_width;
++      max_height = window->size_hints.max_height == G_MAXINT
++        ? 0 : window->size_hints.max_height;
++    }
++  luma_borrow_window_v1_send_size_limits (bw->resource, min_width, min_height,
++                                          max_width, max_height);
++}
++
++static gboolean
++export_window (gpointer user_data)
++{
++  MetaBorrowWindow *bw = user_data;
++  MetaWaylandSurface *surface;
++  MetaWindow *parent;
++  MtkRectangle rect, origin;
++  uint32_t order = 0;
++
++  bw->export_id = 0;
++  if (!bw->window || bw->output->waiting)
++    return G_SOURCE_REMOVE;
++  surface = meta_window_get_wayland_surface (bw->window);
++  if (!surface || !meta_wayland_surface_get_buffer (surface))
++    return G_SOURCE_REMOVE;
++
++  if (bw->frame == 0)
++    {
++      uint64_t id = meta_window_get_id (bw->window);
++
++      parent = meta_window_get_transient_for (bw->window);
++      luma_borrow_output_v1_send_window (bw->output->resource, bw->resource,
++                                         id >> 32, (uint32_t) id, bw->kind,
++                                         parent && parent->borrow
++                                         ? parent->borrow->resource : NULL);
++      luma_borrow_window_v1_send_title (bw->resource,
++                                        meta_window_get_title (bw->window) ?: "");
++      luma_borrow_window_v1_send_app_id (bw->resource,
++                                         meta_window_get_wm_class (bw->window) ?: "");
++      send_size_limits (bw);
++    }
++
++  g_hash_table_remove_all (bw->seen);
++  export_tree (bw, surface, 0, 0, &order);
++  g_hash_table_foreach_remove (bw->surfaces, surface_not_seen, bw);
++
++  meta_window_get_frame_rect (bw->window, &rect);
++  origin = rect;
++  if (bw->toplevel->window)
++    meta_window_get_frame_rect (bw->toplevel->window, &origin);
++  luma_borrow_window_v1_send_done (bw->resource, ++bw->frame,
++                                   rect.x - origin.x, rect.y - origin.y,
++                                   rect.width, rect.height,
++                                   bw->window->custom_frame_extents.left,
++                                   bw->window->custom_frame_extents.top);
++  wl_client_flush (wl_resource_get_client (bw->resource));
++  return G_SOURCE_REMOVE;
++}
++
++static void
++queue_export (MetaBorrowWindow *bw)
++{
++  if (!bw->export_id && bw->window)
++    bw->export_id = g_idle_add_full (G_PRIORITY_HIGH, export_window, bw, NULL);
++}
++
++static MetaBorrowWindow *
++borrow_window_for_surface (MetaWaylandSurface *surface)
++{
++  MetaWaylandSurface *main_surface = surface;
++  MetaWindow *window;
++
++  while (main_surface->applied_state.parent)
++    main_surface = main_surface->applied_state.parent;
++  window = main_surface->role ? meta_wayland_surface_get_window (main_surface) : NULL;
++  return window ? window->borrow : NULL;
++}
++
++gboolean
++meta_borrow_surface_is_borrowed (MetaWaylandSurface *surface)
++{
++  return borrow_window_for_surface (surface) != NULL;
++}
++
++void
++meta_borrow_surface_changed (MetaWaylandSurface *surface,
++                             MtkRegion          *buffer_damage)
++{
++  MetaBorrowWindow *bw = borrow_window_for_surface (surface);
++  BorrowSurface *bs;
++
++  if (!bw)
++    return;
++  bs = g_hash_table_lookup (bw->surfaces, surface);
++  if (bs && buffer_damage)
++    damage_surface (bs, buffer_damage);
++  queue_export (bw);
++}
++
++double
++meta_borrow_get_scale (MetaWaylandSurface *surface)
++{
++  MetaWindow *window = meta_wayland_surface_get_toplevel_window (surface);
++
++  return window && window->borrow ? window->borrow->output->scale : 0.0;
++}
++
++static void
++add_state (struct wl_array *states,
++           uint32_t         state)
++{
++  *((uint32_t *) wl_array_add (states, sizeof state)) = state;
++}
++
++void
++meta_borrow_window_fill_states (MetaWindow      *window,
++                                struct wl_array *states)
++{
++  static const struct { uint32_t from, to; } map[] = {
++    { LUMA_BORROW_WINDOW_V1_STATE_ACTIVATED, XDG_TOPLEVEL_STATE_ACTIVATED },
++    { LUMA_BORROW_WINDOW_V1_STATE_MAXIMIZED, XDG_TOPLEVEL_STATE_MAXIMIZED },
++    { LUMA_BORROW_WINDOW_V1_STATE_FULLSCREEN, XDG_TOPLEVEL_STATE_FULLSCREEN },
++    { LUMA_BORROW_WINDOW_V1_STATE_RESIZING, XDG_TOPLEVEL_STATE_RESIZING },
++    { LUMA_BORROW_WINDOW_V1_STATE_TILED_LEFT, XDG_TOPLEVEL_STATE_TILED_LEFT },
++    { LUMA_BORROW_WINDOW_V1_STATE_TILED_RIGHT, XDG_TOPLEVEL_STATE_TILED_RIGHT },
++    { LUMA_BORROW_WINDOW_V1_STATE_TILED_TOP, XDG_TOPLEVEL_STATE_TILED_TOP },
++    { LUMA_BORROW_WINDOW_V1_STATE_TILED_BOTTOM, XDG_TOPLEVEL_STATE_TILED_BOTTOM },
++  };
++  MetaBorrowWindow *bw = window->borrow;
++  int version = wl_resource_get_version (
++    meta_wayland_xdg_toplevel_get_resource (
++      META_WAYLAND_XDG_TOPLEVEL (meta_window_get_wayland_surface (window)->role)));
++  size_t i;
++
++  for (i = 0; i < G_N_ELEMENTS (map); i++)
++    if (bw->states & map[i].from &&
++        (map[i].to < XDG_TOPLEVEL_STATE_TILED_LEFT ||
++         version >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION))
++      add_state (states, map[i].to);
++  if (bw->output->waiting &&
++      version >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION)
++    add_state (states, XDG_TOPLEVEL_STATE_SUSPENDED);
++}
++
++void
++meta_borrow_window_get_work_area (MetaWindow   *window,
++                                  MtkRectangle *work_area)
++{
++  MetaBorrowWindow *top = window->borrow->toplevel;
++  MtkRectangle rect = { 0 };
++
++  if (top->window)
++    meta_window_get_frame_rect (top->window, &rect);
++  *work_area = top->work_area;
++  work_area->x += rect.x;
++  work_area->y += rect.y;
++}
++
++gboolean
++meta_borrow_window_ask (MetaWindow    *window,
++                        MetaBorrowAsk  what,
++                        uint32_t       value)
++{
++  MetaBorrowWindow *bw = window->borrow;
++
++  if (!bw)
++    return FALSE;
++  luma_borrow_window_v1_send_ask (bw->resource, what, value);
++  return TRUE;
++}
++
++static void
++send_configure (MetaBorrowWindow *bw)
++{
++  g_autoptr (MetaWaylandWindowConfiguration) configuration = NULL;
++  MtkRectangle rect;
++
++  if (!bw->window || bw->kind == LUMA_BORROW_WINDOW_V1_KIND_POPUP)
++    return;
++
++  meta_window_get_frame_rect (bw->window, &rect);
++  rect.width = bw->width;
++  rect.height = bw->height;
++  configuration =
++    meta_wayland_window_configuration_new (bw->window, rect,
++                                           bw->toplevel->work_area.width,
++                                           bw->toplevel->work_area.height,
++                                           meta_window_wayland_get_geometry_scale (bw->window),
++                                           META_MOVE_RESIZE_RESIZE_ACTION |
++                                           META_MOVE_RESIZE_STATE_CHANGED,
++                                           META_GRAVITY_NORTH_WEST);
++  meta_window_wayland_configure (META_WINDOW_WAYLAND (bw->window), configuration);
++}
++
++static void
++set_surfaces_scale (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++
++  if (surface)
++    meta_wayland_surface_notify_preferred_scale_monitor (surface);
++}
++
++static void
++detach_window (MetaBorrowWindow *bw)
++{
++  MetaWindow *window = bw->window;
++
++  if (!window)
++    return;
++
++  meta_borrow_seat_window_gone (bw->output->seat, bw);
++  g_clear_handle_id (&bw->export_id, g_source_remove);
++  g_clear_signal_handler (&bw->unmanaging_id, window);
++  g_clear_signal_handler (&bw->title_id, window);
++  g_hash_table_remove_all (bw->surfaces);
++  bw->window = NULL;
++  window->borrow = NULL;
++  meta_window_uninhibit_suspend_state (window);
++}
++
++static void
++on_unmanaging (MetaWindow       *window,
++               MetaBorrowWindow *bw)
++{
++  detach_window (bw);
++  if (bw->frame)
++    luma_borrow_window_v1_send_closed (bw->resource);
++}
++
++static void
++on_title_changed (MetaWindow       *window,
++                  GParamSpec       *pspec,
++                  MetaBorrowWindow *bw)
++{
++  if (bw->frame)
++    luma_borrow_window_v1_send_title (bw->resource,
++                                      meta_window_get_title (window) ?: "");
++}
++
++/* The window comes back to where it was. A window whose place is gone, because
++ * the monitor is, is placed by the constraints as for any other monitor change. */
++static void
++return_window (MetaBorrowWindow *bw)
++{
++  MetaWindow *window = bw->window;
++  MtkRectangle rect = bw->saved_rect;
++  MetaBorrowOutput *output = bw->output;
++  gboolean toplevel = bw->kind != LUMA_BORROW_WINDOW_V1_KIND_POPUP;
++  GList *l, *copy;
++
++  if (!window)
++    return;
++
++  copy = g_list_copy (output->windows);
++  detach_window (bw);
++  for (l = copy; l; l = l->next)
++    {
++      MetaBorrowWindow *other = l->data;
++
++      if (other != bw && other->toplevel == bw)
++        return_window (other);
++    }
++  g_list_free (copy);
++
++  set_surfaces_scale (window);
++  meta_window_update_visibility (window);
++  g_object_notify (G_OBJECT (window), "skip-taskbar");
++  if (toplevel)
++    {
++      MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++
++      meta_window_move_resize_internal (window,
++                                        META_MOVE_RESIZE_MOVE_ACTION |
++                                        META_MOVE_RESIZE_RESIZE_ACTION |
++                                        META_MOVE_RESIZE_STATE_CHANGED |
++                                        META_MOVE_RESIZE_WAYLAND_FORCE_CONFIGURE,
++                                        META_PLACE_FLAG_NONE,
++                                        rect, NULL);
++      meta_wayland_surface_update_outputs (surface);
++    }
++}
++
++static void
++window_give_back (struct wl_client   *client,
++                  struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static void
++window_configure (struct wl_client   *client,
++                  struct wl_resource *resource,
++                  int32_t             width,
++                  int32_t             height,
++                  uint32_t            states)
++{
++  MetaBorrowWindow *bw = wl_resource_get_user_data (resource);
++
++  if (width < 0 || height < 0 || width > 32768 || height > 32768)
++    {
++      wl_resource_post_error (resource, LUMA_BORROW_MANAGER_V1_ERROR_INVALID_ARGUMENT,
++                              "size %dx%d", width, height);
++      return;
++    }
++  bw->width = width;
++  bw->height = height;
++  bw->states = states;
++  send_configure (bw);
++}
++
++static void
++window_set_work_area (struct wl_client   *client,
++                      struct wl_resource *resource,
++                      int32_t             x,
++                      int32_t             y,
++                      int32_t             width,
++                      int32_t             height)
++{
++  MetaBorrowWindow *bw = wl_resource_get_user_data (resource);
++
++  if (width <= 0 || height <= 0 || width > 65536 || height > 65536 ||
++      ABS ((int64_t) x) > 65536 || ABS ((int64_t) y) > 65536)
++    {
++      wl_resource_post_error (resource, LUMA_BORROW_MANAGER_V1_ERROR_INVALID_ARGUMENT,
++                              "work area");
++      return;
++    }
++  bw->work_area = (MtkRectangle) { x, y, width, height };
++}
++
++static void
++window_close (struct wl_client   *client,
++              struct wl_resource *resource)
++{
++  MetaBorrowWindow *bw = wl_resource_get_user_data (resource);
++
++  if (bw->window)
++    meta_window_delete (bw->window,
++                        meta_display_get_current_time_roundtrip (bw->window->display));
++}
++
++static const struct luma_borrow_window_v1_interface window_interface = {
++  window_give_back,
++  window_configure,
++  window_set_work_area,
++  window_close,
++};
++
++static void
++window_resource_destroyed (struct wl_resource *resource)
++{
++  MetaBorrowWindow *bw = wl_resource_get_user_data (resource);
++  MetaBorrowOutput *output = bw->output;
++  GList *l;
++
++  return_window (bw);
++  output->windows = g_list_remove (output->windows, bw);
++  for (l = output->windows; l; l = l->next)
++    {
++      MetaBorrowWindow *other = l->data;
++
++      if (other->toplevel == bw)
++        other->toplevel = other;
++    }
++  g_hash_table_unref (bw->surfaces);
++  g_hash_table_unref (bw->seen);
++  g_free (bw);
++}
++
++MetaBorrowWindow *
++meta_borrow_window_from_resource (struct wl_resource *resource)
++{
++  return resource ? wl_resource_get_user_data (resource) : NULL;
++}
++
++static MetaBorrowWindow *
++attach_window (MetaBorrowOutput *output,
++               MetaWindow       *window,
++               MetaBorrowWindow *toplevel,
++               unsigned int      kind)
++{
++  MetaBorrowWindow *bw = g_new0 (MetaBorrowWindow, 1);
++
++  bw->output = output;
++  bw->window = window;
++  bw->kind = kind;
++  bw->toplevel = toplevel ? toplevel : bw;
++  bw->states = kind == LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL
++    ? LUMA_BORROW_WINDOW_V1_STATE_ACTIVATED : 0;
++  bw->work_area = (MtkRectangle) { -8192, -8192, 16384, 16384 };
++  meta_window_get_frame_rect (window, &bw->saved_rect);
++  bw->surfaces = g_hash_table_new_full (NULL, NULL, NULL, surface_free);
++  bw->seen = g_hash_table_new (NULL, NULL);
++  bw->resource = wl_resource_create (wl_resource_get_client (output->resource),
++                                     &luma_borrow_window_v1_interface, 1, 0);
++  wl_resource_set_implementation (bw->resource, &window_interface, bw,
++                                  window_resource_destroyed);
++  bw->unmanaging_id = g_signal_connect (window, "unmanaging",
++                                        G_CALLBACK (on_unmanaging), bw);
++  bw->title_id = g_signal_connect (window, "notify::title",
++                                   G_CALLBACK (on_title_changed), bw);
++  output->windows = g_list_prepend (output->windows, bw);
++
++  window->borrow = bw;
++  meta_window_inhibit_suspend_state (window);
++  meta_borrow_seat_prepare_client (output->seat, window);
++  set_surfaces_scale (window);
++  queue_export (bw);
++  return bw;
++}
++
++static void
++attach_existing_transients (MetaBorrowWindow *toplevel)
++{
++  gboolean found;
++
++  /* A dialog may have a dialog: again until nothing new turns up. */
++  do
++    {
++      g_autoptr (GSList) all = NULL;
++      GSList *l;
++
++      found = FALSE;
++      all = meta_display_list_windows (toplevel->window->display,
++                                       META_LIST_DEFAULT);
++      for (l = all; l; l = l->next)
++        {
++          MetaWindow *window = l->data;
++          MetaWindow *parent = meta_window_get_transient_for (window);
++          gboolean popup;
++
++          if (window->borrow || window->unmanaging || !parent ||
++              !parent->borrow || parent->borrow->toplevel != toplevel)
++            continue;
++
++          popup = meta_window_get_placement_rule (window) != NULL;
++          attach_window (toplevel->output, window, toplevel,
++                         popup ? LUMA_BORROW_WINDOW_V1_KIND_POPUP
++                               : LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
++          meta_window_update_visibility (window);
++          found = TRUE;
++        }
++    }
++  while (found);
++}
++
++/* Popups and dialogs of a borrowed window are borrowed before they are shown. */
++static void
++on_window_created (MetaDisplay      *display,
++                   MetaWindow       *window,
++                   MetaBorrowOutput *output)
++{
++  MetaWaylandSurface *surface;
++  MetaWindow *parent, *top;
++
++  if (window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND || window->borrow)
++    return;
++
++  surface = meta_window_get_wayland_surface (window);
++  top = surface ? meta_wayland_surface_get_toplevel_window (surface) : NULL;
++  if (top && top != window && top->borrow && top->borrow->output == output)
++    {
++      attach_window (output, window, top->borrow->toplevel,
++                     LUMA_BORROW_WINDOW_V1_KIND_POPUP);
++      return;
++    }
++
++  parent = meta_window_get_transient_for (window);
++  if (parent && parent->borrow && parent->borrow->output == output)
++    attach_window (output, window, parent->borrow->toplevel,
++                   LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
++}
++
++static void
++output_destroy (struct wl_client   *client,
++                struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static void
++output_attach_window (struct wl_client   *client,
++                      struct wl_resource *resource,
++                      uint32_t            id_hi,
++                      uint32_t            id_lo,
++                      int32_t             width,
++                      int32_t             height)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++  MetaDisplay *display = meta_context_get_display (output->compositor->context);
++  uint64_t id = (uint64_t) id_hi << 32 | id_lo;
++  GSList *windows, *s;
++  MetaWindow *window = NULL;
++  MetaBorrowWindow *bw;
++
++  windows = meta_display_list_windows (display, META_LIST_DEFAULT);
++  for (s = windows; s; s = s->next)
++    if (meta_window_get_id (s->data) == id)
++      window = s->data;
++  g_slist_free (windows);
++
++  if (!window || window->unmanaging)
++    {
++      luma_borrow_output_v1_send_failed (resource, id_hi, id_lo,
++                                         LUMA_BORROW_OUTPUT_V1_FAILURE_NOT_FOUND);
++      return;
++    }
++  if (window->borrow)
++    {
++      luma_borrow_output_v1_send_failed (resource, id_hi, id_lo,
++                                         LUMA_BORROW_OUTPUT_V1_FAILURE_BUSY);
++      return;
++    }
++  if (window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND ||
++      window->is_layer_surface || window->type != META_WINDOW_NORMAL ||
++      meta_window_get_transient_for (window) ||
++      !META_IS_WAYLAND_XDG_TOPLEVEL (meta_window_get_wayland_surface (window)->role) ||
++      meta_wayland_client_get_identity (
++        wl_resource_get_client (meta_window_get_wayland_surface (window)->resource))->is_shell)
++    {
++      luma_borrow_output_v1_send_failed (resource, id_hi, id_lo,
++                                         LUMA_BORROW_OUTPUT_V1_FAILURE_REFUSED);
++      return;
++    }
++
++  bw = attach_window (output, window, NULL, LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL);
++  bw->width = CLAMP (width, 0, 32768);
++  bw->height = CLAMP (height, 0, 32768);
++  attach_existing_transients (bw);
++  meta_window_update_visibility (window);
++  g_object_notify (G_OBJECT (window), "skip-taskbar");
++  send_configure (bw);
++}
++
++static gboolean
++valid_mode (struct wl_resource *resource,
++            uint32_t            scale120,
++            uint32_t            refresh_mhz)
++{
++  if (scale120 >= 30 && scale120 <= 1200 &&
++      refresh_mhz >= 1000 && refresh_mhz <= 1000000)
++    return TRUE;
++  wl_resource_post_error (resource, LUMA_BORROW_MANAGER_V1_ERROR_INVALID_ARGUMENT,
++                          "mode %u %u", scale120, refresh_mhz);
++  return FALSE;
++}
++
++static void
++output_set_mode (struct wl_client   *client,
++                 struct wl_resource *resource,
++                 uint32_t            scale120,
++                 uint32_t            refresh_mhz)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++  GList *l;
++
++  if (!valid_mode (resource, scale120, refresh_mhz))
++    return;
++  output->scale = scale120 / 120.0;
++  output->refresh_rate = refresh_mhz / 1000.0f;
++  for (l = output->windows; l; l = l->next)
++    {
++      MetaBorrowWindow *bw = l->data;
++
++      if (bw->window)
++        set_surfaces_scale (bw->window);
++    }
++}
++
++static void
++emit_frame (MetaBorrowOutput *output)
++{
++  MetaWaylandCompositor *compositor = output->compositor;
++  int64_t now_us = g_get_monotonic_time ();
++  uint64_t now_s = now_us / G_USEC_PER_SEC;
++  g_autoptr (GList) surfaces = NULL;
++  GList *l;
++
++  for (l = output->windows; l; l = l->next)
++    {
++      MetaBorrowWindow *bw = l->data;
++
++      if (bw->window)
++        {
++          g_autoptr (GList) keys = g_hash_table_get_keys (bw->surfaces);
++
++          surfaces = g_list_concat (surfaces, g_steal_pointer (&keys));
++          surfaces = g_list_prepend (surfaces,
++                                     meta_window_get_wayland_surface (bw->window));
++        }
++    }
++
++  for (l = surfaces; l; l = l->next)
++    {
++      MetaWaylandSurface *surface = l->data;
++      MetaWaylandPresentationFeedback *feedback, *next;
++
++      if (!surface || !META_IS_WAYLAND_ACTOR_SURFACE (surface->role))
++        continue;
++      if (g_list_find (compositor->barrier_surfaces, surface))
++        {
++          compositor->barrier_surfaces =
++            g_list_remove (compositor->barrier_surfaces, surface);
++          meta_wayland_transaction_unblock_surface (surface);
++        }
++      meta_wayland_surface_flush_frame_callbacks (surface);
++      meta_wayland_actor_surface_emit_frame_callbacks (
++        META_WAYLAND_ACTOR_SURFACE (surface->role), now_us / 1000);
++      meta_wayland_compositor_remove_frame_callback_surface (compositor, surface);
++
++      wl_list_for_each_safe (feedback, next,
++                             &surface->presentation_time.feedback_list, link)
++        {
++          surface->presentation_time.sequence++;
++          wp_presentation_feedback_send_presented (
++            feedback->resource,
++            now_s >> 32, (uint32_t) now_s,
++            (uint32_t) (now_us % G_USEC_PER_SEC) * 1000,
++            (uint32_t) (1e9 / output->refresh_rate),
++            surface->presentation_time.sequence >> 32,
++            (uint32_t) surface->presentation_time.sequence, 0);
++          wl_resource_destroy (feedback->resource);
++        }
++    }
++}
++
++static void
++output_set_waiting (struct wl_client   *client,
++                    struct wl_resource *resource,
++                    uint32_t            waiting)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++  GList *l;
++
++  if (output->waiting == !!waiting)
++    return;
++  output->waiting = !!waiting;
++  if (waiting)
++    meta_borrow_seat_reset (output->seat);
++
++  for (l = output->windows; l; l = l->next)
++    {
++      MetaBorrowWindow *bw = l->data;
++      GHashTableIter iter;
++      BorrowSurface *bs;
++
++      if (!bw->window)
++        continue;
++      g_hash_table_iter_init (&iter, bw->surfaces);
++      while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &bs))
++        {
++          int i;
++
++          for (i = 0; i < MAX_SLOTS; i++)
++            bs->slots[i].busy = FALSE;
++          damage_surface_fully (bs);
++        }
++      send_configure (bw);
++      queue_export (bw);
++    }
++  if (!waiting)
++    emit_frame (output);
++}
++
++static void
++output_frame_done (struct wl_client   *client,
++                   struct wl_resource *resource)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++
++  if (!output->waiting)
++    emit_frame (output);
++}
++
++static void
++output_get_seat (struct wl_client   *client,
++                 struct wl_resource *resource,
++                 uint32_t            id)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++
++  meta_borrow_seat_add_resource (output->seat, client, id);
++}
++
++static const struct luma_borrow_output_v1_interface output_interface = {
++  output_destroy,
++  output_attach_window,
++  output_set_mode,
++  output_set_waiting,
++  output_frame_done,
++  output_get_seat,
++};
++
++static void
++output_resource_destroyed (struct wl_resource *resource)
++{
++  MetaBorrowOutput *output = wl_resource_get_user_data (resource);
++  MetaDisplay *display = meta_context_get_display (output->compositor->context);
++
++  while (output->windows)
++    {
++      MetaBorrowWindow *bw = output->windows->data;
++
++      wl_resource_destroy (bw->resource);
++    }
++  if (display)
++    g_clear_signal_handler (&output->window_created_id, display);
++  meta_borrow_seat_free (output->seat);
++  meta_borrow_active--;
++  g_free (output);
++}
++
++static void
++manager_destroy (struct wl_client   *client,
++                 struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static void
++manager_create_output (struct wl_client   *client,
++                       struct wl_resource *resource,
++                       uint32_t            id,
++                       uint32_t            scale120,
++                       uint32_t            refresh_mhz)
++{
++  MetaWaylandCompositor *compositor = wl_resource_get_user_data (resource);
++  MetaDisplay *display = meta_context_get_display (compositor->context);
++  MetaBorrowOutput *output;
++
++  if (!valid_mode (resource, scale120, refresh_mhz))
++    return;
++
++  output = g_new0 (MetaBorrowOutput, 1);
++  output->compositor = compositor;
++  output->scale = scale120 / 120.0;
++  output->refresh_rate = refresh_mhz / 1000.0f;
++  output->seat = meta_borrow_seat_new (output);
++  output->resource = wl_resource_create (client, &luma_borrow_output_v1_interface,
++                                         wl_resource_get_version (resource), id);
++  wl_resource_set_implementation (output->resource, &output_interface, output,
++                                  output_resource_destroyed);
++  output->window_created_id =
++    g_signal_connect (display, "window-created",
++                      G_CALLBACK (on_window_created), output);
++  meta_borrow_active++;
++}
++
++static const struct luma_borrow_manager_v1_interface manager_interface = {
++  manager_destroy,
++  manager_create_output,
++};
++
++static void
++bind_manager (struct wl_client *client,
++              void             *data,
++              uint32_t          version,
++              uint32_t          id)
++{
++  struct wl_resource *resource;
++
++  resource = wl_resource_create (client, &luma_borrow_manager_v1_interface,
++                                 version, id);
++  wl_resource_set_implementation (resource, &manager_interface, data, NULL);
++}
++
++/* luma-borrowd is installed setgid to a group nobody is a member of. The kernel
++ * reports that group for its end of the socket, and it keeps other programs of
++ * the same person from tracing it or loading code into it, which the path of
++ * the executable alone does not. */
++gboolean
++meta_borrow_client_allowed (MetaWaylandCompositor  *compositor,
++                            const struct wl_client *client)
++{
++  struct wl_client *c = (struct wl_client *) client;
++  g_autofree char *link = NULL;
++  g_autofree char *target = NULL;
++  struct group *group;
++  pid_t pid;
++  uid_t uid;
++  gid_t gid;
++
++  if (meta_context_get_unsafe_mode (compositor->context))
++    return TRUE;
++
++  wl_client_get_credentials (c, &pid, &uid, &gid);
++  group = getgrnam (BORROW_GROUP);
++  if (!group || group->gr_gid == 0 || gid != group->gr_gid || pid <= 0)
++    return FALSE;
++  link = g_strdup_printf ("/proc/%d/exe", pid);
++  target = g_file_read_link (link, NULL);
++  /* /proc/PID/exe of a process that is not dumpable cannot be read by us; the
++   * group is what counts, a readable path has to agree with it. */
++  return !target || g_str_equal (target, BORROW_BINARY);
++}
++
++static MetaWaylandAccess
++filter_client (const struct wl_client *client,
++               const struct wl_global *global,
++               gpointer                user_data)
++{
++  return meta_borrow_client_allowed (user_data, client)
++    ? META_WAYLAND_ACCESS_ALLOWED : META_WAYLAND_ACCESS_DENIED;
++}
++
++void
++meta_borrow_init (MetaWaylandCompositor *compositor)
++{
++  struct wl_global *global;
++
++  global = wl_global_create (compositor->wayland_display,
++                             &luma_borrow_manager_v1_interface, 1,
++                             compositor, bind_manager);
++  if (!global)
++    g_error ("Failed to register a global luma_borrow_manager_v1 object");
++  meta_wayland_filter_manager_add_global (
++    meta_wayland_compositor_get_filter_manager (compositor),
++    global, filter_client, compositor);
++}
+diff --git a/src/wayland/meta-borrow.h b/src/wayland/meta-borrow.h
+new file mode 100644
+index 0000000..1027522
+--- /dev/null
++++ b/src/wayland/meta-borrow.h
+@@ -0,0 +1,102 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <wayland-server.h>
++
++#include "core/window-private.h"
++#include "wayland/meta-wayland-types.h"
++
++/* Windows shown on another device (luma_borrow_host_v1). Every hook in the
++ * rest of Mutter tests meta_borrow_active first: it is zero until luma-borrowd
++ * creates an output, so nothing else runs for people who do not use it. */
++extern unsigned int meta_borrow_active;
++#define META_BORROW_ACTIVE() G_UNLIKELY (meta_borrow_active != 0)
++
++typedef enum
++{
++  META_BORROW_ASK_MOVE,
++  META_BORROW_ASK_RESIZE,
++  META_BORROW_ASK_MENU,
++  META_BORROW_ASK_MINIMIZE,
++  META_BORROW_ASK_MAXIMIZE,
++  META_BORROW_ASK_UNMAXIMIZE,
++  META_BORROW_ASK_FULLSCREEN,
++  META_BORROW_ASK_UNFULLSCREEN,
++  META_BORROW_ASK_TOGGLE_MAXIMIZE,
++} MetaBorrowAsk;
++
++typedef struct _MetaBorrowWindow MetaBorrowWindow;
++typedef struct _MetaBorrowOutput MetaBorrowOutput;
++typedef struct _MetaBorrowSeat MetaBorrowSeat;
++
++struct _MetaBorrowOutput
++{
++  MetaWaylandCompositor *compositor;
++  struct wl_resource *resource;
++  double scale;
++  float refresh_rate;
++  gboolean waiting;
++  GList *windows; /* MetaBorrowWindow, newest first */
++  MetaBorrowSeat *seat;
++  gulong window_created_id;
++};
++
++struct _MetaBorrowWindow
++{
++  MetaBorrowOutput *output;
++  MetaWindow *window; /* NULL once the application closed it */
++  struct wl_resource *resource;
++  MetaBorrowWindow *toplevel; /* itself for a toplevel */
++  unsigned int kind;
++  unsigned int states;
++  int width, height;
++  MtkRectangle work_area; /* relative to the toplevel */
++  MtkRectangle saved_rect;
++  GHashTable *surfaces; /* MetaWaylandSurface -> BorrowSurface */
++  GHashTable *seen;
++  guint export_id;
++  uint32_t frame;
++  gulong unmanaging_id;
++  gulong title_id;
++};
++
++void meta_borrow_init (MetaWaylandCompositor *compositor);
++
++/* The one place that says who may use the interface. */
++gboolean meta_borrow_client_allowed (MetaWaylandCompositor  *compositor,
++                                     const struct wl_client *client);
++
++double meta_borrow_get_scale (MetaWaylandSurface *surface);
++
++gboolean meta_borrow_surface_is_borrowed (MetaWaylandSurface *surface);
++
++void meta_borrow_surface_changed (MetaWaylandSurface *surface,
++                                  MtkRegion          *buffer_damage);
++
++void meta_borrow_window_fill_states (MetaWindow      *window,
++                                     struct wl_array *states);
++
++void meta_borrow_window_get_work_area (MetaWindow   *window,
++                                       MtkRectangle *work_area);
++
++gboolean meta_borrow_window_ask (MetaWindow    *window,
++                                 MetaBorrowAsk  what,
++                                 uint32_t       value);
++
++MetaBorrowWindow * meta_borrow_window_from_resource (struct wl_resource *resource);
+diff --git a/src/wayland/meta-wayland-cursor-shape.c b/src/wayland/meta-wayland-cursor-shape.c
+index 5fca218..a4918d3 100644
+--- a/src/wayland/meta-wayland-cursor-shape.c
++++ b/src/wayland/meta-wayland-cursor-shape.c
+@@ -20,6 +20,8 @@
+ 
+ #include "wayland/meta-wayland-cursor-shape.h"
+ 
++#include "wayland/meta-borrow-seat.h"
++
+ #include "core/window-private.h"
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-xdg-shell.h"
+@@ -181,6 +183,10 @@ cursor_shape_device_set_shape (struct wl_client                     *client,
+     {
+       MetaWaylandPointer *pointer = cursor_shape_device->pointer;
+ 
++      if (META_BORROW_ACTIVE () &&
++          meta_borrow_seat_set_cursor_shape (client, serial, shape))
++        return;
++
+       if (!meta_wayland_pointer_check_focus_serial (pointer, client, serial))
+         return;
+ 
+diff --git a/src/wayland/meta-wayland-data-device.c b/src/wayland/meta-wayland-data-device.c
+index bcaecce..ce7a51a 100644
+--- a/src/wayland/meta-wayland-data-device.c
++++ b/src/wayland/meta-wayland-data-device.c
+@@ -26,6 +26,8 @@
+ 
+ #include "wayland/meta-wayland-data-device.h"
+ 
++#include "wayland/meta-borrow-seat.h"
++
+ #include <glib.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -172,6 +174,9 @@ struct _MetaWaylandDragGrab {
+   MetaDataDragResult      compositor_result;
+ 
+   guint                   need_initial_focus : 1;
++
++  /* Luma: in drag_focus, for a drag in a borrowed window (no handler). */
++  float                   borrow_x, borrow_y;
+ };
+ 
+ static void
+@@ -241,6 +246,10 @@ meta_wayland_drag_grab_set_cursor (MetaWaylandDragGrab *drag_grab,
+     return;
+ #endif
+ 
++  /* The viewer draws the pointer of a drag in a borrowed window. */
++  if (!drag_grab->sprite)
++    return;
++
+   grab_actor = clutter_stage_get_grab_actor (stage);
+   clutter_actor_set_cursor_type (grab_actor, cursor_type);
+   clutter_sprite_invalidate_cursor (drag_grab->sprite);
+@@ -451,7 +460,8 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
+   MetaDisplay *display = display_from_data_device (data_device);
+   MetaCompositor *compositor = meta_display_get_compositor (display);
+ 
+-  meta_wayland_drag_grab_set_cursor (drag_grab, CLUTTER_CURSOR_DEFAULT);
++  if (drag_grab->handler)
++    meta_wayland_drag_grab_set_cursor (drag_grab, CLUTTER_CURSOR_DEFAULT);
+ 
+   if (META_IS_WAYLAND_DATA_SOURCE_COMPOSITOR (drag_grab->drag_data_source))
+     {
+@@ -490,9 +500,10 @@ data_device_end_drag_grab (MetaWaylandDragGrab *drag_grab)
+       input = meta_wayland_seat_get_input (data_device->seat);
+       meta_wayland_input_detach_event_handler (input, drag_grab->handler);
+       drag_grab->handler = NULL;
++
++      meta_dnd_wayland_handle_end_modal (compositor);
+     }
+ 
+-  meta_dnd_wayland_handle_end_modal (compositor);
+ 
+   g_free (drag_grab);
+ }
+@@ -982,6 +993,110 @@ meta_wayland_data_device_cancel_compositor_drag (MetaWaylandDataDevice *data_dev
+     drag_grab_cancel (drag_grab);
+ }
+ 
++/* Luma: a drag inside a borrowed window. The viewer draws its icon and moves
++ * it; only the client that started it can be a target. One drag at a time on
++ * the data device, from whichever side. */
++static void
++data_device_start_borrow_drag (MetaWaylandDataDevice *data_device,
++                               struct wl_client      *client,
++                               MetaBorrowSeat        *borrow_seat,
++                               MetaWaylandSurface    *surface,
++                               MetaWaylandDataSource *source)
++{
++  MetaWaylandSeat *seat = wl_container_of (data_device, seat, data_device);
++  g_autoptr (MetaSelectionSource) selection_source = NULL;
++  MetaWaylandDragGrab *drag_grab;
++
++  if (!source)
++    return;
++  if (data_device->current_grab ||
++      !meta_borrow_seat_start_drag (borrow_seat, client))
++    {
++      meta_wayland_data_source_cancel (source);
++      return;
++    }
++
++  selection_source = meta_selection_source_wayland_new (source);
++  set_selection_source (data_device, META_SELECTION_DND, selection_source);
++
++  data_device->current_grab = drag_grab = g_new0 (MetaWaylandDragGrab, 1);
++  drag_grab->drag_client = client;
++  drag_grab->seat = seat;
++  drag_grab->need_initial_focus = TRUE;
++  drag_grab->drag_origin = surface;
++  drag_grab->drag_origin_listener.notify = destroy_data_device_origin;
++  wl_resource_add_destroy_listener (surface->resource,
++                                    &drag_grab->drag_origin_listener);
++  meta_wayland_drag_grab_set_source (drag_grab, source);
++  meta_wayland_data_device_set_dnd_source (data_device, source);
++  data_source_update_user_dnd_action (source, 0);
++  meta_wayland_data_source_set_seat (source, seat);
++}
++
++void
++meta_wayland_data_device_borrow_drag_motion (MetaWaylandDataDevice *data_device,
++                                             MetaWaylandSurface    *surface,
++                                             float                  x,
++                                             float                  y,
++                                             uint32_t               time_ms)
++{
++  MetaWaylandDragGrab *drag_grab = data_device->current_grab;
++
++  if (!drag_grab)
++    return;
++  if (surface && wl_resource_get_client (surface->resource) != drag_grab->drag_client)
++    surface = NULL;
++  drag_grab->borrow_x = x;
++  drag_grab->borrow_y = y;
++  meta_wayland_drag_grab_set_focus (drag_grab, surface);
++  if (drag_grab->drag_focus && drag_grab->drag_focus_data_device)
++    wl_data_device_send_motion (drag_grab->drag_focus_data_device, time_ms,
++                                wl_fixed_from_double (x),
++                                wl_fixed_from_double (y));
++}
++
++void
++meta_wayland_data_device_borrow_drag_end (MetaWaylandDataDevice *data_device,
++                                          gboolean               drop)
++{
++  MetaWaylandDragGrab *drag_grab = data_device->current_grab;
++  MetaWaylandDataSource *source;
++
++  if (!drag_grab || drag_grab->handler)
++    return;
++  source = drag_grab->drag_data_source;
++  if (drop && drag_grab->drag_focus && source &&
++      meta_wayland_data_source_has_target (source) &&
++      meta_wayland_data_source_get_current_action (source))
++    {
++      meta_wayland_surface_drag_dest_drop (drag_grab->drag_focus);
++      if (!meta_wayland_data_source_get_drop_performed (source))
++        meta_wayland_data_source_notify_drop_performed (source);
++      meta_wayland_data_source_update_in_ask (source);
++    }
++  else
++    {
++      if (source)
++        meta_wayland_data_source_set_current_offer (source, NULL);
++      meta_wayland_data_device_set_dnd_source (data_device, NULL);
++      unset_selection_source (data_device, META_SELECTION_DND);
++    }
++  data_device_end_drag_grab (drag_grab);
++}
++
++void
++meta_wayland_data_device_borrow_send_selection (MetaWaylandDataDevice *data_device,
++                                                struct wl_client      *client)
++{
++  struct wl_resource *resource;
++
++  wl_resource_for_each (resource, &data_device->resource_list)
++    if (wl_resource_get_client (resource) == client)
++      wl_data_device_send_selection (resource,
++                                     create_and_send_clipboard_offer (data_device,
++                                                                      resource));
++}
++
+ static void
+ data_device_start_drag (struct wl_client  *client,
+                         struct wl_resource *resource,
+@@ -1004,6 +1119,16 @@ data_device_start_drag (struct wl_client  *client,
+   if (!surface)
+     return;
+ 
++  if (META_BORROW_ACTIVE () && meta_borrow_seat_for_serial (serial))
++    {
++      if (source_resource)
++        drag_source = wl_resource_get_user_data (source_resource);
++      data_device_start_borrow_drag (data_device, client,
++                                     meta_borrow_seat_for_serial (serial),
++                                     surface, drag_source);
++      return;
++    }
++
+   if (!meta_wayland_seat_get_grab_info (seat,
+                                         surface,
+                                         serial,
+@@ -1088,6 +1213,17 @@ meta_wayland_drag_dest_focus_in (MetaWaylandDataDevice *data_device,
+       wl_data_offer_send_source_actions (resource, source_actions);
+     }
+ 
++  if (!grab->sprite)
++    {
++      wl_data_device_send_enter (grab->drag_focus_data_device,
++                                 wl_display_next_serial (display),
++                                 surface->resource,
++                                 wl_fixed_from_double (grab->borrow_x),
++                                 wl_fixed_from_double (grab->borrow_y),
++                                 resource);
++      return;
++    }
++
+   clutter_seat_query_state (data_device->seat->clutter_seat,
+                             grab->sprite,
+                             &pos, NULL);
+@@ -1268,7 +1404,9 @@ data_device_set_selection (struct wl_client   *client,
+         }
+     }
+ 
+-  if (wl_resource_get_client (resource) != data_device->focus_client)
++  if (wl_resource_get_client (resource) != data_device->focus_client &&
++      !(META_BORROW_ACTIVE () &&
++        meta_borrow_seat_has_keyboard (wl_resource_get_client (resource))))
+     {
+       if (source)
+         meta_wayland_data_source_cancel (source);
+@@ -1306,6 +1444,19 @@ owner_changed_cb (MetaSelection         *selection,
+ {
+   struct wl_resource *data_device_resource;
+ 
++  if (META_BORROW_ACTIVE () && selection_type == META_SELECTION_CLIPBOARD)
++    {
++      wl_resource_for_each (data_device_resource, &data_device->resource_list)
++        {
++          if (meta_borrow_seat_has_keyboard (wl_resource_get_client (data_device_resource)))
++            wl_data_device_send_selection (
++              data_device_resource,
++              new_owner ? create_and_send_clipboard_offer (data_device,
++                                                           data_device_resource)
++                        : NULL);
++        }
++    }
++
+   if (!data_device->focus_client)
+     return;
+ 
+diff --git a/src/wayland/meta-wayland-data-device.h b/src/wayland/meta-wayland-data-device.h
+index ed3a3f3..5145b41 100644
+--- a/src/wayland/meta-wayland-data-device.h
++++ b/src/wayland/meta-wayland-data-device.h
+@@ -58,6 +58,18 @@ void meta_wayland_data_device_init (MetaWaylandDataDevice *data_device,
+ 
+ MetaWaylandSeat * meta_wayland_data_device_get_seat (MetaWaylandDataDevice *data_device);
+ 
++void meta_wayland_data_device_borrow_drag_motion (MetaWaylandDataDevice *data_device,
++                                                  MetaWaylandSurface    *surface,
++                                                  float                  x,
++                                                  float                  y,
++                                                  uint32_t               time_ms);
++
++void meta_wayland_data_device_borrow_drag_end (MetaWaylandDataDevice *data_device,
++                                               gboolean               drop);
++
++void meta_wayland_data_device_borrow_send_selection (MetaWaylandDataDevice *data_device,
++                                                     struct wl_client      *client);
++
+ void meta_wayland_data_device_set_focus (MetaWaylandDataDevice *data_device,
+                                          MetaWaylandSurface    *surface);
+ 
+diff --git a/src/wayland/meta-wayland-fractional-scale.c b/src/wayland/meta-wayland-fractional-scale.c
+index 9a19775..ddfea3c 100644
+--- a/src/wayland/meta-wayland-fractional-scale.c
++++ b/src/wayland/meta-wayland-fractional-scale.c
+@@ -20,6 +20,8 @@
+ 
+ #include "config.h"
+ 
++#include "wayland/meta-borrow.h"
++
+ #include "meta-wayland-fractional-scale.h"
+ 
+ #include <glib.h>
+@@ -105,6 +107,13 @@ wp_fractional_scale_manager_get_fractional_scale (struct wl_client   *client,
+                       G_CALLBACK (on_surface_destroyed),
+                       NULL);
+ 
++  if (META_BORROW_ACTIVE () && meta_borrow_get_scale (surface) > 0.0)
++    {
++      meta_wayland_fractional_scale_maybe_send_preferred_scale (
++        surface, meta_borrow_get_scale (surface));
++      return;
++    }
++
+   logical_monitor = meta_wayland_surface_get_preferred_scale_monitor (surface);
+   if (logical_monitor)
+     {
+diff --git a/src/wayland/meta-wayland-gtk-shell.c b/src/wayland/meta-wayland-gtk-shell.c
+index 051e689..145eac0 100644
+--- a/src/wayland/meta-wayland-gtk-shell.c
++++ b/src/wayland/meta-wayland-gtk-shell.c
+@@ -22,6 +22,8 @@
+ 
+ #include "wayland/meta-wayland-gtk-shell.h"
+ 
++#include "wayland/meta-borrow.h"
++
+ #include "core/bell.h"
+ #include "core/window-private.h"
+ #include "wayland/meta-wayland-private.h"
+@@ -233,6 +235,15 @@ gtk_surface_titlebar_gesture (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      if (gesture == GTK_SURFACE1_GESTURE_DOUBLE_CLICK)
++        meta_borrow_window_ask (window, META_BORROW_ASK_TOGGLE_MAXIMIZE, 0);
++      else if (gesture == GTK_SURFACE1_GESTURE_RIGHT_CLICK)
++        meta_borrow_window_ask (window, META_BORROW_ASK_MENU, 0);
++      return;
++    }
++
+   if (!meta_wayland_seat_get_grab_info (seat, surface, serial, FALSE,
+                                         NULL, &x, &y))
+     return;
+diff --git a/src/wayland/meta-wayland-keyboard.c b/src/wayland/meta-wayland-keyboard.c
+index f5d2b78..8b9f78f 100644
+--- a/src/wayland/meta-wayland-keyboard.c
++++ b/src/wayland/meta-wayland-keyboard.c
+@@ -45,6 +45,8 @@
+ 
+ #include "config.h"
+ 
++#include "wayland/meta-borrow-seat.h"
++
+ #include <errno.h>
+ #include <glib.h>
+ #include <stdlib.h>
+@@ -187,6 +189,10 @@ send_keymap (MetaWaylandKeyboard *keyboard,
+   size_t size;
+   MtkAnonymousFileMapmode mapmode;
+ 
++  /* Luma: a client with a borrowed window on a computer without a keyboard. */
++  if (!xkb_info->keymap_rofile)
++    return;
++
+   if (wl_resource_get_version (resource) < 7)
+     mapmode = MTK_ANONYMOUS_FILE_MAPMODE_SHARED;
+   else
+@@ -214,7 +220,13 @@ inform_clients_of_new_keymap (MetaWaylandKeyboard *keyboard)
+   struct wl_resource *keyboard_resource;
+ 
+   wl_resource_for_each (keyboard_resource, &keyboard->resource_list)
+-    send_keymap (keyboard, keyboard_resource);
++    {
++      /* A borrowed window keeps the viewer's layout. */
++      if (META_BORROW_ACTIVE () &&
++          meta_borrow_seat_has_keyboard (wl_resource_get_client (keyboard_resource)))
++        continue;
++      send_keymap (keyboard, keyboard_resource);
++    }
+   wl_resource_for_each (keyboard_resource, &keyboard->focus_resource_list)
+     send_keymap (keyboard, keyboard_resource);
+ }
+@@ -721,6 +733,9 @@ gboolean
+ meta_wayland_keyboard_handle_event (MetaWaylandKeyboard   *keyboard,
+                                     const ClutterKeyEvent *event)
+ {
++  if (META_BORROW_ACTIVE ())
++    meta_borrow_seat_local_keyboard (keyboard);
++
+ #ifdef WITH_VERBOSE_MODE
+   gboolean is_press =
+     clutter_event_type ((ClutterEvent *) event) == CLUTTER_KEY_PRESS;
+@@ -1463,7 +1478,8 @@ meta_wayland_keyboard_create_new_resource (MetaWaylandKeyboard *keyboard,
+ 
+   send_keymap (keyboard, resource);
+ 
+-  notify_key_repeat_for_resource (keyboard, resource);
++  if (keyboard->settings)
++    notify_key_repeat_for_resource (keyboard, resource);
+ 
+   if (keyboard->focus_surface &&
+       wl_resource_get_client (keyboard->focus_surface->resource) == client)
+@@ -1479,6 +1495,9 @@ meta_wayland_keyboard_create_new_resource (MetaWaylandKeyboard *keyboard,
+ 
+       if (keyboard->pointer_modifiers.client == client)
+         keyboard->pointer_modifiers.sent = FALSE;
++
++      if (META_BORROW_ACTIVE ())
++        meta_borrow_seat_keyboard_created (client, resource);
+     }
+ }
+ 
+@@ -1551,3 +1570,26 @@ meta_wayland_keyboard_get_focus_surface (MetaWaylandKeyboard *keyboard)
+ {
+   return keyboard->focus_surface;
+ }
++
++struct wl_list *
++meta_wayland_keyboard_get_resource_list (MetaWaylandKeyboard *keyboard,
++                                         gboolean             focused)
++{
++  return focused ? &keyboard->focus_resource_list : &keyboard->resource_list;
++}
++
++void
++meta_wayland_keyboard_send_keymap_to_client (MetaWaylandKeyboard *keyboard,
++                                             struct wl_client    *client)
++{
++  struct wl_resource *resource;
++  int i;
++
++  if (!keyboard->xkb_info.keymap_rofile)
++    return;
++  for (i = 0; i < 2; i++)
++    wl_resource_for_each (resource,
++                          meta_wayland_keyboard_get_resource_list (keyboard, i))
++      if (wl_resource_get_client (resource) == client)
++        send_keymap (keyboard, resource);
++}
+diff --git a/src/wayland/meta-wayland-keyboard.h b/src/wayland/meta-wayland-keyboard.h
+index 52c1a47..7db4376 100644
+--- a/src/wayland/meta-wayland-keyboard.h
++++ b/src/wayland/meta-wayland-keyboard.h
+@@ -90,6 +90,12 @@ void meta_wayland_keyboard_create_new_resource (MetaWaylandKeyboard *keyboard,
+                                                 struct wl_resource  *seat_resource,
+                                                 uint32_t id);
+ 
++struct wl_list * meta_wayland_keyboard_get_resource_list (MetaWaylandKeyboard *keyboard,
++                                                          gboolean             focused);
++
++void meta_wayland_keyboard_send_keymap_to_client (MetaWaylandKeyboard *keyboard,
++                                                  struct wl_client    *client);
++
+ gboolean meta_wayland_keyboard_can_grab_surface (MetaWaylandKeyboard *keyboard,
+                                                  MetaWaylandSurface  *surface,
+                                                  uint32_t             serial);
+diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
+index 355a028..5bf933f 100644
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -59,6 +59,8 @@
+ #include "wayland/meta-wayland-cursor-surface.h"
+ #include "wayland/meta-wayland-data-device.h"
+ #include "wayland/meta-wayland-pointer.h"
++
++#include "wayland/meta-borrow-seat.h"
+ #include "wayland/meta-wayland-popup.h"
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-seat.h"
+@@ -1021,6 +1023,9 @@ gboolean
+ meta_wayland_pointer_handle_event (MetaWaylandPointer *pointer,
+                                    const ClutterEvent *event)
+ {
++  if (META_BORROW_ACTIVE ())
++    meta_borrow_seat_local_pointer (pointer);
++
+   if (pointer->focus_client)
+     sync_pointer_modifiers (pointer, event);
+ 
+@@ -1370,6 +1375,11 @@ pointer_set_cursor (struct wl_client *client,
+   if (!pointer)
+     return;
+ 
++  /* A cursor surface has no name; the viewer shows its own arrow for it. */
++  if (META_BORROW_ACTIVE () &&
++      meta_borrow_seat_set_cursor_shape (client, serial, surface_resource ? 1 : 0))
++    return;
++
+   if (!meta_wayland_pointer_check_focus_serial (pointer, client, serial))
+     return;
+ 
+@@ -1468,6 +1478,9 @@ meta_wayland_pointer_create_new_resource (MetaWaylandPointer *pointer,
+                                        pointer->focus_surface);
+       meta_wayland_pointer_send_frame (pointer, resource);
+     }
++
++  if (META_BORROW_ACTIVE ())
++    meta_borrow_seat_pointer_created (client, resource);
+ }
+ 
+ static gboolean
+diff --git a/src/wayland/meta-wayland-popup.c b/src/wayland/meta-wayland-popup.c
+index 288b577..efbd1fd 100644
+--- a/src/wayland/meta-wayland-popup.c
++++ b/src/wayland/meta-wayland-popup.c
+@@ -44,6 +44,8 @@
+ 
+ #include "wayland/meta-wayland-popup.h"
+ 
++#include "wayland/meta-borrow-seat.h"
++
+ #include "wayland/meta-wayland-pointer.h"
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-surface-private.h"
+@@ -58,6 +60,9 @@ struct _MetaWaylandPopupGrab
+ 
+   MetaWaylandClient      *grab_client;
+   struct wl_list          all_popups;
++
++  /* Luma: opened by a viewer's input; the seat of this computer is free. */
++  MetaBorrowSeat         *borrow_seat;
+ };
+ 
+ struct _MetaWaylandPopup
+@@ -67,7 +72,6 @@ struct _MetaWaylandPopup
+   struct wl_list link;
+ };
+ 
+-static void meta_wayland_popup_grab_finish (MetaWaylandPopupGrab *grab);
+ 
+ static void
+ meta_wayland_popup_surface_default_init (MetaWaylandPopupSurfaceInterface *iface)
+@@ -201,6 +205,17 @@ meta_wayland_popup_grab_create (MetaWaylandSeat         *seat,
+   g_set_object (&grab->grab_client, meta_wayland_surface_get_client (surface));
+   wl_list_init (&grab->all_popups);
+ 
++  if (META_BORROW_ACTIVE () && surface->resource)
++    {
++      MetaWindow *window = meta_wayland_surface_get_window (surface);
++
++      if (window && window->borrow)
++        {
++          grab->borrow_seat = window->borrow->output->seat;
++          return grab;
++        }
++    }
++
+   grab->handler =
+     meta_wayland_input_attach_event_handler (input,
+                                              &popup_event_interface,
+@@ -239,6 +254,9 @@ meta_wayland_popup_grab_destroy (MetaWaylandPopupGrab *grab)
+       grab->handler = NULL;
+     }
+ 
++  if (grab->borrow_seat)
++    meta_borrow_seat_popups_changed (grab->borrow_seat, NULL);
++
+   g_clear_object (&grab->grab_client);
+   g_free (grab);
+ }
+@@ -281,6 +299,12 @@ meta_wayland_popup_grab_repick_keyboard_focus (MetaWaylandPopupGrab *popup_grab)
+   ClutterKeyFocus *key_focus;
+   MetaWaylandInput *input;
+ 
++  if (popup_grab->borrow_seat)
++    {
++      meta_borrow_seat_popups_changed (popup_grab->borrow_seat, popup_grab);
++      return;
++    }
++
+   input = meta_wayland_seat_get_input (seat);
+   key_focus = clutter_backend_get_key_focus (clutter_backend, stage);
+   meta_wayland_input_invalidate_focus (input, CLUTTER_FOCUS (key_focus));
+diff --git a/src/wayland/meta-wayland-popup.h b/src/wayland/meta-wayland-popup.h
+index a5b7e31..6472fc6 100644
+--- a/src/wayland/meta-wayland-popup.h
++++ b/src/wayland/meta-wayland-popup.h
+@@ -46,6 +46,8 @@ MetaWaylandPopupGrab *meta_wayland_popup_grab_create (MetaWaylandSeat         *s
+ 
+ void meta_wayland_popup_grab_destroy (MetaWaylandPopupGrab *grab);
+ 
++void meta_wayland_popup_grab_finish (MetaWaylandPopupGrab *grab);
++
+ gboolean meta_wayland_popup_grab_has_popups (MetaWaylandPopupGrab *grab);
+ 
+ MetaWaylandSurface *meta_wayland_popup_grab_get_top_popup (MetaWaylandPopupGrab *grab);
+diff --git a/src/wayland/meta-wayland-seat.c b/src/wayland/meta-wayland-seat.c
+index 2034446..434bd47 100644
+--- a/src/wayland/meta-wayland-seat.c
++++ b/src/wayland/meta-wayland-seat.c
+@@ -21,6 +21,8 @@
+ 
+ #include "wayland/meta-wayland-seat.h"
+ 
++#include "wayland/meta-borrow-seat.h"
++
+ #include "wayland/meta-wayland-data-device.h"
+ #include "wayland/meta-wayland-private.h"
+ #include "wayland/meta-wayland-tablet-seat.h"
+@@ -610,6 +612,11 @@ meta_wayland_seat_get_grab_info (MetaWaylandSeat       *seat,
+                                  float                 *x,
+                                  float                 *y)
+ {
++  /* Only for activation tokens: what needs a sprite is asked of the viewer. */
++  if (META_BORROW_ACTIVE () && !sprite_out && !x && !y &&
++      meta_borrow_seat_for_serial (serial))
++    return TRUE;
++
+   if (meta_wayland_seat_has_touch (seat))
+     {
+       ClutterEventSequence *sequence;
+@@ -649,6 +656,9 @@ gboolean
+ meta_wayland_seat_can_popup (MetaWaylandSeat *seat,
+                              uint32_t         serial)
+ {
++  if (META_BORROW_ACTIVE () && meta_borrow_seat_for_serial (serial))
++    return TRUE;
++
+   return (meta_wayland_pointer_can_popup (seat->pointer, serial) ||
+           meta_wayland_keyboard_can_popup (seat->keyboard, serial) ||
+           meta_wayland_touch_can_popup (seat->touch, serial) ||
+@@ -764,3 +774,27 @@ meta_wayland_seat_get_cursor (MetaWaylandSeat *seat,
+   else
+     return NULL;
+ }
++
++/* Luma: a borrowed window has the viewer's pointer, keyboard and touchscreen,
++ * whatever this computer has. */
++void
++meta_wayland_seat_borrow_capabilities (MetaWaylandSeat  *seat,
++                                       struct wl_client *client,
++                                       gboolean          borrowed)
++{
++  struct wl_resource *resource;
++  uint32_t all = (WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD |
++                  WL_SEAT_CAPABILITY_TOUCH);
++
++  if ((seat->capabilities & all) == all)
++    return;
++
++  if (!meta_wayland_seat_has_touch (seat))
++    meta_wayland_touch_ensure_resource_list (seat->touch);
++  wl_resource_for_each (resource, &seat->base_resource_list)
++    {
++      if (wl_resource_get_client (resource) == client)
++        wl_seat_send_capabilities (resource,
++                                   seat->capabilities | (borrowed ? all : 0));
++    }
++}
+diff --git a/src/wayland/meta-wayland-seat.h b/src/wayland/meta-wayland-seat.h
+index f7eee88..5f758df 100644
+--- a/src/wayland/meta-wayland-seat.h
++++ b/src/wayland/meta-wayland-seat.h
+@@ -100,6 +100,10 @@ gboolean meta_wayland_seat_has_pointer (MetaWaylandSeat *seat);
+ 
+ gboolean meta_wayland_seat_has_touch (MetaWaylandSeat *seat);
+ 
++void meta_wayland_seat_borrow_capabilities (MetaWaylandSeat  *seat,
++                                            struct wl_client *client,
++                                            gboolean          borrowed);
++
+ MetaWaylandCompositor * meta_wayland_seat_get_compositor (MetaWaylandSeat *seat);
+ 
+ MetaWaylandInput * meta_wayland_seat_get_input (MetaWaylandSeat *seat);
+diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
+index 512ca65..d55e277 100644
+--- a/src/wayland/meta-wayland-surface.c
++++ b/src/wayland/meta-wayland-surface.c
+@@ -22,6 +22,8 @@
+ 
+ #include "wayland/meta-wayland-surface-private.h"
+ 
++#include "wayland/meta-borrow.h"
++
+ #include <gobject/gvaluecollector.h>
+ #include <wayland-server.h>
+ 
+@@ -1115,6 +1117,9 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
+ 
+   if (surface->role)
+     meta_wayland_surface_role_post_apply_state (surface->role, state);
++
++  if (META_BORROW_ACTIVE ())
++    meta_borrow_surface_changed (surface, had_damage ? state->buffer_damage : NULL);
+ }
+ 
+ MetaWaylandSurfaceState *
+@@ -2733,11 +2738,15 @@ committed_state_handle_preferred_scale_monitor (MetaWaylandSurface *surface)
+   if (!surface->resource)
+     return;
+ 
+-  logical_monitor = meta_wayland_surface_get_preferred_scale_monitor (surface);
+-  if (!logical_monitor)
+-    return;
++  scale = META_BORROW_ACTIVE () ? meta_borrow_get_scale (surface) : 0.0;
++  if (scale == 0.0)
++    {
++      logical_monitor = meta_wayland_surface_get_preferred_scale_monitor (surface);
++      if (!logical_monitor)
++        return;
+ 
+-  scale = meta_logical_monitor_get_scale (logical_monitor);
++      scale = meta_logical_monitor_get_scale (logical_monitor);
++    }
+   meta_wayland_fractional_scale_maybe_send_preferred_scale (surface, scale);
+ 
+   if (wl_resource_get_version (surface->resource) >=
+diff --git a/src/wayland/meta-wayland-touch.c b/src/wayland/meta-wayland-touch.c
+index 3d6ccde..b804aa1 100644
+--- a/src/wayland/meta-wayland-touch.c
++++ b/src/wayland/meta-wayland-touch.c
+@@ -591,6 +591,22 @@ meta_wayland_touch_cancel (MetaWaylandTouch *touch)
+   g_list_free (surfaces);
+ }
+ 
++/* Luma: a borrowed window can have a touchscreen when this computer has none,
++ * so the list may be in use before the touchscreen is. */
++void
++meta_wayland_touch_ensure_resource_list (MetaWaylandTouch *touch)
++{
++  if (!touch->resource_list.next)
++    wl_list_init (&touch->resource_list);
++}
++
++struct wl_list *
++meta_wayland_touch_get_resource_list (MetaWaylandTouch *touch)
++{
++  meta_wayland_touch_ensure_resource_list (touch);
++  return &touch->resource_list;
++}
++
+ void
+ meta_wayland_touch_enable (MetaWaylandTouch *touch)
+ {
+@@ -601,7 +617,7 @@ meta_wayland_touch_enable (MetaWaylandTouch *touch)
+ 
+   touch->latest_touch_down_serial = 0;
+ 
+-  wl_list_init (&touch->resource_list);
++  meta_wayland_touch_ensure_resource_list (touch);
+ }
+ 
+ void
+diff --git a/src/wayland/meta-wayland-touch.h b/src/wayland/meta-wayland-touch.h
+index 77281e5..b9ceea6 100644
+--- a/src/wayland/meta-wayland-touch.h
++++ b/src/wayland/meta-wayland-touch.h
+@@ -49,6 +49,10 @@ struct _MetaWaylandTouch
+ 
+ void meta_wayland_touch_enable (MetaWaylandTouch *touch);
+ 
++void meta_wayland_touch_ensure_resource_list (MetaWaylandTouch *touch);
++
++struct wl_list * meta_wayland_touch_get_resource_list (MetaWaylandTouch *touch);
++
+ void meta_wayland_touch_disable (MetaWaylandTouch *touch);
+ 
+ void meta_wayland_touch_update (MetaWaylandTouch   *touch,
+diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
+index 1301861..cf2c312 100644
+--- a/src/wayland/meta-wayland-xdg-shell.c
++++ b/src/wayland/meta-wayland-xdg-shell.c
+@@ -23,6 +23,8 @@
+ 
+ #include "wayland/meta-wayland-xdg-shell.h"
+ 
++#include "wayland/meta-borrow.h"
++
+ #include "backends/meta-logical-monitor-private.h"
+ #include "compositor/compositor-private.h"
+ #include "core/boxes-private.h"
+@@ -312,6 +314,12 @@ xdg_toplevel_show_window_menu (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_MENU, 0);
++      return;
++    }
++
+   if (!meta_wayland_seat_get_grab_info (seat, surface, serial, FALSE,
+                                         NULL, NULL, NULL))
+     return;
+@@ -338,6 +346,12 @@ xdg_toplevel_move (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_MOVE, 0);
++      return;
++    }
++
+   if (!meta_wayland_seat_get_grab_info (seat, surface, serial, TRUE,
+                                         &sprite, &x, &y))
+     return;
+@@ -387,6 +401,12 @@ xdg_toplevel_resize (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_RESIZE, edges);
++      return;
++    }
++
+   if (!window->has_resize_func)
+     return;
+ 
+@@ -475,6 +495,12 @@ xdg_toplevel_set_maximized (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_MAXIMIZE, 0);
++      return;
++    }
++
+   meta_window_maximize (window);
+ }
+ 
+@@ -489,6 +515,12 @@ xdg_toplevel_unset_maximized (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_UNMAXIMIZE, 0);
++      return;
++    }
++
+   meta_window_unmaximize (window);
+ }
+ 
+@@ -504,6 +536,12 @@ xdg_toplevel_set_fullscreen (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_FULLSCREEN, 0);
++      return;
++    }
++
+   if (output_resource)
+     {
+       MetaWaylandOutput *wayland_output;
+@@ -536,6 +574,12 @@ xdg_toplevel_unset_fullscreen (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_UNFULLSCREEN, 0);
++      return;
++    }
++
+   meta_window_set_client_fullscreen (window, FALSE);
+   meta_window_unmake_fullscreen (window);
+ }
+@@ -551,6 +595,12 @@ xdg_toplevel_set_minimized (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_ask (window, META_BORROW_ASK_MINIMIZE, 0);
++      return;
++    }
++
+   meta_window_minimize (window);
+ }
+ 
+@@ -723,6 +773,12 @@ fill_states (MetaWaylandXdgToplevel         *xdg_toplevel,
+   MetaWindow *window = meta_wayland_surface_get_window (surface);
+   MetaWindowDrag *window_drag;
+ 
++  if (G_UNLIKELY (window->borrow))
++    {
++      meta_borrow_window_fill_states (window, states);
++      return;
++    }
++
+   window_drag =
+     meta_compositor_get_current_window_drag (window->display->compositor);
+ 
+diff --git a/src/wayland/meta-wayland.c b/src/wayland/meta-wayland.c
+index 6751340..3f754ea 100644
+--- a/src/wayland/meta-wayland.c
++++ b/src/wayland/meta-wayland.c
+@@ -67,6 +67,7 @@
+ #include "wayland/meta-wayland-tablet-manager.h"
+ #include "wayland/meta-wayland-transaction.h"
+ #include "wayland/meta-wayland-window-capture.h"
++#include "wayland/meta-borrow.h"
+ #include "wayland/meta-wayland-window-shape.h"
+ #include "wayland/meta-wayland-xdg-dialog.h"
+ #include "wayland/meta-wayland-xdg-foreign.h"
+@@ -206,6 +207,9 @@ emit_frame_callbacks_for_stage_view (MetaWaylandCompositor *compositor,
+ 
+       l = l->next;
+ 
++      if (META_BORROW_ACTIVE () && meta_borrow_surface_is_borrowed (surface))
++        continue;
++
+       actor = meta_wayland_surface_get_actor (surface);
+       if (!actor)
+         continue;
+@@ -411,6 +415,9 @@ clear_barrier_for_stage_view_surfaces (MetaWaylandCompositor *compositor,
+ 
+       l = l->next;
+ 
++      if (META_BORROW_ACTIVE () && meta_borrow_surface_is_borrowed (surface))
++        continue;
++
+       /* If the surface is not visible, the fifo condition should be
+        * unblocked, even if it wasn't on this stage view */
+       actor = meta_wayland_surface_get_actor (surface);
+@@ -1102,6 +1109,7 @@ meta_wayland_compositor_new (MetaContext *context)
+   meta_wayland_xdg_toplevel_tag_init (compositor);
+   meta_wayland_init_window_shape (compositor);
+   meta_wayland_init_window_capture (compositor);
++  meta_borrow_init (compositor);
+ #ifdef HAVE_NATIVE_BACKEND
+   meta_wayland_drm_lease_manager_init (compositor);
+ #endif
