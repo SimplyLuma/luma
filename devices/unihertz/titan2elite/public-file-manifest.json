@@ -11,8 +11,8 @@
   },
   {
     "path": "THIRD-PARTY-SOURCES.md",
-    "sha256": "7988b9f224ebc50e4e593beb5875f027e5cc1e342201d51e89bfb809445f7bff",
-    "bytes": 48094
+    "sha256": "415337f11b2ef823cd8f739f1e945d9050d2143b138a98711e716e25f4e16919",
+    "bytes": 48087
   },
   {
     "path": "config/mobile/fp6-audio.env",
@@ -41,13 +41,13 @@
   },
   {
     "path": "config/mobile/titan2e-kernel-source.json",
-    "sha256": "68d0c4be723460475dd8f701ea1e6f84691b6cde4ca6316497100ca927a84a06",
-    "bytes": 2263
+    "sha256": "e08bca9044ebb1817f755c1f0805da1ce69ea647426b7164899ab3bf2008aa26",
+    "bytes": 2394
   },
   {
     "path": "config/mobile/titan2e-kernel.config",
-    "sha256": "81b679928aeaa17adb82f5fdc372ddcbbcad61e58aa4bde3ac4b79425b476441",
-    "bytes": 220046
+    "sha256": "65afebbc77a3fa140357c49b2b91d55b2b1bc56faf9843df853282d05b9698a2",
+    "bytes": 221479
   },
   {
     "path": "config/mobile/titan2e/fedora-baseline.json",
@@ -76,18 +76,18 @@
   },
   {
     "path": "devices/unihertz/titan2elite/README.md",
-    "sha256": "b162293bef5dbdaafa9d3bf8692b76f726f6ba94a3ac00a3a91af7deea3eaf92",
-    "bytes": 13545
+    "sha256": "e095ffe3d90e195aea4157721629528db30a78534cc349e77a6642cb5af0de57",
+    "bytes": 13660
   },
   {
     "path": "devices/unihertz/titan2elite/boot.toml",
-    "sha256": "d5db9eddfe25bd905bb21112585451c79374dd9d0192cfa776db169a37373e87",
-    "bytes": 1164
+    "sha256": "fe979705a7d4b7de174df01d94fb000631a85dcfacfb039dbd12a35a13aa1749",
+    "bytes": 1196
   },
   {
     "path": "devices/unihertz/titan2elite/device.toml",
-    "sha256": "5bff201a6a6f97d525b97ec9a86e5c8db06645e6690a0dd2cf868f161378ebbe",
-    "bytes": 1705
+    "sha256": "8954a99b4b483c3e7859441f20a2117b0972866c46f86dd3b031918ae34035b1",
+    "bytes": 1715
   },
   {
     "path": "devices/unihertz/titan2elite/firmware.manifest",
@@ -96,13 +96,13 @@
   },
   {
     "path": "devices/unihertz/titan2elite/source-pins.json",
-    "sha256": "178963c7ddc417d1fdb3f167b41669c89dcf1b69075f48bca33b93830a4fc50c",
-    "bytes": 4184
+    "sha256": "7936ba172615ecdeca2774a1354da1c80876661eac2612f5ce1d7d87ca19e213",
+    "bytes": 4141
   },
   {
     "path": "devices/unihertz/titan2elite/tests/test_unihertz_titan2elite.py",
-    "sha256": "6047fab080d17a9c18ead44423334e9865af124c5b0c969bf20bf2b018314705",
-    "bytes": 9921
+    "sha256": "f460b69011b72fb001206ccf08a9cdea84537ad5748a5d973040b3da6884371d",
+    "bytes": 9933
   },
   {
     "path": "docs/devices.md",
@@ -10511,8 +10511,8 @@
   },
   {
     "path": "patches/linux-mt6878/README.md",
-    "sha256": "52a5d819068e31e80a28844823a6b399e369052c88a08e265c0b8c78ff445d39",
-    "bytes": 3257
+    "sha256": "43c8fda17f7cb5938e4a032f8cce67966fd31375204c31a33c454fef647eb22c",
+    "bytes": 3435
   },
   {
     "path": "patches/lpac/0004-profile-management-protected-selectors.patch",
@@ -10676,8 +10676,8 @@
   },
   {
     "path": "scripts/packages/build-titan2e-kernel.sh",
-    "sha256": "87fa954a40d7792cc876462a3cdc791fe5c82ef40f2e406046aacf2af1d771c5",
-    "bytes": 6809
+    "sha256": "6d68344f4d871f73b3efe08e56bac9cfe7c99be92ecd9761c4c1df4b912ee55b",
+    "bytes": 6645
   },
   {
     "path": "scripts/packages/check-rpm-modes.sh",
@@ -11211,8 +11211,8 @@
   },
   {
     "path": "third-party-source-register.json",
-    "sha256": "9fc592069a0803697f55cace94c30ce394f0b92520c5500e5097cc3e8fa89692",
-    "bytes": 395294
+    "sha256": "9a55259f33342156dfd469b7cb8302b4951d9bc9ff681f498a75af042dd5c71f",
+    "bytes": 395285
   },
   {
     "path": "tools/check-devices.py",

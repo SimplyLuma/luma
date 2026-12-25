@@ -20,8 +20,8 @@ trap 'printf "Kernel workspace retained: %s\n" "$work" >&2' ERR
 eval "$(python3 - "$repo_root/config/mobile/titan2e-kernel-source.json" <<'PY'
 import json, shlex, sys
 c = json.load(open(sys.argv[1]))
-v = {k: c[k] for k in ('repository', 'commit', 'patches', 'config', 'dtb', 'boot_partition_size')}
-# Bumped when only the config changes: the patch series sets the release date.
+v = {k: c[k] for k in ('repository', 'commit', 'config', 'cmdline', 'dtb', 'boot_partition_size')}
+# Bumped when only the config changes: the commit sets the release date.
 v['config_release'] = c.get('config_release', 1)
 bb = c['initramfs']['busybox']
 v.update(initramfs_init=c['initramfs']['init'], busybox_url=bb['url'],
@@ -74,10 +74,6 @@ src=$work/linux obj=$work/obj
 git init -q "$src"
 git -C "$src" fetch -q --depth 1 "${TITAN2E_LINUX_GIT:-$repository}" "$commit"
 git -C "$src" checkout -q --detach FETCH_HEAD
-# Commit as the patch author so the series, and the kernel release derived
-# from it, has the same commit IDs wherever it is built.
-GIT_COMMITTER_NAME="Project Luma" GIT_COMMITTER_EMAIL=builds@project-luma.local \
-	git -C "$src" am -q --committer-date-is-author-date "$repo_root/$patches"/*.patch
 ts=$(git -C "$src" log -1 --format=%ct)
 
 mkdir -p "$obj"
@@ -93,6 +89,7 @@ diff <(grep -Ev '^CONFIG_(TITAN2E_BUILTIN_DTB_PATH|INITRAMFS_SOURCE)=' "$repo_ro
 # The built-in tree is linked into Image by .incbin, so build it first.
 kmake "$dtb"
 cp "$obj/arch/arm64/boot/dts/$dtb" "$obj/titan-builtin.dtb"
+grep -aqF "$cmdline" "$obj/titan-builtin.dtb" || { echo 'the command line in the built-in tree differs from the pinned one' >&2; exit 1; }
 kmake Image modules
 krel=$(cat "$obj/include/config/kernel.release")
 

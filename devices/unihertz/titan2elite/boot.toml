@@ -17,6 +17,7 @@ args = [
   "loglevel=8",
   "panic=5",
   "softlockup_panic=1",
+  "titan2e_dsi_kick.te_skip=1",
 ]
 generated = []
 forbidden = ["selinux=0", "lsm="]

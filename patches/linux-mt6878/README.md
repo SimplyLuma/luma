@@ -7,6 +7,10 @@ build with `config/mobile/titan2e-kernel.config` and `LLVM=1`.
 `scripts/packages/build-titan2e-kernel.sh` does all of this; the kernel release
 is then `7.2.0-luma-titan2e-m2-g4b7a06afb74e` on every build.
 
+The kernel is built from SimplyLuma/linux, branch `titan2e/msdc1-pinctrl-drive`,
+since Linux 7.2.15. That branch contains these patches; they stay here for the
+license records.
+
 | Patches | What |
 | --- | --- |
 | 0001-0004 | Fixes: MT6878 EINT map overrun, peri_ao clock parents, T-PHY role-switch work, SPMI PMIF AP channel. |

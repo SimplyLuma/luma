@@ -11,10 +11,10 @@ tier = "experimental"
 maintainers = ["@nmcmil"]
 
 [kernel]
-# No kernel tag yet: MT6878-mainline/linux 12f2e9f0 plus patches/linux-mt6878
-# and the config, as pinned in the source file.
+# No kernel tag yet: a commit of SimplyLuma/linux, branch
+# titan2e/msdc1-pinctrl-drive, and the config, as pinned in the source file.
 source = "config/mobile/titan2e-kernel-source.json"
-release = "7.2.0-luma-titan2e-m2-g4b7a06afb74e"
+release = "7.2.15-luma-titan2e-m2-g038a910aa1d4"
 config = "config/mobile/titan2e-kernel.config"
 dtb = "mediatek/mt6878-unihertz-titan2-elite.dtb"
 

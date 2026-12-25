@@ -52,7 +52,8 @@ class UnihertzTitan2Elite(unittest.TestCase):
         self.assertEqual(pins["dtb"], kernel["dtb"])
         self.assertEqual(pins["config"], kernel["config"])
         self.assertEqual(pins["boot_partition_size"], self.boot["partition_size"])
-        self.assertEqual(len(list((ROOT / pins["patches"]).glob("[0-9][0-9][0-9][0-9]-*.patch"))), 71)
+        self.assertRegex(pins["commit"], r"^[0-9a-f]{40}$")
+        self.assertTrue(pins["release"].endswith("-g" + pins["commit"][:12]))
 
     def test_kernel_config_has_no_bring_up_options(self):
         config = (ROOT / self.device["kernel"]["config"]).read_text()
@@ -70,10 +71,9 @@ class UnihertzTitan2Elite(unittest.TestCase):
             self.assertNotIn(dev_only, init)
 
     def test_cmdline_matches_the_built_in_device_tree(self):
-        patch = (ROOT / "patches" / "linux-mt6878" /
-                 "0012-arm64-dts-mediatek-add-the-Unihertz-Titan-2-Elite.patch").read_text()
-        bootargs = re.search(r'bootargs = "([^"]*)"', patch).group(1)
-        self.assertEqual(bootargs.split(), self.boot["cmdline"]["args"])
+        # build-titan2e-kernel.sh compares this one with the device tree it builds in.
+        pins = json.loads((ROOT / "config" / "mobile" / "titan2e-kernel-source.json").read_text())
+        self.assertEqual(pins["cmdline"].split(), self.boot["cmdline"]["args"])
 
     def test_firmware_is_listed_not_shipped(self):
         rows = (DEVICE / "firmware.manifest").read_text().splitlines()

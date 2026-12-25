@@ -1,11 +1,11 @@
 {
   "device": "Unihertz Titan 2 Elite (MediaTek MT6878)",
-  "repository": "https://github.com/MT6878-mainline/linux.git",
-  "commit": "12f2e9f040d0049f3f5ce5a7e53bf5ef27b46422",
-  "patches": "patches/linux-mt6878",
+  "repository": "https://github.com/SimplyLuma/linux.git",
+  "commit": "038a910aa1d4e29f7f1105c16de9e1b1b6a2dba4",
+  "branch": "titan2e/msdc1-pinctrl-drive",
   "config": "config/mobile/titan2e-kernel.config",
-  "release": "7.2.0-luma-titan2e-m2-g4b7a06afb74e",
-  "config_release": 4,
+  "release": "7.2.15-luma-titan2e-m2-g038a910aa1d4",
+  "config_release": 1,
   "initramfs": {
     "init": "config/mobile/titan2e-initramfs/init",
     "busybox": {
@@ -17,6 +17,7 @@
   "build": "scripts/packages/build-titan2e-kernel.sh",
   "builtin_dtb": "Build the dtb first and copy it to CONFIG_TITAN2E_BUILTIN_DTB_PATH, then make Image modules (the .incbin is not dependency-tracked).",
   "boot_image": "Image.lz4 in an Android v4 boot image with an AVB hash footer for the boot partition (boot_a)",
+  "cmdline": "clk_ignore_unused pd_ignore_unused rdinit=/init loglevel=8 panic=5 softlockup_panic=1 titan2e_dsi_kick.te_skip=1",
   "dtb": "mediatek/mt6878-unihertz-titan2-elite.dtb",
   "boot_partition_size": 67108864,
   "tools": {

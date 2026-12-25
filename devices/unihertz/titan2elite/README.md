@@ -24,7 +24,7 @@ Built on the generic Luma image; this branch adds the Titan pieces.
 | Display | The bootloader's DSI command-mode path, refreshed in step with the panel's tearing signal (60 Hz), with page flips paced to the refresh, brightness, panel sleep, and a panel reset when it does not come back after wake. Phosh at scale 2.5. |
 | GPU | Mali-G615 with panthor and Mesa 26.1.6 (Mali-G615 backport). The compositor and apps render on the GPU, and fall back to the CPU when the GPU is not available. |
 | Touch | FocalTech FT3383 over SPI, including the edge gestures. |
-| Keyboard | AW9523B matrix with the Alt and Fn layers printed on the keys; double tap Shift for Caps Lock. Keyboard backlight (AW36404). Power and volume keys. |
+| Keyboard | AW9523B matrix with the Alt layer printed on the keys; Fn is a key of its own; double tap Shift for Caps Lock. Keyboard backlight (AW36404). Power and volume keys. |
 | Wi-Fi | MediaTek CONNSYS (MT6637 radio) with NetworkManager, on 2.4 and 5 GHz. |
 | Bluetooth | Same chip, through BlueZ: pairing, A2DP audio, network tethering (BNEP) and LE devices. |
 | Audio | Speaker (FourSemi FS19xx amplifier), earpiece and main microphone, through PipeWire; the speaker and earpiece are ports of one output. Loaded at boot. |
@@ -63,7 +63,7 @@ only receives key events in its focused pad and does not save a history.
 
 | What | Where |
 | --- | --- |
-| Kernel | [MT6878-mainline/linux](https://github.com/MT6878-mainline/linux) `12f2e9f0` plus [`patches/linux-mt6878`](../../../patches/linux-mt6878), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.0-luma-titan2e-m2-g4b7a06afb74e`. |
+| Kernel | [SimplyLuma/linux](https://github.com/SimplyLuma/linux/tree/titan2e/msdc1-pinctrl-drive) `038a910aa1d4` (MT6878-mainline with Linux 7.2.15, the drivers once in [`patches/linux-mt6878`](../../../patches/linux-mt6878) and the work since), with [`config/mobile/titan2e-kernel.config`](../../../config/mobile/titan2e-kernel.config). Release `7.2.15-luma-titan2e-m2-g038a910aa1d4`. |
 | Initramfs | [`config/mobile/titan2e-initramfs/init`](../../../config/mobile/titan2e-initramfs/init) and the static BusyBox from Fedora `busybox-1.37.0-7.fc44`, built into the kernel. It boots the newest OSTree deployment on the card and counts its boots. |
 | Boot image | [`scripts/packages/build-titan2e-kernel.sh`](../../../scripts/packages/build-titan2e-kernel.sh): Android v4 boot image with an AVB hash footer, and the `titan2e-kernel-modules` RPM. |
 | Wi-Fi and Bluetooth drivers | MediaTek's MT6878 GPL drivers with [`packaging/titan2e-connsys`](../../../packaging/titan2e-connsys), built by [`scripts/packages/build-titan2e-connsys-modules.sh`](../../../scripts/packages/build-titan2e-connsys-modules.sh). |

@@ -8,14 +8,13 @@
     "status": "experimental, runs from microSD"
   },
   "kernel": {
-    "repository": "https://github.com/MT6878-mainline/linux",
-    "commit": "12f2e9f040d0049f3f5ce5a7e53bf5ef27b46422",
-    "patches": "patches/linux-mt6878",
+    "repository": "https://github.com/SimplyLuma/linux",
+    "commit": "038a910aa1d4e29f7f1105c16de9e1b1b6a2dba4",
     "config": "config/mobile/titan2e-kernel.config",
-    "release": "7.2.0-luma-titan2e-m2-g4b7a06afb74e",
+    "release": "7.2.15-luma-titan2e-m2-g038a910aa1d4",
     "build": "scripts/packages/build-titan2e-kernel.sh",
     "pins": "config/mobile/titan2e-kernel-source.json",
-    "config_release": 4
+    "config_release": 1
   },
   "initramfs": {
     "init": "config/mobile/titan2e-initramfs/init",

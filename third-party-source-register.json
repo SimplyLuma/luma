@@ -2881,15 +2881,15 @@
       "component": "LUMA-LINUX-MT6878-TITAN2-ELITE",
       "upstream": [
         {
-          "name": "MT6878-mainline/linux",
-          "url": "https://github.com/MT6878-mainline/linux"
+          "name": "SimplyLuma/linux",
+          "url": "https://github.com/SimplyLuma/linux"
         }
       ],
       "recorded_revisions": [
-        "12f2e9f040d0049f3f5ce5a7e53bf5ef27b46422"
+        "038a910aa1d4e29f7f1105c16de9e1b1b6a2dba4"
       ],
       "recorded_versions": [
-        "7.2.0-luma-titan2e-m2-g4b7a06afb74e"
+        "7.2.15-luma-titan2e-m2-g038a910aa1d4"
       ],
       "license_identifiers": [
         "GPL-2.0-only"
