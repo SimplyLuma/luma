@@ -65,7 +65,6 @@
         "shell/cc-luma-view-application-options.c",
         "shell/cc-luma-view-beam.c",
         "shell/cc-luma-view-bluetooth.c",
-        "shell/cc-luma-view-devices.c",
         "shell/cc-luma-view-discovery.c",
         "shell/cc-luma-view-hardware.c",
         "shell/cc-luma-view-keyboard.c",

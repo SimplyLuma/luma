@@ -1741,3 +1741,281 @@ msgstr "Naturalne przesuwa stronę razem z palcami"
 #: shell/cc-luma-view-devices.c:710
 msgid "How far the page moves with your fingers"
 msgstr "Jak daleko palce przesuwają stronę"
+
+#: shell/cc-luma-view-devices.c:750
+msgid "A visual alert needs a visible Settings window"
+msgstr "Sygnał wizualny wymaga widocznego okna Ustawień"
+
+#: shell/cc-luma-view-devices.c:765
+#, c-format
+msgid "%u turned on"
+msgid_plural "%u turned on"
+msgstr[0] "Włączono %u ułatwienie"
+msgstr[1] "Włączono %u ułatwienia"
+msgstr[2] "Włączono %u ułatwień"
+
+#: shell/cc-luma-view-devices.c:765
+msgid "Nothing turned on"
+msgstr "Nic nie jest włączone"
+
+#: shell/cc-luma-view-devices.c:768
+msgid "In Quick Options"
+msgstr "W Szybkich opcjach"
+
+#: shell/cc-luma-view-devices.c:768
+msgid "Keep these settings one click away"
+msgstr "Te ustawienia zawsze pod ręką"
+
+#: shell/cc-luma-view-devices.c:770
+msgid "Contrast, text size, motion, screen reader"
+msgstr "Kontrast, wielkość tekstu, ruch, czytnik ekranowy"
+
+#: shell/cc-luma-view-devices.c:771 shell/cc-luma-view-devices.c:801
+msgid "Visual alerts"
+msgstr "Sygnały wizualne"
+
+#: shell/cc-luma-view-devices.c:772
+msgid "Screen keyboard, repeat keys, typing assist"
+msgstr "Klawiatura ekranowa, powtarzanie klawiszy, pomoc w pisaniu"
+
+#: shell/cc-luma-view-devices.c:773
+msgid "Mouse keys, double-click, hover click"
+msgstr "Klawisze myszy, dwukrotne kliknięcie, klikanie po najechaniu"
+
+#: shell/cc-luma-view-devices.c:773 shell/cc-luma-view-devices.c:834
+msgid "Pointing and clicking"
+msgstr "Wskazywanie i klikanie"
+
+#: shell/cc-luma-view-devices.c:774
+msgid "Magnify part of the screen"
+msgstr "Powiększ część ekranu"
+
+#: shell/cc-luma-view-devices.c:779
+msgid "Make things easier to see"
+msgstr "Aby lepiej widzieć"
+
+#: shell/cc-luma-view-devices.c:781
+msgid "High contrast"
+msgstr "Wysoki kontrast"
+
+#: shell/cc-luma-view-devices.c:781
+msgid "Stronger edges and text"
+msgstr "Wyraźniejsze krawędzie i tekst"
+
+#: shell/cc-luma-view-devices.c:782
+msgid "Fades instead of slides and zooms"
+msgstr "Przenikanie zamiast przesuwania i powiększania"
+
+#: shell/cc-luma-view-devices.c:782
+msgid "Less motion"
+msgstr "Mniej ruchu"
+
+#: shell/cc-luma-view-devices.c:783
+msgid "Larger text"
+msgstr "Większy tekst"
+
+#: shell/cc-luma-view-devices.c:784
+msgid "Pointer size"
+msgstr "Rozmiar kursora"
+
+#: shell/cc-luma-view-devices.c:785
+msgid "Always show scroll bars"
+msgstr "Zawsze pokazuj paski przewijania"
+
+#: shell/cc-luma-view-devices.c:786
+msgid "A beep when Caps Lock or Num Lock turns on or off"
+msgstr "Sygnał przy włączaniu i wyłączaniu Caps Lock i Num Lock"
+
+#: shell/cc-luma-view-devices.c:786
+msgid "Sound for lock keys"
+msgstr "Dźwięk klawiszy Lock"
+
+#: shell/cc-luma-view-devices.c:787 shell/cc-luma-view-devices.c:788
+msgid "Screen reader"
+msgstr "Czytnik ekranowy"
+
+#: shell/cc-luma-view-devices.c:788
+msgid "Reads out what’s on screen. Super Alt S turns it on or off."
+msgstr "Czyta na głos to, co jest na ekranie. Super Alt S włącza go i wyłącza."
+
+#: shell/cc-luma-view-devices.c:798
+msgid "The whole screen"
+msgstr "Cały ekran"
+
+#: shell/cc-luma-view-devices.c:798
+msgid "The window"
+msgstr "Okno"
+
+#: shell/cc-luma-view-devices.c:799
+msgid "See alerts as well as hear them"
+msgstr "Powiadomienia także widać, nie tylko słychać"
+
+#: shell/cc-luma-view-devices.c:801
+msgid "Flash when the alert sound plays"
+msgstr "Błysk, gdy słychać dźwięk powiadomienia"
+
+#: shell/cc-luma-view-devices.c:804
+msgctxt "Visual alerts"
+msgid "Flash"
+msgstr "Błysk"
+
+#: shell/cc-luma-view-devices.c:805
+msgctxt "Button"
+msgid "Flash"
+msgstr "Błyśnij"
+
+#: shell/cc-luma-view-devices.c:805
+msgid "Try it"
+msgstr "Wypróbuj"
+
+#: shell/cc-luma-view-devices.c:808
+msgid "Lets the volume go past 100%"
+msgstr "Pozwala ustawić głośność powyżej 100%"
+
+#: shell/cc-luma-view-devices.c:812
+msgid "Keyboard help"
+msgstr "Pomoc przy klawiaturze"
+
+#: shell/cc-luma-view-devices.c:814
+msgid "Appears when you tap a text field"
+msgstr "Pojawia się, gdy dotkniesz pola tekstowego"
+
+#: shell/cc-luma-view-devices.c:814
+msgid "Screen keyboard"
+msgstr "Klawiatura ekranowa"
+
+#: shell/cc-luma-view-devices.c:815
+msgid "Repeat keys"
+msgstr "Powtarzanie klawiszy"
+
+#: shell/cc-luma-view-devices.c:816
+msgid "Repeat when held"
+msgstr "Powtarzaj po przytrzymaniu"
+
+#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
+#: shell/cc-luma-view-devices.c:838
+msgctxt "Speed"
+msgid "Fast"
+msgstr "Szybko"
+
+#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
+#: shell/cc-luma-view-devices.c:838
+msgctxt "Speed"
+msgid "Slow"
+msgstr "Wolno"
+
+#: shell/cc-luma-view-devices.c:822
+msgid "Text cursor"
+msgstr "Kursor tekstowy"
+
+#: shell/cc-luma-view-devices.c:823
+msgid "Blinking"
+msgstr "Miganie"
+
+#: shell/cc-luma-view-devices.c:826
+msgid "Typing assist"
+msgstr "Pomoc w pisaniu"
+
+#: shell/cc-luma-view-devices.c:827
+msgid "Press Ctrl, then C, instead of both at once"
+msgstr "Naciśnij Ctrl, a potem C, zamiast obu naraz"
+
+#: shell/cc-luma-view-devices.c:827
+msgid "Sticky keys"
+msgstr "Trwałe klawisze"
+
+#: shell/cc-luma-view-devices.c:828
+msgid "A key has to be held a moment to count"
+msgstr "Klawisz działa dopiero po chwili przytrzymania"
+
+#: shell/cc-luma-view-devices.c:828
+msgid "Slow keys"
+msgstr "Powolne klawisze"
+
+#: shell/cc-luma-view-devices.c:829
+msgid "Bounce keys"
+msgstr "Odskakujące klawisze"
+
+#: shell/cc-luma-view-devices.c:829
+msgid "Ignores quick repeats of the same key"
+msgstr "Pomija szybkie powtórzenia tego samego klawisza"
+
+#: shell/cc-luma-view-devices.c:830
+msgid "Press Shift five times"
+msgstr "Naciśnij Shift pięć razy"
+
+#: shell/cc-luma-view-devices.c:830
+msgid "Turn these on from the keyboard"
+msgstr "Włączaj je z klawiatury"
+
+#: shell/cc-luma-view-devices.c:834
+msgid "Mouse and click help"
+msgstr "Pomoc przy myszy i klikaniu"
+
+#: shell/cc-luma-view-devices.c:836
+msgid "Mouse keys"
+msgstr "Klawisze myszy"
+
+#: shell/cc-luma-view-devices.c:836
+msgid "Move the pointer with the number pad"
+msgstr "Przesuwaj kursor klawiaturą numeryczną"
+
+#: shell/cc-luma-view-devices.c:837
+msgid "Find the pointer"
+msgstr "Znajdź kursor"
+
+#: shell/cc-luma-view-devices.c:837
+msgid "Press Ctrl to show where it is"
+msgstr "Naciśnij Ctrl, aby zobaczyć, gdzie jest"
+
+#: shell/cc-luma-view-devices.c:838
+msgid "Double-click speed"
+msgstr "Prędkość dwukrotnego kliknięcia"
+
+#: shell/cc-luma-view-devices.c:839
+msgid "Click assist"
+msgstr "Pomoc w klikaniu"
+
+#: shell/cc-luma-view-devices.c:840
+msgid "Hold to right click"
+msgstr "Przytrzymaj, aby kliknąć prawym"
+
+#: shell/cc-luma-view-devices.c:840
+msgid "Press and hold the main button"
+msgstr "Naciśnij i przytrzymaj główny przycisk"
+
+#: shell/cc-luma-view-devices.c:841
+msgid "Clicks when the pointer rests"
+msgstr "Klika, gdy kursor się zatrzyma"
+
+#: shell/cc-luma-view-devices.c:841
+msgid "Hover click"
+msgstr "Klikanie po najechaniu"
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Keep it centred"
+msgstr "Trzymaj na środku"
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Move in proportion"
+msgstr "Przesuwaj proporcjonalnie"
+
+#: shell/cc-luma-view-devices.c:845
+msgid "Push the view along"
+msgstr "Przesuwaj widok"
+
+#: shell/cc-luma-view-devices.c:847
+msgid "Off · Super Alt = zooms in"
+msgstr "Wyłączone · powiększa Super Alt ="
+
+#: shell/cc-luma-view-devices.c:851
+msgid "Magnification"
+msgstr "Powiększenie"
+
+#: shell/cc-luma-view-devices.c:852
+msgid "Follow the pointer"
+msgstr "Podążanie za kursorem"
+
+#: shell/cc-luma-view-devices.c:854
+msgid "Invert colors"
+msgstr "Odwróć kolory"
