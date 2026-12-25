@@ -5,7 +5,7 @@ commit `12f2e9f040d0049f3f5ce5a7e53bf5ef27b46422` with
 `git am --committer-date-is-author-date`, committing as the patch author, and
 build with `config/mobile/titan2e-kernel.config` and `LLVM=1`.
 `scripts/packages/build-titan2e-kernel.sh` does all of this; the kernel release
-is then `7.2.0-luma-titan2e-m2-gbc8cc196b48d` on every build.
+is then `7.2.0-luma-titan2e-m2-g4b7a06afb74e` on every build.
 
 | Patches | What |
 | --- | --- |
@@ -30,6 +30,7 @@ is then `7.2.0-luma-titan2e-m2-gbc8cc196b48d` on every build.
 | 0068 | Touchscreen: 8 bytes per touch point, so that every finger is read and not just the first. |
 | 0069 | Touchscreen: read only the points a report counts, as stock does, so that a lifted finger cannot stay down. |
 | 0070 | Keyboard: rescan while a key is down so overlapping presses and releases are not missed. |
+| 0071 | Keyboard: optional Fn navigation, terminal shortcuts and shared modifier tracking. |
 
 0019 and 0020 port MediaTek's GPL-2.0 MT6878 AFE and MT6369 codec drivers from
 [motorola-mt6878/kernel_device_modules](https://github.com/motorola-mt6878/kernel_device_modules)

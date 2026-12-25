@@ -12,7 +12,7 @@ find "$repo_root/src/luma-titan2e-platform" -maxdepth 1 -type f -exec install -m
 install -m 0644 "$repo_root/packaging/rpm/luma-titan2e-platform.spec" "$work/rpmbuild/SPECS/package.spec"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$work/rpmbuild" "$FEDORA_RPM_BUILD_CONTAINER" '
 set -euo pipefail
-dnf5 -y install rpm-build systemd-rpm-macros python3
+dnf5 -y install rpm-build systemd-rpm-macros python3 gettext desktop-file-utils
 rpmbuild -ba --define "_topdir $PWD" SPECS/package.spec
 '
 "$repo_root/scripts/packages/check-rpm-modes.sh" "$work"/rpmbuild/RPMS/*/*.rpm
