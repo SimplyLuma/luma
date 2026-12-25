@@ -1439,3 +1439,182 @@ msgstr "Chłodniejsze"
 #: shell/cc-luma-view-nightlight.c:240
 msgid "Warmer"
 msgstr "Cieplejsze"
+
+#: shell/cc-luma-live-power.c:67
+#, c-format
+msgid "%d min"
+msgstr "%d min"
+
+#: shell/cc-luma-live-power.c:68
+#, c-format
+msgid "%d h"
+msgstr "%d h"
+
+#: shell/cc-luma-live-power.c:69
+#, c-format
+msgid "%d h %d min"
+msgstr "%d h %d min"
+
+#: shell/cc-luma-live-power.c:177
+#, c-format
+msgid "About %s left"
+msgstr "Zostało około %s"
+
+#: shell/cc-luma-live-power.c:178
+msgid "On battery"
+msgstr "Na baterii"
+
+#: shell/cc-luma-live-power.c:178
+#, c-format
+msgid "On battery · about %s left"
+msgstr "Na baterii · zostało około %s"
+
+#: shell/cc-luma-live-power.c:184
+#, c-format
+msgid "Full in %s"
+msgstr "Koniec ładowania za %s"
+
+#: shell/cc-luma-live-power.c:185
+#, c-format
+msgid "Charging · full in %s"
+msgstr "Ładowanie · koniec za %s"
+
+#: shell/cc-luma-live-power.c:190
+msgid "Plugged in · not charging"
+msgstr "Podłączono · bez ładowania"
+
+#: shell/cc-luma-live-power.c:194
+msgid "Battery level unknown"
+msgstr "Nieznany poziom baterii"
+
+#: shell/cc-luma-live-power.c:416
+msgid "Power modes aren’t available"
+msgstr "Tryby zasilania są niedostępne"
+
+#: shell/cc-luma-live-power.c:431
+msgid "This battery has no charge limit"
+msgstr "Ta bateria nie obsługuje limitu ładowania"
+
+#: shell/cc-luma-view-devices.c:470
+msgid "No battery"
+msgstr "Brak baterii"
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Balanced"
+msgstr "Zrównoważony"
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Performance"
+msgstr "Wydajność"
+
+#: shell/cc-luma-view-devices.c:506
+msgid "Power saver"
+msgstr "Oszczędzanie energii"
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Fast, runs warmer"
+msgstr "Szybko, ale cieplej"
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Longer battery"
+msgstr "Dłużej na baterii"
+
+#: shell/cc-luma-view-devices.c:508
+msgid "Speed and battery"
+msgstr "Szybkość i bateria"
+
+#: shell/cc-luma-view-devices.c:525
+msgid "Charge to full"
+msgstr "Ładuj do pełna"
+
+#: shell/cc-luma-view-devices.c:525
+msgid "Uses the whole battery. It wears out faster."
+msgstr "Wykorzystuje całą baterię, ale szybciej ją zużywa"
+
+#: shell/cc-luma-view-devices.c:526
+msgid "Stop at 80%"
+msgstr "Zatrzymaj na 80%"
+
+#: shell/cc-luma-view-devices.c:526
+msgid "The battery lasts more years"
+msgstr "Bateria posłuży więcej lat"
+
+#: shell/cc-luma-view-devices.c:528
+msgid "Connected devices"
+msgstr "Podłączone urządzenia"
+
+#: shell/cc-luma-view-devices.c:538
+msgid "Saving power"
+msgstr "Oszczędzanie energii"
+
+#: shell/cc-luma-view-devices.c:539
+msgid "Automatic brightness"
+msgstr "Automatyczna jasność"
+
+#: shell/cc-luma-view-devices.c:539
+msgid "Follows the light in the room"
+msgstr "Zależnie od światła w pomieszczeniu"
+
+#: shell/cc-luma-view-devices.c:540
+msgid "Dim when idle"
+msgstr "Przyciemniaj podczas bezczynności"
+
+#: shell/cc-luma-view-devices.c:541
+msgid "Power saver when low"
+msgstr "Oszczędzaj przy niskim poziomie baterii"
+
+#: shell/cc-luma-view-devices.c:541
+msgid "Turns on at 20%"
+msgstr "Włącza się przy 20%"
+
+#: shell/cc-luma-view-devices.c:548
+msgid "Turn the screen off after"
+msgstr "Wygaszanie ekranu"
+
+#: shell/cc-luma-view-devices.c:550
+msgid "Sleep"
+msgstr "Uśpienie"
+
+#: shell/cc-luma-view-devices.c:556
+msgid "Sleep on battery"
+msgstr "Usypiaj na baterii"
+
+#: shell/cc-luma-view-devices.c:557 shell/cc-luma-view-devices.c:560
+msgctxt "Sleep"
+msgid "After"
+msgstr "Czas"
+
+#: shell/cc-luma-view-devices.c:559
+msgid "Sleep when plugged in"
+msgstr "Usypiaj przy zasilaniu z sieci"
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Nothing"
+msgstr "Nic nie rób"
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Power off"
+msgstr "Wyłącz komputer"
+
+#: shell/cc-luma-view-devices.c:563
+msgctxt "Power button"
+msgid "Sleep"
+msgstr "Uśpij"
+
+#: shell/cc-luma-view-devices.c:566
+msgid "Hold it to power off or restart"
+msgstr "Przytrzymaj, aby wyłączyć lub uruchomić ponownie"
+
+#: shell/cc-luma-view-devices.c:566
+msgid "Power button"
+msgstr "Przycisk zasilania"
+
+#: shell/cc-luma-view-devices.c:567
+msgid "Battery percentage"
+msgstr "Poziom baterii w procentach"
+
+#: shell/cc-luma-view-devices.c:567
+msgid "Shown in the shelf"
+msgstr "Widoczny w Docku"
