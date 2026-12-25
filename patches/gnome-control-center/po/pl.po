@@ -1618,3 +1618,126 @@ msgstr "Poziom baterii w procentach"
 #: shell/cc-luma-view-devices.c:567
 msgid "Shown in the shelf"
 msgstr "Widoczny w Docku"
+
+#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+msgid "Natural"
+msgstr "Naturalne"
+
+#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+msgid "Traditional"
+msgstr "Tradycyjne"
+
+#: shell/cc-luma-view-devices.c:653
+msgid "Roll the wheel towards you and the page moves down"
+msgstr "Gdy kręcisz kółkiem do siebie, strona przesuwa się w dół"
+
+#: shell/cc-luma-view-devices.c:654
+msgid "Roll the wheel towards you and the page moves up"
+msgstr "Gdy kręcisz kółkiem do siebie, strona przesuwa się w górę"
+
+#: shell/cc-luma-view-devices.c:655
+msgid "Fingers move the scroll bar, the page goes the other way"
+msgstr "Palce przesuwają pasek przewijania, a strona idzie w przeciwną stronę"
+
+#: shell/cc-luma-view-devices.c:655
+msgid "The page follows your fingers"
+msgstr "Strona podąża za palcami"
+
+#: shell/cc-luma-view-devices.c:669
+msgctxt "Scroll speed"
+msgid "Normal"
+msgstr "Normalna"
+
+#: shell/cc-luma-view-devices.c:675 shell/cc-luma-view-devices.c:700
+msgid "Touchpad"
+msgstr "Panel dotykowy"
+
+#: shell/cc-luma-view-devices.c:676
+msgctxt "Mouse button"
+msgid "Left"
+msgstr "Lewy"
+
+#: shell/cc-luma-view-devices.c:676
+msgctxt "Mouse button"
+msgid "Right"
+msgstr "Prawy"
+
+#: shell/cc-luma-view-devices.c:678
+msgid "The edge"
+msgstr "Krawędź"
+
+#: shell/cc-luma-view-devices.c:678
+msgid "Two fingers"
+msgstr "Dwa palce"
+
+#: shell/cc-luma-view-devices.c:679
+msgid "Mouse and touchpad"
+msgstr "Mysz i panel dotykowy"
+
+#: shell/cc-luma-view-devices.c:681
+msgid "Device"
+msgstr "Urządzenie"
+
+#: shell/cc-luma-view-devices.c:691
+msgid "Primary button"
+msgstr "Główny przycisk"
+
+#: shell/cc-luma-view-devices.c:691
+msgid "The one you click with"
+msgstr "Ten, którym klikasz"
+
+#: shell/cc-luma-view-devices.c:692 shell/cc-luma-view-devices.c:702
+msgid "Pointer speed"
+msgstr "Prędkość kursora"
+
+#: shell/cc-luma-view-devices.c:693
+msgid "Acceleration"
+msgstr "Przyspieszenie"
+
+#: shell/cc-luma-view-devices.c:693
+msgid "The pointer goes further when you move quickly"
+msgstr "Przy szybkim ruchu kursor przesuwa się dalej"
+
+#: shell/cc-luma-view-devices.c:695
+msgid "How far the page moves with the wheel"
+msgstr "Jak daleko kółko przesuwa stronę"
+
+#: shell/cc-luma-view-devices.c:695 shell/cc-luma-view-devices.c:710
+msgid "Scroll speed"
+msgstr "Prędkość przewijania"
+
+#: shell/cc-luma-view-devices.c:701
+msgid "Off while typing"
+msgstr "Wyłączaj podczas pisania"
+
+#: shell/cc-luma-view-devices.c:704
+msgid "A light tap counts as a click"
+msgstr "Lekkie dotknięcie działa jak kliknięcie"
+
+#: shell/cc-luma-view-devices.c:704
+msgid "Tap to click"
+msgstr "Klikanie stuknięciem"
+
+#: shell/cc-luma-view-devices.c:705
+msgid "Two fingers for a right click"
+msgstr "Prawy przycisk dwoma palcami"
+
+#: shell/cc-luma-view-devices.c:706
+msgid "Click the bottom right corner to right click"
+msgstr "Prawy przycisk w prawym dolnym rogu"
+
+#: shell/cc-luma-view-devices.c:708
+msgid "Scroll with"
+msgstr "Sposób przewijania"
+
+#: shell/cc-luma-view-devices.c:709
+msgid "Direction"
+msgstr "Przesuwanie strony"
+
+#: shell/cc-luma-view-devices.c:709
+msgid "Natural moves the page with your fingers"
+msgstr "Naturalne przesuwa stronę razem z palcami"
+
+#: shell/cc-luma-view-devices.c:710
+msgid "How far the page moves with your fingers"
+msgstr "Jak daleko palce przesuwają stronę"

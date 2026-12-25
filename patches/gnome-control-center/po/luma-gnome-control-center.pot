@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 13:14+0100\n"
+"POT-Creation-Date: 2026-12-25 15:40+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1321,6 +1321,133 @@ msgstr ""
 msgid "Shown in the shelf"
 msgstr ""
 
+#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+msgid "Natural"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+msgid "Traditional"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:653
+msgid "Roll the wheel towards you and the page moves down"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:654
+msgid "Roll the wheel towards you and the page moves up"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:655
+msgid "Fingers move the scroll bar, the page goes the other way"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:655
+msgid "The page follows your fingers"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:669
+msgctxt "Scroll speed"
+msgid "Normal"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:675 shell/cc-luma-view-devices.c:700
+msgid "Touchpad"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:676
+msgctxt "Mouse button"
+msgid "Left"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:676
+msgctxt "Mouse button"
+msgid "Right"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:678
+msgid "The edge"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:678
+msgid "Two fingers"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:679 shell/cc-luma-window.c:37
+msgid "Mouse & Touchpad"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:679
+msgid "Mouse and touchpad"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:681
+msgid "Device"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:691
+msgid "Primary button"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:691
+msgid "The one you click with"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:692 shell/cc-luma-view-devices.c:702
+msgid "Pointer speed"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:693
+msgid "Acceleration"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:693
+msgid "The pointer goes further when you move quickly"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:695
+msgid "How far the page moves with the wheel"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:695 shell/cc-luma-view-devices.c:710
+msgid "Scroll speed"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:701
+msgid "Off while typing"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:704
+msgid "A light tap counts as a click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:704
+msgid "Tap to click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:705
+msgid "Two fingers for a right click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:706
+msgid "Click the bottom right corner to right click"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:708
+msgid "Scroll with"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:709
+msgid "Direction"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:709
+msgid "Natural moves the page with your fingers"
+msgstr ""
+
+#: shell/cc-luma-view-devices.c:710
+msgid "How far the page moves with your fingers"
+msgstr ""
+
 #: shell/cc-luma-view-displays.c:152
 msgid "Both"
 msgstr ""
@@ -2278,10 +2405,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:29
 msgid "Home Screen"
-msgstr ""
-
-#: shell/cc-luma-window.c:37
-msgid "Mouse & Touchpad"
 msgstr ""
 
 #: shell/cc-luma-window.c:39
