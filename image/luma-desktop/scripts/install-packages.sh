@@ -141,6 +141,29 @@ if [ -L /opt ]; then
   install -d -m 0755 /var/opt
 fi
 
+# Kernels install side by side, and the image carries exactly one: the base
+# image's goes before the pinned one (config/install/atlas/runtime-kernel*.env)
+# is installed. finalize-image.sh builds the initramfs of the kernel that is left.
+pinned_kernel=
+for nevra in "${pins[@]}"; do
+  case "$nevra" in kernel-core-[0-9]*) pinned_kernel=${nevra#kernel-core-} ;; esac
+done
+if [ -n "$pinned_kernel" ]; then
+  base_kernel=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core)
+  if [ "$base_kernel" != "$pinned_kernel" ]; then
+    mapfile -t base_kernel_packages < <(
+      rpm -qa --qf '%{NAME}\n' kernel kernel-core kernel-modules kernel-modules-core \
+        kernel-modules-extra kernel-modules-internal
+    )
+    for name in "${base_kernel_packages[@]}"; do
+      contains "$name" "${pin_names[@]}" || fail "the base image's $name has no pinned replacement"
+    done
+    printf 'Replacing the base kernel %s with %s\n' "$base_kernel" "$pinned_kernel"
+    rpm -e --nodeps --noscripts "${base_kernel_packages[@]}"
+    rm -rf "/usr/lib/modules/$base_kernel"
+  fi
+fi
+
 # Packages a Luma addition conflicts with go first (config/os/replaced-packages.txt).
 installed_replaced=()
 for name in "${replaced[@]}"; do
@@ -156,6 +179,8 @@ fi
 printf 'Installing %d pinned packages and %d additional Fedora packages\n' \
   "${#pins[@]}" "${#requests[@]}"
 dnf5 -y --setopt=keepcache=False install "${pins[@]}" "${requests[@]}"
+# The kernel's scriptlets leave its symvers in /boot, which an image ships empty.
+[ -z "$pinned_kernel" ] || find /boot -maxdepth 1 -type f -name "*-$pinned_kernel*" -delete
 
 if [ -L /opt ] && [ -d /var/opt ]; then
   : >/usr/lib/tmpfiles.d/luma-opt.conf.new

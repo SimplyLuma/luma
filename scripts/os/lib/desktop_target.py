@@ -108,6 +108,21 @@ def roles(root, architecture, name='full'):
     return list(dict.fromkeys(value for value in values if not excluded(value, selection)))
 
 
+#: Fedora kernel packages of the image. kernel-modules-internal is only in the
+#: installer's set (runtime-kernel*.env).
+KERNEL_PACKAGES = ('kernel', 'kernel-core', 'kernel-modules', 'kernel-modules-core', 'kernel-modules-extra')
+
+
+def fedora_kernel(root, architecture):
+    """Exact NEVRAs of the Fedora kernel the image ships: the installer's pin."""
+    suffix = '' if architecture == 'x86_64' else '-' + architecture
+    path = root / f'config/install/atlas/runtime-kernel{suffix}.env'
+    values = dict(line.split('=', 1) for line in lines(path) if '=' in line)
+    if values['ATLAS_RUNTIME_KERNEL_ARCH'] != architecture:
+        raise ValueError(f'{path.name} is not an {architecture} kernel pin')
+    return [f'{name}-{values["ATLAS_RUNTIME_KERNEL_NVR"]}.{architecture}' for name in KERNEL_PACKAGES]
+
+
 def packages(root, architecture, *, fedora=False, profile_name='full', hardware_target=''):
     selection = profile(root, architecture, profile_name)
     _, scoped = target(root, architecture)
@@ -118,6 +133,8 @@ def packages(root, architecture, *, fedora=False, profile_name='full', hardware_
     values = lines(root / path)
     if fedora and selection['capabilities'].get('phone'):
         values += lines(root / 'config/os/phone-packages.txt')
+    if fedora and not (device and device.get('kernel')):
+        values += fedora_kernel(root, architecture)
     result = []
     for value in values:
         name = package_name(value) if re.search(r'\.(x86_64|aarch64|noarch)$', value) else value
