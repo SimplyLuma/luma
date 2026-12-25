@@ -396,6 +396,27 @@
       <arg name="before" type="uint"/>
       <arg name="after" type="uint"/>
     </request>
+    <enum name="contact" bitfield="true">
+      <entry name="tip" value="1"/>
+      <entry name="button" value="2"/>
+      <entry name="button2" value="4"/>
+      <entry name="button3" value="8"/>
+    </enum>
+    <request name="pen">
+      <description summary="the state of the pen">
+        All of it each time; what changed is found here. window null: the pen
+        left. The application sees a tablet of its own. One that knows no
+        tablets gets the pointer, with the tip as its left button.
+      </description>
+      <arg name="window" type="object" interface="luma_borrow_window_v1" allow-null="true"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="pressure" type="uint" summary="0 to 65535"/>
+      <arg name="tilt_x" type="fixed" summary="degrees"/>
+      <arg name="tilt_y" type="fixed"/>
+      <arg name="eraser" type="uint" summary="1: the other end"/>
+      <arg name="contact" type="uint" enum="contact"/>
+    </request>
     <event name="cursor">
       <description summary="cursor shape, cursor-shape-v1 number; 0 hides the pointer"/>
       <arg name="shape" type="uint"/>
