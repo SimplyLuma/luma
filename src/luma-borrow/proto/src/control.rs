@@ -20,6 +20,8 @@ wire_enum! {
     /// The viewer's own screen lock.
     ScreenLock { /// It has none.
         None = 0, Locked = 1, Unlocked = 2 }
+    /// Why a session waits.
+    Why { Unsaid = 0, Line = 1, Asleep = 2, Locked = 3, PutAway = 4 }
     Lane { Pixels = 0, Scene = 1, Video = 2 }
     Problem {
         /// The message broke the protocol. The connection closes.
@@ -178,8 +180,24 @@ wire_struct! {
     /// Leave it running and waiting on the host.
     PutAway { session: SessionId }
 
+    /// Which windows could be shown here. Answered by Windows or Failed.
+    ListWindows { request: u32 }
+    /// The person pulls something over the edge of Hop: is it a window? Answered by DragWindow. Allowed before Granted: the
+    /// host decides by its own live Hop session (wire.md, "The drag").
+    DragOut { request: u32 }
+    /// It stays there; `moving`: the pointer is over it again, with the button down.
+    DragBack { window: u64, moving: bool }
+
     /// Host to viewer.
-    SessionState { session: SessionId, state: State, shown_on: Text<64> }
+    SessionState { session: SessionId, state: State, shown_on: Text<64>, why: Why }
+    Windows { request: u32, windows: List<Lendable, 128> }
+    /// In the host's stage coordinates. `session` is zero unless it is out already.
+    Lendable { window: u64, session: SessionId, app_id: Text<128>, title: Text<128>, x: i32, y: i32, width: u32, height: u32 }
+    /// `window` 0: nothing is being moved. Else its picture follows by itself, on a stream PictureStream. x and y are where it
+    /// went back to, the size is as it was in the hand, grab the pointer's place in it (65535 is the right or lower edge),
+    /// `scale120` the screen's pixels for one unit.
+    DragWindow { request: u32, window: u64, app_id: Text<255>, title: Text<512>, x: i32, y: i32, width: u32, height: u32,
+                 grab_x: u16, grab_y: u16, radius: u16, scale120: u32 }
     /// Either side, before it closes the connection.
     Goodbye { problem: Problem, detail: Text<256> }
 }
@@ -196,11 +214,12 @@ wire_messages! {
         0x0201 => Prove, 0x0202 => Environment, 0x0203 => ListSessions, 0x0204 => Take,
         0x0205 => WindowConfigure, 0x0206 => WorkArea, 0x0207 => WindowClose, 0x0208 => FrameShown,
         0x0209 => Refresh, 0x020a => GiveBack, 0x020b => PutAway, 0x020c => Invite,
+        0x020d => ListWindows, 0x020e => DragOut, 0x020f => DragBack,
         0x0301 => Granted, 0x0302 => Sessions, 0x0303 => Shown, 0x0304 => Failed,
         0x0305 => WindowOpen, 0x0306 => WindowTitle, 0x0307 => WindowLimits, 0x0308 => WindowAsk,
         0x0309 => WindowClosed, 0x030a => WindowState, 0x030b => Cursor, 0x030c => Drag,
         0x030d => SessionState, 0x030e => CursorPicture, 0x030f => TextInput, 0x0310 => TextAround,
-        0x0311 => WindowAwake,
+        0x0311 => WindowAwake, 0x0312 => Windows, 0x0313 => DragWindow,
     }
 }
 
@@ -240,6 +259,11 @@ pub fn check(m: &Control) -> Result<(), crate::Error> {
         Control::WindowState(s) => {
             size(s.width, s.height)?;
             s.surfaces.as_slice().iter().try_for_each(|s| size(s.width, s.height))
+        }
+        Control::Windows(w) => w.windows.as_slice().iter().try_for_each(|w| size(w.width, w.height)),
+        Control::DragWindow(d) => {
+            size(d.width, d.height)?;
+            if d.window == 0 || (d.width > 0 && d.height > 0 && (30..=1200).contains(&d.scale120)) { Ok(()) } else { Err(Invalid("drag")) }
         }
         Control::CursorPicture(c) => {
             let (w, h) = (c.width as usize, c.height as usize);
