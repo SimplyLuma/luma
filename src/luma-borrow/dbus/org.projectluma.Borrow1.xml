@@ -32,6 +32,11 @@
     <!-- Not let go here after all. moving: the button is still down and the window goes on with DEVICE's own pointer. Shell only. -->
     <method name="DragBack"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
       <arg name="moving" type="b" direction="in"/></method>
+    <!-- Where a borrowed window is here, which its program cannot know: the frame and the work area of its screen, both x y width
+         height in stage coordinates. WINDOW is the number in its tag. When it appears, 150 ms after it last moved or changed
+         its size, and when the work area changes. For the app's menus: they open to the free side and stay on the screen. Shell only. -->
+    <method name="Placed"><arg name="session" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="frame" type="(iiii)" direction="in"/><arg name="area" type="(iiii)" direction="in"/></method>
     <!-- Viewer or host: the windows return to the host's screen. -->
     <method name="GiveBack"><arg name="session" type="s" direction="in"/></method>
     <!-- Viewer: leave it running and waiting on the host. -->

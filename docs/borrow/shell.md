@@ -16,6 +16,9 @@ draws the edge for that window and no other, and logs a process that only says s
 
 `Wake(session)` wakes the host and resumes; until then the cover says "Waking". `why` is a key of the session.
 
+**Where a borrowed window is** the Shell says with `Placed(session, window, frame, area)`: a Wayland client cannot know its place,
+and the app's menus have to open to the free side. In the window's own coordinates the work area is `area` minus the frame's `x` and `y`.
+
 **What `luma-borrowd` asks the host's Shell**, on `org.gnome.Shell`, `/org/projectluma/BorrowShell`, interface
 `org.projectluma.BorrowShell1`. Only the owner of `org.projectluma.Borrow1` gets an answer; the object exists only while
 that name does. A locked computer answers with nothing.
