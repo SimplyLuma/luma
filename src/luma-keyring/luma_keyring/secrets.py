@@ -17,7 +17,11 @@ passed straight into a D-Bus call and forgotten.
 from __future__ import annotations
 
 import logging
+import os
+import socket
+import struct
 from dataclasses import dataclass
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
@@ -35,6 +39,7 @@ INTERNAL_IFACE = "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface"
 PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 CALL_TIMEOUT_MS = 20_000
+CONTROL_UNLOCK = 1  # GKD_CONTROL_OP_UNLOCK
 
 
 class KeyringError(Exception):
@@ -159,6 +164,40 @@ class Keyring:
         """Open the keyring with a password, without asking the person again."""
         self._call(SERVICE_PATH, INTERNAL_IFACE, "UnlockWithMasterPassword",
                    GLib.Variant("(o(oayays))", (path, self._secret(password))), "")
+        if path == LOGIN_PATH:
+            self.forget_failed_login(password)
+
+    def forget_failed_login(self, password: str) -> None:
+        """Tell the daemon that PASSWORD, which opens the login keyring, is its password.
+
+        pam_gnome_keyring gives the daemon every password typed at a sign-in or
+        the lock screen. One that did not open the login keyring (a PIN, where
+        the keyring is on its device key) is remembered, and the next prompt
+        that does open it re-keys the keyring to the remembered one
+        (fix_login_keyring_if_unlock_failed): the device seal would then hold a
+        key the keyring is no longer on. The daemon forgets it when a login
+        unlock succeeds on its control socket, the one pam_gnome_keyring uses.
+        Best effort: only a password that opens the keyring may be passed, as
+        the daemon makes a login keyring where there is none.
+        """
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        secret = password.encode("utf-8")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC) as control:
+                control.settimeout(5)
+                control.connect(str(Path(runtime) / "keyring" / "control"))
+                peer = control.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                if struct.unpack("3i", peer)[1] != os.getuid():
+                    return
+                # gkd-control: a credentials byte; then length, operation and one string.
+                control.sendall(b"\0" + struct.pack(">III", 12 + len(secret), CONTROL_UNLOCK, len(secret))
+                                + secret)
+                reply = control.recv(8, socket.MSG_WAITALL)
+        except OSError as error:
+            log.info("the keyring daemon's control socket: %s", error)
+            return
+        if reply != struct.pack(">II", 8, 0):
+            log.info("the keyring daemon did not take the login keyring's password")
 
     def lock(self, path: str = LOGIN_PATH) -> None:
         """Shut the keyring again (what a login that cannot unlock leaves)."""

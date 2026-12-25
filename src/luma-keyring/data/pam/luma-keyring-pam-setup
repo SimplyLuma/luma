@@ -13,10 +13,14 @@
 #   pam_gnome_keyring's auth and session lines, a password sign-in moves the
 #   login keyring of an account that used to sign in automatically onto that
 #   password, silently. The auth line only keeps the password for the
-#   session line (libpam clears it when authentication returns).
+#   session line (libpam clears it when authentication returns), or for the
+#   running session when the screen was unlocked. A second auth line, right
+#   before pam_gnome_keyring's, steps over that one line while a session
+#   without a login keyring is being unlocked: its daemon would make one on
+#   whatever was typed, a PIN the lock screen then refuses included.
 #
 # pam_luma_keyring.so never prompts, acts only once the password verifies
-# against /etc/shadow, and always returns PAM_IGNORE; the leading "-" skips
+# against /etc/shadow, and returns PAM_IGNORE; the leading "-" skips
 # a line if the module is ever missing (a rollback). The pam_exec line of
 # earlier builds is replaced. A stack that is not there is left alone.
 set -eu
@@ -54,6 +58,22 @@ add() {
     replace "$1" "$tmp"
 }
 
+# add_auth FILE: the two auth lines around pam_gnome_keyring's own; without
+# that line, only the one that keeps the password.
+add_auth() {
+    [ -f "$1" ] || return 0
+    tmp=$(mktemp "$1.XXXXXX")
+    drop "$1" auth | awk '
+        BEGIN { before = "-auth [success=1 default=ignore] pam_luma_keyring.so before_keyring"
+                after = "-auth       optional      pam_luma_keyring.so" }
+        !done && /^-?auth[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so/ {
+            print before; print; print after; done = 1; next }
+        !done && /^auth[[:space:]]+include[[:space:]]+postlogin/ { print after; done = 1 }
+        { print }
+        END { if (!done) print after }' >"$tmp"
+    if [ "$(cat "$1")" = "$(cat "$tmp")" ]; then rm -f "$tmp"; else replace "$1" "$tmp"; fi
+}
+
 # drop FILE TYPE: FILE without its pam_luma_keyring.so lines of TYPE.
 drop() {
     type=$2 marker=$marker legacy=$legacy awk '
@@ -74,8 +94,7 @@ case "${1:-}" in
     add)
         add "$passwd_file" password '-password   optional	pam_luma_keyring.so' \
             'pam_gnome_keyring\.so' '^password[[:space:]]+substack[[:space:]]+postlogin'
-        add "$gdm_file" auth '-auth       optional      pam_luma_keyring.so' \
-            '^-?auth[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so' '^auth[[:space:]]+include[[:space:]]+postlogin'
+        add_auth "$gdm_file"
         add "$gdm_file" session '-session    optional      pam_luma_keyring.so' \
             '^-?session[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so' '^session[[:space:]]+include[[:space:]]+postlogin'
         ;;

@@ -11,9 +11,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from luma_keyring import autounlock, first_unlock, ready, repair  # noqa: E402
+from luma_keyring import autounlock, first_unlock, ready, repair, state  # noqa: E402
 from luma_keyring.first_unlock import Kind  # noqa: E402
-from test_autounlock import KEY, PASSWORD, FakeKeyring, Paths, cannot_seal, seal, unseal, verify  # noqa: E402
+from luma_keyring.state import State as ready_state  # noqa: E402
+from test_autounlock import (KEY, PASSWORD, FakeKeyring, Paths, cannot_seal, keyring_bytes, seal,  # noqa: E402
+                             unseal, verify)  # noqa: E402
 
 KEYRING_PASSWORD = "older-keyring-password"
 
@@ -38,17 +40,27 @@ class FirstUnlock(Paths):
         return self.slot_names() if folder.exists() else []
 
     # -- when it asks ------------------------------------------------------
-    def test_asks_only_for_a_locked_unenrolled_automatic_sign_in(self):
+    def test_a_phone_or_computer_is_never_asked_at_the_start(self):
+        self.assertFalse(first_unlock.should_ask(self.keyring, autologin=True))
+
+    def test_a_tv_is_asked_only_for_a_locked_unenrolled_keyring_with_something_in_it(self):
+        self.patch(autounlock, "tv", lambda: True)
+        path = self.keyrings / "login.keyring"
+        path.write_bytes(keyring_bytes(0))
+        self.assertFalse(first_unlock.should_ask(self.keyring, autologin=True))
+        path.write_bytes(keyring_bytes(2))
         self.assertTrue(first_unlock.should_ask(self.keyring, autologin=True))
         self.assertFalse(first_unlock.should_ask(self.keyring, autologin=False))
         self.keyring.locked = False
         self.assertFalse(first_unlock.should_ask(self.keyring, autologin=True))
 
     def test_an_enrolled_account_is_never_asked(self):
+        self.patch(autounlock, "tv", lambda: True)
         self.slots()
         self.assertFalse(first_unlock.should_ask(self.keyring, autologin=True))
 
     def test_no_keyring_file_or_daemon_is_not_asked_about(self):
+        self.patch(autounlock, "tv", lambda: True)
         self.keyrings.joinpath("login.keyring").unlink()
         self.assertFalse(first_unlock.should_ask(self.keyring, autologin=True))
         self.assertFalse(first_unlock.should_ask(Keyring(running=False), autologin=True))
@@ -79,6 +91,7 @@ class FirstUnlock(Paths):
         self.assertEqual(self.keyring.password, PASSWORD)
         self.assertEqual(self.state_files(), [])
         self.keyring.reboot()
+        self.patch(autounlock, "tv", lambda: True)
         self.assertTrue(first_unlock.should_ask(self.keyring, autologin=True))
 
     def test_a_wrong_password_changes_nothing(self):
@@ -203,6 +216,41 @@ class Ready(unittest.TestCase):
                 ready.notify_ready()
                 with self.assertRaises(socket.timeout):
                     server.recv(64)
+
+    def test_what_asked_while_the_seal_opened_is_answered_with_the_key(self):
+        try:
+            import gi  # noqa: F401
+        except ImportError:
+            self.skipTest("needs gi")
+
+        class Request:
+            kind, waiting, answers = "password", True, 0
+
+            def answer(self, secret):
+                self.secret, self.waiting, self.answers = secret, False, 1
+                prompter.waiting.remove(self)
+
+        class Prompter:
+            waiting = [Request(), Request()]
+
+            def pending(self):
+                return list(self.waiting)
+        prompter = Prompter()
+        requests = prompter.pending()
+        states = iter([ready_state.LOCKED, ready_state.LOCKED, ready_state.UNLOCKED])
+        read = state.read
+        self.addCleanup(setattr, state, "read", read)
+        state.read = lambda _keyring: state.Reading(next(states, ready_state.UNLOCKED), True)
+        key = repair.device_key
+        self.addCleanup(setattr, repair, "device_key", key)
+        repair.device_key = lambda _keyring: KEY
+        self.assertTrue(ready._opened_by_seal(None, prompter, 5))
+        self.assertEqual([r.secret for r in requests], [KEY, KEY])
+        # Still locked: nothing is answered, and it does not take for ever.
+        prompter.waiting = [Request()]
+        state.read = lambda _keyring: state.Reading(ready_state.LOCKED, True)
+        self.assertFalse(ready._opened_by_seal(None, prompter, 0.1))
+        self.assertEqual(prompter.waiting[0].answers, 0)
 
     def test_only_the_session_service_decides(self):
         os.environ.pop("NOTIFY_SOCKET", None)
