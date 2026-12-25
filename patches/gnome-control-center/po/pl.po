@@ -2498,3 +2498,140 @@ msgstr "Skróty klawiszowe"
 #: shell/cc-luma-view-keyboard.c:218
 msgid "See and change them"
 msgstr "Zobacz je i zmień"
+
+#: shell/cc-luma-live-printers.c:251
+msgid "The printer did not accept this option"
+msgstr "Drukarka nie przyjęła tego ustawienia"
+
+#: shell/cc-luma-live-printers.c:274
+#, c-format
+msgid "%s did not become the default printer"
+msgstr "Nie ustawiono domyślnej drukarki: %s"
+
+#: shell/cc-luma-live-printers.c:349 shell/cc-luma-live-printers.c:508
+msgid "There is no printer"
+msgstr "Brak drukarki"
+
+#: shell/cc-luma-live-printers.c:358
+msgid "Make another printer the default instead"
+msgstr "Ustaw inną drukarkę jako domyślną"
+
+#: shell/cc-luma-live-printers.c:376
+msgid "The printer can’t take that value"
+msgstr "Drukarka nie przyjmuje tej wartości"
+
+#: shell/cc-luma-live-printers.c:419
+msgid "The printer refused this action"
+msgstr "Drukarka odrzuciła to polecenie"
+
+#: shell/cc-luma-live-printers.c:494
+msgid "Printers aren’t connected"
+msgstr "Brak połączenia z drukarkami"
+
+#: shell/cc-luma-live-printers.c:499
+msgid "Printer added"
+msgstr "Dodano drukarkę"
+
+#: shell/cc-luma-live-printers.c:514 shell/cc-luma-view-hardware.c:80
+msgid "Printer removed"
+msgstr "Usunięto drukarkę"
+
+#: shell/cc-luma-live-printers.c:522
+msgid "No test page is installed"
+msgstr "Brak strony testowej w systemie"
+
+#: shell/cc-luma-live-printers.c:525
+msgid "Test page sent"
+msgstr "Wysłano stronę testową"
+
+#: shell/cc-luma-view-hardware.c:61
+msgid "Printing test page…"
+msgstr "Drukowanie strony testowej…"
+
+#: shell/cc-luma-view-hardware.c:74
+msgid "The selected printer changed. Open its removal confirmation again."
+msgstr "Wybrano inną drukarkę. Spróbuj ponownie."
+
+#: shell/cc-luma-view-hardware.c:80
+msgid "Removing printer…"
+msgstr "Usuwanie drukarki…"
+
+#: shell/cc-luma-view-hardware.c:86
+#, c-format
+msgctxt "Printer"
+msgid "Remove %s?"
+msgstr "Usunąć drukarkę %s?"
+
+#: shell/cc-luma-view-hardware.c:87
+msgctxt "Printer"
+msgid "You can add it again later."
+msgstr "Możesz ją później dodać ponownie."
+
+#: shell/cc-luma-view-hardware.c:98
+msgid "Add printer"
+msgstr "Dodaj drukarkę"
+
+#: shell/cc-luma-view-hardware.c:110 shell/cc-luma-view-hardware.c:117
+msgid "No printers"
+msgstr "Brak drukarek"
+
+#: shell/cc-luma-view-hardware.c:110
+#, c-format
+msgid "One printer · %s"
+msgstr "Jedna drukarka · %s"
+
+#: shell/cc-luma-view-hardware.c:111
+#, c-format
+msgid "%u printer"
+msgid_plural "%u printers"
+msgstr[0] "%u drukarka"
+msgstr[1] "%u drukarki"
+msgstr[2] "%u drukarek"
+
+#: shell/cc-luma-view-hardware.c:154 shell/cc-luma-view-hardware.c:160
+msgid "Toner"
+msgstr "Toner"
+
+#: shell/cc-luma-view-hardware.c:189
+msgctxt "Paper size"
+msgid "Legal"
+msgstr "Legal"
+
+#: shell/cc-luma-view-hardware.c:189
+msgctxt "Paper size"
+msgid "Letter"
+msgstr "Letter"
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "Flip on long edge"
+msgstr "Wzdłuż długiej krawędzi"
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "Flip on short edge"
+msgstr "Wzdłuż krótkiej krawędzi"
+
+#: shell/cc-luma-view-hardware.c:190
+msgid "One-sided"
+msgstr "Jednostronnie"
+
+#: shell/cc-luma-view-hardware.c:191
+msgctxt "Color profile"
+msgid "Automatic"
+msgstr "Automatyczny"
+
+#: shell/cc-luma-view-hardware.c:191
+msgctxt "Color profile"
+msgid "Black and white"
+msgstr "Czarno-biały"
+
+#: shell/cc-luma-view-hardware.c:193
+msgid "Default printer"
+msgstr "Drukarka domyślna"
+
+#: shell/cc-luma-view-hardware.c:198
+msgid "Remove this printer"
+msgstr "Usuń tę drukarkę"
+
+#: shell/cc-luma-view-hardware.c:198
+msgid "Remove…"
+msgstr "Usuń…"
