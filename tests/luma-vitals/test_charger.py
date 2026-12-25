@@ -210,6 +210,25 @@ class ChargerTest(unittest.TestCase):
         self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS - 1))
         self.assertEqual(self.advance(1.1), "off")
 
+    def test_charger_boot_waits_for_the_power_supply_stack(self):
+        # FP6/FP6+ charger boot: pmic-glink is still initialising, so the
+        # battery reports no capacity yet and every USB/Mains supply reads
+        # offline even though the bootloader found a charger present. It must
+        # not power off during that window (that just loops the charger boot).
+        self.fs.supply("qcom-battmgr-bat", capacity="Unknown", status="Unknown")
+        self.fs.supply("qcom-battmgr-usb", online=0)
+        self.assertIsNone(self.charger.tick())
+        self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS + 5))
+        # The stack comes up: real battery data and the charger reads online.
+        self.fs.supply("qcom-battmgr-bat", capacity=5, status="Charging")
+        self.fs.supply("qcom-battmgr-usb", online=1)
+        self.assertIsNone(self.advance(1))
+        # A genuine removal after the stack is up still powers off after ten seconds.
+        self.fs.supply("qcom-battmgr-usb", online=0)
+        self.assertIsNone(self.charger.tick())
+        self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS - 1))
+        self.assertEqual(self.advance(1.1), "off")
+
     def test_flat_on_a_charger_that_cannot_keep_up_powers_off(self):
         self.fs.supply("qcom-battmgr-bat", capacity=2, status="Discharging")
         self.assertIsNone(self.charger.tick())

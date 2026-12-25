@@ -352,7 +352,19 @@ class Charger:
                 return "empty"
         else:
             self.floor_since = None
-        if self.supplies.external():
+        # Only trust an "unplugged" reading once the charger firmware is up and
+        # reporting the battery. On a charger boot the bootloader has already
+        # found a charger present (androidboot.mode=charger), but the pmic-glink
+        # power-supply stack can take tens of seconds to initialise: until it
+        # does, every USB/Mains supply reads offline even though the charger is
+        # in. Powering off during that window only lets the bootloader start
+        # another charger boot, which on the Fairphone 6/6+ loops until the
+        # stack finally comes up. Wait for it instead. The power key still
+        # starts a full boot at any time (tick() above), so this cannot wedge.
+        battery_ready = battery is not None and battery[0] is not None
+        if not battery_ready:
+            self.unplugged_since = None
+        elif self.supplies.external():
             self.unplugged_since = None
         elif self.unplugged_since is None:
             self.unplugged_since = now
