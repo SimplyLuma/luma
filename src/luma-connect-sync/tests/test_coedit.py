@@ -99,6 +99,11 @@ class Devices(unittest.TestCase):
         for other in ("/usr/bin/python3", "/tmp/luma-hop", "/usr/libexec/luma-hop-viewer", ""):
             self.assertEqual(coedit.host_app(other), "")
 
+    def test_borrow_has_a_signals_room_of_its_own(self):
+        coedit.check_doc(coedit.BORROW_APP, coedit.HOP_DOC)
+        with self.assertRaises(ValueError):
+            coedit.check_doc(coedit.BORROW_APP, "6407837d")
+
     def test_durable_copy_refuses_a_stale_write(self):
         da, db = coedit.Durable(self.a.engine), coedit.Durable(self.b.engine)
         self.assertEqual(da.fetch(APP, "note-1"), (0, None))

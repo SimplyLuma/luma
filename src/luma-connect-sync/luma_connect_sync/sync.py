@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, borrow, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .crypto import CryptoError
@@ -241,6 +241,7 @@ class Sync:
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.hop = hop.Hop(self.engine, self.account, registration.device, self.devices)
         self.nearby = nearby.Nearby(self.engine, self.account, registration.device, self.devices)
+        self.borrow = borrow.Borrow(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
         self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
@@ -600,7 +601,7 @@ class Sync:
             told = told if told is not None else (self._listing or {})
             now = dict(told)
             for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
-                                 (nearby.ZONE, "NearbyPeersChanged")):
+                                 (nearby.ZONE, "NearbyPeersChanged"), (borrow.ZONE, "BorrowPeersChanged")):
                 zone_id = self.engine.zone_id(zone)
                 seq, was = listing.get(zone_id), told.get(zone_id)
                 if isinstance(seq, int) and isinstance(was, int) and seq < was:
@@ -621,7 +622,7 @@ class Sync:
             self._peers_changed()
             return
         listed = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
-        offers = {self.engine.zone_id(label) for label in (glide.ZONE, hop.ZONE, nearby.ZONE)}
+        offers = {self.engine.zone_id(label) for label in (glide.ZONE, hop.ZONE, nearby.ZONE, borrow.ZONE)}
         known = dict(self.engine._zones)
         for zone_id in offers & set(listed):
             seq, was = listed[zone_id].get("seq"), (known.get(zone_id) or {}).get("seq")
@@ -634,7 +635,7 @@ class Sync:
         """A device joined or left: this device's Glide, Hop and Nearby offers are sealed again for the members now,
         so a device that just joined can reach this one at once, not when luma-glide, luma-hop or luma-nearbyd next
         renews (up to five minutes)."""
-        for offers in (self.glide, self.hop, self.nearby):
+        for offers in (self.glide, self.hop, self.nearby, self.borrow):
             try:
                 offers.reseal()
             except (Offline, HubError) as error:
@@ -645,7 +646,7 @@ class Sync:
         so the other devices can list it within seconds instead of after the cycle or the clients' next renewal.
         What became of each ("published", "unchanged", "offline", ...); "offline" or "paused" asks for another try."""
         out = {}
-        for offers in (self.glide, self.hop, self.nearby):
+        for offers in (self.glide, self.hop, self.nearby, self.borrow):
             try:
                 result = offers.republish()
             except Offline:
@@ -659,7 +660,7 @@ class Sync:
         return out
 
     def _only_light_zones_changed(self) -> bool:
-        """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
+        """Every zone with something new since this device last read it is the Continue, Glide, Hop, Nearby or Borrow zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
         if self.idle_local_changed():
             return False
@@ -667,7 +668,7 @@ class Sync:
             return False                    # a claim, or a sign-in whose account isn't known yet: every type is looked at
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
-        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE), self.engine.zone_id(borrow.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
                                                        for k in ("shared", *settings_sync.CLASSES, *settings_sync.DOCK_GROUPS)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())

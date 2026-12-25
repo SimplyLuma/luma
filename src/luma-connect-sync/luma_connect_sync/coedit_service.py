@@ -22,7 +22,7 @@ Signals, to the app that joined only:
 Who may call: Notes and Viola in their Flatpak sandboxes (the app id from the
 caller's ``.flatpak-info``, as portals read it) or one of them run from the host
 (``LUMA_COEDIT_HOST_APP``, a preview). Rooms are per app id. luma-hop
-(/usr/libexec/luma-hop on the host) has one room, ``signals``, for its
+(/usr/libexec/luma-hop on the host) and luma-borrowd have one room each, ``signals``, for their
 connection offers: Join answers at once (no durable copy), Commit is refused.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ gi.require_version("Gio", "2.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import Gio, GLib, Soup  # noqa: E402
 
-from . import coedit, crypto  # noqa: E402
+from . import callers, coedit, crypto  # noqa: E402
 from .account import Account  # noqa: E402
 from .crypto import CryptoError  # noqa: E402
 from .engine import Engine, LocalState, state_directory  # noqa: E402
@@ -87,8 +87,8 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
         except OSError:
             app = ""
         return app or os.environ.get("LUMA_COEDIT_HOST_APP", "")
-    except OSError:
-        return ""
+    except OSError:                 # it hides itself: luma-borrowd does
+        return coedit.BORROW_APP if callers.is_borrowd(connection, sender) else ""
     parser = configparser.ConfigParser(interpolation=None)
     parser.read_string(text)
     return parser.get("Application", "name", fallback="")
@@ -475,7 +475,7 @@ class Service:
         self._busy()
         if new:
             self.relay.send({"t": "join", "r": room.room}) if self.relay.open else self.relay.ensure()
-        if app == coedit.HOP_APP:
+        if app in coedit.SIGNAL_APPS:
             reg = self.keys.registration
             answer = {"room": room.room, "device": reg.device, "name": reg.name, "channel": json.loads(self.state)["state"],
                       "peers": sorted(room.peers)}
@@ -518,8 +518,8 @@ class Service:
 
     def send(self, app: str, doc: str, message: bytes) -> None:
         room = self._room(app, doc)
-        if app == coedit.HOP_APP and len(message) > coedit.HOP_MAX_SIGNAL:
-            raise ValueError("A Hop signal is too large.")
+        if app in coedit.SIGNAL_APPS and len(message) > coedit.HOP_MAX_SIGNAL:
+            raise ValueError("A signal is too large.")
         bundle = self.keys.bundle()
         payload = coedit.seal_frame(bundle, app, doc, "u", self.keys.registration.device, message)
         if len(payload) > coedit.MAX_FRAME:
@@ -549,8 +549,8 @@ class Service:
 
     def commit(self, app: str, doc: str, state: bytes, invocation) -> None:
         self._room(app, doc)
-        if app == coedit.HOP_APP:
-            raise ValueError("Hop keeps no copy.")
+        if app in coedit.SIGNAL_APPS:
+            raise ValueError("Signals keep no copy.")
 
         durable = self.keys_durable()           # this sign-in's, whenever the request runs
 
