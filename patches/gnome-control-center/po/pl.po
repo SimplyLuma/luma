@@ -549,3 +549,445 @@ msgstr "Głośność i wyjście dźwięku dla każdej aplikacji"
 #: shell/cc-luma-view-sound.c:245
 msgid "The sound when something needs you"
 msgstr "Odtwarzany, gdy coś wymaga Twojej uwagi"
+
+#: panels/display/cc-cast-page.c:234 shell/cc-luma-view.c:505
+#, c-format
+msgid "Forget %s?"
+msgstr "Czy usunąć sieć %s?"
+
+#: panels/display/cc-cast-page.c:308 shell/cc-luma-view.c:1298
+msgid "Not nearby"
+msgstr "Niedostępna"
+
+#: panels/network/connection-editor/net-connection-editor.c:316
+#: panels/network/connection-editor/net-connection-editor.c:328
+#: shell/cc-luma-view.c:1256
+msgid "Connection"
+msgstr "Połączenie"
+
+#: shell/cc-luma-rows.c:117
+msgid "The network this TV is on."
+msgstr "Sieć, z którą połączony jest ten TV."
+
+#: shell/cc-luma-rows.c:118
+msgid "Remotes, controllers and headphones."
+msgstr "Piloty, kontrolery i słuchawki."
+
+#: shell/cc-luma-rows.c:119
+msgid "The picture on this TV."
+msgstr "Obraz na tym TV."
+
+#: shell/cc-luma-rows.c:120
+msgid "Where sound goes, and how loud."
+msgstr "Wyjście dźwięku i głośność."
+
+#: shell/cc-luma-rows.c:121
+msgid "Wallpaper, accent and text."
+msgstr "Tapeta, akcent i tekst."
+
+#: shell/cc-luma-rows.c:122
+msgid "What’s installed on this TV."
+msgstr "Aplikacje zainstalowane na tym TV."
+
+#: shell/cc-luma-rows.c:123
+msgid "Make the TV easier to see, hear and use."
+msgstr "Ułatwienia w oglądaniu, słuchaniu i obsłudze TV."
+
+#: shell/cc-luma-rows.c:124
+msgid "This TV."
+msgstr "Ten TV."
+
+#: shell/cc-luma-rows.c:244 shell/cc-luma-rows.c:245
+msgid "Turn on or off"
+msgstr "Włącz lub wyłącz"
+
+#: shell/cc-luma-rows.c:705 shell/cc-luma-view.c:1215
+msgid "Copied"
+msgstr "Skopiowano"
+
+#: shell/cc-luma-view.c:471
+msgid "Network restored"
+msgstr "Przywrócono sieć"
+
+#: shell/cc-luma-view.c:496
+msgid "Network forgotten"
+msgstr "Usunięto zapisaną sieć"
+
+#: shell/cc-luma-view.c:507 shell/cc-luma-view.c:514
+msgid "Forget"
+msgstr "Usuń"
+
+#: shell/cc-luma-view.c:507
+msgid "This computer won’t join it on its own any more, and the password is removed."
+msgstr "Komputer przestanie łączyć się z nią automatycznie i usunie jej hasło."
+
+#: shell/cc-luma-view.c:531
+msgid "No"
+msgstr "Nie"
+
+#: shell/cc-luma-view.c:531
+msgid "Yes"
+msgstr "Tak"
+
+#: shell/cc-luma-view.c:555
+msgid "Do Not Disturb"
+msgstr "Nie przeszkadzać"
+
+#: shell/cc-luma-view.c:613
+msgid "Type the network’s name"
+msgstr "Wpisz nazwę sieci"
+
+#: shell/cc-luma-view.c:617
+msgid "Looking for the network…"
+msgstr "Szukanie sieci…"
+
+#: shell/cc-luma-view.c:622
+msgid "Join a hidden network"
+msgstr "Połącz z ukrytą siecią"
+
+#: shell/cc-luma-view.c:622
+msgid "Type its name exactly as it was set up."
+msgstr "Wpisz jej nazwę dokładnie tak, jak ją ustawiono."
+
+#: shell/cc-luma-view.c:624
+msgid "Type here"
+msgstr "Wpisz tutaj"
+
+#: shell/cc-luma-view.c:625
+msgid "Required"
+msgstr "Wymagane"
+
+#: shell/cc-luma-view.c:629 shell/cc-luma-view.c:1311
+msgid "Network name"
+msgstr "Nazwa sieci"
+
+#: shell/cc-luma-view.c:631 shell/cc-luma-view.c:933 shell/cc-luma-view.c:947
+msgid "Join"
+msgstr "Połącz"
+
+#: shell/cc-luma-view.c:651
+msgid "This network’s password isn’t available to share"
+msgstr "Hasła tej sieci nie można udostępnić"
+
+#: shell/cc-luma-view.c:655
+#, c-format
+msgid "Join %s"
+msgstr "Połącz z siecią %s"
+
+#: shell/cc-luma-view.c:656
+msgid "Point a phone’s camera at the code."
+msgstr "Zeskanuj kod aparatem telefonu."
+
+#: shell/cc-luma-view.c:680
+msgid "Done"
+msgstr "Gotowe"
+
+#: shell/cc-luma-view.c:809
+msgid "Type the password"
+msgstr "Wpisz hasło"
+
+#: shell/cc-luma-view.c:822
+msgid "Excellent signal"
+msgstr "Sygnał: doskonały"
+
+#: shell/cc-luma-view.c:822
+msgid "Fair signal"
+msgstr "Sygnał: średni"
+
+#: shell/cc-luma-view.c:822
+msgid "Good signal"
+msgstr "Sygnał: dobry"
+
+#: shell/cc-luma-view.c:822
+msgid "Weak signal"
+msgstr "Sygnał: słaby"
+
+#: shell/cc-luma-view.c:892 shell/cc-luma-view.c:1062
+msgid "Connecting…"
+msgstr "Łączenie…"
+
+#: shell/cc-luma-view.c:892
+msgid "Saved"
+msgstr "Zapisana"
+
+#: shell/cc-luma-view.c:914
+msgid "Connect"
+msgstr "Połącz"
+
+#: shell/cc-luma-view.c:915
+msgid "Change password"
+msgstr "Zmień hasło"
+
+#: shell/cc-luma-view.c:940
+msgid "New password"
+msgstr "Nowe hasło"
+
+#: shell/cc-luma-view.c:940
+msgid "New password, or Join with the saved one"
+msgstr "Nowe hasło albo połącz z zapisanym"
+
+#: shell/cc-luma-view.c:942
+#, c-format
+msgid "Password for %s"
+msgstr "Hasło do sieci %s"
+
+#: shell/cc-luma-view.c:977
+msgid "Turn on"
+msgstr "Włącz"
+
+#: shell/cc-luma-view.c:1024 shell/cc-luma-view.c:1045
+#, c-format
+msgid "Connected to %s"
+msgstr "Połączono: %s"
+
+#: shell/cc-luma-view.c:1024
+msgid "Couldn’t join the network"
+msgstr "Nie udało się połączyć z siecią"
+
+#: shell/cc-luma-view.c:1031
+#, c-format
+msgid "%u network nearby"
+msgid_plural "%u networks nearby"
+msgstr[0] "%u sieć w pobliżu"
+msgstr[1] "%u sieci w pobliżu"
+msgstr[2] "%u sieci w pobliżu"
+
+#: shell/cc-luma-view.c:1044 shell/cc-luma-view.c:1060
+msgid "Wi‑Fi is off"
+msgstr "Wi‑Fi wyłączone"
+
+#: shell/cc-luma-view.c:1056
+msgid "Connect a Wi‑Fi adapter to find networks"
+msgstr "Podłącz kartę Wi‑Fi, aby wyszukać sieci"
+
+#: shell/cc-luma-view.c:1056
+msgid "No Wi‑Fi adapter"
+msgstr "Brak karty Wi‑Fi"
+
+#: shell/cc-luma-view.c:1058
+msgid "Check the computer’s wireless switch or airplane-mode key"
+msgstr "Sprawdź przełącznik Wi‑Fi albo klawisz trybu samolotowego na komputerze"
+
+#: shell/cc-luma-view.c:1058
+msgid "Wi‑Fi is disabled by hardware"
+msgstr "Wi‑Fi jest wyłączone sprzętowo"
+
+#: shell/cc-luma-view.c:1062
+msgid "Pick a network below"
+msgstr "Wybierz sieć z listy"
+
+#: shell/cc-luma-view.c:1062
+msgid "Waiting for the network"
+msgstr "Oczekiwanie na sieć"
+
+#: shell/cc-luma-view.c:1067
+msgctxt "Wi-Fi security"
+msgid "Open"
+msgstr "Otwarta"
+
+#: shell/cc-luma-view.c:1067
+msgid "Secured"
+msgstr "Zabezpieczona"
+
+#: shell/cc-luma-view.c:1068 shell/cc-luma-view.c:1255
+msgid "Metered"
+msgstr "Taryfowa"
+
+#: shell/cc-luma-view.c:1068
+msgid "Unlimited data"
+msgstr "Bez limitu danych"
+
+#: shell/cc-luma-view.c:1072
+msgid "Share"
+msgstr "Udostępnij"
+
+#: shell/cc-luma-view.c:1123
+msgctxt "Wi-Fi networks"
+msgid "Nearby"
+msgstr "W pobliżu"
+
+#: shell/cc-luma-view.c:1131
+msgid "Hidden network"
+msgstr "Ukryta sieć"
+
+#: shell/cc-luma-view.c:1131
+msgid "Join a network that doesn’t show its name"
+msgstr "Połącz z siecią, której nie ma na liście"
+
+#: shell/cc-luma-view.c:1131
+msgid "Join…"
+msgstr "Połącz…"
+
+#: shell/cc-luma-view.c:1136 shell/cc-luma-view.c:1284
+msgid "Known networks"
+msgstr "Zapisane sieci"
+
+#: shell/cc-luma-view.c:1136
+msgid "Networks this computer joins on its own"
+msgstr "Komputer łączy się z nimi automatycznie"
+
+#: shell/cc-luma-view.c:1137 shell/cc-luma-view.c:1305
+msgid "Hotspot"
+msgstr "Hotspot"
+
+#: shell/cc-luma-view.c:1137
+msgid "Share this computer’s connection"
+msgstr "Udostępnij internet innym urządzeniom"
+
+#: shell/cc-luma-view.c:1140
+msgid "Airplane mode"
+msgstr "Tryb samolotowy"
+
+#: shell/cc-luma-view.c:1140
+msgid "Turns off Wi‑Fi, Bluetooth and mobile data"
+msgstr "Wyłącza Wi‑Fi, Bluetooth i dane komórkowe"
+
+#: shell/cc-luma-view.c:1224
+#, c-format
+msgid "Copy %s"
+msgstr "Skopiuj: %s"
+
+#: shell/cc-luma-view.c:1253
+msgid "Join automatically"
+msgstr "Łącz automatycznie"
+
+#: shell/cc-luma-view.c:1254
+msgid "Available to everyone on this computer"
+msgstr "Dostępna dla wszystkich użytkowników"
+
+#: shell/cc-luma-view.c:1255
+msgid "Luma holds back big downloads on metered networks"
+msgstr "Luma ogranicza duże pobierania w sieciach z limitem danych"
+
+#: shell/cc-luma-view.c:1257
+msgid "Signal"
+msgstr "Sygnał"
+
+#: shell/cc-luma-view.c:1260 shell/cc-luma-view.c:1313
+msgid "Band"
+msgstr "Częstotliwość"
+
+#: shell/cc-luma-view.c:1264
+msgid "Router"
+msgstr "Router"
+
+#: shell/cc-luma-view.c:1268
+msgid "Disconnect"
+msgstr "Rozłącz"
+
+#: shell/cc-luma-view.c:1268
+msgid "Keep the saved password"
+msgstr "Zachowaj zapisane hasło"
+
+#: shell/cc-luma-view.c:1271
+msgid "Share this network"
+msgstr "Udostępnij tę sieć"
+
+#: shell/cc-luma-view.c:1271
+msgid "Share…"
+msgstr "Udostępnij…"
+
+#: shell/cc-luma-view.c:1271
+msgid "Show a code a phone can scan"
+msgstr "Pokaż kod do zeskanowania telefonem"
+
+#: shell/cc-luma-view.c:1272
+msgid "Forget this network"
+msgstr "Usuń tę sieć"
+
+#: shell/cc-luma-view.c:1272
+msgid "Forget…"
+msgstr "Usuń…"
+
+#: shell/cc-luma-view.c:1272
+msgid "The password is removed from this computer"
+msgstr "Hasło zostanie usunięte z tego komputera"
+
+#: shell/cc-luma-view.c:1282
+#, c-format
+msgid "%u network"
+msgid_plural "%u networks"
+msgstr[0] "%u sieć"
+msgstr[1] "%u sieci"
+msgstr[2] "%u sieci"
+
+#: shell/cc-luma-view.c:1288
+msgid "Networks you join will appear here"
+msgstr "Tu pojawią się sieci, z którymi się połączysz"
+
+#: shell/cc-luma-view.c:1288
+msgid "No saved networks"
+msgstr "Brak zapisanych sieci"
+
+#: shell/cc-luma-view.c:1298
+msgid "In range"
+msgstr "W zasięgu"
+
+#: shell/cc-luma-view.c:1305
+msgid "Other devices can join this computer"
+msgstr "Inne urządzenia mogą się połączyć z tym komputerem"
+
+#: shell/cc-luma-view.c:1326
+#, c-format
+msgid "%s · VPN off"
+msgstr "%s · VPN wyłączony"
+
+#: shell/cc-luma-view.c:1326
+#, c-format
+msgid "%s · VPN on"
+msgstr "%s · VPN włączony"
+
+#: shell/cc-luma-view.c:1329
+msgid "Ethernet"
+msgstr "Ethernet"
+
+#: shell/cc-luma-view.c:1332
+msgid "No Ethernet port"
+msgstr "Brak portu Ethernet"
+
+#: shell/cc-luma-view.c:1336
+msgid "Plug in a cable to use Ethernet"
+msgstr "Aby używać Ethernetu, podłącz kabel sieciowy"
+
+#: shell/cc-luma-view.c:1346
+msgid "Add a VPN"
+msgstr "Dodaj VPN"
+
+#: shell/cc-luma-view.c:1357
+msgid "For networks that require one"
+msgstr "Potrzebny w niektórych sieciach"
+
+#: shell/cc-luma-view.c:1811
+#, c-format
+msgid "Back to %s"
+msgstr "Wróć do: %s"
+
+#: shell/cc-luma-view.c:2057
+msgid "This change is not supported yet."
+msgstr "Tego ustawienia nie można jeszcze zmienić."
+
+#: shell/cc-luma-view.c:2266
+#, c-format
+msgid "%u result"
+msgid_plural "%u results"
+msgstr[0] "%u wynik"
+msgstr[1] "%u wyniki"
+msgstr[2] "%u wyników"
+
+#: shell/cc-luma-view.c:2266
+msgid "No results"
+msgstr "Brak wyników"
+
+#: shell/cc-luma-view.c:2267
+#, c-format
+msgid "For “%s”. Change them right here."
+msgstr "Dla „%s”. Zmienisz je bez wychodzenia stąd."
+
+#: shell/cc-luma-view.c:2267
+#, c-format
+msgid "Nothing matches “%s”"
+msgstr "Brak ustawień pasujących do „%s”"
+
+#: shell/cc-luma-view.c:2355
+msgid "This action is not available yet."
+msgstr "Ta funkcja nie jest jeszcze dostępna."
