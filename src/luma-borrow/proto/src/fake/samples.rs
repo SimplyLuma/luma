@@ -62,7 +62,7 @@ pub fn datagrams() -> Vec<Datagram> {
     let event = |sequence, what| Event { sequence, time_ms: 1000 + sequence, what };
     vec![
         Datagram::Input(InputPacket {
-            after: 17,
+            after: 18,
             number: 40,
             motion: List::new(vec![Motion { window: 1, x: 20 * 256, y: 30 * 256 }]).unwrap(),
             events: List::new([
@@ -75,9 +75,10 @@ pub fn datagrams() -> Vec<Datagram> {
                 InputEvent::Commit { text: Text::new("がç") },
                 InputEvent::Preedit { text: Text::new("にほ"), begin: 6, end: 6 }, InputEvent::Delete { before: 3, after: 0 },
                 InputEvent::Move { window: 1, x: 256, y: -256 },
+                InputEvent::Pen { window: 1, x: 2560, y: 5120, pressure: 30000, tilt_x: -1550, tilt_y: 2000, eraser: false, contact: 1 },
             ].into_iter().zip(1..).map(|(w, i)| event(i, w)).collect()).unwrap(),
         }),
-        Datagram::InputAck(InputAck { sequence: 17 }),
+        Datagram::InputAck(InputAck { sequence: 18 }),
         Datagram::SceneRepeat(SceneRepeat { surface: 1, history: 1, frame: 2, input: 3, data: List::new(vec![0x28, 0xb5, 0x2f, 0xfd]).unwrap() }),
         Datagram::Video(VideoPart { surface: 3, frame: 1, parts: 1, key: true, codec: 2, time_us: 5, data: List::new(vec![0, 0, 0, 1]).unwrap(), ..Default::default() }),
         Datagram::Sound(SoundPart { session: SESSION, sequence: 1, time_us: 10_000, opus: List::new(vec![0xfc, 0xff, 0xfe]).unwrap() }),

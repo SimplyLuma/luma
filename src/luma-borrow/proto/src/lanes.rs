@@ -67,6 +67,8 @@ pub enum InputEvent {
     /// Where the pointer is, in order with what follows. Sent before Button and Axis when it moved since the
     /// last event: the datagram with that position may be lost.
     Move { window: u32, x: i32, y: i32 },
+    /// The whole state of the pen; window 0: it left. Tilt in 1/100 degree, contact: 1 tip, 2, 4, 8 buttons.
+    Pen { window: u32, x: i32, y: i32, pressure: u16, tilt_x: i16, tilt_y: i16, eraser: bool, contact: u8 },
 }
 
 macro_rules! input_events { ($($id:literal => $v:ident { $($f:ident),* }),* $(,)?) => {
@@ -87,6 +89,7 @@ input_events! {
     11 => DismissPopups {}, 12 => Commit { text },
     13 => Preedit { text, begin, end }, 14 => Delete { before, after },
     15 => Move { window, x, y },
+    16 => Pen { window, x, y, pressure, tilt_x, tilt_y, eraser, contact },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
