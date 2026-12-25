@@ -16,7 +16,7 @@ SPEC.loader.exec_module(check)
 class SettingsPointerPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.patch = (PATCHES / "0149-lumaui-pointer-translatable.patch").read_text(encoding="utf-8")
+        cls.patch = (PATCHES / "0150-lumaui-pointer-translatable.patch").read_text(encoding="utf-8")
         cls.added = "\n".join(line[1:] for line in cls.patch.splitlines() if re.match(r"\+(?!\+\+)", line))
         cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
 

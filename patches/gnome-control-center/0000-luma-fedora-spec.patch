@@ -167,7 +167,7 @@
 +Patch1146:      0147-lumaui-displays-translatable.patch
 +Patch1147:      0148-lumaui-power-translatable.patch
 +Patch1148:      0149-settings-display-countdown-whole.patch
-+Patch1149:      0149-lumaui-pointer-translatable.patch
++Patch1149:      0150-lumaui-pointer-translatable.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
