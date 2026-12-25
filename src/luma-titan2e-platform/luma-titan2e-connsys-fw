@@ -6,7 +6,7 @@ With --mali, copy only the vendor Mali CSF firmware there instead (the fallback
 when linux-firmware's is missing); with --audio, only the speaker amplifier's
 FourSemi firmware. Everything is mounted read-only through
 read-only loop devices."""
-import os, shutil, struct, subprocess, sys, tempfile
+import hashlib, os, shutil, struct, subprocess, sys, tempfile
 
 DEST = '/var/lib/titan2e-connsys/firmware'
 BYNAME = '/dev/disk/by-partlabel'
@@ -29,21 +29,33 @@ def lp_extents(super_dev, name):
     """Linear extents (offset, size in bytes) of a logical partition in super."""
     with open(super_dev, 'rb') as f:
         f.seek(4096)
-        if struct.unpack_from('<I', f.read(4096))[0] != 0x616c4467:
+        g = f.read(4096)
+        if struct.unpack_from('<I', g)[0] != 0x616c4467:
             raise RuntimeError('no LP geometry in ' + super_dev)
+        max_size = struct.unpack_from('<I', g, 40)[0]
         f.seek(3 * 4096)
         h = f.read(4096)
         if struct.unpack_from('<I', h)[0] != 0x414C5030:
             raise RuntimeError('no LP metadata in ' + super_dev)
         hsize = struct.unpack_from('<I', h, 8)[0]
         tsize = struct.unpack_from('<I', h, 44)[0]
+        # Android refuses metadata whose checksums are wrong; its extents could
+        # point anywhere in super.
+        if not 128 <= hsize <= len(h) or hsize + tsize > max_size:
+            raise RuntimeError('invalid LP metadata size in ' + super_dev)
+        if hashlib.sha256(h[:12] + bytes(32) + h[44:hsize]).digest() != h[12:44]:
+            raise RuntimeError('damaged LP metadata header in ' + super_dev)
         desc = [struct.unpack_from('<III', h, 80 + 12 * i) for i in range(2)]
         f.seek(3 * 4096 + hsize)
         t = f.read(tsize)
+    if hashlib.sha256(t).digest() != h[48:80]:
+        raise RuntimeError('damaged LP metadata tables in ' + super_dev)
     (po, pn, ps), (eo, en, es) = desc
+    if ps < 52 or po + pn * ps > len(t):
+        raise RuntimeError('invalid partition table in ' + super_dev)
     for i in range(pn):
         b = po + i * ps
-        if t[b:b + 36].split(b'\0')[0].decode() != name:
+        if t[b:b + 36].split(b'\0')[0] != name.encode():
             continue
         first, num = struct.unpack_from('<II', t, b + 40)
         if first + num > en or es < 24 or eo + (first + num) * es > len(t):
@@ -102,6 +114,9 @@ def linear_table(extents, capacity, device):
         cursor += length // 512
     if not table:
         raise RuntimeError('empty vendor mapping')
+    runs = sorted(extents)
+    if any(start + length > after for (start, length), (after, _) in zip(runs, runs[1:])):
+        raise RuntimeError('overlapping vendor extents')
     return '\n'.join(table)
 
 
@@ -116,7 +131,8 @@ def mount_fragmented_vendor(super_dev, extents):
     try:
         mount = mount_ro('/dev/mapper/' + name, ('erofs', 'ext4'))
     except Exception:
-        subprocess.run(['dmsetup', 'remove', name], check=True)
+        # udev may still be probing the loop, which keeps the mapping busy.
+        subprocess.run(['dmsetup', 'remove', '--deferred', name], check=True)
         raise
     try:
         # The read-only loop holds a reference until umount() detaches it.
