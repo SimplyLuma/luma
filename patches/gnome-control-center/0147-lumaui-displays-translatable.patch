@@ -309,7 +309,7 @@ index 4f8c5f0..24da9fa 100644
 -    g_strdup_printf (mirror ? "%s displays · showing the same thing" : count == 2 ? "%s displays · one desk across both" : "%s displays · one desk across them all",
 -                     count <= G_N_ELEMENTS (numbers) ? numbers[count - 1] : "Several");
 -  cf_header (v, "Displays", meta, NULL);
-+  const char *rotations[] = { "Landscape", _("Landscape"), "Portrait right", _("Portrait right"), "Portrait left", _("Portrait left"), "Landscape, flipped", _("Landscape, flipped"), NULL }; /* i18n: ignore */
++  const char *rotations[] = { "Landscape", C_("Display rotation", "Landscape"), "Portrait right", _("Portrait right"), "Portrait left", _("Portrait left"), "Landscape, flipped", _("Landscape, flipped"), NULL }; /* i18n: ignore */
 +  const char *internal_profiles[] = { "Built-in, factory calibrated", "Built-in, factory calibrated", "sRGB", "sRGB", NULL }; /* i18n: ignore */
 +  const char *external_profiles[] = { "Dell U2723QE", "Dell U2723QE", "sRGB", "sRGB", "Display P3", "Display P3", NULL }; /* i18n: ignore */
 +  const char *numbers[] = { _("Two displays"), _("Three displays"), _("Four displays"), _("Five displays"),

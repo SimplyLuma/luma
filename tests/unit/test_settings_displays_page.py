@@ -39,7 +39,7 @@ class SettingsDisplaysPage(unittest.TestCase):
         added = "\n".join(line[1:] for patch in self.patches
                           for line in patch.read_text(encoding="utf-8", errors="replace").splitlines()
                           if line.startswith("+"))
-        self.assertIn('"Landscape", _("Landscape"), "Portrait right", _("Portrait right")', added)
+        self.assertIn('"Landscape", C_("Display rotation", "Landscape"), "Portrait right", _("Portrait right")', added)
         self.assertIn('"join", C_("Displays", "Join"), "mirror", C_("Displays", "Mirror")', added)
 
 
