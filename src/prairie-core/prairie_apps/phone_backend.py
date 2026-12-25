@@ -544,7 +544,6 @@ class ModemVoiceTransport:
         self.bus = bus or _mm_call
 
     def dial(self, address: str) -> str:
-        from gi.repository import GLib
         capability = inspect_phone_capability()
         if not capability.available:
             raise RuntimeError(capability.reason)
@@ -552,10 +551,17 @@ class ModemVoiceTransport:
         _indexes, modem, _status = choose_modem(*_modem_text(_voice_modems(_modem_objects())))
         if modem is None:
             raise RuntimeError("No cellular modem is ready.")
-        path = self.bus(f"{MM_ROOT}/Modem/{modem}", MM_VOICE, "CreateCall",
-                        GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", address)},)), "(o)")[0]
-        self.bus(self._call(path), MM_CALL, "Start")
+        path = self.create(f"{MM_ROOT}/Modem/{modem}", address)
+        self.start(path)
         return path
+
+    def create(self, modem: str, address: str) -> str:
+        from gi.repository import GLib
+        return self.bus(modem, MM_VOICE, "CreateCall",
+                        GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", address)},)), "(o)")[0]
+
+    def start(self, path: str) -> None:
+        self.bus(self._call(path), MM_CALL, "Start")
 
     def hangup(self, path: str) -> None:
         self.bus(self._call(path), MM_CALL, "Hangup")
@@ -1079,7 +1085,10 @@ def _run(arguments: list[str]) -> str:
 
 def inspect_phone_capability() -> PhoneCapability:
     # Key/value status is parsed in memory and never logged.
-    listing, status_of = _modem_text(_voice_modems(_modem_objects()))
+    objects = _modem_objects()
+    from .phone_emergency import learn
+    learn(objects)
+    listing, status_of = _modem_text(_voice_modems(objects))
     if not modem_indexes(listing):
         return PhoneCapability(False, NO_MODEM_REASON, no_modem=True)
     if mobile_data_mode():
