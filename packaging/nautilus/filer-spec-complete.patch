@@ -1,6 +1,6 @@
 --- a/nautilus.spec
 +++ b/nautilus.spec
-@@ -20,16 +20,198 @@
+@@ -20,16 +20,199 @@
  
  Name:           nautilus
  Version:        50.2.2
@@ -183,6 +183,7 @@
 +Patch1163:      0162-filer-standard-sidebar.patch
 +Patch1164:      0163-filer-nearby-share-target.patch
 +Patch1165:      0164-filer-refresh-folder-count.patch
++Patch1166:      0165-filer-folder-count-in-place.patch
 +# Luma's strings in upstream's catalogs (patches/nautilus/po)
 +Source9005:     luma-po-pl.po
 +
@@ -201,7 +202,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -74,6 +256,7 @@
+@@ -74,6 +257,7 @@
  # don't depend on soname, rather on exact version
  Requires:       %{name}-extensions%{_isa} = %{version}-%{release}
  # For the org.freedesktop.Tracker3.Miner.Files GSettings schema
@@ -209,7 +210,7 @@
  Requires:       localsearch
  
  Recommends:     glycin-thumbnailer%{_isa}
-@@ -115,14 +298,31 @@
+@@ -115,14 +299,31 @@
  # Remove -Werror from compiler flags
  sed -i '/-Werror/d' meson.build
  
@@ -241,7 +242,7 @@
  %meson_build
  
  %install
-@@ -131,9 +331,18 @@
+@@ -131,9 +332,18 @@
  %find_lang %{name}
  
  %check

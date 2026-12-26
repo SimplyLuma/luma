@@ -270,6 +270,8 @@ Flatpak needs `--talk-name=org.projectluma.Nearby1.Hand`.
 private bus.
 
 `0164-filer-refresh-folder-count.patch` keeps the header count in sync
-when files appear or disappear in an open folder. Changes in the same
-main loop iteration share one recount. Searches keep their live result
-count and the initial folder load still updates on completion.
+when files appear or disappear in an open folder. Searches keep their live
+result count and the initial folder load still updates on completion.
+`0165-filer-folder-count-in-place.patch` collects the changes of 200 ms and
+sets only the number, which the view's model knows without a walk; hidden
+files count only while they are shown.

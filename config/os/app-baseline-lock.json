@@ -31,7 +31,12 @@
         "x86_64": "80aacecb878b63634a394237aae1991d49cc4ba382db4f0142db894ee44e284f"
       },
       "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
-      "version": "50.2.2.80"
+      "version": "50.2.2.80",
+      "pending": {
+        "reason": "The folder count follows live changes (0164, 0165); the installed app works unchanged; rebuild and reseal with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "dab27a83e019eb5ba47ebd665cb30b6fff1abb57616a0840bb610e95c3dede28"
+      }
     },
     "org.projectluma.Ari": {
       "commits": {
