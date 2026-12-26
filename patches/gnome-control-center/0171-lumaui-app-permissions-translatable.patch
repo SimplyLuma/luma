@@ -1,0 +1,773 @@
+From d5826a8318d069a4418e3c59eab279326507a05b Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:27:08 +0100
+Subject: [PATCH] Settings: mark the permissions of an app
+
+---
+ shell/cc-luma-layer-shell.c              |  18 ++-
+ shell/cc-luma-live-app-permissions.c     |  15 +-
+ shell/cc-luma-live-layer-shell.c         |   5 +-
+ shell/cc-luma-view-app-permissions.c     | 171 +++++++++++------------
+ shell/cc-luma-view-app-windows.c         |   9 +-
+ shell/cc-luma-view-application-options.c |  20 ++-
+ shell/cc-luma-view-layer-shell.c         |  37 ++---
+ 7 files changed, 147 insertions(+), 128 deletions(-)
+
+diff --git a/shell/cc-luma-layer-shell.c b/shell/cc-luma-layer-shell.c
+index 452251b..54de24c 100644
+--- a/shell/cc-luma-layer-shell.c
++++ b/shell/cc-luma-layer-shell.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-layer-shell.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define DESKTOP_SUFFIX ".desktop"
+ 
+@@ -128,22 +129,25 @@ cc_luma_layer_when (const char *verb, gint64 t, gint64 now)
+ {
+   g_autoptr (GDateTime) then = g_date_time_new_from_unix_local (t);
+   g_autoptr (GDateTime) today = g_date_time_new_from_unix_local (now);
+-  if (!then || !today) return g_strdup_printf ("%s today", verb);
++  gboolean asked = g_str_equal (verb, "Asked"); /* i18n: ignore */
++  if (!then || !today) return g_strdup (asked ? _("Asked today") : _("Used today"));
+   g_autoptr (GDate) a = g_date_new_dmy (g_date_time_get_day_of_month (then), g_date_time_get_month (then), g_date_time_get_year (then));
+   g_autoptr (GDate) b = g_date_new_dmy (g_date_time_get_day_of_month (today), g_date_time_get_month (today), g_date_time_get_year (today));
+   int days = g_date_days_between (a, b);
+-  if (days <= 0) return g_strdup_printf ("%s today", verb);
+-  if (days == 1) return g_strdup_printf ("%s yesterday", verb);
+-  if (days <= 30) return g_strdup_printf ("%s %d days ago", verb, days);
+-  return g_strdup_printf ("%s over a month ago", verb);
++  if (days <= 0) return g_strdup (asked ? _("Asked today") : _("Used today"));
++  if (days == 1) return g_strdup (asked ? _("Asked yesterday") : _("Used yesterday"));
++  if (days <= 30)
++    return g_strdup_printf (asked ? ngettext ("Asked %d day ago", "Asked %d days ago", days)
++                                  : ngettext ("Used %d day ago", "Used %d days ago", days), days);
++  return g_strdup (asked ? _("Asked over a month ago") : _("Used over a month ago"));
+ }
+ 
+ char *
+ cc_luma_layer_usage (JsonObject *layer, const char *id, guint cap, gint64 now)
+ {
+   gint64 t = cc_luma_layer_last_used (layer, id, cap);
+-  if (cc_luma_layer_in_use (layer, id, cap)) return g_strdup ("Used today");
+-  return t > 0 ? cc_luma_layer_when ("Used", t, now) : g_strdup ("Never used");
++  if (cc_luma_layer_in_use (layer, id, cap)) return g_strdup (_("Used today"));
++  return t > 0 ? cc_luma_layer_when ("Used", t, now) : g_strdup (_("Never used")); /* i18n: ignore */
+ }
+ 
+ static GPtrArray *
+diff --git a/shell/cc-luma-live-app-permissions.c b/shell/cc-luma-live-app-permissions.c
+index 76fd4f0..b694cb3 100644
+--- a/shell/cc-luma-live-app-permissions.c
++++ b/shell/cc-luma-live-app-permissions.c
+@@ -13,6 +13,7 @@
+ #include "cc-luma-live.h"
+ #include "cc-luma-app-permissions.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "appperm"
+ #define NAME "org.projectluma.AppPermissions1"
+@@ -352,7 +353,7 @@ change (Perm *s, JsonObject *o, GError **error)
+   const char *op = string_member (o, "op"), *key = string_member (o, "app");
+   if (!op || !key || !*key || !s->apps || !json_object_has_member (s->apps, key))
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "An app permission change names a known app");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "An app permission change names a known app"); /* i18n: ignore */
+       return FALSE;
+     }
+   if (g_str_equal (op, "detail"))
+@@ -370,7 +371,7 @@ change (Perm *s, JsonObject *o, GError **error)
+       const char *folder = string_member (o, "folder");
+       if (!folder || !*folder || strchr (folder, '/') || folder[0] == '.')
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A folder is one of the folders in your home folder");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A folder is one of the folders in your home folder"); /* i18n: ignore */
+           return FALSE;
+         }
+       call (s, "SetFolder", g_variant_new ("(ssb)", key, folder, member_bool (o, "on", TRUE)));
+@@ -402,7 +403,7 @@ change (Perm *s, JsonObject *o, GError **error)
+         }
+       return TRUE;
+     }
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown app permission change: %s", op);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown app permission change: %s", op); /* i18n: ignore */
+   return FALSE;
+ }
+ 
+@@ -413,7 +414,7 @@ perm_write (gpointer state, const char *name, JsonNode *value, GError **error)
+   if (!g_str_equal (name, CC_LUMA_APP_PERM_WRITE) && !g_str_has_prefix (name, "apperm_")) return FALSE;
+   if (!s->present)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "App permissions are not available");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("App permissions are not available"));
+       return FALSE;
+     }
+   if (g_str_equal (name, CC_LUMA_APP_PERM_WRITE))
+@@ -421,7 +422,7 @@ perm_write (gpointer state, const char *name, JsonNode *value, GError **error)
+       JsonObject *o = value && JSON_NODE_HOLDS_OBJECT (value) ? json_node_get_object (value) : NULL;
+       if (!o)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "An app permission change is an object");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "An app permission change is an object"); /* i18n: ignore */
+           return FALSE;
+         }
+       return change (s, o, error);
+@@ -442,7 +443,7 @@ perm_write (gpointer state, const char *name, JsonNode *value, GError **error)
+   if (field) key = g_hash_table_lookup (s->by_munged, rest + strlen (field) + 1);
+   if (!key)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No such app: %s", name);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No such app: %s", name); /* i18n: ignore */
+       return FALSE;
+     }
+   gboolean flag = value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_BOOLEAN && json_node_get_boolean (value);
+@@ -451,7 +452,7 @@ perm_write (gpointer state, const char *name, JsonNode *value, GError **error)
+       const char *level = value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING ? json_node_get_string (value) : NULL;
+       if (g_strcmp0 (level, "chooser") && g_strcmp0 (level, "folders") && g_strcmp0 (level, "all"))
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A file level is chooser, folders or all");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A file level is chooser, folders or all"); /* i18n: ignore */
+           return FALSE;
+         }
+       call (s, "SetFileLevel", g_variant_new ("(ss)", key, level));
+diff --git a/shell/cc-luma-live-layer-shell.c b/shell/cc-luma-live-layer-shell.c
+index f91889e..1696922 100644
+--- a/shell/cc-luma-live-layer-shell.c
++++ b/shell/cc-luma-live-layer-shell.c
+@@ -14,6 +14,7 @@
+  * interface, CFLAYER is null and the rows are left out. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-layer-shell.h"
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "layer"
+ #define SHELL_NAME "org.gnome.Shell"
+@@ -315,12 +316,12 @@ layer_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!id || !*id || (cap != 1 && cap != 2 && cap != 4 && cap != 8) || !on_node || !JSON_NODE_HOLDS_VALUE (on_node) ||
+       json_node_get_value_type (on_node) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A layer permission is an app, a capability and on or off");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A layer permission is an app, a capability and on or off"); /* i18n: ignore */
+       return FALSE;
+     }
+   if (!s->present)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "The desktop is not running");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("The desktop is not running"));
+       return FALSE;
+     }
+   gboolean on = json_node_get_boolean (on_node);
+diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
+index 8bec8bd..679c2aa 100644
+--- a/shell/cc-luma-view-app-permissions.c
++++ b/shell/cc-luma-view-app-permissions.c
+@@ -16,16 +16,18 @@
+  * that patch is in the build, which defines it; until then the slot is empty. */
+ gboolean cc_luma_view_on_screen_render (View *v, const char *settings_app) __attribute__ ((weak));
+ 
+-#define NEVER_KEYS "Everything in your home folder, never keys or passwords"
+-#define ALL_NOTE "They can open anything in your home folder. They can never reach your keys, passwords, browser profiles, other apps’ data, or what runs when you sign in. Turn one off to give it only the file picker."
++#define NEVER_KEYS _("Everything in your home folder, never keys or passwords")
++#define ALL_NOTE _("They can open anything in your home folder. They can never reach your keys, passwords, browser profiles, other apps’ data, or what runs when you sign in. Turn one off to give it only the file picker.")
+ 
+ static const struct { const char *row, *title, *icon; } devices[] = {
+-  { "camera", "Camera", "camera" }, { "microphone", "Microphone", "mic" }, { "location", "Location", "map-pin" },
+-  { "screen", "Screen", "monitor" }, { "usb", "USB", "usb" }, { "controller", "Controllers", "gamepad-2" },
+-  { "serial", "Serial", "cable" },
++  { "camera", N_("Camera"), "camera" }, { "microphone", N_("Microphone"), "mic" }, { "location", N_("Location"), "map-pin" },
++  { "screen", N_("Screen"), "monitor" }, { "usb", "USB", "usb" }, { "controller", N_("Controllers"), "gamepad-2" },
++  { "serial", N_("Serial"), "cable" },
+ };
+ /* "Other devices": the rest, by the words the reference lists them in. */
+-static const char *other_words[] = { "camera", "microphone", "location", "screen", "USB", "controllers", "serial ports" };
++static const char *other_words[] = {
++  N_("camera"), N_("microphone"), N_("location"), N_("screen"), "USB", N_("controllers"), N_("serial ports"),
++};
+ 
+ static const char *
+ row_of_kind (const char *kind)
+@@ -48,14 +50,14 @@ when_text (gint64 when, gint64 now)
+ {
+   if (when <= 0) return g_strdup ("");
+   gint64 ago = MAX (0, now - when);
+-  if (ago < 60) return g_strdup ("Now");
+-  if (ago < 3600) return g_strdup_printf ("%" G_GINT64_FORMAT " min ago", ago / 60);
++  if (ago < 60) return g_strdup (_("Now"));
++  if (ago < 3600) return g_strdup_printf (ngettext ("%d min ago", "%d min ago", ago / 60), (int) (ago / 60));
+   g_autoptr (GDateTime) then = g_date_time_new_from_unix_local (when), today = g_date_time_new_from_unix_local (now);
+   int days = g_date_time_get_day_of_year (today) - g_date_time_get_day_of_year (then) +
+              365 * (g_date_time_get_year (today) - g_date_time_get_year (then));
+-  if (days <= 0) return g_strdup ("Today");
+-  if (days == 1) return g_strdup ("Yesterday");
+-  return g_strdup_printf ("%d days ago", days);
++  if (days <= 0) return g_strdup (_("Today"));
++  if (days == 1) return g_strdup (_("Yesterday"));
++  return g_strdup_printf (ngettext ("%d day ago", "%d days ago", days), days);
+ }
+ 
+ static char *
+@@ -70,12 +72,12 @@ static const char *
+ format_word (const char *format)
+ {
+   static const struct { const char *format, *word; } words[] = {
+-    { "flatpak", "Flatpak" }, { "deb", "Debian package" }, { "rpm", "Fedora package" }, { "appimage", "AppImage" },
+-    { "archive", "App archive" }, { "android", "Android app" }, { "windows", "Windows app" }, { "snap", "Snap" },
++    { "flatpak", "Flatpak" }, { "deb", N_("Debian package") }, { "rpm", N_("Fedora package") }, { "appimage", "AppImage" }, /* i18n: ignore */
++    { "archive", N_("App archive") }, { "android", N_("Android app") }, { "windows", N_("Windows app") }, { "snap", "Snap" }, /* i18n: ignore */
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (words); i++)
+-    if (!g_strcmp0 (format, words[i].format)) return words[i].word;
+-  return format && *format ? format : "App";
++    if (!g_strcmp0 (format, words[i].format)) return _(words[i].word);
++  return format && *format ? format : _("App");
+ }
+ 
+ /* "Flatpak · from Flathub", "Debian package · from Debian 12", "Built in", "Depot". */
+@@ -84,9 +86,10 @@ origin_line (JsonObject *entry)
+ {
+   const char *format = json_object_get_string_member_with_default (entry, "format", "");
+   const char *origin = json_object_get_string_member_with_default (entry, "origin", "");
+-  if (!g_strcmp0 (origin, "Built in") || !g_strcmp0 (origin, "Depot")) return g_strdup (origin);
++  if (!g_strcmp0 (origin, "Built in")) return g_strdup (_("Built in")); /* i18n: ignore */
++  if (!g_strcmp0 (origin, "Depot")) return g_strdup (origin); /* i18n: ignore */
+   if (!*origin) return g_strdup (format_word (format));
+-  return g_strdup_printf ("%s · from %s", format_word (format), origin);
++  return g_strdup_printf (_("%s · from %s"), format_word (format), origin);
+ }
+ 
+ static gboolean
+@@ -183,7 +186,7 @@ folder_picked (GObject *source, GAsyncResult *result, gpointer data)
+       else
+         {
+           g_autoptr (GError) why = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+-                                                       "Choose one of the folders in your home folder");
++                                                       _("Choose one of the folders in your home folder"));
+           cc_luma_view_report_error (v, why);
+         }
+     }
+@@ -199,7 +202,7 @@ folder_add (GtkButton *button, GtkWidget *root)
+   if (!v) return;
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+   g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
+-  gtk_file_dialog_set_title (dialog, "Add a folder");
++  gtk_file_dialog_set_title (dialog, _("Add a folder"));
+   gtk_file_dialog_set_initial_folder (dialog, home);
+   Pick *pick = g_new0 (Pick, 1);
+   pick->root = g_object_ref (root);
+@@ -217,7 +220,7 @@ folder_chip (View *v, const char *key, const char *folder)
+   gtk_widget_add_css_class (glyph, "ap-fld-glyph");
+   gtk_button_set_child (GTK_BUTTON (x), luma_ui_icon_new ("x"));
+   gtk_widget_add_css_class (x, "ap-fld-x");
+-  g_autofree char *spoken = g_strdup_printf ("Remove %s", folder);
++  g_autofree char *spoken = g_strdup_printf (C_("Folder", "Remove %s"), folder);
+   gtk_accessible_update_property (GTK_ACCESSIBLE (x), GTK_ACCESSIBLE_PROPERTY_LABEL, spoken, -1);
+   gtk_widget_set_tooltip_text (x, spoken);
+   g_object_set_data_full (G_OBJECT (x), "ap-key", g_strdup (key), g_free);
+@@ -244,7 +247,7 @@ folders_row (View *v, GtkBox *card, const char *key, JsonArray *folders, gboolea
+   GtkWidget *add = gtk_button_new ();
+   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+   gtk_box_append (GTK_BOX (line), luma_ui_icon_new ("plus"));
+-  gtk_box_append (GTK_BOX (line), gtk_label_new ("Add folder"));
++  gtk_box_append (GTK_BOX (line), gtk_label_new (_("Add folder")));
+   gtk_button_set_child (GTK_BUTTON (add), line);
+   gtk_widget_add_css_class (add, "ap-fld");
+   gtk_widget_add_css_class (add, "add");
+@@ -270,7 +273,7 @@ level_row (View *v, GtkBox *card, const char *bound, const char *value, const ch
+     {
+       /* A Flatpak can't be given less than its package declares (it would lose its files). */
+       gtk_widget_set_sensitive (row, FALSE);
+-      gtk_widget_set_tooltip_text (row, "This app needs more to keep its files");
++      gtk_widget_set_tooltip_text (row, _("This app needs more to keep its files"));
+     }
+   return row;
+ }
+@@ -289,9 +292,9 @@ restart_clicked (GtkButton *button, View *v)
+ static void
+ pending_row (View *v, GtkBox *card, const char *key, const char *name)
+ {
+-  g_autofree char *title = g_strdup_printf ("%s is open", name);
+-  g_autofree char *label = g_strdup_printf ("Restart %s", name);
+-  GtkWidget *row = cf_bt (v, card, title, "This change applies the next time it opens", label, FALSE,
++  g_autofree char *title = g_strdup_printf (_("%s is open"), name);
++  g_autofree char *label = g_strdup_printf (_("Restart %s"), name);
++  GtkWidget *row = cf_bt (v, card, title, _("This change applies the next time it opens"), label, FALSE,
+                           G_CALLBACK (restart_clicked));
+   gtk_widget_set_name (row, "ap-pending");
+   gtk_widget_add_css_class (row, "ap-pend");
+@@ -317,13 +320,13 @@ files_group (View *v, const char *key, JsonObject *entry, JsonObject *detail, co
+   guint floor = 0;
+   for (guint i = 0; i < G_N_ELEMENTS (order); i++)
+     if (!g_strcmp0 (declared, order[i])) floor = i;
+-  GtkBox *card = cf_group (v, "Files", NULL);
++  GtkBox *card = cf_group (v, _("Files"), NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-files");
+-  level_row (v, card, bound, "chooser", "file-search", "File picker only", "Only files you choose", floor <= 0);
+-  level_row (v, card, bound, "folders", "folder", "These folders", "Folders you pick", floor <= 1);
++  level_row (v, card, bound, "chooser", "file-search", _("File picker only"), _("Only files you choose"), floor <= 0);
++  level_row (v, card, bound, "folders", "folder", _("These folders"), _("Folders you pick"), floor <= 1);
+   if (!g_strcmp0 (level, "folders"))
+     folders_row (v, card, key, array_member (entry, "folders"), TRUE);
+-  level_row (v, card, bound, "all", "hard-drive", "All your files", NEVER_KEYS, TRUE);
++  level_row (v, card, bound, "all", "hard-drive", _("All your files"), NEVER_KEYS, TRUE);
+   if (detail && json_object_get_boolean_member_with_default (detail, "pending_restart", FALSE))
+     pending_row (v, card, key, name);
+ }
+@@ -369,29 +372,29 @@ others_toggled (GtkButton *button, GtkWidget *root)
+ static char *
+ device_state (JsonObject *d, gint64 now)
+ {
+-  if (!d) return g_strdup ("Never asked");
++  if (!d) return g_strdup (_("Never asked"));
+   const char *state = json_object_get_string_member_with_default (d, "state", "never");
+   gint64 when = int_member (d, "when");
+   g_autofree char *at = when > 0 ? when_text (when, now) : NULL;
+   g_autofree char *at_lower = at ? lower_first (at) : NULL;
+   if (!g_strcmp0 (state, "used"))
+-    return at ? (g_str_equal (at, "Now") ? g_strdup ("Using it now") : g_str_equal (at, "Today") ? g_strdup ("Used today")
+-                 : g_strdup_printf ("Used %s", at_lower)) : g_strdup ("Used");
++    return at ? (g_str_equal (at, _("Now")) ? g_strdup (_("Using it now")) : g_str_equal (at, _("Today")) ? g_strdup (_("Used today"))
++                 : g_strdup_printf (_("Used %s"), at_lower)) : g_strdup (_("Used"));
+   if (!g_strcmp0 (state, "asked"))
+     {
+       gboolean granted = bool_member (d, "granted", FALSE);
+-      g_autofree char *asked = at ? (g_str_equal (at, "Now") || g_str_equal (at, "Today") ? g_strdup ("Asked today") : g_strdup_printf ("Asked %s", at_lower))
+-                                  : g_strdup ("Asked");
+-      return granted ? g_steal_pointer (&asked) : g_strdup_printf ("%s · not allowed", asked);
++      g_autofree char *asked = at ? (g_str_equal (at, _("Now")) || g_str_equal (at, _("Today")) ? g_strdup (_("Asked today")) : g_strdup_printf (_("Asked %s"), at_lower))
++                                  : g_strdup (_("Asked"));
++      return granted ? g_steal_pointer (&asked) : g_strdup_printf (_("%s · not allowed"), asked);
+     }
+-  return g_strdup ("Never asked");
++  return g_strdup (_("Never asked"));
+ }
+ 
+ static void
+ devices_group (View *v, const char *key, JsonObject *entry, JsonObject *detail, gint64 now)
+ {
+   JsonArray *rows = array_member (detail, "devices"), *uses = array_member (entry, "uses");
+-  GtkBox *card = cf_group (v, "Devices", NULL);
++  GtkBox *card = cf_group (v, _("Devices"), NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-devices");
+   gboolean shown[G_N_ELEMENTS (devices)] = { FALSE };
+   /* Rows only for devices it asked for (its package declares them, or it asked) or used. */
+@@ -408,7 +411,7 @@ devices_group (View *v, const char *key, JsonObject *entry, JsonObject *detail,
+       g_autofree char *bound = g_strconcat ("dev_", devices[r].row, NULL);
+       g_autofree char *bound_key = cc_luma_app_perm_key_name (bound, key);
+       g_autofree char *state = device_state (found, now);
+-      GtkWidget *row = switch_row (v, card, bound_key, devices[r].icon, devices[r].title, usage_words (NULL, state, FALSE));
++      GtkWidget *row = switch_row (v, card, bound_key, devices[r].icon, _(devices[r].title), usage_words (NULL, state, FALSE));
+       g_autofree char *name = g_strconcat ("ap-dev-", devices[r].row, NULL);
+       gtk_widget_set_name (row, name);
+     }
+@@ -420,16 +423,16 @@ devices_group (View *v, const char *key, JsonObject *entry, JsonObject *detail,
+   for (guint r = 0, n = 0; r < G_N_ELEMENTS (devices); r++)
+     {
+       if (shown[r]) continue;
+-      const char *word = other_words[r];
++      const char *word = _(other_words[r]);
+       if (n == 0) { g_autofree char *cap = g_strdup (word); cap[0] = g_ascii_toupper (cap[0]); g_string_append (names, cap); }
+-      else g_string_append_printf (names, "%s%s", n == rest - 1 ? " and " : ", ", word);
++      else g_string_append_printf (names, "%s%s", n == rest - 1 ? _(" and ") : ", ", word);
+       n++;
+     }
+   if (!rest) { g_string_free (names, TRUE); return; }
+-  g_string_append (names, " · never asked");
++  g_string_append (names, _(" · never asked"));
+   gboolean open = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (v->root), "ap-others-open"));
+   GtkWidget *chevron = luma_ui_icon_new (open ? "chevron-down" : "chevron-right");
+-  GtkWidget *row = cf_row (card, cf_lead_icon ("usb"), "Other devices", names->str, chevron, TRUE);
++  GtkWidget *row = cf_row (card, cf_lead_icon ("usb"), _("Other devices"), names->str, chevron, TRUE);
+   gtk_widget_set_name (row, "ap-dev-others");
+   g_signal_connect_object (row, "clicked", G_CALLBACK (others_toggled), v->root, 0);
+   g_string_free (names, TRUE);
+@@ -438,7 +441,7 @@ devices_group (View *v, const char *key, JsonObject *entry, JsonObject *detail,
+       if (shown[r]) continue;
+       g_autofree char *bound = g_strconcat ("dev_", devices[r].row, NULL);
+       g_autofree char *bound_key = cc_luma_app_perm_key_name (bound, key);
+-      switch_row (v, card, bound_key, devices[r].icon, devices[r].title, usage_words (NULL, "Never asked", FALSE));
++      switch_row (v, card, bound_key, devices[r].icon, _(devices[r].title), usage_words (NULL, _("Never asked"), FALSE));
+     }
+ }
+ 
+@@ -455,30 +458,30 @@ used_text (JsonObject *detail, const char *what, gint64 now, gboolean *live)
+       if (g_strcmp0 (json_object_get_string_member_with_default (r, "what", ""), what)) continue;
+       gint64 when = int_member (r, "when");
+       g_autofree char *at = when_text (when, now);
+-      if (now - when < 120) { *live = TRUE; return g_strdup ("Using it now"); }
+-      if (g_str_equal (at, "Today") || g_str_has_suffix (at, "min ago")) return g_strdup ("Used today");
++      if (now - when < 120) { *live = TRUE; return g_strdup (_("Using it now")); }
++      if (g_str_equal (at, _("Today")) || now - when < 3600) return g_strdup (_("Used today"));
+       g_autofree char *lower = lower_first (at);
+-      return g_strdup_printf ("Used %s", lower);
++      return g_strdup_printf (_("Used %s"), lower);
+     }
+-  return g_strdup ("Never used");
++  return g_strdup (_("Never used"));
+ }
+ 
+ static void
+ network_group (View *v, const char *key, JsonObject *detail, gint64 now)
+ {
+-  GtkBox *card = cf_group (v, "Network and background", NULL);
++  GtkBox *card = cf_group (v, _("Network and background"), NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-network");
+   gboolean live = FALSE;
+   g_autofree char *net = used_text (detail, "network", now, &live);
+   g_autofree char *net_key = cc_luma_app_perm_key_name ("net", key);
+   /* Network shows only its usage: green while traffic is live. */
+-  gtk_widget_set_name (switch_row (v, card, net_key, "globe", "Network", usage_words (NULL, live ? net : "", live)), "ap-net");
++  gtk_widget_set_name (switch_row (v, card, net_key, "globe", _("Network"), usage_words (NULL, live ? net : "", live)), "ap-net");
+   g_autofree char *bg = used_text (detail, "background", now, &live);
+   g_autofree char *bg_key = cc_luma_app_perm_key_name ("bg", key);
+-  gtk_widget_set_name (switch_row (v, card, bg_key, "refresh-cw", "Run in background",
+-                                   usage_words ("Keeps working when its window is closed", bg, FALSE)), "ap-bg");
++  gtk_widget_set_name (switch_row (v, card, bg_key, "refresh-cw", _("Run in background"),
++                                   usage_words (_("Keeps working when its window is closed"), bg, FALSE)), "ap-bg");
+   g_autofree char *auto_key = cc_luma_app_perm_key_name ("auto", key);
+-  gtk_widget_set_name (switch_row (v, card, auto_key, "power", "Start at sign-in", usage_words ("Opens when you sign in", NULL, FALSE)),
++  gtk_widget_set_name (switch_row (v, card, auto_key, "power", _("Start at sign-in"), usage_words (_("Opens when you sign in"), NULL, FALSE)),
+                        "ap-auto");
+ }
+ 
+@@ -489,7 +492,7 @@ recent_group (View *v, JsonObject *detail, gint64 now)
+ {
+   JsonArray *recent = array_member (detail, "recent");
+   if (!recent || !json_array_get_length (recent)) return;
+-  GtkBox *card = cf_group (v, "Used recently", NULL);
++  GtkBox *card = cf_group (v, _("Used recently"), NULL);
+   GtkWidget *group = gtk_widget_get_parent (GTK_WIDGET (card));
+   gtk_widget_set_name (group, "ap-recent");
+   gtk_widget_add_css_class (group, "ap-log");
+@@ -503,19 +506,13 @@ recent_group (View *v, JsonObject *detail, gint64 now)
+       const char *icon = folder ? "folder" : "usb";
+       const char *title_word = what;
+       for (guint d = 0; !folder && d < G_N_ELEMENTS (devices); d++)
+-        if (!g_strcmp0 (row_of_kind (what), devices[d].row)) { icon = devices[d].icon; title_word = devices[d].title; }
+-      if (!g_strcmp0 (what, "network")) { icon = "globe"; title_word = "Network"; }
+-      if (!g_strcmp0 (what, "background")) { icon = "refresh-cw"; title_word = "Run in background"; }
+-      g_autofree char *title = folder ? g_strdup_printf ("%s folder", what) : g_strdup (title_word);
++        if (!g_strcmp0 (row_of_kind (what), devices[d].row)) { icon = devices[d].icon; title_word = _(devices[d].title); }
++      if (!g_strcmp0 (what, "network")) { icon = "globe"; title_word = _("Network"); }
++      if (!g_strcmp0 (what, "background")) { icon = "refresh-cw"; title_word = _("Run in background"); }
++      g_autofree char *title = folder ? g_strdup_printf (_("%s folder"), what) : g_strdup (title_word);
+       /* The service says "refused, offered once"; the page says "Refused · offered once". */
+-      g_autofree char *words = NULL;
+-      if (*note)
+-        {
+-          g_auto (GStrv) parts = g_strsplit (note, ", ", 2);
+-          g_autofree char *first = g_strdup (parts[0]);
+-          first[0] = g_ascii_toupper (first[0]);
+-          words = parts[1] ? g_strdup_printf ("%s · %s", first, parts[1]) : g_steal_pointer (&first);
+-        }
++      const char *words = !g_strcmp0 (note, "refused, offered once") ? _("Refused · offered once")
++                          : !g_strcmp0 (note, "refused, you said Not now") ? _("Refused · you said Not now") : *note ? note : NULL;
+       g_autofree char *at = when_text (int_member (r, "when"), now);
+       GtkWidget *value = cf_value (at, FALSE);
+       GtkWidget *row = cf_row (card, cf_lead_icon (icon), title, words, value, FALSE);
+@@ -609,7 +606,7 @@ doc_size (gint64 bytes)
+ {
+   return bytes >= 1000 * 1000 ? g_strdup_printf ("%.1f MB", bytes / 1e6)
+        : bytes >= 1000 ? g_strdup_printf ("%" G_GINT64_FORMAT " KB", bytes / 1000)
+-       : g_strdup_printf ("%" G_GINT64_FORMAT " bytes", bytes);
++       : g_strdup_printf (ngettext ("%d byte", "%d bytes", bytes), (int) bytes);
+ }
+ 
+ /* A TV window's frame styles every LumaUI dialog as its generic TV sheet (luma-tv-frame.c, at
+@@ -688,15 +685,15 @@ remove_clicked (GtkButton *button, View *v)
+   adw_clamp_set_tightening_threshold (ADW_CLAMP (clamp), tv ? 588 : 392);
+   adw_clamp_set_child (ADW_CLAMP (clamp), inner);
+   gtk_box_append (GTK_BOX (sheet), clamp);
+-  g_autofree char *title = g_strdup_printf ("Remove %s?", name);
++  g_autofree char *title = g_strdup_printf (C_("App", "Remove %s?"), name);
+   GtkWidget *heading = gtk_label_new (title);
+   gtk_label_set_xalign (GTK_LABEL (heading), 0);
+   gtk_label_set_wrap (GTK_LABEL (heading), TRUE);
+   gtk_widget_add_css_class (heading, "ap-rm-title");
+   gtk_box_append (GTK_BOX (inner), heading);
+   /* ADR §2.4: documents it kept in its own data folder are named, with their sizes. */
+-  g_autofree char *said = count ? g_strdup_printf ("These documents are in %s’s own data:", name)
+-                                : g_strdup_printf ("%s leaves this computer. You can install it again.", name);
++  g_autofree char *said = count ? g_strdup_printf (_("These documents are in %s’s own data:"), name)
++                                : g_strdup_printf (_("%s leaves this computer. You can install it again."), name);
+   GtkWidget *body = gtk_label_new (said);
+   gtk_label_set_xalign (GTK_LABEL (body), 0);
+   gtk_label_set_wrap (GTK_LABEL (body), TRUE);
+@@ -729,7 +726,7 @@ remove_clicked (GtkButton *button, View *v)
+         }
+       if (count > 6)
+         {
+-          g_autofree char *more = g_strdup_printf ("and %u more", count - 6);
++          g_autofree char *more = g_strdup_printf (ngettext ("and %u more", "and %u more", count - 6), count - 6);
+           GtkWidget *row = gtk_label_new (more);
+           gtk_label_set_xalign (GTK_LABEL (row), 0);
+           gtk_widget_add_css_class (row, "ap-doc");
+@@ -737,16 +734,16 @@ remove_clicked (GtkButton *button, View *v)
+           gtk_box_append (GTK_BOX (well), row);
+         }
+       gtk_box_append (GTK_BOX (inner), well);
+-      remove_check (sheet, inner, "Move them to Documents", NULL, "ap-remove-move", "ap-move");
++      remove_check (sheet, inner, _("Move them to Documents"), NULL, "ap-remove-move", "ap-move");
+     }
+-  g_autofree char *stays = g_strdup_printf ("Its settings and history stay, so %s picks up where it left off if you install it again.", name);
+-  remove_check (sheet, inner, "Keep its data", stays, "ap-remove-keep", "ap-keep");
++  g_autofree char *stays = g_strdup_printf (_("Its settings and history stay, so %s picks up where it left off if you install it again."), name);
++  remove_check (sheet, inner, _("Keep its data"), stays, "ap-remove-keep", "ap-keep");
+ 
+   GtkWidget *actions = gtk_box_new (phone ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
+   gtk_widget_add_css_class (actions, "ap-rma");
+   if (!phone) gtk_widget_set_halign (actions, GTK_ALIGN_END);
+-  GtkWidget *cancel = luma_text_button_new ("Cancel", NULL, NULL);
+-  GtkWidget *go = luma_text_button_new ("Remove", NULL, "fill");
++  GtkWidget *cancel = luma_text_button_new (_("Cancel"), NULL, NULL);
++  GtkWidget *go = luma_text_button_new (_("Remove"), NULL, "fill");
+   gtk_widget_set_name (cancel, "ap-remove-cancel");
+   gtk_widget_set_name (go, "ap-remove-confirm");
+   gtk_widget_add_css_class (go, "ap-danger");
+@@ -777,8 +774,8 @@ remove_group (View *v, const char *key, const char *name)
+ {
+   GtkBox *card = cf_group (v, NULL, NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-remove");
+-  g_autofree char *title = g_strdup_printf ("Remove %s", name);
+-  GtkWidget *row = cf_bt (v, card, title, "You choose whether to keep its data", "Remove…", TRUE, G_CALLBACK (remove_clicked));
++  g_autofree char *title = g_strdup_printf (C_("App", "Remove %s"), name);
++  GtkWidget *row = cf_bt (v, card, title, _("You choose whether to keep its data"), _("Remove…"), TRUE, G_CALLBACK (remove_clicked));
+   GtkWidget *c = gtk_widget_get_last_child (row);
+   GtkWidget *button = c ? gtk_widget_get_first_child (c) : NULL;
+   if (button)
+@@ -800,7 +797,7 @@ app_open (GtkButton *button, View *v)
+   g_autoptr (GDesktopAppInfo) info = id && cc_luma_fixture_is_live (v->model) ? g_desktop_app_info_new (id) : NULL;
+   g_autoptr (GError) error = NULL;
+   if (!cc_luma_fixture_is_live (v->model)) return;
+-  if (!info) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "This app is no longer installed");
++  if (!info) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("This app is no longer installed"));
+   else
+     {
+       g_autoptr (GdkAppLaunchContext) context = gdk_display_get_app_launch_context (gtk_widget_get_display (v->root));
+@@ -856,8 +853,8 @@ cc_luma_view_app_permissions_render (View *v, const char *app, gint64 app_megaby
+   gint64 data_mb = detail ? int_member (detail, "data_bytes") / (1000 * 1000) : 0;
+   gint64 total = app_megabytes >= 0 ? app_megabytes : data_mb;
+   g_autofree char *size = total > 0 || detail ? cc_luma_fixture_format_size (total) : NULL;
+-  g_autofree char *meta = *version && size ? g_strdup_printf ("Version %s · %s with its data", version, size)
+-                          : size ? g_strdup_printf ("%s with its data", size) : g_strdup ("");
++  g_autofree char *meta = *version && size ? g_strdup_printf (_("Version %s · %s with its data"), version, size)
++                          : size ? g_strdup_printf (_("%s with its data"), size) : g_strdup ("");
+   if (!g_object_get_data (G_OBJECT (v->root), "ap-others-page") || g_strcmp0 (v->drawn_page, v->page))
+     {
+       g_object_set_data (G_OBJECT (v->root), "ap-others-open", NULL);
+@@ -890,7 +887,7 @@ cc_luma_view_app_permissions_render (View *v, const char *app, gint64 app_megaby
+   gtk_box_append (GTK_BOX (origin), where);
+   gtk_box_append (GTK_BOX (words), origin);
+   gtk_box_append (GTK_BOX (identity), words);
+-  GtkWidget *open = cc_luma_view_command_style (v, "Open", G_CALLBACK (app_open), "fill");
++  GtkWidget *open = cc_luma_view_command_style (v, C_("App", "Open"), G_CALLBACK (app_open), "fill");
+   luma_text_button_set_hero (GTK_BUTTON (open), TRUE);
+   gtk_widget_set_name (open, "cf-app-open");
+   gtk_widget_set_valign (open, GTK_ALIGN_CENTER);
+@@ -929,9 +926,9 @@ cc_luma_view_all_files_row (View *v, GtkBox *card)
+ static const char *
+ reason_words (const char *reason)
+ {
+-  if (!g_strcmp0 (reason, "file-manager")) return "a file manager";
+-  if (!g_strcmp0 (reason, "sync")) return "syncs your folders";
+-  return "asked for it at install";
++  if (!g_strcmp0 (reason, "file-manager")) return _("a file manager");
++  if (!g_strcmp0 (reason, "sync")) return _("syncs your folders");
++  return _("asked for it at install");
+ }
+ 
+ /* Where each app was listed when the page opened: a switch moves no row while the page is shown. */
+@@ -948,8 +945,8 @@ cc_luma_view_all_files_render (View *v)
+   for (guint i = 0; all && i < json_array_get_length (all); i++)
+     if (!g_ptr_array_find_with_equal_func (listed, json_array_get_string_element (all, i), g_str_equal, NULL))
+       g_ptr_array_add (listed, g_strdup (json_array_get_string_element (all, i)));
+-  g_autofree char *meta = g_strdup_printf ("%u %s", listed->len, listed->len == 1 ? "app" : "apps");
+-  cf_header (v, "Apps that can use all your files", meta, NULL);
++  g_autofree char *meta = g_strdup_printf (ngettext ("%u app", "%u apps", listed->len), listed->len);
++  cf_header (v, _("Apps that can use all your files"), meta, NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-all");
+   for (guint i = 0; i < listed->len; i++)
+@@ -962,7 +959,7 @@ cc_luma_view_all_files_render (View *v)
+       /* The list says Built in, or the format alone, then why. */
+       const char *format = entry ? json_object_get_string_member_with_default (entry, "format", "") : "";
+       const char *origin = entry ? json_object_get_string_member_with_default (entry, "origin", "") : "";
+-      g_autofree char *words = g_strdup_printf ("%s · %s", !g_strcmp0 (origin, "Built in") ? "Built in" : format_word (format),
++      g_autofree char *words = g_strdup_printf ("%s · %s", !g_strcmp0 (origin, "Built in") ? _("Built in") : format_word (format),
+                                                 reason_words (entry ? json_object_get_string_member_with_default (entry, "reason", "") : ""));
+       g_autofree char *bound = cc_luma_app_perm_key_name ("files", key);
+       GtkWidget *lead = settings_app ? cf_lead_image (v, settings_app) : cf_lead_icon ("hard-drive");
+diff --git a/shell/cc-luma-view-app-windows.c b/shell/cc-luma-view-app-windows.c
+index 1c22567..6a2cb9e 100644
+--- a/shell/cc-luma-view-app-windows.c
++++ b/shell/cc-luma-view-app-windows.c
+@@ -9,6 +9,7 @@
+ #include "cc-luma-app-permissions.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define SESSION_SCHEMA "org.projectluma.session"
+ 
+@@ -118,11 +119,11 @@ cc_luma_view_app_windows_render (View *v, const char *app)
+       self_out = entry && !json_object_get_boolean_member_with_default (entry, "reopen_self", TRUE);
+       on = !self_out && (!entry || json_object_get_boolean_member_with_default (entry, "reopen", TRUE));
+     }
+-  GtkBox *card = cf_group (v, "Windows", NULL);
++  GtkBox *card = cf_group (v, _("Windows"), NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-windows");
+-  const char *title = "Reopen with your windows";
+-  const char *line = self_out ? "This app doesn’t reopen its windows"
+-                              : "After a restart, and when you continue on another device";
++  const char *title = _("Reopen with your windows");
++  const char *line = self_out ? _("This app doesn’t reopen its windows")
++                              : _("After a restart, and when you continue on another device");
+   GtkWidget *visual = luma_switch_new (FALSE);
+   gtk_switch_set_active (GTK_SWITCH (visual), on);
+   gtk_widget_set_valign (visual, GTK_ALIGN_CENTER);
+diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
+index 7f4e4fb..add1a52 100644
+--- a/shell/cc-luma-view-application-options.c
++++ b/shell/cc-luma-view-application-options.c
+@@ -705,6 +705,20 @@ static void app_clear_cache (GtkButton *button, View *v)
+   g_task_run_in_thread (task, cache_thread);
+ }
+ 
++/* The words of CFPERM, here so they can be translated. */
++static const struct { const char *key, *title, *subtitle; } permission_words[] = {
++  { "notif", N_("Notifications"), N_("Shows notifications") },
++  { "search", N_("Search"), N_("Offers results when you search") },
++  { "bg", N_("Run in background"), N_("Keeps working when its window is closed") },
++  { "shot", N_("Screenshots"), N_("Can take pictures of the screen at any time") },
++  { "cam", N_("Camera"), N_("Takes pictures and video") },
++  { "mic", N_("Microphone"), N_("Records sound") },
++  { "loc", N_("Location"), N_("Knows where this computer is") },
++  { "wall", N_("Change wallpaper"), N_("Can set the desktop background") },
++  { "sound", N_("Sounds"), N_("Plays sounds") },
++  { "inh", N_("Keyboard shortcuts"), N_("Can block system shortcuts while focused") },
++};
++
+ static void app_manage_in_depot (View *v)
+ {
+   JsonObject *entry = app_info (v);
+@@ -817,15 +831,15 @@ void cc_luma_view_app_render (View *v)
+   gboolean on_screen = cc_luma_view_on_screen_render (v, app);
+   guint permission_count = cc_luma_fixture_app_permission_count (v->model, app);
+   GtkBox *rows = NULL;
+-  JsonObject *labels = json_object_get_object_member (data, "CFPERM");
+   for (guint i = 0; i < permission_count; i++)
+     {
+       const char *permission = cc_luma_fixture_app_permission (v->model, app, i);
+       if (on_screen && (g_strcmp0 (permission, "wall") == 0 || g_strcmp0 (permission, "inh") == 0)) continue;
+       if (!rows) rows = cf_group (v, _("Allowed to"), NULL);
+-      JsonArray *words_ = json_object_get_array_member (labels, permission);
+       g_autofree char *key = g_strconcat ("perm_", app, permission, NULL);
+-      cf_sw (v, rows, key, json_array_get_string_element (words_, 0), json_array_get_string_element (words_, 1), NULL);
++      for (guint w = 0; w < G_N_ELEMENTS (permission_words); w++)
++        if (g_str_equal (permission, permission_words[w].key))
++          cf_sw (v, rows, key, _(permission_words[w].title), _(permission_words[w].subtitle), NULL);
+     }
+   /* Live: storage only where an owner measures it (Flatpak apps). */
+   JsonArray *sizes = app_sizes (v, app);
+diff --git a/shell/cc-luma-view-layer-shell.c b/shell/cc-luma-view-layer-shell.c
+index 77ad9d2..968d3dd 100644
+--- a/shell/cc-luma-view-layer-shell.c
++++ b/shell/cc-luma-view-layer-shell.c
+@@ -9,14 +9,14 @@
+ #include <glib/gi18n.h>
+ 
+ static const struct { guint cap; const char *name, *title, *subtitle, *icon; } caps[] = {
+-  { CC_LUMA_LAYER_OVERLAY, "overlay", "Display over other apps", "Above games and full-screen apps", "layers-2" },
+-  { CC_LUMA_LAYER_PANEL, "panel", "Add a panel", "A bar on one edge of the screen", "panel-top" },
+-  { CC_LUMA_LAYER_BACKGROUND, "background", "Desktop background", "Draws or sets your wallpaper", "image" },
+-  { CC_LUMA_LAYER_KEYBOARD, "keyboard", "Take the keyboard", "Gets every key, even system shortcuts", "keyboard" },
++  { CC_LUMA_LAYER_OVERLAY, "overlay", N_("Display over other apps"), N_("Above games and full-screen apps"), "layers-2" },
++  { CC_LUMA_LAYER_PANEL, "panel", N_("Add a panel"), N_("A bar on one edge of the screen"), "panel-top" },
++  { CC_LUMA_LAYER_BACKGROUND, "background", N_("Desktop background"), N_("Draws or sets your wallpaper"), "image" },
++  { CC_LUMA_LAYER_KEYBOARD, "keyboard", N_("Take the keyboard"), N_("Gets every key, even system shortcuts"), "keyboard" },
+ };
+ 
+-#define APP_NOTE "Apps can never cover more than 40% of the screen, or draw over the lock screen, passwords and Luma’s own panels."
+-#define LIST_NOTE "These apps can draw above games and full-screen apps. They never cover more than 40% of the screen while you use another app."
++#define APP_NOTE _("Apps can never cover more than 40% of the screen, or draw over the lock screen, passwords and Luma’s own panels.")
++#define LIST_NOTE _("These apps can draw above games and full-screen apps. They never cover more than 40% of the screen while you use another app.")
+ 
+ static void
+ switched (GtkSwitch *visual, GParamSpec *pspec, GtkWidget *root)
+@@ -155,7 +155,7 @@ cc_luma_view_on_screen_render (View *v, const char *settings_app)
+   CcLumaLayerApp app;
+   if (!layer || !cc_luma_layer_app_for (data, settings_app, &app)) return FALSE;
+   gint64 now = cc_luma_layer_now (layer);
+-  GtkBox *card = cf_group (v, "On screen", NULL);
++  GtkBox *card = cf_group (v, _("On screen"), NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (caps); i++)
+     {
+       gboolean lit = cc_luma_layer_in_use (layer, app.id, caps[i].cap);
+@@ -163,7 +163,7 @@ cc_luma_view_on_screen_render (View *v, const char *settings_app)
+       g_autofree char *name = g_strconcat ("cf-layer-", caps[i].name, NULL);
+       GtkWidget *tile = cf_lead_icon (caps[i].icon);
+       if (lit) gtk_widget_add_css_class (tile, "cf-ov-lit");
+-      switch_row (v, card, tile, caps[i].title, subtitle (v, caps[i].subtitle, use, lit), &app, caps[i].cap,
++      switch_row (v, card, tile, _(caps[i].title), subtitle (v, _(caps[i].subtitle), use, lit), &app, caps[i].cap,
+                   cc_luma_layer_allowed (layer, &app, caps[i].cap), name);
+     }
+   note (card, APP_NOTE);
+@@ -236,11 +236,11 @@ overlay_rows (View *v, GtkBox *card, JsonObject *layer, GPtrArray *apps, gboolea
+       gboolean live = cc_luma_layer_in_use (layer, l->id, CC_LUMA_LAYER_OVERLAY);
+       gint64 used = cc_luma_layer_last_used (layer, l->id, CC_LUMA_LAYER_OVERLAY);
+       gint64 asked = cc_luma_layer_asked (layer, l->id, CC_LUMA_LAYER_OVERLAY);
+-      g_autofree char *when = allowed ? (live ? g_strdup ("Used today") : used > 0 ? cc_luma_layer_when ("Used", used, now) : g_strdup ("Never used"))
+-                                      : asked > 0 ? cc_luma_layer_when ("Asked", asked, now) : g_strdup ("Not allowed");
++      g_autofree char *when = allowed ? (live ? g_strdup (_("Used today")) : used > 0 ? cc_luma_layer_when ("Used", used, now) : g_strdup (_("Never used"))) /* i18n: ignore */
++                                      : asked > 0 ? cc_luma_layer_when ("Asked", asked, now) : g_strdup (_("Not allowed")); /* i18n: ignore */
+       GtkWidget *words;
+       if (live && allowed)
+-        words = subtitle (v, when, "Showing now", TRUE);
++        words = subtitle (v, when, _("Showing now"), TRUE);
+       else
+         {
+           words = cf_text (when, "cf-sub");
+@@ -289,25 +289,26 @@ cc_luma_view_overlay_apps_render (View *v)
+   for (guint i = 0; i < in->len; i++) g_hash_table_replace (placed, g_strdup (in->pdata[i]), GINT_TO_POINTER (1));
+   for (guint i = 0; i < out->len; i++) g_hash_table_replace (placed, g_strdup (out->pdata[i]), GINT_TO_POINTER (2));
+ 
+-  g_autofree char *meta = count == 0 ? g_strdup ("No apps allowed")
+-    : showing ? g_strdup_printf ("%u %s allowed · %u showing now", count, count == 1 ? "app" : "apps", showing)
+-    : g_strdup_printf ("%u %s allowed", count, count == 1 ? "app" : "apps");
+-  cf_header (v, "Display over other apps", meta, NULL);
++  g_autofree char *meta = count == 0 ? g_strdup (_("No apps allowed"))
++    : showing ? g_strdup_printf (ngettext ("%u app allowed · %u showing now", "%u apps allowed · %u showing now", count), count, showing)
++    : g_strdup_printf (ngettext ("%u app allowed", "%u apps allowed", count), count);
++  cf_header (v, _("Display over other apps"), meta, NULL);
+   if (!layer) return;
+   gint64 now = cc_luma_layer_now (layer);
+   g_autoptr (GPtrArray) allowed = listed (v, in), refused = listed (v, out);
+   GtkBox *card = NULL;
+   if (allowed->len)
+     {
+-      card = cf_group (v, "Allowed", NULL);
++      card = cf_group (v, _("Allowed"), NULL);
+       /* mockup .ov-dot: the group's heading leads with a violet dot. */
+       GtkWidget *h6 = gtk_widget_get_first_child (gtk_widget_get_parent (GTK_WIDGET (card)));
+       if (luma_ui_tv_posture ())
+         {
+           /* TV indents the heading's words (its own margin): the dot goes in with them. */
+           GtkWidget *words = gtk_widget_get_first_child (h6);
++          g_autofree char *markup = g_markup_printf_escaped ("<span foreground=\"#b28fef\">●</span>  %s", _("Allowed"));
+           if (GTK_IS_LABEL (words))
+-            gtk_label_set_markup (GTK_LABEL (words), "<span foreground=\"#b28fef\">●</span>  Allowed");
++            gtk_label_set_markup (GTK_LABEL (words), markup);
+         }
+       else
+         {
+@@ -320,7 +321,7 @@ cc_luma_view_overlay_apps_render (View *v)
+     }
+   if (refused->len)
+     {
+-      card = cf_group (v, "Not allowed", NULL);
++      card = cf_group (v, _("Not allowed"), NULL);
+       overlay_rows (v, card, layer, refused, FALSE, now);
+     }
+   if (card) note (card, LIST_NOTE);
