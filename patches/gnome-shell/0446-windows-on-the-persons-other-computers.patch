@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 16:10:36 -0600
+Date: Fri, 25 Dec 2026 18:44:42 -0600
 Subject: [PATCH] Windows from and on the person's other computers
 
 luma-borrowd (org.projectluma.Borrow1, docs/borrow) shows a running app's
@@ -26,15 +26,15 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/js-resources.gresource.xml        |   4 +
  js/ui/boxpointer.js                  |   6 +
  js/ui/dash.js                        |   5 +-
- js/ui/lumaBorrow.js                  | 858 +++++++++++++++++++++++++++
- js/ui/lumaBorrowEdge.js              | 720 ++++++++++++++++++++++
+ js/ui/lumaBorrow.js                  | 846 +++++++++++++++++++++++++++
+ js/ui/lumaBorrowEdge.js              | 722 +++++++++++++++++++++++
  js/ui/lumaBorrowStrings.js           |  64 ++
  js/ui/lumaGrid.js                    |   9 +
- js/ui/lumaWindowCorners.js           |   5 +
+ js/ui/lumaWindowCorners.js           |  27 +-
  js/ui/lumaWindowRing.js              | 151 +++++
  js/ui/main.js                        |  12 +
  js/ui/windowMenu.js                  |   2 +
- 13 files changed, 1919 insertions(+), 1 deletion(-)
+ 13 files changed, 1928 insertions(+), 4 deletions(-)
  create mode 100644 data/theme/luma-borrow.css
  create mode 100644 js/ui/lumaBorrow.js
  create mode 100644 js/ui/lumaBorrowEdge.js
@@ -210,10 +210,10 @@ index 355502d..dd28c86 100644
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000..cc45655
+index 0000000..eb7c99e
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,858 @@
+@@ -0,0 +1,846 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -272,7 +272,7 @@ index 0000000..cc45655
 +        this.available = false;
 +        this.devices = [];
 +        this.sessions = new Map();
-+        this._tagged = new Map();        // MetaWindow -> session id its tag names
++        this._refused = new WeakSet();   // MetaWindows whose tag isn't believed
 +        this._edges = new Map();         // MetaWindow -> BorrowEdge
 +        this._places = new Map();        // session id -> Placeholder
 +        this._pictures = new Map();      // window id -> Picture taken before ShowOn
@@ -412,27 +412,24 @@ index 0000000..cc45655
 +        const live = this.available ? [...this.sessions.values()] : [];
 +        if (this.available && !this._watching) {
 +            this._watching = true;
-+            global.display.connectObject('window-created', (_d, window) => this._windowCreated(window), this);
-+            global.get_window_actors().forEach(a => this._claim(a.meta_window));
++            global.display.connectObject('window-created', (_d, window) => this._watchWindow(window), this);
++            global.get_window_actors().forEach(a => this._watchWindow(a.meta_window));
 +        } else if (!this.available && this._watching) {
 +            this._watching = false;
 +            global.display.disconnectObject(this);
-+            this._tagged.clear();
++            for (const actor of global.get_window_actors()) {
++                actor.meta_window.disconnectObject(this);
++                actor.disconnectObject(this);
++            }
 +        }
 +
 +        const wanted = new Map();
 +        const byId = new Map(live.length
 +            ? global.get_window_actors().map(a => [a.meta_window.get_id(), a.meta_window]) : []);
-+        for (const session of live.filter(s => s.direction === 'borrowed')) {
-+            for (const id of session.windows ?? []) {
-+                const window = byId.get(id);
-+                if (window)
-+                    wanted.set(window, session);
-+            }
-+            for (const window of this._tagged.keys()) {
-+                if (this._isOurs(window, session))
-+                    wanted.set(window, session);
-+            }
++        for (const window of byId.values()) {
++            const session = this.sessionOf(window);
++            if (session)
++                wanted.set(window, session);
 +        }
 +        for (const [window, edge] of this._edges) {
 +            if (!wanted.has(window)) {
@@ -476,35 +473,32 @@ index 0000000..cc45655
 +    // they show (xdg-toplevel tag), so the edge comes up with the window. Any
 +    // app can set such a tag; it counts only from the process luma-borrowd
 +    // started for that session (docs/borrow/view.md).
-+    _claim(window) {
-+        const session = /^borrow:(.+):\d+$/.exec(window.get_tag?.() ?? '')?.[1];
-+        if (!session || this._tagged.has(window))
-+            return;
-+        this._tagged.set(window, session);
-+        window.connectObject('unmanaged', () => this._tagged.delete(window), this);
-+    }
-+
-+    _isOurs(window, session) {
-+        if (this._tagged.get(window) !== session.session || !window.get_compositor_private())
-+            return false;
-+        if (session.pid > 0 && window.get_pid() === session.pid)
-+            return true;
-+        if (session.pid > 0 && !window._lumaBorrowRefused) {
-+            window._lumaBorrowRefused = true;
++    // The session a window belongs to, or null: the only place that decides.
++    // The tag, the actor and what luma-borrowd says of the session come in any
++    // order, so _sync() asks it again whenever one of them changes.
++    sessionOf(window) {
++        const [, id] = /^borrow:(.+):\d+$/.exec(window.get_tag?.() ?? '') ?? [];
++        const session = id ? this.sessions.get(id)
++            : [...this.sessions.values()].find(s => s.direction === 'borrowed' && s.windows?.includes(window.get_id()));
++        if (!this.available || session?.direction !== 'borrowed' || !window.get_compositor_private())
++            return null;
++        // Any program can write such a tag; the process is what counts.
++        if (!id || session.pid > 0 && window.get_pid() === session.pid)
++            return session;
++        if (session.pid > 0 && !this._refused.has(window)) {
++            this._refused.add(window);
 +            log(`process ${window.get_pid()} tags its window as borrowed, but ${session.pid} shows that session: no edge`);
 +        }
-+        return false;
++        return null;
 +    }
 +
-+    _windowCreated(window) {
-+        this._claim(window);
-+        const id = window.get_id();
-+        if (this._tagged.has(window) || [...this.sessions.values()].some(s => s.windows?.includes(id))) {
-+            // Its actor and frame come with the first commit.
-+            const actor = window.get_compositor_private();
-+            actor?.connectObject('first-frame', () => this._sync(), this);
++    _watchWindow(window) {
++        // A client names its window after Mutter made it.
++        window.connectObject('notify::tag', () => this._sync(), this);
++        // Its frame comes with the first picture.
++        window.get_compositor_private()?.connectObject('first-frame', () => this.sessionOf(window) && this._sync(), this);
++        if (this.sessionOf(window))
 +            this._sync();
-+        }
 +    }
 +
 +    _addPlace(session, byId) {
@@ -607,12 +601,6 @@ index 0000000..cc45655
 +
 +    giveBack(session) {
 +        this._try('GiveBack', new GLib.Variant('(s)', [session]));
-+    }
-+
-+    sessionOf(window) {
-+        const id = window.get_id();
-+        return [...this.sessions.values()].find(s => s.direction === 'borrowed' &&
-+            (this._isOurs(window, s) || s.windows?.includes(id))) ?? null;
 +    }
 +
 +    // The edge around a card that shows the window's picture.
@@ -1074,10 +1062,10 @@ index 0000000..cc45655
 +});
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
 new file mode 100644
-index 0000000..3394a0d
+index 0000000..7d62bcf
 --- /dev/null
 +++ b/js/ui/lumaBorrowEdge.js
-@@ -0,0 +1,720 @@
+@@ -0,0 +1,722 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// What the Shell draws on a window that comes from another computer: the
 +// orange edge with its glow, the tab "From <device>" with Give back, and the
@@ -1316,7 +1304,9 @@ index 0000000..3394a0d
 +        }
 +        // Not a surface: Mutter paints it with the window and never hands it
 +        // to the app.
++        this.drawnAround = true;
 +        this._actor.add_child(this);
++        Main.lumaWindowCorners?.maskSurfaces(window);
 +
 +        window.connectObject(
 +            'position-changed', () => this.follow(),
@@ -1903,7 +1893,7 @@ index b40e253..81a4e6e 100644
              26 * scale, 26 * scale);
          this._rounded.setShape(natural.width, natural.height,
 diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
-index ea1450b..5e96102 100644
+index ea1450b..18d77ff 100644
 --- a/js/ui/lumaWindowCorners.js
 +++ b/js/ui/lumaWindowCorners.js
 @@ -170,6 +170,11 @@ class WindowCornerMask extends Shell.GLSLEffect {
@@ -1918,6 +1908,54 @@ index ea1450b..5e96102 100644
  // Whether the window's process draws Luma's radius itself. Unreadable
  // processes (other users, sandboxes) are masked: the mask is the same curve
  // libadwaita draws, so a libadwaita app masked by mistake looks unchanged.
+@@ -302,6 +307,16 @@ export class WindowCorners {
+         sync();
+     }
+ 
++    /** The Shell draws around this window now: leave that alone. */
++    maskSurfaces(window) {
++        const actor = window.get_compositor_private();
++        if (!actor || actor._lumaMaskSurfaces)
++            return;
++        actor._lumaMaskSurfaces = true;
++        if (actor._lumaCornersTracked)
++            this._sync(window, actor);
++    }
++
+     // One line per application window when its corners are decided, and
+     // again if the decision changes. window-created comes before a Wayland
+     // client's first commit, when it has no class, no application id and a
+@@ -318,7 +333,13 @@ export class WindowCorners {
+     }
+ 
+     _sync(window, actor) {
+-        let effect = actor.get_effect(EFFECT_NAME);
++        // Outside the frame the mask draws the shadow over everything. What the
++        // Shell itself draws there (borrowed windows' edge) is a child of the
++        // actor, so the mask is on the client's surfaces alone then.
++        const target = actor._lumaMaskSurfaces && actor.get_children().find(c => !c.drawnAround) || actor;
++        if (target !== actor && actor.get_effect(EFFECT_NAME))
++            actor.remove_effect_by_name(EFFECT_NAME);
++        let effect = target.get_effect(EFFECT_NAME);
+         const masked = wantsMask(window) && !fillsHandheldScreen(window);
+         if (actor._lumaCornersLogged !== masked && this._decisionIsWorthLogging(window, actor, masked)) {
+             actor._lumaCornersLogged = masked;
+@@ -331,13 +352,13 @@ export class WindowCorners {
+         }
+         if (!masked) {
+             if (effect)
+-                actor.remove_effect(effect);
++                target.remove_effect(effect);
+             return;
+         }
+         if (!effect) {
+             try {
+                 effect = new WindowCornerMask();
+-                actor.add_effect_with_name(EFFECT_NAME, effect);
++                target.add_effect_with_name(EFFECT_NAME, effect);
+             } catch (error) {
+                 // Without a shader path the window keeps square corners, which
+                 // is how it drew before; it must never fail to draw.
 diff --git a/js/ui/lumaWindowRing.js b/js/ui/lumaWindowRing.js
 new file mode 100644
 index 0000000..f1516de
