@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,192 @@
+@@ -28,14 +28,197 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -181,6 +181,11 @@
 +Patch1160:      0161-settings-bind-typing-timings.patch
 +Patch1161:      0162-settings-show-active-vpn.patch
 +Patch1162:      0163-settings-vpn-while-connecting.patch
++Patch1163:      0164-settings-forget-disconnected-mixer.patch
++Patch1164:      0165-lumaui-printers-translatable.patch
++Patch1165:      0166-settings-volume-mixer-output.patch
++Patch1166:      0167-settings-printers-state-and-long-name.patch
++Patch1167:      0168-gvc-keep-trying-while-the-server-is-away.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -194,7 +199,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +263,15 @@
+@@ -85,6 +268,15 @@
  %endif
  
  # Versioned library deps
@@ -210,7 +215,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +354,16 @@
+@@ -167,19 +359,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -235,7 +240,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +384,59 @@
+@@ -200,6 +389,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
