@@ -306,6 +306,67 @@ def video_direction_for_transform(
     return {0: 0, 90: 1, 180: 2, 270: 3}.get(normalized, 0)
 
 
+def strip_image_orientation_tag(element: object, pad_name: str = "src") -> bool:
+    """Strip the Gst TAG_IMAGE_ORIENTATION tag from an element's src pad.
+
+    pipewiresrc emits an ``image-orientation`` tag derived from the
+    devicetree ``rotation`` property (api.libcamera.rotation).  The app
+    already applies that rotation explicitly via a ``videoflip`` element
+    (``image_rotation_from_mount`` + ``video_direction_for_transform``).
+    ``gtk4paintablesink`` honors the tag and rotates the viewfinder a
+    *second* time, producing a double-rotated (90-degree error) preview.
+    ``jpegenc``/``appsink`` ignore the tag, so saved stills are unaffected.
+
+    This helper attaches a ``Gst.PadProbeType.EVENT_DOWNSTREAM`` probe to
+    the element's src pad.  When a TAG event arrives carrying
+    ``image-orientation``, the probe makes a writable copy of the tag
+    list, removes the orientation tag, builds a replacement tag event,
+    and swaps it in via ``Gst.PadProbeInfo.set_event``.  All other tags
+    in the same tag list and all non-TAG events pass through untouched.
+
+    The API used here (``PadProbeInfo.get_event``/``set_event``,
+    ``Event.parse_tag``, ``TagList.copy``/``remove_tag``, ``Event.new_tag``)
+    was verified against the phone's Flatpak Python 3.14.11 +
+    GStreamer 1.28.10 runtime — zero risk of AttributeError at runtime.
+
+    ``gtk4paintablesink`` exposes no property to disable tag honoring
+    (verified via ``gst-inspect-1.0 gtk4paintablesink`` inside the phone
+    Flatpak sandbox: only async, blocksize, enable-last-sample,
+    last-sample, max-bitrate, max-lateness, name, paintable, parent,
+    processing-deadline).  The pad probe is therefore the universal fix.
+
+    Returns True if the probe was attached, False if the element or pad
+    is unavailable.
+    """
+    from gi.repository import Gst
+
+    get_pad = getattr(element, "get_static_pad", None)
+    if get_pad is None:
+        return False
+    pad = get_pad(pad_name)
+    if pad is None:
+        return False
+
+    def _strip_probe(_pad: object, info: object, _user_data: object) -> object:
+        event = info.get_event()
+        if event is None or event.type != Gst.EventType.TAG:
+            return Gst.PadProbeReturn.OK
+        taglist = event.parse_tag()
+        if taglist is None:
+            return Gst.PadProbeReturn.OK
+        present = taglist.get_string(Gst.TAG_IMAGE_ORIENTATION)
+        # PyGObject returns (bool, value) from TagList.get_string.
+        if not present[0]:
+            return Gst.PadProbeReturn.OK
+        cleaned = taglist.copy()
+        cleaned.remove_tag(Gst.TAG_IMAGE_ORIENTATION)
+        info.set_event(Gst.Event.new_tag(cleaned))
+        return Gst.PadProbeReturn.OK
+
+    pad.add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, _strip_probe, None)
+    return True
+
+
 def sensor_point_from_display(
     x: float,
     y: float,

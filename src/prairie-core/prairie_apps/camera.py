@@ -46,6 +46,7 @@ from .camera_backend import (
     publish_capture,
     sensor_point_from_display,
     still_focus_position,
+    strip_image_orientation_tag,
     video_direction_for_transform,
 )
 from .camera_state import CameraState, SessionShot, crop_edges, output_dimensions
@@ -742,6 +743,10 @@ class CameraWindow(AppWindow):
                 mirror_horizontal=device.location == "front" and self.state.mirror,
             ),
         )
+        # pipewiresrc emits an image-orientation tag that gtk4paintablesink
+        # honors on top of this videoflip — a double rotation. Strip the tag
+        # on videoflip's src pad so only the explicit transform above applies.
+        strip_image_orientation_tag(flip)
         queue.set_property("max-size-buffers", 2)
         queue.set_property("max-size-bytes", 0)
         queue.set_property("max-size-time", 0)

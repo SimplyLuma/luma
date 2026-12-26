@@ -907,5 +907,410 @@ class SensorPointRoundTrip(unittest.TestCase):
                                 point, (round(sx * 1000), round(sy * 1000)))
 
 
+# ==========================================================================
+# Wave 3: Viewfinder double-rotation fix — strip image-orientation tag
+# ==========================================================================
+#
+# Root cause (proven empirically on all 6 reatoll sensors, see
+# build/orch-20261226/r3/reports/r3-cam-capture-audit.md):
+#   pipewiresrc emits a GStreamer ``image-orientation`` tag derived from
+#   the devicetree rotation.  The app also applies that rotation via an
+#   explicit videoflip.  gtk4paintablesink honors the tag and rotates the
+#   viewfinder a SECOND time -> every viewfinder is 90 degrees off.
+#   jpegenc/appsink ignore the tag, so saved stills are correct.
+#
+# Fix: strip_image_orientation_tag() attaches an EVENT_DOWNSTREAM pad
+# probe on the preview videoflip's src pad that removes the
+# image-orientation tag from TAG events before they reach the sink.
+
+from prairie_apps.camera_backend import strip_image_orientation_tag
+
+
+class StripImageOrientationTagHelper(unittest.TestCase):
+    """The helper attaches a probe and returns True/False appropriately."""
+
+    def test_returns_false_for_none_element(self):
+        self.assertFalse(strip_image_orientation_tag(None))
+
+    def test_returns_false_for_element_without_get_static_pad(self):
+        class NoPad:
+            pass
+        self.assertFalse(strip_image_orientation_tag(NoPad()))
+
+    def test_returns_false_when_pad_is_none(self):
+        class NoSrcPad:
+            def get_static_pad(self, name):
+                return None
+        self.assertFalse(strip_image_orientation_tag(NoSrcPad()))
+
+    def test_returns_true_and_attaches_probe_when_pad_exists(self):
+        probes = []
+
+        class FakePad:
+            def add_probe(self, probe_type, callback, user_data):
+                probes.append((probe_type, callback, user_data))
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad() if name == "src" else None
+
+        # strip_image_orientation_tag imports Gst from gi.repository.
+        # If gi is unavailable the import inside the function raises
+        # ImportError; skip the functional assertion in that case.
+        try:
+            import gi  # noqa: F401
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst  # noqa: F401
+        except (ImportError, ValueError):
+            self.skipTest("gi/Gst unavailable in this environment")
+            return
+
+        result = strip_image_orientation_tag(FakeElement())
+        self.assertTrue(result)
+        self.assertEqual(len(probes), 1)
+
+
+class StripImageOrientationTagProbeLogic(unittest.TestCase):
+    """Functional tests of the probe callback using mocked Gst objects.
+
+    These tests verify the probe logic without requiring a real GStreamer
+    runtime: they mock Gst.Event, Gst.TagList, Gst.PadProbeInfo and check
+    that the probe correctly strips image-orientation while preserving
+    other tags and passing non-TAG events through.
+    """
+
+    def _make_probe(self):
+        """Build the probe callback with a mocked Gst module."""
+        import sys
+        from unittest import mock
+
+        # Build a fake Gst module with the constants and types we need.
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG_EVENT_TYPE"
+        fake_gst.PadProbeReturn.OK = "PROBE_OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, probe_type, callback, user_data):
+                captured["probe_type"] = probe_type
+                captured["callback"] = callback
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad() if name == "src" else None
+
+        # Patch the gi.repository import inside strip_image_orientation_tag.
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            # Re-import to pick up the mocked Gst.
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            result = backend.strip_image_orientation_tag(FakeElement())
+
+        return captured.get("callback"), fake_gst, result
+
+    def test_probe_passes_non_tag_events_through(self):
+        """Non-TAG events must pass through untouched (return OK, no set_event)."""
+        import sys
+        from unittest import mock
+
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG"
+        fake_gst.PadProbeReturn.OK = "OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, ptype, cb, ud):
+                captured["cb"] = cb
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad()
+
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            backend.strip_image_orientation_tag(FakeElement())
+
+        cb = captured["cb"]
+
+        # Non-TAG event: EOS
+        eos_event = mock.MagicMock()
+        eos_event.type = "EOS"
+        info = mock.MagicMock()
+        info.get_event.return_value = eos_event
+
+        result = cb(None, info, None)
+        self.assertEqual(result, "OK")
+        info.set_event.assert_not_called()
+
+    def test_probe_passes_tag_event_without_orientation_through(self):
+        """TAG events without image-orientation must pass through untouched."""
+        import sys
+        from unittest import mock
+
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG"
+        fake_gst.PadProbeReturn.OK = "OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, ptype, cb, ud):
+                captured["cb"] = cb
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad()
+
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            backend.strip_image_orientation_tag(FakeElement())
+
+        cb = captured["cb"]
+
+        # TAG event with only a title tag (no image-orientation)
+        taglist = mock.MagicMock()
+        taglist.get_string.return_value = (False, None)  # not present
+        tag_event = mock.MagicMock()
+        tag_event.type = "TAG"
+        tag_event.parse_tag.return_value = taglist
+        info = mock.MagicMock()
+        info.get_event.return_value = tag_event
+
+        result = cb(None, info, None)
+        self.assertEqual(result, "OK")
+        info.set_event.assert_not_called()
+
+    def test_probe_strips_orientation_preserving_other_tags(self):
+        """TAG events with image-orientation must have it removed, other tags kept."""
+        import sys
+        from unittest import mock
+
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG"
+        fake_gst.PadProbeReturn.OK = "OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, ptype, cb, ud):
+                captured["cb"] = cb
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad()
+
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            backend.strip_image_orientation_tag(FakeElement())
+
+        cb = captured["cb"]
+
+        # TAG event with image-orientation=rotate-90 AND title=test
+        original_taglist = mock.MagicMock()
+        original_taglist.get_string.return_value = (True, "rotate-90")
+        cleaned_taglist = mock.MagicMock()
+        original_taglist.copy.return_value = cleaned_taglist
+
+        tag_event = mock.MagicMock()
+        tag_event.type = "TAG"
+        tag_event.parse_tag.return_value = original_taglist
+        info = mock.MagicMock()
+        info.get_event.return_value = tag_event
+
+        new_event = mock.MagicMock()
+        fake_gst.Event.new_tag.return_value = new_event
+
+        result = cb(None, info, None)
+        self.assertEqual(result, "OK")
+
+        # Verify: copy was made, orientation was removed, new event was set.
+        original_taglist.copy.assert_called_once()
+        cleaned_taglist.remove_tag.assert_called_once_with("image-orientation")
+        fake_gst.Event.new_tag.assert_called_once_with(cleaned_taglist)
+        info.set_event.assert_called_once_with(new_event)
+
+    def test_probe_handles_none_event(self):
+        """A probe info with no event must pass through safely."""
+        import sys
+        from unittest import mock
+
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG"
+        fake_gst.PadProbeReturn.OK = "OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, ptype, cb, ud):
+                captured["cb"] = cb
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad()
+
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            backend.strip_image_orientation_tag(FakeElement())
+
+        cb = captured["cb"]
+        info = mock.MagicMock()
+        info.get_event.return_value = None
+
+        result = cb(None, info, None)
+        self.assertEqual(result, "OK")
+        info.set_event.assert_not_called()
+
+    def test_probe_handles_none_taglist(self):
+        """A TAG event that fails to parse must pass through safely."""
+        import sys
+        from unittest import mock
+
+        fake_gst = mock.MagicMock()
+        fake_gst.EventType.TAG = "TAG"
+        fake_gst.PadProbeReturn.OK = "OK"
+        fake_gst.TAG_IMAGE_ORIENTATION = "image-orientation"
+        fake_gst.PadProbeType.EVENT_DOWNSTREAM = "EVENT_DOWNSTREAM"
+
+        captured = {}
+
+        class FakePad:
+            def add_probe(self, ptype, cb, ud):
+                captured["cb"] = cb
+                return 1
+
+        class FakeElement:
+            def get_static_pad(self, name):
+                return FakePad()
+
+        with mock.patch.dict(sys.modules, {"gi": mock.MagicMock(), \
+                                            "gi.repository": mock.MagicMock(Gst=fake_gst)}):
+            import importlib
+            import prairie_apps.camera_backend as backend
+            importlib.reload(backend)
+            backend.strip_image_orientation_tag(FakeElement())
+
+        cb = captured["cb"]
+        tag_event = mock.MagicMock()
+        tag_event.type = "TAG"
+        tag_event.parse_tag.return_value = None
+        info = mock.MagicMock()
+        info.get_event.return_value = tag_event
+
+        result = cb(None, info, None)
+        self.assertEqual(result, "OK")
+        info.set_event.assert_not_called()
+
+
+class TagStripWiringInSource(unittest.TestCase):
+    """AST/source checks: the helper must be wired into every preview path."""
+
+    def _apps_dir(self):
+        from pathlib import Path
+        return Path(__file__).resolve().parent.parent / "prairie_apps"
+
+    def test_camera_backend_defines_strip_helper(self):
+        import ast
+        source = (self._apps_dir() / "camera_backend.py").read_text()
+        tree = ast.parse(source)
+        functions = {
+            node.name for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+        }
+        self.assertIn("strip_image_orientation_tag", functions)
+
+    def test_camera_backend_helper_uses_event_downstream_probe(self):
+        source = (self._apps_dir() / "camera_backend.py").read_text()
+        self.assertIn("Gst.PadProbeType.EVENT_DOWNSTREAM", source)
+        self.assertIn("Gst.TAG_IMAGE_ORIENTATION", source)
+        self.assertIn("remove_tag", source)
+        self.assertIn("set_event", source)
+        self.assertIn("Gst.Event.new_tag", source)
+        self.assertIn("parse_tag", source)
+
+    def test_camera_py_imports_strip_helper(self):
+        import ast
+        source = (self._apps_dir() / "camera.py").read_text()
+        tree = ast.parse(source)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "camera_backend":
+                imported.update(alias.name for alias in node.names)
+        self.assertIn("strip_image_orientation_tag", imported)
+
+    def test_camera_py_wires_strip_on_preview_videoflip(self):
+        source = (self._apps_dir() / "camera.py").read_text()
+        # The call must appear in _start_camera near the mount-rotation flip.
+        self.assertIn("strip_image_orientation_tag(flip)", source)
+
+    def test_camera_video_py_imports_and_wires_strip(self):
+        import ast
+        source = (self._apps_dir() / "camera_video.py").read_text()
+        tree = ast.parse(source)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "camera_backend":
+                imported.update(alias.name for alias in node.names)
+        self.assertIn("strip_image_orientation_tag", imported)
+        self.assertIn("strip_image_orientation_tag(flip)", source)
+
+    def test_notes_capture_py_imports_and_wires_strip(self):
+        source = (self._apps_dir() / "notes_capture.py").read_text()
+        self.assertIn("strip_image_orientation_tag", source)
+        self.assertIn("strip_image_orientation_tag(parts[4])", source)
+
+    def test_set_mirror_keeps_probe_active(self):
+        """_set_mirror only changes video-direction; the probe on the src pad
+        is independent of the property and stays active across mirror toggles."""
+        source = (self._apps_dir() / "camera.py").read_text()
+        # _set_mirror must NOT tear down and rebuild the pipeline (which
+        # would lose the probe). It only sets the video-direction property.
+        self.assertIn("def _set_mirror", source)
+        # Verify _set_mirror does not call _start_camera or _stop_camera.
+        import ast
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "_set_mirror":
+                calls = {
+                    n.func.id for n in ast.walk(node)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                }
+                self.assertNotIn("_start_camera", calls)
+                self.assertNotIn("_stop_camera", calls)
+                return
+        self.fail("_set_mirror not found in camera.py")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
