@@ -4,8 +4,10 @@ from gi.repository import GLib, Gtk
 from luma_appkit import ConnectedButtonGroup, IconButton, SaveStatus, Toolbar
 
 
-def start_unicode_entry(editor, controller):
-    """Let GTK compose a code point when the active IM passed Ctrl+Shift+U on."""
+def start_unicode_entry(editor, controller, preedit=""):
+    """Let GTK compose a code point when the active IM passed Ctrl+Shift+U on.
+
+    preedit is what that input method is still composing in the editor."""
     # This runs on the window, after the text view's normal input method.
     # Use GTK's built-in hex input for just this composition, so the on-screen
     # keyboard and other input methods keep working for ordinary typing.
@@ -36,7 +38,13 @@ def start_unicode_entry(editor, controller):
             composing = False
             GLib.idle_add(restore)
 
+    # Some input methods hand over the word they were composing when they are
+    # changed, others drop it: keep it either way.
+    buffer = editor.get_buffer()
+    length = buffer.get_char_count()
     editor.props.im_module = "gtk-im-context-simple"
+    if preedit and buffer.get_char_count() == length:
+        buffer.insert_interactive_at_cursor(preedit, -1, True)
     handlers = [editor.connect("preedit-changed", preedit_changed),
                 editor.connect("notify::has-focus", focus_changed)]
     try:

@@ -156,13 +156,33 @@ class NotesWindowCase(unittest.TestCase):
 class UnicodeEntryTests(NotesWindowCase):
     window_type = NotesLumaWindow
 
+    def key_while_composing(self, text, keyval, taken, press=None):
+        """Press a key while an input method shows text, and takes the key or passes it on."""
+        self.window.editor.emit("preedit-changed", text)
+        controller = mock.Mock()
+        with mock.patch.object(type(self.page.view), "im_context_filter_keypress", return_value=taken) as ask:
+            handled = (press or self.page._key_pressed)(controller, keyval, 0, Gdk.ModifierType(0))
+        ask.assert_called_once_with(controller.get_current_event())
+        self.window.editor.emit("preedit-changed", "")
+        return handled
+
     def test_confirming_preedit_does_not_split_a_list_item(self):
         self.start_list("bulleted", "Item")
-        self.window.editor.emit("preedit-changed", "u11f")
-        self.assertFalse(self.key(Gdk.KEY_Return))
+        self.assertTrue(self.key_while_composing("u11f", Gdk.KEY_Return, True))
         self.assertEqual(self.lines(), ["Item"])
-        self.window.editor.emit("preedit-changed", "")
         self.assertTrue(self.key(Gdk.KEY_Return))
+        self.assertEqual(self.lines(), ["Item", ""])
+
+    def test_a_key_the_input_method_passes_on_edits_the_list(self):
+        # A word from the on-screen keyboard can still be open when a key on a
+        # real keyboard is pressed; that input method never sees the key.
+        self.start_list("bulleted", "Item")
+        before = self.block(0)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Tab, True))
+        self.assertEqual(self.block(0), before)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Tab, False))
+        self.assertNotEqual(self.block(0), before)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Return, False))
         self.assertEqual(self.lines(), ["Item", ""])
 
     def test_unicode_entry_preserves_underline_shortcut_and_restores_im(self):
@@ -192,6 +212,27 @@ class UnicodeEntryTests(NotesWindowCase):
             self.window.title_entry.grab_focus()
             pump()
             self.assertEqual(editor.props.im_module, original)
+
+    def test_a_word_being_composed_survives_unicode_entry(self):
+        editor = self.window.editor
+        controller = mock.Mock()
+        controller.forward.return_value = False
+        chord = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        type_text(self.buffer, "a ")
+        editor.emit("preedit-changed", "word")
+        self.window._key_pressed(controller, Gdk.KEY_U, 0, chord)
+        editor.emit("preedit-changed", "")
+        self.assertEqual(self.lines(), ["a word"])
+        self.window._key_pressed(controller, Gdk.KEY_U, 0, chord)
+        self.assertEqual(self.lines(), ["a word"])
+
+    def test_escape_ends_the_composition_before_the_typing(self):
+        press = self.page.ink._key
+        editor = self.window.editor
+        self.assertTrue(self.key_while_composing("u11f", Gdk.KEY_Escape, True, press))
+        self.assertIs(self.window.get_focus(), editor)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Escape, False, press))
+        self.assertIsNot(self.window.get_focus(), editor)
 
 
 class ListTests(NotesWindowCase):

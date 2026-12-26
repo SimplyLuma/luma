@@ -2035,7 +2035,7 @@ class NotesWindow(AppWindow):
         # search field keep their own editing keys.
         if self._in_body():
             if control and shift and key.lower() == "u":
-                return start_unicode_entry(self.editor, _controller)
+                return start_unicode_entry(self.editor, _controller, self.page.preedit)
             if control and key.lower() in {"z", "y", "b", "i", "u", "k"} and not self.editor.get_editable():
                 return True
             live = self.live.active() if self.live is not None else None

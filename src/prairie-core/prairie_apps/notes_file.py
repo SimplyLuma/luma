@@ -60,6 +60,8 @@ class TextFileWindow(AppWindow):
                                    pixels_below_lines=3,
                                    editable=False, vexpand=True)
         self.editor.add_css_class("notes-editor")
+        self.preedit = ""
+        self.editor.connect("preedit-changed", self._preedit_changed)
         self.editor.update_property([Gtk.AccessibleProperty.LABEL], ["File contents"])
         scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         scroll.set_child(self.editor)
@@ -272,12 +274,15 @@ class TextFileWindow(AppWindow):
         popover.popup()
         label.grab_focus()
 
+    def _preedit_changed(self, _view, text):
+        self.preedit = text or ""
+
     def _format_key(self, _controller, keyval, _keycode, state):
         if not state & Gdk.ModifierType.CONTROL_MASK:
             return False
         key = (Gdk.keyval_name(keyval) or "").lower()
         if key == "u" and state & Gdk.ModifierType.SHIFT_MASK:
-            return start_unicode_entry(self.editor, _controller)
+            return start_unicode_entry(self.editor, _controller, self.preedit)
         if key in {"b", "i", "u"}:
             self._toggle_format({"b": "bold", "i": "italic", "u": "underline"}[key])
             return True

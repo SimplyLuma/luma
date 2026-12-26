@@ -1462,10 +1462,11 @@ class NoteInk:
         self.relayout()
         self.on_changed()
 
-    def _key(self, _controller, keyval, _code, state) -> bool:
+    def _key(self, controller, keyval, _code, state) -> bool:
         Gdk = _gtk()[0]
         if keyval == Gdk.KEY_Escape and not self.over.has_selection and not self.read_only:
-            return self.leave_text()
+            # While a character is composed, Esc ends that and not the typing.
+            return self.page.composition_takes(controller) or self.leave_text()
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
             done = self.redo() if state & Gdk.ModifierType.SHIFT_MASK else self.undo()

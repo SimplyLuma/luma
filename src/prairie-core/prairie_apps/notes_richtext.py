@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 from collections import Counter
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 import math
 from typing import Callable
@@ -680,7 +681,7 @@ class RichTextPage:
         )
         self.view.page = self
         self.view.add_css_class("notes-editor")
-        self._preediting = False
+        self.preedit = ""  # what the input method is still composing
         self.view.connect("preedit-changed", self._preedit_changed)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -862,25 +863,29 @@ class RichTextPage:
     # ---------------------------------------------------------------- keys
 
     def _preedit_changed(self, _view, text):
-        self._preediting = bool(text)
+        self.preedit = text or ""
 
-    def _key_pressed(self, _controller, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
-        # Let the IM edit or confirm its preedit before interpreting list keys.
-        if self._preediting:
-            return False
+    def composition_takes(self, controller) -> bool:
+        """Whether the input method takes the key being handled: while it is composing it comes first.
+        It passes on what it never sees, such as a real key while the on-screen keyboard's word is open."""
+        return bool(self.preedit) and self.view.im_context_filter_keypress(controller.get_current_event())
+
+    def _key_pressed(self, controller, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
         if not self.loading and not self.view.get_editable():
             return False
         modifiers = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK
                              | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK)
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not modifiers:
-            return self.handle_return()
-        if keyval == Gdk.KEY_BackSpace and not modifiers:
-            return self.handle_backspace()
-        if keyval == Gdk.KEY_Tab and not modifiers:
-            return self.indent(1)
-        if keyval == Gdk.KEY_ISO_Left_Tab or (keyval == Gdk.KEY_Tab and modifiers == Gdk.ModifierType.SHIFT_MASK):
-            return self.indent(-1)
-        return False
+            act = self.handle_return
+        elif keyval == Gdk.KEY_BackSpace and not modifiers:
+            act = self.handle_backspace
+        elif keyval == Gdk.KEY_Tab and not modifiers:
+            act = partial(self.indent, 1)
+        elif keyval == Gdk.KEY_ISO_Left_Tab or (keyval == Gdk.KEY_Tab and modifiers == Gdk.ModifierType.SHIFT_MASK):
+            act = partial(self.indent, -1)
+        else:
+            return False
+        return self.composition_takes(controller) or act()
 
     def handle_return(self) -> bool:
         """Enter: continue the list or quote, or step out of it on an empty item."""
