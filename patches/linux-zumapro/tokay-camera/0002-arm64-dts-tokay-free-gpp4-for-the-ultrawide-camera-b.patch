@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 12:06:13 -0500
+Subject: [PATCH 2/2] arm64: dts: tokay: free gpp4 for the ultrawide camera bus
+
+The common file gives spi_20 the pins gpp4-0..3. On this board gpp4-0/1
+are hsi2c_2 and gpp4-2 is the ultrawide reset; the touch controller uses
+the dedicated pads of spi_20. The vendor overlay empties the pinctrl too.
+---
+ arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+index 9f4b9e460..81a969e8a 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+@@ -304,3 +304,13 @@ haptics: haptics@43 {
+ 		cirrus,redc-default = <0x68000>;
+ 	};
+ };
++
++/*
++ * gpp4-0/1 are hsi2c_2, the ultrawide camera bus, and gpp4-2 its reset. The
++ * touch controller's spi_20 has its own pads: the vendor overlay for this
++ * board empties its pinctrl as well.
++ */
++&spi_20 {
++	/delete-property/ pinctrl-names;
++	/delete-property/ pinctrl-0;
++};
+-- 
+2.55.0
+

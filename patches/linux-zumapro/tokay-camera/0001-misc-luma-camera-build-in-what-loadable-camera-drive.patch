@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 12:06:13 -0500
+Subject: [PATCH 1/2] misc: luma-camera: build in what loadable camera drivers
+ need
+
+The camera drivers and their device tree overlay are loaded into the
+running kernel during bring-up. Build in the overlay, media controller,
+V4L2 sub-device and videobuf2 cores they use. No driver is added and no
+hardware is touched.
+---
+ arch/arm64/configs/zumapro_defconfig |  3 ++-
+ drivers/misc/Kconfig                 |  1 +
+ drivers/misc/luma-camera/Kconfig     | 16 ++++++++++++++++
+ 3 files changed, 19 insertions(+), 1 deletion(-)
+ create mode 100644 drivers/misc/luma-camera/Kconfig
+
+diff --git a/arch/arm64/configs/zumapro_defconfig b/arch/arm64/configs/zumapro_defconfig
+index a6c1b2dca..3b7d3db96 100644
+--- a/arch/arm64/configs/zumapro_defconfig
++++ b/arch/arm64/configs/zumapro_defconfig
+@@ -632,4 +632,5 @@ CONFIG_GOOGLE_AOC_CHANNEL=m
+ CONFIG_GOOGLE_AOC_USF=m
+ CONFIG_INPUT_AOC_GESTURE_WAKE=m
+ CONFIG_TOUCHSCREEN_TBN=m
+-CONFIG_AOC_USF_IIO=m
+\ No newline at end of file
++CONFIG_AOC_USF_IIO=m
++CONFIG_LUMA_CAMERA_CORE=y
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 57868d1e7..2974e6bf2 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -594,4 +594,5 @@ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
+ source "drivers/misc/issei/Kconfig"
++source "drivers/misc/luma-camera/Kconfig"
+ endmenu
+diff --git a/drivers/misc/luma-camera/Kconfig b/drivers/misc/luma-camera/Kconfig
+new file mode 100644
+index 000000000..5fe5404d5
+--- /dev/null
++++ b/drivers/misc/luma-camera/Kconfig
+@@ -0,0 +1,16 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config LUMA_CAMERA_CORE
++	bool "Built-in support for loadable camera drivers"
++	depends on ARCH_EXYNOS && I2C && OF && MEDIA_SUPPORT && VIDEO_DEV
++	select OF_OVERLAY
++	select MEDIA_CONTROLLER
++	select VIDEO_V4L2_SUBDEV_API
++	select V4L2_FWNODE
++	select V4L2_CCI_I2C
++	select VIDEOBUF2_CORE
++	select VIDEOBUF2_V4L2
++	select VIDEOBUF2_DMA_CONTIG
++	help
++	  Builds in the frameworks the Pixel 9 camera drivers need, so that
++	  the drivers and their device tree overlay can be loaded into a
++	  running kernel. It adds no driver and touches no hardware.
+-- 
+2.55.0
+

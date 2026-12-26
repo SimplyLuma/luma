@@ -1,0 +1,162 @@
+From 06f7fa9887aa50dd28827c5736baa51d6082bd81 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:09:49 -0500
+Subject: [PATCH] gpio: add Samsung S2MPG14/S2MPG15 driver
+
+Output lines of the two PMICs through the ACPM firmware. Boards use them as regulator enables.
+---
+ drivers/gpio/Kconfig        |   6 ++
+ drivers/gpio/Makefile       |   1 +
+ drivers/gpio/gpio-s2mpg14.c | 111 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 118 insertions(+)
+ create mode 100644 drivers/gpio/gpio-s2mpg14.c
+
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+index a48586bb8..f2d56402b 100644
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -1662,6 +1662,12 @@ config GPIO_SL28CPLD
+ 	  This driver can also be built as a module. If so, the module will be
+ 	  called gpio-sl28cpld.
+ 
++config GPIO_S2MPG14
++	tristate "Samsung S2MPG14/S2MPG15 GPIOs"
++	depends on EXYNOS_ACPM_PROTOCOL && OF
++	help
++	  Output lines of the PMICs next to the Tensor G3 and G4.
++
+ config GPIO_STMPE
+ 	tristate "STMPE GPIOs"
+ 	depends on MFD_STMPE
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+index dc9e6d643..8f800c9c6 100644
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -163,6 +163,7 @@ obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
+ obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o
+ obj-$(CONFIG_GPIO_RTD1625)		+= gpio-rtd1625.o
+ obj-$(CONFIG_ARCH_SA1100)		+= gpio-sa1100.o
++obj-$(CONFIG_GPIO_S2MPG14)		+= gpio-s2mpg14.o
+ obj-$(CONFIG_GPIO_SAMA5D2_PIOBU)	+= gpio-sama5d2-piobu.o
+ obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
+ obj-$(CONFIG_GPIO_SCH)			+= gpio-sch.o
+diff --git a/drivers/gpio/gpio-s2mpg14.c b/drivers/gpio/gpio-s2mpg14.c
+new file mode 100644
+index 000000000..044166d1f
+--- /dev/null
++++ b/drivers/gpio/gpio-s2mpg14.c
+@@ -0,0 +1,111 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * GPIOs of the S2MPG14 and S2MPG15 PMICs, reached through the ACPM firmware.
++ * Output only: the board uses them as enables.
++ */
++#include <linux/firmware/samsung/exynos-acpm-protocol.h>
++#include <linux/gpio/driver.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++
++#define ACPM_CHAN	2
++#define PAGE_GPIO	0x0c
++#define SET_OEN		BIT(6)
++#define SET_OUT		BIT(5)
++
++struct s2mpg_gpio_type {
++	u8 speedy, set, ngpio;
++};
++
++struct s2mpg_gpio {
++	struct gpio_chip gc;
++	struct acpm_handle *acpm;
++	const struct s2mpg_gpio_type *type;
++};
++
++static int s2mpg_gpio_get(struct gpio_chip *gc, unsigned int n)
++{
++	struct s2mpg_gpio *g = gpiochip_get_data(gc);
++	u8 v;
++	int ret = g->acpm->ops->pmic.read_reg(g->acpm, ACPM_CHAN, PAGE_GPIO, g->type->set + n,
++					      g->type->speedy, &v);
++
++	return ret ?: !!(v & SET_OUT);
++}
++
++static int s2mpg_gpio_get_direction(struct gpio_chip *gc, unsigned int n)
++{
++	struct s2mpg_gpio *g = gpiochip_get_data(gc);
++	u8 v;
++	int ret = g->acpm->ops->pmic.read_reg(g->acpm, ACPM_CHAN, PAGE_GPIO, g->type->set + n,
++					      g->type->speedy, &v);
++
++	return ret ?: v & SET_OEN ? GPIO_LINE_DIRECTION_OUT : GPIO_LINE_DIRECTION_IN;
++}
++
++static int s2mpg_gpio_update(struct s2mpg_gpio *g, unsigned int n, u8 val, u8 mask)
++{
++	return g->acpm->ops->pmic.update_reg(g->acpm, ACPM_CHAN, PAGE_GPIO, g->type->set + n,
++					     g->type->speedy, val, mask);
++}
++
++static int s2mpg_gpio_set(struct gpio_chip *gc, unsigned int n, int on)
++{
++	return s2mpg_gpio_update(gpiochip_get_data(gc), n, on ? SET_OUT : 0, SET_OUT);
++}
++
++static int s2mpg_gpio_output(struct gpio_chip *gc, unsigned int n, int on)
++{
++	return s2mpg_gpio_set(gc, n, on) ?:
++	       s2mpg_gpio_update(gpiochip_get_data(gc), n, SET_OEN, SET_OEN);
++}
++
++static int s2mpg_gpio_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct s2mpg_gpio *g;
++
++	g = devm_kzalloc(dev, sizeof(*g), GFP_KERNEL);
++	if (!g || !dev->parent || !dev->parent->parent)
++		return g ? -ENODEV : -ENOMEM;
++	g->type = device_get_match_data(dev);
++	g->acpm = devm_acpm_get_by_node(dev, dev->parent->parent->of_node);
++	if (IS_ERR(g->acpm))
++		return dev_err_probe(dev, PTR_ERR(g->acpm), "acpm\n");
++	g->gc = (struct gpio_chip){
++		.label = dev_name(dev),
++		.parent = dev,
++		.owner = THIS_MODULE,
++		.base = -1,
++		.ngpio = g->type->ngpio,
++		.can_sleep = true,
++		.get = s2mpg_gpio_get,
++		.set = s2mpg_gpio_set,
++		.get_direction = s2mpg_gpio_get_direction,
++		.direction_output = s2mpg_gpio_output,
++	};
++	return devm_gpiochip_add_data(dev, &g->gc, g);
++}
++
++static const struct s2mpg_gpio_type s2mpg14 = { .speedy = 0, .set = 0x05, .ngpio = 6 };
++static const struct s2mpg_gpio_type s2mpg15 = { .speedy = 1, .set = 0x08, .ngpio = 10 };
++
++static const struct of_device_id s2mpg_gpio_of_match[] = {
++	{ .compatible = "samsung,s2mpg14-gpio", .data = &s2mpg14 },
++	{ .compatible = "samsung,s2mpg15-gpio", .data = &s2mpg15 },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, s2mpg_gpio_of_match);
++
++static struct platform_driver s2mpg_gpio_driver = {
++	.probe = s2mpg_gpio_probe,
++	.driver = {
++		.name = "s2mpg14-gpio",
++		.of_match_table = s2mpg_gpio_of_match,
++	},
++};
++module_platform_driver(s2mpg_gpio_driver);
++
++MODULE_DESCRIPTION("Samsung S2MPG14/S2MPG15 GPIOs");
++MODULE_LICENSE("GPL");
+-- 
+2.55.0
+

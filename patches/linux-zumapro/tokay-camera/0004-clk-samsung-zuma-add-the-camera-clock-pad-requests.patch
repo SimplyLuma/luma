@@ -1,0 +1,78 @@
+From 7fee309e0eac520baf7de61f85c4cc448dc21154 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:09:49 -0500
+Subject: [PATCH] clk: samsung: zuma: add the camera clock pad requests
+
+The CIS clock pads sit behind dummy Q-channels: without the request bit the divider runs but nothing reaches the sensor. Compile-tested only.
+---
+ drivers/clk/samsung/clk-zuma.c          | 27 ++++++++++++++++++++++++-
+ include/dt-bindings/clock/google,zuma.h |  8 ++++++++
+ 2 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/samsung/clk-zuma.c b/drivers/clk/samsung/clk-zuma.c
+index 7e169d700..cac8746c1 100644
+--- a/drivers/clk/samsung/clk-zuma.c
++++ b/drivers/clk/samsung/clk-zuma.c
+@@ -17,7 +17,7 @@
+ #include "clk-pll.h"
+ 
+ /* NOTE: Must be equal to the last clock ID increased by one */
+-#define CLKS_NR_TOP	(CLK_GOUT_CMU_HSI0_DPOSC + 1)
++#define CLKS_NR_TOP	(CLK_GOUT_CMU_DFTMUX_CIS_CLK7 + 1)
+ #define CLKS_NR_APM	(CLK_APM_PLL_DIV16_APM + 1)
+ #define CLKS_NR_DPU	(CLK_MOUT_DPU_DSIM_USER + 1)
+ #define CLKS_NR_HSI0	(CLK_DOUT_HSI0_USB + 1)
+@@ -1137,6 +1137,31 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
+ 	     21, 0, 0),
+ 	GATE(CLK_GOUT_CMU_TPU_UART, "gout_cmu_tpu_uart", "mout_cmu_tpu_uart",
+ 	     CLK_CON_GAT_GATE_CLKCMU_TPU_UART, 21, 0, 0),
++	/* clock request of the pads' dummy Q-channel */
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK0, "gout_cmu_dftmux_cis_clk0",
++	     "dout_cmu_cis_clk0", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK0, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK1, "gout_cmu_dftmux_cis_clk1",
++	     "dout_cmu_cis_clk1", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK1, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK2, "gout_cmu_dftmux_cis_clk2",
++	     "dout_cmu_cis_clk2", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK2, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK3, "gout_cmu_dftmux_cis_clk3",
++	     "dout_cmu_cis_clk3", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK3, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK4, "gout_cmu_dftmux_cis_clk4",
++	     "dout_cmu_cis_clk4", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK4, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK5, "gout_cmu_dftmux_cis_clk5",
++	     "dout_cmu_cis_clk5", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK5, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK6, "gout_cmu_dftmux_cis_clk6",
++	     "dout_cmu_cis_clk6", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK6, 1,
++	     CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_CMU_DFTMUX_CIS_CLK7, "gout_cmu_dftmux_cis_clk7",
++	     "dout_cmu_cis_clk7", DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK7, 1,
++	     CLK_SET_RATE_PARENT, 0),
+ };
+ 
+ static const struct samsung_cmu_info top_cmu_info __initconst = {
+diff --git a/include/dt-bindings/clock/google,zuma.h b/include/dt-bindings/clock/google,zuma.h
+index c83ddf6bd..3903a5c07 100644
+--- a/include/dt-bindings/clock/google,zuma.h
++++ b/include/dt-bindings/clock/google,zuma.h
+@@ -242,6 +242,14 @@
+ #define CLK_MOUT_CMU_HSI0_DPOSC		224
+ #define CLK_DOUT_CMU_HSI0_DPOSC		225
+ #define CLK_GOUT_CMU_HSI0_DPOSC		226
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK0	227
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK1	228
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK2	229
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK3	230
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK4	231
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK5	232
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK6	233
++#define CLK_GOUT_CMU_DFTMUX_CIS_CLK7	234
+ 
+ /* CMU_APM */
+ #define CLK_MOUT_APM_FUNC				1
+-- 
+2.55.0
+

@@ -1,0 +1,299 @@
+From aa8b2fe306007502dc7389e7c7f0daf33a751cbf Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 14:09:50 -0500
+Subject: [PATCH] regulator: add Dialog SLG51002
+
+Camera PMIC of the Pixel 9 phones. The chip select is only active while an output is on; the voltage selectors are restored and read back before an output is enabled. Compile-tested only.
+---
+ drivers/regulator/Kconfig              |   7 +
+ drivers/regulator/Makefile             |   1 +
+ drivers/regulator/slg51002-regulator.c | 247 +++++++++++++++++++++++++
+ 3 files changed, 255 insertions(+)
+ create mode 100644 drivers/regulator/slg51002-regulator.c
+
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index 89789ac7a..d99c8afd4 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1519,6 +1519,13 @@ config REGULATOR_SLG51000
+ 	  The SLG51000 is seven compact and customizable low dropout
+ 	  regulators.
+ 
++config REGULATOR_SLG51002
++	tristate "Dialog Semiconductor SLG51002 regulators"
++	depends on I2C && OF
++	select REGMAP_I2C
++	help
++	  Support for the eight LDOs of the Dialog SLG51002 camera PMIC.
++
+ config REGULATOR_SPACEMIT_P1
+ 	tristate "SpacemiT P1 regulators"
+ 	depends on ARCH_SPACEMIT || COMPILE_TEST
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+index 5a764cec8..bdddb3532 100644
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -175,6 +175,7 @@ obj-$(CONFIG_REGULATOR_SC2731) += sc2731-regulator.o
+ obj-$(CONFIG_REGULATOR_SGM3804) += sgm3804-regulator.o
+ obj-$(CONFIG_REGULATOR_SKY81452) += sky81452-regulator.o
+ obj-$(CONFIG_REGULATOR_SLG51000) += slg51000-regulator.o
++obj-$(CONFIG_REGULATOR_SLG51002) += slg51002-regulator.o
+ obj-$(CONFIG_REGULATOR_SPACEMIT_P1) += spacemit-p1.o
+ obj-$(CONFIG_REGULATOR_STM32_BOOSTER) += stm32-booster.o
+ obj-$(CONFIG_REGULATOR_STM32_VREFBUF) += stm32-vrefbuf.o
+diff --git a/drivers/regulator/slg51002-regulator.c b/drivers/regulator/slg51002-regulator.c
+new file mode 100644
+index 000000000..d3a7a6f5c
+--- /dev/null
++++ b/drivers/regulator/slg51002-regulator.c
+@@ -0,0 +1,247 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Dialog SLG51002 camera PMIC, eight LDOs.
++ *
++ * Its chip select puts the part in a low-power reset that also loses the
++ * voltage selectors, so it is only released while an output is in use and the
++ * cached selectors are written back, and read back, before one is switched on.
++ */
++#include <linux/cleanup.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++#include <linux/regulator/of_regulator.h>
++
++#define SLG51002_ID		0x1105
++#define SLG51002_ID_AA		0x01
++#define SLG51002_ID_AB		0x03
++#define SLG51002_MATRIX		0x110d	/* one enable bit per LDO */
++#define SLG51002_MAX		0x3fff
++#define LDO_VSEL		0x00
++#define LDO_VSEL_MIN		0x60
++#define LDO_VSEL_MAX		0x61
++#define LDO_STATUS		0xc1
++#define  LDO_VOUT_OK		BIT(1)
++
++struct slg51002 {
++	struct device *dev;
++	struct regmap *regmap;
++	struct gpio_desc *cs;
++	struct mutex lock;	/* chip select and output mask */
++	u8 on;
++};
++
++static bool slg51002_volatile(struct device *dev, unsigned int reg)
++{
++	/* only the selectors are worth keeping */
++	return reg < 0x2000 || (reg & 0xff);
++}
++
++static const struct regmap_config slg51002_regmap = {
++	.reg_bits = 16,
++	.val_bits = 8,
++	.max_register = SLG51002_MAX,
++	.cache_type = REGCACHE_MAPLE,
++	.volatile_reg = slg51002_volatile,
++};
++
++static void slg51002_sleep(struct slg51002 *s)
++{
++	regcache_cache_only(s->regmap, true);
++	regcache_mark_dirty(s->regmap);
++	gpiod_set_value_cansleep(s->cs, 0);
++}
++
++static int slg51002_wake(struct slg51002 *s)
++{
++	int ret;
++
++	gpiod_set_value_cansleep(s->cs, 1);
++	usleep_range(10000, 11000);
++	regcache_cache_only(s->regmap, false);
++	ret = regmap_write(s->regmap, SLG51002_MATRIX, 0) ?: regcache_sync(s->regmap);
++	if (ret)
++		slg51002_sleep(s);
++	return ret;
++}
++
++static int slg51002_disable(struct regulator_dev *rdev)
++{
++	struct slg51002 *s = rdev_get_drvdata(rdev);
++	int ret;
++
++	guard(mutex)(&s->lock);
++	if (!(s->on & BIT(rdev_get_id(rdev))))
++		return 0;
++	s->on &= ~BIT(rdev_get_id(rdev));
++	ret = regmap_write(s->regmap, SLG51002_MATRIX, s->on);
++	if (!s->on)
++		slg51002_sleep(s);
++	return ret;
++}
++
++static int slg51002_enable(struct regulator_dev *rdev)
++{
++	struct slg51002 *s = rdev_get_drvdata(rdev);
++	unsigned int base = rdev->desc->vsel_reg, want, sel, st = 0;
++	int ret;
++
++	guard(mutex)(&s->lock);
++	if (!s->on) {
++		ret = slg51002_wake(s);
++		if (ret)
++			return ret;
++	}
++	ret = regmap_read(s->regmap, base, &want) ?:
++	      regmap_read_bypassed(s->regmap, base, &sel);
++	if (!ret && sel != want)
++		ret = -EIO;
++	if (ret)
++		goto err;
++	ret = regmap_write(s->regmap, SLG51002_MATRIX, s->on | BIT(rdev_get_id(rdev)));
++	usleep_range(1000, 1100);
++	ret = ret ?: regmap_read(s->regmap, base + LDO_STATUS, &st);
++	if (!ret && !(st & LDO_VOUT_OK))
++		ret = -EIO;
++	if (ret)
++		goto err;
++	s->on |= BIT(rdev_get_id(rdev));
++	return 0;
++err:
++	dev_err(s->dev, "%s: not switched on (%d)\n", rdev->desc->name, ret);
++	regmap_write(s->regmap, SLG51002_MATRIX, s->on);
++	if (!s->on)
++		slg51002_sleep(s);
++	return ret;
++}
++
++static int slg51002_is_enabled(struct regulator_dev *rdev)
++{
++	struct slg51002 *s = rdev_get_drvdata(rdev);
++
++	return !!(s->on & BIT(rdev_get_id(rdev)));
++}
++
++static const struct regulator_ops slg51002_ops = {
++	.enable = slg51002_enable,
++	.disable = slg51002_disable,
++	.is_enabled = slg51002_is_enabled,
++	.list_voltage = regulator_list_voltage_linear,
++	.map_voltage = regulator_map_voltage_linear,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++};
++
++#define SLG_LDO(_n, _in, _base, _min, _step) {			\
++	.name = "ldo" #_n,					\
++	.supply_name = _in,					\
++	.of_match = "ldo" #_n,					\
++	.regulators_node = "regulators",			\
++	.id = (_n) - 1,						\
++	.ops = &slg51002_ops,					\
++	.type = REGULATOR_VOLTAGE,				\
++	.owner = THIS_MODULE,					\
++	.min_uV = _min,						\
++	.uV_step = _step,					\
++	.n_voltages = 256,					\
++	.vsel_reg = _base,					\
++	.vsel_mask = 0xff,					\
++}
++
++static const struct regulator_desc slg51002_ldos[] = {
++	SLG_LDO(1, "vin1-2", 0x2000, 1200000, 10000),
++	SLG_LDO(2, "vin1-2", 0x2200, 1200000, 10000),
++	SLG_LDO(3, "vin3", 0x2300, 1200000, 10000),
++	SLG_LDO(4, "vin4", 0x2500, 1200000, 10000),
++	SLG_LDO(5, "vin5", 0x2700, 1200000, 10000),
++	SLG_LDO(6, "vin6", 0x2900, 400000, 5000),
++	SLG_LDO(7, "vin7", 0x3100, 400000, 5000),
++	SLG_LDO(8, "vin8", 0x3200, 400000, 5000),
++};
++
++/* Only outputs the board describes get a selector, and one the part allows. */
++static int slg51002_register(struct slg51002 *s, const struct regulator_desc *d)
++{
++	struct regulator_config cfg = {
++		.dev = s->dev, .driver_data = s, .regmap = s->regmap,
++	};
++	struct regulator_dev *rdev;
++	unsigned int lo, hi, sel;
++	int ret;
++
++	rdev = devm_regulator_register(s->dev, d, &cfg);
++	if (IS_ERR(rdev))
++		return dev_err_probe(s->dev, PTR_ERR(rdev), "%s\n", d->name);
++	if (!rdev->dev.of_node)
++		return 0;
++	ret = regmap_read(s->regmap, d->vsel_reg + LDO_VSEL_MIN, &lo) ?:
++	      regmap_read(s->regmap, d->vsel_reg + LDO_VSEL_MAX, &hi) ?:
++	      regmap_read(s->regmap, d->vsel_reg, &sel);
++	if (!ret && (sel < lo || sel > hi))
++		ret = -ERANGE;
++	return ret ? dev_err_probe(s->dev, ret, "%s: voltage not possible\n", d->name) : 0;
++}
++
++static int slg51002_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct slg51002 *s;
++	unsigned int id;
++	int i, ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->dev = dev;
++	ret = devm_mutex_init(dev, &s->lock);
++	if (ret)
++		return ret;
++	i2c_set_clientdata(client, s);
++	s->cs = devm_gpiod_get(dev, "dlg,cs", GPIOD_OUT_LOW);
++	if (IS_ERR(s->cs))
++		return dev_err_probe(dev, PTR_ERR(s->cs), "chip select\n");
++	s->regmap = devm_regmap_init_i2c(client, &slg51002_regmap);
++	if (IS_ERR(s->regmap))
++		return dev_err_probe(dev, PTR_ERR(s->regmap), "regmap\n");
++
++	gpiod_set_value_cansleep(s->cs, 1);
++	usleep_range(10000, 11000);
++	ret = regmap_read(s->regmap, SLG51002_ID, &id);
++	if (!ret && id != SLG51002_ID_AA && id != SLG51002_ID_AB)
++		ret = -ENODEV;
++	if (ret) {
++		dev_err_probe(dev, ret, "no SLG51002\n");
++		goto out;
++	}
++	/* The core programs the board's voltages here, with the outputs off. */
++	ret = regmap_write(s->regmap, SLG51002_MATRIX, 0);
++	for (i = 0; !ret && i < ARRAY_SIZE(slg51002_ldos); i++)
++		ret = slg51002_register(s, &slg51002_ldos[i]);
++out:
++	guard(mutex)(&s->lock);
++	if (!s->on)
++		slg51002_sleep(s);
++	return ret;
++}
++
++static const struct of_device_id slg51002_of_match[] = {
++	{ .compatible = "dlg,slg51002" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, slg51002_of_match);
++
++static struct i2c_driver slg51002_driver = {
++	.driver = {
++		.name = "slg51002",
++		.of_match_table = slg51002_of_match,
++	},
++	.probe = slg51002_probe,
++};
++module_i2c_driver(slg51002_driver);
++
++MODULE_DESCRIPTION("Dialog SLG51002 camera PMIC");
++MODULE_LICENSE("GPL");
+-- 
+2.55.0
+

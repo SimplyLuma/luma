@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 13:01:13 -0600
+Subject: [PATCH] Support the Pixel 9 front camera
+
+Add the zumapro-ispfe capture driver to the simple pipeline handler, with the
+software ISP, and a gain helper for the S5K3J1. Not run on the device.
+---
+ src/ipa/libipa/camera_sensor_helper.cpp  | 10 ++++++++++
+ src/libcamera/pipeline/simple/simple.cpp |  1 +
+ 2 files changed, 11 insertions(+)
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index 9457d62..1c6eca9 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -851,6 +851,16 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("vd56g3", CameraSensorHelperVd56g3)
+ 
++class CameraSensorHelperS5k3j1 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5k3j1()
++	{
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5k3j1", CameraSensorHelperS5k3j1)
++
+ #endif /* __DOXYGEN__ */
+ 
+ } /* namespace ipa */
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index e26f438..a317d42 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -265,6 +265,7 @@ static const SimplePipelineInfo supportedDevices[] = {
+ 	{ "mxc-isi", {}, false },
+ 	{ "qcom-camss", {}, true },
+ 	{ "sun6i-csi", {}, false },
++	{ "zumapro-ispfe", {}, true },
+ };
+ 
+ bool isRaw(const StreamConfiguration &cfg)
+-- 
+2.54.0 (Apple Git-157)
+
