@@ -228,6 +228,7 @@ C_QUIET = re.compile(
     r"object_(?:get|get_data|set_data|set_data_full|bind_property|class_\w+)|regex_\w+|date_time_new\w*|"
     r"param_spec_\w+|type_\w+|resource\w*|spawn_\w+|subprocess_\w+|find_program_in_path|menu_\w+_action\w*|"
     r"simple_action_\w+|action_\w+|themed_icon_new\w*)"
+    r"|prop_double"  # Numeric D-Bus property names in Settings, e.g. UPower Energy.
     r"|G_(?:DEFINE|DECLARE|STRINGIFY|LOG|IMPLEMENT)\w*|json_\w+|str\w*cmp|str(?:str|chr|spn)|\w*getenv"
     r"|\w*_(?:css_class|css_classes|css_name|icon|icon_name|icon_new|get|flag|lookup|report_error|asset_path)"
     r"|gtk_(?:widget_(?:set_name|activate_action|class_\w+|action_\w+)|css_provider_\w+|builder_\w+|image_\w+|"
