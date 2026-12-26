@@ -60,6 +60,12 @@ Luma's own:
   medium, firmware language, battery, whether stage 2 runs from memory, what
   the OSTree payload is and whether it configures zram, the medium's channel
   and payload source, network connectivity).
+- `libexec/atlas-boot-others` – on a computer that starts through BIOS, the
+  other systems on its drives and how Luma's menu can start each one. The
+  review step lists them (and names any that will no longer start) before
+  anything is written; a kickstart `%post` puts them into
+  `/boot/grub2/custom.cfg`. A GRUB system is started through its own GRUB
+  (`core.img`), Windows through its own boot sector.
 - `libexec/atlas-media` – eject the medium before step 8; save logs after a
   failure.
 - On installation failure, **Details** expands the human error returned by

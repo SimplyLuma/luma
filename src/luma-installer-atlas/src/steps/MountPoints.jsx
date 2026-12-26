@@ -19,7 +19,7 @@ import { gatherRequests, setManualPartitioningRequests } from "../apis/storage_p
 import { error as logError } from "../helpers/log.js";
 import { _, format, N_, ngettext } from "../i18n.js";
 import { getDeviceAncestors, getDeviceChildren, requestsFromDbus, requestsToDbus } from "../helpers/storage.js";
-import { preserveExistingBootOrder } from "../model/bootloader.js";
+import { needsBootPartition, preserveExistingBootOrder } from "../model/bootloader.js";
 import { dotJoin, formatSize, joinList } from "../model/format.js";
 
 import { StorageContext } from "../contexts/Common.jsx";
@@ -127,6 +127,7 @@ export const MountPoints = ({ answers, back, continueRef, index, invalidateAfter
 
     const problems = [
         missing.length ? format(_("Choose a partition for {mounts}."), { mounts: joinList(missing) }) : null,
+        needsBootPartition({ devices, requests: rows }) ? _("Luma cannot start from the partition you chose for / on its own. Choose a partition for /boot as well, or use an ext4 or XFS partition for /.") : null,
         duplicates.length ? format(ngettext("{mounts} is assigned twice.", "{mounts} are assigned twice.", new Set(duplicates).size > 1 ? 2 : 1), { mounts: joinList([...new Set(duplicates)]) }) : null,
         reformatConflicts.length ? _("A partition you are formatting holds another partition you are keeping. Format both, or neither.") : null,
     ].filter(Boolean);

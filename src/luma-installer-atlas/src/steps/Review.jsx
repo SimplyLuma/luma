@@ -15,8 +15,10 @@ import { getAppliedPartitioning } from "../apis/storage_partitioning.js";
 
 import { getDevicesAction, getPartitioningDataAction, setAppliedPartitioningAction } from "../actions/storage-actions.js";
 
+import { error as logError } from "../helpers/log.js";
 import { _, format } from "../i18n.js";
-import { driveModel, driveTitle } from "../model/drives.js";
+import { otherSystemsStartup } from "../model/bootloader.js";
+import { descendants, driveModel, driveTitle } from "../model/drives.js";
 import { dotJoin, formatSize } from "../model/format.js";
 import { findLocale, localeNativeName } from "../model/languages.js";
 import { layoutLine } from "../model/layout.js";
@@ -37,7 +39,7 @@ import {
 } from "../hooks/Storage.jsx";
 
 import { Actions, Button, Loading, Spacer, Step, Summary, Warn } from "../atlas/components.jsx";
-import { probeBattery, probeNetwork } from "../system/host.js";
+import { probeBattery, probeNetwork, probeOtherSystems } from "../system/host.js";
 
 const useBattery = (initial) => {
     const [battery, setBattery] = useState(initial);
@@ -65,6 +67,28 @@ const useNetwork = (initial, media) => {
         return () => clearInterval(timer);
     }, [downloads]);
     return network;
+};
+
+/* Asked again whenever the plan changes: a system the plan erases is not one
+ * that has to start afterwards. undefined while asking, null when unreadable. */
+const useOtherSystems = (erased, ready) => {
+    const [others, setOthers] = useState(undefined);
+    const key = erased.join(" ");
+    useEffect(() => {
+        if (!ready) {
+            return;
+        }
+        let cancelled = false;
+        setOthers(undefined);
+        probeOtherSystems(key ? key.split(" ") : [])
+                .then(result => !cancelled && setOthers(result))
+                .catch(exception => {
+                    logError("atlas: looking for other systems failed", exception?.message);
+                    !cancelled && setOthers(null);
+                });
+        return () => { cancelled = true };
+    }, [key, ready]);
+    return others;
 };
 
 export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef }) => {
@@ -124,6 +148,27 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
         usableDisks: diskSelection.usableDisks,
     });
 
+    const erased = useMemo(() => {
+        if (storageScenarioId === "erase-all") {
+            return diskSelection.selectedDisks.flatMap(id => [id, ...descendants(knownDevices, id)]);
+        }
+        const value = item => item && typeof item === "object" && "v" in item ? item.v : item;
+        return [...new Set((plannedActions || [])
+                .filter(action => value(action["action-type"]) === "destroy")
+                .map(action => value(action["device-id"])))];
+    }, [diskSelection.selectedDisks, knownDevices, plannedActions, storageScenarioId]);
+    const others = useOtherSystems(erased, planReady);
+    const startup = others === undefined
+        ? null
+        : otherSystemsStartup({
+            devices: knownDevices,
+            erased,
+            existingSystems: knownSystems,
+            firmware: others?.firmware,
+            others,
+            selectedDisks: diskSelection.selectedDisks,
+        });
+
     const locale = findLocale(languages, language);
     const installing = installingText({ media: probe?.media, payload });
 
@@ -144,7 +189,7 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
     const power = batteryAdvice(battery, durationClause(probe?.media));
     const offline = networkAdvice({ media: probe?.media, network });
     const shortOfSpace = requiredSize !== undefined && freeSpace !== undefined && requiredSize > freeSpace;
-    const blocked = !planReady || !!power?.block || shortOfSpace || !!offline?.block;
+    const blocked = !planReady || !startup || !!power?.block || shortOfSpace || !!offline?.block;
 
     return (
         <Step
@@ -165,7 +210,10 @@ export const ReviewStep = ({ answers, back, dispatch, go, index, next, panelRef 
         >
             {!planReady && <Loading>{_("Reading the plan")}</Loading>}
             {planReady && <Summary rows={rows} />}
-            {planReady && warning.strong && <Warn strong={warning.strong} plain={warning.plain} />}
+            {planReady && warning.strong && (
+                <Warn strong={warning.strong} plain={[warning.plain, startup?.kept].filter(Boolean).join(" ")} />
+            )}
+            {planReady && startup?.lost && <Warn strong={startup.lost.strong} plain={startup.lost.plain} />}
             {shortOfSpace && (
                 <Warn
                   strong={_("There is not enough room.")}

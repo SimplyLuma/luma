@@ -1,0 +1,309 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Project Luma contributors
+"""The other systems on a computer that starts through BIOS.
+
+UEFI keeps one startup entry per system. BIOS has a single place per drive, so
+Luma's GRUB replaces what started the other systems. This finds them and how
+Luma's menu can start each one:
+
+  grub     hand over to the GRUB that system installed (its core.img). It shows
+           its own menu, so that system's later kernel updates need nothing here.
+  windows  start the partition's own boot sector, when Windows' is on it.
+  (none)   no safe way; Atlas says so on the review step, before anything is
+           written.
+
+  atlas-boot-others list [--erased NAME...]   JSON for Atlas; writes nothing
+  atlas-boot-others write BOOT                add them to BOOT/grub2/custom.cfg
+
+Partitions are mounted read-only, without replaying a journal, in a mount
+namespace of this process that ends with it.
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+EFI = "/sys/firmware/efi"
+TARGETS = ("/mnt/sysimage", "/mnt/sysroot")
+MEDIUM = ("/run/install", "/run/initramfs/live")
+MOUNT_OPTIONS = {
+    "ext2": "ro", "ext3": "ro,noload", "ext4": "ro,noload",
+    "xfs": "ro,norecovery", "btrfs": "ro,subvolid=5",
+}
+GRUB_DIRS = ("grub", "grub2")
+SAFE_PATH = re.compile(r"[A-Za-z0-9@._/+-]+")
+SAFE_UUID = re.compile(r"[A-Za-z0-9-]+")
+HEADER = "# Written by the Luma installer: the systems that were on this computer before.\n"
+
+
+def run(args, check=False):
+    return subprocess.run(args, capture_output=True, text=True, check=check, timeout=60)
+
+
+def partitions():
+    """Every partition: name, path, fs, uuid, partuuid, label, disk, mounts."""
+    output = run(["lsblk", "--json", "--list", "--output",
+                  "NAME,PATH,TYPE,FSTYPE,UUID,PARTUUID,LABEL,PKNAME,PARTFLAGS,MOUNTPOINTS"], check=True).stdout
+    found = []
+    for item in json.loads(output)["blockdevices"]:
+        if item["type"] != "part":
+            continue
+        found.append({
+            "name": item["name"], "path": item["path"], "fs": item["fstype"] or "", "uuid": item["uuid"] or "",
+            "partuuid": item["partuuid"] or "", "label": item["label"] or "", "disk": item["pkname"] or "",
+            "active": item.get("partflags") == "0x80",
+            "mounts": [mount for mount in item.get("mountpoints") or [] if mount],
+        })
+    return found
+
+
+def under(mount, places):
+    return any(mount == place or mount.startswith(place + "/") for place in places)
+
+
+def candidates(parts, erased):
+    """Partitions another system can be on: not Luma's, not the medium's, not to be erased."""
+    medium = {part["disk"] for part in parts if any(under(mount, MEDIUM) for mount in part["mounts"])}
+    return [part for part in parts
+            if part["disk"] not in medium and part["name"] not in erased and part["disk"] not in erased
+            and not any(under(mount, TARGETS) for mount in part["mounts"])]
+
+
+def inside(root, *path):
+    """A path below root, refusing links that leave it."""
+    full = os.path.realpath(os.path.join(root, *path))
+    return full if full.startswith(os.path.realpath(root) + "/") else None
+
+
+def read(root, *path):
+    full = inside(root, *path)
+    if full is None or not os.path.isfile(full):
+        return ""
+    with open(full, encoding="utf-8", errors="replace") as handle:
+        return handle.read(1024 * 1024)
+
+
+def system_roots(mount):
+    """Where a root file system may start on this partition: the top, a btrfs
+    subvolume of it, or the newest OSTree deployment."""
+    roots = [""] + sorted(name for name in os.listdir(mount)
+                          if SAFE_PATH.fullmatch(name) and os.path.isdir(os.path.join(mount, name))
+                          and not os.path.islink(os.path.join(mount, name))
+                          and (name.startswith("@") or name == "root"))
+    deployments = [path for path in glob.glob(os.path.join(glob.escape(mount), "ostree/deploy/*/deploy/*.[0-9]*"))
+                   if os.path.isdir(path)]
+    deployments.sort(key=os.path.getmtime, reverse=True)
+    return roots + [os.path.relpath(path, mount) for path in deployments[:1]]
+
+
+def os_name(mount, root):
+    text = read(mount, root, "etc/os-release") or read(mount, root, "usr/lib/os-release")
+    values = dict(re.findall(r'^(PRETTY_NAME|NAME)=["\']?([^"\'\n]*)', text, re.M))
+    return values.get("PRETTY_NAME") or values.get("NAME") or ""
+
+
+def boot_spec(mount, root):
+    """The device /boot is mounted from in that system, or None when it has none of its own."""
+    for line in read(mount, root, "etc/fstab").splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and not fields[0].startswith("#") and fields[1].rstrip("/") == "/boot":
+            return fields[0]
+    return None
+
+
+def resolve(spec, parts):
+    """The partition an fstab device names."""
+    key, _, value = spec.partition("=")
+    value = value.strip('"')
+    if key in ("UUID", "PARTUUID", "LABEL") and value:
+        field = key.lower()
+        return next((part for part in parts if part[field].lower() == value.lower()), None)
+    if spec.startswith("/dev/"):
+        real = os.path.realpath(spec)
+        return next((part for part in parts if part["path"] in (spec, real)), None)
+    return None
+
+
+def core_image(mount, places):
+    """The GRUB core image a BIOS installation leaves beside its configuration."""
+    for place in places:
+        for directory in GRUB_DIRS:
+            path = os.path.join(place, directory, "i386-pc/core.img").lstrip("/")
+            full = inside(mount, path)
+            config = os.path.join(place, directory, "grub.cfg").lstrip("/")
+            if full and os.path.isfile(full) and read(mount, config) and SAFE_PATH.fullmatch(path):
+                return "/" + os.path.relpath(full, os.path.realpath(mount))
+    return None
+
+
+def windows_boot_sector(device):
+    """Windows writes this boot sector to every partition it formats, data ones
+    too; only on the drive's active partition does it start Windows."""
+    try:
+        with open(device, "rb") as handle:
+            sector = handle.read(512)
+    except OSError:
+        return False
+    return len(sector) == 512 and sector[510:] == b"\x55\xaa" and b"BOOTMGR" in sector
+
+
+def survey(parts, erased, mounted):
+    """[{name, devices, disk, method, uuid, path}]. ``mounted`` maps a partition
+    to a directory showing it read-only, or None."""
+    usable = candidates(parts, erased)
+    mounts = {part["name"]: mounted(part) for part in usable}
+    systems, used = [], set()
+    for part in usable:
+        mount = mounts[part["name"]]
+        if mount is None:
+            continue
+        for root in system_roots(mount):
+            name = os_name(mount, root)
+            if not name:
+                continue
+            system = {"name": name, "devices": [part["name"]], "disk": part["disk"], "method": None}
+            spec = boot_spec(mount, root)
+            boot = resolve(spec, parts) if spec else None
+            if boot is not None and boot["name"] != part["name"]:
+                system["devices"].append(boot["name"])
+                boot_mount = mounts.get(boot["name"])
+                image = core_image(boot_mount, ["", "@boot"]) if boot_mount else None
+            else:
+                boot = part
+                places = [os.path.join(root, "boot")] + (["boot"] if root.startswith("ostree/") else [])
+                image = core_image(mount, places)
+            if image and SAFE_UUID.fullmatch(boot["uuid"]):
+                system.update(method="grub", uuid=boot["uuid"], path=image)
+                used.add(boot["name"])
+            systems.append(system)
+    for part in usable:
+        # A GRUB nobody above claims: its system's root cannot be read here
+        # (locked, or on LVM or RAID). Its own menu names it.
+        mount = mounts[part["name"]]
+        if mount is not None and part["name"] not in used and SAFE_UUID.fullmatch(part["uuid"]):
+            image = core_image(mount, [""])
+            if image:
+                systems.append({"name": f"Linux ({part['name']})", "devices": [part["name"]], "disk": part["disk"],
+                                "method": "grub", "uuid": part["uuid"], "path": image})
+        if part["active"] and part["fs"] in ("ntfs", "vfat") and windows_boot_sector(part["path"]):
+            system = {"name": "Windows", "devices": [part["name"]], "disk": part["disk"], "method": None}
+            if SAFE_UUID.fullmatch(part["uuid"]):
+                system.update(method="windows", uuid=part["uuid"])
+            systems.append(system)
+    return systems
+
+
+def title(name):
+    """A system's name as a GRUB single-quoted string can hold it."""
+    kept = "".join(c for c in name.replace("'", "’") if c.isprintable() and c != "\\")
+    return " ".join(kept.split())[:80] or "Other system"
+
+
+def menu(systems):
+    entries = []
+    for system in systems:
+        lines = {
+            "grub": ["insmod multiboot", f"search --no-floppy --fs-uuid --set=root {system.get('uuid')}",
+                     f"multiboot {system.get('path')}"],
+            "windows": ["insmod chain", "insmod ntfs",
+                        f"search --no-floppy --fs-uuid --set=root {system.get('uuid')}", "chainloader +1"],
+        }.get(system["method"])
+        if lines:
+            entries.append("".join([f"menuentry '{title(system['name'])}' {{\n", *(f"  {line}\n" for line in lines), "}\n"]))
+    if not entries:
+        return ""
+    # Luma's own menu stays hidden when Luma is alone; here it has to be seen.
+    return HEADER + "set timeout_style=menu\nset timeout=5\n\n" + "\n".join(entries)
+
+
+def write(boot, text):
+    directory = os.path.join(boot, "grub2")
+    path = os.path.join(directory, "custom.cfg")
+    if not os.path.isfile(os.path.join(directory, "grub.cfg")):
+        raise OSError(f"{directory} has no grub.cfg")
+    if os.path.exists(path):
+        raise OSError(f"{path} exists already; it stays as it is")
+    descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".custom.cfg.")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            os.fchmod(handle.fileno(), 0o600)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if shutil.which("grub2-script-check"):
+            run(["grub2-script-check", temporary], check=True)
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
+    return path
+
+
+def find(erased):
+    """survey() on this computer, inside a mount namespace of our own."""
+    os.unshare(os.CLONE_NEWNS)
+    run(["mount", "--make-rprivate", "/"], check=True)
+    work = tempfile.mkdtemp(prefix="atlas-boot-others.")
+    run(["mount", "-t", "tmpfs", "-o", "mode=0700,size=1M", "tmpfs", work], check=True)
+
+    def mounted(part):
+        options = MOUNT_OPTIONS.get(part["fs"])
+        if options is None:
+            return None
+        target = os.path.join(work, part["name"])
+        os.mkdir(target)
+        result = run(["mount", "-t", part["fs"], "-o", options + ",nosuid,nodev,noexec", part["path"], target])
+        if result.returncode != 0:
+            print(f"atlas-boot-others: {part['name']} cannot be read: {result.stderr.strip()}", file=sys.stderr)
+            return None
+        return target
+
+    try:
+        return survey(partitions(), set(erased), mounted)
+    finally:
+        run(["umount", "--recursive", "--lazy", work])
+        os.rmdir(work)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list")
+    listing.add_argument("--erased", nargs="*", default=[])
+    writing = commands.add_parser("write")
+    writing.add_argument("boot")
+    args = parser.parse_args(argv)
+
+    firmware = "efi" if os.path.isdir(EFI) else "bios"
+    if args.command == "list":
+        systems = find(args.erased) if firmware == "bios" else []
+        print(json.dumps({"firmware": firmware, "systems": [
+            {key: system[key] for key in ("name", "devices", "disk", "method")} for system in systems]}))
+        return 0
+    if firmware == "efi":
+        print("atlas: UEFI keeps the other systems' startup entries")
+        return 0
+    systems = find([])
+    text = menu(systems)
+    for system in systems:
+        print(f"atlas: {system['name']} on {', '.join(system['devices'])}: "
+              + (f"in Luma's startup menu ({system['method']})" if system["method"] else "cannot be started from Luma's menu"))
+    if text:
+        print("atlas: wrote " + write(args.boot, text))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"atlas: the other systems could not be added to the startup menu: {error}", file=sys.stderr)
+        sys.exit(1)

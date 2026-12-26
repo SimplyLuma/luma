@@ -38,6 +38,8 @@ const spawnJson = async (args) => {
 export const probeSystem = () => spawnJson([`${LIBEXEC}/atlas-probe`, "system"]);
 export const probeBattery = () => spawnJson([`${LIBEXEC}/atlas-probe`, "battery"]).then(result => result.battery);
 export const probeNetwork = () => spawnJson([`${LIBEXEC}/atlas-probe`, "network"]);
+/** The other systems of a computer that starts through BIOS, and whether Luma's menu can start them. */
+export const probeOtherSystems = (erased = []) => spawnJson([`${LIBEXEC}/atlas-boot-others`, "list", "--erased", ...erased]);
 export const probePayload = ({ ref, url }) => spawnJson([`${LIBEXEC}/atlas-probe`, "payload", url, ref]);
 
 /**

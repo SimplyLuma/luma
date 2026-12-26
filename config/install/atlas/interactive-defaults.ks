@@ -190,6 +190,17 @@ if [ -s "$intent" ]; then
 fi
 %end
 
+# A computer that starts through BIOS has one startup place per drive, and
+# Luma's GRUB is in it now. Put the systems that were there before into Luma's
+# menu (the review step asked the same program and said what it found). UEFI
+# keeps their own entries; there this does nothing.
+%post --nochroot --interpreter=/usr/bin/bash
+if /usr/libexec/luma-installer-atlas/atlas-boot-others write /mnt/sysimage/boot && [ -e /mnt/sysimage/boot/grub2/custom.cfg ]; then
+    chroot "${ANA_INSTALL_PATH:-/mnt/sysroot}" /usr/sbin/restorecon -F /boot/grub2/custom.cfg 2>/dev/null || :
+fi
+exit 0
+%end
+
 # With "Sign me in automatically", saved passwords unlock at each automatic
 # sign-in: the installed system's luma-keyring makes a random keyring key for
 # the account, seals it (systemd-creds, bound to the TPM2 where there is one)
