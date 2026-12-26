@@ -2635,3 +2635,214 @@ msgstr "Usuń tę drukarkę"
 #: shell/cc-luma-view-hardware.c:198
 msgid "Remove…"
 msgstr "Usuń…"
+
+#: shell/cc-luma-live-app-options.c:185
+msgid "Removable media settings are locked by policy"
+msgstr "Zasady systemu blokują zmianę nośników"
+
+#: shell/cc-luma-live-openh264.c:98
+msgid "OpenH264 is still changing"
+msgstr "Zmiana OpenH264 jeszcze trwa"
+
+#: shell/cc-luma-view-application-options.c:427
+#: shell/cc-luma-view-application-options.c:562
+msgid "Installed"
+msgstr "Zainstalowane"
+
+#: shell/cc-luma-view-application-options.c:515
+msgid "OpenH264 video codec"
+msgstr "Kodek wideo OpenH264"
+
+#: shell/cc-luma-view-application-options.c:516
+msgid "Cisco’s license terms"
+msgstr "Warunki licencji Cisco"
+
+#: shell/cc-luma-view-application-options.c:546
+#, c-format
+msgid "%u app · %s with its data"
+msgid_plural "%u apps · %s with their data"
+msgstr[0] "%u program · %s z danymi"
+msgstr[1] "%u programy · %s z danymi"
+msgstr[2] "%u programów · %s z danymi"
+
+#: shell/cc-luma-view-application-options.c:547
+#, c-format
+msgid "%u app"
+msgid_plural "%u apps"
+msgstr[0] "%u program"
+msgstr[1] "%u programy"
+msgstr[2] "%u programów"
+
+#: shell/cc-luma-view-application-options.c:550
+#: shell/cc-luma-view-application-options.c:877
+msgid "Default apps"
+msgstr "Domyślne programy"
+
+#: shell/cc-luma-view-application-options.c:550
+msgid "Which app opens links, mail, music and photos"
+msgstr "Który program otwiera linki, pocztę, muzykę i zdjęcia"
+
+#: shell/cc-luma-view-application-options.c:551
+#: shell/cc-luma-view-application-options.c:894
+msgid "Removable media"
+msgstr "Nośniki wymienne"
+
+#: shell/cc-luma-view-application-options.c:551
+msgid "What happens when you plug in a drive or phone"
+msgstr "Co zrobić po podłączeniu dysku lub telefonu"
+
+#: shell/cc-luma-view-application-options.c:593
+msgid "This app is no longer installed"
+msgstr "Ten program nie jest już zainstalowany"
+
+#: shell/cc-luma-view-application-options.c:642
+#, c-format
+msgid "Could not clear the app cache: %s"
+msgstr "Nie wyczyszczono pamięci podręcznej: %s"
+
+#: shell/cc-luma-view-application-options.c:664
+#, c-format
+msgid "Could not open the app cache: %s"
+msgstr "Nie otwarto pamięci podręcznej: %s"
+
+#: shell/cc-luma-view-application-options.c:681
+#: shell/cc-luma-view-application-options.c:691
+msgid "Cache cleared"
+msgstr "Wyczyszczono pamięć podręczną"
+
+#: shell/cc-luma-view-application-options.c:699
+msgid "This app does not expose a separate cache"
+msgstr "Program nie ma osobnej pamięci podręcznej"
+
+#: shell/cc-luma-view-application-options.c:716
+msgid "Depot is not available to manage this app"
+msgstr "Depot nie jest dostępny"
+
+#: shell/cc-luma-view-application-options.c:793
+msgctxt "App"
+msgid "Open"
+msgstr "Otwórz"
+
+#: shell/cc-luma-view-application-options.c:812
+msgid "Allowed to"
+msgstr "Uprawnienia"
+
+#: shell/cc-luma-view-application-options.c:824
+msgid "Documents and data"
+msgstr "Dokumenty i dane"
+
+#: shell/cc-luma-view-application-options.c:830
+msgctxt "Cache"
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: shell/cc-luma-view-application-options.c:830
+msgid "Clear cache"
+msgstr "Wyczyść pamięć podręczną"
+
+#: shell/cc-luma-view-application-options.c:830
+msgid "It fills up again as you use the app"
+msgstr "Zapełni się ponownie podczas używania"
+
+#: shell/cc-luma-view-application-options.c:842
+#, c-format
+msgid "Uninstall %s"
+msgstr "Odinstaluj program %s"
+
+#: shell/cc-luma-view-application-options.c:843
+msgid "Depot confirms removal and whether to keep its data"
+msgstr "Depot zapyta, czy usunąć też dane"
+
+#: shell/cc-luma-view-application-options.c:844
+msgid "Open Depot…"
+msgstr "Otwórz Depot…"
+
+#: shell/cc-luma-view-application-options.c:877
+msgid "Opens links, files and media"
+msgstr "Otwierają linki, pliki i multimedia"
+
+#: shell/cc-luma-view-application-options.c:885
+msgctxt "Default app"
+msgid "Web"
+msgstr "Internet"
+
+#: shell/cc-luma-view-application-options.c:886
+msgctxt "Default app"
+msgid "Mail"
+msgstr "Poczta"
+
+#: shell/cc-luma-view-application-options.c:887
+msgctxt "Default app"
+msgid "Calendar"
+msgstr "Kalendarz"
+
+#: shell/cc-luma-view-application-options.c:888
+msgctxt "Default app"
+msgid "Music"
+msgstr "Muzyka"
+
+#: shell/cc-luma-view-application-options.c:889
+msgctxt "Default app"
+msgid "Video"
+msgstr "Wideo"
+
+#: shell/cc-luma-view-application-options.c:890
+msgctxt "Default app"
+msgid "Photos"
+msgstr "Zdjęcia"
+
+#: shell/cc-luma-view-application-options.c:895
+msgid "Nothing opens on its own"
+msgstr "Nic nie otwiera się samo"
+
+#: shell/cc-luma-view-application-options.c:895
+msgid "When you plug in a drive, phone or disc"
+msgstr "Gdy podłączysz dysk lub telefon albo włożysz płytę"
+
+#: shell/cc-luma-view-application-options.c:897
+msgid "Never open anything on its own"
+msgstr "Nigdy nie otwieraj niczego automatycznie"
+
+#: shell/cc-luma-view-application-options.c:900
+#: shell/cc-luma-view-application-options.c:901
+#: shell/cc-luma-view-application-options.c:902
+#: shell/cc-luma-view-application-options.c:903
+msgctxt "Removable media"
+msgid "Ask what to do"
+msgstr "Pytaj, co zrobić"
+
+#: shell/cc-luma-view-application-options.c:900
+#: shell/cc-luma-view-application-options.c:901
+#: shell/cc-luma-view-application-options.c:902
+#: shell/cc-luma-view-application-options.c:903
+msgctxt "Removable media"
+msgid "Do nothing"
+msgstr "Nic nie rób"
+
+#: shell/cc-luma-view-application-options.c:900
+#: shell/cc-luma-view-application-options.c:901
+#: shell/cc-luma-view-application-options.c:902
+#: shell/cc-luma-view-application-options.c:903
+msgctxt "Removable media"
+msgid "Open the folder"
+msgstr "Otwórz folder"
+
+#: shell/cc-luma-view-application-options.c:905
+msgctxt "Removable media"
+msgid "Music"
+msgstr "Muzyka"
+
+#: shell/cc-luma-view-application-options.c:906
+msgctxt "Removable media"
+msgid "Photos"
+msgstr "Zdjęcia"
+
+#: shell/cc-luma-view-application-options.c:907
+msgctxt "Removable media"
+msgid "Videos"
+msgstr "Filmy"
+
+#: shell/cc-luma-view-application-options.c:908
+msgctxt "Removable media"
+msgid "Software"
+msgstr "Oprogramowanie"
