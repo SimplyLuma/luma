@@ -95,6 +95,8 @@ struct Session {
     first: u64,
     app_id: String,
     title: String,
+    /// The window the viewer's keys go to; kept while the session waits.
+    focus: u32,
     keys: HashSet<u32>,
     buttons: HashSet<u32>,
     /// Closed while nobody was told: said first when the viewer is back.
@@ -310,7 +312,7 @@ impl Host {
         set_keymap(&seat, keymap);
         output.attach_window((t.window >> 32) as u32, t.window as u32, t.width as i32, t.height as i32);
         self.sessions.insert(luma_hop_net::keys::random(), Session { output, seat, n, device, conn: Some(conn), waiting: false, why: Default::default(), asked: Some(t.request), first: t.window,
-            app_id: String::new(), title: String::new(), keys: HashSet::new(), buttons: HashSet::new(), gone: vec![], text: Default::default() });
+            app_id: String::new(), title: String::new(), focus: 0, keys: HashSet::new(), buttons: HashSet::new(), gone: vec![], text: Default::default() });
         Ok(())
     }
 
@@ -339,6 +341,11 @@ impl Host {
         let s = &self.sessions[id];
         s.output.set_waiting(0);
         s.output.frame_done();
+        // The keys are where they were, from the first one on: the viewer says so again only with the first picture, and
+        // what is typed until then would go nowhere.
+        if conn.and_then(|c| self.hands.get(&c)).is_some_and(|h| h.keys == Some(*id)) {
+            if let Some(w) = self.windows.get(&s.focus).filter(|w| w.session == *id) { s.seat.keyboard_focus(Some(&w.proxy)); }
+        }
     }
 
     /// The session is over; its windows are on this computer's screen again, or closed.
@@ -431,7 +438,7 @@ impl Host {
                 InputEvent::Move { x, y, .. } => seat.pointer_motion(w, fixed(*x), fixed(*y)),
                 InputEvent::Button { button, down } => if (0x110..0x120).contains(button) && if *down { s.buttons.insert(*button) } else { s.buttons.remove(button) } { seat.pointer_button(*button, *down as u32) },
                 InputEvent::Axis { source, dx, dy, v120_x, v120_y, stop } => if *source < 4 { seat.pointer_axis(*source as u32, fixed(*dx), fixed(*dy), *v120_x, *v120_y, *stop as u32) },
-                InputEvent::Focus { .. } => seat.keyboard_focus(w),
+                InputEvent::Focus { window } => { s.focus = *window; seat.keyboard_focus(w) }
                 InputEvent::Key { key, down } => if *key < 0x300 && if *down { s.keys.insert(*key) } else { s.keys.remove(key) } { seat.key(*key, *down as u32) },
                 InputEvent::Modifiers { depressed, latched, locked, group } => seat.modifiers(*depressed, *latched, *locked, *group),
                 InputEvent::TouchDown { id, x, y, .. } => if let Some(w) = w { seat.touch_down(w, *id, fixed(*x), fixed(*y)) },

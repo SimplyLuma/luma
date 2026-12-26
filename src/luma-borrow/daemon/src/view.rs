@@ -532,7 +532,7 @@ impl Remote {
     async fn said(&mut self, lane: &mut Lane, m: Control) -> Result<(), Problem> {
         match m {
             Control::Shown(s) => {
-                if let Some(v) = self.views.get_mut(&s.session) { (v.info.state, v.info.why) = (wire::State::Shown, Default::default()); self.wants.remove(&s.request); }
+                if let Some(v) = self.views.get_mut(&s.session) { (v.info.state, v.info.why, v.awake) = (wire::State::Shown, Default::default(), true); self.wants.remove(&s.request); }
                 else if self.wants.remove(&s.request).is_some() {
                     match View::start(s.session, s.request, self.from_view.clone()) {
                         Ok(v) => { self.views.insert(s.session, v); }

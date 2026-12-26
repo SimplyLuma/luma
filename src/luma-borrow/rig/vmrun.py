@@ -154,7 +154,8 @@ def resize():
 
 def goes_on(words):
     """Without a click: the keys are where they were."""
-    time.sleep(.6); hands("surface", "type", words)
+    # At once: what is typed in the first moment counts as well.
+    hands("surface", "type", words)
     until(f"typing goes on without a click: {words}", lambda: (said("One", "text") or [{}])[-1].get("text", "").endswith(words))
 
 
