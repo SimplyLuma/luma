@@ -680,6 +680,8 @@ class RichTextPage:
         )
         self.view.page = self
         self.view.add_css_class("notes-editor")
+        self._preediting = False
+        self.view.connect("preedit-changed", self._preedit_changed)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key_pressed)
@@ -859,7 +861,13 @@ class RichTextPage:
 
     # ---------------------------------------------------------------- keys
 
+    def _preedit_changed(self, _view, text):
+        self._preediting = bool(text)
+
     def _key_pressed(self, _controller, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
+        # Let the IM edit or confirm its preedit before interpreting list keys.
+        if self._preediting:
+            return False
         if not self.loading and not self.view.get_editable():
             return False
         modifiers = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK

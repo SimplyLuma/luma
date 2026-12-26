@@ -153,6 +153,47 @@ class NotesWindowCase(unittest.TestCase):
         self.window._toggle_format(style)
 
 
+class UnicodeEntryTests(NotesWindowCase):
+    window_type = NotesLumaWindow
+
+    def test_confirming_preedit_does_not_split_a_list_item(self):
+        self.start_list("bulleted", "Item")
+        self.window.editor.emit("preedit-changed", "u11f")
+        self.assertFalse(self.key(Gdk.KEY_Return))
+        self.assertEqual(self.lines(), ["Item"])
+        self.window.editor.emit("preedit-changed", "")
+        self.assertTrue(self.key(Gdk.KEY_Return))
+        self.assertEqual(self.lines(), ["Item", ""])
+
+    def test_unicode_entry_preserves_underline_shortcut_and_restores_im(self):
+        editor = self.window.editor
+        original = editor.props.im_module
+        control = Gdk.ModifierType.CONTROL_MASK
+        chord = control | Gdk.ModifierType.SHIFT_MASK
+        controller = mock.Mock()
+
+        def forward(view):
+            self.assertIs(view, editor)
+            self.assertEqual(view.props.im_module, "gtk-im-context-simple")
+            view.emit("preedit-changed", "u11f")
+            return True
+
+        controller.forward.side_effect = forward
+        with mock.patch.object(self.window, "_toggle_format") as toggle:
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_U, 0, chord))
+            controller.forward.assert_called_once_with(editor)
+            toggle.assert_not_called()
+            editor.emit("preedit-changed", "")
+            pump()
+            self.assertEqual(editor.props.im_module, original)
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_u, 0, control))
+            toggle.assert_called_once_with("underline")
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_U, 0, chord))
+            self.window.title_entry.grab_focus()
+            pump()
+            self.assertEqual(editor.props.im_module, original)
+
+
 class ListTests(NotesWindowCase):
     # Production activation opens this composition. The legacy window remains
     # available for the existing command/rename compatibility tests below.

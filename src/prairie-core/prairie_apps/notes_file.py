@@ -8,7 +8,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 from luma_appkit import AppWindow, Command, CommandGroup, CommandRegistry, IconButton, Island, Toolbar
 from luma_appkit import SaveChoice, UnsavedDocument, confirm_save
 from .notes_document import MAX_TEXT_BYTES, TextDocument
-from .notes_editor import NotesFormattingToolbar
+from .notes_editor import NotesFormattingToolbar, start_unicode_entry
 
 
 class TextFileWindow(AppWindow):
@@ -276,6 +276,8 @@ class TextFileWindow(AppWindow):
         if not state & Gdk.ModifierType.CONTROL_MASK:
             return False
         key = (Gdk.keyval_name(keyval) or "").lower()
+        if key == "u" and state & Gdk.ModifierType.SHIFT_MASK:
+            return start_unicode_entry(self.editor, _controller)
         if key in {"b", "i", "u"}:
             self._toggle_format({"b": "bold", "i": "italic", "u": "underline"}[key])
             return True
