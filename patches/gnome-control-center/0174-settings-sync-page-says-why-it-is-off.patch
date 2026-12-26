@@ -1,0 +1,104 @@
+From bfe2ebf87fc3690ea42b3ffdb5518f1930e15530 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:28:49 +0100
+Subject: [PATCH] Settings: the Sync page says why it is off
+
+cc_luma_view_sync_render() made the message and did not add it to the page,
+so without a state from the service nothing was drawn under the header. The
+line under the message wraps on a phone, where the longer one did not fit.
+---
+ shell/cc-luma-view-sync.c      |  4 ++--
+ shell/cc-luma-view.c           | 10 ++++++++-
+ shell/test-luma-connect-sync.c | 38 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 56c354f..746a9e9 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2529,8 +2529,8 @@ cc_luma_view_sync_render (View *v)
+   if (!st)
+     {
+       gboolean missing = g_strcmp0 (str (sync, "error"), "unavailable") == 0;
+-      cf_off_hero (v, "cloud-off", missing ? "Sync isn’t available" : "Sign in to Luma Connect",
+-                   missing ? "Luma Connect Sync isn’t installed on this device" : "Sync keeps your devices in step once you’re signed in", NULL, NULL);
++      cf_hero (v, cf_off_hero (v, "cloud-off", missing ? "Sync isn’t available" : "Sign in to Luma Connect",
++                               missing ? "Luma Connect Sync isn’t installed on this device" : "Sync keeps your devices in step once you’re signed in", NULL, NULL), "cs-none");
+       return;
+     }
+   GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 02a4264..ed14b32 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -971,7 +971,15 @@ GtkWidget *cf_off_hero (View *v, const char *icon, const char *title, const char
+   gtk_widget_add_css_class (image, "cf-off-icon");
+   gtk_box_append (GTK_BOX (box), image);
+   gtk_box_append (GTK_BOX (box), cf_text (title, "cf-off-title"));
+-  if (subtitle) gtk_box_append (GTK_BOX (box), cf_text (subtitle, "cf-off-sub"));
++  if (subtitle)
++    {
++      /* One line where it fits; a phone wraps it instead of widening the page. */
++      GtkWidget *sub = cf_text (subtitle, "cf-off-sub");
++      gtk_label_set_wrap (GTK_LABEL (sub), TRUE);
++      gtk_label_set_natural_wrap_mode (GTK_LABEL (sub), GTK_NATURAL_WRAP_NONE);
++      gtk_label_set_justify (GTK_LABEL (sub), GTK_JUSTIFY_CENTER);
++      gtk_box_append (GTK_BOX (box), sub);
++    }
+   if (key)
+     {
+       GtkWidget *on = cc_luma_view_command_style (v, _("Turn on"), turn_on, "key");
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index b17df7e..36535ef 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -446,11 +446,49 @@ test_live (void)
+   g_ptr_array_unref (s.calls);
+ }
+ 
++static gboolean
++says (GtkWidget *root, const char *text)
++{
++  if (GTK_IS_LABEL (root) && gtk_widget_get_mapped (root) && g_str_equal (gtk_label_get_text (GTK_LABEL (root)), text)) return TRUE;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    if (says (w, text)) return TRUE;
++  return FALSE;
++}
++
++/* Without a state from the service the page says why instead of ending under its header. */
++static void
++test_no_state (void)
++{
++  const struct { const char *sync, *title; } pages[] = {
++    { "{\"state\":null,\"error\":\"unavailable\"}", "Sync isn’t available" },
++    { "{\"state\":null}", "Sign in to Luma Connect" },
++  };
++  adw_init ();
++  for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
++    {
++      g_autoptr (JsonNode) root = json_from_string (structure, NULL);
++      g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (root);
++      g_autoptr (JsonNode) sync = json_from_string (pages[i].sync, NULL);
++      cc_luma_fixture_publish_data (model, "CFSYNC", sync);
++      g_autoptr (GError) error = NULL;
++      GtkWidget *view = cc_luma_view_new (model, "sync", &error);
++      g_assert_no_error (error);
++      GtkWidget *window = gtk_window_new ();
++      gtk_window_set_child (GTK_WINDOW (window), view);
++      gtk_window_present (GTK_WINDOW (window));
++      WAIT_FOR (says (view, pages[i].title));
++      g_assert_true (says (view, pages[i].title));
++      gtk_window_destroy (GTK_WINDOW (window));
++      spin (100);
++    }
++}
++
+ int
+ main (int argc, char **argv)
+ {
+   g_test_init (&argc, &argv, NULL);
+   g_test_add_func ("/settings/connect-sync/words", test_words);
+   g_test_add_func ("/settings/connect-sync/live", test_live);
++  g_test_add_func ("/settings/connect-sync/no-state", test_no_state);
+   return g_test_run ();
+ }
