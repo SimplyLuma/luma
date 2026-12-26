@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 19:38:39 -0600
+Date: Fri, 25 Dec 2026 21:21:14 -0600
 Subject: [PATCH] Windows from and on the person's other computers
 
 luma-borrowd (org.projectluma.Borrow1, docs/borrow) shows a running app's
@@ -18,23 +18,32 @@ A window without room above it has the tab folded into its top edge.
 Where the app runs: "Show on" in the window menu, the blurred last picture
 in the window's place with Bring back, and the password once per pair.
 
+When a dialog of this Shell asks something for an app whose window is shown
+elsewhere (a permission, the screen, a password), it tells luma-borrowd, and
+the tab over there says that somebody has to answer here.
+
 Without the service, or while it is not available, there is one name watch
 and nothing else. Every word is in lumaBorrowStrings.js.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
  data/theme/luma-borrow.css           |  83 +++
  js/js-resources.gresource.xml        |   4 +
+ js/ui/accessDialog.js                |   2 +
  js/ui/boxpointer.js                  |   6 +
+ js/ui/components/keyring.js          |   5 +-
+ js/ui/components/polkitAgent.js      |   1 +
  js/ui/dash.js                        |   5 +-
- js/ui/lumaBorrow.js                  | 849 +++++++++++++++++++++++++++
- js/ui/lumaBorrowEdge.js              | 722 +++++++++++++++++++++++
- js/ui/lumaBorrowStrings.js           |  64 ++
+ js/ui/lumaBorrow.js                  | 887 +++++++++++++++++++++++++++
+ js/ui/lumaBorrowEdge.js              | 740 ++++++++++++++++++++++
+ js/ui/lumaBorrowStrings.js           |  66 ++
  js/ui/lumaGrid.js                    |   9 +
+ js/ui/lumaShare.js                   |   1 +
  js/ui/lumaWindowCorners.js           |  27 +-
  js/ui/lumaWindowRing.js              | 151 +++++
  js/ui/main.js                        |  12 +
+ js/ui/status/location.js             |   1 +
  js/ui/windowMenu.js                  |   2 +
- 13 files changed, 1931 insertions(+), 4 deletions(-)
+ 18 files changed, 1998 insertions(+), 5 deletions(-)
  create mode 100644 data/theme/luma-borrow.css
  create mode 100644 js/ui/lumaBorrow.js
  create mode 100644 js/ui/lumaBorrowEdge.js
@@ -164,6 +173,26 @@ index c0cd0d9..424fac8 100644
      <file>ui/lumaGlide.js</file>
      <file>ui/lumaNearby.js</file>
      <file>ui/lumaConnectSync.js</file>
+diff --git a/js/ui/accessDialog.js b/js/ui/accessDialog.js
+index 069d719..0602b20 100644
+--- a/js/ui/accessDialog.js
++++ b/js/ui/accessDialog.js
+@@ -8,6 +8,7 @@ import St from 'gi://St';
+ 
+ import * as CheckBox from './checkBox.js';
+ import * as Dialog from './dialog.js';
++import * as Main from './main.js';
+ import * as ModalDialog from './modalDialog.js';
+ 
+ import {DBusSenderChecker} from '../misc/util.js';
+@@ -188,6 +189,7 @@ export class AccessDialogDBus {
+         const dialog = new AccessDialog(
+             invocation, handle, title, description, body, options, app);
+         dialog.open();
++        Main.lumaBorrow?.asks(dialog, appId);
+ 
+         dialog.connect('closed', () => (this._accessDialog = null));
+ 
 diff --git a/js/ui/boxpointer.js b/js/ui/boxpointer.js
 index 8d4f426..5829f75 100644
 --- a/js/ui/boxpointer.js
@@ -181,6 +210,42 @@ index 8d4f426..5829f75 100644
      }
  
      _drawBorder(area) {
+diff --git a/js/ui/components/keyring.js b/js/ui/components/keyring.js
+index e34dd56..ed8b6f4 100644
+--- a/js/ui/components/keyring.js
++++ b/js/ui/components/keyring.js
+@@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
+ import St from 'gi://St';
+ 
+ import * as Dialog from '../dialog.js';
++import * as Main from '../main.js';
+ import * as ModalDialog from '../modalDialog.js';
+ import * as ShellEntry from '../shellEntry.js';
+ import * as CheckBox from '../checkBox.js';
+@@ -127,8 +128,10 @@ class KeyringDialog extends ModalDialog.ModalDialog {
+     _ensureOpen() {
+         // NOTE: ModalDialog.open() is safe to call if the dialog is
+         // already open - it just returns true without side-effects
+-        if (this.open())
++        if (this.open()) {
++            Main.lumaBorrow?.asks(this);
+             return true;
++        }
+ 
+         // The above fail if e.g. unable to get input grab
+         //
+diff --git a/js/ui/components/polkitAgent.js b/js/ui/components/polkitAgent.js
+index 0b89897..207ec84 100644
+--- a/js/ui/components/polkitAgent.js
++++ b/js/ui/components/polkitAgent.js
+@@ -544,6 +544,7 @@ const AuthenticationDialog = GObject.registerClass({
+             this._emitDone(true);
+             return;
+         }
++        Main.lumaBorrow?.asks(this, this._requester?.id);
+         this._place();
+         this._entry.grab_key_focus();
+         this._syncFocus();
 diff --git a/js/ui/dash.js b/js/ui/dash.js
 index 355502d..dd28c86 100644
 --- a/js/ui/dash.js
@@ -210,10 +275,10 @@ index 355502d..dd28c86 100644
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000..1f2c20f
+index 0000000..af3ef34
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,849 @@
+@@ -0,0 +1,887 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -277,6 +342,8 @@ index 0000000..1f2c20f
 +        this._places = new Map();        // session id -> Placeholder
 +        this._pictures = new Map();      // window id -> Picture taken before ShowOn
 +        this._requests = new Map();      // request -> {device, lend}
++        this._questions = new Map();     // a dialog of this Shell -> the app it asks for
++        this._asked = new Set();         // window ids luma-borrowd knows to be waiting for an answer here
 +        this._signals = [];
 +        Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
 +            () => this._start(), () => this._stop());
@@ -404,6 +471,41 @@ index 0000000..1f2c20f
 +        });
 +    }
 +
++    // ── Questions of this Shell ──────────────────────────────────────────
++
++    // DIALOG asks somebody at this computer something for the app APPID. If
++    // the app's window is shown elsewhere, nobody there would know why it
++    // stands still. Mutter sees such questions when they are windows; these
++    // are not. Without APPID nobody knows whose question it is: every app
++    // that is shown elsewhere may be waiting for it.
++    asks(dialog, appId = null) {
++        const id = appId?.replace(/\.desktop$/, '') || null;
++        if (this._questions.has(dialog))
++            return;
++        this._questions.set(dialog, id);
++        const over = () => this._questions.delete(dialog) && this._syncQuestions();
++        dialog.connect('closed', over);
++        dialog.connect('destroy', over);
++        this._syncQuestions();
++    }
++
++    _syncQuestions() {
++        const apps = new Set(this._questions.values());
++        const asked = new Set();
++        for (const session of apps.size && this.available ? this.sessions.values() : []) {
++            if (session.direction !== 'lent')
++                continue;
++            const app = this.appOf(session)?.get_id()?.replace(/\.desktop$/, '');
++            if (apps.has(null) || apps.has(session.app_id) || apps.has(app))
++                session.windows?.forEach(w => asked.add(w));
++        }
++        const say = (w, asking) => this._try('Asking', new GLib.Variant('(tb)', [w, asking]));
++        [...asked].filter(w => !this._asked.has(w)).forEach(w => say(w, true));
++        if (this.available)
++            [...this._asked].filter(w => !asked.has(w)).forEach(w => say(w, false));
++        this._asked = asked;
++    }
++
 +    device(id) {
 +        return this.devices.find(d => d.id === id) ?? null;
 +    }
@@ -469,6 +571,7 @@ index 0000000..1f2c20f
 +                this._addPlace(session, byId);
 +        }
 +        this._syncBadges(wanted, live, byId);
++        this._syncQuestions();
 +    }
 +
 +    // luma-borrow-view names its windows "borrow:<session>:<window>" before
@@ -1065,10 +1168,10 @@ index 0000000..1f2c20f
 +});
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
 new file mode 100644
-index 0000000..7d62bcf
+index 0000000..23c7f66
 --- /dev/null
 +++ b/js/ui/lumaBorrowEdge.js
-@@ -0,0 +1,722 @@
+@@ -0,0 +1,740 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// What the Shell draws on a window that comes from another computer: the
 +// orange edge with its glow, the tab "From <device>" with Give back, and the
@@ -1241,8 +1344,10 @@ index 0000000..7d62bcf
 +        this.accessible_name = text;
 +    }
 +
-+    setLine(line) {
-+        if (line === 'slow')
++    setLine(line, asking = false) {
++        if (asking)
++            this.setText(Strings.asking());
++        else if (line === 'slow')
 +            this.setText(Strings.slow(this._device), 'slow');
 +        else
 +            this.setText(Strings.from(this._device));
@@ -1258,6 +1363,13 @@ index 0000000..7d62bcf
 +            this.remove_style_class_name('luma-borrow-tab-quiet');
 +        else
 +            this.add_style_class_name('luma-borrow-tab-quiet');
++    }
++
++    makeRoom(width) {
++        if (!this._button.visible)
++            return;
++        const [, natural] = this._row.get_preferred_width(-1);
++        this._button.visible = natural <= width;
 +    }
 +
 +    // 'above' stands on the window; 'fold' and 'lip' hang into it.
@@ -1426,12 +1538,12 @@ index 0000000..7d62bcf
 +    _syncFold() {
 +        if (!this._tab || !this._width)
 +            return;
-+        const open = this._tab.hover || this._tab._button.hover || !this._calm || !!this._cover;
++        const open = this._tab.hover || this._tab._button.hover || !this._calm || !!this._cover || !!this._asking;
 +        if (open !== this._unfolded && this._folded && this._calm && !open) {
 +            // Leaves a moment to come back to it.
 +            this._foldId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
 +                this._foldId = 0;
-+                this._unfolded = this._tab.hover || this._tab._button.hover;
++                this._unfolded = this._tab.hover || this._tab._button.hover || !!this._asking;
 +                this._shapeTab();
 +                return GLib.SOURCE_REMOVE;
 +            });
@@ -1475,6 +1587,9 @@ index 0000000..7d62bcf
 +            return;
 +        const scale = this._scale;
 +        const most = Math.max(TAB_HEIGHT * scale, this._width - 56 * scale);
++        // The question before the button, when there is no room for both.
++        if (this._asking && this._tab._label.visible)
++            this._tab.makeRoom(most);
 +        const [, natural] = this._tab._row.get_preferred_width(-1);
 +        const width = Math.min(Math.ceil(natural), most);
 +        const above = this._shape?.startsWith('above');
@@ -1509,9 +1624,15 @@ index 0000000..7d62bcf
 +    }
 +
 +    // The app picture taken while it was live is the one to blur.
-+    setState({state, line, why = ''}) {
++    setState({state, line, why = '', asking = false}) {
 +        const away = state === 'waiting';
-+        this._tab?.setLine(line);
++        this._tab?.setLine(line, asking);
++        // Open as long as somebody has to answer over there.
++        if (!!this._asking !== asking) {
++            this._asking = asking;
++            this._tab?.showGiveBack(true);
++            this._syncFold();
++        }
 +        this._tab?.enableGiveBack();
 +        if (!away) {
 +            if (this._coverId)
@@ -1793,10 +1914,10 @@ index 0000000..7d62bcf
 +});
 diff --git a/js/ui/lumaBorrowStrings.js b/js/ui/lumaBorrowStrings.js
 new file mode 100644
-index 0000000..627095c
+index 0000000..02e84cd
 --- /dev/null
 +++ b/js/ui/lumaBorrowStrings.js
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,66 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Every word the Shell shows for a window from another of the person's
 +// computers. The feature's internal name is "borrow"; its public name is not
@@ -1808,6 +1929,8 @@ index 0000000..627095c
 +    // The tab on the window's edge.
 +    from: device => fill(_('From %s'), device),
 +    slow: device => fill(_('From %s · slow connection'), device),
++    // A permission, a password: only a person at that computer can answer.
++    asking: () => _('Your PC is asking you something. Look at its screen.'),
 +    giveBack: () => _('Give back'),
 +    giveBackTo: device => fill(_('Give back to %s'), device),
 +    letGo: device => fill(_('Let go to borrow from %s'), device),
@@ -1895,6 +2018,18 @@ index b40e253..81a4e6e 100644
          allocate(this._close, width - 23 * scale, 25 * scale,
              26 * scale, 26 * scale);
          this._rounded.setShape(natural.width, natural.height,
+diff --git a/js/ui/lumaShare.js b/js/ui/lumaShare.js
+index 193023a..6ad0302 100644
+--- a/js/ui/lumaShare.js
++++ b/js/ui/lumaShare.js
+@@ -1176,6 +1176,7 @@ export const SharePicker = GObject.registerClass({
+         // desktop again whenever a window under it, or a preview, changes.
+         // The hold ends in close(), or when the holder is disposed.
+         Shell.BlurEffect.hold_backgrounds(this._holder);
++        Main.lumaBorrow?.asks(this, this._request.requester?.appId);
+         this._place();
+         this._tiles[0]?.grab_key_focus();
+         this._scrim.ease({
 diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
 index ea1450b..18d77ff 100644
 --- a/js/ui/lumaWindowCorners.js
@@ -2153,6 +2288,18 @@ index 622c52c..2cb07cf 100644
      // Glide (ADR-063): the edge picker and the session pills for keyboard
      // and mouse across the person's own devices. Idle until luma-glide is on
      // the bus.
+diff --git a/js/ui/status/location.js b/js/ui/status/location.js
+index 91e53bb..6b049ff 100644
+--- a/js/ui/status/location.js
++++ b/js/ui/status/location.js
+@@ -308,6 +308,7 @@ class AppAuthorizer {
+                     resolve();
+                 });
+             this._dialog.open();
++            Main.lumaBorrow?.asks(this._dialog, this.desktopId);
+         });
+     }
+ 
 diff --git a/js/ui/windowMenu.js b/js/ui/windowMenu.js
 index 35b1cd3..74327c8 100644
 --- a/js/ui/windowMenu.js
