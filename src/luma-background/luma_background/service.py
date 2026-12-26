@@ -26,6 +26,7 @@ from .portal import BACKEND_NAME, BackgroundPortal, PermissionStoreMirror  # noq
 from .registry import Layout, Registry, NATIVE_SERVICE_APPS, native_service_role  # noqa: E402
 from .state import StateStore  # noqa: E402
 from .systemd import SystemdClient  # noqa: E402
+from .stay_awake import Facts, SessionHold, StayAwake  # noqa: E402
 from .wakes import NetworkSource, PowerSaverSource, ResumeSource  # noqa: E402
 
 INTERFACE_XML = """
@@ -188,6 +189,7 @@ class BackgroundService:
                                        is_frontend=IdentityResolver(self.portal_connection).is_portal_frontend)
         self.system_bus = system_bus
         self._sources = []
+        self.stay_awake = None
         self._foreground_subscription = connection.signal_subscribe(
             'org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',
             '/org/freedesktop/DBus', None, Gio.DBusSignalFlags.NONE, self._owner_changed)
@@ -216,12 +218,17 @@ class BackgroundService:
             ]
             if power.active:
                 self.manager.set_power_saver(True)
+            if os.environ.get("LUMA_DEVICE_CLASS") == "handheld":
+                self.stay_awake = StayAwake(Facts(self.system_bus, self.connection), SessionHold(self.connection))
+                self.stay_awake.start()
         self.manager.refresh(login=True)
         self._watch()
         journal.send(f"luma-background {__version__} is running with {len(self.manager.agents)} "
                      "background agent(s)", event="started")
 
     def _resumed(self) -> None:
+        if self.stay_awake is not None:
+            self.stay_awake.look()
         self.manager.wake_all("resume")
 
     def _watch(self) -> None:

@@ -124,6 +124,7 @@ python3 "$src/scripts/os/lib/app_baseline.py" /usr/share/luma/app-baseline --inv
 cmp /tmp/luma-app-input.json /tmp/luma-app-installed-input.json || fail 'the composed application baseline differs'
 install -m 0644 "$baseline/roles.json" /usr/share/luma/first-party-app-roles.json
 systemctl enable luma-app-baseline.service
+systemctl enable luma-phone-sleep.service
 # The helper uses luma-mods' repository functions: prove it loads here.
 # It ends with status 1 after its usage line, so it can't start a pipe here.
 usage=$(/usr/libexec/luma-app-baseline-bundles --help 2>&1 || true)
