@@ -1,0 +1,125 @@
+From: Murat ANGIN <45319425+muratangin187@users.noreply.github.com>
+Subject: [PATCH] Settings: connect typing timing controls to GSettings
+
+The live Typing page hides ranges without a native owner. Bind the
+existing controls to GNOME's keyboard and text cursor settings and test
+both directions with the memory backend.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+Copyright 2026 Murat Angin
+
+diff --git a/shell/cc-luma-live-gsettings.c b/shell/cc-luma-live-gsettings.c
+--- a/shell/cc-luma-live-gsettings.c
++++ b/shell/cc-luma-live-gsettings.c
+@@ -383,6 +383,13 @@
+ static const char * const cursor_sizes[] = { "default", "24", "m", "32", "l", "48", "xl", "64", "xxl", "96", NULL };
+ static const char * const bell_type[] = { "window", "frame-flash", "screen", "fullscreen-flash", NULL };
+ static const char * const tracking[] = { "push", "push", "center", "centered", "prop", "proportional", NULL };
++
++/* The typing sliders run from 0 to 100. Use the millisecond endpoints
++ * of cc-ua-typing-page.blp, rounding the 1.5 ms minimum to a whole 2 ms.
++ * Faster repeat and blink speeds mean shorter intervals. */
++#define TIMING(key, schema, name, start, end) \
++  { key, schema, name, CC_LUMA_GS_LINEAR, NULL, 100.0 / ((end) - (start)), \
++    -100.0 * (start) / ((end) - (start)), 0, 100 }
+
+ static const CcLumaGsRow rows[] = {
+   /* Night Light (panels/display/cc-night-light-page.c); temperature runs
+@@ -423,6 +430,8 @@
+   /* Keyboard */
+   { "perWin", "org.gnome.desktop.input-sources", "per-window", CC_LUMA_GS_CHOICE, per_window },
+   { "rep", KEYBOARD, "repeat", CC_LUMA_GS_BOOLEAN },
++  TIMING ("repDelay", KEYBOARD, "delay", 100, 2000),
++  TIMING ("repSpeed", KEYBOARD, "repeat-interval", 110, 2),
+   /* Accessibility (panels/universal-access) */
+   { "a11yMenu", "org.gnome.desktop.a11y", "always-show-universal-access-status", CC_LUMA_GS_BOOLEAN },
+   { "hc", "org.gnome.desktop.a11y.interface", "high-contrast", CC_LUMA_GS_BOOLEAN },
+@@ -437,6 +446,7 @@
+   { "vAlert", "org.gnome.desktop.wm.preferences", "visual-bell", CC_LUMA_GS_BOOLEAN },
+   { "vAlertHow", "org.gnome.desktop.wm.preferences", "visual-bell-type", CC_LUMA_GS_CHOICE, bell_type },
+   { "blink", IFACE, "cursor-blink", CC_LUMA_GS_BOOLEAN },
++  TIMING ("blinkS", IFACE, "cursor-blink-time", 2500, 100),
+   { "sticky", A11Y_KEYBOARD, "stickykeys-enable", CC_LUMA_GS_BOOLEAN },
+   { "slow", A11Y_KEYBOARD, "slowkeys-enable", CC_LUMA_GS_BOOLEAN },
+   { "bounce", A11Y_KEYBOARD, "bouncekeys-enable", CC_LUMA_GS_BOOLEAN },
+@@ -451,12 +461,13 @@
+   { "zoomX", MAGNIFIER, "mag-factor", CC_LUMA_GS_DOUBLE },
+ };
+
+-/* No GNOME key means exactly these: v70's 0–100 comfort sliders (GNOME
+- * stores milliseconds on other scales), the view's own tab (mtab), two-key
++#undef TIMING
++
++/* The remaining unmapped controls include double-click speed, two-key
+  * touchpad scrolling (tScroll), xkb option pairs (altKey, compose) and the
+  * input-source list (src, srcs, CFKB). */
+ const char * const cc_luma_gs_unowned_keys[] = {
+-  "tScroll", "src", "srcs", "altKey", "compose", "repDelay", "repSpeed", "blinkS", "dbl", NULL
++  "tScroll", "src", "srcs", "altKey", "compose", "dbl", NULL
+ };
+
+ /* LUMA_SETTINGS_LIVE_DUMP=<file>: the dev pages' live keys and data after
+@@ -505,6 +516,7 @@
+     "autoBright", "dim", "autoSaver", "susBat", "susBatD", "susAc", "susAcD", "pbtn", "blank", "pct",
+     "acc", "overamp", "mBtn", "mSpeed", "mAccel", "mNat", "mScrollSpeed",
+     "tp", "tpType", "tSpeed", "tTap", "tNat", "tScrollSpeed", "tSec", "perWin", "rep",
++    "repDelay", "repSpeed", "blinkS",
+     "a11yMenu", "hc", "motion", "large", "cursor", "scrollbars", "soundKeys", "reader", "osk", "zoom",
+     "vAlert", "vAlertHow", "blink", "sticky", "slow", "bounce", "kbdA11y", "mkeys", "locate", "hold",
+     "hover", "cross", "invert", "zoomF", "zoomX", NULL });
+diff --git a/shell/test-luma-live-gsettings.c b/shell/test-luma-live-gsettings.c
+--- a/shell/test-luma-live-gsettings.c
++++ b/shell/test-luma-live-gsettings.c
+@@ -146,6 +146,44 @@
+ }
+
+ static void
++test_typing_timings (void)
++{
++  gpointer state;
++  g_autoptr (CcLumaFixture) model = model_new (&state);
++  g_autoptr (GSettings) keyboard = g_settings_new ("org.gnome.desktop.peripherals.keyboard");
++  g_autoptr (GSettings) iface = g_settings_new ("org.gnome.desktop.interface");
++  g_autoptr (GError) error = NULL;
++  const int delay[] = { 100, 1050, 2000 };
++  const int interval[] = { 110, 56, 2 };
++  const int blink[] = { 2500, 1300, 100 };
++
++  for (guint i = 0; i < G_N_ELEMENTS (delay); i++)
++    {
++      g_autoptr (JsonNode) pos = json_node_init_int (json_node_alloc (), i * 50);
++      g_assert_true (cc_luma_a11y_set (model, "repDelay", pos, &error));
++      g_assert_true (cc_luma_a11y_set (model, "repSpeed", pos, &error));
++      g_assert_true (cc_luma_a11y_set (model, "blinkS", pos, &error));
++      g_assert_no_error (error);
++      g_assert_cmpuint (g_settings_get_uint (keyboard, "delay"), ==, delay[i]);
++      g_assert_cmpuint (g_settings_get_uint (keyboard, "repeat-interval"), ==, interval[i]);
++      g_assert_cmpint (g_settings_get_int (iface, "cursor-blink-time"), ==, blink[i]);
++    }
++
++  /* Native changes refresh the sliders without rewriting the user's values. */
++  g_assert_true (g_settings_set_uint (keyboard, "delay", 500));
++  g_assert_true (g_settings_set_uint (keyboard, "repeat-interval", 30));
++  g_assert_true (g_settings_set_int (iface, "cursor-blink-time", 1200));
++  spin ();
++  g_assert_cmpint (json_node_get_int (cc_luma_fixture_get (model, "repDelay")), ==, 21);
++  g_assert_cmpint (json_node_get_int (cc_luma_fixture_get (model, "repSpeed")), ==, 74);
++  g_assert_cmpint (json_node_get_int (cc_luma_fixture_get (model, "blinkS")), ==, 54);
++  g_assert_cmpuint (g_settings_get_uint (keyboard, "delay"), ==, 500);
++  g_assert_cmpuint (g_settings_get_uint (keyboard, "repeat-interval"), ==, 30);
++  g_assert_cmpint (g_settings_get_int (iface, "cursor-blink-time"), ==, 1200);
++  cc_luma_adapter_gsettings.stop (state);
++}
++
++static void
+ test_scroll_speed (void)
+ {
+   /* Mandatory installed Luma compositor schema: absence must fail, not skip. */
+@@ -194,6 +232,7 @@
+   g_test_add_func ("/luma/live/gsettings/night", test_night);
+   g_test_add_func ("/luma/live/gsettings/power", test_power_rows);
+   g_test_add_func ("/luma/live/gsettings/accent-a11y", test_accent_and_a11y);
++  g_test_add_func ("/luma/live/gsettings/typing-timings", test_typing_timings);
+   g_test_add_func ("/luma/live/gsettings/scroll-speed", test_scroll_speed);
+   return g_test_run ();
+ }
