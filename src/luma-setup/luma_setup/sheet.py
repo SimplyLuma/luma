@@ -430,7 +430,7 @@ def community_words(kind: str) -> tuple[str, str]:
         "tablet": _("Scan this with your phone. Ask a question, see what’s coming next, or show us your home screen."),
         "tv": _("Scan this with your phone. Ask a question, see what’s coming next, or show us your setup."),
     }[kind]
-    return _("Join the official Luma Discord"), text
+    return _("Come hang out on Discord"), text
 
 
 def community_address() -> str:
@@ -448,8 +448,52 @@ def community_code(size: int) -> Gtk.Widget | None:
                      valign=Gtk.Align.CENTER)
 
 
+#: Discord's symbol, unaltered, in a 24-unit square (it fills 0 2.85 24 18.3). It is a trademark of
+#: Discord Inc., used here only to point to Discord: one colour, never over the code, no effects.
+DISCORD = (
+    "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6"
+    "083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785"
+    "-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18."
+    "0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c"
+    ".4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.892"
+    "3a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.79"
+    "33 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066."
+    "1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.0"
+    "76.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-."
+    "8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2."
+    "419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.15"
+    "69 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0"
+    " 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z")
+
+
+class DiscordMark(Gtk.Widget):
+    """Discord's symbol, size pixels wide, in the text colour; the heading beside it says the name."""
+
+    __gtype_name__ = "LumaSetupDiscordMark"
+
+    def __init__(self, size: int) -> None:
+        super().__init__(accessible_role=Gtk.AccessibleRole.PRESENTATION, valign=Gtk.Align.CENTER)
+        self.size = size
+        self.path = Gsk.Path.parse(DISCORD)
+        self.add_css_class("su-mark")
+
+    def do_measure(self, orientation, _for_size):
+        size = self.size if orientation == Gtk.Orientation.HORIZONTAL else round(self.size * 18.3 / 24)
+        return size, size, -1, -1
+
+    def do_snapshot(self, snapshot) -> None:
+        unit = self.size / 24
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init((self.get_width() - self.size) / 2,
+                                                 self.get_height() / 2 - 12 * unit))
+        snapshot.scale(unit, unit)
+        snapshot.append_fill(self.path, Gsk.FillRule.WINDING, self.get_color())
+        snapshot.restore()
+
+
 def community_card(phone: bool, on_open: Callable[[], None]) -> Gtk.Widget:
-    """The last page's one card: the code to scan with a phone, or, on a phone, the button that opens it."""
+    """The last page's one card, in Discord's colour: its logo, the invitation and the code to scan
+    with a phone; on a phone, the button that opens it instead of the code."""
     tablet = not phone and on_tablet()
     heading, text = community_words("phone" if phone else "tablet" if tablet else "desktop")
     align = {"xalign": 0.5, "justify": Gtk.Justification.CENTER} if phone else {"xalign": 0.0}
@@ -457,23 +501,24 @@ def community_card(phone: bool, on_open: Callable[[], None]) -> Gtk.Widget:
                 vertical=True, valign=Gtk.Align.CENTER, hexpand=True)
     address = label(community_address(), "su-ja", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True, **align)
     if phone:
-        words.append(button(_("Open Discord"), "su-bt", "su-fill", on_click=on_open))
+        words.append(button(_("Open Discord"), "su-out", on_click=on_open))
         words.append(address)
-        return box(words, css=("su-card", "su-join"))
+        return box(DiscordMark(88), words, vertical=True, spacing=20, css=("su-join",))
     words.append(address)
     if tablet:
-        words.append(button(_("Open it on this tablet"), "su-link", on_click=on_open, halign=Gtk.Align.START))
-    words.set_size_request(230, -1)
-    # The words go under the code where the two do not fit side by side (a small screen at 200 %).
-    card = Adw.WrapBox(child_spacing=24, line_spacing=16, wrap_policy=Adw.WrapPolicy.MINIMUM)
+        words.append(button(_("Open it on this tablet"), "su-out", on_click=on_open, halign=Gtk.Align.START))
+    # Too narrow for all three (a small screen at 200 %, larger text): the logo and the words, then the
+    # code under them. The words keep room for 15 letters of the heading, whatever its size.
+    words.get_first_child().set_width_chars(15)
+    card = Adw.WrapBox(child_spacing=26, line_spacing=20, wrap_policy=Adw.WrapPolicy.MINIMUM)
+    card.append(DiscordMark(96))
+    card.append(words)
     code = community_code(185)   # five pixels a module: sharp at every whole scale
     if code is not None:
         card.append(code)
-    card.append(words)
     card.set_justify(Adw.JustifyMode.FILL)
     card.set_justify_last_line(True)
-    for css in ("su-card", "su-join"):
-        card.add_css_class(css)
+    card.add_css_class("su-join")
     return card
 
 

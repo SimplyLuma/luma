@@ -31,7 +31,7 @@ from luma_appkit.tv_stage import TvStage, add_tv_style, tv_material  # noqa: E40
 from . import catalog, system  # noqa: E402
 from .model import Setup, host_name, mismatch, strength, username_problem  # noqa: E402
 from .sheet import (  # noqa: E402
-    HEAD, OWNER, Posture, Settle, StepGate, Turn, _taken, after_frames, community_address, community_code,
+    HEAD, OWNER, DiscordMark, Posture, Settle, StepGate, Turn, _taken, after_frames, community_address, community_code,
     community_words, describe_done, done_words, hand_over, last_frame, light_dot, prefers_light, wallpaper_for)
 from . import i18n  # noqa: E402
 from .i18n import _  # noqa: E402
@@ -76,8 +76,10 @@ def _style(opaque: bool) -> str:
   background-image: linear-gradient(135deg, oklch(0.7 0.13 250), oklch(0.55 0.14 280)); }}
 .su-tv-step {{ min-height: 72tv; padding: 0 24tv; border-radius: 24tv; background-color: {m('chip')}; font-size: 26tv;
   border-spacing: 18tv; color: {m('ink_3')}; }}
-.su-tv-join {{ border-radius: 36tv; padding: 32tv; border-spacing: 40tv; }}
-.su-tv-join .su-qr {{ margin: 0; border-radius: 16tv; }}
+.su-tv-join {{ border-radius: 36tv; padding: 42tv 42tv 42tv 52tv; border-spacing: 42tv; background-color: #5865f2; color: #fff; }}
+.su-tv-join label {{ color: #fff; }}
+.su-tv-join .su-qr {{ margin: 0; border-radius: 20tv; box-shadow: 0 3tv 13tv rgba(0, 0, 0, .18); }}
+.su-tv-join .su-tv-jt {{ font-size: 34tv; font-weight: 700; letter-spacing: -.76tv; }}
 .su-tv-join .su-tv-note {{ margin: 6tv 0 0; }}
 .su-tv-step.past {{ color: {m('ink')}; }}
 .su-tv-step image {{ -gtk-icon-size: 28tv; color: {m('accent')}; }}
@@ -173,7 +175,7 @@ class SetupTV(TvStage):
         self.sheet.set_name("su-tv-sheet")
         self._place_sheet()
         self.focus = TvFocus(self, on_back=self._back)
-        self.connect("notify::unit", lambda *_a: self._place_sheet())
+        self.connect("notify::unit", lambda *_a: self._unit_changed())
         self._stop_keyboard = watch_tv_keyboard(self._keyboard)
         self.connect("unrealize", lambda *_a: self._stop_keyboard and self._stop_keyboard())
         self._finishing_frame = frame is not None
@@ -189,6 +191,11 @@ class SetupTV(TvStage):
             self.place(self.sheet, width=WIDTH, bottom=ABOVE_KEYBOARD, center_x=True)
         else:
             self.place(self.sheet, width=WIDTH, center_x=True, center_y=True)
+
+    def _unit_changed(self) -> None:
+        self._place_sheet()
+        if self.page == "done" and not self._finishing:
+            GLib.idle_add(lambda: (self.draw(), False)[1])   # the logo and the code are drawn for one screen size
 
     def _keyboard(self, visible: bool, _height: float) -> None:
         if visible != self._keyboard_up:
@@ -548,16 +555,16 @@ class SetupTV(TvStage):
         heading, text = community_words("tv")
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
         words.add_css_class("su-tv-fields")
-        words.append(_label(heading, "tv-row-title", wrap=True))
+        words.append(_label(heading, "su-tv-jt", wrap=True))
         words.append(_label(text, "tv-body", wrap=True))
         words.append(_label(community_address(), "su-tv-note"))
         card = Gtk.Box()
-        for css in ("tv-well", "su-tv-join"):
-            card.add_css_class(css)
+        card.add_css_class("su-tv-join")
+        card.append(DiscordMark(round(self.px(154))))
         code = community_code(round(self.px(296)))
+        card.append(words)
         if code is not None:
             card.append(code)
-        card.append(words)
         return *done_words(self.setup.first), card, None
 
     # -- the foot and the remote ------------------------------------------------------

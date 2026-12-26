@@ -69,7 +69,7 @@ msgstr ""
 msgid "Coordinated Universal Time"
 msgstr ""
 
-#: luma_setup/connect.py:86 luma_setup/connect.py:118 luma_setup/sheet.py:1652
+#: luma_setup/connect.py:86 luma_setup/connect.py:118 luma_setup/sheet.py:1697
 msgid "Sign in to Luma Connect from your desktop once Luma starts."
 msgstr ""
 
@@ -166,7 +166,7 @@ msgid ""
 msgstr ""
 
 #: luma_setup/sheet.py:433
-msgid "Join the official Luma Discord"
+msgid "Come hang out on Discord"
 msgstr ""
 
 #: luma_setup/sheet.py:443
@@ -174,360 +174,360 @@ msgstr ""
 msgid "QR code for {address}"
 msgstr ""
 
-#: luma_setup/sheet.py:460
+#: luma_setup/sheet.py:504
 msgid "Open Discord"
 msgstr ""
 
-#: luma_setup/sheet.py:465
+#: luma_setup/sheet.py:509
 msgid "Open it on this tablet"
 msgstr ""
 
-#: luma_setup/sheet.py:894 luma_setup/sheet.py:896
+#: luma_setup/sheet.py:939 luma_setup/sheet.py:941
 msgid "Accessibility"
 msgstr ""
 
-#: luma_setup/sheet.py:907
+#: luma_setup/sheet.py:952
 msgid "Screen reader"
 msgstr ""
 
-#: luma_setup/sheet.py:907
+#: luma_setup/sheet.py:952
 msgid "Larger text"
 msgstr ""
 
-#: luma_setup/sheet.py:907
+#: luma_setup/sheet.py:952
 msgid "Zoom"
 msgstr ""
 
-#: luma_setup/sheet.py:934
+#: luma_setup/sheet.py:979
 #, python-brace-format
 msgid "Step {number} of {count}"
 msgstr ""
 
-#: luma_setup/sheet.py:1153
+#: luma_setup/sheet.py:1198
 msgid "Language"
 msgstr ""
 
-#: luma_setup/sheet.py:1160 luma_setup/sheet.py:1169 luma_setup/sheet_tv.py:315
+#: luma_setup/sheet.py:1205 luma_setup/sheet.py:1214 luma_setup/sheet_tv.py:322
 msgid "Keyboard"
 msgstr ""
 
-#: luma_setup/sheet.py:1167
+#: luma_setup/sheet.py:1212
 msgid "Type here to try it"
 msgstr ""
 
-#: luma_setup/sheet.py:1182 luma_setup/sheet_tv.py:323
+#: luma_setup/sheet.py:1227 luma_setup/sheet_tv.py:330
 msgid "Choose your language and keyboard."
 msgstr ""
 
-#: luma_setup/sheet.py:1216 luma_setup/sheet_tv.py:376
+#: luma_setup/sheet.py:1261 luma_setup/sheet_tv.py:383
 msgid ""
 "You can do this later in Settings. The time zone is set for you once you’re "
 "online."
 msgstr ""
 
-#: luma_setup/sheet.py:1219 luma_setup/sheet_tv.py:380
+#: luma_setup/sheet.py:1264 luma_setup/sheet_tv.py:387
 msgid "Get online"
 msgstr ""
 
-#: luma_setup/sheet.py:1219 luma_setup/sheet_tv.py:380
+#: luma_setup/sheet.py:1264 luma_setup/sheet_tv.py:387
 msgid "No cable found. Pick a Wi-Fi network."
 msgstr ""
 
-#: luma_setup/sheet.py:1231 luma_setup/sheet_tv.py:350
+#: luma_setup/sheet.py:1276 luma_setup/sheet_tv.py:357
 msgid "Connected"
 msgstr ""
 
-#: luma_setup/sheet.py:1238
+#: luma_setup/sheet.py:1283
 #, python-brace-format
 msgid "{network}, secured"
 msgstr ""
 
-#: luma_setup/sheet.py:1238
+#: luma_setup/sheet.py:1283
 #, python-brace-format
 msgid "{network}, open"
 msgstr ""
 
-#: luma_setup/sheet.py:1239
+#: luma_setup/sheet.py:1284
 msgid ", connected"
 msgstr ""
 
-#: luma_setup/sheet.py:1244 luma_setup/sheet_tv.py:368
+#: luma_setup/sheet.py:1289 luma_setup/sheet_tv.py:375
 #, python-brace-format
 msgid "Password for {network}"
 msgstr ""
 
-#: luma_setup/sheet.py:1260 luma_setup/sheet_tv.py:354
+#: luma_setup/sheet.py:1305 luma_setup/sheet_tv.py:361
 msgid "Other network"
 msgstr ""
 
-#: luma_setup/sheet.py:1266 luma_setup/sheet_tv.py:366
+#: luma_setup/sheet.py:1311 luma_setup/sheet_tv.py:373
 msgid "Network name"
 msgstr ""
 
-#: luma_setup/sheet.py:1267 luma_setup/sheet_tv.py:369
+#: luma_setup/sheet.py:1312 luma_setup/sheet_tv.py:376
 msgid "Password (leave empty if open)"
 msgstr ""
 
-#: luma_setup/sheet.py:1283
+#: luma_setup/sheet.py:1328
 msgid "Joining"
 msgstr ""
 
-#: luma_setup/sheet.py:1285 luma_setup/sheet_tv.py:370
+#: luma_setup/sheet.py:1330 luma_setup/sheet_tv.py:377
 msgid "Join"
 msgstr ""
 
-#: luma_setup/sheet.py:1357
+#: luma_setup/sheet.py:1402
 msgid "Choose a photo"
 msgstr ""
 
-#: luma_setup/sheet.py:1381 luma_setup/sheet_tv.py:429
+#: luma_setup/sheet.py:1426 luma_setup/sheet_tv.py:436
 msgid "Full name"
 msgstr ""
 
-#: luma_setup/sheet.py:1383 luma_setup/sheet_tv.py:431
+#: luma_setup/sheet.py:1428 luma_setup/sheet_tv.py:438
 msgid "Username"
 msgstr ""
 
-#: luma_setup/sheet.py:1386 luma_setup/sheet_tv.py:432
+#: luma_setup/sheet.py:1431 luma_setup/sheet_tv.py:439
 msgid "Password"
 msgstr ""
 
-#: luma_setup/sheet.py:1388 luma_setup/sheet_tv.py:434
+#: luma_setup/sheet.py:1433 luma_setup/sheet_tv.py:441
 msgid "Password again"
 msgstr ""
 
-#: luma_setup/sheet.py:1412 luma_setup/sheet_tv.py:449
+#: luma_setup/sheet.py:1457 luma_setup/sheet_tv.py:456
 msgid "About you"
 msgstr ""
 
-#: luma_setup/sheet.py:1412 luma_setup/sheet_tv.py:449
+#: luma_setup/sheet.py:1457 luma_setup/sheet_tv.py:456
 msgid "You’ll sign in to this Luma with these."
 msgstr ""
 
-#: luma_setup/sheet.py:1422
+#: luma_setup/sheet.py:1467
 msgid "Your initial"
 msgstr ""
 
-#: luma_setup/sheet.py:1480 luma_setup/sheet_tv.py:476
+#: luma_setup/sheet.py:1525 luma_setup/sheet_tv.py:483
 msgid "The passwords don’t match."
 msgstr ""
 
-#: luma_setup/sheet.py:1480 luma_setup/sheet_tv.py:476
+#: luma_setup/sheet.py:1525 luma_setup/sheet_tv.py:483
 msgid "Pick something only you know."
 msgstr ""
 
-#: luma_setup/sheet.py:1490 luma_setup/sheet_tv.py:485
+#: luma_setup/sheet.py:1535 luma_setup/sheet_tv.py:492
 msgid "Device name"
 msgstr ""
 
-#: luma_setup/sheet.py:1494 luma_setup/sheet_tv.py:492
+#: luma_setup/sheet.py:1539 luma_setup/sheet_tv.py:499
 msgid " · set automatically"
 msgstr ""
 
-#: luma_setup/sheet.py:1503 luma_setup/sheet.py:1524 luma_setup/sheet.py:1829
-#: luma_setup/sheet_tv.py:493 luma_setup/sheet_tv.py:628
+#: luma_setup/sheet.py:1548 luma_setup/sheet.py:1569 luma_setup/sheet.py:1874
+#: luma_setup/sheet_tv.py:500 luma_setup/sheet_tv.py:635
 msgid "Time zone"
 msgstr ""
 
-#: luma_setup/sheet.py:1507 luma_setup/sheet_tv.py:296
-#: luma_setup/sheet_tv.py:434 luma_setup/sheet_tv.py:485
+#: luma_setup/sheet.py:1552 luma_setup/sheet_tv.py:303
+#: luma_setup/sheet_tv.py:441 luma_setup/sheet_tv.py:492
 msgid "Done"
 msgstr ""
 
-#: luma_setup/sheet.py:1507
+#: luma_setup/sheet.py:1552
 msgid "Change"
 msgstr ""
 
-#: luma_setup/sheet.py:1518 luma_setup/sheet_tv.py:504
+#: luma_setup/sheet.py:1563 luma_setup/sheet_tv.py:511
 msgid "Name this Luma"
 msgstr ""
 
-#: luma_setup/sheet.py:1518 luma_setup/sheet_tv.py:504
+#: luma_setup/sheet.py:1563 luma_setup/sheet_tv.py:511
 msgid "Your other devices and your network will see it by this name."
 msgstr ""
 
-#: luma_setup/sheet.py:1521 luma_setup/sheet_tv.py:499
+#: luma_setup/sheet.py:1566 luma_setup/sheet_tv.py:506
 msgid "Search for a city"
 msgstr ""
 
-#: luma_setup/sheet.py:1538 luma_setup/sheet_tv.py:515
+#: luma_setup/sheet.py:1583 luma_setup/sheet_tv.py:522
 msgid "No city by that name."
 msgstr ""
 
-#: luma_setup/sheet.py:1608 luma_setup/welcome.py:289
+#: luma_setup/sheet.py:1653 luma_setup/welcome.py:290
 msgid "Windows"
 msgstr ""
 
-#: luma_setup/sheet.py:1608 luma_setup/welcome.py:289
+#: luma_setup/sheet.py:1653 luma_setup/welcome.py:290
 msgid "Stacking"
 msgstr ""
 
-#: luma_setup/sheet.py:1608 luma_setup/welcome.py:289
+#: luma_setup/sheet.py:1653 luma_setup/welcome.py:290
 msgid "Overlap freely"
 msgstr ""
 
-#: luma_setup/sheet.py:1609 luma_setup/welcome.py:290
+#: luma_setup/sheet.py:1654 luma_setup/welcome.py:291
 msgid "Tiling"
 msgstr ""
 
-#: luma_setup/sheet.py:1609 luma_setup/welcome.py:290
+#: luma_setup/sheet.py:1654 luma_setup/welcome.py:291
 msgid "Side by side"
 msgstr ""
 
-#: luma_setup/sheet.py:1610 luma_setup/welcome.py:291
+#: luma_setup/sheet.py:1655 luma_setup/welcome.py:292
 msgid "Dash"
 msgstr ""
 
-#: luma_setup/sheet.py:1610 luma_setup/welcome.py:291
+#: luma_setup/sheet.py:1655 luma_setup/welcome.py:292
 msgid "Islands"
 msgstr ""
 
-#: luma_setup/sheet.py:1611 luma_setup/welcome.py:292
+#: luma_setup/sheet.py:1656 luma_setup/welcome.py:293
 msgid "Cupertino"
 msgstr ""
 
-#: luma_setup/sheet.py:1611 luma_setup/welcome.py:292
+#: luma_setup/sheet.py:1656 luma_setup/welcome.py:293
 msgid "One dock"
 msgstr ""
 
-#: luma_setup/sheet.py:1612 luma_setup/welcome.py:293
+#: luma_setup/sheet.py:1657 luma_setup/welcome.py:294
 msgid "Redmond"
 msgstr ""
 
-#: luma_setup/sheet.py:1612 luma_setup/welcome.py:293
+#: luma_setup/sheet.py:1657 luma_setup/welcome.py:294
 msgid "Taskbar"
 msgstr ""
 
-#: luma_setup/sheet.py:1620 luma_setup/welcome.py:301
+#: luma_setup/sheet.py:1665 luma_setup/welcome.py:302
 msgid "Make it yours."
 msgstr ""
 
-#: luma_setup/sheet.py:1620 luma_setup/welcome.py:301
+#: luma_setup/sheet.py:1665 luma_setup/welcome.py:302
 msgid "How should Luma feel?"
 msgstr ""
 
-#: luma_setup/sheet.py:1630
+#: luma_setup/sheet.py:1675
 msgid "Signed in"
 msgstr ""
 
-#: luma_setup/sheet.py:1631 luma_setup/welcome.py:314
+#: luma_setup/sheet.py:1676 luma_setup/welcome.py:315
 msgid "Your Luma Connect account"
 msgstr ""
 
-#: luma_setup/sheet.py:1635
+#: luma_setup/sheet.py:1680
 msgid "QR code to sign in to Luma Connect"
 msgstr ""
 
-#: luma_setup/sheet.py:1637
+#: luma_setup/sheet.py:1682
 msgid "Scan with your phone's camera"
 msgstr ""
 
-#: luma_setup/sheet.py:1639
+#: luma_setup/sheet.py:1684
 #, python-brace-format
 msgid "or open {address} and enter"
 msgstr ""
 
-#: luma_setup/sheet.py:1641
+#: luma_setup/sheet.py:1686
 msgid "On your phone or another device, open"
 msgstr ""
 
-#: luma_setup/sheet.py:1643
+#: luma_setup/sheet.py:1688
 msgid "and enter this code"
 msgstr ""
 
-#: luma_setup/sheet.py:1649
+#: luma_setup/sheet.py:1694
 msgid "Waiting for you to approve it"
 msgstr ""
 
-#: luma_setup/sheet.py:1655
+#: luma_setup/sheet.py:1700
 msgid "Sign in with a code"
 msgstr ""
 
-#: luma_setup/sheet.py:1658 luma_setup/welcome.py:319
+#: luma_setup/sheet.py:1703 luma_setup/welcome.py:320
 msgid "Your files, photos and messages, on every device."
 msgstr ""
 
-#: luma_setup/sheet.py:1682 luma_setup/welcome.py:332 luma_setup/welcome.py:351
+#: luma_setup/sheet.py:1727 luma_setup/welcome.py:333 luma_setup/welcome.py:352
 #, python-brace-format
 msgid "{count} app"
 msgid_plural "{count} apps"
 msgstr[0] ""
 msgstr[1] ""
 
-#: luma_setup/sheet.py:1684 luma_setup/welcome.py:334
+#: luma_setup/sheet.py:1729 luma_setup/welcome.py:335
 msgid "Clear"
 msgstr ""
 
-#: luma_setup/sheet.py:1684 luma_setup/welcome.py:334
+#: luma_setup/sheet.py:1729 luma_setup/welcome.py:335
 msgid "Add all"
 msgstr ""
 
-#: luma_setup/sheet.py:1700
+#: luma_setup/sheet.py:1745
 #, python-brace-format
 msgid "{count} app, installed once Luma starts"
 msgid_plural "{count} apps, installed once Luma starts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: luma_setup/sheet.py:1704 luma_setup/welcome.py:354
+#: luma_setup/sheet.py:1749 luma_setup/welcome.py:355
 msgid "Add apps"
 msgstr ""
 
-#: luma_setup/sheet.py:1704 luma_setup/welcome.py:354
+#: luma_setup/sheet.py:1749 luma_setup/welcome.py:355
 msgid "Free tools for your next project."
 msgstr ""
 
-#: luma_setup/sheet.py:1739 luma_setup/sheet_tv.py:576
-#: luma_setup/welcome.py:190
+#: luma_setup/sheet.py:1784 luma_setup/sheet_tv.py:583
+#: luma_setup/welcome.py:191
 msgid "Back"
 msgstr ""
 
-#: luma_setup/sheet.py:1742 luma_setup/sheet.py:1746 luma_setup/sheet_tv.py:580
-#: luma_setup/welcome.py:194
+#: luma_setup/sheet.py:1787 luma_setup/sheet.py:1791 luma_setup/sheet_tv.py:587
+#: luma_setup/welcome.py:195
 msgid "Skip"
 msgstr ""
 
-#: luma_setup/sheet.py:1744 luma_setup/sheet_tv.py:583
-#: luma_setup/welcome.py:197
+#: luma_setup/sheet.py:1789 luma_setup/sheet_tv.py:590
+#: luma_setup/welcome.py:198
 msgid "Start using Luma"
 msgstr ""
 
-#: luma_setup/sheet.py:1744 luma_setup/sheet_tv.py:583
-#: luma_setup/welcome.py:199
+#: luma_setup/sheet.py:1789 luma_setup/sheet_tv.py:590
+#: luma_setup/welcome.py:200
 msgid "Continue"
 msgstr ""
 
-#: luma_setup/sheet.py:1827 luma_setup/sheet_tv.py:626
+#: luma_setup/sheet.py:1872 luma_setup/sheet_tv.py:633
 msgid "Creating your account"
 msgstr ""
 
-#: luma_setup/sheet.py:1828 luma_setup/sheet_tv.py:627
+#: luma_setup/sheet.py:1873 luma_setup/sheet_tv.py:634
 msgid "Language and keyboard"
 msgstr ""
 
-#: luma_setup/sheet.py:1830 luma_setup/sheet_tv.py:629
+#: luma_setup/sheet.py:1875 luma_setup/sheet_tv.py:636
 msgid "Naming this Luma"
 msgstr ""
 
-#: luma_setup/sheet.py:1831 luma_setup/sheet_tv.py:630
+#: luma_setup/sheet.py:1876 luma_setup/sheet_tv.py:637
 msgid "Signing you in"
 msgstr ""
 
-#: luma_setup/sheet.py:1876 luma_setup/sheet_tv.py:647
+#: luma_setup/sheet.py:1921 luma_setup/sheet_tv.py:654
 #, python-brace-format
 msgid "Welcome, {name}."
 msgstr ""
 
-#: luma_setup/sheet.py:1877 luma_setup/sheet_tv.py:650
+#: luma_setup/sheet.py:1922 luma_setup/sheet_tv.py:657
 msgid "Getting Luma ready for you."
 msgstr ""
 
-#: luma_setup/sheet_tv.py:366 luma_setup/sheet_tv.py:429
-#: luma_setup/sheet_tv.py:431 luma_setup/sheet_tv.py:432
+#: luma_setup/sheet_tv.py:373 luma_setup/sheet_tv.py:436
+#: luma_setup/sheet_tv.py:438 luma_setup/sheet_tv.py:439
 msgid "Next"
 msgstr ""
 
-#: luma_setup/sheet_tv.py:499
+#: luma_setup/sheet_tv.py:506
 msgid "Search"
 msgstr ""
 
@@ -548,25 +548,25 @@ msgstr ""
 msgid "GDM is not available: {error}"
 msgstr ""
 
-#: luma_setup/welcome.py:51 luma_setup/welcome.py:134
+#: luma_setup/welcome.py:52 luma_setup/welcome.py:135
 msgid "Welcome"
 msgstr ""
 
-#: luma_setup/welcome.py:134
+#: luma_setup/welcome.py:135
 #, python-brace-format
 msgid "Welcome, {name}"
 msgstr ""
 
-#: luma_setup/welcome.py:195
+#: luma_setup/welcome.py:196
 msgid "Sign in"
 msgstr ""
 
-#: luma_setup/welcome.py:316
+#: luma_setup/welcome.py:317
 msgid ""
 "Sign in with your Luma Connect account, or make one. It opens in your "
 "browser."
 msgstr ""
 
-#: luma_setup/welcome.py:318
+#: luma_setup/welcome.py:319
 msgid "Create an account"
 msgstr ""

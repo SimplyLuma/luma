@@ -154,6 +154,16 @@ class Done(unittest.TestCase):
             self.assertIn("simplyluma.com/discord", self.texts(window))
             self.assertIsNone(self.button(window, "Open Discord"))
 
+    def test_the_logo_is_there(self):
+        for kind in ("desktop", "phone", "tablet"):
+            for make in (self.welcome, self.setup_window):
+                marks = [w for w in widgets(make(kind)) if isinstance(w, sheet.DiscordMark)]
+                self.assertEqual(len(marks), 1, kind)
+                self.assertGreaterEqual(marks[0].get_width(), 88)
+                self.assertGreaterEqual(marks[0].get_height(), 67)
+                self.assertEqual(marks[0].get_accessible_role(), Gtk.AccessibleRole.PRESENTATION)
+                self.assertFalse(marks[0].path.is_empty())
+
     def test_a_phone_has_the_button_instead(self):
         window = self.welcome("phone")
         self.assertEqual(self.codes(window), [])
@@ -193,6 +203,7 @@ class Done(unittest.TestCase):
         self.assertEqual(window.pages[-2:], ["device", "done"])
         spin(stage._gate.open)
         self.assertEqual(len(self.codes(window)), 1)
+        self.assertEqual(len([w for w in widgets(window) if isinstance(w, sheet.DiscordMark)]), 1)
         self.assertIs(stage.focus.focused, stage.key)
         stage.finish = mock.Mock()
         stage._press_key()
