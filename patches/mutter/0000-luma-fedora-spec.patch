@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,72 @@
+@@ -37,6 +37,74 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -18,6 +18,7 @@
 +Source3:       luma-window-shape-v1.xml
 +Source4:       luma-window-capture-v1.xml
 +Source5:       wlr-layer-shell-unstable-v1.xml
++Source6:       luma-borrow-host-v1.xml
 +Patch1000:     0001-luma-handheld-scales.patch
 +Patch1001:     0002-clutter-Add-blur-node-support-for-framebuffer-region.patch
 +Patch1002:     0003-compositor-Add-background-blur-support.patch
@@ -79,10 +80,11 @@
 +Patch1069:     0070-kms-Recover-from-mode-sets-the-kernel-keeps-rejecting.patch
 +Patch1070:     0071-Close-every-file-descriptor-once.patch
 +Patch1071:     0072-input-capture-Let-the-release-of-an-earlier-press-th.patch
++Patch1072:     0073-wayland-Show-a-window-on-another-device.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +236,14 @@
+@@ -170,6 +238,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -94,10 +96,12 @@
 +  src/wayland/protocol/luma-window-capture-v1.xml
 +install -D -m 0644 %{SOURCE5} \
 +  src/wayland/protocol/wlr-layer-shell-unstable-v1.xml
++install -D -m 0644 %{SOURCE6} \
++  src/wayland/protocol/luma-borrow-host-v1.xml
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +254,44 @@
+@@ -180,6 +258,46 @@
  
  %find_lang %{name}
  
@@ -137,12 +141,14 @@
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:monitor-display-settings-tests
 +# Luma: no file descriptor is closed twice (0071).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:descriptors
++# Luma: a window shown on another device, with a second focus (0073).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:borrow
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 +
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +313,7 @@
+@@ -201,6 +319,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
