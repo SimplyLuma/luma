@@ -120,6 +120,8 @@ install -m 0644 "$repo_root/packaging/systemd/90-luma-phosh.conf" \
 install -m 0644 "$repo_root/packaging/rpm/luma-phosh.spec" \
   "$rpmbuild_dir/SPECS/"
 
+# A fresh build container has the RPM tools only.
+[ "$(id -u)" != 0 ] || dnf5 -y builddep "$rpmbuild_dir/SPECS/luma-phosh.spec"
 rpmbuild -ba --define "_topdir $rpmbuild_dir" \
   --define "use_source_date_epoch_as_buildtime 1" \
   "$rpmbuild_dir/SPECS/luma-phosh.spec"
