@@ -3366,3 +3366,389 @@ msgstr "Dozwolone"
 msgctxt "App"
 msgid "Restart"
 msgstr "Restartuj"
+
+#: panels/privacy/camera/cc-camera-page.c:22
+msgid "Camera permissions are unavailable"
+msgstr "Uprawnienia kamery są niedostępne"
+
+#: panels/privacy/cc-privacy-panel.blp:70
+msgid "Control microphone access"
+msgstr "Sterowanie dostępem do mikrofonu"
+
+#: panels/privacy/cc-privacy-panel.c:108
+msgid "Microphone permissions are unavailable"
+msgstr "Uprawnienia mikrofonu są niedostępne"
+
+#: panels/privacy/location/cc-location-page.c:22
+msgid "Location permissions are unavailable"
+msgstr "Uprawnienia położenia są niedostępne"
+
+#: panels/privacy/screen/cc-screen-page.c:25 shell/cc-luma-view-live-lock.c:155
+#: shell/cc-luma-view-live-lock.c:163 shell/cc-luma-view-live-lock.c:168
+#: shell/cc-luma-view-privacy.c:49 shell/cc-luma-view-privacy.c:81
+msgid "Screen lock"
+msgstr "Blokada ekranu"
+
+#: panels/privacy/screen/cc-screen-page.c:39
+msgid "Screen lock preferences are unavailable"
+msgstr "Ustawienia blokady ekranu są niedostępne"
+
+#: shell/cc-luma-live-privacy.c:229
+msgid "lock-delay is locked"
+msgstr "Zasady blokują zmianę lock-delay"
+
+#: shell/cc-luma-live-privacy.c:235
+msgid "recent-files-max-age is locked"
+msgstr "Zasady blokują zmianę recent-files-max-age"
+
+#: shell/cc-luma-live-privacy.c:241
+msgid "old-files-age is locked"
+msgstr "Zasady blokują zmianę old-files-age"
+
+#: shell/cc-luma-live-privacy.c:250
+msgid "That app no longer has a permission entry"
+msgstr "Program nie ma już wpisu uprawnień"
+
+#: shell/cc-luma-live-security.c:54
+msgid "Version 2.0"
+msgstr "Wersja 2.0"
+
+#: shell/cc-luma-live-security.c:133
+msgid "Thunderbolt isn’t available"
+msgstr "Thunderbolt jest niedostępny"
+
+#: shell/cc-luma-permissions.c:20
+msgid "PermissionStore has no valid native owner"
+msgstr "Usługa uprawnień jest niedostępna"
+
+#: shell/cc-luma-permissions.c:28
+msgid "PermissionStore owner changed during the operation"
+msgstr "Usługa uprawnień uruchomiła się ponownie"
+
+#: shell/cc-luma-permissions.c:76
+msgid "The requested app has no editable native permission record"
+msgstr "Tego uprawnienia nie można zmienić"
+
+#: shell/cc-luma-permissions.c:82
+msgid "Unknown native permission value remains unchanged"
+msgstr "Nieznana wartość uprawnienia, bez zmian"
+
+#: shell/cc-luma-view-live-lock.c:104
+msgid "This native Screen lock preference is unavailable, locked or already being edited"
+msgstr "Nie można teraz zmienić blokady ekranu"
+
+#: shell/cc-luma-view-live-lock.c:140
+#, c-format
+msgid "%u second"
+msgid_plural "%u seconds"
+msgstr[0] "%u sekunda"
+msgstr[1] "%u sekundy"
+msgstr[2] "%u sekund"
+
+#: shell/cc-luma-view-live-lock.c:155 shell/cc-luma-view-live-permission.c:229
+#: shell/cc-luma-view-live-permission.c:243
+msgid "Loading…"
+msgstr "Wczytywanie…"
+
+#: shell/cc-luma-view-live-lock.c:168 shell/cc-luma-view-privacy.c:81
+msgid "Locks only when you lock it"
+msgstr "Ekran blokuje się tylko ręcznie"
+
+#: shell/cc-luma-view-live-lock.c:168 shell/cc-luma-view-privacy.c:81
+msgid "Locks when the screen turns off"
+msgstr "Ekran blokuje się po wygaszeniu"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-live-lock.c:171
+#: shell/cc-luma-view-privacy.c:83 shell/cc-luma-view-privacy.c:84
+msgid "1 minute"
+msgstr "1 minuta"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-privacy.c:83
+msgid "10 minutes"
+msgstr "10 minut"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-privacy.c:83
+msgid "2 minutes"
+msgstr "2 minuty"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-privacy.c:83
+msgid "3 minutes"
+msgstr "3 minuty"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-live-lock.c:171
+#: shell/cc-luma-view-privacy.c:83 shell/cc-luma-view-privacy.c:84
+msgid "5 minutes"
+msgstr "5 minut"
+
+#: shell/cc-luma-view-live-lock.c:170 shell/cc-luma-view-privacy.c:83
+msgid "8 minutes"
+msgstr "8 minut"
+
+#: shell/cc-luma-view-live-lock.c:171 shell/cc-luma-view-privacy.c:84
+msgid "30 seconds"
+msgstr "30 sekund"
+
+#: shell/cc-luma-view-live-lock.c:171 shell/cc-luma-view-privacy.c:84
+msgid "Straight away"
+msgstr "Od razu"
+
+#: shell/cc-luma-view-live-lock.c:180 shell/cc-luma-view-privacy.c:89
+msgid "Double-tap to wake"
+msgstr "Wybudzanie dwukrotnym stuknięciem"
+
+#: shell/cc-luma-view-live-lock.c:180 shell/cc-luma-view-privacy.c:89
+msgid "Tap the dark screen twice to turn it on"
+msgstr "Stuknij dwa razy w ciemny ekran, aby go włączyć"
+
+#: shell/cc-luma-view-live-lock.c:181 shell/cc-luma-view-privacy.c:90
+msgid "Lock when the screen turns off"
+msgstr "Blokuj po wygaszeniu ekranu"
+
+#: shell/cc-luma-view-live-lock.c:185 shell/cc-luma-view-privacy.c:91
+msgid "Lock after"
+msgstr "Opóźnienie blokady"
+
+#: shell/cc-luma-view-live-lock.c:185 shell/cc-luma-view-privacy.c:91
+msgid "Time to wake it without your password"
+msgstr "Przez ten czas wybudzisz ekran bez hasła"
+
+#: shell/cc-luma-view-live-lock.c:187 shell/cc-luma-view-privacy.c:92
+msgid "Notifications on the lock screen"
+msgstr "Powiadomienia na ekranie blokady"
+
+#: shell/cc-luma-view-live-permission.c:121
+msgid "Permission bus connection timed out"
+msgstr "Przekroczono czas połączenia z usługą"
+
+#: shell/cc-luma-view-live-permission.c:237 shell/cc-luma-view-privacy.c:102
+msgid "Apps you allow can use the camera"
+msgstr "Dozwolone programy mogą używać kamery"
+
+#: shell/cc-luma-view-live-permission.c:237 shell/cc-luma-view-privacy.c:102
+msgid "No app can use the camera"
+msgstr "Żaden program nie może używać kamery"
+
+#: shell/cc-luma-view-live-permission.c:238 shell/cc-luma-view-privacy.c:103
+msgid "Apps you allow can use the microphone"
+msgstr "Dozwolone programy mogą używać mikrofonu"
+
+#: shell/cc-luma-view-live-permission.c:238 shell/cc-luma-view-privacy.c:103
+msgid "No app can use the microphone"
+msgstr "Żaden program nie może używać mikrofonu"
+
+#: shell/cc-luma-view-live-permission.c:239
+msgid "Apps you allow can see where you are"
+msgstr "Dozwolone programy mogą znać Twoje położenie"
+
+#: shell/cc-luma-view-live-permission.c:239 shell/cc-luma-view-privacy.c:101
+msgid "No app can see where you are"
+msgstr "Żaden program nie zna Twojego położenia"
+
+#: shell/cc-luma-view-live-permission.c:245 shell/cc-luma-view-privacy.c:108
+msgid "Apps that asked"
+msgstr "Programy, które prosiły o dostęp"
+
+#: shell/cc-luma-view-live-permission.c:248
+msgid "No apps have asked for access yet"
+msgstr "Żaden program nie prosił jeszcze o dostęp"
+
+#: shell/cc-luma-view-live-permission.c:269
+#, c-format
+msgid "Last used %s"
+msgstr "Ostatnio użyto: %s"
+
+#: shell/cc-luma-view-live-permission.c:296
+msgid "Permission unavailable"
+msgstr "Uprawnienie niedostępne"
+
+#: shell/cc-luma-view-privacy.c:42
+msgid "Screen locks only when you lock it"
+msgstr "Blokada tylko ręczna"
+
+#: shell/cc-luma-view-privacy.c:42
+msgid "Screen locks when it turns off"
+msgstr "Blokada po wygaszeniu"
+
+#: shell/cc-luma-view-privacy.c:43
+msgid "location off"
+msgstr "położenie wyłączone"
+
+#: shell/cc-luma-view-privacy.c:43
+msgid "location on"
+msgstr "położenie włączone"
+
+#: shell/cc-luma-view-privacy.c:49
+msgid "When the screen locks, and what shows on it"
+msgstr "Kiedy ekran się blokuje i co wtedy pokazuje"
+
+#: shell/cc-luma-view-privacy.c:50
+msgid "Apps that can see where you are"
+msgstr "Programy, które mogą znać Twoje położenie"
+
+#: shell/cc-luma-view-privacy.c:54 shell/cc-luma-view-privacy.c:198
+msgid "File history and trash"
+msgstr "Historia plików i kosz"
+
+#: shell/cc-luma-view-privacy.c:54
+msgid "Recent files, the trash and temporary files"
+msgstr "Ostatnie pliki, kosz i pliki tymczasowe"
+
+#: shell/cc-luma-view-privacy.c:58 shell/cc-luma-view-privacy.c:63
+#: shell/cc-luma-view-privacy.c:235
+msgid "Device security"
+msgstr "Zabezpieczenia urządzenia"
+
+#: shell/cc-luma-view-privacy.c:58
+msgid "Secure Boot, TPM and Thunderbolt"
+msgstr "Secure Boot, TPM i Thunderbolt"
+
+#: shell/cc-luma-view-privacy.c:101
+msgid "Worked out from nearby Wi‑Fi networks"
+msgstr "Ustalane na podstawie pobliskich sieci Wi‑Fi"
+
+#: shell/cc-luma-view-privacy.c:178
+msgctxt "Recent files"
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: shell/cc-luma-view-privacy.c:178
+msgid "Clear recent files?"
+msgstr "Wyczyścić listę ostatnich plików?"
+
+#: shell/cc-luma-view-privacy.c:178
+msgid "Recent files cleared"
+msgstr "Wyczyszczono listę ostatnich plików"
+
+#: shell/cc-luma-view-privacy.c:178
+msgid "The files stay where they are. Only the list is cleared."
+msgstr "Pliki zostaną na swoim miejscu. Znikną tylko z listy."
+
+#: shell/cc-luma-view-privacy.c:182
+msgid "Empty the trash?"
+msgstr "Opróżnić kosz?"
+
+#: shell/cc-luma-view-privacy.c:182
+msgid "Items in the trash will be permanently deleted. They can’t be brought back."
+msgstr "Elementy w koszu zostaną trwale usunięte. Nie będzie można ich odzyskać."
+
+#: shell/cc-luma-view-privacy.c:183
+msgid "Empty trash"
+msgstr "Opróżnij kosz"
+
+#: shell/cc-luma-view-privacy.c:183
+msgid "Trash cleanup requested"
+msgstr "Rozpoczęto opróżnianie kosza"
+
+#: shell/cc-luma-view-privacy.c:187
+msgid "Delete temporary files?"
+msgstr "Usunąć pliki tymczasowe?"
+
+#: shell/cc-luma-view-privacy.c:187
+msgid "Temporary files eligible for cleanup will be deleted. Your documents and application data are kept."
+msgstr "Zostaną usunięte zbędne pliki tymczasowe. Dokumenty i dane programów pozostaną bez zmian."
+
+#: shell/cc-luma-view-privacy.c:188
+msgid "Delete"
+msgstr "Usuń"
+
+#: shell/cc-luma-view-privacy.c:188
+msgid "Temporary file cleanup requested"
+msgstr "Rozpoczęto usuwanie plików tymczasowych"
+
+#: shell/cc-luma-view-privacy.c:198
+msgid "Not remembering files you open"
+msgstr "Otwierane pliki nie są zapamiętywane"
+
+#: shell/cc-luma-view-privacy.c:198
+msgid "Remembering files you open"
+msgstr "Otwierane pliki są zapamiętywane"
+
+#: shell/cc-luma-view-privacy.c:199
+msgid "Recent files"
+msgstr "Ostatnie pliki"
+
+#: shell/cc-luma-view-privacy.c:200 shell/cc-luma-view-privacy.c:201
+msgid "1 day"
+msgstr "1 dzień"
+
+#: shell/cc-luma-view-privacy.c:200 shell/cc-luma-view-privacy.c:201
+msgid "30 days"
+msgstr "30 dni"
+
+#: shell/cc-luma-view-privacy.c:200 shell/cc-luma-view-privacy.c:201
+msgid "7 days"
+msgstr "7 dni"
+
+#: shell/cc-luma-view-privacy.c:202
+msgid "Remember files I open"
+msgstr "Zapamiętuj otwierane pliki"
+
+#: shell/cc-luma-view-privacy.c:202
+msgid "Shown in Recent and in search"
+msgstr "Widoczne w ostatnich plikach i w wyszukiwaniu"
+
+#: shell/cc-luma-view-privacy.c:203
+msgid "Keep for"
+msgstr "Czas przechowywania"
+
+#: shell/cc-luma-view-privacy.c:204
+msgid "Clear recent files"
+msgstr "Wyczyść listę ostatnich plików"
+
+#: shell/cc-luma-view-privacy.c:204
+msgid "Clear…"
+msgstr "Wyczyść…"
+
+#: shell/cc-luma-view-privacy.c:205
+msgid "Trash and temporary files"
+msgstr "Kosz i pliki tymczasowe"
+
+#: shell/cc-luma-view-privacy.c:206
+msgid "Empty the trash on its own"
+msgstr "Opróżniaj kosz automatycznie"
+
+#: shell/cc-luma-view-privacy.c:207
+msgid "Delete temporary files on their own"
+msgstr "Usuwaj pliki tymczasowe automatycznie"
+
+#: shell/cc-luma-view-privacy.c:208
+msgctxt "Trash"
+msgid "After"
+msgstr "Po upływie"
+
+#: shell/cc-luma-view-privacy.c:209
+msgid "Empty the trash"
+msgstr "Opróżnij kosz"
+
+#: shell/cc-luma-view-privacy.c:209
+msgid "Empty…"
+msgstr "Opróżnij…"
+
+#: shell/cc-luma-view-privacy.c:210
+msgid "Delete temporary files"
+msgstr "Usuń pliki tymczasowe"
+
+#: shell/cc-luma-view-privacy.c:210
+msgid "Delete…"
+msgstr "Usuń…"
+
+#: shell/cc-luma-view-privacy.c:233
+#, c-format
+msgid "Security level HSI %d"
+msgstr "Poziom zabezpieczeń HSI %d"
+
+#: shell/cc-luma-view-privacy.c:234
+msgid "Firmware checks aren’t available on this device"
+msgstr "Brak danych o zabezpieczeniach"
+
+#: shell/cc-luma-view-privacy.c:240
+msgid "Secure Boot"
+msgstr "Secure Boot"
+
+#: shell/cc-luma-view-privacy.c:245
+msgid "Allow new Thunderbolt devices"
+msgstr "Zezwalaj na nowe urządzenia Thunderbolt"
+
+#: shell/cc-luma-view-privacy.c:245
+msgid "Devices you already use keep working"
+msgstr "Urządzenia, których już używasz, będą działać dalej"

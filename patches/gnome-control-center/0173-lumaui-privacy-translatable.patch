@@ -1,0 +1,729 @@
+From de7a74b118165ae71e0a809a77234a0002138d0f Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:10:33 +0100
+Subject: [PATCH] Settings: mark Privacy & Security
+
+---
+ panels/privacy/camera/cc-camera-page.c     |   5 +-
+ panels/privacy/cc-privacy-panel.c          |   5 +-
+ panels/privacy/location/cc-location-page.c |   5 +-
+ panels/privacy/screen/cc-screen-page.c     |   5 +-
+ shell/cc-luma-live-privacy.c               |  11 +-
+ shell/cc-luma-live-security.c              |   7 +-
+ shell/cc-luma-permissions.c                |  19 ++--
+ shell/cc-luma-privacy.c                    |   2 +-
+ shell/cc-luma-view-live-lock.c             |  31 ++---
+ shell/cc-luma-view-live-permission.c       |  27 ++---
+ shell/cc-luma-view-privacy.c               | 125 +++++++++++----------
+ 11 files changed, 126 insertions(+), 116 deletions(-)
+
+diff --git a/panels/privacy/camera/cc-camera-page.c b/panels/privacy/camera/cc-camera-page.c
+index 20d2ea0..bb2a4aa 100644
+--- a/panels/privacy/camera/cc-camera-page.c
++++ b/panels/privacy/camera/cc-camera-page.c
+@@ -6,6 +6,7 @@
+ #include "cc-camera-page.h"
+ #include "../../../shell/cc-luma-view.h"
+ #include <luma-ui.h>
++#include <glib/gi18n.h>
+ struct _CcCameraPage { AdwNavigationPage parent_instance; };
+ G_DEFINE_TYPE (CcCameraPage, cc_camera_page, ADW_TYPE_NAVIGATION_PAGE)
+ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+@@ -13,11 +14,11 @@ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+ static void cc_camera_page_class_init (CcCameraPageClass *klass) {}
+ static void cc_camera_page_init (CcCameraPage *self)
+ {
+-  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), "Camera");
++  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), _("Camera"));
+   adw_navigation_page_set_tag (ADW_NAVIGATION_PAGE (self), "camera");
+   g_autoptr(GError) error = NULL;
+   GtkWidget *view = cc_luma_view_new_native_permission (CC_LUMA_PERMISSION_CAMERA, &error);
+   if (view) cc_luma_view_set_error_handler (view, failed, NULL);
+-  else { view = gtk_label_new (error ? error->message : "Camera permissions are unavailable"); luma_ui_apply_type_full (view, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (view), TRUE); }
++  else { view = gtk_label_new (error ? error->message : _("Camera permissions are unavailable")); luma_ui_apply_type_full (view, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (view), TRUE); }
+   adw_navigation_page_set_child (ADW_NAVIGATION_PAGE (self), view);
+ }
+diff --git a/panels/privacy/cc-privacy-panel.c b/panels/privacy/cc-privacy-panel.c
+index 13d3be8..26e7c84 100644
+--- a/panels/privacy/cc-privacy-panel.c
++++ b/panels/privacy/cc-privacy-panel.c
+@@ -35,6 +35,7 @@
+ #include "usage/cc-usage-page.h"
+ #include "../../shell/cc-luma-view.h"
+ #include <luma-ui.h>
++#include <glib/gi18n.h>
+ 
+ struct _CcPrivacyPanel
+ {
+@@ -104,10 +105,10 @@ cc_privacy_panel_init (CcPrivacyPanel *self)
+   if (microphone)
+     cc_luma_view_set_error_handler (microphone, microphone_failed, NULL);
+   else {
+-    microphone = gtk_label_new (microphone_error ? microphone_error->message : "Microphone permissions are unavailable");
++    microphone = gtk_label_new (microphone_error ? microphone_error->message : _("Microphone permissions are unavailable"));
+     luma_ui_apply_type_full (microphone, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (microphone), TRUE);
+   }
+-  AdwNavigationPage *microphone_page = adw_navigation_page_new (microphone, "Microphone");
++  AdwNavigationPage *microphone_page = adw_navigation_page_new (microphone, _("Microphone"));
+   cc_panel_add_subpage (CC_PANEL (self), "microphone", microphone_page);
+ 
+ #ifdef BUILD_THUNDERBOLT
+diff --git a/panels/privacy/location/cc-location-page.c b/panels/privacy/location/cc-location-page.c
+index 3040d2f..8d155c3 100644
+--- a/panels/privacy/location/cc-location-page.c
++++ b/panels/privacy/location/cc-location-page.c
+@@ -6,6 +6,7 @@
+ #include "cc-location-page.h"
+ #include "../../../shell/cc-luma-view.h"
+ #include <luma-ui.h>
++#include <glib/gi18n.h>
+ struct _CcLocationPage { AdwNavigationPage parent_instance; };
+ G_DEFINE_TYPE (CcLocationPage, cc_location_page, ADW_TYPE_NAVIGATION_PAGE)
+ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+@@ -13,11 +14,11 @@ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+ static void cc_location_page_class_init (CcLocationPageClass *klass) {}
+ static void cc_location_page_init (CcLocationPage *self)
+ {
+-  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), "Location");
++  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), _("Location"));
+   adw_navigation_page_set_tag (ADW_NAVIGATION_PAGE (self), "location");
+   g_autoptr(GError) error = NULL;
+   GtkWidget *view = cc_luma_view_new_native_permission (CC_LUMA_PERMISSION_LOCATION, &error);
+   if (view) cc_luma_view_set_error_handler (view, failed, NULL);
+-  else { view = gtk_label_new (error ? error->message : "Location permissions are unavailable"); luma_ui_apply_type_full (view, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (view), TRUE); }
++  else { view = gtk_label_new (error ? error->message : _("Location permissions are unavailable")); luma_ui_apply_type_full (view, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (view), TRUE); }
+   adw_navigation_page_set_child (ADW_NAVIGATION_PAGE (self), view);
+ }
+diff --git a/panels/privacy/screen/cc-screen-page.c b/panels/privacy/screen/cc-screen-page.c
+index 1f3fb58..3b34530 100644
+--- a/panels/privacy/screen/cc-screen-page.c
++++ b/panels/privacy/screen/cc-screen-page.c
+@@ -10,6 +10,7 @@
+ #include "../../../shell/cc-luma-view.h"
+ #include "../../../shell/cc-luma-screen-touch.h"
+ #include <luma-ui.h>
++#include <glib/gi18n.h>
+ 
+ struct _CcScreenPage { AdwNavigationPage parent_instance; };
+ G_DEFINE_TYPE (CcScreenPage, cc_screen_page, ADW_TYPE_NAVIGATION_PAGE)
+@@ -21,7 +22,7 @@ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+ static void cc_screen_page_class_init (CcScreenPageClass *klass) {}
+ static void cc_screen_page_init (CcScreenPage *self)
+ {
+-  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), "Screen lock");
++  adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), _("Screen lock"));
+   adw_navigation_page_set_tag (ADW_NAVIGATION_PAGE (self), "screenlock");
+   g_autoptr(GError) error = NULL;
+   g_autoptr(CcLumaPreferences) lock = cc_luma_preferences_new_native (CC_LUMA_PREFS_SCREEN_LOCK, &error);
+@@ -35,7 +36,7 @@ static void cc_screen_page_init (CcScreenPage *self)
+   GtkWidget *view = notifications ? cc_luma_view_new_screen_lock (lock, session, notifications, wake, backup, &error) : NULL;
+   if (view) cc_luma_view_set_error_handler (view, failed, NULL);
+   else {
+-    view = gtk_label_new (error ? error->message : "Screen lock preferences are unavailable");
++    view = gtk_label_new (error ? error->message : _("Screen lock preferences are unavailable"));
+     luma_ui_apply_type_full (view, "body", FALSE); gtk_label_set_wrap (GTK_LABEL (view), TRUE);
+   }
+   adw_navigation_page_set_child (ADW_NAVIGATION_PAGE (self), view);
+diff --git a/shell/cc-luma-live-privacy.c b/shell/cc-luma-live-privacy.c
+index 68134be..096e597 100644
+--- a/shell/cc-luma-live-privacy.c
++++ b/shell/cc-luma-live-privacy.c
+@@ -20,6 +20,7 @@
+ #include "cc-luma-live-apps.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "privacy"
+ static const char * const pages[] = { "privacy", "p-lock", "p-loc", "p-cam", "p-mic", "p-files", NULL };
+@@ -225,19 +226,19 @@ privacy_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     {
+       if (!digits) goto invalid;
+       return g_settings_set_uint (p->saver, "lock-delay", (guint) number) ||
+-             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "lock-delay is locked"), FALSE);
++             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("lock-delay is locked")), FALSE);
+     }
+   if (g_str_equal (key, "histKeep"))
+     {
+       if (!digits && g_strcmp0 (text, "forever") != 0) goto invalid;
+       return g_settings_set_int (p->privacy, "recent-files-max-age", digits ? (int) number : -1) ||
+-             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "recent-files-max-age is locked"), FALSE);
++             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("recent-files-max-age is locked")), FALSE);
+     }
+   if (g_str_equal (key, "trashAge"))
+     {
+       if (!digits) goto invalid;
+       return g_settings_set_uint (p->privacy, "old-files-age", (guint) number) ||
+-             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "old-files-age is locked"), FALSE);
++             (g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("old-files-age is locked")), FALSE);
+     }
+   for (guint s = 0; s < G_N_ELEMENTS (stores); s++)
+     {
+@@ -246,7 +247,7 @@ privacy_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       const char *app = g_hash_table_lookup (p->app_ids[s], key + strlen (prefix));
+       if (!p->bus || !app)
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "That app no longer has a permission entry");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("That app no longer has a permission entry"));
+           return FALSE;
+         }
+       if (type != G_TYPE_BOOLEAN) goto invalid;
+@@ -265,7 +266,7 @@ privacy_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     }
+   return FALSE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-live-security.c b/shell/cc-luma-live-security.c
+index 6924f70..2869d92 100644
+--- a/shell/cc-luma-live-security.c
++++ b/shell/cc-luma-live-security.c
+@@ -11,6 +11,7 @@
+  * system without fwupd or boltd leaves those rows out. */
+ #include "cc-luma-live.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "security"
+ static const char * const pages[] = { "p-dev", NULL };
+@@ -49,8 +50,8 @@ attrs_done (GObject *source, GAsyncResult *result, gpointer data)
+           guint64 flags = 0;
+           if (!g_variant_lookup (attr, "AppstreamId", "&s", &id)) continue;
+           g_variant_lookup (attr, "Flags", "t", &flags);
+-          if (g_str_equal (id, "org.fwupd.hsi.Uefi.SecureBoot")) sb = flags & FLAG_SUCCESS ? "On" : "Off";
+-          else if (g_str_equal (id, "org.fwupd.hsi.Tpm.Version20") && (flags & FLAG_SUCCESS)) tpm = "Version 2.0";
++          if (g_str_equal (id, "org.fwupd.hsi.Uefi.SecureBoot")) sb = flags & FLAG_SUCCESS ? N_("On") : N_("Off");
++          else if (g_str_equal (id, "org.fwupd.hsi.Tpm.Version20") && (flags & FLAG_SUCCESS)) tpm = N_("Version 2.0");
+         }
+     }
+   else
+@@ -129,7 +130,7 @@ security_write (gpointer state, const char *key, JsonNode *value, GError **error
+   g_autoptr (GVariant) mode = s->bolt ? g_dbus_proxy_get_cached_property (s->bolt, "AuthMode") : NULL;
+   if (!mode || !value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Thunderbolt isn’t available");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Thunderbolt isn’t available"));
+       return FALSE;
+     }
+   /* cc_bolt_page: toggle only the enabled flag, keep the others. */
+diff --git a/shell/cc-luma-permissions.c b/shell/cc-luma-permissions.c
+index 2ab73ea..1d34238 100644
+--- a/shell/cc-luma-permissions.c
++++ b/shell/cc-luma-permissions.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-permissions.h"
+ #include "cc-luma-backup.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ #define NAME "org.freedesktop.impl.portal.PermissionStore"
+ #define PATH "/org/freedesktop/impl/portal/PermissionStore"
+ typedef struct { CcLumaPermission kind; char *app, *directory; gboolean enabled; } Operation;
+@@ -16,7 +17,7 @@ static char *owner (GDBusConnection *connection, GCancellable *cancel, GError **
+     g_variant_new ("(s)", NAME), G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, cancel, error);
+   if (!result) return NULL;
+   const char *name; g_variant_get (result, "(&s)", &name);
+-  if (!g_dbus_is_unique_name (name)) { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "PermissionStore has no valid native owner"); return NULL; }
++  if (!g_dbus_is_unique_name (name)) { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, _("PermissionStore has no valid native owner")); return NULL; }
+   return g_strdup (name);
+ }
+ static gboolean owner_matches (GDBusConnection *connection, const char *expected, GCancellable *cancel, GError **error)
+@@ -24,7 +25,7 @@ static gboolean owner_matches (GDBusConnection *connection, const char *expected
+   g_autofree char *current = owner (connection, cancel, error);
+   if (!current) return FALSE;
+   if (g_str_equal (current, expected)) return TRUE;
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "PermissionStore owner changed during the operation"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("PermissionStore owner changed during the operation")); return FALSE;
+ }
+ static GVariant *lookup (GDBusConnection *connection, Operation *op, const char *name, GCancellable *cancel, GError **error)
+ {
+@@ -39,7 +40,7 @@ static GVariant *lookup (GDBusConnection *connection, Operation *op, const char
+   while (g_variant_iter_next (&iter, "{&s@as}", &app, &values)) {
+     g_variant_unref (values);
+     if (!*app || !g_hash_table_add (seen, g_strdup (app))) {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "PermissionStore returned duplicate or empty application IDs"); return NULL;
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "PermissionStore returned duplicate or empty application IDs"); return NULL; /* i18n: ignore */
+     }
+   }
+   if (!owner_matches (connection, name, cancel, error)) return NULL;
+@@ -72,13 +73,13 @@ static void set_worker (GTask *task, gpointer source, gpointer data, GCancellabl
+   g_autoptr(GVariant) before = g_variant_lookup_value (entries, op->app, G_VARIANT_TYPE_STRING_ARRAY);
+   if (!before || !g_variant_n_children (before) ||
+       (op->kind == CC_LUMA_PERMISSION_LOCATION && g_variant_n_children (before) < 2)) {
+-    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "The requested app has no editable native permission record"); return;
++    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("The requested app has no editable native permission record")); return;
+   }
+   g_auto(GStrv) values = g_variant_dup_strv (before, NULL);
+   gboolean known = op->kind == CC_LUMA_PERMISSION_LOCATION ?
+     g_str_equal (values[0], "NONE") || g_str_equal (values[0], "EXACT") || g_str_equal (values[0], "CITY") || g_str_equal (values[0], "NEIGHBORHOOD") || g_str_equal (values[0], "STREET") :
+     g_str_equal (values[0], "yes") || g_str_equal (values[0], "no") || g_str_equal (values[0], "ask");
+-  if (!known) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Unknown native permission value remains unchanged"); return; }
++  if (!known) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Unknown native permission value remains unchanged")); return; }
+   const char *table = contracts[op->kind].table, *id = contracts[op->kind].id;
+   g_autofree char *identity = g_strjoin ("/", NAME, table, id, op->app, NULL);
+   g_autoptr(GVariant) record = g_variant_ref_sink (g_variant_new ("(sssv)", table, id, op->app, before));
+@@ -86,7 +87,7 @@ static void set_worker (GTask *task, gpointer source, gpointer data, GCancellabl
+   if (!saved) { g_task_return_error (task, g_steal_pointer (&error)); return; }
+   g_autoptr(GVariant) boxed = g_variant_get_child_value (saved, 3);
+   g_autoptr(GVariant) original = g_variant_get_variant (boxed);
+-  if (!g_variant_is_of_type (original, G_VARIANT_TYPE_STRING_ARRAY)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Permission recovery record has an invalid type"); return; }
++  if (!g_variant_is_of_type (original, G_VARIANT_TYPE_STRING_ARRAY)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Permission recovery record has an invalid type"); return; } /* i18n: ignore */
+   /* Re-read after durable backup. Refuse a concurrent change to the selected
+    * record; unrelated records are never rewritten or filtered. */
+   g_autoptr(GVariant) latest = lookup (connection, op, name, cancel, &error);
+@@ -113,8 +114,8 @@ static void set_worker (GTask *task, gpointer source, gpointer data, GCancellabl
+ static GTask *prepare (GDBusConnection *connection, CcLumaPermission kind, GCancellable *cancel, GAsyncReadyCallback callback, gpointer data, gpointer tag)
+ {
+   GTask *task = g_task_new (connection, cancel, callback, data); g_task_set_source_tag (task, tag);
+-  if ((guint) kind >= G_N_ELEMENTS (contracts)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown Settings permission domain"); g_object_unref (task); return NULL; }
+-  if (g_getenv ("LUMA_SETTINGS_FIXTURE")) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture Settings cannot contact PermissionStore"); g_object_unref (task); return NULL; }
++  if ((guint) kind >= G_N_ELEMENTS (contracts)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Unknown Settings permission domain"); g_object_unref (task); return NULL; } /* i18n: ignore */
++  if (g_getenv ("LUMA_SETTINGS_FIXTURE")) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture Settings cannot contact PermissionStore"); g_object_unref (task); return NULL; } /* i18n: ignore */
+   if (g_task_return_error_if_cancelled (task)) { g_object_unref (task); return NULL; }
+   Operation *op = g_new0 (Operation, 1); op->kind = kind; g_task_set_task_data (task, op, (GDestroyNotify) operation_free); return task;
+ }
+@@ -138,7 +139,7 @@ void cc_luma_permissions_set_async (GDBusConnection *connection, CcLumaPermissio
+   if (!task) return;
+   g_autofree char *expected = g_build_filename (g_get_user_data_dir (), "luma", "settings", "backups", NULL);
+   g_autofree char *actual = backup_dir && g_path_is_absolute (backup_dir) ? g_canonicalize_filename (backup_dir, NULL) : NULL;
+-  if (!app || !*app || g_strcmp0 (expected, actual)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Permission edits require an existing app and the documented Settings recovery store"); return; }
++  if (!app || !*app || g_strcmp0 (expected, actual)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Permission edits require an existing app and the documented Settings recovery store"); return; } /* i18n: ignore */
+   Operation *op = g_task_get_task_data (task); op->app = g_strdup (app); op->directory = g_strdup (actual); op->enabled = enabled;
+   g_task_run_in_thread (task, set_worker);
+ }
+diff --git a/shell/cc-luma-privacy.c b/shell/cc-luma-privacy.c
+index 45df25e..097498b 100644
+--- a/shell/cc-luma-privacy.c
++++ b/shell/cc-luma-privacy.c
+@@ -96,6 +96,6 @@ gboolean cc_luma_privacy_set (CcLumaFixture *model, const char *page,
+           cc_luma_fixture_get (model, key)) return cc_luma_fixture_set (model, key, value, error);
+     }
+   }
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid or cross-page Settings privacy preference");
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid or cross-page Settings privacy preference"); /* i18n: ignore */
+   return FALSE;
+ }
+diff --git a/shell/cc-luma-view-live-lock.c b/shell/cc-luma-view-live-lock.c
+index 8480b91..da2daab 100644
+--- a/shell/cc-luma-view-live-lock.c
++++ b/shell/cc-luma-view-live-lock.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
+ #include "cc-luma-screen-touch.h"
++#include <glib/gi18n.h>
+ 
+ struct _CcLumaLiveLock {
+   /* Screen lock, session idle, notifications; double tap to wake where
+@@ -26,7 +27,7 @@ CcLumaLiveLock *cc_luma_live_lock_new (CcLumaPreferences *lock,
+       (wake && (!CC_IS_LUMA_PREFERENCES (wake) || wake == lock || wake == session || wake == notifications)) ||
+       !backup || !g_path_is_absolute (backup)) {
+     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+-      "Live Screen lock requires dedicated native observers and a recovery directory outside fixture mode");
++      "Live Screen lock requires dedicated native observers and a recovery directory outside fixture mode"); /* i18n: ignore */
+     return NULL;
+   }
+   CcLumaLiveLock *self = g_new0 (CcLumaLiveLock, 1);
+@@ -100,7 +101,7 @@ void cc_luma_live_lock_edit (View *v, const char *key, GVariant *value)
+   gint owner = owner_key (key, &native);
+   if (owner < 0 || !cc_luma_live_lock_editable (self, key)) {
+     g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+-      "This native Screen lock preference is unavailable, locked or already being edited");
++      _("This native Screen lock preference is unavailable, locked or already being edited"));
+     cc_luma_view_report_error (v, error); cc_luma_view_queue_refresh (v); return;
+   }
+   self->write = g_cancellable_new (); LockWrite *write = g_new0 (LockWrite, 1);
+@@ -124,7 +125,7 @@ void cc_luma_live_lock_pick (View *v, const char *key, const char *value)
+    * menu item is a no-op; only an explicit standard selection edits it. */
+   if (allowed && g_str_equal (value, cc_luma_live_lock_text (v->live_lock, key))) return;
+   g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+-    "Invalid or cross-page native Screen lock selection");
++    "Invalid or cross-page native Screen lock selection"); /* i18n: ignore */
+   cc_luma_view_report_error (v, error);
+ }
+ static GtkWidget *duration (View *v, const char *key, const char * const *choices, guint seconds)
+@@ -136,7 +137,7 @@ static GtkWidget *duration (View *v, const char *key, const char * const *choice
+   for (guint i = 0; i < count; i++) g_ptr_array_add (items, g_strdup (choices[i]));
+   if (!known) {
+     g_ptr_array_add (items, g_strdup (current));
+-    g_ptr_array_add (items, g_strdup_printf ("%u seconds", seconds));
++    g_ptr_array_add (items, g_strdup_printf (ngettext ("%u second", "%u seconds", seconds), seconds));
+   }
+   g_ptr_array_add (items, NULL);
+   GtkWidget *picker = cc_luma_view_picker (v, key, (const char * const *) items->pdata);
+@@ -151,37 +152,37 @@ void cc_luma_live_lock_render (View *v)
+   g_autoptr(GVariant) notifications = cc_luma_preferences_dup_values (self->prefs[2]);
+   self->ready = FALSE;
+   if (!lock || !session || !notifications) {
+-    cc_luma_view_header (v, "Screen lock", "Loading…", NULL); return;
++    cc_luma_view_header (v, _("Screen lock"), _("Loading…"), NULL); return;
+   }
+   if (!g_variant_lookup (lock, "lock-enabled", "b", &self->automatic) ||
+       !g_variant_lookup (lock, "lock-delay", "u", &self->delay_seconds) ||
+       !g_variant_lookup (session, "idle-delay", "u", &self->idle_seconds) ||
+       !g_variant_lookup (notifications, "show-in-lock-screen", "b", &self->notifications)) {
+     g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+-      "Native Screen lock preferences have missing or incompatible fields");
+-    cc_luma_view_header (v, "Screen lock", error->message, NULL); cc_luma_view_report_error (v, error); return;
++      "Native Screen lock preferences have missing or incompatible fields"); /* i18n: ignore */
++    cc_luma_view_header (v, _("Screen lock"), error->message, NULL); cc_luma_view_report_error (v, error); return;
+   }
+   self->ready = TRUE; g_free (self->blank); g_free (self->delay);
+   self->blank = self->idle_seconds % 60 ? g_strdup_printf ("native:%u", self->idle_seconds) : g_strdup_printf ("%u", self->idle_seconds / 60);
+   self->delay = g_strdup_printf ("%u", self->delay_seconds);
+-  cc_luma_view_header (v, "Screen lock", self->automatic ? "Locks when the screen turns off" : "Locks only when you lock it", NULL);
++  cc_luma_view_header (v, _("Screen lock"), self->automatic ? _("Locks when the screen turns off") : _("Locks only when you lock it"), NULL);
+   GtkBox *rows = cc_luma_view_group (v, NULL);
+-  const char * const blanks[] = { "1", "1 minute", "2", "2 minutes", "3", "3 minutes", "5", "5 minutes", "8", "8 minutes", "10", "10 minutes", "15", "15 minutes", "0", "Never", NULL };
+-  const char * const delays[] = { "0", "Straight away", "30", "30 seconds", "60", "1 minute", "300", "5 minutes", NULL };
++  const char * const blanks[] = { "1", _("1 minute"), "2", _("2 minutes"), "3", _("3 minutes"), "5", _("5 minutes"), "8", _("8 minutes"), "10", _("10 minutes"), "15", _("15 minutes"), "0", _("Never"), NULL };
++  const char * const delays[] = { "0", _("Straight away"), "30", _("30 seconds"), "60", _("1 minute"), "300", _("5 minutes"), NULL };
+   /* The same anatomy as the fixture's p-lock: rPk and rSw rows. */
+   GtkWidget *blank = duration (v, "lock.blank", blanks, self->idle_seconds);
+   gtk_widget_add_css_class (blank, "cf-pk");
+-  cf_row (rows, NULL, "Turn the screen off after", NULL, blank, FALSE);
++  cf_row (rows, NULL, _("Turn the screen off after"), NULL, blank, FALSE);
+   /* Double tap to wake: where Mutter has the setting and a screen takes taps. */
+   g_autoptr(GVariant) wake = self->prefs[3] ? cc_luma_preferences_dup_values (self->prefs[3]) : NULL;
+   self->wake = FALSE;
+   if (wake && g_variant_lookup (wake, CC_LUMA_TOUCH_WAKE_KEY, "b", &self->wake) && cc_luma_view_screen_touch (v))
+-    cf_sw (v, rows, "lock.tapWake", "Double-tap to wake", "Tap the dark screen twice to turn it on", NULL);
+-  cf_sw (v, rows, "lock.auto", "Lock when the screen turns off", NULL, NULL);
++    cf_sw (v, rows, "lock.tapWake", _("Double-tap to wake"), _("Tap the dark screen twice to turn it on"), NULL);
++  cf_sw (v, rows, "lock.auto", _("Lock when the screen turns off"), NULL, NULL);
+   if (self->automatic) {
+     GtkWidget *delay = duration (v, "lock.delay", delays, self->delay_seconds);
+     gtk_widget_add_css_class (delay, "cf-pk");
+-    cf_row (rows, NULL, "Lock after", "Time to wake it without your password", delay, FALSE);
++    cf_row (rows, NULL, _("Lock after"), _("Time to wake it without your password"), delay, FALSE);
+   }
+-  cf_sw (v, rows, "lock.notes", "Notifications on the lock screen", NULL, NULL);
++  cf_sw (v, rows, "lock.notes", _("Notifications on the lock screen"), NULL, NULL);
+ }
+diff --git a/shell/cc-luma-view-live-permission.c b/shell/cc-luma-view-live-permission.c
+index 02e72be..83976a0 100644
+--- a/shell/cc-luma-view-live-permission.c
++++ b/shell/cc-luma-view-live-permission.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-rows.h"
+ #include "cc-luma-permissions.h"
+ #include "cc-luma-applications.h"
++#include <glib/gi18n.h>
+ 
+ #define STORE "org.freedesktop.impl.portal.PermissionStore"
+ struct _CcLumaLivePermission {
+@@ -34,7 +35,7 @@ CcLumaLivePermission *cc_luma_live_permission_new (CcLumaPreferences *prefs,
+   if (g_getenv ("LUMA_SETTINGS_FIXTURE") || !CC_IS_LUMA_PREFERENCES (prefs) ||
+       (connection && !G_IS_DBUS_CONNECTION (connection)) || (guint) kind > CC_LUMA_PERMISSION_LOCATION ||
+       !backup || !g_path_is_absolute (backup)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid live Settings permission binding outside fixture mode"); return NULL;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid live Settings permission binding outside fixture mode"); return NULL; /* i18n: ignore */
+   }
+   CcLumaLivePermission *self = g_new0 (CcLumaLivePermission, 1);
+   self->prefs = g_object_ref (prefs); self->kind = kind; self->backup = g_strdup (backup);
+@@ -117,7 +118,7 @@ static void bus_finished (GObject *source, GAsyncResult *result, gpointer data)
+     CcLumaLivePermission *self = v->live_permission;
+     if (self->bus_timeout) { g_source_remove (self->bus_timeout); self->bus_timeout = 0; }
+     if (connection && !g_cancellable_is_cancelled (self->lifetime)) { self->connection = g_object_ref (connection); connected (v); }
+-    else { self->read_done = TRUE; self->read_error = g_strdup (error ? error->message : "Permission bus connection timed out"); cc_luma_view_queue_refresh (v); }
++    else { self->read_done = TRUE; self->read_error = g_strdup (error ? error->message : _("Permission bus connection timed out")); cc_luma_view_queue_refresh (v); }
+   }
+   job_free (job);
+ }
+@@ -221,30 +222,30 @@ static void row_toggle (GtkSwitch *control)
+ void cc_luma_live_permission_render (View *v)
+ {
+   CcLumaLivePermission *self = v->live_permission;
+-  const char *title = self->kind == CC_LUMA_PERMISSION_CAMERA ? "Camera" : self->kind == CC_LUMA_PERMISSION_MICROPHONE ? "Microphone" : "Location";
++  const char *title = self->kind == CC_LUMA_PERMISSION_CAMERA ? _("Camera") : self->kind == CC_LUMA_PERMISSION_MICROPHONE ? _("Microphone") : _("Location");
+   g_autoptr(GVariant) values = cc_luma_preferences_dup_values (self->prefs);
+   gboolean native; self->ready = values && g_variant_lookup (values, native_master (self), "b", &native);
+   if (!self->ready) {
+-    if (!values) cc_luma_view_header (v, title, "Loading…", NULL);
++    if (!values) cc_luma_view_header (v, title, _("Loading…"), NULL);
+     else {
+-      g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Native permission preference has a missing or incompatible field");
++      g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Native permission preference has a missing or incompatible field"); /* i18n: ignore */
+       cc_luma_view_header (v, title, error->message, NULL); cc_luma_view_report_error (v, error);
+     }
+     return;
+   }
+   self->enabled = self->kind == CC_LUMA_PERMISSION_LOCATION ? native : !native;
+-  const char *subtitle = self->kind == CC_LUMA_PERMISSION_CAMERA ? self->enabled ? "Apps you allow can use the camera" : "No app can use the camera" :
+-    self->kind == CC_LUMA_PERMISSION_MICROPHONE ? self->enabled ? "Apps you allow can use the microphone" : "No app can use the microphone" :
+-    self->enabled ? "Apps you allow can see where you are" : "No app can see where you are";
++  const char *subtitle = self->kind == CC_LUMA_PERMISSION_CAMERA ? self->enabled ? _("Apps you allow can use the camera") : _("No app can use the camera") :
++    self->kind == CC_LUMA_PERMISSION_MICROPHONE ? self->enabled ? _("Apps you allow can use the microphone") : _("No app can use the microphone") :
++    self->enabled ? _("Apps you allow can see where you are") : _("No app can see where you are");
+   cc_luma_view_header (v, title, subtitle, master (self));
+   if (!self->enabled) return;
+   if (!self->snapshot) {
+-    gtk_box_append (v->body, cc_luma_view_label (self->read_error ? self->read_error : "Loading…", "body", TRUE)); return;
++    gtk_box_append (v->body, cc_luma_view_label (self->read_error ? self->read_error : _("Loading…"), "body", TRUE)); return;
+   }
+-  GtkBox *rows = cc_luma_view_group (v, "Apps that asked");
++  GtkBox *rows = cc_luma_view_group (v, _("Apps that asked"));
+   g_autoptr(GVariant) entries = g_variant_get_child_value (self->snapshot, 1);
+   if (!g_variant_n_children (entries)) {
+-    GtkWidget *empty = cc_luma_view_label ("No apps have asked for access yet", "body", TRUE);
++    GtkWidget *empty = cc_luma_view_label (_("No apps have asked for access yet"), "body", TRUE);
+     gtk_widget_set_name (empty, "cf-native-permission-empty");
+     gtk_box_append (rows, empty);
+     return;
+@@ -265,7 +266,7 @@ void cc_luma_live_permission_render (View *v)
+       if (g_ascii_string_to_unsigned (g_variant_get_string (stamp, NULL), 10, 0, G_MAXINT64, &seconds, NULL) && seconds) {
+         g_autoptr(GDateTime) time = g_date_time_new_from_unix_local (seconds);
+         g_autofree char *date = time ? g_date_time_format (time, "%x %X") : NULL;
+-        if (date) last_used = g_strdup_printf ("Last used %s", date);
++        if (date) last_used = g_strdup_printf (_("Last used %s"), date);
+       }
+     }
+     /* The same anatomy as the fixture's p-cam/p-mic/p-loc: an rSw row with the app's icon. */
+@@ -292,7 +293,7 @@ void cc_luma_live_permission_render (View *v)
+     g_object_set_data_full (G_OBJECT (control), "cf-native-app", g_strdup (id), g_free);
+     g_signal_connect_object (control, "notify::active", G_CALLBACK (app_changed), v->root, 0);
+     GtkWidget *row = g_object_new (GTK_TYPE_BUTTON, "accessible-role", GTK_ACCESSIBLE_ROLE_SWITCH, NULL);
+-    GtkWidget *inner = cf_row (NULL, lead, name, editable ? last_used : "Permission unavailable", control, FALSE);
++    GtkWidget *inner = cf_row (NULL, lead, name, editable ? last_used : _("Permission unavailable"), control, FALSE);
+     gtk_widget_remove_css_class (inner, "cf-row");
+     gtk_widget_add_css_class (row, "cf-row");
+     gtk_button_set_child (GTK_BUTTON (row), inner);
+diff --git a/shell/cc-luma-view-privacy.c b/shell/cc-luma-view-privacy.c
+index 88985cf..be50154 100644
+--- a/shell/cc-luma-view-privacy.c
++++ b/shell/cc-luma-view-privacy.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-rows.h"
+ #include "cc-luma-privacy.h"
+ #include "cc-luma-screen-touch.h"
++#include <glib/gi18n.h>
+ 
+ /* The rBt row's button: row > cf-c > button. */
+ static GtkWidget *row_button (GtkWidget *row)
+@@ -12,8 +13,8 @@ static GtkWidget *row_button (GtkWidget *row)
+ static gboolean live (View *v) { return v->model && cc_luma_fixture_is_live (v->model); }
+ static void facts (View *v)
+ {
+-  const char *titles[] = { "Disk encryption", "Secure Boot", "Firmware" };
+-  const char *values[] = { "On", "On", "Up to date" };
++  const char *titles[] = { "Disk encryption", "Secure Boot", "Firmware" }; /* i18n: ignore */
++  const char *values[] = { "On", "On", "Up to date" }; /* i18n: ignore */
+   GtkWidget *grid = gtk_grid_new ();
+   guint columns = v->phone ? 2 : 3;
+   gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
+@@ -37,29 +38,29 @@ static void facts (View *v)
+ }
+ static void privacy (View *v)
+ {
+-  g_autofree char *meta = g_strdup_printf ("Screen locks %s · location %s",
+-    cc_luma_view_flag (v, "lock.auto") ? "when it turns off" : "only when you lock it",
+-    cc_luma_view_flag (v, "loc") ? "on" : "off");
++  g_autofree char *meta = g_strdup_printf ("%s · %s",
++    cc_luma_view_flag (v, "lock.auto") ? _("Screen locks when it turns off") : _("Screen locks only when you lock it"),
++    cc_luma_view_flag (v, "loc") ? _("location on") : _("location off"));
+   const char *diag = cc_luma_view_text (v, "diag");
+-  cf_header (v, "Privacy & Security", meta, NULL);
++  cf_header (v, _("Privacy & Security"), meta, NULL);
+   /* Live: encryption, Secure Boot and firmware have no reader here yet. */
+   if (!live (v)) facts (v);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  cf_nv (v, rows, "p-lock", "Screen lock", "When the screen locks, and what shows on it", NULL, cf_lead_icon ("lock"));
+-  cf_nv (v, rows, "p-loc", "Location", "Apps that can see where you are", cc_luma_view_flag (v, "loc") ? "On" : "Off", cf_lead_icon ("map-pin"));
+-  cf_nv (v, rows, "p-cam", "Camera", NULL, cc_luma_view_flag (v, "cam") ? "On" : "Off", cf_lead_icon ("camera"));
+-  cf_nv (v, rows, "p-mic", "Microphone", NULL, cc_luma_view_flag (v, "mic") ? "On" : "Off", cf_lead_icon ("mic"));
++  cf_nv (v, rows, "p-lock", _("Screen lock"), _("When the screen locks, and what shows on it"), NULL, cf_lead_icon ("lock"));
++  cf_nv (v, rows, "p-loc", _("Location"), _("Apps that can see where you are"), cc_luma_view_flag (v, "loc") ? _("On") : _("Off"), cf_lead_icon ("map-pin"));
++  cf_nv (v, rows, "p-cam", _("Camera"), NULL, cc_luma_view_flag (v, "cam") ? _("On") : _("Off"), cf_lead_icon ("camera"));
++  cf_nv (v, rows, "p-mic", _("Microphone"), NULL, cc_luma_view_flag (v, "mic") ? _("On") : _("Off"), cf_lead_icon ("mic"));
+   rows = cf_group (v, NULL, NULL);
+-  cf_nv (v, rows, "p-files", "File history and trash", "Recent files, the trash and temporary files", NULL, cf_lead_icon ("history"));
++  cf_nv (v, rows, "p-files", _("File history and trash"), _("Recent files, the trash and temporary files"), NULL, cf_lead_icon ("history"));
+   /* Live: problem reports stay on GNOME's panel (v70's choice has no GNOME key). */
+   if (live (v))
+     {
+-      cf_nv (v, rows, "p-dev", "Device security", "Secure Boot, TPM and Thunderbolt", NULL, cf_lead_icon ("shield-check"));
++      cf_nv (v, rows, "p-dev", _("Device security"), _("Secure Boot, TPM and Thunderbolt"), NULL, cf_lead_icon ("shield-check"));
+       return;
+     }
+-  cf_nv (v, rows, "p-diag", "Problem reports", NULL,
+-    g_str_equal (diag, "never") ? "Off" : g_str_equal (diag, "ask") ? "Ask first" : "Automatic", cf_lead_icon ("triangle-alert"));
+-  cf_nv (v, rows, "p-dev", "Device security", "Encryption, Secure Boot and firmware", NULL, cf_lead_icon ("shield-check"));
++  cf_nv (v, rows, "p-diag", "Problem reports", NULL, /* i18n: ignore */
++    g_str_equal (diag, "never") ? "Off" : g_str_equal (diag, "ask") ? "Ask first" : "Automatic", cf_lead_icon ("triangle-alert")); /* i18n: ignore */
++  cf_nv (v, rows, "p-dev", _("Device security"), "Encryption, Secure Boot and firmware", NULL, cf_lead_icon ("shield-check")); /* i18n: ignore */
+ }
+ static void screen_touch_changed (CcLumaScreenTouch *touch, GtkWidget *root)
+ {
+@@ -77,18 +78,18 @@ gboolean cc_luma_view_screen_touch (View *v)
+ }
+ static void screen_lock (View *v)
+ {
+-  cf_header (v, "Screen lock", cc_luma_view_flag (v, "lock.auto") ? "Locks when the screen turns off" : "Locks only when you lock it", NULL);
++  cf_header (v, _("Screen lock"), cc_luma_view_flag (v, "lock.auto") ? _("Locks when the screen turns off") : _("Locks only when you lock it"), NULL);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  const char * const blank[] = { "1", "1 minute", "2", "2 minutes", "3", "3 minutes", "5", "5 minutes", "8", "8 minutes", "10", "10 minutes", "15", "15 minutes", "0", "Never", NULL };
+-  const char * const delay[] = { "0", "Straight away", "30", "30 seconds", "60", "1 minute", "300", "5 minutes", NULL };
+-  cf_pk (v, rows, "lock.blank", "Turn the screen off after", NULL, blank);
++  const char * const blank[] = { "1", _("1 minute"), "2", _("2 minutes"), "3", _("3 minutes"), "5", _("5 minutes"), "8", _("8 minutes"), "10", _("10 minutes"), "15", _("15 minutes"), "0", _("Never"), NULL };
++  const char * const delay[] = { "0", _("Straight away"), "30", _("30 seconds"), "60", _("1 minute"), "300", _("5 minutes"), NULL };
++  cf_pk (v, rows, "lock.blank", _("Turn the screen off after"), NULL, blank);
+   /* Published only where Mutter has double tap to wake (0060). */
+   JsonNode *wake = cc_luma_fixture_get (v->model, "lock.tapWake");
+   if (wake && JSON_NODE_HOLDS_VALUE (wake) && json_node_get_value_type (wake) == G_TYPE_BOOLEAN && cc_luma_view_screen_touch (v))
+-    cf_sw (v, rows, "lock.tapWake", "Double-tap to wake", "Tap the dark screen twice to turn it on", NULL);
+-  cf_sw (v, rows, "lock.auto", "Lock when the screen turns off", NULL, NULL);
+-  if (cc_luma_view_flag (v, "lock.auto")) cf_pk (v, rows, "lock.delay", "Lock after", "Time to wake it without your password", delay);
+-  cf_sw (v, rows, "lock.notes", "Notifications on the lock screen", NULL, NULL);
++    cf_sw (v, rows, "lock.tapWake", _("Double-tap to wake"), _("Tap the dark screen twice to turn it on"), NULL);
++  cf_sw (v, rows, "lock.auto", _("Lock when the screen turns off"), NULL, NULL);
++  if (cc_luma_view_flag (v, "lock.auto")) cf_pk (v, rows, "lock.delay", _("Lock after"), _("Time to wake it without your password"), delay);
++  cf_sw (v, rows, "lock.notes", _("Notifications on the lock screen"), NULL, NULL);
+ }
+ static void permissions (View *v)
+ {
+@@ -96,22 +97,22 @@ static void permissions (View *v)
+   const char *master = location ? "loc" : camera ? "cam" : "mic";
+   const char *prefix = location ? "appLoc" : camera ? "appCam" : "appMic";
+   gboolean enabled = cc_luma_view_flag (v, master);
+-  cf_header (v, location ? "Location" : camera ? "Camera" : "Microphone",
+-    location ? enabled ? "Worked out from nearby Wi‑Fi networks" : "No app can see where you are" :
+-    camera ? enabled ? "Apps you allow can use the camera" : "No app can use the camera" :
+-    enabled ? "Apps you allow can use the microphone" : "No app can use the microphone", cf_top_switch (v, master));
++  cf_header (v, location ? _("Location") : camera ? _("Camera") : _("Microphone"),
++    location ? enabled ? _("Worked out from nearby Wi‑Fi networks") : _("No app can see where you are") :
++    camera ? enabled ? _("Apps you allow can use the camera") : _("No app can use the camera") :
++    enabled ? _("Apps you allow can use the microphone") : _("No app can use the microphone"), cf_top_switch (v, master));
+   if (!enabled) return;
+   JsonNode *asked = cc_luma_fixture_get (v->model, prefix);
+   JsonObject *apps = asked && JSON_NODE_HOLDS_OBJECT (asked) ? json_node_get_object (asked) : NULL;
+   if (!apps || (live (v) && json_object_get_size (apps) == 0)) return;
+-  GtkBox *rows = cf_group (v, "Apps that asked", NULL);
++  GtkBox *rows = cf_group (v, _("Apps that asked"), NULL);
+   g_autoptr(GList) names = json_object_get_members (apps);
+   for (GList *name = names; name; name = name->next)
+     {
+       const char *id = name->data;
+       g_autofree char *key = g_strconcat (prefix, ".", id, NULL);
+       cf_sw (v, rows, key, cc_luma_fixture_app_name (v->model, id),
+-        !live (v) && location && g_str_equal (id, "maps") ? "Last used today" : NULL, cf_lead_image (v, id));
++        !live (v) && location && g_str_equal (id, "maps") ? "Last used today" : NULL, cf_lead_image (v, id)); /* i18n: ignore */
+     }
+ }
+ typedef struct { GWeakRef root; guint64 generation; char *method; char *message; } PrivacyCleanup;
+@@ -174,17 +175,17 @@ static void ask (View *v, const char *title, const char *body, const char *capti
+ }
+ static void clear_history (GtkButton *button, View *v)
+ {
+-  ask (v, "Clear recent files?", "The files stay where they are. Only the list is cleared.", "Clear", "Recent files cleared", NULL);
++  ask (v, _("Clear recent files?"), _("The files stay where they are. Only the list is cleared."), C_("Recent files", "Clear"), _("Recent files cleared"), NULL);
+ }
+ static void empty_trash (GtkButton *button, View *v)
+ {
+-  ask (v, "Empty the trash?", live (v) ? "Items in the trash will be permanently deleted. They can’t be brought back." : "214 items, 1.2 GB. They can’t be brought back.",
+-       "Empty trash", live (v) ? "Trash cleanup requested" : "Trash emptied", "EmptyTrash");
++  ask (v, _("Empty the trash?"), live (v) ? _("Items in the trash will be permanently deleted. They can’t be brought back.") : "214 items, 1.2 GB. They can’t be brought back.", /* i18n: ignore */
++       _("Empty trash"), live (v) ? _("Trash cleanup requested") : "Trash emptied", "EmptyTrash"); /* i18n: ignore */
+ }
+ static void clear_temp (GtkButton *button, View *v)
+ {
+-  ask (v, "Delete temporary files?", "Temporary files eligible for cleanup will be deleted. Your documents and application data are kept.",
+-       "Delete", live (v) ? "Temporary file cleanup requested" : "Temporary files deleted", "RemoveTempFiles");
++  ask (v, _("Delete temporary files?"), _("Temporary files eligible for cleanup will be deleted. Your documents and application data are kept."),
++       _("Delete"), live (v) ? _("Temporary file cleanup requested") : "Temporary files deleted", "RemoveTempFiles"); /* i18n: ignore */
+ }
+ static void command (View *v, GtkBox *rows, const char *name, const char *title, const char *hint,
+                      const char *caption, gboolean danger, GCallback callback)
+@@ -194,30 +195,30 @@ static void command (View *v, GtkBox *rows, const char *name, const char *title,
+ }
+ static void files (View *v)
+ {
+-  cf_header (v, "File history and trash", cc_luma_view_flag (v, "hist") ? "Remembering files you open" : "Not remembering files you open", NULL);
+-  GtkBox *rows = cf_group (v, "Recent files", NULL);
+-  const char * const history[] = { "1", "1 day", "7", "7 days", "30", "30 days", "forever", "Forever", NULL };
+-  const char * const age[] = { "1", "1 day", "7", "7 days", "30", "30 days", NULL };
+-  cf_sw (v, rows, "hist", "Remember files I open", "Shown in Recent and in search", NULL);
+-  if (cc_luma_view_flag (v, "hist")) cf_pk (v, rows, "histKeep", "Keep for", NULL, history);
+-  command (v, rows, "cf-clearhist", "Clear recent files", NULL, "Clear…", TRUE, G_CALLBACK (clear_history));
+-  rows = cf_group (v, "Trash and temporary files", NULL);
+-  cf_sw (v, rows, "trash", "Empty the trash on its own", NULL, NULL);
+-  cf_sw (v, rows, "temp", "Delete temporary files on their own", NULL, NULL);
+-  if (cc_luma_view_flag (v, "trash") || cc_luma_view_flag (v, "temp")) cf_pk (v, rows, "trashAge", "After", NULL, age);
+-  command (v, rows, "cf-emptytrash", "Empty the trash", live (v) ? NULL : "1.2 GB in 214 items", "Empty…", TRUE, G_CALLBACK (empty_trash));
+-  command (v, rows, "cf-cleartemp", "Delete temporary files", live (v) ? NULL : "380 MB", "Delete…", FALSE, G_CALLBACK (clear_temp));
++  cf_header (v, _("File history and trash"), cc_luma_view_flag (v, "hist") ? _("Remembering files you open") : _("Not remembering files you open"), NULL);
++  GtkBox *rows = cf_group (v, _("Recent files"), NULL);
++  const char * const history[] = { "1", _("1 day"), "7", _("7 days"), "30", _("30 days"), "forever", _("Forever"), NULL };
++  const char * const age[] = { "1", _("1 day"), "7", _("7 days"), "30", _("30 days"), NULL };
++  cf_sw (v, rows, "hist", _("Remember files I open"), _("Shown in Recent and in search"), NULL);
++  if (cc_luma_view_flag (v, "hist")) cf_pk (v, rows, "histKeep", _("Keep for"), NULL, history);
++  command (v, rows, "cf-clearhist", _("Clear recent files"), NULL, _("Clear…"), TRUE, G_CALLBACK (clear_history));
++  rows = cf_group (v, _("Trash and temporary files"), NULL);
++  cf_sw (v, rows, "trash", _("Empty the trash on its own"), NULL, NULL);
++  cf_sw (v, rows, "temp", _("Delete temporary files on their own"), NULL, NULL);
++  if (cc_luma_view_flag (v, "trash") || cc_luma_view_flag (v, "temp")) cf_pk (v, rows, "trashAge", C_("Trash", "After"), NULL, age);
++  command (v, rows, "cf-emptytrash", _("Empty the trash"), live (v) ? NULL : "1.2 GB in 214 items", _("Empty…"), TRUE, G_CALLBACK (empty_trash)); /* i18n: ignore */
++  command (v, rows, "cf-cleartemp", _("Delete temporary files"), live (v) ? NULL : "380 MB", _("Delete…"), FALSE, G_CALLBACK (clear_temp));
+   /* Fixture mode remains isolated. Live cleanup follows the native usage
+    * panel APIs, after confirmation, without replacing the Luma pane. */
+ }
+ static void diagnostics (View *v)
+ {
+-  cf_header (v, "Problem reports", "When an app crashes, a report can help the Luma team fix it", NULL);
++  cf_header (v, "Problem reports", "When an app crashes, a report can help the Luma team fix it", NULL); /* i18n: ignore */
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  const char *values[] = { "never", "ask", "auto" }, *titles[] = { "Don’t send", "Ask me each time", "Send automatically" };
++  const char *values[] = { "never", "ask", "auto" }, *titles[] = { "Don’t send", "Ask me each time", "Send automatically" }; /* i18n: ignore */
+   for (guint i = 0; i < G_N_ELEMENTS (values); i++)
+     {
+-      GtkWidget *row = cf_rd (v, rows, "diag", values[i], titles[i], i == 1 ? "You see what’s in it first" : NULL);
++      GtkWidget *row = cf_rd (v, rows, "diag", values[i], titles[i], i == 1 ? "You see what’s in it first" : NULL); /* i18n: ignore */
+       g_autofree char *name = g_strconcat ("cf-diag-", values[i], NULL);
+       gtk_widget_set_name (row, name);
+     }
+@@ -229,32 +230,32 @@ static void live_device (View *v)
+   JsonNode *hsi = cc_luma_fixture_get (v->model, "sec.hsi");
+   if (hsi && JSON_NODE_HOLDS_VALUE (hsi) && json_node_get_value_type (hsi) == G_TYPE_INT64) level = json_node_get_int (hsi);
+   else level = -1;
+-  g_autofree char *meta = level >= 0 ? g_strdup_printf ("Security level HSI %" G_GINT64_FORMAT, level)
+-                                     : g_strdup ("Firmware checks aren’t available on this device");
+-  cf_header (v, "Device security", meta, NULL);
++  g_autofree char *meta = level >= 0 ? g_strdup_printf (_("Security level HSI %d"), (int) level)
++                                     : g_strdup (_("Firmware checks aren’t available on this device"));
++  cf_header (v, _("Device security"), meta, NULL);
+   const char *sb = cc_luma_view_text (v, "sec.sb"), *tpm = cc_luma_view_text (v, "sec.tpm");
+   if (*sb || *tpm)
+     {
+       GtkBox *rows = cf_group (v, NULL, NULL);
+-      if (*sb) cf_vl (v, rows, "Secure Boot", sb, NULL, FALSE, NULL, cf_lead_icon ("shield-check"));
+-      if (*tpm) cf_vl (v, rows, "TPM", tpm, NULL, FALSE, NULL, cf_lead_icon ("cpu"));
++      if (*sb) cf_vl (v, rows, _("Secure Boot"), _(sb), NULL, FALSE, NULL, cf_lead_icon ("shield-check"));
++      if (*tpm) cf_vl (v, rows, "TPM", _(tpm), NULL, FALSE, NULL, cf_lead_icon ("cpu"));
+     }
+   if (!cc_luma_view_flag (v, "sec.bolt")) return;
+-  GtkBox *rows = cf_group (v, "Thunderbolt", NULL);
+-  cf_sw (v, rows, "tbolt", "Allow new Thunderbolt devices", "Devices you already use keep working", NULL);
++  GtkBox *rows = cf_group (v, _("Thunderbolt"), NULL);
++  cf_sw (v, rows, "tbolt", _("Allow new Thunderbolt devices"), _("Devices you already use keep working"), NULL);
+ }
+ static void device (View *v)
+ {
+   if (live (v)) { live_device (v); return; }
+-  cf_header (v, "Device security", "Every check passed", NULL);
++  cf_header (v, "Device security", "Every check passed", NULL); /* i18n: ignore */
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  const char *titles[] = { "Disk encryption", "Secure Boot", "TPM", "Firmware" };
+-  const char *values[] = { "On", "On", "Version 2.0", "Up to date" };
++  const char *titles[] = { "Disk encryption", "Secure Boot", "TPM", "Firmware" }; /* i18n: ignore */
++  const char *values[] = { "On", "On", "Version 2.0", "Up to date" }; /* i18n: ignore */
+   const char *icons[] = { "lock", "shield-check", "cpu", "refresh-cw" };
+   for (guint i = 0; i < G_N_ELEMENTS (titles); i++)
+     cf_vl (v, rows, titles[i], values[i], NULL, FALSE, NULL, cf_lead_icon (icons[i]));
+-  rows = cf_group (v, "Thunderbolt", NULL);
+-  cf_sw (v, rows, "tbolt", "Allow new Thunderbolt devices", "Devices you already use keep working", NULL);
++  rows = cf_group (v, "Thunderbolt", NULL); /* i18n: ignore */
++  cf_sw (v, rows, "tbolt", "Allow new Thunderbolt devices", "Devices you already use keep working", NULL); /* i18n: ignore */
+ }
+ void cc_luma_view_privacy_render (View *v)
+ {
