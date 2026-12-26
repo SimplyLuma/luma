@@ -980,7 +980,7 @@ class PhoneWindow(AppWindow):
         short.add_setter(page, "margin-bottom", 98 if phone else 88)
         short.add_setter(display, "height-request", 46)
         short.add_setter(match, "height-request", 22)
-        short.add_setter(body, "margin-top", 2)
+        short.add_setter(body, "margin-top", 0)
         short.add_setter(body, "orientation", Gtk.Orientation.HORIZONTAL)
         short.add_setter(body, "spacing", 32)
         short.add_setter(keys, "row-spacing", gap)
