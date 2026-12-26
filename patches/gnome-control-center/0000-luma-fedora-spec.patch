@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,208 @@
+@@ -28,14 +28,209 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -197,6 +197,7 @@
 +Patch1176:      0177-settings-remove-person-keeps-files.patch
 +Patch1177:      0178-lumaui-accounts-wellbeing-translatable.patch
 +Patch1178:      0179-settings-reset-asks-wellbeing-week.patch
++Patch1179:      0180-lumaui-sync-setup-translatable.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -210,7 +211,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +279,15 @@
+@@ -85,6 +280,15 @@
  %endif
  
  # Versioned library deps
@@ -226,7 +227,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +370,16 @@
+@@ -167,19 +371,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -251,7 +252,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +400,64 @@
+@@ -200,6 +401,64 @@
  
  %find_lang %{name} --all-name --with-gnome
  

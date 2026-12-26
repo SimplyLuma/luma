@@ -4159,3 +4159,230 @@ msgstr "Dotychczasowe hasło przestanie działać. Dopóki ta osoba nie zaloguje
 msgctxt "Password"
 msgid "Reset"
 msgstr "Zresetuj"
+
+#: shell/cc-luma-view-sync.c:18
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
+msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa będą jedynym sposobem na odzyskanie zsynchronizowanych danych. Przechowuj je w bezpiecznym miejscu."
+
+#: shell/cc-luma-view-sync.c:19
+msgid "A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them."
+msgstr "Usunięto urządzenie z synchronizacji, więc stare słowa już nie działają. Zapisz te nowe. Luma ich nie zna i nie może ich zresetować."
+
+#: shell/cc-luma-view-sync.c:20
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
+msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa będą jedynym sposobem na odzyskanie zsynchronizowanych danych. Luma ich nie zna i nie może ich zresetować."
+
+#: shell/cc-luma-view-sync.c:197
+msgctxt "Sync device"
+msgid "device"
+msgstr "bez nazwy"
+
+#: shell/cc-luma-view-sync.c:446
+msgid "Luma Connect Sync isn’t running as itself."
+msgstr "Nieprawidłowa usługa synchronizacji."
+
+#: shell/cc-luma-view-sync.c:628
+msgid "Recovery key, 24 words"
+msgstr "Klucz odzyskiwania, 24 słowa"
+
+#: shell/cc-luma-view-sync.c:635
+msgid "Luma Connect recovery key"
+msgstr "Klucz odzyskiwania Luma Connect"
+
+#: shell/cc-luma-view-sync.c:639
+msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back."
+msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa będą jedynym sposobem na odzyskanie zsynchronizowanych danych."
+
+#: shell/cc-luma-view-sync.c:663 shell/cc-luma-view-sync.c:815
+msgid "Save your recovery key"
+msgstr "Zapisz klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:664
+msgid "Luma recovery key.txt"
+msgstr "Klucz odzyskiwania Luma.txt"
+
+#: shell/cc-luma-view-sync.c:689
+msgid "Luma recovery key"
+msgstr "Klucz odzyskiwania Luma"
+
+#: shell/cc-luma-view-sync.c:813
+msgid "Your new recovery key"
+msgstr "Twój nowy klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:815
+msgid "STEP 1 OF 2"
+msgstr "KROK 1 Z 2"
+
+#: shell/cc-luma-view-sync.c:815
+msgid "Your recovery key"
+msgstr "Twój klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:819
+msgid "Save as a file…"
+msgstr "Zapisz jako plik…"
+
+#: shell/cc-luma-view-sync.c:822
+msgid "Print…"
+msgstr "Drukuj…"
+
+#: shell/cc-luma-view-sync.c:847
+msgid "I’ve saved my new recovery key and thrown away the old one"
+msgstr "Nowy klucz jest zapisany, a stary wyrzucony"
+
+#: shell/cc-luma-view-sync.c:847
+msgid "I’ve saved my recovery key somewhere safe"
+msgstr "Klucz jest zapisany w bezpiecznym miejscu"
+
+#: shell/cc-luma-view-sync.c:869
+msgid "Later"
+msgstr "Później"
+
+#: shell/cc-luma-view-sync.c:876
+msgid "Continue"
+msgstr "Dalej"
+
+#: shell/cc-luma-view-sync.c:885
+msgid "Check your recovery key"
+msgstr "Sprawdź klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:885
+msgid "STEP 2 OF 2"
+msgstr "KROK 2 Z 2"
+
+#: shell/cc-luma-view-sync.c:885
+msgid "Type these three words from your key, so we know it’s saved right."
+msgstr "Wpisz trzy słowa z klucza, aby potwierdzić, że jest dobrze zapisany."
+
+#: shell/cc-luma-view-sync.c:895
+#, c-format
+msgid "Word %d"
+msgstr "Słowo %d"
+
+#: shell/cc-luma-view-sync.c:910
+msgid "Back to the key"
+msgstr "Wróć do klucza"
+
+#: shell/cc-luma-view-sync.c:911
+msgid "Turn on Sync"
+msgstr "Włącz synchronizację"
+
+#: shell/cc-luma-view-sync.c:1065
+#, c-format
+msgid "One of your devices chose Not me, so this %s wasn’t added."
+msgstr "Prośbę odrzucono na innym Twoim urządzeniu, dlatego nie dodano urządzenia %s."
+
+#: shell/cc-luma-view-sync.c:1066
+#, c-format
+msgid "None of your devices answered, so this %s wasn’t added."
+msgstr "Żadne z Twoich urządzeń nie odpowiedziało, dlatego nie dodano urządzenia %s."
+
+#: shell/cc-luma-view-sync.c:1067
+msgid "Not approved"
+msgstr "Nie zatwierdzono"
+
+#: shell/cc-luma-view-sync.c:1069 shell/cc-luma-view-sync.c:1095
+#: shell/cc-luma-view-sync.c:1134
+msgid "Use recovery key instead"
+msgstr "Użyj klucza odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:1070
+msgid "Ask again"
+msgstr "Poproś ponownie"
+
+#: shell/cc-luma-view-sync.c:1076
+#, c-format
+msgid "Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
+msgstr "Ktoś może próbować dołączyć do Twoich urządzeń. Nie dodano urządzenia %s i niczego nie udostępniono. Jeśli nie była to Twoja prośba, zmień hasło do konta Luma."
+
+#: shell/cc-luma-view-sync.c:1078
+msgid "Stopped: the codes didn’t match"
+msgstr "Przerwano, bo kody się różnią"
+
+#: shell/cc-luma-view-sync.c:1081
+msgid "Change password…"
+msgstr "Zmień hasło…"
+
+#: shell/cc-luma-view-sync.c:1082
+msgid "Start again"
+msgstr "Zacznij od nowa"
+
+#: shell/cc-luma-view-sync.c:1088
+#, c-format
+msgid "This %s joins as soon as you approve it there. Keep this open."
+msgstr "Urządzenie %s dołączy, gdy tylko je tam zatwierdzisz. Nie zamykaj tego okna."
+
+#: shell/cc-luma-view-sync.c:1089
+msgid "Choose Approve on your other device"
+msgstr "Zatwierdź na drugim urządzeniu"
+
+#: shell/cc-luma-view-sync.c:1099
+#, c-format
+msgid "Approve this %s"
+msgstr "Zatwierdź urządzenie %s"
+
+#: shell/cc-luma-view-sync.c:1100
+msgid "Open Luma Connect on one of your other devices. It shows a code there too."
+msgstr "Otwórz Luma Connect na innym swoim urządzeniu. Tam też pojawi się kod."
+
+#: shell/cc-luma-view-sync.c:1118
+msgid "Does your other device show the same code?"
+msgstr "Czy na drugim urządzeniu jest ten sam kod?"
+
+#: shell/cc-luma-view-sync.c:1125
+msgid "It doesn’t match"
+msgstr "Kod jest inny"
+
+#: shell/cc-luma-view-sync.c:1126
+msgid "Same code"
+msgstr "Ten sam kod"
+
+#: shell/cc-luma-view-sync.c:1182
+#, c-format
+msgid "%u of 24 words"
+msgstr "Wpisane słowa: %u z 24"
+
+#: shell/cc-luma-view-sync.c:1191
+msgid "Type or paste the 24 words. Spaces and capitals don’t matter."
+msgstr "Wpisz lub wklej 24 słowa. Odstępy i wielkość liter nie mają znaczenia."
+
+#: shell/cc-luma-view-sync.c:1191
+msgid "Use your recovery key"
+msgstr "Użyj klucza odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:1196
+msgid "Recovery key"
+msgstr "Klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:1215
+msgid "Approve on a device instead"
+msgstr "Zatwierdź na innym urządzeniu"
+
+#: shell/cc-luma-view-sync.c:1216
+msgctxt "Sync"
+msgid "Join"
+msgstr "Dołącz"
+
+#: shell/cc-luma-view-sync.c:1546
+#, c-format
+msgid "Stop syncing this %s?"
+msgstr "Wyłączyć synchronizację urządzenia %s?"
+
+#: shell/cc-luma-view-sync.c:1548
+msgid "Everything on it stays. Your other devices keep syncing."
+msgstr "Wszystko na nim zostanie, a pozostałe urządzenia będą się dalej synchronizować."
+
+#: shell/cc-luma-view-sync.c:1548
+msgid "Stop syncing"
+msgstr "Wyłącz synchronizację"
+
+#: shell/cc-luma-view-sync.c:2070
+msgid "Replace your recovery key?"
+msgstr "Zastąpić klucz odzyskiwania?"
+
+#: shell/cc-luma-view-sync.c:2071
+msgid "Your devices keep syncing. The old words stop working, so write down the new ones."
+msgstr "Urządzenia będą się dalej synchronizować. Stare słowa przestaną działać, dlatego zapisz nowe."
+
+#: shell/cc-luma-view-sync.c:2073 shell/cc-luma-view-sync.c:2074
+msgid "Replace"
+msgstr "Zastąp"
