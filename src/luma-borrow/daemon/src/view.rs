@@ -31,6 +31,7 @@ pub enum Do {
     Password { request: u32, password: wire::Secret<1024> },
     /// Something is pulled out of Hop. No answer: nothing.
     DragOut(oneshot::Sender<wire::DragWindow>),
+    Held(oneshot::Sender<bool>),
     DragPicture { window: u64, answer: oneshot::Sender<Rgba> },
     DragBack { window: u64, moving: bool },
     Windows(oneshot::Sender<Vec<wire::Lendable>>),
@@ -276,6 +277,7 @@ struct Remote {
     line: &'static str,
     held: Held,
     lists: HashMap<u32, oneshot::Sender<Vec<wire::Lendable>>>,
+    looks: HashMap<u32, oneshot::Sender<bool>>,
     /// Asked for before there was a connection.
     first: Vec<Do>,
     asked: u32,
@@ -287,7 +289,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
     let (tx, mut views) = mpsc::channel(256);
     let device = to.borrow().device.clone();
     let mut r = Remote { hands: In::default(), resumes: HashMap::new(), around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
-                         input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good", held: Held::default(), lists: HashMap::new(), first: vec![], asked: 0, used: None };
+                         input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good", held: Held::default(), lists: HashMap::new(), looks: HashMap::new(), first: vec![], asked: 0, used: None };
     let mut pause = Duration::from_millis(500);
     loop {
         if r.idle() {
@@ -349,7 +351,7 @@ impl Remote {
 
     fn offline(&mut self, m: Do) {
         match m {
-            Do::DragOut(_) | Do::Windows(_) => self.first.push(m),
+            Do::DragOut(_) | Do::Held(_) | Do::Windows(_) => self.first.push(m),
             // What was in the hand went back when the line ended. Dropped: no answer.
             Do::DragPicture { .. } | Do::DragBack { .. } | Do::Placed { .. } | Do::Wake => {}
             Do::Borrow { request, session, window, force, size } => { self.wants.insert(request, Want { session, window, force, size, sent: false }); }
@@ -365,6 +367,7 @@ impl Remote {
         self.surfaces.clear();
         self.held = Held::default();
         self.lists.clear();
+        self.looks.clear();
         self.used = None;
         for v in self.views.values_mut() {
             if v.info.why != wire::Why::Asleep { v.info.why = wire::Why::Line; }
@@ -408,6 +411,7 @@ impl Remote {
                     }
                     // Before Granted too: Hop shows that screen already.
                     Control::DragWindow(w) => self.dragged(w),
+                    Control::HeldNow(h) => if let Some(a) = self.looks.remove(&h.request) { let _ = a.send(h.held); },
                     m if self.granted => { self.said(&mut lane, m).await?; if self.refocus() { let p = self.input.packet(false); let _ = conn.send_datagram(p); } }
                     _ => return Err(Problem::Protocol),
                 },
@@ -420,7 +424,7 @@ impl Remote {
                 p = pics.recv() => match p.unwrap() { Came::Pixels(head, data) => self.picture(head, data).await, Came::Drag(request, p) => self.drag_picture(request, p), Came::Broken => return Err(Problem::Protocol) },
                 m = rx.recv() => match m {
                     None => return Ok(()),
-                    Some(m @ (Do::DragOut(_) | Do::DragPicture { .. } | Do::DragBack { .. } | Do::Windows(_) | Do::Placed { .. } | Do::Wake)) => self.pull(&mut lane, m).await?,
+                    Some(m @ (Do::DragOut(_) | Do::Held(_) | Do::DragPicture { .. } | Do::DragBack { .. } | Do::Windows(_) | Do::Placed { .. } | Do::Wake)) => self.pull(&mut lane, m).await?,
                     Some(Do::Borrow { request, session, window, force, size }) => {
                         self.wants.insert(request, Want { session, window, force, size, sent: false });
                         if self.granted { self.wants(&mut lane).await?; } else if asked_password { self.failed(request, Problem::NeedPassword); }
@@ -478,6 +482,11 @@ impl Remote {
                 // The host lets go of the one before by itself.
                 self.held = Held { request: self.asked, answer: Some(answer), ..Default::default() };
                 lane.say(&Control::DragOut(wire::DragOut { request: self.asked })).await
+            }
+            Do::Held(answer) => {
+                self.asked += 1;
+                self.looks.insert(self.asked, answer);
+                lane.say(&Control::Held(wire::Held { request: self.asked })).await
             }
             Do::DragPicture { window, answer } => {
                 if window == 0 || window != self.held.window || self.held.failed { return Ok(()); }

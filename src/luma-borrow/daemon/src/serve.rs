@@ -81,7 +81,7 @@ async fn run(conn: &Conn, shared: &Arc<Shared>) -> Result<(), (Option<Lane>, End
 }
 
 /// Hello, then the password if it is needed. None: it only came to invite.
-async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane, drags: &Drags, dragged: &mut mpsc::UnboundedReceiver<wire::DragWindow>) -> Result<Option<Peer>, End> {
+async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane, drags: &Drags, dragged: &mut mpsc::UnboundedReceiver<Control>) -> Result<Option<Peer>, End> {
     let g = &shared.grants;
     let me = shared.me.borrow().clone();
     let hello = line::hello(&me.0, &me.1);
@@ -103,10 +103,11 @@ async fn greet(conn: &Conn, shared: &Arc<Shared>, lane: &mut Lane, drags: &Drags
         if !std::mem::replace(&mut asked, true) { lane.fail(0, Problem::NeedPassword).await?; }
         let m = tokio::select! {
             m = tokio::time::timeout_at(deadline, lane.next(true)) => m.map_err(|_| Problem::NeedPassword)??,
-            Some(w) = dragged.recv() => { if w.window != 0 { deadline = tokio::time::Instant::now() + PROVE; } lane.say(&Control::DragWindow(w)).await?; continue }
+            Some(m) = dragged.recv() => { deadline = tokio::time::Instant::now() + PROVE; lane.say(&m).await?; continue }
         };
         match m {
             Control::DragOut(d) => drags.out(d.request, peer),
+            Control::Held(h) => drags.is_held(h.request, peer),
             Control::DragBack(d) => drags.back(d.window, d.moving),
             Control::Goodbye(_) => return Ok(None),
             Control::Invite(i) => { invited(shared, lane, theirs.device.as_str(), &i).await?; }
@@ -207,7 +208,7 @@ impl<'a> Serve<'a> {
 
     async fn host(&self, m: ToHost) { let _ = self.shared.host.send(m).await; }
 
-    async fn run(mut self, lane: &mut Lane, mut dragged: mpsc::UnboundedReceiver<wire::DragWindow>) -> Result<(), End> {
+    async fn run(mut self, lane: &mut Lane, mut dragged: mpsc::UnboundedReceiver<Control>) -> Result<(), End> {
         let mut changed = self.shared.grants.changed();
         let mut from_host = self.from_host.take().unwrap();
         let mut line = Line::new(self.conn);
@@ -224,7 +225,7 @@ impl<'a> Serve<'a> {
                     if let Ok(Datagram::Input(p)) = Datagram::parse(&d) { self.input(p).await; }
                 }
                 m = from_host.recv() => self.from_host(lane, m.unwrap()).await?,
-                Some(w) = dragged.recv() => lane.say(&Control::DragWindow(w)).await?,
+                Some(m) = dragged.recv() => lane.say(&m).await?,
                 _ = tick.tick() => {
                     if line.lost() != self.waiting && self.may_show() { self.wait(line.lost().then_some(Why::Line)).await; }
                     self.pace().await;
@@ -277,6 +278,7 @@ impl<'a> Serve<'a> {
             Control::Hello(_) | Control::Prove(_) => return Err(Problem::Protocol),
             Control::Skipped(_) => {}
             Control::DragOut(d) => self.drags.out(d.request, self.peer),
+            Control::Held(h) => self.drags.is_held(h.request, self.peer),
             Control::DragBack(d) => self.drags.back(d.window, d.moving),
             // From here on it is about what runs on this computer.
             Control::GiveBack(_) | Control::PutAway(_) | Control::WindowClose(_) if self.waiting => self.host(ToHost::Do { conn: self.id, what: m }).await,

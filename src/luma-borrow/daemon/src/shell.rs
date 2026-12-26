@@ -93,14 +93,14 @@ pub struct Drags {
     grants: Arc<Grants>,
     conn: quinn::Connection,
     device: String,
-    say: mpsc::UnboundedSender<wire::DragWindow>,
+    say: mpsc::UnboundedSender<wire::Control>,
     held: Arc<Mutex<u64>>,
     /// One at a time; more are answered with nothing.
     one: Arc<Semaphore>,
 }
 
 impl Drags {
-    pub fn new(shell: Shell, grants: Arc<Grants>, conn: quinn::Connection, device: String) -> (Drags, mpsc::UnboundedReceiver<wire::DragWindow>) {
+    pub fn new(shell: Shell, grants: Arc<Grants>, conn: quinn::Connection, device: String) -> (Drags, mpsc::UnboundedReceiver<wire::Control>) {
         let (say, rx) = mpsc::unbounded_channel();
         (Drags { shell, grants, conn, device, say, held: Default::default(), one: Arc::new(Semaphore::new(1)) }, rx)
     }
@@ -112,7 +112,7 @@ impl Drags {
     }
 
     pub fn out(&self, request: u32, peer: Peer) {
-        let nothing = || { let _ = self.say.send(wire::DragWindow { request, scale120: 120, ..Default::default() }); };
+        let nothing = || { let _ = self.say.send(wire::Control::DragWindow(wire::DragWindow { request, scale120: 120, ..Default::default() })); };
         let Ok(turn) = self.one.clone().try_acquire_owned() else { return nothing() };
         self.end();
         let (shell, grants, conn, device, say, held) = (self.shell.clone(), self.grants.clone(), self.conn.clone(), self.device.clone(), self.say.clone(), self.held.clone());
@@ -121,7 +121,7 @@ impl Drags {
             let w = if Self::may(&shell, &grants, &peer, &device).await { shell.drag_out(&device, request).await } else { wire::DragWindow { request, scale120: 120, ..Default::default() } };
             let window = w.window;
             *held.lock().unwrap() = window;
-            if say.send(w).is_err() || conn.close_reason().is_some() { back(&shell, &held); return; }
+            if say.send(wire::Control::DragWindow(w)).is_err() || conn.close_reason().is_some() { back(&shell, &held); return; }
             if window == 0 { return; }
             let png = shell.picture(window).await;
             // It is asked again: the picture is what matters, and Hop may have ended.
@@ -132,6 +132,14 @@ impl Drags {
             let mut head = vec![wire::STREAM_PICTURE];
             wire::Wire::put(&wire::PictureStream { request, length: png.len() as u32 }, &mut head);
             if s.write_all(&head).await.is_ok() && s.write_all(&png).await.is_ok() && s.finish().is_ok() { let _ = s.stopped().await; }
+        });
+    }
+
+    pub fn is_held(&self, request: u32, peer: Peer) {
+        let (shell, grants, device, say) = (self.shell.clone(), self.grants.clone(), self.device.clone(), self.say.clone());
+        tokio::spawn(async move {
+            let held = Self::may(&shell, &grants, &peer, &device).await && shell.call("Held", &(device.as_str(),)).await.is_some_and(|m| m.body().deserialize::<bool>().unwrap_or(false));
+            let _ = say.send(wire::Control::HeldNow(wire::HeldNow { request, held }));
         });
     }
 

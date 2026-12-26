@@ -5,8 +5,8 @@
 <input id="i" autofocus placeholder="type here"><br><video id="v" src="film.webm" muted loop></video>
 <div id="t"></div>
 <script>
-let f = 0; const tick = () => { f++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+let f = 0, c = 0, w = 0, m = 0; addEventListener('mousedown', () => c++, true); addEventListener('wheel', () => w++, {capture: true, passive: true}); addEventListener('mousemove', () => m++, true); const tick = () => { f++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
 t.innerHTML = Array.from({length: 200}, (_, n) => `<p>${n + 1}. The quick brown fox jumps over the lazy dog, and the lines of this page move when it is scrolled.</p>`).join('');
 addEventListener('click', e => { if (e.target === v) v.paused ? v.play() : v.pause(); });
-setInterval(() => { document.title = `P y=${Math.round(scrollY)} f=${f} v=${v.currentTime.toFixed(1)} i=${i.value}`; }, 250);
+setInterval(() => { document.title = `P y=${Math.round(scrollY)} f=${f} v=${v.currentTime.toFixed(1)} c=${c} w=${w} m=${m} h=${document.hasFocus()} s=${document.visibilityState} i=${i.value}`; }, 250);
 </script>

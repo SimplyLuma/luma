@@ -17,6 +17,10 @@ id tester >/dev/null 2>&1 || useradd -m -u 1000 -G wheel tester
 echo 'tester:rig pass 1' | chpasswd
 mkdir -p ~tester/.local/share/applications
 for n in One Two Three Four; do printf '[Desktop Entry]\nType=Application\nName=Rig %s\nExec=true\n' $n > ~tester/.local/share/applications/org.projectluma.Rig$n.desktop; done
+# He signs in without a password, so nothing opens his keyring: one without a password is open, as a real person's is.
+mkdir -p ~tester/.local/share/keyrings; [ -f ~tester/.local/share/keyrings/rig ] || { rm -f ~tester/.local/share/keyrings/*
+  printf '[keyring]\ndisplay-name=login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > ~tester/.local/share/keyrings/login.keyring
+  printf login > ~tester/.local/share/keyrings/default; touch ~tester/.local/share/keyrings/rig; }
 chown -R tester: ~tester/.local
 mkdir -p ~tester/.config; echo yes > ~tester/.config/gnome-initial-setup-done; chown -R tester: ~tester/.config
 printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=tester\n' > /etc/gdm/custom.conf

@@ -193,6 +193,11 @@ impl Service {
         Ok(d)
     }
 
+    async fn held(&self, device: String, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
+        the_shell(bus, &h).await?;
+        Ok(self.answer(4, |a| Ask::To(device, Do::Held(a))).await.unwrap_or(false))
+    }
+
     async fn drag_picture(&self, device: String, window: u64, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] h: Header<'_>) -> fdo::Result<(u32, u32, Vec<u8>)> {
         the_shell(bus, &h).await?;
         self.answer(9, |answer| Ask::To(device, Do::DragPicture { window, answer })).await.ok_or_else(|| fdo::Error::Failed("no picture".into()))
