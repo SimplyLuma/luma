@@ -5045,10 +5045,6 @@ msgstr "Synchronizacja nie działa"
 msgid "The time service isn’t available"
 msgstr "Usługa czasu jest niedostępna"
 
-#: shell/cc-luma-live-datetime.c:140 shell/cc-luma-view-system.c:397
-msgid "Turn off automatic date and time before setting it manually"
-msgstr "Najpierw wyłącz automatyczny czas"
-
 #: shell/cc-luma-live-region.c:91
 msgctxt "Format"
 msgid "Metric"
@@ -5066,15 +5062,15 @@ msgstr "Letter"
 
 #: shell/cc-luma-live-region.c:288
 #, c-format
-msgid "%s isn’t a language this computer has"
-msgstr "Na tym komputerze nie ma języka %s"
+msgid "This computer doesn’t have %s"
+msgstr "Na tym komputerze nie ma %s"
 
 #: shell/cc-luma-live-region.c:294
 msgid "Formats are locked"
 msgstr "Formaty są zablokowane"
 
 #: shell/cc-luma-view-system.c:385
-msgid "Choose a valid date and time from 1970 onwards"
+msgid "Choose a date from 1970 onwards"
 msgstr "Wybierz datę nie wcześniejszą niż 1970 rok"
 
 #: shell/cc-luma-view-system.c:403
@@ -5276,3 +5272,11 @@ msgstr "Kalendarz"
 #: shell/cc-luma-view-system.c:1088
 msgid "Week numbers"
 msgstr "Numery tygodni"
+
+#: shell/cc-luma-view-system.c
+msgid "Your change takes effect the next time you sign in."
+msgstr "Zmiana zadziała po następnym zalogowaniu."
+
+#: shell/cc-luma-view-system.c
+msgid "Location is off in Privacy & Security"
+msgstr "Położenie jest wyłączone w Prywatności i bezpieczeństwie"

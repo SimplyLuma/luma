@@ -10,6 +10,12 @@ PATCHES = ROOT / "patches/gnome-control-center"
 # GNOME's own catalog has these
 GNOME = {"Date & Time", "Formats", "Minute", "Paper", "Region & Language"}
 CONTEXTS = {"Format", "Region"}
+# 0185 says these another way: too long for a message on a phone
+REPLACED = {
+    "%s isn’t a language this computer has",
+    "Choose a valid date and time from 1970 onwards",
+    "Turn off automatic date and time before setting it manually",
+}
 PAGES = {"shell/cc-luma-live-datetime.c", "shell/cc-luma-live-region.c"}
 SPEC = importlib.util.spec_from_file_location("check_strings", ROOT / "tools/i18n/check_strings.py")
 check = importlib.util.module_from_spec(SPEC)
@@ -20,8 +26,11 @@ class SettingsRegionAndTimePages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         patch = (PATCHES / "0184-lumaui-region-datetime-translatable.patch").read_text(encoding="utf-8")
-        cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
-        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
+        later = (PATCHES / "0185-settings-region-time-say-what-happens.patch").read_text(encoding="utf-8")
+        cls.later = "\n".join(line[1:] for line in later[:later.index("diff --git a/shell/test-")].splitlines()
+                              if re.match(r"\+(?!\+\+)", line))
+        cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line)) + "\n" + cls.later
+        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked} - REPLACED
 
     def test_every_text_is_marked(self):
         texts = [(text, marked) for _patch, _line, target, text, marked in
@@ -42,12 +51,13 @@ class SettingsRegionAndTimePages(unittest.TestCase):
         """An error is one line in a message at the bottom; about 43 letters fit at 360 px."""
         catalog = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
         errors = {text for line in self.added.splitlines() if "g_set_error" in line or "g_error_new" in line
-                  for text in re.findall(r'\b_\("([^"]+)"\)', line)}
+                  for text in re.findall(r'\b_\("([^"]+)"\)', line)} - REPLACED
         self.assertGreater(len(errors), 3)
         for text in errors:
             with self.subTest(text=text):
                 polish = re.search(rf'^msgid "{re.escape(text)}"\nmsgstr "(.+)"$', catalog, re.M)[1]
                 self.assertLessEqual(len(polish), 43)
+                self.assertLessEqual(len(text), 43)
 
     def test_every_text_of_the_two_pages_is_marked(self):
         """The rest of cc-luma-view-system.c is not converted yet, so only this patch's own lines are checked."""
@@ -57,6 +67,14 @@ class SettingsRegionAndTimePages(unittest.TestCase):
 
     def test_the_date_on_the_clock_can_be_reordered(self):
         self.assertIn('g_date_time_format (t, _("%A, %B %-d, %Y"))', self.added)
+
+    def test_the_names_in_a_date_follow_the_words(self):
+        """g_date_time_format() takes them from the formats: English words with Polish formats were half Polish."""
+        self.assertIn("newlocale (LC_TIME_MASK, words == pattern", self.later)
+        self.assertIn('dated (t, N_("%A, %B %-d, %Y"))', self.later)
+
+    def test_money_is_made_with_the_locales_characters(self):
+        self.assertIn("newlocale (mask | LC_CTYPE_MASK, id", self.later)
 
     def test_cities_come_from_the_time_zone_catalog(self):
         self.assertIn('dgettext (GETTEXT_PACKAGE "-timezones", zone)', self.added)
