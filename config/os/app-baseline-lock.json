@@ -15,7 +15,12 @@
         "x86_64": "251024c2150fd82fd9a90873dd244532b907614541c7ba1c5aa8008797329810"
       },
       "source_sha256": "effd391bf75caf7a78f0a783c3f36e348a7218c87bafb0570fa268cc6a0f97be",
-      "version": "0.2.10.43"
+      "version": "0.2.10.43",
+      "pending": {
+        "reason": "The phone address keeps its text while suggestions open (host release native59); the installed app works unchanged; rebuild and reseal with the next Viola release",
+        "expires": "2027-01-05",
+        "source_sha256": "66a509ccd6c8b6e10bc712c341c886b5280355fd84acbbc87ae75830bf259f53"
+      }
     },
     "io.luma.Monitor": {
       "commits": {
