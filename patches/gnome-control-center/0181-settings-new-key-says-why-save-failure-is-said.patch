@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 12:00:00 -0600
+Subject: [PATCH] Settings: the new recovery key says why, a failed save is said
+
+After Replace… the window with the new words said that a device was removed
+from Sync, though the person had asked for a new key and nothing was removed.
+It says so now. The other way round, removing the device that kept the key
+makes new words too, and the window showed them as "Your recovery key" without
+a word about the old ones; it is the window for a new key now, with its tick.
+
+A recovery key that couldn't be written to a file, or printed, went to the log
+only, so a person could tick "I've saved my recovery key" for a file that
+isn't there. There is a message now. Closing the window while its file dialog
+was open read the window's memory after it was freed.
+
+What Sync's service answers when it refuses (a wrong key, a removed device) began
+with "GDBus.Error:org.projectluma.ConnectSync1...."; only its words are shown.
+A long refusal under the 24 words wraps; it pushed the window past the edge of
+a phone. Under 400 px the 24 words stand closer together, so the window fits.
+---
+  shell/cc-luma-view-sync.c      | 61 +++++++++++++++++++++++++++++++++-----------
+  shell/luma-settings-system.css |  3 +++
+  shell/test-luma-connect-sync.c | 85 ++++++++++++++++++++++++++++++++++++++++++++++++++++++--------
+  3 files changed, 124 insertions(+), 25 deletions(-)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index b64951d..b0dd535 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -17,6 +17,7 @@
+ #define KEEP_NOTE "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device."
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
++#define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them.")
+ 
+ /* ── Small readers ─────────────────────────────────────────────────── */
+@@ -455,7 +456,7 @@ sync_call (const char *method, GVariant *args, const char *reply, GCancellable *
+ static GVariant *
+ finish (GObject *source, GAsyncResult *result, GError **error)
+ {
+-  if (G_IS_TASK (result)) return g_task_propagate_pointer (G_TASK (result), error);  /* refused before the call */
++  if (!source) return g_task_propagate_pointer (G_TASK (result), error);  /* refused before the call; a call's own result is a GTask too */
+   GVariant *reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, error);
+   if (!reply && error && *error) g_dbus_error_strip_remote_error (*error);
+   return reply;
+@@ -486,6 +487,7 @@ typedef struct {
+   char **words;             /* the 24 words (setup, show) */
+   int check[3];             /* 1-based positions to type back */
+   gboolean ticked, setup, finished, capture;
++  gboolean asked;           /* the new key: the person replaced it, no device was removed */
+   char *typed[3];
+   char *name;               /* this device's name */
+   /* join */
+@@ -603,17 +605,17 @@ act_left (GtkWidget *row, GtkWidget *b)
+ 
+ /* The 24 words, numbered, in a well: 4 columns, 3 on a phone. Not selectable. */
+ static GtkWidget *
+-words_grid (char **words, gboolean phone)
++words_grid (char **words, gboolean phone, gboolean tight)
+ {
+   GtkWidget *grid = gtk_grid_new ();
+-  int columns = phone ? 3 : 4, gap = luma_ui_tv_posture () ? 9 : 6;
++  int columns = phone ? 3 : 4, gap = luma_ui_tv_posture () ? 9 : tight ? 4 : 6;
+   gtk_widget_add_css_class (grid, "cs-words");
+   gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
+   gtk_grid_set_row_spacing (GTK_GRID (grid), gap);
+   gtk_grid_set_column_spacing (GTK_GRID (grid), gap);
+   for (guint i = 0; words && words[i]; i++)
+     {
+-      GtkWidget *cell = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (7));
++      GtkWidget *cell = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, tight ? 5 : TVPX (7));
+       g_autofree char *n = g_strdup_printf ("%u", i + 1);
+       GtkWidget *index = label (n, "cs-n");
+       gtk_label_set_xalign (GTK_LABEL (index), 1);
+@@ -640,9 +642,19 @@ words_text (char **words)
+   return g_string_free (out, FALSE);
+ }
+ 
++/* The key wasn't saved or printed: say so, or the person ticks "I've saved" for a file that isn't there. */
++static void
++not_kept (GtkWidget *root, const char *words)
++{
++  View *v = root ? g_object_get_data (G_OBJECT (root), "cf-view") : NULL;
++  g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, words);
++  if (v) cc_luma_view_report_error (v, error);
++}
++
+ static void
+ saved (GObject *source, GAsyncResult *result, gpointer data)
+ {
++  /* Closing the sheet cancels the dialog, so without a file the sheet may be gone: @s is only read with one. */
+   Sheet *s = data;
+   g_autoptr (GFile) file = gtk_file_dialog_save_finish (GTK_FILE_DIALOG (source), result, NULL);
+   if (file && s->words)
+@@ -650,10 +662,12 @@ saved (GObject *source, GAsyncResult *result, gpointer data)
+       g_autofree char *text = words_text (s->words);
+       g_autoptr (GError) error = NULL;
+       if (!g_file_replace_contents (file, text, strlen (text), NULL, FALSE, G_FILE_CREATE_PRIVATE, NULL, NULL, &error))
+-        g_warning ("Settings: recovery key file: %s", error->message);
++        {
++          g_warning ("Settings: recovery key file: %s", error->message);
++          not_kept (s->root, _("Couldn’t save your recovery key"));
++        }
+       memset (text, 0, strlen (text));
+     }
+-  if (s->root) g_object_unref (s->root);
+ }
+ 
+ static void
+@@ -662,7 +676,6 @@ save_clicked (GtkButton *b, Sheet *s)
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+   gtk_file_dialog_set_title (dialog, _("Save your recovery key"));
+   gtk_file_dialog_set_initial_name (dialog, _("Luma recovery key.txt"));
+-  g_object_ref (s->root);
+   gtk_file_dialog_save (dialog, window_of (s->card), s->cancel, saved, s);
+ }
+ 
+@@ -688,7 +701,13 @@ print_clicked (GtkButton *b, Sheet *s)
+   gtk_print_operation_set_n_pages (op, 1);
+   gtk_print_operation_set_job_name (op, _("Luma recovery key"));
+   g_signal_connect (op, "draw-page", G_CALLBACK (draw_page), s);
+-  gtk_print_operation_run (op, GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, window_of (s->card), NULL);
++  g_autoptr (GtkWidget) root = s->root ? g_object_ref (s->root) : NULL;
++  g_autoptr (GError) error = NULL;
++  if (gtk_print_operation_run (op, GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, window_of (s->card), &error) == GTK_PRINT_OPERATION_RESULT_ERROR)
++    {
++      g_warning ("Settings: recovery key print: %s", error ? error->message : "?");
++      not_kept (root, _("Couldn’t print your recovery key"));
++    }
+ }
+ 
+ static void
+@@ -810,10 +829,10 @@ draw_key (Sheet *s, gboolean phone)
+ {
+   gboolean show = s->step == SHEET_SHOW, fresh = s->step == SHEET_NEWKEY;
+   if (fresh)
+-    heading (s, NULL, "key-round", _("Your new recovery key"), _(KEY_WORDS_NEW));
++    heading (s, NULL, "key-round", _("Your new recovery key"), s->asked ? _(KEY_WORDS_ASKED) : _(KEY_WORDS_NEW));
+   else
+     heading (s, show ? NULL : _("STEP 1 OF 2"), "key-round", show ? _("Your recovery key") : _("Save your recovery key"), show ? _(KEY_WORDS_SHOW) : _(KEY_WORDS));
+-  gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone));
++  gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone, gtk_widget_has_css_class (s->card, "tight")));
+   GtkWidget *tools = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (6));
+   gtk_widget_add_css_class (tools, "cs-tools");
+   GtkWidget *save = luma_text_button_new (_("Save as a file…"), "download", "fill");
+@@ -1206,7 +1225,7 @@ draw_enter (Sheet *s)
+   gtk_widget_add_css_class (paste, "cs-paste-text");
+   gtk_box_append (GTK_BOX (well), paste);
+   gtk_box_append (GTK_BOX (s->card), well);
+-  s->error_label = label (s->error ? s->error : "", "cs-err");
++  s->error_label = wrap (label (s->error ? s->error : "", "cs-err"));
+   gtk_widget_set_visible (s->error_label, s->error != NULL);
+   gtk_box_append (GTK_BOX (s->card), s->error_label);
+   s->count = label (NULL, "cs-count");
+@@ -1262,6 +1281,8 @@ sheet_draw (Sheet *s)
+   memset (s->fields, 0, sizeof s->fields);
+   if (phone) gtk_widget_add_css_class (s->card, "phone"); else gtk_widget_remove_css_class (s->card, "phone");
+   if (luma_ui_tv_posture ()) gtk_widget_add_css_class (s->card, "tv");
++  if (phone && s->root && gtk_widget_get_width (s->root) < 400) gtk_widget_add_css_class (s->card, "tight");
++  else gtk_widget_remove_css_class (s->card, "tight");
+   switch (s->step)
+     {
+     case SHEET_KEY: case SHEET_SHOW: case SHEET_NEWKEY: draw_key (s, phone); break;
+@@ -1561,6 +1582,13 @@ new_key (JsonObject *st)
+   return g_strcmp0 (str (obj (st, "attention"), "reason"), "new_recovery_key") == 0;
+ }
+ 
++/* why: "asked" (Replace…, recovery-key --replace) or "removed" (the device that kept it went; older notices). */
++static gboolean
++asked_for (JsonObject *sync)
++{
++  return g_strcmp0 (str (obj (cc_luma_sync_state (sync), "attention"), "why"), "asked") == 0;
++}
++
+ static Look
+ look_for (JsonObject *sync, gint64 now)
+ {
+@@ -1584,8 +1612,7 @@ look_for (JsonObject *sync, gint64 now)
+   if (new_key (st))
+     {
+       look.icon = "key-round"; look.cls = "cs-warn"; look.title = "New recovery key";
+-      /* why: "asked" (Replace…, recovery-key --replace) or "removed" (the device that kept it went; older notices). */
+-      look.line = g_strdup (g_strcmp0 (str (obj (st, "attention"), "why"), "asked") == 0
++      look.line = g_strdup (asked_for (sync)
+                             ? "You made a new one, so your old words stopped working"
+                             : "A device was removed, so your old words stopped working");
+       return look;
+@@ -1925,12 +1952,12 @@ remove_done (GObject *source, GAsyncResult *result, gpointer data)
+   if (!reply && v) cc_luma_view_report_error (v, error);
+   if (reply)
+     {
+-      /* The removed device held the key: a new one replaces it; show it once. */
++      /* The removed device held the key: a new one replaces it, and the sheet says that the old words are dead. */
+       g_autofree char **words = NULL;
+       g_variant_get (reply, "(^a&s)", &words);
+       if (words && words[0])
+         {
+-          Sheet *s = sheet_new (root, SHEET_SHOW, NULL);
++          Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
+           s->words = g_strdupv ((char **) words);
+           sheet_present (s);
+         }
+@@ -2007,6 +2034,7 @@ revealed_new (GObject *source, GAsyncResult *result, gpointer data)
+       return;
+     }
+   Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
++  s->asked = v && asked_for (sync_of (v));
+   g_variant_get (reply, "(^as)", &s->words);
+   sheet_present (s);
+   g_object_unref (root);
+@@ -2020,6 +2048,7 @@ show_new_key_clicked (GtkButton *button, View *v)
+     {
+       Sheet *s = fixture_sheet (sync_of (v), v->root, SHEET_NEWKEY);
+       s->capture = FALSE;
++      s->asked = asked_for (sync_of (v));
+       sheet_present (s);
+       return;
+     }
+@@ -2042,6 +2071,7 @@ replaced (GObject *source, GAsyncResult *result, gpointer data)
+       return;
+     }
+   Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
++  s->asked = TRUE;
+   g_variant_get (reply, "(^as&s)", &s->words, NULL);
+   sheet_present (s);
+   if (v) cc_luma_view_queue_refresh (v);
+@@ -2057,6 +2087,7 @@ replace_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *r
+     {
+       Sheet *s = fixture_sheet (sync_of (v), v->root, SHEET_NEWKEY);
+       s->capture = FALSE;
++      s->asked = TRUE;
+       sheet_present (s);
+       return;
+     }
+diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
+index 65bfc07..72d020f 100644
+--- a/shell/luma-settings-system.css
++++ b/shell/luma-settings-system.css
+@@ -112,6 +112,9 @@ box.lumaui-dialog.cs-sheet.phone { min-width: 0; padding: 24px 20px 30px; border
+ /* sheet.html ?posture=phone: the words and fields sit a little higher than on the desktop. */
+ .cs-sheet.phone .cs-words { margin-top: 16px; }
+ .cs-sheet.phone .cs-ask { margin-top: 19px; }
++/* Under 400 px three columns of the longest words (eight letters) only fit with less air around them. */
++.cs-sheet.phone.tight .cs-words { padding-left: 8px; padding-right: 8px; }
++.cs-sheet.phone.tight .cs-cell { padding-left: 3px; padding-right: 3px; }
+ /* sheet.html ?posture=phone: the stacked actions keep their words at the start. */
+ .cs-sheet.phone .cs-acts button { padding-left: 12px; padding-right: 12px; }
+ /* TV: the desktop sheet at 1.5 times (sheet.html ?posture=tv zooms it), the remote's ring on Cancel or Not me. */
+diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
+index 36535ef..1ff4294 100644
+--- a/shell/test-luma-connect-sync.c
++++ b/shell/test-luma-connect-sync.c
+@@ -6,7 +6,8 @@
+  *   key; Continue waits for the tick; Cancel calls CancelSetup and leaves Sync
+  *   off; three typed words gate Turn on Sync, which calls FinishSetup and
+  *   SetEnabled; a category switch calls SetCategory; Replace… confirms, then
+- *   calls ReplaceRecoveryKey and shows the new words. */
++ *   calls ReplaceRecoveryKey and shows the new words. A new key says why there
++ *   is one; a refusal is in the service's own words. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-sync.h"
+ #include "cc-luma-view.h"
+@@ -79,8 +80,10 @@ static const char xml[] =
+   "<method name='GetJoin'><arg type='s' direction='out'/></method>"
+   "<method name='ConfirmJoin'><arg type='b' direction='in'/><arg type='s' direction='out'/></method>"
+   "<method name='CancelJoin'/>"
++  "<method name='JoinWithRecoveryKey'><arg type='s' direction='in'/></method>"
+   "<method name='ReplaceRecoveryKey'><arg type='as' direction='out'/><arg type='s' direction='out'/></method>"
+   "<method name='AcknowledgeRecoveryKey'/>"
++  "<method name='RemoveDevice'><arg type='s' direction='in'/><arg type='b' direction='in'/><arg type='as' direction='out'/></method>"
+   "<signal name='StateChanged'/>"
+   "</interface></node>";
+ 
+@@ -109,6 +112,13 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", json));
+       return;
+     }
++  if (g_str_equal (method, "ListDevices") && s->set_up && !s->member_off)
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)",
++        "[{\"device\":\"d1\",\"name\":\"Kiln\",\"class\":\"computer\",\"state\":\"member\",\"this_device\":true},"
++        "{\"device\":\"d2\",\"name\":\"Old laptop\",\"class\":\"computer\",\"state\":\"member\",\"this_device\":false}]"));
++      return;
++    }
+   if (g_str_equal (method, "ListApps") || g_str_equal (method, "ListDevices"))
+     {
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "[]"));
+@@ -129,6 +139,12 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(^as@s)", words, g_variant_new_string ("{\"epoch\":2,\"left_out\":[]}")));
+       return;
+     }
++  if (g_str_equal (method, "RemoveDevice"))
++    {
++      /* It held the recovery key, so there is a new one. */
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(^as)", words));
++      return;
++    }
+   if (g_str_equal (method, "BeginSetup"))
+     {
+       gint32 check[] = { 4, 13, 22 };
+@@ -154,6 +170,11 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+         : "{\"state\":\"tampered\",\"code\":\"\",\"join\":\"j2\",\"approvers\":[]}"));
+       return;
+     }
++  if (g_str_equal (method, "JoinWithRecoveryKey"))
++    {
++      g_dbus_method_invocation_return_dbus_error (invocation, "org.projectluma.ConnectSync1.WrongKey", "That key doesn't match this account");
++      return;
++    }
+   if (g_str_equal (method, "FinishSetup")) s->set_up = TRUE;
+   if (g_str_equal (method, "SetEnabled")) g_variant_get (parameters, "(b)", &s->enabled);
+   if (g_str_equal (method, "SetCategory"))
+@@ -230,6 +251,18 @@ entries (GtkWidget *root, GPtrArray *out)
+   for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w)) entries (w, out);
+ }
+ 
++static GtkWidget *
++text_view (GtkWidget *root)
++{
++  if (GTK_IS_TEXT_VIEW (root)) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    {
++      GtkWidget *found = text_view (w);
++      if (found) return found;
++    }
++  return NULL;
++}
++
+ static gboolean
+ main_on (GtkWidget *view)
+ {
+@@ -276,6 +309,16 @@ writer (CcLumaFixture *model, const char *key, JsonNode *value, gpointer state,
+   return cc_luma_adapter_sync.write (state, key, value, error);
+ }
+ 
++/* Some label under @root has @text in it. */
++static gboolean
++says (GtkWidget *root, const char *text)
++{
++  if (GTK_IS_LABEL (root) && gtk_widget_get_mapped (root) && strstr (gtk_label_get_text (GTK_LABEL (root)), text)) return TRUE;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    if (says (w, text)) return TRUE;
++  return FALSE;
++}
++
+ static void bus_child_setup (gpointer data) { prctl (PR_SET_PDEATHSIG, SIGTERM); }
+ 
+ static const char structure[] =
+@@ -402,6 +445,8 @@ test_live (void)
+   wait_call (&s, "ReplaceRecoveryKey");
+   card = sheet (window);
+   g_assert_nonnull (card);
++  g_assert_true (says (card, "You made a new recovery key"));
++  g_assert_false (says (card, "A device was removed"));
+   GtkWidget *done = button (card, "Done");
+   g_assert_nonnull (done);
+   g_assert_false (gtk_widget_get_sensitive (done));
+@@ -412,6 +457,22 @@ test_live (void)
+   WAIT_FOR (!named (window, "cs-sheet"));
+   g_assert_null (named (window, "cs-sheet"));
+ 
++  /* Removing the device that held the key makes a new one: the sheet says that the old words are dead, and why. */
++  g_ptr_array_set_size (s.calls, 0);
++  WAIT_FOR (named (view, "cs-device-d2"));
++  CLICK_UNTIL (button (named (view, "cs-device-d2"), "Remove…"), button_anywhere ("Remove"));
++  spin (300);
++  click (button_anywhere ("Remove"));
++  wait_call (&s, "RemoveDevice ('d2', false)");
++  card = sheet (window);
++  g_assert_nonnull (card);
++  g_assert_true (says (card, "Your new recovery key"));
++  g_assert_true (says (card, "A device was removed from Sync, so your old words no longer work."));
++  click (button (card, "Later"));
++  WAIT_FOR (!named (window, "cs-sheet"));
++  g_assert_null (named (window, "cs-sheet"));
++  spin (300);
++
+   /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
+   s.enabled = FALSE;
+   s.member_off = TRUE;
+@@ -440,21 +501,25 @@ test_live (void)
+   g_assert_nonnull (button (card, "Cancel"));
+   g_assert_null (button (card, "Same code"));
+ 
++  /* The recovery key instead: a refusal is in the service's words, without its D-Bus name. */
++  click (button (card, "Use recovery key instead"));
++  GtkWidget *text = text_view (card);
++  g_assert_nonnull (text);
++  g_autofree char *typed = g_strjoinv (" ", (char **) words);
++  gtk_text_buffer_set_text (gtk_text_view_get_buffer (GTK_TEXT_VIEW (text)), typed, -1);
++  g_assert_true (says (card, "24 of 24 words"));
++  click (button (card, "Join"));
++  wait_call (&s, "JoinWithRecoveryKey");
++  WAIT_FOR (says (card, "That key doesn't match this account"));
++  g_assert_true (says (card, "That key doesn't match this account"));
++  g_assert_false (says (card, "GDBus"));
++
+   gtk_window_destroy (GTK_WINDOW (window));
+   spin (100);
+   cc_luma_adapter_sync.stop (state);
+   g_ptr_array_unref (s.calls);
+ }
+ 
+-static gboolean
+-says (GtkWidget *root, const char *text)
+-{
+-  if (GTK_IS_LABEL (root) && gtk_widget_get_mapped (root) && g_str_equal (gtk_label_get_text (GTK_LABEL (root)), text)) return TRUE;
+-  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
+-    if (says (w, text)) return TRUE;
+-  return FALSE;
+-}
+-
+ /* Without a state from the service the page says why instead of ending under its header. */
+ static void
+ test_no_state (void)
+-- 
+2.52.0

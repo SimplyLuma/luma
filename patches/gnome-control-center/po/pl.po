@@ -4169,6 +4169,10 @@ msgid "A device was removed from Sync, so your old words no longer work. Save th
 msgstr "Usunięto urządzenie z synchronizacji, więc stare słowa już nie działają. Zapisz te nowe. Luma ich nie zna i nie może ich zresetować."
 
 #: shell/cc-luma-view-sync.c:20
+msgid "You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them."
+msgstr "Utworzono nowy klucz odzyskiwania, więc stare słowa już nie działają. Zapisz te nowe. Luma ich nie zna i nie może ich zresetować."
+
+#: shell/cc-luma-view-sync.c:21
 msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
 msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa będą jedynym sposobem na odzyskanie zsynchronizowanych danych. Luma ich nie zna i nie może ich zresetować."
 
@@ -4196,6 +4200,14 @@ msgstr "Jeśli stracisz wszystkie urządzenia, te 24 słowa będą jedynym sposo
 #: shell/cc-luma-view-sync.c:663 shell/cc-luma-view-sync.c:815
 msgid "Save your recovery key"
 msgstr "Zapisz klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:667
+msgid "Couldn’t save your recovery key"
+msgstr "Nie zapisano klucza odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:709
+msgid "Couldn’t print your recovery key"
+msgstr "Nie wydrukowano klucza odzyskiwania"
 
 #: shell/cc-luma-view-sync.c:664
 msgid "Luma recovery key.txt"
@@ -4251,7 +4263,7 @@ msgstr "KROK 2 Z 2"
 
 #: shell/cc-luma-view-sync.c:885
 msgid "Type these three words from your key, so we know it’s saved right."
-msgstr "Wpisz trzy słowa z klucza, aby potwierdzić, że jest dobrze zapisany."
+msgstr "Wpisz te trzy słowa z klucza, aby potwierdzić, że jest dobrze zapisany."
 
 #: shell/cc-luma-view-sync.c:895
 #, c-format
@@ -4373,7 +4385,7 @@ msgstr "Wszystko na nim zostanie, a pozostałe urządzenia będą się dalej syn
 
 #: shell/cc-luma-view-sync.c:1548
 msgid "Stop syncing"
-msgstr "Wyłącz synchronizację"
+msgstr "Wyłącz"
 
 #: shell/cc-luma-view-sync.c:2070
 msgid "Replace your recovery key?"
