@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 09:57+0100\n"
+"POT-Creation-Date: 2026-12-26 04:08-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1416,6 +1416,10 @@ msgstr ""
 msgid "Invalid sound setting"
 msgstr ""
 
+#: shell/cc-luma-view-app-permissions.c:924
+msgid "Apps that can use all your files"
+msgstr ""
+
 #: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
 msgid "Dark"
 msgstr ""
@@ -1490,7 +1494,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: shell/cc-luma-view-application-options.c:550
-#: shell/cc-luma-view-application-options.c:877
+#: shell/cc-luma-view-application-options.c:892
 msgid "Default apps"
 msgstr ""
 
@@ -1499,7 +1503,7 @@ msgid "Which app opens links, mail, music and photos"
 msgstr ""
 
 #: shell/cc-luma-view-application-options.c:551
-#: shell/cc-luma-view-application-options.c:894
+#: shell/cc-luma-view-application-options.c:909
 msgid "Removable media"
 msgstr ""
 
@@ -1534,131 +1538,131 @@ msgstr ""
 msgid "Depot is not available to manage this app"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:793
+#: shell/cc-luma-view-application-options.c:806
 msgctxt "App"
 msgid "Open"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:812
+#: shell/cc-luma-view-application-options.c:825
 msgid "Allowed to"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:824
+#: shell/cc-luma-view-application-options.c:837
 msgid "Documents and data"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:830
+#: shell/cc-luma-view-application-options.c:843
 msgctxt "Cache"
 msgid "Clear"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:830
+#: shell/cc-luma-view-application-options.c:843
 msgid "Clear cache"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:830
+#: shell/cc-luma-view-application-options.c:843
 msgid "It fills up again as you use the app"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:842
+#: shell/cc-luma-view-application-options.c:856
 #, c-format
 msgid "Uninstall %s"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:843
+#: shell/cc-luma-view-application-options.c:857
 msgid "Depot confirms removal and whether to keep its data"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:844
+#: shell/cc-luma-view-application-options.c:858
 msgid "Open Depot…"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:877
+#: shell/cc-luma-view-application-options.c:892
 msgid "Opens links, files and media"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:885
+#: shell/cc-luma-view-application-options.c:900
 msgctxt "Default app"
 msgid "Web"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:886
+#: shell/cc-luma-view-application-options.c:901
 msgctxt "Default app"
 msgid "Mail"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:887
+#: shell/cc-luma-view-application-options.c:902
 msgctxt "Default app"
 msgid "Calendar"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:888
+#: shell/cc-luma-view-application-options.c:903
 msgctxt "Default app"
 msgid "Music"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:889
+#: shell/cc-luma-view-application-options.c:904
 msgctxt "Default app"
 msgid "Video"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:890
+#: shell/cc-luma-view-application-options.c:905
 msgctxt "Default app"
 msgid "Photos"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:895
+#: shell/cc-luma-view-application-options.c:910
 msgid "Nothing opens on its own"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:895
+#: shell/cc-luma-view-application-options.c:910
 msgid "When you plug in a drive, phone or disc"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:897
+#: shell/cc-luma-view-application-options.c:912
 msgid "Never open anything on its own"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:900
-#: shell/cc-luma-view-application-options.c:901
-#: shell/cc-luma-view-application-options.c:902
-#: shell/cc-luma-view-application-options.c:903
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
 msgctxt "Removable media"
 msgid "Ask what to do"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:900
-#: shell/cc-luma-view-application-options.c:901
-#: shell/cc-luma-view-application-options.c:902
-#: shell/cc-luma-view-application-options.c:903
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
 msgctxt "Removable media"
 msgid "Do nothing"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:900
-#: shell/cc-luma-view-application-options.c:901
-#: shell/cc-luma-view-application-options.c:902
-#: shell/cc-luma-view-application-options.c:903
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
 msgctxt "Removable media"
 msgid "Open the folder"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:905
+#: shell/cc-luma-view-application-options.c:920
 msgctxt "Removable media"
 msgid "Music"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:906
+#: shell/cc-luma-view-application-options.c:921
 msgctxt "Removable media"
 msgid "Photos"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:907
+#: shell/cc-luma-view-application-options.c:922
 msgctxt "Removable media"
 msgid "Videos"
 msgstr ""
 
-#: shell/cc-luma-view-application-options.c:908
+#: shell/cc-luma-view-application-options.c:923
 msgctxt "Removable media"
 msgid "Software"
 msgstr ""
@@ -2753,6 +2757,14 @@ msgstr ""
 
 #: shell/cc-luma-view-keyboard.c:220
 msgid "See and change them"
+msgstr ""
+
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Apps that can draw above everything"
+msgstr ""
+
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Display over other apps"
 msgstr ""
 
 #: shell/cc-luma-view-mixer.c:261

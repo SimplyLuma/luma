@@ -2698,12 +2698,12 @@ msgstr "Ten program nie jest już zainstalowany"
 #: shell/cc-luma-view-application-options.c:642
 #, c-format
 msgid "Could not clear the app cache: %s"
-msgstr "Nie wyczyszczono pamięci podręcznej: %s"
+msgstr "Nie wyczyszczono: %s"
 
 #: shell/cc-luma-view-application-options.c:664
 #, c-format
 msgid "Could not open the app cache: %s"
-msgstr "Nie otwarto pamięci podręcznej: %s"
+msgstr "Nie otwarto folderu: %s"
 
 #: shell/cc-luma-view-application-options.c:681
 #: shell/cc-luma-view-application-options.c:691
@@ -2797,7 +2797,7 @@ msgstr "Nic nie otwiera się samo"
 
 #: shell/cc-luma-view-application-options.c:895
 msgid "When you plug in a drive, phone or disc"
-msgstr "Gdy podłączysz dysk lub telefon albo włożysz płytę"
+msgstr "Po podłączeniu dysku, telefonu lub płyty"
 
 #: shell/cc-luma-view-application-options.c:897
 msgid "Never open anything on its own"
@@ -2846,3 +2846,15 @@ msgstr "Filmy"
 msgctxt "Removable media"
 msgid "Software"
 msgstr "Oprogramowanie"
+
+#: shell/cc-luma-view-app-permissions.c:924
+msgid "Apps that can use all your files"
+msgstr "Programy z dostępem do wszystkich plików"
+
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Display over other apps"
+msgstr "Wyświetlanie nad innymi programami"
+
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Apps that can draw above everything"
+msgstr "Programy, które mogą rysować nad wszystkim"
