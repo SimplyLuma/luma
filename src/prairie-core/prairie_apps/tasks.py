@@ -98,8 +98,10 @@ class TasksWindow(AppWindow):
         self.island.append(self.scroll)
         self.empty_state = EmptyState('No tasks yet', 'Add a task below to get started.',
                                       icons.icon_name('check-check'))
-        self.empty_state.set_visible(False)
-        self.island.append(self.empty_state)
+        # The phone bar reserves space through the visible scroll view.
+        self.empty_scroll = ScrollView(self.empty_state)
+        self.empty_scroll.set_visible(False)
+        self.island.append(self.empty_scroll)
         self.host = ToastHost(self.island)
         self.center = named(ActionCenter(), "tk-bar").attach(self.host)
         self.details = named(DetailsPane("Task", on_close=self._details_closed), "tk-details-slot")
@@ -277,7 +279,7 @@ class TasksWindow(AppWindow):
     def _main(self):
         clear(self.page)
         self.scroll.set_visible(True)
-        self.empty_state.set_visible(False)
+        self.empty_scroll.set_visible(False)
         source = self.source_list(self.view)
         title = source["n"] if source else next((n for k, n, _ in VIEWS if k == self.view), "Tasks")
         heading = line(14)
@@ -320,11 +322,11 @@ class TasksWindow(AppWindow):
             self.empty_state.set_text('No matching tasks' if self.query else 'All clear' if self.view == 'today' and self.data['tasks'] else 'No tasks yet',
                 'Try a different search.' if self.query else 'Add a task below to get started.')
             self.scroll.set_visible(False)
-            self.empty_state.set_visible(True)
+            self.empty_scroll.set_visible(True)
         planned = plan_tasks(self.data["tasks"]) if self.view == "today" else []
         if planned:
             self.scroll.set_visible(True)
-            self.empty_state.set_visible(False)
+            self.empty_scroll.set_visible(False)
             # v71 (changelog "Tasks: Plan my day", and v71's desktop Today as it opens): "Plan my day.
             # 6 things could fit today. Swipe through them." The deck works with a pointer and its buttons too.
             card = named(PlanButton(len(planned), self._plan_open), "tk-plan-day")
