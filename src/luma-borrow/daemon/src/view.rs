@@ -46,7 +46,7 @@ pub type Rect = (i32, i32, i32, i32);
 pub type Rgba = (u32, u32, Vec<u8>);
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Info { pub id: SessionId, pub app_id: String, pub title: String, pub state: wire::State, pub line: &'static str, pub pid: u32, pub request: u32, pub why: wire::Why }
+pub struct Info { pub id: SessionId, pub app_id: String, pub title: String, pub state: wire::State, pub line: &'static str, pub pid: u32, pub request: u32, pub why: wire::Why, pub asking: bool }
 
 pub enum Said { Sessions(String, Vec<Info>), Failed(u32, Problem), Unreachable(u32) }
 
@@ -112,6 +112,8 @@ struct View {
     awake: bool,
     fd: Arc<AsyncFd<OwnedFd>>,
     windows: HashSet<u32>,
+    /// In front of these the other computer asks something.
+    asking: HashSet<u32>,
     info: Info,
     /// Killed with this.
     _child: tokio::process::Child,
@@ -156,7 +158,7 @@ impl View {
             }
             let _ = from.send((id, None)).await;
         });
-        Ok(View { awake: false, fd, windows: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid, request, why: Default::default() }, _child: child })
+        Ok(View { awake: false, fd, windows: HashSet::new(), asking: HashSet::new(), info: Info { id, app_id: String::new(), title: String::new(), state: wire::State::Shown, line: "good", pid, request, why: Default::default(), asking: false }, _child: child })
     }
 
     /// A view that doesn't read for ten seconds is gone.
@@ -337,7 +339,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
 
 impl Remote {
     fn tell(&self) {
-        let v = self.views.values().map(|v| Info { line: self.line, ..v.info.clone() }).collect();
+        let v = self.views.values().map(|v| Info { line: self.line, asking: !v.asking.is_empty() && v.info.state == wire::State::Shown, ..v.info.clone() }).collect();
         let _ = self.around.said.send(Said::Sessions(self.device.clone(), v));
     }
     fn failed(&self, request: u32, p: Problem) { let _ = self.around.said.send(Said::Failed(request, p)); }
@@ -559,6 +561,8 @@ impl Remote {
                 if !v.windows.contains(&w.window) && (self.windows.contains_key(&w.window) || self.windows.len() >= MAX_WINDOWS) { return Err(Problem::Protocol); }
                 let new = v.windows.insert(w.window);
                 v.awake |= !new;
+                // It is said again if it still is so.
+                v.asking.remove(&w.window);
                 self.windows.insert(w.window, w.session);
                 if w.kind == wire::Kind::Toplevel && v.info.app_id.is_empty() || w.parent == 0 { (v.info.app_id, v.info.title) = (w.app_id.as_str().into(), w.title.as_str().into()); }
                 // After a break the host opens everything again; the view has kept its windows.
@@ -571,11 +575,16 @@ impl Remote {
             m => {
                 let window = match &m {
                     Control::WindowTitle(w) => w.window, Control::WindowLimits(w) => w.window, Control::WindowAsk(w) => w.window, Control::WindowClosed(w) => w.window,
-                    Control::WindowState(w) => w.window, Control::TextInput(w) => w.window, Control::WindowAwake(w) => w.window, _ => return Err(Problem::Protocol),
+                    Control::WindowState(w) => w.window, Control::TextInput(w) => w.window, Control::WindowAwake(w) => w.window, Control::WindowAsking(w) => w.window, _ => return Err(Problem::Protocol),
                 };
                 // A window of a session that was just put away.
                 let Some(id) = self.windows.get(&window).copied() else { return Ok(()) };
                 let v = self.views.get_mut(&id).unwrap();
+                // The Shell says it, on the window's tab; the view has no words.
+                if let Control::WindowAsking(a) = &m {
+                    if if a.asking { v.asking.insert(window) } else { v.asking.remove(&window) } { self.tell(); }
+                    return Ok(());
+                }
                 v.control(&m).await;
                 match m {
                     Control::WindowState(s) => {
@@ -586,7 +595,7 @@ impl Remote {
                         for (head, data) in std::mem::take(&mut self.early) { self.picture(head, data).await; }
                     }
                     Control::WindowTitle(t) => { v.info.title = t.title.as_str().into(); self.tell(); }
-                    Control::WindowClosed(_) => { v.windows.remove(&window); self.windows.remove(&window); }
+                    Control::WindowClosed(_) => { v.windows.remove(&window); self.windows.remove(&window); if v.asking.remove(&window) { self.tell(); } }
                     _ => {}
                 }
             }

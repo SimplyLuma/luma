@@ -31,6 +31,7 @@ pub enum Ask {
     /// For the connection to that device.
     To(String, Do),
     Session(SessionId, Do),
+    Asking { window: u64, asking: bool },
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -43,14 +44,14 @@ pub struct Shown {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Row { pub id: SessionId, pub device: String, pub name: String, pub borrowed: bool, pub app_id: String, pub title: String, pub state: State, pub windows: Vec<u64>, pub line: &'static str, pub pid: u32, pub request: u32, pub why: wire::Why }
+pub struct Row { pub id: SessionId, pub device: String, pub name: String, pub borrowed: bool, pub app_id: String, pub title: String, pub state: State, pub windows: Vec<u64>, pub line: &'static str, pub pid: u32, pub request: u32, pub why: wire::Why, pub asking: bool }
 
 impl Row {
     pub fn dict(&self) -> Dict {
         let state = match self.state { State::Here => "here", State::Shown => "shown", State::Waiting => "waiting", State::Ended => "ended" };
         let why = match self.why { _ if self.state != State::Waiting => "", wire::Why::Asleep => "asleep", wire::Why::Locked => "locked", wire::Why::PutAway => "put-away", _ => "line" };
         HashMap::from([("session", v(hex(&self.id))), ("device", v(self.device.as_str())), ("name", v(self.name.as_str())), ("direction", v(if self.borrowed { "borrowed" } else { "lent" })),
-            ("app_id", v(self.app_id.as_str())), ("title", v(self.title.as_str())), ("state", v(state)), ("windows", v(self.windows.clone())), ("line", v(self.line)), ("engine", v("luma")), ("pid", v(self.pid)), ("request", v(self.request)), ("why", v(why))]
+            ("app_id", v(self.app_id.as_str())), ("title", v(self.title.as_str())), ("state", v(state)), ("windows", v(self.windows.clone())), ("line", v(self.line)), ("engine", v("luma")), ("pid", v(self.pid)), ("request", v(self.request)), ("why", v(why)), ("asking", v(self.asking))]
             .map(|(k, v)| (k.to_owned(), v)))
     }
 }
@@ -213,6 +214,12 @@ impl Service {
         the_shell(bus, &h).await?;
         let session = self::session(&session)?;
         let _ = self.ask.send(Ask::Session(session, Do::Placed { session, window, frame, area })).await;
+        Ok(())
+    }
+
+    async fn asking(&self, window: u64, asking: bool, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        the_shell(bus, &h).await?;
+        let _ = self.ask.send(Ask::Asking { window, asking }).await;
         Ok(())
     }
 

@@ -315,6 +315,7 @@ impl Main {
                 match to { Some(r) => { let _ = r.1.try_send(view::Do::Password { request, password }); } None => emit(bus, request, "not-found").await }
             }
             // Without a place to send it to the answer is dropped, and that is an answer.
+            Ask::Asking { window, asking } => { let _ = self.host.send(host::ToHost::Asking { window, asking }).await; }
             Ask::To(device, what) => { let _ = self.to(&device, what); }
             Ask::Session(id, what) => if let Some(d) = self.whose(&id) { let _ = self.to(&d, what); },
             Ask::Allow { allowed, done } => { let stored = self.store(allowed).is_ok(); self.allow(allowed).await; let _ = done.send(stored); }
@@ -325,8 +326,8 @@ impl Main {
     fn shown(&self) -> bus::Shown {
         let name = |d: &str| self.offers.get(d).map(|o| o.name.clone()).unwrap_or_default();
         let lent = self.lent.borrow().iter().map(|i| bus::Row { id: i.id, device: i.device.clone(), name: name(&i.device), borrowed: false, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: i.windows.clone(), line: "good", pid: 0,
-            request: self.sent.iter().rev().find(|s| s.1 == i.device && i.windows.contains(&s.2)).map_or(0, |s| s.0), why: i.why }).collect::<Vec<_>>();
-        let borrowed = self.borrowed.iter().flat_map(|(d, v)| v.iter().map(move |i| (d, i))).map(|(d, i)| bus::Row { id: i.id, device: d.clone(), name: name(d), borrowed: true, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: vec![], line: i.line, pid: i.pid, request: i.request, why: i.why });
+            request: self.sent.iter().rev().find(|s| s.1 == i.device && i.windows.contains(&s.2)).map_or(0, |s| s.0), why: i.why, asking: false }).collect::<Vec<_>>();
+        let borrowed = self.borrowed.iter().flat_map(|(d, v)| v.iter().map(move |i| (d, i))).map(|(d, i)| bus::Row { id: i.id, device: d.clone(), name: name(d), borrowed: true, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: vec![], line: i.line, pid: i.pid, request: i.request, why: i.why, asking: i.asking });
         let devices = self.grants.devices().into_iter().map(|(d, granted)| { let o = self.offers.get(&d); (d.clone(), name(&d), o.map(|o| o.class.clone()).unwrap_or_default(), o.is_some(), granted) }).collect();
         bus::Shown { available: true, allowed: self.allowed, sessions: lent.into_iter().chain(borrowed).collect(), devices }
     }

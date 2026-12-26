@@ -58,6 +58,8 @@ pub enum ToHost {
     Gone { conn: ConnId },
     /// From this computer: Bring back. None: everything.
     Return { session: Option<SessionId> },
+    /// The Shell of this computer asks something for the application of this window (MetaWindow id), or no longer.
+    Asking { window: u64, asking: bool },
     /// This computer goes to sleep; the viewers hear it before the line ends. None: it is awake again.
     Sleep(Option<tokio::sync::oneshot::Sender<()>>),
 }
@@ -118,6 +120,10 @@ struct Window {
     open: bool,
     /// It was sent to a viewer once.
     known: bool,
+    /// The viewer's screen stays on.
+    awake: bool,
+    /// This computer asks something in front of it: Mutter says so of a window, the Shell of its own dialogs.
+    asks: (bool, bool),
     surfaces: HashSet<u32>,
 }
 
@@ -277,6 +283,7 @@ impl Host {
                     self.sessions.get_mut(&id).unwrap().conn = None;
                 }
             }
+            ToHost::Asking { window, asking } => for n in self.windows.iter().filter(|(_, w)| w.native == window).map(|(n, _)| *n).collect::<Vec<_>>() { self.asks(n, |a| a.1 = asking); },
             ToHost::Return { session: Some(id) } => self.end(&id, true),
             ToHost::Return { session: None } => for id in self.sessions.keys().copied().collect::<Vec<_>>() { self.end(&id, true); },
         }
@@ -357,6 +364,15 @@ impl Host {
         s.output.destroy();
         let state = if back { wire::State::Here } else { wire::State::Ended };
         self.say(s.conn, FromHost::Say(Control::SessionState(wire::SessionState { session: *id, state, ..Default::default() })));
+    }
+
+    fn asks(&mut self, n: u32, set: impl FnOnce(&mut (bool, bool))) {
+        let Some(w) = self.windows.get_mut(&n) else { return };
+        let before = w.asks.0 || w.asks.1;
+        set(&mut w.asks);
+        let asking = w.asks.0 || w.asks.1;
+        let (open, session) = (w.open, w.session);
+        if asking != before && open { self.say(self.sessions.get(&session).and_then(|s| s.conn), FromHost::Say(Control::WindowAsking(wire::WindowAsking { window: n, asking }))); }
     }
 
     fn drop_window(&mut self, n: u32, conn: Option<ConnId>) {
@@ -512,7 +528,7 @@ impl Dispatch<wl_output::LumaBorrowOutputV1, u32> for Host {
                 if kind == wire::Kind::Toplevel { window.set_work_area(-ANYWHERE, -ANYWHERE, 2 * ANYWHERE, 2 * ANYWHERE); }
                 let w = *window.data::<u32>().unwrap();
                 let parent = parent.and_then(|p| p.data::<u32>().copied()).unwrap_or(0);
-                h.windows.insert(w, Window { proxy: window, session: id, native, kind, parent, app_id: String::new(), title: String::new(), limits: None, open: false, known: false, surfaces: HashSet::new() });
+                h.windows.insert(w, Window { proxy: window, session: id, native, kind, parent, app_id: String::new(), title: String::new(), limits: None, open: false, known: false, awake: false, asks: (false, false), surfaces: HashSet::new() });
                 let s = h.sessions.get_mut(&id).unwrap();
                 if s.first == native {
                     if let Some(request) = s.asked.take() {
@@ -571,9 +587,11 @@ impl Dispatch<wl_window::LumaBorrowWindowV1, u32> for Host {
                 if !open {
                     (w.open, w.known) = (true, true);
                     let m = Control::WindowOpen(wire::WindowOpen { session: id, viewer: 0, window: *n, kind: w.kind, parent: w.parent, app_id: Text::new(&w.app_id), title: Text::new(&w.title) });
-                    let l = w.limits.map(|l| limits(*n, l));
+                    // What was said while nobody was told.
+                    let also = [w.limits.map(|l| limits(*n, l)), w.awake.then_some(Control::WindowAwake(wire::WindowAwake { window: *n, awake: true })),
+                        (w.asks.0 || w.asks.1).then_some(Control::WindowAsking(wire::WindowAsking { window: *n, asking: true }))];
                     h.say(conn, FromHost::Say(m));
-                    if let Some(l) = l { h.say(conn, FromHost::Say(l)); }
+                    for m in also.into_iter().flatten() { h.say(conn, FromHost::Say(m)); }
                 }
                 let mut new = Vec::new();
                 let mut list: Vec<(u32, wire::Surface)> = Vec::new();
@@ -587,7 +605,8 @@ impl Dispatch<wl_window::LumaBorrowWindowV1, u32> for Host {
                 let state = wire::WindowState { window: *n, frame: 0, x, y, width: width.max(0) as u32, height: height.max(0) as u32, geometry_x, geometry_y, surfaces };
                 h.say(conn, FromHost::Frame { session: id, state, new });
             }
-            wl_window::Event::IdleInhibit { active } => if open { h.say(conn, FromHost::Say(Control::WindowAwake(wire::WindowAwake { window: *n, awake: active != 0 }))); },
+            wl_window::Event::Asking { active } => h.asks(*n, |a| a.0 = active != 0),
+            wl_window::Event::IdleInhibit { active } => { w.awake = active != 0; if open { h.say(conn, FromHost::Say(Control::WindowAwake(wire::WindowAwake { window: *n, awake: active != 0 }))); } }
             wl_window::Event::Closed => {
                 h.drop_window(*n, conn);
                 if !h.windows.values().any(|w| w.session == id && w.kind == wire::Kind::Toplevel) { h.end(&id, false); }
