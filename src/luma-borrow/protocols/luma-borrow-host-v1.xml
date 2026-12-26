@@ -95,8 +95,9 @@
     <event name="window">
       <description summary="a window is attached">
         The answer to attach_window; or a dialog or popup of an attached
-        window (of its application, or a file dialog; see asking); or a toplevel with no attach_window before it: a window that
-        the viewer's input has just opened, here or by starting another
+        window (of its application, or a file dialog; see asking); or a
+        toplevel with no attach_window before it: a window that the viewer's
+        input has just opened, here or by starting another
         application. give_back sends it to this computer's monitors.
       </description>
       <arg name="window" type="new_id" interface="luma_borrow_window_v1"/>
@@ -211,9 +212,9 @@
     <event name="asking">
       <description summary="somebody has to answer at this computer">
         This computer asks something in front of this window, for example
-        whether the application may use the camera, or for a password. The
-        question is on this computer's screen and is not shown to the viewer:
-        only a person there may answer it. 0 when it is gone. Starts as 0.
+        which application opens a file, or for a password. The question is on
+        this computer's screen and is not shown to the viewer: only a person
+        there may answer it. 0 when it is gone. Starts as 0.
       </description>
       <arg name="active" type="uint"/>
     </event>
