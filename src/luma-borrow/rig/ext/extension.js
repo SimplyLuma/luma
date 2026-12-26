@@ -42,7 +42,7 @@ export default class {
         const box = a => { const [x, y] = a.get_transformed_position(), [w, h] = a.get_transformed_size(); return [x, y, w, h].map(Math.round).join(' '); };
         return {lift: !!b._lift, sessions: [...b.sessions.values()].map(s => [s.session, s.direction, s.state, s.pid, s.request].join(' ')),
             edges: [...b._edges].map(([w, e]) => ({id: `${w.get_id()}`, visible: e.visible, mapped: e.mapped, opacity: e.get_paint_opacity(), at: box(e), ring: box(e._ring), ringShown: e._ring.mapped,
-                pieces: e._ring.get_children().map(c => `${c.visible ? 1 : 0}${c.content ? 'c' : '-'} ${box(c)}`), tab: e._tab ? `${e._tab.mapped} ${box(e._tab)}` : '',
+                pieces: e._ring.get_children().map(c => `${c.visible ? 1 : 0}${c.content ? 'c' : '-'} ${box(c)}`), tab: e._tab ? `${e._tab.mapped} ${box(e._tab)}` : '', words: e._tab?._label.mapped ? e._tab._label.text : '',
                 place: [...(e.get_parent()?.get_children() ?? [])].map(c => c === e ? 'EDGE' : c.constructor.name).join(',')}))};
     }
     disable() { GLib.source_remove(this._timer); }

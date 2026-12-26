@@ -283,39 +283,27 @@ def web():
         call("surface", "GiveBack", session("surface")); until(f"{name} is home", lambda: not shown("P") and not states("pc")); time.sleep(1); c = page("pc"); print("     home:", c and c["title"], c and c["hidden"]); end(name); time.sleep(1)
 
 
-ASK_SCREEN = """
-import gi, sys
-from gi.repository import Gio, GLib
-bus = Gio.bus_get_sync(Gio.BusType.SESSION); me = bus.get_unique_name()[1:].replace(".", "_"); loop = GLib.MainLoop()
-def ask(method, args, token, then):
-    path = f"/org/freedesktop/portal/desktop/request/{me}/{token}"
-    bus.signal_subscribe(None, "org.freedesktop.portal.Request", "Response", path, None, 0, lambda *a: then(a[5].unpack()))
-    bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast", method, args, None, 0, -1, None)
-S = GLib.Variant
-def made(r):
-    s = r[1]["session_handle"]
-    ask("SelectSources", S("(oa{sv})", (s, {"handle_token": S("s", "b"), "types": S("u", 1)})), "b", lambda r: ask("Start", S("(osa{sv})", (s, "", {"handle_token": S("s", "c")})), "c", lambda r: print("answered", r, flush=True)))
-ask("CreateSession", S("(a{sv})", ({"handle_token": S("s", "a"), "session_handle_token": S("s", "x")},)), "a", made)
-loop.run()
-"""
-
-
+def tabs(m): return [e.get("words") for e in (json.loads(do(m, "cat", "/run/user/1000/rig.json", check=False)).get("borrow") or {}).get("edges", [])]
+def asking(m): return "'asking': <true>" in prop(m, "Sessions")
 def questions():
-    """What this computer asks its person for leave stays here: nobody answers it from another one."""
+    """What this computer asks its person stays here, nobody answers it from another one; but the window over there says that it asks.
+    s: a dialog of the Shell. a, o: windows of the portals in front of the borrowed one. f: a file dialog of Filer comes along."""
     if states("surface"): call("surface", "GiveBack", session("surface")); time.sleep(1)
-    before = {w["id"] for w in rows("pc")}
-    root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; sleep 1; true"); do("pc", "systemd-run", "--user", "--collect", "-q", "--unit=rig-ask", "python3", "-c", ASK_SCREEN)
-    # luma-portal asks in the Shell itself: no window, so nothing that could leave. A window, from another portal, must be refused.
-    until("the question is asked", lambda: "screen sharing session" in root("pc", "journalctl -b --no-pager -o cat --since -8s | grep luma-portal; true"), 15); time.sleep(3); shot("pc", "question")
-    new = [w for w in rows("pc") if w["id"] not in before and w["w"] > 60]; print("     windows that came with it:", [w["app"] for w in new])
-    try:
-        for w in new:
-            r = borrow(w); until(f"{w['app']} can't be borrowed", lambda: failed("surface", r) == ["cant-leave"], 10)
-        assert not states("surface"), "a question left"
-        print("ok   nothing of the question can leave the pc")
-    finally:
-        if states("surface"): call("surface", "GiveBack", session("surface"))
-        root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; true")
+    root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; true"); do("pc", "systemd-run", "--user", "--collect", "-q", "--unit=rig-ask", "python3", "/var/w/ask.py")
+    w = until("a window that will ask", lambda: next((w for w in rows("pc") if w["title"] == "Ask"), None)); time.sleep(1)
+    borrow(w); v = until("it is on the surface", lambda: shown("Ask")); time.sleep(1.5)
+    for k in os.environ.get("ASK", "saof"):
+        before = {w["id"] for w in rows("pc")}; hands("surface", "click", v["x"] + 300, v["y"] + 200, "wait", .3, "type", k)
+        if k == "f":
+            d = until("f: the file dialog came along", lambda: next((w for w in rows("surface") if w["tag"].startswith("borrow:") and w["id"] != v["id"] and w["w"] > 200), None)); shot("surface", "question-f")
+            assert not asking("surface"), "a file dialog is no question"
+            hands("surface", "key", "esc"); until("f: closed from the surface", lambda: d["id"] not in {w["id"] for w in rows("surface")}); continue
+        until(f"{k}: the surface knows that the pc asks", lambda: asking("surface")); until(f"{k}: the tab says so", lambda: any("asking you something" in (t or "") for t in tabs("surface"))); time.sleep(1); shot("pc", f"question-{k}-pc"); shot("surface", f"question-{k}")
+        new = [w for w in rows("pc") if w["id"] not in before and w["w"] > 60]; assert (k == "s") == (not new), new
+        assert len([w for w in rows("surface") if w["tag"].startswith("borrow:")]) == 1, "a question left"
+        for w in new: r = borrow(w); until(f"{k}: {w['app']} can't be borrowed", lambda: failed("surface", r) == ["cant-leave"], 10)
+        assert asking("surface"); hands("pc", "key", "esc"); until(f"{k}: answered at the pc, the tab is as before", lambda: not asking("surface") and not any("asking" in (t or "") for t in tabs("surface")))
+    call("surface", "GiveBack", session("surface")); root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; true")
 
 
 def revoke():

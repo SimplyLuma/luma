@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Two Luma computers in two VMs with a line between them: real sign-in, SELinux enforcing, a compositor that asks for the
 # setgid group, luma-hop-auth, Connect Sync against its tests' Hub, luma-borrow-view.
-#   vms.sh up | install | account | line clean|cut | do pc|surface CMD (as the person) | root pc|surface CMD
+#   vms.sh up | install | account | line clean|cut|slow MS | do pc|surface CMD (as the person) | root pc|surface CMD
 #          | shot pc|surface FILE | down
 # Needs in $V: key, base.qcow2 (a Luma image, only read), share/ (rpm/*.rpm, files/ laid over /, sync-tests/).
 set -u
@@ -18,12 +18,13 @@ case "${1:-}" in
       mkdir -p $m; [ -f $m/pid ] && kill -0 "$(cat $m/pid)" 2>/dev/null && continue
       [ -f $m/d.qcow2 ] || qemu-img create -q -f qcow2 -F qcow2 -b "$V/base.qcow2" $m/d.qcow2
       [ -f $m/vars.fd ] || cp /usr/share/edk2/ovmf/OVMF_VARS.fd $m/vars.fd
-      if [ $m = pc ]; then side=listen n=1; else side=connect n=2; fi
+      if [ $m = pc ]; then side=listen n=1 p=2303; else side=connect n=2 p=2304
+        [ -f wire.pid ] && kill -0 "$(cat wire.pid)" 2>/dev/null || { python3 "$(dirname "$0")/wire.py" 2304 2303 "$V/delay" </dev/null >/dev/null 2>&1 & echo $! > wire.pid; sleep .5; }; fi
       nice -n 5 qemu-system-x86_64 -name borrow-c-$m -M q35,accel=kvm -cpu host -smp 4 -m 4G \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/ovmf/OVMF_CODE.fd -drive if=pflash,format=raw,file=$m/vars.fd \
         -drive file=$m/d.qcow2,if=virtio,format=qcow2,cache=unsafe \
         -netdev user,id=n,hostfwd=tcp:127.0.0.1:$(port $m)-:22 -device virtio-net-pci,netdev=n,mac=52:54:00:77:01:0$n \
-        -netdev socket,id=p,$side=127.0.0.1:2303 -device virtio-net-pci,netdev=p,mac=52:54:00:77:02:0$n \
+        -netdev socket,id=p,$side=127.0.0.1:$p -device virtio-net-pci,netdev=p,mac=52:54:00:77:02:0$n \
         -virtfs local,path="$V/share",mount_tag=w,security_model=none,readonly=on \
         -device virtio-vga -device virtio-tablet-pci -device virtio-keyboard-pci -display none \
         -audiodev none,id=a -device intel-hda -device hda-output,audiodev=a \
@@ -39,7 +40,8 @@ case "${1:-}" in
     person pc python3 /var/w/joined.py hub; person surface python3 /var/w/joined.py door; sleep 2
     person pc python3 /var/w/joined.py first && T=200 person surface python3 /var/w/joined.py second "$(person pc cat /home/tester/.rig/words)" ;;
   line)
-    # The image has no tc: a line that is slow or loses packets is rig.sh's business.
+    # The image has no tc: `slow MS` delays the cable itself, each way; lost packets are rig.sh's business.
+    [ "${2:-}" = slow ] && { echo "${3:-0}" > "$V/delay"; sleep .6; exit; }
     for m in pc surface; do
       case ${2:-} in clean) q=true ;; cut) q="nft add table inet rig; nft add chain inet rig in '{ type filter hook input priority -300; }'; nft add rule inet rig in iifname \$i drop" ;; *) exit 2 ;; esac
       root $m "i=\$(cat /run/line); nft delete table inet rig 2>/dev/null; $q" || exit 1
@@ -48,6 +50,6 @@ case "${1:-}" in
   root) shift; root "$@" ;;
   shot) python3 "$(dirname "$0")/qmp.py" "$V/$2/qmp" shot "$3" ;;
   hands) m=$2; shift 2; python3 "$(dirname "$0")/qmp.py" "$V/$m/qmp" "$@" ;;
-  down) for m in pc surface; do [ -f $m/pid ] && { T=15 root $m poweroff; sleep 5; kill "$(cat $m/pid)" 2>/dev/null; rm -f $m/pid; }; done; true ;;
+  down) for m in pc surface; do [ -f $m/pid ] && { T=15 root $m poweroff; sleep 5; kill "$(cat $m/pid)" 2>/dev/null; rm -f $m/pid; }; done; [ -f wire.pid ] && kill "$(cat wire.pid)" 2>/dev/null; rm -f wire.pid; true ;;
   *) sed -n 3,9p "$0"; exit 2 ;;
 esac
