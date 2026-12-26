@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 26 Dec 2026 05:10:00 -0600
+Subject: [PATCH] gvc: Keep trying while the sound server is away
+
+A lost server is tried again after five seconds. If it was still away, that
+attempt failed inside gvc_mixer_control_open(), while reconnect_id was still
+set, so no further attempt was planned and the volume was gone from the
+Shell until the next login. This happens when the server's address is given,
+as with PULSE_SERVER; libpulse waits by itself otherwise.
+
+The same fix is in Settings (gnome-control-center 0168).
+---
+ subprojects/gvc/gvc-mixer-control.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/subprojects/gvc/gvc-mixer-control.c b/subprojects/gvc/gvc-mixer-control.c
+--- a/subprojects/gvc/gvc-mixer-control.c
++++ b/subprojects/gvc/gvc-mixer-control.c
+@@ -3542,9 +3542,11 @@ idle_reconnect (gpointer data)
+                 gvc_mixer_new_pa_context (control);
+         }
+ 
+-        gvc_mixer_control_open (control); /* cannot fail */
+-
++        /* Before opening: a server that is still away fails at once, and
++         * only a finished attempt lets the state callback plan the next. */
+         control->priv->reconnect_id = 0;
++        gvc_mixer_control_open (control);
++
+         return FALSE;
+ }
+ 

@@ -1466,3 +1466,10 @@ and once more when the Shell ends. If PipeWire was not back by then (it tries
 again after 5 seconds), it wrote into the freed registry and core, and the
 Shell crashed on whatever had that memory. Upstream has the same code
 (25 December 2026).
+
+`0449-gvc-keep-trying-while-the-server-is-away.patch`: the mixer behind the
+volume controls gave up when the sound server was still away at the first
+retry, five seconds after it was lost, and the volume stayed gone until the
+next login. It happens when the server's address is given (`PULSE_SERVER`).
+Settings has the same fix (`gnome-control-center` 0168). Test:
+`tests/gnome-shell/sound-server-away`.
