@@ -60,6 +60,7 @@ pub fn conversation() -> (Vec<Control>, Vec<Control>) {
         Control::Windows(Windows { request: 10, windows: List::new(vec![Lendable { window: 42, session: SESSION, app_id: Text::new("org.projectluma.Notes"), title: Text::new("Groceries"), x: 10, y: 40, width: 1100, height: 720 }]).unwrap() }),
         Control::DragWindow(DragWindow { request: 11, window: 42, app_id: Text::new("org.projectluma.Notes"), title: Text::new("Groceries"), x: 10, y: 40, width: 1100, height: 720, grab_x: 32768, grab_y: 900, radius: 12, scale120: 240 }),
         Control::HeldNow(HeldNow { request: 12, held: true }),
+        Control::WindowAsking(WindowAsking { window: 1, asking: true }),
     ];
     (viewer, host)
 }

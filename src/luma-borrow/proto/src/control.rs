@@ -196,6 +196,9 @@ wire_struct! {
     /// In the host's stage coordinates. `session` is zero unless it is out already.
     Lendable { window: u64, session: SessionId, app_id: Text<128>, title: Text<128>, x: i32, y: i32, width: u32, height: u32 }
     HeldNow { request: u32, held: bool }
+    /// The host's computer asks something in front of this window (a permission, a password). The
+    /// question stays there, the viewer only learns that somebody has to answer.
+    WindowAsking { window: u32, asking: bool }
     /// `window` 0: nothing is being moved. Else its picture follows by itself, on a stream PictureStream. x and y are where it
     /// went back to, the size is as it was in the hand, grab the pointer's place in it (65535 is the right or lower edge),
     /// `scale120` the screen's pixels for one unit.
@@ -223,6 +226,7 @@ wire_messages! {
         0x0309 => WindowClosed, 0x030a => WindowState, 0x030b => Cursor, 0x030c => Drag,
         0x030d => SessionState, 0x030e => CursorPicture, 0x030f => TextInput, 0x0310 => TextAround,
         0x0311 => WindowAwake, 0x0312 => Windows, 0x0313 => DragWindow, 0x0314 => HeldNow,
+        0x0315 => WindowAsking,
     }
 }
 
