@@ -23,7 +23,7 @@ static CcLumaFixture *model_new (Sound **owner)
   g_autoptr (JsonParser) parser = json_parser_new ();
   g_assert_true (json_parser_load_from_data (parser,
     "{\"settings\":{\"overamp\":false},\"data\":{\"CFAPPINFO\":{\"probe\":{\"name\":\"Probe\"}}},"
-    "\"pages\":[{\"id\":\"sound\"},{\"id\":\"sound-levels\"},{\"id\":\"sound-alert\"}]}", -1, NULL));
+    "\"pages\":[{\"id\":\"sound\"},{\"id\":\"sound-levels\"},{\"id\":\"sound-alert\"},{\"id\":\"sound-mixer\"}]}", -1, NULL));
   CcLumaFixture *model = cc_luma_fixture_new_live (json_parser_get_root (parser));
   *owner = sound_start (model);
   cc_luma_fixture_set_writer (model, write_sound, *owner);
@@ -167,6 +167,103 @@ disconnect_mixer (void)
   sound_stop (owner);
 }
 
+/* A stand-in for Luma's sound service: the two private outputs, no apps. */
+static void
+service_call (GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *method,
+              GVariant *parameters, GDBusMethodInvocation *invocation, gpointer unused)
+{
+  if (g_str_equal (method, "GetOutputs"))
+    g_dbus_method_invocation_return_value (invocation, g_variant_new_parsed (
+      "([{'name': <'test_output'>, 'label': <'A'>, 'default': <true>}, {'name': <'test_output_b'>, 'label': <'B'>, 'default': <false>}],)"));
+  else if (g_str_equal (method, "GetApplications"))
+    g_dbus_method_invocation_return_value (invocation, g_variant_new_parsed ("(@aa{sv} [],)"));
+  else
+    g_dbus_method_invocation_return_value (invocation, g_str_equal (method, "WatchLevels") ? g_variant_new ("(u)", 1) : NULL);
+}
+
+static GVariant *
+service_version (GDBusConnection *bus, const char *sender, const char *path, const char *interface, const char *property,
+                 GError **error, gpointer unused)
+{ return g_variant_new_uint32 (3); }
+
+static GtkWidget *
+tile_for (GtkWidget *widget, const char *node)
+{
+  if (g_strcmp0 (g_object_get_data (G_OBJECT (widget), "cf-mix-node"), node) == 0) return widget;
+  for (GtkWidget *c = gtk_widget_get_first_child (widget); c; c = gtk_widget_get_next_sibling (c)) {
+    GtkWidget *found = tile_for (c, node); if (found) return found;
+  }
+  return NULL;
+}
+
+/* The Volume mixer's tiles make another output the default. */
+static void
+mixer_output (void)
+{
+  static const GDBusInterfaceVTable calls = { service_call, service_version, NULL };
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (
+    "<node><interface name='org.projectluma.AudioDevices1'><property name='Version' type='u' access='read'/>"
+    "<method name='GetOutputs'><arg type='aa{sv}' direction='out'/></method>"
+    "<method name='GetApplications'><arg type='aa{sv}' direction='out'/></method>"
+    "<method name='WatchLevels'><arg type='as' direction='in'/><arg type='u' direction='out'/></method>"
+    "<method name='UnwatchLevels'><arg type='u' direction='in'/></method></interface></node>", &error);
+  g_assert_no_error (error);
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+  g_assert_no_error (error);
+  guint object = g_dbus_connection_register_object (bus, "/org/projectluma/AudioDevices", node->interfaces[0], &calls, NULL, NULL, &error);
+  g_assert_no_error (error);
+  guint name = g_bus_own_name_on_connection (bus, "org.projectluma.AudioDevices", G_BUS_NAME_OWNER_FLAGS_NONE, NULL, NULL, NULL, NULL);
+  g_assert_true (g_spawn_command_line_sync ("pactl set-default-sink test_output", NULL, NULL, NULL, NULL));
+
+  Sound *owner;
+  g_autoptr (CcLumaFixture) model = model_new (&owner);
+  GtkWidget *root = cc_luma_view_new (model, "sound-mixer", &error);
+  g_assert_no_error (error);
+  GtkWidget *window = gtk_window_new ();
+  gtk_window_set_child (GTK_WINDOW (window), root);
+  gtk_window_present (GTK_WINDOW (window));
+  spin (500);
+  GtkWidget *tile = tile_for (root, "test_output_b");
+  g_assert_nonnull (tile);
+  g_signal_emit_by_name (tile, "clicked");
+  spin (500);
+  g_autofree char *sink = NULL;
+  g_assert_true (g_spawn_command_line_sync ("pactl get-default-sink", &sink, NULL, NULL, NULL));
+  g_assert_cmpstr (g_strstrip (sink), ==, "test_output_b");
+
+  gtk_window_destroy (GTK_WINDOW (window));
+  sound_stop (owner);
+  g_bus_unown_name (name);
+  g_dbus_connection_unregister_object (bus, object);
+}
+
+/* A mixer that isn't there yet, and still isn't at the first retry (every five seconds). */
+static void
+late_mixer (void)
+{
+  const char *runtime = g_getenv ("XDG_RUNTIME_DIR");
+  g_autofree char *server = g_strdup (g_getenv ("PULSE_SERVER"));
+  g_autofree char *late = g_build_filename (runtime, "late.sock", NULL);
+  g_autofree char *address = g_strconcat ("unix:", late, NULL);
+  g_setenv ("PULSE_SERVER", address, TRUE);
+  g_autoptr (JsonParser) parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, "{\"settings\":{},\"data\":{\"CFAPPINFO\":{}},\"pages\":[{\"id\":\"sound\"}]}", -1, NULL));
+  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
+  Sound *owner = sound_start (model);
+  spin (7000);
+  g_assert_cmpint (gvc_mixer_control_get_state (owner->control), !=, GVC_STATE_READY);
+  g_autoptr (GFile) link = g_file_new_for_path (late);
+  g_assert_true (g_file_make_symbolic_link (link, "pulse.sock", NULL, NULL));
+  for (guint i = 0; i < 160 && gvc_mixer_control_get_state (owner->control) != GVC_STATE_READY; i++) spin (50);
+  spin (200);
+  g_assert_cmpint (gvc_mixer_control_get_state (owner->control), ==, GVC_STATE_READY);
+  g_assert_cmpuint (json_array_get_length (json_object_get_array_member (cc_luma_fixture_get_data (model), "CFOUT")), ==, 2);
+  sound_stop (owner);
+  g_file_delete (link, NULL, NULL);
+  g_setenv ("PULSE_SERVER", server, TRUE);
+}
+
 int main (int argc, char **argv)
 {
   const char *server = g_getenv ("PULSE_SERVER");
@@ -180,6 +277,8 @@ int main (int argc, char **argv)
   g_log_set_fatal_mask ("Gtk", G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING);
   g_log_set_fatal_mask ("GLib", G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING);
   g_test_add_func ("/settings/sound/output-app-volume-input-reopen", selection);
+  g_test_add_func ("/settings/sound/mixer-output", mixer_output);
   g_test_add_func ("/settings/sound/disconnect", disconnect_mixer);
+  g_test_add_func ("/settings/sound/late", late_mixer);
   return g_test_run ();
 }
