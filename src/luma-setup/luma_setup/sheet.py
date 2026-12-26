@@ -25,15 +25,17 @@ from typing import Callable
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from . import catalog, system  # noqa: E402
 from .connect import ConnectFlow  # noqa: E402
 from .model import Setup, mismatch, strength, username_problem  # noqa: E402
+from .session import COMMUNITY  # noqa: E402
 from . import i18n  # noqa: E402
 from .i18n import N_, _, ngettext  # noqa: E402
 
@@ -72,6 +74,15 @@ def posture() -> Posture:
     if lumaui.mobile_form_factor():
         return Posture.PHONE
     return Posture.DESKTOP
+
+
+def on_tablet() -> bool:
+    """A tablet: the desktop's sheet under a finger, with a browser of its own (LumaUI's device class)."""
+    try:
+        from luma_appkit.context import AppContext
+    except ImportError:
+        return False
+    return AppContext.from_environment().device_class == "tablet"
 
 
 def trace(*parts) -> None:
@@ -341,7 +352,7 @@ def _qr_texture(text: str) -> Gdk.Texture | None:
     return Gdk.MemoryTexture.new(size, size, Gdk.MemoryFormat.G8, GLib.Bytes.new(bytes(data)), size)
 
 
-def qr_picture(text: str) -> Gtk.Widget | None:
+def qr_picture(text: str, accessible: str) -> Gtk.Widget | None:
     """A QR code of text, black on white with its quiet zone (su-qr), or None without libqrencode."""
     texture = _qr_texture(text) if text else None
     if texture is None:
@@ -351,8 +362,196 @@ def qr_picture(text: str) -> Gtk.Widget | None:
     picture.set_size_request(168, 168)
     picture.set_halign(Gtk.Align.CENTER)
     picture.add_css_class("su-qr")
-    picture.update_property([Gtk.AccessibleProperty.LABEL], [_("QR code to sign in to Luma Connect")])
+    picture.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
     return picture
+
+
+class Settle(Gtk.Widget):
+    """Its child comes to rest: it fades in and rises the last few pixels, once, as it is first shown.
+
+    Drawn only (the layout never moves). With animations off it is simply there.
+    """
+
+    __gtype_name__ = "LumaSetupSettle"
+
+    def __init__(self, child: Gtk.Widget, delay: int = 0, rise: int = 14) -> None:
+        super().__init__(layout_manager=Gtk.BinLayout())
+        child.set_parent(self)
+        self.child = child
+        self.rise = rise
+        self.value = 1.0
+        if not self.get_settings().get_property("gtk-enable-animations"):
+            return
+        self.value = 0.0
+        self._delay = delay
+        self._mapped = self.connect("map", self._begin)
+
+    def do_dispose(self) -> None:
+        if self.child is not None:
+            self.child.unparent()
+            self.child = None
+        Gtk.Widget.do_dispose(self)
+
+    def _begin(self, _widget) -> None:
+        self.disconnect(self._mapped)
+        self.animation = Adw.TimedAnimation.new(self, 0.0, 1.0, 620, Adw.CallbackAnimationTarget.new(self._to))
+        self.animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+        GLib.timeout_add(self._delay, lambda: (self.animation.play(), False)[1])
+
+    def _to(self, value: float) -> None:
+        self.value = value
+        self.queue_draw()
+
+    def do_snapshot(self, snapshot) -> None:
+        if self.child is None:
+            return
+        if self.value >= 1.0:
+            self.snapshot_child(self.child, snapshot)
+            return
+        snapshot.push_opacity(self.value)
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(0, (1.0 - self.value) * self.rise))
+        self.snapshot_child(self.child, snapshot)
+        snapshot.restore()
+        snapshot.pop()
+
+
+# -- the last page ------------------------------------------------------------------
+def done_words(first: str) -> tuple[str, str]:
+    """The last page's title and line, with their first name where there is one."""
+    return (_("You’re all set, {name}.").format(name=first) if first else _("You’re all set.")), _("Welcome to Luma.")
+
+
+def community_words(kind: str) -> tuple[str, str]:
+    """The invitation's heading and text, for a "desktop", "phone", "tablet" or "tv"."""
+    text = {
+        "desktop": _("Scan this with your phone. Ask a question, see what’s coming next, or show us your desktop."),
+        "phone": _("Ask a question, see what’s coming next, or show us your home screen."),
+        "tablet": _("Scan this with your phone. Ask a question, see what’s coming next, or show us your home screen."),
+        "tv": _("Scan this with your phone. Ask a question, see what’s coming next, or show us your setup."),
+    }[kind]
+    return _("Come hang out on Discord"), text
+
+
+def community_address() -> str:
+    """The address as people read and type it."""
+    return COMMUNITY.partition("://")[2]
+
+
+def community_code(size: int) -> Gtk.Widget | None:
+    """The code for a phone's camera, size pixels square, or None without libqrencode."""
+    code = qr_picture(COMMUNITY, _("QR code for {address}").format(address=community_address()))
+    if code is None:
+        return None
+    code.set_size_request(size, size)
+    return Adw.Clamp(child=code, maximum_size=size, tightening_threshold=size, unit=Adw.LengthUnit.PX,
+                     valign=Gtk.Align.CENTER)
+
+
+#: Discord's symbol, unaltered, in a 24-unit square (it fills 0 2.85 24 18.3). It is a trademark of
+#: Discord Inc., used here only to point to Discord: one colour, never over the code, no effects.
+DISCORD = (
+    "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6"
+    "083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785"
+    "-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18."
+    "0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c"
+    ".4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.892"
+    "3a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.79"
+    "33 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066."
+    "1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.0"
+    "76.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-."
+    "8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2."
+    "419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.15"
+    "69 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0"
+    " 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z")
+
+
+class DiscordMark(Gtk.Widget):
+    """Discord's symbol, size pixels wide, in the text colour; the heading beside it says the name."""
+
+    __gtype_name__ = "LumaSetupDiscordMark"
+
+    def __init__(self, size: int) -> None:
+        super().__init__(accessible_role=Gtk.AccessibleRole.PRESENTATION, valign=Gtk.Align.CENTER)
+        self.size = size
+        self.path = Gsk.Path.parse(DISCORD)
+        self.add_css_class("su-mark")
+
+    def do_measure(self, orientation, _for_size):
+        size = self.size if orientation == Gtk.Orientation.HORIZONTAL else round(self.size * 18.3 / 24)
+        return size, size, -1, -1
+
+    def do_snapshot(self, snapshot) -> None:
+        unit = self.size / 24
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init((self.get_width() - self.size) / 2,
+                                                 self.get_height() / 2 - 12 * unit))
+        snapshot.scale(unit, unit)
+        snapshot.append_fill(self.path, Gsk.FillRule.WINDING, self.get_color())
+        snapshot.restore()
+
+
+def community_card(phone: bool, on_open: Callable[[], None]) -> Gtk.Widget:
+    """The last page's one card, in Discord's colour: its logo, the invitation and the code to scan
+    with a phone; on a phone, the button that opens it instead of the code."""
+    tablet = not phone and on_tablet()
+    heading, text = community_words("phone" if phone else "tablet" if tablet else "desktop")
+    align = {"xalign": 0.5, "justify": Gtk.Justification.CENTER} if phone else {"xalign": 0.0}
+    words = box(label(heading, "su-jt", wrap=True, **align), label(text, "su-jl", wrap=True, **align),
+                vertical=True, valign=Gtk.Align.CENTER, hexpand=True)
+    address = label(community_address(), "su-ja", wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True, **align)
+    if phone:
+        words.append(button(_("Open Discord"), "su-out", on_click=on_open))
+        words.append(address)
+        return box(DiscordMark(88), words, vertical=True, spacing=20, css=("su-join",))
+    words.append(address)
+    if tablet:
+        words.append(button(_("Open it on this tablet"), "su-out", on_click=on_open, halign=Gtk.Align.START))
+    # Too narrow for all three (a small screen at 200 %, larger text): the logo and the words, then the
+    # code under them. The words keep room for 15 letters of the heading, whatever its size.
+    words.get_first_child().set_width_chars(15)
+    card = Adw.WrapBox(child_spacing=26, line_spacing=20, wrap_policy=Adw.WrapPolicy.MINIMUM)
+    card.append(DiscordMark(96))
+    card.append(words)
+    code = community_code(185)   # five pixels a module: sharp at every whole scale
+    if code is not None:
+        card.append(code)
+    card.set_justify(Adw.JustifyMode.FILL)
+    card.set_justify_last_line(True)
+    card.add_css_class("su-join")
+    return card
+
+
+def light_dot(title: Gtk.Label, light: bool) -> None:
+    """The title's full stop takes the colour of the one in Luma's name, last of all as the page settles."""
+    text = title.get_text()
+    if not text.endswith("."):
+        return   # a language that ends its sentences another way
+    ink, accent = ((20, 22, 26) if light else (242, 243, 245)), (232, 103, 58)
+    end = len(text.encode())
+
+    def paint(value: float) -> None:
+        colour = Pango.attr_foreground_new(*(round((a + (b - a) * value) * 257) for a, b in zip(ink, accent)))
+        colour.start_index, colour.end_index = end - 1, end
+        attributes = Pango.AttrList()
+        attributes.insert(colour)
+        title.set_attributes(attributes)
+    if not title.get_settings().get_property("gtk-enable-animations"):
+        paint(1.0)
+        return
+    paint(0.0)
+    animation = Adw.TimedAnimation.new(title, 0.0, 1.0, 450, Adw.CallbackAnimationTarget.new(paint))
+
+    def begin(_title) -> None:
+        title.disconnect(handler)
+        GLib.timeout_add(650, lambda: (animation.play(), False)[1])
+    handler = title.connect("map", begin)
+
+
+def describe_done(key: Gtk.Widget, first: str, kind: str = "desktop") -> None:
+    """The key has the focus as the last page opens: a screen reader says the page with it."""
+    key.update_property([Gtk.AccessibleProperty.DESCRIPTION],
+                        [" ".join((*done_words(first), *community_words(kind), community_address()))])
 
 
 def avatar(initial: str, size: str, face: str = "") -> Gtk.Widget:
@@ -639,6 +838,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.later = 0
         self.dash = "luma"
         self.chosen: set[str] = set()
+        self.community = False   # Open Discord was pressed
         self.index = 0
         self.open_network = ""
         self.joining = ""
@@ -828,7 +1028,8 @@ class SetupWindow(Gtk.ApplicationWindow):
     def draw(self, forward: bool = True) -> None:
         self.page_parts = {}
         build = {"hello": self._hello, "wifi": self._wifi, "you": self._you, "device": self._device,
-                 "desk": self._desk, "connect": self._connect_page, "apps": self._apps}[self.page]
+                 "desk": self._desk, "connect": self._connect_page, "apps": self._apps,
+                 "done": self._done}[self.page]
         title, lede, body, extra = build()
         pane = self._pane(title, lede, body, extra)
         old = self.stack.get_visible_child()
@@ -864,7 +1065,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         value = adjustment.get_value()
         self.page_parts = {}
         build = {"hello": self._hello, "wifi": self._wifi, "you": self._you, "device": self._device,
-                 "desk": self._desk, "connect": self._connect_page, "apps": self._apps}[self.page]
+                 "desk": self._desk, "connect": self._connect_page, "apps": self._apps,
+                 "done": self._done}[self.page]
         title, lede, body, extra = build()
         pane = self._pane(title, lede, body, extra)
         old = self.stack.get_visible_child()
@@ -886,6 +1088,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         app_icon = ""
         if extra.startswith("icon:"):
             app_icon, extra = extra[5:], ""
+        done = self.page == "done"
         pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         pane.add_css_class("su-pane")
         pane.add_css_class(f"su-k-{self.page}")
@@ -899,14 +1102,17 @@ class SetupWindow(Gtk.ApplicationWindow):
             picture = Gtk.Image(icon_name=app_icon, pixel_size=52 if self.phone else 60)
             picture.add_css_class("su-app")
             heading.append(picture)
-        title_label = label(title, "su-title", xalign=0.5, wrap=True)
+        title_label = label(title, "su-title", xalign=0.5, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                            justify=Gtk.Justification.CENTER)
+        if done:
+            light_dot(title_label, self.light)
         heading.append(title_label)
-        heading.append(label(lede, "su-lede", xalign=0.5, wrap=True))
-        pane.append(heading)
+        heading.append(label(lede, "su-lede", xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER))
+        pane.append(Settle(heading, 120) if done else heading)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         main.add_css_class("su-main")
         main.append(body)
-        pane.append(main)
+        pane.append(Settle(main, 300) if done else main)
         self.page_parts["title"] = title_label
         return pane
 
@@ -1471,7 +1677,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         elif flow.code:
             # The main path is the phone's camera: nothing to type. The code is there for
             # another device, large, in a face where O, I and L cannot be taken for 0, 1 and l.
-            qr = qr_picture(flow.url)
+            qr = qr_picture(flow.url, _("QR code to sign in to Luma Connect"))
             if qr is not None:
                 card.append(label(_("Scan with your phone's camera"), "su-note", "su-c", xalign=0.5, wrap=True))
                 card.append(qr)
@@ -1551,6 +1757,17 @@ class SetupWindow(Gtk.ApplicationWindow):
         (self.chosen.difference_update if every else self.chosen.update)(ids)
         self.redraw()
 
+    # Done -------------------------------------------------------------------------------
+    def _done(self):
+        title, lede = done_words(self.setup.first)
+        return title, lede, community_card(self.phone, self._open_community), "su-greet"
+
+    def _open_community(self) -> None:
+        """Open Discord: the key's press, and the browser opens in their first session."""
+        if self._gate.open():
+            self.community = True
+            self.finish()
+
     # -- the foot ------------------------------------------------------------------------
     def _foot(self) -> None:
         kept = self._focus_key() if self._focus_in(self.foot) else None
@@ -1575,6 +1792,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         key = button(key_text, "su-bt", "su-key", on_click=self._press_key)
         key.set_name("su-key")
         key.set_sensitive(self.setup.ready(page, _taken))
+        if page == "done":
+            describe_done(key, self.setup.first, "phone" if self.phone else "desktop")
         self.key = key
         if self.phone:
             self.foot.set_orientation(Gtk.Orientation.VERTICAL)
@@ -1663,6 +1882,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             "desk": {"tiling": self.tiling, "dash": self.dash} if "desk" in self.pages else None,
             "apps": sorted(self.chosen),
             "connect_later": not self.connect_flow.done,
+            "community": self.community,
         }
         payload["connect_token"] = self.connect_flow.token   # sealed for the account by the helper, never stored plain
         # What the last frame is made of (not a picture of it): the first session draws it again.
@@ -1725,6 +1945,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         if not ok:
             # Back to About you with the reason: nothing was made.
             self._finishing = False
+            self.community = False
             self.index = self.pages.index("you") if "you" in self.pages else 0
             self.draw(forward=False)
             self.page_parts["hint"].set_label(why)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 from pathlib import Path
 
 import gi
@@ -23,6 +24,10 @@ log = logging.getLogger("luma-setup")
 
 SYSTEM_WELCOME = Path(os.environ.get("LUMA_SETUP_WELCOME_DIR", "/var/lib/luma-setup/welcome"))
 LEAVE = N_("I don’t want to do this.")
+#: Where the last page's code and button lead: an address of ours that redirects to the Discord
+#: invitation, so a computer set up long ago still finds it when the invitation changes. Setup
+#: draws it and never asks it anything; only the person's phone or browser opens it.
+COMMUNITY = "https://simplyluma.com/discord"
 TILING_UUID = "tilingshell@ferrarodomenico.com"
 SHELL_STATE = "org.project_luma.shell-state"
 
@@ -162,6 +167,16 @@ def open_connect() -> None:
         info.launch([], None)
 
 
+def open_community() -> None:
+    """The community's address in the browser, asked for on the last page (a phone's or tablet's button)."""
+    # In a scope of its own: a browser started from the first session's service would end with it.
+    try:
+        subprocess.run(["systemd-run", "--user", "--scope", "--collect", "--quiet", "gio", "open", COMMUNITY],
+                       stdin=subprocess.DEVNULL, timeout=20, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        log.warning("the community page did not open: %s", error)
+
+
 def connect_account() -> str:
     """The signed-in Connect @username, or "" (the Connect agent's public profile)."""
     data = system.fixture()
@@ -178,7 +193,7 @@ def connect_account() -> str:
 def page_names(phone: bool, groups: list | None = None) -> list[str]:
     """The welcome's pages; first boot counts them so the dots run on across both."""
     groups = collections() if groups is None else groups
-    return (["connect"] if phone else ["desk", "connect"]) + (["apps"] if groups else [])
+    return (["connect"] if phone else ["desk", "connect"]) + (["apps"] if groups else []) + ["done"]
 
 
 def first_session(stage: str) -> int:
@@ -186,8 +201,9 @@ def first_session(stage: str) -> int:
 
     stage "settings" runs before the Shell starts (the desk and accessibility
     are in place for its first frame); stage "desktop" runs once the desktop
-    is up: Depot installs the chosen apps in the background, and a quiet
-    notification offers Luma Connect when it was left for later.
+    is up: Depot installs the chosen apps in the background, a quiet
+    notification offers Luma Connect when it was left for later, and the
+    community opens in the browser where the last page's button asked for it.
     """
     welcome = pending()
     if welcome is None:
@@ -205,6 +221,8 @@ def first_session(stage: str) -> int:
     start_installs(list(chosen.get("apps") or []))
     if chosen.get("connect_later"):
         _notify("Luma Connect", _("Sign in to keep your files, photos and messages on every device."))
+    if chosen.get("community"):
+        open_community()
     mark_done("first-session")
     return 0
 

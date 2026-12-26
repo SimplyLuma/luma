@@ -228,3 +228,21 @@ button.su-tile.su-on { background: rgba(103,170,237,.1); box-shadow: inset 0 0 0
 /* Luma Connect's sign-in code: a monospace face (slashed zero, plain I and 1), groups of four */
 .su-code { font-family: "Adwaita Mono", "IBM Plex Mono", monospace; font-size: 30px; font-weight: 600; letter-spacing: 4px; margin: 6px 0 10px; font-feature-settings: "zero" 1; }
 .su-qr { border-radius: 10px; margin: 8px 0 6px; }
+
+/* All set: the one card, in Discord's colour and the same in dark and light: its logo, the
+ * invitation, the code (a phone: the button). White on it is 4.61:1, so nothing here is translucent
+ * and the button gets darker under the pointer, never lighter. */
+.su-join { margin-top: 2px; padding: 26px 26px 26px 32px; border-radius: 22px; background: #5865f2; color: #fff; }
+.su-join .su-qr { margin: 0; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.su-jt { font-size: 20px; line-height: 26px; font-weight: 700; letter-spacing: -0.45px; }
+.su-jl { margin-top: 6px; font-size: 14px; line-height: 21px; }
+.su-ja { margin-top: 12px; font-size: 12px; line-height: 17px; font-weight: 600; }
+.su-ja:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 4px; }
+.su-ja > selection { background: #fff; color: #5865f2; }
+button.su-out { min-height: 44px; margin-top: 14px; padding: 0 18px; border: none; border-radius: 14px; font-size: 14px; font-weight: 600;
+  color: #fff; background: none; box-shadow: inset 0 0 0 1.5px #fff; }
+button.su-out:hover { background: rgba(0,0,0,.16); }
+button.su-out:active { background: rgba(0,0,0,.32); }
+button.su-out:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.su-ph .su-join { margin-top: -4px; padding: 28px 22px 22px; }
+.su-ph button.su-out { min-height: 46px; margin-top: 16px; font-size: 15px; }
