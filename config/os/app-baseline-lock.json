@@ -49,9 +49,9 @@
       "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Wording for one event; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "d6bd472f071f6983a81191775e29114c760e645c9f4df33500f8b333d15025f9"
+        "source_sha256": "b1633d78949e15e36892345bac56324417c5f0dd8f71f7bbcce7e12fef875736"
       }
     },
     "org.projectluma.Camera": {
@@ -62,9 +62,9 @@
       "source_sha256": "0eab49b23506e570993efc67b3460494070c64bfbfa153f69fb257beb489eaa3",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "854cb0c10ba7534f0ce2d38fd743e9840cb35f9c0686f397063541c2ff235a47"
+        "source_sha256": "297084674fd834b1e6ef6478ef516015df5e67a5e9c2923453a418b7f9a5efbe"
       }
     },
     "org.projectluma.Charlie": {
@@ -83,9 +83,9 @@
       "source_sha256": "3d09f3da9bdc374acc6009bd172961c4c70e1dbec72ba6257d8e2f0a10a7966f",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "d4f1d645d7c0f3bd145e30b050c9598eca1091333de6ce21b458ff3abf9eaf97"
+        "source_sha256": "095510fca6f28d4aa2eb7eb4f31e7ce5be7e9e70358cc1c71010acdc1183633c"
       }
     },
     "org.projectluma.Connect": {
@@ -109,9 +109,9 @@
       "source_sha256": "48ee23c22c7274b18f51c684537465280411d87c650a621668ace7a00b651492",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "37a1042fd5ad7717ed682a067d768ae1fd63c00d75d01fc621cd98262fffb817"
+        "source_sha256": "b2031891c671efb747878762b7646fee3bff8ea99f9665705e7d845f1d7d0ffa"
       }
     },
     "org.projectluma.Depot": {
@@ -145,9 +145,9 @@
       "source_sha256": "7e773f7bbc65d96ba71a22b44cec17e6ca165b5d36c8ef0778f91e16ec94702f",
       "version": "0.1.15",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f3e1e5b5c8f0a0304a548a808a98af639bfce3d018db87a374c64be20db3e8dd"
+        "source_sha256": "74ca0acb6cc3adc919dca20ef5294aa4f381f874009f53d4b53a41d830e787d4"
       }
     },
     "org.projectluma.Mods": {
@@ -166,9 +166,9 @@
       "source_sha256": "f85a7dcef2654025887c7f4bf322c65136a4262e2e52df34a81bbb6d0b20525b",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "5e6ccf6ea4234beba9064468ce0cd2b597041fa5b1855d89805f1e98bd19cca6"
+        "source_sha256": "8c57c44e0f97f0dd06d2d2c6f261fba4d453dac7105b0bf159fa9a82e60e31e3"
       }
     },
     "org.projectluma.Phone": {
@@ -177,7 +177,12 @@
         "x86_64": "cd2492d0f938fce5d22abf062bf7af1c42a43b55d66f0a308421cc96b678bc0b"
       },
       "source_sha256": "8baa68b38fed189ccb8369ef1bc6f77362578ec58c714b9d5b2b8eeaf43feead",
-      "version": "0.1.15"
+      "version": "0.1.15",
+      "pending": {
+        "reason": "The number of contacts says 1 contact for one; the installed app works unchanged; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "a62abd3e6687f50823091e5b7755223ecf1800bce9229361af67ca9292e6c3b0"
+      }
     },
     "org.projectluma.Photos": {
       "commits": {
@@ -187,9 +192,9 @@
       "source_sha256": "354e920916ca7e5e0c9d9e9c5eb2cd87da72d7eec1b489dd6cb2259b41d3644a",
       "version": "0.1.14",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Wording for one photo; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "47e315bb0a155ab478b4aa302def21367d91b6ca9a846502cab71ce968973146"
+        "source_sha256": "6bc524aa208cd97354fab1518372bce7adb40bf76a2ca59228025999aba549cf"
       }
     },
     "org.projectluma.Tasks": {
@@ -200,9 +205,9 @@
       "source_sha256": "79951ffb610ab8a94acacf2ba0a0a25a49636fecea9f203de1fdecd4225a76e1",
       "version": "0.1.14",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "An empty list stays above the phone bar, and wording for one task; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "cf710d5c4659c6c013be23d8365533917d39a132e5072cf3ab6d015ccaa35736"
+        "source_sha256": "034574bff7a3c5fa69b252efc19d408799cc45254a651e01cb5b0fc78f442a6e"
       }
     },
     "org.projectluma.Tide": {
@@ -229,9 +234,9 @@
       "source_sha256": "550049dc7ee463e930148e01955655e3710922e0d60f0a977bc8908b8182176b",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b58e62f03a60b982979304625528886f14c47bcddce18021ac7247a748ade335"
+        "source_sha256": "e971ab8d5af50789c7ce049692ba8f15d3587c5d7e9b41adc3bab89e92339ab9"
       }
     },
     "org.projectluma.Weather": {
@@ -242,9 +247,9 @@
       "source_sha256": "9b0413e5424b604aa174e746fb1c3b766dd05adfc419fb1ef2c5ef2c3c5f8164",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "4b8fd8d7b9b252fbf5e2dcb1cb3d9a73cbb5044195dcdd3f332a6847d6a018d9"
+        "source_sha256": "9ef3c6aacb0189120a36b96ff32fa53e5beb2744ed368c25a4d3093e3b579af1"
       }
     }
   }
