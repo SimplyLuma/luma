@@ -2849,7 +2849,7 @@ msgstr "Oprogramowanie"
 
 #: shell/cc-luma-view-app-permissions.c:924
 msgid "Apps that can use all your files"
-msgstr "Programy z dostępem do wszystkich plików"
+msgstr "Dostęp do wszystkich plików"
 
 #: shell/cc-luma-view-layer-shell.c:178
 msgid "Display over other apps"
@@ -2858,3 +2858,506 @@ msgstr "Wyświetlanie nad innymi programami"
 #: shell/cc-luma-view-layer-shell.c:178
 msgid "Apps that can draw above everything"
 msgstr "Programy, które mogą rysować nad wszystkim"
+
+#: panels/display/cc-cast-page.c:127 shell/cc-luma-layer-shell.c:133
+#: shell/cc-luma-layer-shell.c:137 shell/cc-luma-layer-shell.c:149
+#: shell/cc-luma-view-app-permissions.c:381
+#: shell/cc-luma-view-app-permissions.c:462
+#: shell/cc-luma-view-layer-shell.c:239
+msgid "Used today"
+msgstr "Użyto dziś"
+
+#: panels/display/cc-cast-page.c:129 shell/cc-luma-layer-shell.c:138
+msgid "Used yesterday"
+msgstr "Użyto wczoraj"
+
+#: panels/display/cc-cast-page.c:133 shell/cc-luma-layer-shell.c:141
+#, c-format
+msgid "Used %d day ago"
+msgid_plural "Used %d days ago"
+msgstr[0] "Użyto %d dzień temu"
+msgstr[1] "Użyto %d dni temu"
+msgstr[2] "Użyto %d dni temu"
+
+#. Translators: %s is a date
+#: panels/display/cc-cast-page.c:138 shell/cc-luma-view-app-permissions.c:382
+#: shell/cc-luma-view-app-permissions.c:464
+#, c-format
+msgid "Used %s"
+msgstr "Użyto %s"
+
+#: shell/cc-luma-layer-shell.c:133 shell/cc-luma-layer-shell.c:137
+#: shell/cc-luma-view-app-permissions.c:386
+msgid "Asked today"
+msgstr "Prosił dziś"
+
+#: shell/cc-luma-layer-shell.c:138
+msgid "Asked yesterday"
+msgstr "Prosił wczoraj"
+
+#: shell/cc-luma-layer-shell.c:140
+#, c-format
+msgid "Asked %d day ago"
+msgid_plural "Asked %d days ago"
+msgstr[0] "Prosił %d dzień temu"
+msgstr[1] "Prosił %d dni temu"
+msgstr[2] "Prosił %d dni temu"
+
+#: shell/cc-luma-layer-shell.c:142
+msgid "Asked over a month ago"
+msgstr "Prosił ponad miesiąc temu"
+
+#: shell/cc-luma-layer-shell.c:142
+msgid "Used over a month ago"
+msgstr "Użyto ponad miesiąc temu"
+
+#: shell/cc-luma-layer-shell.c:150 shell/cc-luma-view-app-permissions.c:466
+#: shell/cc-luma-view-layer-shell.c:239
+msgid "Never used"
+msgstr "Nigdy nie użyto"
+
+#: shell/cc-luma-live-app-permissions.c:417
+msgid "App permissions are not available"
+msgstr "Uprawnienia programów są niedostępne"
+
+#: shell/cc-luma-live-layer-shell.c:324
+msgid "The desktop is not running"
+msgstr "Pulpit nie jest uruchomiony"
+
+#: shell/cc-luma-view-app-permissions.c:19
+msgid "Everything in your home folder, never keys or passwords"
+msgstr "Wszystko w folderze domowym oprócz kluczy i haseł"
+
+#: shell/cc-luma-view-app-permissions.c:20
+msgid "They can open anything in your home folder. They can never reach your keys, passwords, browser profiles, other apps’ data, or what runs when you sign in. Turn one off to give it only the file picker."
+msgstr "Te programy mogą otworzyć wszystko w Twoim folderze domowym. Nigdy nie mają dostępu do kluczy, haseł, profili przeglądarek, danych innych programów ani tego, co uruchamia się po zalogowaniu. Wyłącz program, aby zostawić mu tylko okno wyboru plików."
+
+#: shell/cc-luma-view-app-permissions.c:24
+msgid "Controllers"
+msgstr "Kontrolery do gier"
+
+#: shell/cc-luma-view-app-permissions.c:25
+msgid "Serial"
+msgstr "Porty szeregowe"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "camera"
+msgstr "kamera"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "controllers"
+msgstr "kontrolery do gier"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "location"
+msgstr "położenie"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "microphone"
+msgstr "mikrofon"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "screen"
+msgstr "ekran"
+
+#: shell/cc-luma-view-app-permissions.c:29
+msgid "serial ports"
+msgstr "porty szeregowe"
+
+#: shell/cc-luma-view-app-permissions.c:53
+#: shell/cc-luma-view-app-permissions.c:381
+#: shell/cc-luma-view-app-permissions.c:386
+msgid "Now"
+msgstr "Teraz"
+
+#: shell/cc-luma-view-app-permissions.c:54
+#, c-format
+msgid "%d min ago"
+msgid_plural "%d min ago"
+msgstr[0] "%d min temu"
+msgstr[1] "%d min temu"
+msgstr[2] "%d min temu"
+
+#: shell/cc-luma-view-app-permissions.c:60
+#, c-format
+msgid "%d day ago"
+msgid_plural "%d days ago"
+msgstr[0] "%d dzień temu"
+msgstr[1] "%d dni temu"
+msgstr[2] "%d dni temu"
+
+#: shell/cc-luma-view-app-permissions.c:75
+msgid "Debian package"
+msgstr "Pakiet Debiana"
+
+#: shell/cc-luma-view-app-permissions.c:75
+msgid "Fedora package"
+msgstr "Pakiet Fedory"
+
+#: shell/cc-luma-view-app-permissions.c:76
+msgid "Android app"
+msgstr "Program dla Androida"
+
+#: shell/cc-luma-view-app-permissions.c:76
+msgid "App archive"
+msgstr "Archiwum z programem"
+
+#: shell/cc-luma-view-app-permissions.c:76
+msgid "Windows app"
+msgstr "Program dla Windows"
+
+#: shell/cc-luma-view-app-permissions.c:89
+#: shell/cc-luma-view-app-permissions.c:962
+msgid "Built in"
+msgstr "Wbudowany"
+
+#: shell/cc-luma-view-app-permissions.c:92
+#, c-format
+msgid "%s · from %s"
+msgstr "%s · %s"
+
+#: shell/cc-luma-view-app-permissions.c:189
+msgid "Choose one of the folders in your home folder"
+msgstr "Wybierz folder z folderu domowego"
+
+#: shell/cc-luma-view-app-permissions.c:205
+msgid "Add a folder"
+msgstr "Dodaj folder"
+
+#: shell/cc-luma-view-app-permissions.c:223
+#, c-format
+msgctxt "Folder"
+msgid "Remove %s"
+msgstr "Usuń folder %s"
+
+#: shell/cc-luma-view-app-permissions.c:250
+msgid "Add folder"
+msgstr "Dodaj folder"
+
+#: shell/cc-luma-view-app-permissions.c:276
+msgid "This app needs more to keep its files"
+msgstr "Ten program potrzebuje szerszego dostępu do swoich plików"
+
+#: shell/cc-luma-view-app-permissions.c:295
+#, c-format
+msgid "%s is open"
+msgstr "%s działa"
+
+#: shell/cc-luma-view-app-permissions.c:296
+#, c-format
+msgid "Restart %s"
+msgstr "Restartuj %s"
+
+#: shell/cc-luma-view-app-permissions.c:297
+msgid "This change applies the next time it opens"
+msgstr "Zmiana po ponownym otwarciu"
+
+#: shell/cc-luma-view-app-permissions.c:323
+msgid "Files"
+msgstr "Pliki"
+
+#: shell/cc-luma-view-app-permissions.c:325
+msgid "File picker only"
+msgstr "Tylko okno wyboru plików"
+
+#: shell/cc-luma-view-app-permissions.c:325
+msgid "Only files you choose"
+msgstr "Tylko pliki, które wybierzesz"
+
+#: shell/cc-luma-view-app-permissions.c:326
+msgid "Folders you pick"
+msgstr "Foldery, które wskażesz"
+
+#: shell/cc-luma-view-app-permissions.c:326
+msgid "These folders"
+msgstr "Wybrane foldery"
+
+#: shell/cc-luma-view-app-permissions.c:329
+msgid "All your files"
+msgstr "Wszystkie Twoje pliki"
+
+#: shell/cc-luma-view-app-permissions.c:375
+#: shell/cc-luma-view-app-permissions.c:390
+#: shell/cc-luma-view-app-permissions.c:444
+msgid "Never asked"
+msgstr "Nie prosił o dostęp"
+
+#: shell/cc-luma-view-app-permissions.c:381
+#: shell/cc-luma-view-app-permissions.c:461
+msgid "Using it now"
+msgstr "Używa teraz"
+
+#: shell/cc-luma-view-app-permissions.c:382
+msgid "Used"
+msgstr "Użyto"
+
+#: shell/cc-luma-view-app-permissions.c:386
+#, c-format
+msgid "Asked %s"
+msgstr "Prosił %s"
+
+#: shell/cc-luma-view-app-permissions.c:387
+msgid "Asked"
+msgstr "Prosił"
+
+#: shell/cc-luma-view-app-permissions.c:388
+#, c-format
+msgid "%s · not allowed"
+msgstr "%s · brak zgody"
+
+#: shell/cc-luma-view-app-permissions.c:428
+msgid " and "
+msgstr " i "
+
+#: shell/cc-luma-view-app-permissions.c:432
+msgid " · never asked"
+msgstr " · nie prosił o dostęp"
+
+#: shell/cc-luma-view-app-permissions.c:435
+msgid "Other devices"
+msgstr "Inne urządzenia"
+
+#: shell/cc-luma-view-app-permissions.c:472
+msgid "Network and background"
+msgstr "Sieć i działanie w tle"
+
+#: shell/cc-luma-view-app-permissions.c:481
+#: shell/cc-luma-view-app-permissions.c:511
+#: shell/cc-luma-view-application-options.c:712
+msgid "Run in background"
+msgstr "Działanie w tle"
+
+#: shell/cc-luma-view-app-permissions.c:482
+#: shell/cc-luma-view-application-options.c:712
+msgid "Keeps working when its window is closed"
+msgstr "Działa także po zamknięciu okna"
+
+#: shell/cc-luma-view-app-permissions.c:484
+msgid "Opens when you sign in"
+msgstr "Otwiera się, gdy się zalogujesz"
+
+#: shell/cc-luma-view-app-permissions.c:484
+msgid "Start at sign-in"
+msgstr "Uruchamianie po zalogowaniu"
+
+#: shell/cc-luma-view-app-permissions.c:495
+msgid "Used recently"
+msgstr "Ostatnio używane"
+
+#: shell/cc-luma-view-app-permissions.c:512
+#, c-format
+msgid "%s folder"
+msgstr "Folder %s"
+
+#: shell/cc-luma-view-app-permissions.c:514
+msgid "Refused · offered once"
+msgstr "Odmowa · zaproponowano raz"
+
+#: shell/cc-luma-view-app-permissions.c:515
+msgid "Refused · you said Not now"
+msgstr "Odmowa · wybrano „Nie teraz”"
+
+#: shell/cc-luma-view-app-permissions.c:609
+#, c-format
+msgid "%d byte"
+msgid_plural "%d bytes"
+msgstr[0] "%d bajt"
+msgstr[1] "%d bajty"
+msgstr[2] "%d bajtów"
+
+#: shell/cc-luma-view-app-permissions.c:688
+#, c-format
+msgctxt "App"
+msgid "Remove %s?"
+msgstr "Usunąć program %s?"
+
+#: shell/cc-luma-view-app-permissions.c:695
+#, c-format
+msgid "These documents are in %s’s own data:"
+msgstr "Te dokumenty są w danych programu %s:"
+
+#: shell/cc-luma-view-app-permissions.c:696
+#, c-format
+msgid "%s leaves this computer. You can install it again."
+msgstr "Program %s zniknie z tego komputera. Możesz go zainstalować ponownie."
+
+#: shell/cc-luma-view-app-permissions.c:729
+#, c-format
+msgid "and %u more"
+msgid_plural "and %u more"
+msgstr[0] "i jeszcze %u"
+msgstr[1] "i jeszcze %u"
+msgstr[2] "i jeszcze %u"
+
+#: shell/cc-luma-view-app-permissions.c:737
+msgid "Move them to Documents"
+msgstr "Przenieś je do folderu Dokumenty"
+
+#: shell/cc-luma-view-app-permissions.c:739
+#, c-format
+msgid "Its settings and history stay, so %s picks up where it left off if you install it again."
+msgstr "Ustawienia i historia zostaną, więc po ponownej instalacji program %s zadziała tak jak wcześniej."
+
+#: shell/cc-luma-view-app-permissions.c:740
+msgid "Keep its data"
+msgstr "Zachowaj dane programu"
+
+#: shell/cc-luma-view-app-permissions.c:777
+#, c-format
+msgctxt "App"
+msgid "Remove %s"
+msgstr "Usuń program %s"
+
+#: shell/cc-luma-view-app-permissions.c:778
+msgid "You choose whether to keep its data"
+msgstr "Zdecydujesz, czy zachować jego dane"
+
+#: shell/cc-luma-view-app-permissions.c:856
+#, c-format
+msgid "Version %s · %s with its data"
+msgstr "Wersja %s · %s z danymi"
+
+#: shell/cc-luma-view-app-permissions.c:857
+#, c-format
+msgid "%s with its data"
+msgstr "%s z danymi"
+
+#: shell/cc-luma-view-app-permissions.c:929
+msgid "a file manager"
+msgstr "menedżer plików"
+
+#: shell/cc-luma-view-app-permissions.c:930
+msgid "syncs your folders"
+msgstr "synchronizuje foldery"
+
+#: shell/cc-luma-view-app-permissions.c:931
+msgid "asked for it at install"
+msgstr "prosił o to przy instalacji"
+
+#: shell/cc-luma-view-app-windows.c:124
+msgid "Reopen with your windows"
+msgstr "Otwieraj ponownie razem z oknami"
+
+#: shell/cc-luma-view-app-windows.c:125
+msgid "This app doesn’t reopen its windows"
+msgstr "Ten program nie otwiera ponownie swoich okien"
+
+#: shell/cc-luma-view-app-windows.c:126
+msgid "After a restart, and when you continue on another device"
+msgstr "Po ponownym uruchomieniu i gdy kontynuujesz na innym urządzeniu"
+
+#: shell/cc-luma-view-application-options.c:710
+msgid "Shows notifications"
+msgstr "Wyświetla powiadomienia"
+
+#: shell/cc-luma-view-application-options.c:711
+msgid "Offers results when you search"
+msgstr "Podaje wyniki podczas wyszukiwania"
+
+#: shell/cc-luma-view-application-options.c:713
+msgid "Can take pictures of the screen at any time"
+msgstr "Może w każdej chwili robić zrzuty ekranu"
+
+#: shell/cc-luma-view-application-options.c:713
+msgid "Screenshots"
+msgstr "Zrzuty ekranu"
+
+#: shell/cc-luma-view-application-options.c:714
+msgid "Takes pictures and video"
+msgstr "Robi zdjęcia i nagrywa filmy"
+
+#: shell/cc-luma-view-application-options.c:715
+msgid "Records sound"
+msgstr "Nagrywa dźwięk"
+
+#: shell/cc-luma-view-application-options.c:716
+msgid "Knows where this computer is"
+msgstr "Zna położenie tego komputera"
+
+#: shell/cc-luma-view-application-options.c:717
+msgid "Can set the desktop background"
+msgstr "Może ustawiać tło pulpitu"
+
+#: shell/cc-luma-view-application-options.c:717
+msgid "Change wallpaper"
+msgstr "Zmiana tapety"
+
+#: shell/cc-luma-view-application-options.c:718
+msgid "Plays sounds"
+msgstr "Odtwarza dźwięki"
+
+#: shell/cc-luma-view-application-options.c:719
+msgid "Can block system shortcuts while focused"
+msgstr "Może blokować skróty systemowe, gdy jest aktywny"
+
+#: shell/cc-luma-view-layer-shell.c:12
+msgid "Above games and full-screen apps"
+msgstr "Nad grami i programami na pełnym ekranie"
+
+#: shell/cc-luma-view-layer-shell.c:13
+msgid "A bar on one edge of the screen"
+msgstr "Pasek przy krawędzi ekranu"
+
+#: shell/cc-luma-view-layer-shell.c:13
+msgid "Add a panel"
+msgstr "Dodawanie panelu"
+
+#: shell/cc-luma-view-layer-shell.c:14
+msgid "Desktop background"
+msgstr "Tło pulpitu"
+
+#: shell/cc-luma-view-layer-shell.c:14
+msgid "Draws or sets your wallpaper"
+msgstr "Rysuje lub ustawia tapetę"
+
+#: shell/cc-luma-view-layer-shell.c:15
+msgid "Gets every key, even system shortcuts"
+msgstr "Odbiera wszystkie klawisze, także skróty systemowe"
+
+#: shell/cc-luma-view-layer-shell.c:15
+msgid "Take the keyboard"
+msgstr "Przejmowanie klawiatury"
+
+#: shell/cc-luma-view-layer-shell.c:18
+msgid "Apps can never cover more than 40% of the screen, or draw over the lock screen, passwords and Luma’s own panels."
+msgstr "Programy nigdy nie zasłonią więcej niż 40% ekranu i nie będą rysować nad ekranem blokady, hasłami ani panelami Luma."
+
+#: shell/cc-luma-view-layer-shell.c:19
+msgid "These apps can draw above games and full-screen apps. They never cover more than 40% of the screen while you use another app."
+msgstr "Te programy mogą rysować nad grami i programami na pełnym ekranie. Gdy używasz innego programu, nigdy nie zasłonią więcej niż 40% ekranu."
+
+#: shell/cc-luma-view-layer-shell.c:158
+msgid "On screen"
+msgstr "Na ekranie"
+
+#: shell/cc-luma-view-layer-shell.c:240 shell/cc-luma-view-layer-shell.c:324
+msgid "Not allowed"
+msgstr "Niedozwolone"
+
+#: shell/cc-luma-view-layer-shell.c:243
+msgid "Showing now"
+msgstr "Teraz widoczny"
+
+#: shell/cc-luma-view-layer-shell.c:292
+msgid "No apps allowed"
+msgstr "Brak dozwolonych programów"
+
+#: shell/cc-luma-view-layer-shell.c:293
+#, c-format
+msgid "%u app allowed · %u showing now"
+msgid_plural "%u apps allowed · %u showing now"
+msgstr[0] "%u dozwolony program · widoczne teraz: %u"
+msgstr[1] "%u dozwolone programy · widoczne teraz: %u"
+msgstr[2] "%u dozwolonych programów · widoczne teraz: %u"
+
+#: shell/cc-luma-view-layer-shell.c:294
+#, c-format
+msgid "%u app allowed"
+msgid_plural "%u apps allowed"
+msgstr[0] "%u dozwolony program"
+msgstr[1] "%u dozwolone programy"
+msgstr[2] "%u dozwolonych programów"
+
+#: shell/cc-luma-view-layer-shell.c:302 shell/cc-luma-view-layer-shell.c:309
+msgid "Allowed"
+msgstr "Dozwolone"
