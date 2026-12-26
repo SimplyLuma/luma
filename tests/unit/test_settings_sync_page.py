@@ -10,6 +10,11 @@ PATCHES = ROOT / "patches/gnome-control-center"
 # GNOME's own catalog has these
 GNOME = {"App", "Appearance", "Computer", "Devices", "Keyboard", "Remove", "Resume", "Settings", "today", "yesterday"}
 CONTEXTS = {"Day in a sentence", "Device type", "Hop", "Saved windows", "Sync", "Sync device", "Sync storage"}
+# 0183 says these another way
+REPLACED = {
+    "Kept both · today",
+    "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device.",
+}
 PAGES = {"shell/cc-luma-live-sync.c", "shell/cc-luma-view-sync.c"}
 SPEC = importlib.util.spec_from_file_location("check_strings", ROOT / "tools/i18n/check_strings.py")
 check = importlib.util.module_from_spec(SPEC)
@@ -20,8 +25,11 @@ class SettingsSyncPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         patch = (PATCHES / "0182-lumaui-sync-page-translatable.patch").read_text(encoding="utf-8")
-        cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
-        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
+        later = (PATCHES / "0183-settings-sync-says-what-is-synced.patch").read_text(encoding="utf-8")
+        cls.later = "\n".join(line[1:] for line in later[:later.index("diff --git a/shell/test-")].splitlines()
+                              if re.match(r"\+(?!\+\+)", line))
+        cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line)) + "\n" + cls.later
+        cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked} - REPLACED
 
     def test_every_text_is_marked(self):
         texts = [(text, marked) for _patch, _line, target, text, marked in
@@ -52,6 +60,20 @@ class SettingsSyncPage(unittest.TestCase):
     def test_dbus_names_stay_english(self):
         self.assertIn('hop_property ("Sessions")', self.added)
         self.assertNotRegex(self.added, r'(hop_call|hop_property|sync_call) \([^;]*_\("')
+
+    def test_the_note_follows_the_service(self):
+        """Wi-Fi networks and marked passwords sync (sync.py, PHASE_ONE); browsing doesn't. Then the note has to say so."""
+        service = (ROOT / "src/luma-connect-sync/luma_connect_sync/sync.py").read_text(encoding="utf-8")
+        today = re.search(r"^PHASE_ONE = \{(.+?)\}", service, re.M)[1]
+        self.assertIn('"wifi"', today)
+        self.assertIn('"passwords"', today)
+        self.assertNotIn('"browser"', today)
+        self.assertIn("Wi-Fi networks and some app passwords sync too.", self.marked)
+
+    def test_app_data_is_for_computers(self):
+        service = (ROOT / "src/luma-connect-sync/luma_connect_sync/sync.py").read_text(encoding="utf-8")
+        self.assertRegex(service, r'(?m)^APP_DATA_CLASSES = \{"computer"\}$')
+        self.assertIn('g_str_equal (klass, "computer")', self.later)
 
     def test_counts_have_plural_forms(self):
         for text in ("%u app · %s", "%u window · %s", "%u device · end-to-end encrypted", "Synced %d hour ago"):

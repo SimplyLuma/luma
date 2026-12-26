@@ -4412,10 +4412,6 @@ msgstr "Nieprawidłowa zmiana: %s"
 msgid "Only your devices can read what syncs. Luma can’t."
 msgstr "Tylko Twoje urządzenia mogą odczytać synchronizowane dane. Luma nie może."
 
-#: shell/cc-luma-view-sync.c:17
-msgid "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device."
-msgstr "Sieci Wi-Fi, hasła i dane przeglądania z Violi jeszcze się nie synchronizują. Dokumenty, pobrane pliki i pulpit zostają na każdym urządzeniu."
-
 #: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
 msgid "Synced just now"
 msgstr "Zsynchronizowano przed chwilą"
@@ -4508,7 +4504,7 @@ msgstr "Telewizor"
 
 #: shell/cc-luma-view-sync.c:1614
 msgid "Removed from Sync"
-msgstr "Usunięto"
+msgstr "Usunięto z synchronizacji"
 
 #: shell/cc-luma-view-sync.c:1615
 #, c-format
@@ -4531,7 +4527,7 @@ msgstr "Zaloguj się ponownie, aby dołączyć."
 
 #: shell/cc-luma-view-sync.c:1623
 msgid "New recovery key"
-msgstr "Nowy klucz"
+msgstr "Nowy klucz odzyskiwania"
 
 #: shell/cc-luma-view-sync.c:1625
 msgid "You made a new one, so your old words stopped working"
@@ -4571,10 +4567,6 @@ msgstr "%s z %s"
 #: shell/cc-luma-view-sync.c:1652
 msgid "Changed on two devices"
 msgstr "Dwie wersje"
-
-#: shell/cc-luma-view-sync.c:1653
-msgid "Kept both · today"
-msgstr "Zachowano obie wersje · dzisiaj"
 
 #: shell/cc-luma-view-sync.c:1658
 msgid "Syncing"
@@ -4937,7 +4929,7 @@ msgstr "Użyć wcześniejszej kopii?"
 #: shell/cc-luma-view-sync.c:2782
 #, c-format
 msgid "This %s’s copy stays here for 30 days."
-msgstr "Kopia z urządzenia %s zostanie tu przez 30 dni."
+msgstr "Obecna kopia z urządzenia %s zostanie tu przez 30 dni."
 
 #: shell/cc-luma-view-sync.c:2783
 msgid "Use this one"
@@ -4992,8 +4984,59 @@ msgstr "Synchronizuj dane programu %s"
 
 #: shell/cc-luma-view-sync.c:2859
 msgid "Turning an app off stops syncing it. What’s on this device stays."
-msgstr "Wyłączenie programu zatrzymuje jego synchronizację. Dane na tym urządzeniu zostaną."
+msgstr "Wyłączenie programu na tej liście zatrzymuje jego synchronizację. Dane na tym urządzeniu zostaną."
 
 #: shell/cc-luma-view-sync.c:2870
 msgid "Luma Connect"
 msgstr "Luma Connect"
+
+#: shell/cc-luma-view-sync.c:279
+msgid "Wi-Fi networks and some app passwords sync too."
+msgstr "Synchronizują się też sieci Wi-Fi i niektóre hasła programów."
+
+#: shell/cc-luma-view-sync.c:280
+msgid "Wi-Fi networks sync too. Passwords don’t."
+msgstr "Synchronizują się też sieci Wi-Fi, ale nie hasła."
+
+#: shell/cc-luma-view-sync.c:281
+msgid "Some app passwords sync too. Wi-Fi networks don’t."
+msgstr "Synchronizują się też niektóre hasła programów, ale nie sieci Wi-Fi."
+
+#: shell/cc-luma-view-sync.c:282
+msgid "Wi-Fi networks and passwords don’t sync."
+msgstr "Sieci Wi-Fi i hasła się nie synchronizują."
+
+#: shell/cc-luma-view-sync.c:283
+msgid "Viola’s browsing doesn’t sync yet. Documents, Downloads and the desktop stay on each device."
+msgstr "Dane przeglądania z Violi jeszcze się nie synchronizują. Dokumenty, pobrane pliki i pulpit zostają tam, gdzie są."
+
+#: shell/cc-luma-view-sync.c:2228
+msgid "Only between computers for now"
+msgstr "Na razie tylko między komputerami"
+
+#: shell/cc-luma-view-sync.c:1708
+#, c-format
+msgid "%s lost its data on %s"
+msgstr "%s: utrata danych na %s"
+
+#: shell/cc-luma-view-sync.c:1709
+msgid "Its data is still here and is sent back"
+msgstr "Dane nadal są tutaj i zostaną odesłane"
+
+#: shell/cc-luma-view-sync.c:1713
+#, c-format
+msgid "%s changed on two devices"
+msgstr "%s: zmiany na dwóch urządzeniach"
+
+#: shell/cc-luma-view-sync.c:1715
+#, c-format
+msgid "Kept both · %s"
+msgstr "Zachowano obie wersje · %s"
+
+#: shell/cc-luma-view-sync.c:1726
+msgid "Some app data isn’t synced"
+msgstr "Część danych programów nie jest zsynchronizowana"
+
+#: shell/cc-luma-view-sync.c:1726
+msgid "Sync has stopped"
+msgstr "Synchronizacja nie działa"
