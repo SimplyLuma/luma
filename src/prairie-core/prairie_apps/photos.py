@@ -34,7 +34,7 @@ from luma_appkit import (AppWindow,Island,NavigationSidebar,SidebarToggle,
                         add_style_sheet,icons,lumaui_tokens)
 from luma_appkit.action_center import make_control
 from luma_appkit.action_bubble import FloatingMenu
-from .photos_backend import APPLICATION_ID,IMAGE_SUFFIXES,PhotoLibrary,_walk_files
+from .photos_backend import APPLICATION_ID,IMAGE_SUFFIXES,VIDEO_SUFFIXES,PhotoLibrary,_walk_files
 from .photos_content import decode_photo,decode_face,decode_square,prepare_print_pdf,decode_export_photo,edited_photo_node
 from .photos_data import NAVIGATION,groups_for,memories_for,photo_count_label
 from .photos_state import PAGE_SIZE,PhotosState,source_from_environment
@@ -158,6 +158,7 @@ class PhotosWindow(AppWindow):
         self._image_generation=0
         self._closed=False
         self._pending_open_path=None
+        self._video_dialog=None
         self._busy=False
         self._scan_generation=0
         self._monitors=[]
@@ -475,7 +476,7 @@ class PhotosWindow(AppWindow):
                 items=[kit.MediaItem(p.id,str(p.path),title=p.display_name,favourite=p.favorite,data=p)
                        for p in group.records]
                 grid=kit.MediaGrid(items,kind='photo',min_side=minimum,scrolls=False,
-                                   on_activate=lambda item:self.open_photo(item.id),label=group.title or title)
+                                   on_activate=self._open_grid_item,label=group.title or title)
                 grid.set_name('ph-grid')
                 drag=Gtk.DragSource(actions=Gdk.DragAction.COPY)
                 drag.connect('prepare',self._prepare_grid_drag,grid)
@@ -988,6 +989,13 @@ class PhotosWindow(AppWindow):
             if memory[key]:GLib.source_remove(memory[key])
         self.root.remove_overlay(memory['player'])
 
+    def _open_grid_item(self,item):
+        if getattr(item.data,'is_video',False):
+            self._pending_open_path=None
+            self._show_video(item.data.path)
+        else:
+            self.open_photo(item.id)
+
     def open_photo(self,identifier):
         if self.state is None:
             return
@@ -1335,6 +1343,9 @@ class PhotosWindow(AppWindow):
         self._load()
 
     def _go_back(self):
+        if self._video_dialog:
+            self._video_dialog.close()
+            return True
         if getattr(self,'_memory',None):
             self.close_memory();return True
         if not self.state or not self.state.current:return False
@@ -1959,19 +1970,47 @@ class PhotosWindow(AppWindow):
         if getattr(self,'search_item',None):self.search_item.focus()
 
     def request_open_path(self,path):
-        self._pending_open_path=Path(path).resolve()
+        path=Path(path).resolve()
+        self._pending_open_path=None
+        if self._video_dialog:
+            self._video_dialog.force_close()
+        # Files can hand us a movie outside any indexed photo directory.
+        if path.suffix.lower() in VIDEO_SUFFIXES:
+            self._show_video(path)
+            return
+        self._pending_open_path=path
         if self.state:self._resolve_pending_open()
+
+    def _show_video(self,path):
+        dialog=Adw.Dialog(title=path.name,content_width=800,content_height=520)
+        stream=Gtk.MediaFile.new_for_filename(str(path))
+        video=Gtk.Video(media_stream=stream,autoplay=False)
+        view=Adw.ToolbarView(content=video)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+
+        def closed(*_):
+            stream.pause()
+            video.set_media_stream(None)
+            stream.clear()
+            if self._video_dialog is dialog:
+                self._video_dialog=None
+        dialog.connect('closed',closed)
+        self._video_dialog=dialog
+        dialog.present(self)
 
     def _resolve_pending_open(self):
         path=self._pending_open_path
         if path is None:return
         def found(offset):
+            if self._pending_open_path!=path:return
             if offset is None:
                 Toast.show(self.host,'This photo is not in the library',kind='warning')
                 self._pending_open_path=None
                 return
             self.state.view='library';self.state.query='';self.state.page_offset=offset
             def opened():
+                if self._pending_open_path!=path:return
                 record=next((p for p in self.state.records if p.path==path),None)
                 self._pending_open_path=None
                 if record:self.open_photo(record.id)
@@ -2102,6 +2141,7 @@ class PhotosWindow(AppWindow):
         actions[panel]()
 
     def _key_pressed(self,_controller,keyval,_code,_modifiers):
+        if self._video_dialog:return False
         if not self.state:return False
         if keyval==Gdk.KEY_Escape:
             if getattr(self,'_memory',None):self.close_memory()
@@ -2178,6 +2218,7 @@ class PhotosWindow(AppWindow):
         return GLib.SOURCE_REMOVE
 
     def _close_requested(self,*_):
+        if self._video_dialog:self._video_dialog.force_close()
         self._closed=True;self._generation+=1;self._image_generation+=1;self._scan_generation+=1
         if self._monitor_timeout:GLib.source_remove(self._monitor_timeout)
         if self._initial_scan_timer:GLib.source_remove(self._initial_scan_timer)
