@@ -25,7 +25,6 @@
         "shell/cc-luma-live-shelf.c",
         "shell/cc-luma-live-sync.c",
         "shell/cc-luma-live-system.c",
-        "shell/cc-luma-live-users.c",
         "shell/cc-luma-live-wellbeing.c",
         "shell/cc-luma-live-windows.c",
         "shell/cc-luma-live.c",

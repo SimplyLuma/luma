@@ -1,0 +1,8 @@
+---
+type: improvement
+component: Settings
+packages: [gnome-control-center, gnome-control-center-filesystem]
+highlight: false
+---
+Summary: Users in Settings is in Polish
+Details: The text on the Users and Luma account pages can now be translated, and Polish comes with it.
