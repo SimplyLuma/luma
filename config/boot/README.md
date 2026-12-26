@@ -30,6 +30,11 @@ the approved brand geometry, or Plymouth's native display scale selection.
   seconds. On UEFI systems where GRUB's
   `fwsetup --is-supported` succeeds,
   **Boot device and firmware settings** opens the real firmware chooser.
+- Without a `/boot` file system of its own, GRUB finds the kernel only when the
+  boot entries' paths begin with `/boot`. The installer sets OSTree's
+  `sysroot.bootprefix` for that; on computers installed before it did,
+  `luma-boot-hidden-menu` sets it and corrects the existing entries, already
+  while the update that carries it is staged.
 - On bootupd installs, which is every image-built install, GRUB stays hidden.
   `luma-boot-theme` ships `09_luma_hidden_menu.cfg` into bootupd's static
   configuration, so the firmware logo stays on screen from power-on to

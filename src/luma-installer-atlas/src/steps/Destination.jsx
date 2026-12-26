@@ -52,7 +52,8 @@ const methodCopy = ({ availability, bitlocker, id, systems }) => {
             return reason(_("Windows has locked this drive; turn BitLocker off in Windows first"));
         }
         if (availability && !availability.available && availability.requiredSize) {
-            return reason(format(_("Not enough free space. Luma needs about {size}; {free} is free."), { free: formatSize(availability.freeSpace), size: formatSize(availability.requiredSize) }));
+            // "Free" means no partition at all; people make an empty one for Luma and end up here.
+            return reason(format(_("Not enough free space. Luma needs about {size}; {free} is free. For a partition you made for Luma, choose the partitions yourself."), { free: formatSize(availability.freeSpace), size: formatSize(availability.requiredSize) }));
         }
         return {
             subtitle: systems.length

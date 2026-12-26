@@ -25,6 +25,8 @@ Source9:        app-collections.json
 Source10:       atlas-viewer
 Source11:       atlas-viewer-fallback
 Source12:       test_atlas_media.py
+Source13:       atlas-boot-others
+Source14:       test_atlas_boot_others.py
 
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3
@@ -67,17 +69,19 @@ per screen, in front of Anaconda's own D-Bus modules. It reuses anaconda-webui
 tar -xf %{SOURCE0}
 
 %build
-python3 -c "import ast, sys; [ast.parse(open(p).read(), p) for p in sys.argv[1:]]" %{SOURCE1} %{SOURCE2} %{SOURCE11}
+python3 -c "import ast, sys; [ast.parse(open(p).read(), p) for p in sys.argv[1:]]" %{SOURCE1} %{SOURCE2} %{SOURCE11} %{SOURCE13}
 bash -n %{SOURCE10}
 
 %check
 ATLAS_MEDIA_SOURCE=%{SOURCE2} python3 %{SOURCE12}
+ATLAS_BOOT_OTHERS_SOURCE=%{SOURCE13} python3 %{SOURCE14}
 
 %install
 install -d %{buildroot}%{_datadir}/cockpit/anaconda-webui
 cp -a dist/. %{buildroot}%{_datadir}/cockpit/anaconda-webui/
 install -D -m 0755 %{SOURCE1} %{buildroot}%{_libexecdir}/luma-installer-atlas/atlas-probe
 install -D -m 0755 %{SOURCE2} %{buildroot}%{_libexecdir}/luma-installer-atlas/atlas-media
+install -D -m 0755 %{SOURCE13} %{buildroot}%{_libexecdir}/luma-installer-atlas/atlas-boot-others
 install -D -m 0755 %{SOURCE10} %{buildroot}%{_libexecdir}/luma-installer-atlas/atlas-viewer
 install -D -m 0755 %{SOURCE11} %{buildroot}%{_libexecdir}/luma-installer-atlas/atlas-viewer-fallback
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_sysconfdir}/anaconda/conf.d/90-luma-atlas.conf
@@ -98,6 +102,7 @@ install -D -m 0644 %{SOURCE9} %{buildroot}%{_datadir}/%{name}/app-collections.js
 %dir %{_libexecdir}/luma-installer-atlas
 %{_libexecdir}/luma-installer-atlas/atlas-probe
 %{_libexecdir}/luma-installer-atlas/atlas-media
+%{_libexecdir}/luma-installer-atlas/atlas-boot-others
 %{_libexecdir}/luma-installer-atlas/atlas-viewer
 %{_libexecdir}/luma-installer-atlas/atlas-viewer-fallback
 %config(noreplace) %{_sysconfdir}/anaconda/conf.d/90-luma-atlas.conf

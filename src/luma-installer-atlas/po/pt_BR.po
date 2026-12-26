@@ -6,6 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-installer-atlas\n"
 "Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"POT-Creation-Date: 2026-12-26 12:09-0600\n"
 "PO-Revision-Date: 2026-12-15 00:00+0000\n"
 "Last-Translator: none (draft)\n"
 "Language-Team: Brazilian Portuguese (draft, unreviewed)\n"
@@ -206,6 +207,20 @@ msgid "{apps} will download the first time Luma starts with an internet connecti
 msgid_plural "{apps} will download the first time Luma starts with an internet connection."
 msgstr[0] "{apps} será baixado na primeira vez que o Luma iniciar com conexão à internet."
 msgstr[1] "{apps} serão baixados na primeira vez que o Luma iniciar com conexão à internet."
+
+#: src/model/bootloader.js:64
+msgid "{systems} will be in the menu when this computer starts."
+msgstr "No menu de inicialização deste computador: {systems}."
+
+#: src/model/bootloader.js:67
+msgid "Luma replaces what starts this drive, and its menu has no safe way to start what was here before. The files stay where they are."
+msgstr "O Luma substitui o que inicia esta unidade, e o menu dele não tem uma forma segura de iniciar o que havia aqui antes. Os arquivos ficam onde estão."
+
+#: src/model/bootloader.js:68
+msgid "{systems} will no longer start by itself."
+msgid_plural "{systems} will no longer start by themselves."
+msgstr[0] "{systems} não vai mais iniciar por conta própria."
+msgstr[1] "{systems} não vão mais iniciar por conta própria."
 
 #: src/model/clock.js:79
 msgid "Choose a valid date (YYYY-MM-DD) and time (HH:MM)."
@@ -505,19 +520,19 @@ msgstr "Formatar e instalar"
 msgid "Install Luma"
 msgstr "Instalar o Luma"
 
-#: src/model/review.js:123 src/steps/Destination.jsx:79
+#: src/model/review.js:123 src/steps/Destination.jsx:80
 msgid "Use the whole drive"
 msgstr "Usar o disco inteiro"
 
-#: src/model/review.js:124 src/steps/Destination.jsx:80
+#: src/model/review.js:124 src/steps/Destination.jsx:81
 msgid "Reinstall Luma"
 msgstr "Reinstalar o Luma"
 
-#: src/model/review.js:125 src/steps/Destination.jsx:81
+#: src/model/review.js:125 src/steps/Destination.jsx:82
 msgid "I will choose the partitions myself"
 msgstr "Vou escolher as partições eu mesmo"
 
-#: src/model/review.js:126 src/steps/Destination.jsx:82
+#: src/model/review.js:126 src/steps/Destination.jsx:83
 msgid "Share with what is already there"
 msgstr "Compartilhar com o que já existe"
 
@@ -533,80 +548,80 @@ msgstr "Apaga tudo nele e dá todo o espaço ao Luma"
 msgid "Windows has locked this drive; turn BitLocker off in Windows first"
 msgstr "O Windows bloqueou este disco; desative o BitLocker no Windows primeiro"
 
-#: src/steps/Destination.jsx:55
-msgid "Not enough free space. Luma needs about {size}; {free} is free."
-msgstr "Espaço livre insuficiente. O Luma precisa de cerca de {size}; há {free} livres."
+#: src/steps/Destination.jsx:56
+msgid "Not enough free space. Luma needs about {size}; {free} is free. For a partition you made for Luma, choose the partitions yourself."
+msgstr "Espaço livre insuficiente. O Luma precisa de cerca de {size}; há {free} livres. Se você já criou uma partição para o Luma, escolha as partições manualmente."
 
-#: src/steps/Destination.jsx:59
+#: src/steps/Destination.jsx:60
 msgid "Keeps {systems} and lets you pick which one to start"
 msgid_plural "Keeps {systems} and lets you pick which one to start"
 msgstr[0] "Mantém {systems} e deixa você escolher qual iniciar"
 msgstr[1] "Mantém {systems} e deixa você escolher qual iniciar"
 
-#: src/steps/Destination.jsx:60
+#: src/steps/Destination.jsx:61
 msgid "Keeps what is on it and uses the free space"
 msgstr "Mantém o que há nele e usa o espaço livre"
 
-#: src/steps/Destination.jsx:63
+#: src/steps/Destination.jsx:64
 msgid "Replaces the system but keeps your home folder"
 msgstr "Substitui o sistema, mas mantém sua pasta pessoal"
 
-#: src/steps/Destination.jsx:66
+#: src/steps/Destination.jsx:67
 msgid "This drive has no partitions to assign yet"
 msgstr "Este disco ainda não tem partições para atribuir"
 
-#: src/steps/Destination.jsx:71
+#: src/steps/Destination.jsx:72
 msgid "Assign mount points by hand"
 msgstr "Atribuir pontos de montagem manualmente"
 
-#: src/steps/Destination.jsx:200
+#: src/steps/Destination.jsx:201
 msgid "Luma could not select that drive."
 msgstr "O Luma não conseguiu selecionar esse disco."
 
-#: src/steps/Destination.jsx:223
+#: src/steps/Destination.jsx:224
 msgid "Luma could not look for drives again."
 msgstr "O Luma não conseguiu procurar discos novamente."
 
-#: src/steps/Destination.jsx:256
+#: src/steps/Destination.jsx:257
 msgid "Luma could not prepare a plan for this drive. Look for drives again, or pick another."
 msgstr "O Luma não conseguiu preparar um plano para este disco. Procure discos novamente ou escolha outro."
 
-#: src/steps/Destination.jsx:269 src/steps/Lock.jsx:150
-#: src/steps/MountPoints.jsx:170 src/steps/Review.jsx:153
+#: src/steps/Destination.jsx:270 src/steps/Lock.jsx:150
+#: src/steps/MountPoints.jsx:171 src/steps/Review.jsx:198
 msgid "Back"
 msgstr "Voltar"
 
-#: src/steps/Destination.jsx:271 src/steps/Installing.jsx:276
+#: src/steps/Destination.jsx:272 src/steps/Installing.jsx:276
 #: src/steps/Language.jsx:144 src/steps/Lock.jsx:152
-#: src/steps/MountPoints.jsx:172
+#: src/steps/MountPoints.jsx:173
 msgid "Continue"
 msgstr "Continuar"
 
-#: src/steps/Destination.jsx:276
+#: src/steps/Destination.jsx:277
 msgid "Pick a drive, then tell Luma how much of it to use."
 msgstr "Escolha um disco e diga ao Luma quanto dele usar."
 
-#: src/steps/Destination.jsx:278 src/steps/index.js:22
+#: src/steps/Destination.jsx:279 src/steps/index.js:22
 msgid "Where should Luma live?"
 msgstr "Onde o Luma deve morar?"
 
-#: src/steps/Destination.jsx:280
+#: src/steps/Destination.jsx:281
 msgid "Choose a drive"
 msgstr "Escolha um disco"
 
-#: src/steps/Destination.jsx:303
+#: src/steps/Destination.jsx:304
 msgid "Looking for drives"
 msgstr "Procurando discos"
 
-#: src/steps/Destination.jsx:303
+#: src/steps/Destination.jsx:304
 msgid "Look for drives again"
 msgstr "Procurar discos novamente"
 
-#: src/steps/Destination.jsx:307
+#: src/steps/Destination.jsx:308
 msgid "How should Luma use it?"
 msgstr "Como o Luma deve usá-lo?"
 
-#: src/steps/Destination.jsx:308
+#: src/steps/Destination.jsx:309
 msgid "Checking the drive"
 msgstr "Verificando o disco"
 
@@ -622,7 +637,7 @@ msgstr "Conecte uma unidade USB para salvar o registro e tente novamente."
 msgid "The log could not be saved. Plug in a USB drive, then try again."
 msgstr "Não foi possível salvar o registro. Conecte uma unidade USB e tente novamente."
 
-#: src/steps/ErrorRoom.jsx:41 src/steps/MountPoints.jsx:234
+#: src/steps/ErrorRoom.jsx:41 src/steps/MountPoints.jsx:235
 msgid "Something went wrong."
 msgstr "Algo deu errado."
 
@@ -799,132 +814,136 @@ msgid "Choose a partition for {mounts}."
 msgstr "Escolha uma partição para {mounts}."
 
 #: src/steps/MountPoints.jsx:130
+msgid "Luma cannot start from the partition you chose for / on its own. Choose a partition for /boot as well, or use an ext4 or XFS partition for /."
+msgstr "O Luma não consegue iniciar só com a partição escolhida para /. Escolha também uma partição para /boot ou use uma partição ext4 ou XFS para /."
+
+#: src/steps/MountPoints.jsx:131
 msgid "{mounts} is assigned twice."
 msgid_plural "{mounts} are assigned twice."
 msgstr[0] "{mounts} foi atribuído duas vezes."
 msgstr[1] "{mounts} foram atribuídos duas vezes."
 
-#: src/steps/MountPoints.jsx:131
+#: src/steps/MountPoints.jsx:132
 msgid "A partition you are formatting holds another partition you are keeping. Format both, or neither."
 msgstr "Uma partição que você está formatando contém outra que você está mantendo. Formate as duas ou nenhuma."
 
-#: src/steps/MountPoints.jsx:159
+#: src/steps/MountPoints.jsx:160
 msgid "The assignment could not be used."
 msgstr "Não foi possível usar a atribuição."
 
-#: src/steps/MountPoints.jsx:177
+#: src/steps/MountPoints.jsx:178
 msgid "Say what each partition is for. Luma only formats the partitions you switch on, and never changes their size."
 msgstr "Diga para que serve cada partição. O Luma só formata as partições que você ativar e nunca altera o tamanho delas."
 
-#: src/steps/MountPoints.jsx:179
+#: src/steps/MountPoints.jsx:180
 msgid "Which partition goes where?"
 msgstr "Qual partição vai onde?"
 
-#: src/steps/MountPoints.jsx:181
+#: src/steps/MountPoints.jsx:182
 msgid "Reading the partitions"
 msgstr "Lendo as partições"
 
-#: src/steps/MountPoints.jsx:184
+#: src/steps/MountPoints.jsx:185
 msgid "no file system"
 msgstr "sem sistema de arquivos"
 
-#: src/steps/MountPoints.jsx:195
+#: src/steps/MountPoints.jsx:196
 msgid "Use it as"
 msgstr "Usar como"
 
-#: src/steps/MountPoints.jsx:206
+#: src/steps/MountPoints.jsx:207
 msgid "Erases what is on this partition"
 msgstr "Apaga o que há nesta partição"
 
-#: src/steps/MountPoints.jsx:206
+#: src/steps/MountPoints.jsx:207
 msgid "Keeps what is on this partition"
 msgstr "Mantém o que há nesta partição"
 
-#: src/steps/MountPoints.jsx:207
+#: src/steps/MountPoints.jsx:208
 msgid "Format it"
 msgstr "Formatar"
 
-#: src/steps/MountPoints.jsx:223
+#: src/steps/MountPoints.jsx:224
 msgid "Luma will not replace your current startup selection."
 msgstr "O Luma não substituirá a sua seleção de inicialização atual."
 
-#: src/steps/MountPoints.jsx:224
+#: src/steps/MountPoints.jsx:225
 msgid "Keep the current default operating system"
 msgstr "Manter o sistema operacional padrão atual"
 
-#: src/steps/MountPoints.jsx:227
+#: src/steps/MountPoints.jsx:228
 msgid "This drive has no partitions Luma can use. Go back and pick another way."
 msgstr "Este disco não tem partições que o Luma possa usar. Volte e escolha outra opção."
 
-#: src/steps/MountPoints.jsx:230
+#: src/steps/MountPoints.jsx:231
 msgid "Luma cannot use this assignment."
 msgstr "O Luma não pode usar esta atribuição."
 
-#: src/steps/Review.jsx:131
+#: src/steps/Review.jsx:176
 msgid "Not changed"
 msgstr "Não alterado"
 
-#: src/steps/Review.jsx:132
+#: src/steps/Review.jsx:177
 msgid "Yes, with a passphrase"
 msgstr "Sim, com uma frase secreta"
 
-#: src/steps/Review.jsx:132
+#: src/steps/Review.jsx:177
 msgid "No"
 msgstr "Não"
 
-#: src/steps/Review.jsx:135 src/steps/index.js:25
+#: src/steps/Review.jsx:180 src/steps/index.js:25
 msgid "Installing"
 msgstr "Instalando"
 
-#: src/steps/Review.jsx:136 src/steps/index.js:21
+#: src/steps/Review.jsx:181 src/steps/index.js:21
 msgid "Language"
 msgstr "Idioma"
 
-#: src/steps/Review.jsx:137
+#: src/steps/Review.jsx:182
 msgid "Drive"
 msgstr "Disco"
 
-#: src/steps/Review.jsx:138
+#: src/steps/Review.jsx:183
 msgid "Method"
 msgstr "Método"
 
-#: src/steps/Review.jsx:139
+#: src/steps/Review.jsx:184
 msgid "Locked"
 msgstr "Bloqueado"
 
-#: src/steps/Review.jsx:140
+#: src/steps/Review.jsx:185
 msgid "Layout"
 msgstr "Layout"
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Startup"
 msgstr "Inicialização"
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Keep the current default"
 msgstr "Manter o padrão atual"
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Start Luma by default"
 msgstr "Iniciar o Luma por padrão"
 
-#: src/steps/Review.jsx:162
+#: src/steps/Review.jsx:207
 msgid "Nothing has been changed yet. This is the last point where you can go back."
 msgstr "Nada foi alterado ainda. Este é o último ponto em que você pode voltar."
 
-#: src/steps/Review.jsx:164 src/steps/index.js:24
+#: src/steps/Review.jsx:209 src/steps/index.js:24
 msgid "Here is what will happen."
 msgstr "Veja o que vai acontecer."
 
-#: src/steps/Review.jsx:166
+#: src/steps/Review.jsx:211
 msgid "Reading the plan"
 msgstr "Lendo o plano"
 
-#: src/steps/Review.jsx:171
+#: src/steps/Review.jsx:219
 msgid "There is not enough room."
 msgstr "Não há espaço suficiente."
 
-#: src/steps/Review.jsx:172
+#: src/steps/Review.jsx:220
 msgid "Luma needs about {size}, and this plan leaves {free}."
 msgstr "O Luma precisa de cerca de {size}, e este plano deixa {free}."
 
@@ -943,3 +962,6 @@ msgstr "Revisar"
 #: src/steps/index.js:26
 msgid "Finished"
 msgstr "Concluído"
+
+#~ msgid "Not enough free space. Luma needs about {size}; {free} is free."
+#~ msgstr "Espaço livre insuficiente. O Luma precisa de cerca de {size}; há {free} livres."
