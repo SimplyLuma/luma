@@ -3361,3 +3361,8 @@ msgstr[2] "%u dozwolonych programów"
 #: shell/cc-luma-view-layer-shell.c:302 shell/cc-luma-view-layer-shell.c:309
 msgid "Allowed"
 msgstr "Dozwolone"
+
+#: shell/cc-luma-view-app-permissions.c:311
+msgctxt "App"
+msgid "Restart"
+msgstr "Restartuj"
