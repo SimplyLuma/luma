@@ -3418,23 +3418,23 @@ msgid "Thunderbolt isn’t available"
 msgstr "Thunderbolt jest niedostępny"
 
 #: shell/cc-luma-permissions.c:20
-msgid "PermissionStore has no valid native owner"
+msgid "The permission service isn’t available"
 msgstr "Usługa uprawnień jest niedostępna"
 
 #: shell/cc-luma-permissions.c:28
-msgid "PermissionStore owner changed during the operation"
+msgid "The permission service has restarted"
 msgstr "Usługa uprawnień uruchomiła się ponownie"
 
 #: shell/cc-luma-permissions.c:76
-msgid "The requested app has no editable native permission record"
+msgid "This permission can’t be changed"
 msgstr "Tego uprawnienia nie można zmienić"
 
 #: shell/cc-luma-permissions.c:82
-msgid "Unknown native permission value remains unchanged"
+msgid "Unknown permission value, left as it is"
 msgstr "Nieznana wartość uprawnienia, bez zmian"
 
 #: shell/cc-luma-view-live-lock.c:104
-msgid "This native Screen lock preference is unavailable, locked or already being edited"
+msgid "Screen lock can’t be changed right now"
 msgstr "Nie można teraz zmienić blokady ekranu"
 
 #: shell/cc-luma-view-live-lock.c:140
@@ -3538,11 +3538,11 @@ msgstr "Żaden program nie może używać mikrofonu"
 
 #: shell/cc-luma-view-live-permission.c:239
 msgid "Apps you allow can see where you are"
-msgstr "Dozwolone programy mogą znać Twoje położenie"
+msgstr "Dozwolone programy mogą Cię lokalizować"
 
 #: shell/cc-luma-view-live-permission.c:239 shell/cc-luma-view-privacy.c:101
 msgid "No app can see where you are"
-msgstr "Żaden program nie zna Twojego położenia"
+msgstr "Żaden program nie może Cię lokalizować"
 
 #: shell/cc-luma-view-live-permission.c:245 shell/cc-luma-view-privacy.c:108
 msgid "Apps that asked"
@@ -3752,3 +3752,19 @@ msgstr "Zezwalaj na nowe urządzenia Thunderbolt"
 #: shell/cc-luma-view-privacy.c:245
 msgid "Devices you already use keep working"
 msgstr "Urządzenia, których już używasz, będą działać dalej"
+
+#: shell/cc-luma-view-privacy.c:91
+#, c-format
+msgid "%u day"
+msgid_plural "%u days"
+msgstr[0] "%u dzień"
+msgstr[1] "%u dni"
+msgstr[2] "%u dni"
+
+#: shell/cc-luma-view-privacy.c:92
+#, c-format
+msgid "%u minute"
+msgid_plural "%u minutes"
+msgstr[0] "%u minuta"
+msgstr[1] "%u minuty"
+msgstr[2] "%u minut"
