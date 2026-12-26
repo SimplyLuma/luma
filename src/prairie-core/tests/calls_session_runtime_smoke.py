@@ -83,8 +83,10 @@ def daemon_server():
     bus.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','RequestName',GLib.Variant('(su)',(BUS,0)),None,Gio.DBusCallFlags.NONE,1500,None)
     model=AccountModel()
     def refresh():
+        # Nothing renews this lease: it has to outlast the whole run, also on
+        # a busy build machine. When it ends, the daemon suspends all calls.
         model.state.update(account_status='signed_in',service_status='ready',stale=False,
-            identity={'account_id':account},valid_until=time.time()+15,lease_deadline_monotonic=time.monotonic()+15)
+            identity={'account_id':account},valid_until=time.time()+600,lease_deadline_monotonic=time.monotonic()+600)
     refresh();model.refresh=refresh
     daemon=Daemon(bus,model,observe_environment=False)
     # Only suppress launching an external installed Phone process in this
