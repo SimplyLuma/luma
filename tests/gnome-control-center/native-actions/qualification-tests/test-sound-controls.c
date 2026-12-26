@@ -131,6 +131,42 @@ static void selection (void)
   g_assert_cmpstr (unchanged, ==, "mic_b");
   gtk_window_destroy (GTK_WINDOW (window)); sound_stop (owner);
 }
+static void
+disconnect_mixer (void)
+{
+  Sound *owner;
+  g_autoptr (CcLumaFixture) model = model_new (&owner);
+  GtkWidget *root, *window = open_view (model, &root);
+  JsonObject *data = cc_luma_fixture_get_data (model);
+  const char *keys[] = { "out", "cfg", "vol", "mute", "bal", "inDev", "inVol" };
+  const char *controls[] = { "cf-sound", "cf-vol", "cf-inDev", "cf-inVol" };
+
+  for (guint i = 0; i < G_N_ELEMENTS (controls); i++)
+    {
+      GtkWidget *widget = named (root, controls[i]);
+      g_assert_nonnull (widget);
+      g_assert_true (gtk_widget_get_mapped (widget));
+    }
+  gvc_mixer_control_close (owner->control);
+  spin (300);
+
+  g_assert_true (cc_luma_sound_validate (model));
+  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
+    g_assert_true (JSON_NODE_HOLDS_NULL (cc_luma_fixture_get (model, keys[i])));
+  g_assert_cmpuint (json_array_get_length (json_object_get_array_member (data, "CFOUT")), ==, 0);
+  g_assert_cmpuint (json_array_get_length (json_object_get_array_member (data, "CFIN")), ==, 0);
+  g_assert_cmpuint (json_object_get_size (json_object_get_object_member (data, "CFSINKS")), ==, 0);
+  g_assert_cmpuint (json_object_get_size (json_node_get_object (cc_luma_fixture_get (model, "lv"))), ==, 0);
+  for (guint i = 0; i < G_N_ELEMENTS (controls); i++)
+    {
+      GtkWidget *widget = named (root, controls[i]);
+      g_assert_false (widget && gtk_widget_get_mapped (widget));
+    }
+
+  gtk_window_destroy (GTK_WINDOW (window));
+  sound_stop (owner);
+}
+
 int main (int argc, char **argv)
 {
   const char *server = g_getenv ("PULSE_SERVER");
@@ -144,5 +180,6 @@ int main (int argc, char **argv)
   g_log_set_fatal_mask ("Gtk", G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING);
   g_log_set_fatal_mask ("GLib", G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING);
   g_test_add_func ("/settings/sound/output-app-volume-input-reopen", selection);
+  g_test_add_func ("/settings/sound/disconnect", disconnect_mixer);
   return g_test_run ();
 }
