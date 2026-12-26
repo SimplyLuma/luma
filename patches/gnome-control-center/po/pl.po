@@ -4398,3 +4398,645 @@ msgstr "Urządzenia będą się dalej synchronizować. Stare słowa przestaną d
 #: shell/cc-luma-view-sync.c:2073 shell/cc-luma-view-sync.c:2074
 msgid "Replace"
 msgstr "Zastąp"
+
+#: shell/cc-luma-live-sync.c:178
+msgid "Sync isn’t running"
+msgstr "Synchronizacja nie działa"
+
+#: shell/cc-luma-live-sync.c:186
+#, c-format
+msgid "%s: not a Sync change"
+msgstr "Nieprawidłowa zmiana: %s"
+
+#: shell/cc-luma-view-sync.c:16
+msgid "Only your devices can read what syncs. Luma can’t."
+msgstr "Tylko Twoje urządzenia mogą odczytać synchronizowane dane. Luma nie może."
+
+#: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
+msgid "Synced just now"
+msgstr "Zsynchronizowano przed chwilą"
+
+#: shell/cc-luma-view-sync.c:93
+msgid "synced just now"
+msgstr "zsynchronizowano przed chwilą"
+
+#: shell/cc-luma-view-sync.c:97
+#, c-format
+msgid "synced %d min ago"
+msgstr "zsynchronizowano %d min temu"
+
+#: shell/cc-luma-view-sync.c:98
+#, c-format
+msgid "Synced %d minute ago"
+msgid_plural "Synced %d minutes ago"
+msgstr[0] "Zsynchronizowano %d minutę temu"
+msgstr[1] "Zsynchronizowano %d minuty temu"
+msgstr[2] "Zsynchronizowano %d minut temu"
+
+#: shell/cc-luma-view-sync.c:107
+#, c-format
+msgid "synced %d hour ago"
+msgid_plural "synced %d hours ago"
+msgstr[0] "zsynchronizowano %d godzinę temu"
+msgstr[1] "zsynchronizowano %d godziny temu"
+msgstr[2] "zsynchronizowano %d godzin temu"
+
+#: shell/cc-luma-view-sync.c:108
+#, c-format
+msgid "Synced %d hour ago"
+msgid_plural "Synced %d hours ago"
+msgstr[0] "Zsynchronizowano %d godzinę temu"
+msgstr[1] "Zsynchronizowano %d godziny temu"
+msgstr[2] "Zsynchronizowano %d godzin temu"
+
+#: shell/cc-luma-view-sync.c:110
+msgid "Synced yesterday"
+msgstr "Zsynchronizowano wczoraj"
+
+#: shell/cc-luma-view-sync.c:110
+msgid "synced yesterday"
+msgstr "zsynchronizowano wczoraj"
+
+#: shell/cc-luma-view-sync.c:113
+#, c-format
+msgid "Synced %s"
+msgstr "Zsynchronizowano %s"
+
+#. Translators: %s is a day, as in "synced 21 Nov".
+#: shell/cc-luma-view-sync.c:113
+#, c-format
+msgid "synced %s"
+msgstr "zsynchronizowano %s"
+
+#: shell/cc-luma-view-sync.c:133
+#, c-format
+msgctxt "Day in a sentence"
+msgid "on %s"
+msgstr "%s"
+
+#: shell/cc-luma-view-sync.c:149
+#, c-format
+msgid "%s · its own sync"
+msgstr "%s · przez program"
+
+#: shell/cc-luma-view-sync.c:150
+#, c-format
+msgid "%s · not syncing"
+msgstr "%s · bez synchronizacji"
+
+#: shell/cc-luma-view-sync.c:151
+#, c-format
+msgid "%s · bringing over its data"
+msgstr "%s · pobieranie danych"
+
+#: shell/cc-luma-view-sync.c:157
+#, c-format
+msgid "%s · syncs when closed"
+msgstr "%s · synchronizacja po zamknięciu"
+
+#: shell/cc-luma-view-sync.c:220
+msgid "Handheld"
+msgstr "Urządzenie przenośne"
+
+#: shell/cc-luma-view-sync.c:221
+msgid "TV"
+msgstr "Telewizor"
+
+#: shell/cc-luma-view-sync.c:1614
+msgid "Removed from Sync"
+msgstr "Usunięto z synchronizacji"
+
+#: shell/cc-luma-view-sync.c:1615
+#, c-format
+msgid "On %s · %s. Sign in again to rejoin."
+msgstr "Na %s · %s. Zaloguj się ponownie, aby dołączyć."
+
+#: shell/cc-luma-view-sync.c:1616
+#, c-format
+msgid "On %s. Sign in again to rejoin."
+msgstr "Na %s. Zaloguj się ponownie, aby dołączyć."
+
+#: shell/cc-luma-view-sync.c:1617
+#, c-format
+msgid "Removed %s. Sign in again to rejoin."
+msgstr "Usunięto %s. Zaloguj się ponownie, aby dołączyć."
+
+#: shell/cc-luma-view-sync.c:1618
+msgid "Sign in again to rejoin."
+msgstr "Zaloguj się ponownie, aby dołączyć."
+
+#: shell/cc-luma-view-sync.c:1623
+msgid "New recovery key"
+msgstr "Nowy klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:1625
+msgid "You made a new one, so your old words stopped working"
+msgstr "Stare słowa już nie działają"
+
+#: shell/cc-luma-view-sync.c:1626
+msgid "A device was removed, so your old words stopped working"
+msgstr "Stare słowa nie działają, bo usunięto urządzenie"
+
+#: shell/cc-luma-view-sync.c:1631
+msgid "Waiting for approval"
+msgstr "Czeka na zgodę"
+
+#: shell/cc-luma-view-sync.c:1632
+msgid "Choose Approve on one of your other devices"
+msgstr "Zatwierdź na innym swoim urządzeniu"
+
+#: shell/cc-luma-view-sync.c:1637
+msgctxt "Sync"
+msgid "Off"
+msgstr "Wyłączona"
+
+#: shell/cc-luma-view-sync.c:1638
+msgid "This device doesn’t sync"
+msgstr "To urządzenie się nie synchronizuje"
+
+#: shell/cc-luma-view-sync.c:1645
+msgid "Storage full"
+msgstr "Brak miejsca"
+
+#: shell/cc-luma-view-sync.c:1646 shell/cc-luma-view-sync.c:1791
+#, c-format
+msgctxt "Sync storage"
+msgid "%s of %s"
+msgstr "%s z %s"
+
+#: shell/cc-luma-view-sync.c:1652
+msgid "Changed on two devices"
+msgstr "Dwie wersje"
+
+#: shell/cc-luma-view-sync.c:1658
+msgid "Syncing"
+msgstr "Synchronizowanie"
+
+#: shell/cc-luma-view-sync.c:1659
+msgid "Bringing your devices up to date"
+msgstr "Aktualizowanie urządzeń"
+
+#: shell/cc-luma-view-sync.c:1664
+msgctxt "Sync"
+msgid "Paused"
+msgstr "Wstrzymano"
+
+#: shell/cc-luma-view-sync.c:1665
+msgid "Waiting for a connection"
+msgstr "Oczekiwanie na połączenie"
+
+#: shell/cc-luma-view-sync.c:1668
+msgid "Up to date"
+msgstr "Dane są aktualne"
+
+#: shell/cc-luma-view-sync.c:1711
+msgid "Luma Connect isn’t installed"
+msgstr "Luma Connect nie jest zainstalowane"
+
+#: shell/cc-luma-view-sync.c:1753 shell/cc-luma-view-sync.c:2658
+msgid "Show new key…"
+msgstr "Pokaż…"
+
+#: shell/cc-luma-view-sync.c:1763
+msgid "Sign in again…"
+msgstr "Zaloguj…"
+
+#: shell/cc-luma-view-sync.c:1772 shell/cc-luma-view-sync.c:2569
+#: shell/cc-luma-view-sync.c:2871
+msgid "Sync"
+msgstr "Synchronizacja"
+
+#: shell/cc-luma-view-sync.c:1786
+msgid "Sync storage"
+msgstr "Miejsce na synchronizację"
+
+#: shell/cc-luma-view-sync.c:1809
+#, c-format
+msgid "Apps %s"
+msgstr "Programy %s"
+
+#: shell/cc-luma-view-sync.c:1825
+msgid "Apps installed"
+msgstr "Zainstalowane programy"
+
+#: shell/cc-luma-view-sync.c:1825
+msgid "Installs them on your other computers · offered on other devices"
+msgstr "Instaluje je na innych Twoich komputerach, a na pozostałych urządzeniach proponuje"
+
+#: shell/cc-luma-view-sync.c:1826 shell/cc-luma-view-sync.c:2155
+#: shell/cc-luma-view-sync.c:2162 shell/cc-luma-view-sync.c:2595
+#: shell/cc-luma-view-sync.c:2857
+msgid "App data"
+msgstr "Dane programów"
+
+#: shell/cc-luma-view-sync.c:1827
+msgid "Language, region, clock, accessibility everywhere; the rest between computers"
+msgstr "Język, region, zegar i ułatwienia dostępu wszędzie, reszta między komputerami"
+
+#: shell/cc-luma-view-sync.c:1828
+msgid "Dark mode and accent"
+msgstr "Tryb ciemny i kolor akcentu"
+
+#: shell/cc-luma-view-sync.c:1829
+msgid "Off: each device keeps its own"
+msgstr "Wyłączone: każde urządzenie ma własną"
+
+#: shell/cc-luma-view-sync.c:1829
+msgid "On: your devices share one wallpaper"
+msgstr "Włączone: urządzenia mają wspólną tapetę"
+
+#: shell/cc-luma-view-sync.c:1829
+msgid "Same wallpaper everywhere"
+msgstr "Ta sama tapeta wszędzie"
+
+#: shell/cc-luma-view-sync.c:1830
+msgid "Layouts everywhere; shortcuts and key repeat between computers"
+msgstr "Układy wszędzie, skróty i powtarzanie klawiszy między komputerami"
+
+#: shell/cc-luma-view-sync.c:1831
+msgid "Clipboard"
+msgstr "Schowek"
+
+#: shell/cc-luma-view-sync.c:1831
+msgid "Copy on one device, paste on another for two minutes"
+msgstr "Skopiuj na jednym urządzeniu i wklej na innym w ciągu dwóch minut"
+
+#: shell/cc-luma-view-sync.c:1875
+#, c-format
+msgid "Delete %s’s synced data?"
+msgstr "Usunąć zsynchronizowane dane programu %s?"
+
+#: shell/cc-luma-view-sync.c:1877
+msgid "What’s on this device stays. Your other devices stop getting it."
+msgstr "Dane na tym urządzeniu zostaną, a pozostałe urządzenia przestaną je otrzymywać."
+
+#: shell/cc-luma-view-sync.c:1914
+msgid "Delete synced data"
+msgstr "Usuń dane"
+
+#: shell/cc-luma-view-sync.c:1928
+msgid "Uses Luma Connect"
+msgstr "Używa Luma Connect"
+
+#: shell/cc-luma-view-sync.c:1991
+#, c-format
+msgid "Remove %s from Sync?"
+msgstr "Usunąć %s z synchronizacji?"
+
+#: shell/cc-luma-view-sync.c:1993
+msgid "It keeps what it has but won’t get anything new. Your other devices get new keys."
+msgstr "Zachowa to, co ma, ale nie dostanie nic nowego. Pozostałe urządzenia otrzymają nowe klucze."
+
+#: shell/cc-luma-view-sync.c:2154 shell/cc-luma-view-sync.c:2856
+#, c-format
+msgid "%u app · %s"
+msgid_plural "%u apps · %s"
+msgstr[0] "%u program · %s"
+msgstr[1] "%u programy · %s"
+msgstr[2] "%u programów · %s"
+
+#: shell/cc-luma-view-sync.c:2173
+msgid "Only your computers and phones get your windows. A TV only gets what you were watching or listening to."
+msgstr "Twoje okna trafiają tylko na Twoje komputery i telefony. Telewizor dostaje tylko to, co oglądasz lub czego słuchasz."
+
+#: shell/cc-luma-view-sync.c:2278
+msgctxt "Sync"
+msgid "Continue"
+msgstr "Kontynuowanie"
+
+#: shell/cc-luma-view-sync.c:2280
+msgid "Offer windows from my other devices"
+msgstr "Proponuj okna z innych moich urządzeń"
+
+#: shell/cc-luma-view-sync.c:2281
+msgid "After you unlock, asks before anything opens"
+msgstr "Po odblokowaniu pyta, zanim cokolwiek otworzy"
+
+#: shell/cc-luma-view-sync.c:2283
+#, c-format
+msgid "Let my other devices continue from this %s"
+msgstr "Pozwól innym moim urządzeniom kontynuować pracę z urządzenia %s"
+
+#: shell/cc-luma-view-sync.c:2285
+msgid "Its windows are kept for 72 hours, encrypted"
+msgstr "Jego okna są przechowywane przez 72 godziny w postaci zaszyfrowanej"
+
+#: shell/cc-luma-view-sync.c:2293
+msgid "saved just now"
+msgstr "zapisano przed chwilą"
+
+#: shell/cc-luma-view-sync.c:2294
+#, c-format
+msgid "saved %d min ago"
+msgstr "zapisano %d min temu"
+
+#: shell/cc-luma-view-sync.c:2295
+#, c-format
+msgid "saved %d h ago"
+msgstr "zapisano %d h temu"
+
+#: shell/cc-luma-view-sync.c:2296
+#, c-format
+msgid "%u window · %s"
+msgid_plural "%u windows · %s"
+msgstr[0] "%u okno · %s"
+msgstr[1] "%u okna · %s"
+msgstr[2] "%u okien · %s"
+
+#: shell/cc-luma-view-sync.c:2298
+msgctxt "Saved windows"
+msgid "Clear"
+msgstr "Wyczyść"
+
+#: shell/cc-luma-view-sync.c:2302
+msgid "None saved"
+msgstr "Brak zapisanych"
+
+#: shell/cc-luma-view-sync.c:2302
+msgid "Saved windows"
+msgstr "Zapisane okna"
+
+#: shell/cc-luma-view-sync.c:2315
+msgid "Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop."
+msgstr "Za każdym razem Twoje urządzenie pyta o hasło do tego komputera. Działa to także wtedy, gdy nikogo tu nie ma, ekran jest zablokowany lub nikt nie jest zalogowany. Komputer pokazuje, kto ogląda jego ekran, i ma przycisk „Zatrzymaj”."
+
+#: shell/cc-luma-view-sync.c:2439
+msgid "On this network"
+msgstr "W tej sieci"
+
+#: shell/cc-luma-view-sync.c:2440
+msgctxt "Hop"
+msgid "Direct"
+msgstr "Bezpośrednio"
+
+#: shell/cc-luma-view-sync.c:2441
+msgid "Relayed, encrypted"
+msgstr "Przez serwer pośredni, szyfrowane"
+
+#: shell/cc-luma-view-sync.c:2442
+msgctxt "Hop"
+msgid "Connected"
+msgstr "Połączono"
+
+#: shell/cc-luma-view-sync.c:2448
+#, c-format
+msgid "Viewing now · %s"
+msgstr "Ogląda teraz · %s"
+
+#: shell/cc-luma-view-sync.c:2449
+msgid "Stop"
+msgstr "Zatrzymaj"
+
+#: shell/cc-luma-view-sync.c:2460
+msgid "Hop"
+msgstr "Hop"
+
+#: shell/cc-luma-view-sync.c:2462
+msgid "Allow my devices to Hop in"
+msgstr "Pozwól moim urządzeniom łączyć się przez Hop"
+
+#: shell/cc-luma-view-sync.c:2466
+#, c-format
+msgid "Your other devices can view and control this %s"
+msgstr "Inne Twoje urządzenia mogą oglądać ekran urządzenia %s i nim sterować"
+
+#: shell/cc-luma-view-sync.c:2467
+msgid "Off: no other device can reach this one"
+msgstr "Wyłączone: żadne inne urządzenie nie może się z nim połączyć"
+
+#: shell/cc-luma-view-sync.c:2472
+msgid "Ask before letting my devices in"
+msgstr "Pytaj, zanim połączą się moje urządzenia"
+
+#: shell/cc-luma-view-sync.c:2476
+#, c-format
+msgid "When someone is using this %s, they allow or deny each one"
+msgstr "Osoba korzystająca z urządzenia %s zgadza się na każde połączenie lub je odrzuca"
+
+#: shell/cc-luma-view-sync.c:2478
+msgid "Off: the right password is enough, even with nobody here"
+msgstr "Wyłączone: wystarczy poprawne hasło, nawet gdy nikogo tu nie ma"
+
+#: shell/cc-luma-view-sync.c:2486
+msgid "Paused after many wrong passwords"
+msgstr "Wstrzymano po wielu błędnych hasłach"
+
+#: shell/cc-luma-view-sync.c:2487
+msgid "Resume if it was you"
+msgstr "Wznów, jeśli to były Twoje próby"
+
+#: shell/cc-luma-view-sync.c:2567
+#, c-format
+msgid "%u device · end-to-end encrypted"
+msgid_plural "%u devices · end-to-end encrypted"
+msgstr[0] "%u urządzenie · szyfrowanie end-to-end"
+msgstr[1] "%u urządzenia · szyfrowanie end-to-end"
+msgstr[2] "%u urządzeń · szyfrowanie end-to-end"
+
+#: shell/cc-luma-view-sync.c:2568
+msgid "End-to-end encrypted"
+msgstr "Szyfrowanie end-to-end"
+
+#: shell/cc-luma-view-sync.c:2573
+msgid "Sign in to Luma Connect"
+msgstr "Zaloguj się do Luma Connect"
+
+#: shell/cc-luma-view-sync.c:2573
+msgid "Sync isn’t available"
+msgstr "Synchronizacja jest niedostępna"
+
+#: shell/cc-luma-view-sync.c:2574
+msgid "Luma Connect Sync isn’t installed on this device"
+msgstr "Luma Connect Sync nie jest zainstalowane na tym urządzeniu"
+
+#: shell/cc-luma-view-sync.c:2574
+msgid "Sync keeps your devices in step once you’re signed in"
+msgstr "Po zalogowaniu Twoje urządzenia będą się synchronizować"
+
+#: shell/cc-luma-view-sync.c:2580
+msgid "What syncs"
+msgstr "Co się synchronizuje"
+
+#: shell/cc-luma-view-sync.c:2597
+#, c-format
+msgid "All %u apps"
+msgstr "Wszystkie programy (%u)"
+
+#: shell/cc-luma-view-sync.c:2610
+msgid "not synced yet"
+msgstr "jeszcze nie zsynchronizowano"
+
+#: shell/cc-luma-view-sync.c:2621
+msgid "This device"
+msgstr "To urządzenie"
+
+#: shell/cc-luma-view-sync.c:2630
+#, c-format
+msgid "%d more request to join is waiting. Each gets its code after you answer the one before."
+msgid_plural "%d more requests to join are waiting. Each gets its code after you answer the one before."
+msgstr[0] "Czeka jeszcze %d prośba o dołączenie. Otrzyma kod, gdy odpowiesz na poprzednią."
+msgstr[1] "Czekają jeszcze %d prośby o dołączenie. Każda otrzyma kod, gdy odpowiesz na poprzednią."
+msgstr[2] "Czeka jeszcze %d próśb o dołączenie. Każda otrzyma kod, gdy odpowiesz na poprzednią."
+
+#: shell/cc-luma-view-sync.c:2647
+#, c-format
+msgid "Saved %s · the only way back if you lose every device"
+msgstr "Zapisano %s · jedyny ratunek po utracie wszystkich urządzeń"
+
+#: shell/cc-luma-view-sync.c:2655
+#, c-format
+msgid "Replaced %s · not saved yet"
+msgstr "Zastąpiono %s · jeszcze niezapisany"
+
+#: shell/cc-luma-view-sync.c:2656
+msgid "Replaced · not saved yet"
+msgstr "Zastąpiono · jeszcze niezapisany"
+
+#: shell/cc-luma-view-sync.c:2658
+msgid "Show…"
+msgstr "Pokaż…"
+
+#: shell/cc-luma-view-sync.c:2661
+msgid "The only way back if you lose every device"
+msgstr "Jedyny ratunek po utracie wszystkich urządzeń"
+
+#: shell/cc-luma-view-sync.c:2665
+msgid "Replace…"
+msgstr "Zastąp…"
+
+#: shell/cc-luma-view-sync.c:2668
+msgid "Every device keeps syncing; the old words stop working"
+msgstr "Urządzenia dalej się synchronizują, a stare słowa przestają działać"
+
+#: shell/cc-luma-view-sync.c:2668
+msgid "Replace recovery key"
+msgstr "Zastąp klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c:2751
+#, c-format
+msgid "Changed %s at %s"
+msgstr "Zmieniono %s o %s"
+
+#: shell/cc-luma-view-sync.c:2781
+#, c-format
+msgid "Use the copy from %s?"
+msgstr "Użyć kopii z urządzenia %s?"
+
+#: shell/cc-luma-view-sync.c:2781
+msgid "Use the earlier copy?"
+msgstr "Użyć wcześniejszej kopii?"
+
+#: shell/cc-luma-view-sync.c:2782
+#, c-format
+msgid "This %s’s copy stays here for 30 days."
+msgstr "Obecna kopia z urządzenia %s zostanie tu przez 30 dni."
+
+#: shell/cc-luma-view-sync.c:2783
+msgid "Use this one"
+msgstr "Użyj tej kopii"
+
+#: shell/cc-luma-view-sync.c:2809
+msgid "Versions"
+msgstr "Wersje"
+
+#: shell/cc-luma-view-sync.c:2811
+#, c-format
+msgid "This %s"
+msgstr "To urządzenie (%s)"
+
+#: shell/cc-luma-view-sync.c:2812
+msgid "In use on this device"
+msgstr "W użyciu na tym urządzeniu"
+
+#: shell/cc-luma-view-sync.c:2817
+msgctxt "Sync device"
+msgid "another device"
+msgstr "o nieznanej nazwie"
+
+#: shell/cc-luma-view-sync.c:2820
+#, c-format
+msgid "Earlier on this %s"
+msgstr "Wcześniejsza z urządzenia %s"
+
+#: shell/cc-luma-view-sync.c:2820
+#, c-format
+msgid "From %s"
+msgstr "Z urządzenia %s"
+
+#: shell/cc-luma-view-sync.c:2824
+#, c-format
+msgid "%s · kept until %s"
+msgstr "%s · przechowywana do %s"
+
+#: shell/cc-luma-view-sync.c:2825
+msgid "Use this one…"
+msgstr "Użyj tej kopii…"
+
+#: shell/cc-luma-view-sync.c:2833
+#, c-format
+msgid "%s changed on two devices before they synced, so both copies are kept. Using the other one keeps this one here for 30 days."
+msgstr "Dane programu %s zmieniły się na dwóch urządzeniach przed synchronizacją, dlatego zachowano obie kopie. Jeśli użyjesz drugiej, ta zostanie tu przez 30 dni."
+
+#: shell/cc-luma-view-sync.c:2840
+#, c-format
+msgid "Sync %s’s data"
+msgstr "Synchronizuj dane programu %s"
+
+#: shell/cc-luma-view-sync.c:2859
+msgid "Turning an app off stops syncing it. What’s on this device stays."
+msgstr "Wyłączenie programu na tej liście zatrzymuje jego synchronizację. Dane na tym urządzeniu zostaną."
+
+#: shell/cc-luma-view-sync.c:2870
+msgid "Luma Connect"
+msgstr "Luma Connect"
+
+#: shell/cc-luma-view-sync.c:279
+msgid "Wi-Fi networks and some app passwords sync too."
+msgstr "Synchronizują się też sieci Wi-Fi i niektóre hasła programów."
+
+#: shell/cc-luma-view-sync.c:280
+msgid "Wi-Fi networks sync too. Passwords don’t."
+msgstr "Synchronizują się też sieci Wi-Fi, ale nie hasła."
+
+#: shell/cc-luma-view-sync.c:281
+msgid "Some app passwords sync too. Wi-Fi networks don’t."
+msgstr "Synchronizują się też niektóre hasła programów, ale nie sieci Wi-Fi."
+
+#: shell/cc-luma-view-sync.c:282
+msgid "Wi-Fi networks and passwords don’t sync."
+msgstr "Sieci Wi-Fi i hasła się nie synchronizują."
+
+#: shell/cc-luma-view-sync.c:283
+msgid "Viola’s browsing doesn’t sync yet. Documents, Downloads and the desktop stay on each device."
+msgstr "Dane przeglądania z Violi jeszcze się nie synchronizują. Dokumenty, pobrane pliki i pulpit zostają tam, gdzie są."
+
+#: shell/cc-luma-view-sync.c:2228
+msgid "Only between computers for now"
+msgstr "Na razie tylko między komputerami"
+
+#: shell/cc-luma-view-sync.c:1708
+#, c-format
+msgid "%s lost its data on %s"
+msgstr "%s: utrata danych na %s"
+
+#: shell/cc-luma-view-sync.c:1709
+msgid "Its data is still here and is sent back"
+msgstr "Dane nadal są tutaj i zostaną odesłane"
+
+#: shell/cc-luma-view-sync.c:1713
+#, c-format
+msgid "%s changed on two devices"
+msgstr "%s: zmiany na dwóch urządzeniach"
+
+#: shell/cc-luma-view-sync.c:1715
+#, c-format
+msgid "Kept both · %s"
+msgstr "Zachowano obie wersje · %s"
+
+#: shell/cc-luma-view-sync.c:1726
+msgid "Some app data isn’t synced"
+msgstr "Część danych programów nie jest zsynchronizowana"
+
+#: shell/cc-luma-view-sync.c:1726
+msgid "Sync has stopped"
+msgstr "Synchronizacja nie działa"
