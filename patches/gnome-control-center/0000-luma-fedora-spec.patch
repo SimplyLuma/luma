@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,187 @@
+@@ -28,14 +28,192 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -176,6 +176,11 @@
 +Patch1155:      0156-lumaui-keyboard-translatable.patch
 +Patch1156:      0157-lumaui-keyboard-hint-wraps.patch
 +Patch1157:      0158-tests-connect-sync-on-a-busy-machine.patch
++Patch1158:      0159-power-skip-inconsistent-discharge-estimates.patch
++Patch1159:      0160-power-time-left-like-quick-options.patch
++Patch1160:      0161-settings-bind-typing-timings.patch
++Patch1161:      0162-settings-show-active-vpn.patch
++Patch1162:      0163-settings-vpn-while-connecting.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -189,7 +194,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +258,15 @@
+@@ -85,6 +263,15 @@
  %endif
  
  # Versioned library deps
@@ -205,7 +210,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +349,16 @@
+@@ -167,19 +354,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -230,7 +235,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +379,59 @@
+@@ -200,6 +384,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
