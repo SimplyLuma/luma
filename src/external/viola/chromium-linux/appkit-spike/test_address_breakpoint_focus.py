@@ -100,6 +100,8 @@ class AddressBreakpointFocus(unittest.TestCase):
         field = window.get_focus()
         field.set_text('w')
         field.set_position(1)
+        moves = []
+        window.connect('notify::focus-widget', lambda *_: moves.append(window.get_focus()))
         for generation in (1, 2):
             chrome.query_generation = generation
             chrome.suggestions(generation, 1, [{'title': 'Result', 'url': 'https://example.invalid/'}])
@@ -112,6 +114,7 @@ class AddressBreakpointFocus(unittest.TestCase):
                 field.select_region(3, 1)
         self.assertEqual(field.get_selection_bounds(), (1, 3))
         self.assertEqual(field.get_position(), 1)
+        self.assertEqual(moves, [])
 
     def test_phone_restore_does_not_overwrite_or_refocus_another_editor(self):
         install_appkit()
