@@ -1,6 +1,6 @@
 # Mutter's side
 
-`luma-borrow-host-v1.xml` is the interface, `patches/mutter/0071-*` the implementation
+`luma-borrow-host-v1.xml` is the interface, `patches/mutter/0073-*` the implementation
 (`meta-borrow.c`, `meta-borrow-seat.c`, `mutter:borrow` test).
 
 **Who may use it:** `meta_borrow_client_allowed()`. The peer's group as the kernel reports it
@@ -30,7 +30,23 @@ An application without tablet support gets the pointer.
 **New windows.** A window that a client opens within 3 s of the viewer's click, key or finger, and a new window of any
 app that is activated with a token from the viewer's input (a link), comes along as a toplevel nobody asked for. A
 window that was there before stays and asks for attention only; one the viewer has already gets `ask activate`.
-Dialogs always follow their parent.
+A dialog is where its parent is.
+
+**What may leave** (`meta-borrow-leave.c`) is decided by the process behind the client, as the kernel knows it (executable,
+script of an interpreter, user service), and by its connection, never by a title or a name the client sets.
+
+- Applications may. A client that got its connection from Mutter's service channel may when its process is an application
+  of the menu: its user service or scope has the name of a desktop file that is shown, or the desktop file its window
+  names starts the executable the process runs. That is Filer.
+- A dialog of another client in front of a borrowed window follows it only when it is a file dialog (the client has the
+  service channel's connection for file dialogs: Filer) or belongs to the same application.
+- Never: what the Shell runs, `xdg-desktop-portal*`, `luma-portal*`, keyring, polkit agents, pinentry and the like
+  (`askers[]`). xdg-desktop-portal-gtk shows file dialogs in the same process as its questions, so they stay, too; Luma's
+  come from Filer.
+
+A dialog that stays is shown on this computer, and the borrowed window it is in front of sends `asking 1`, then `asking 0`
+when the question is gone. The Shell's own modal dialogs (the camera, for example) are no windows: Mutter does not know of them, the
+Shell has to tell `luma-borrowd` itself.
 
 **Awake.** A borrowed window keeps the viewer's screen on (`idle_inhibit`), not this computer's. Apps that ask the
 session instead of the compositor (GTK's `inhibit`, portals) are not seen here; neither is sleep: `luma-borrowd`
