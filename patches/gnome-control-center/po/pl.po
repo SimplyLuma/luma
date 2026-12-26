@@ -3768,3 +3768,222 @@ msgid_plural "%u minutes"
 msgstr[0] "%u minuta"
 msgstr[1] "%u minuty"
 msgstr[2] "%u minut"
+
+#: shell/cc-luma-live-users.c:191
+msgid "This change needs administrator permission"
+msgstr "Zmiana wymaga uprawnień administratora"
+
+#: shell/cc-luma-live-users.c:384
+msgid "Accounts aren’t available"
+msgstr "Konta są niedostępne"
+
+#: shell/cc-luma-live-users.c:393
+msgid "Type a name"
+msgstr "Wpisz imię i nazwisko"
+
+#: shell/cc-luma-live-users.c:428
+msgid "Type their full name"
+msgstr "Wpisz imię i nazwisko tej osoby"
+
+#: shell/cc-luma-live-users.c:434
+msgid "Only a-z, 0-9, “_”, “-”, “.”, letter first"
+msgstr "Zacznij od litery: a-z, 0-9, „_”, „-” i „.”"
+
+#: shell/cc-luma-live-users.c:444
+msgid "That account is gone"
+msgstr "Tego konta już nie ma"
+
+#: shell/cc-luma-view-system.c:312
+msgid "The password can’t be changed right now"
+msgstr "Nie można teraz zmienić hasła"
+
+#: shell/cc-luma-view-system.c:321
+msgid "Fingerprints can’t be set up right now"
+msgstr "Nie można teraz ustawić odcisku palca"
+
+#: shell/cc-luma-view-system.c:343
+msgid "Choose a picture stored on this computer"
+msgstr "Wybierz obraz zapisany na tym komputerze"
+
+#: shell/cc-luma-view-system.c:356
+msgid "Pictures"
+msgstr "Obrazy"
+
+#: shell/cc-luma-view-system.c:359
+msgid "Choose your account picture"
+msgstr "Wybierz zdjęcie do swojego konta"
+
+#: shell/cc-luma-view-system.c:462
+msgid "last in today"
+msgstr "ostatnio dzisiaj"
+
+#: shell/cc-luma-view-system.c:463
+msgid "last in yesterday"
+msgstr "ostatnio wczoraj"
+
+#. Translators: a g_date_time_format() pattern, "last in September 24".
+#: shell/cc-luma-view-system.c:465
+msgid "last in %B %-d"
+msgstr "ostatnio %-d %B"
+
+#: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+msgid "Administrator"
+msgstr "Administrator"
+
+#: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+msgctxt "Account type"
+msgid "Standard"
+msgstr "Standardowe"
+
+#: shell/cc-luma-view-system.c:614
+msgctxt "Person"
+msgid "Name"
+msgstr "Imię i nazwisko"
+
+#: shell/cc-luma-view-system.c:616 shell/cc-luma-view-system.c:677
+msgid "Change…"
+msgstr "Zmień…"
+
+#: shell/cc-luma-view-system.c:644 shell/cc-luma-view-system.c:704
+msgid "Add someone"
+msgstr "Dodaj osobę"
+
+#: shell/cc-luma-view-system.c:645
+msgid "Own files, settings and apps"
+msgstr "Własne pliki, opcje i programy"
+
+#: shell/cc-luma-view-system.c:652
+msgid "Full name"
+msgstr "Imię i nazwisko"
+
+#: shell/cc-luma-view-system.c:670
+msgid "Just you"
+msgstr "Tylko Ty"
+
+#: shell/cc-luma-view-system.c:670
+#, c-format
+msgid "You and %s"
+msgstr "Ty i %s"
+
+#: shell/cc-luma-view-system.c:671
+#, c-format
+msgid "You and %u other"
+msgid_plural "You and %u others"
+msgstr[0] "Ty i %u inna osoba"
+msgstr[1] "Ty i %u inne osoby"
+msgstr[2] "Ty i %u innych osób"
+
+#: shell/cc-luma-view-system.c:674
+msgid "Administrator · signed in"
+msgstr "Administrator · zalogowano"
+
+#: shell/cc-luma-view-system.c:674
+msgid "Standard · signed in"
+msgstr "Standardowe · zalogowano"
+
+#: shell/cc-luma-view-system.c:675
+msgid "Change picture"
+msgstr "Zmień zdjęcie"
+
+#: shell/cc-luma-view-system.c:676
+msgid "Your account"
+msgstr "Twoje konto"
+
+#: shell/cc-luma-view-system.c:680
+msgid "Fingerprint"
+msgstr "Odcisk palca"
+
+#: shell/cc-luma-view-system.c:681
+msgctxt "Fingerprint"
+msgid "Off"
+msgstr "Wyłączony"
+
+#: shell/cc-luma-view-system.c:681
+msgctxt "Fingerprint"
+msgid "On"
+msgstr "Włączony"
+
+#: shell/cc-luma-view-system.c:682
+msgid "Manage…"
+msgstr "Zarządzaj…"
+
+#: shell/cc-luma-view-system.c:682
+msgid "Set up…"
+msgstr "Skonfiguruj…"
+
+#: shell/cc-luma-view-system.c:685
+msgid "Anyone who turns on this computer gets in"
+msgstr "Każdy, kto włączy ten komputer, uzyska dostęp"
+
+#: shell/cc-luma-view-system.c:685 shell/cc-luma-view-system.c:769
+msgid "Sign in automatically"
+msgstr "Loguj automatycznie"
+
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:766
+msgid "Account type"
+msgstr "Typ konta"
+
+#: shell/cc-luma-view-system.c:686
+msgid "Can install apps and change anything"
+msgstr "Może instalować programy i zmieniać wszystko"
+
+#: shell/cc-luma-view-system.c:688
+msgid "Other people"
+msgstr "Inne osoby"
+
+#: shell/cc-luma-view-system.c:724
+msgid "Delete their files too"
+msgstr "Usuń też pliki tej osoby"
+
+#: shell/cc-luma-view-system.c:724
+msgid "Their account goes. Their files stay in /home unless you delete them too."
+msgstr "Konto zostanie usunięte. Pliki tej osoby zostaną w folderze /home, chyba że też je usuniesz."
+
+#: shell/cc-luma-view-system.c:738
+#, c-format
+msgid "Password reset for %s…"
+msgstr "Resetowanie hasła: %s…"
+
+#: shell/cc-luma-view-system.c:759
+#, c-format
+msgctxt "User"
+msgid "Remove %s"
+msgstr "Usuń użytkownika %s"
+
+#: shell/cc-luma-view-system.c:782
+msgid "They choose a new one at their next sign-in"
+msgstr "Nowe wybierze przy następnym logowaniu"
+
+#: shell/cc-luma-view-system.c:762
+msgid "Administrator account"
+msgstr "Konto administratora"
+
+#: shell/cc-luma-view-system.c:762
+msgid "Standard account"
+msgstr "Konto standardowe"
+
+#: shell/cc-luma-view-system.c:767
+msgid "Only an administrator can change this"
+msgstr "Tylko administrator może to zmienić"
+
+#: shell/cc-luma-view-system.c:772
+msgid "Apps, web and screen time for this person"
+msgstr "Programy, internet i czas przed ekranem tej osoby"
+
+#: shell/cc-luma-view-system.c:772
+msgid "Open…"
+msgstr "Otwórz…"
+
+#: shell/cc-luma-view-system.c:772
+msgid "Parental controls"
+msgstr "Kontrola rodzicielska"
+
+#: shell/cc-luma-view-system.c:775
+msgid "Reset…"
+msgstr "Zresetuj…"
+
+#: shell/cc-luma-view-system.c:778
+msgid "Choose whether their files stay"
+msgstr "Zdecydujesz, czy zachować pliki"

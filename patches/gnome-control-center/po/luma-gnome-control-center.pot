@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 05:48-0600\n"
+"POT-Creation-Date: 2026-12-26 06:49-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -815,6 +815,7 @@ msgstr ""
 
 #: shell/cc-luma-live-app-options.c:232 shell/cc-luma-live-applications.c:494
 #: shell/cc-luma-live-notifications.c:178 shell/cc-luma-live-privacy.c:269
+#: shell/cc-luma-live-users.c:473
 #, c-format
 msgid "%s can’t take that value"
 msgstr ""
@@ -1435,6 +1436,30 @@ msgstr ""
 msgid "That app isn’t playing now"
 msgstr ""
 
+#: shell/cc-luma-live-users.c:191
+msgid "This change needs administrator permission"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:384
+msgid "Accounts aren’t available"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:393
+msgid "Type a name"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:428
+msgid "Type their full name"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:434
+msgid "Only a-z, 0-9, “_”, “-”, “.”, letter first"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:444
+msgid "That account is gone"
+msgstr ""
+
 #: shell/cc-luma-live-vibration.c:68 shell/cc-luma-live-vibration.c:76
 msgid "This setting can’t be changed"
 msgstr ""
@@ -1806,6 +1831,7 @@ msgid "Remove %s"
 msgstr ""
 
 #: shell/cc-luma-view-app-permissions.c:781 shell/cc-luma-view-hardware.c:203
+#: shell/cc-luma-view-system.c:785
 msgid "Remove…"
 msgstr ""
 
@@ -2237,556 +2263,556 @@ msgstr ""
 msgid "Disconnect"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+#: shell/cc-luma-view-devices.c:437 shell/cc-luma-view-nightlight.c:77
 msgid "6 AM"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+#: shell/cc-luma-view-devices.c:437 shell/cc-luma-view-nightlight.c:77
 msgid "6 PM"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+#: shell/cc-luma-view-devices.c:437 shell/cc-luma-view-nightlight.c:77
 msgid "Midnight"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
+#: shell/cc-luma-view-devices.c:437 shell/cc-luma-view-nightlight.c:77
 msgid "Noon"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:470
+#: shell/cc-luma-view-devices.c:476
 msgid "No battery"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:470 shell/cc-luma-window.c:36
+#: shell/cc-luma-view-devices.c:476 shell/cc-luma-window.c:36
 msgid "Power"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:506
+#: shell/cc-luma-view-devices.c:512
 msgid "Balanced"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:506
+#: shell/cc-luma-view-devices.c:512
 msgid "Performance"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:506
+#: shell/cc-luma-view-devices.c:512
 msgid "Power saver"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:508
+#: shell/cc-luma-view-devices.c:514
 msgid "Fast, runs warmer"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:508
+#: shell/cc-luma-view-devices.c:514
 msgid "Longer battery"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:508
+#: shell/cc-luma-view-devices.c:514
 msgid "Speed and battery"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:525
+#: shell/cc-luma-view-devices.c:531
 msgid "Charge to full"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:525
+#: shell/cc-luma-view-devices.c:531
 msgid "Uses the whole battery. It wears out faster."
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:526
+#: shell/cc-luma-view-devices.c:532
 msgid "Stop at 80%"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:526
+#: shell/cc-luma-view-devices.c:532
 msgid "The battery lasts more years"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:528
+#: shell/cc-luma-view-devices.c:534
 msgid "Connected devices"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:538
+#: shell/cc-luma-view-devices.c:544
 msgid "Saving power"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:539
+#: shell/cc-luma-view-devices.c:545
 msgid "Automatic brightness"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:539
+#: shell/cc-luma-view-devices.c:545
 msgid "Follows the light in the room"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:540
+#: shell/cc-luma-view-devices.c:546
 msgid "Dim when idle"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:541
+#: shell/cc-luma-view-devices.c:547
 msgid "Power saver when low"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:541
+#: shell/cc-luma-view-devices.c:547
 msgid "Turns on at 20%"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:548 shell/cc-luma-view-live-lock.c:175
+#: shell/cc-luma-view-devices.c:554 shell/cc-luma-view-live-lock.c:175
 #: shell/cc-luma-view-privacy.c:106
 msgid "Turn the screen off after"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:550
+#: shell/cc-luma-view-devices.c:556
 msgid "Sleep"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:556
+#: shell/cc-luma-view-devices.c:562
 msgid "Sleep on battery"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:557 shell/cc-luma-view-devices.c:560
+#: shell/cc-luma-view-devices.c:563 shell/cc-luma-view-devices.c:566
 msgctxt "Sleep"
 msgid "After"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:559
+#: shell/cc-luma-view-devices.c:565
 msgid "Sleep when plugged in"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:563
+#: shell/cc-luma-view-devices.c:569
 msgctxt "Power button"
 msgid "Nothing"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:563
+#: shell/cc-luma-view-devices.c:569
 msgctxt "Power button"
 msgid "Power off"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:563
+#: shell/cc-luma-view-devices.c:569
 msgctxt "Power button"
 msgid "Sleep"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:566
+#: shell/cc-luma-view-devices.c:572
 msgid "Hold it to power off or restart"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:566
+#: shell/cc-luma-view-devices.c:572
 msgid "Power button"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:567
+#: shell/cc-luma-view-devices.c:573
 msgid "Battery percentage"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:567
+#: shell/cc-luma-view-devices.c:573
 msgid "Shown in the shelf"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+#: shell/cc-luma-view-devices.c:658 shell/cc-luma-view-devices.c:683
 msgid "Natural"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:652 shell/cc-luma-view-devices.c:677
+#: shell/cc-luma-view-devices.c:658 shell/cc-luma-view-devices.c:683
 msgid "Traditional"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:653
+#: shell/cc-luma-view-devices.c:659
 msgid "Roll the wheel towards you and the page moves down"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:654
+#: shell/cc-luma-view-devices.c:660
 msgid "Roll the wheel towards you and the page moves up"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:655
+#: shell/cc-luma-view-devices.c:661
 msgid "Fingers move the scroll bar, the page goes the other way"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:655
+#: shell/cc-luma-view-devices.c:661
 msgid "The page follows your fingers"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:669
+#: shell/cc-luma-view-devices.c:675
 msgctxt "Scroll speed"
 msgid "Normal"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:675 shell/cc-luma-view-devices.c:700
+#: shell/cc-luma-view-devices.c:681 shell/cc-luma-view-devices.c:706
 msgid "Touchpad"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:676
+#: shell/cc-luma-view-devices.c:682
 msgctxt "Mouse button"
 msgid "Left"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:676
+#: shell/cc-luma-view-devices.c:682
 msgctxt "Mouse button"
 msgid "Right"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:678
+#: shell/cc-luma-view-devices.c:684
 msgid "The edge"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:678
+#: shell/cc-luma-view-devices.c:684
 msgid "Two fingers"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:679 shell/cc-luma-window.c:37
+#: shell/cc-luma-view-devices.c:685 shell/cc-luma-window.c:37
 msgid "Mouse & Touchpad"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:679
+#: shell/cc-luma-view-devices.c:685
 msgid "Mouse and touchpad"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:681
+#: shell/cc-luma-view-devices.c:687
 msgid "Device"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:691
+#: shell/cc-luma-view-devices.c:697
 msgid "Primary button"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:691
+#: shell/cc-luma-view-devices.c:697
 msgid "The one you click with"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:692 shell/cc-luma-view-devices.c:702
+#: shell/cc-luma-view-devices.c:698 shell/cc-luma-view-devices.c:708
 msgid "Pointer speed"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:693
+#: shell/cc-luma-view-devices.c:699
 msgid "Acceleration"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:693
+#: shell/cc-luma-view-devices.c:699
 msgid "The pointer goes further when you move quickly"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:695
+#: shell/cc-luma-view-devices.c:701
 msgid "How far the page moves with the wheel"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:695 shell/cc-luma-view-devices.c:710
+#: shell/cc-luma-view-devices.c:701 shell/cc-luma-view-devices.c:716
 msgid "Scroll speed"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:701
+#: shell/cc-luma-view-devices.c:707
 msgid "Off while typing"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:704
+#: shell/cc-luma-view-devices.c:710
 msgid "A light tap counts as a click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:704
+#: shell/cc-luma-view-devices.c:710
 msgid "Tap to click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:705
+#: shell/cc-luma-view-devices.c:711
 msgid "Two fingers for a right click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:706
+#: shell/cc-luma-view-devices.c:712
 msgid "Click the bottom right corner to right click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:708
+#: shell/cc-luma-view-devices.c:714
 msgid "Scroll with"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:709
+#: shell/cc-luma-view-devices.c:715
 msgid "Direction"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:709
+#: shell/cc-luma-view-devices.c:715
 msgid "Natural moves the page with your fingers"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:710
+#: shell/cc-luma-view-devices.c:716
 msgid "How far the page moves with your fingers"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:750
+#: shell/cc-luma-view-devices.c:756
 msgid "A visual alert needs a visible Settings window"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:765
+#: shell/cc-luma-view-devices.c:771
 #, c-format
 msgid "%u turned on"
 msgid_plural "%u turned on"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-devices.c:765
+#: shell/cc-luma-view-devices.c:771
 msgid "Nothing turned on"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:768
+#: shell/cc-luma-view-devices.c:774
 msgid "In Quick Options"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:768
+#: shell/cc-luma-view-devices.c:774
 msgid "Keep these settings one click away"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:770
+#: shell/cc-luma-view-devices.c:776
 msgid "Contrast, text size, motion, screen reader"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:771 shell/cc-luma-view-devices.c:801
+#: shell/cc-luma-view-devices.c:777 shell/cc-luma-view-devices.c:807
 msgid "Visual alerts"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:772
+#: shell/cc-luma-view-devices.c:778
 msgid "Screen keyboard, repeat keys, typing assist"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:773
+#: shell/cc-luma-view-devices.c:779
 msgid "Mouse keys, double-click, hover click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:773 shell/cc-luma-view-devices.c:834
+#: shell/cc-luma-view-devices.c:779 shell/cc-luma-view-devices.c:840
 msgid "Pointing and clicking"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:774
+#: shell/cc-luma-view-devices.c:780
 msgid "Magnify part of the screen"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:779
+#: shell/cc-luma-view-devices.c:785
 msgid "Make things easier to see"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:781
+#: shell/cc-luma-view-devices.c:787
 msgid "High contrast"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:781
+#: shell/cc-luma-view-devices.c:787
 msgid "Stronger edges and text"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:782
+#: shell/cc-luma-view-devices.c:788
 msgid "Fades instead of slides and zooms"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:782
+#: shell/cc-luma-view-devices.c:788
 msgid "Less motion"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:783
+#: shell/cc-luma-view-devices.c:789
 msgid "Larger text"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:784
+#: shell/cc-luma-view-devices.c:790
 msgid "Pointer size"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:785
+#: shell/cc-luma-view-devices.c:791
 msgid "Always show scroll bars"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:786
+#: shell/cc-luma-view-devices.c:792
 msgid "A beep when Caps Lock or Num Lock turns on or off"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:786
+#: shell/cc-luma-view-devices.c:792
 msgid "Sound for lock keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:787 shell/cc-luma-view-devices.c:788
+#: shell/cc-luma-view-devices.c:793 shell/cc-luma-view-devices.c:794
 msgid "Screen reader"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:788
+#: shell/cc-luma-view-devices.c:794
 msgid "Reads out what’s on screen. Super Alt S turns it on or off."
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:798
+#: shell/cc-luma-view-devices.c:804
 msgid "The whole screen"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:798
+#: shell/cc-luma-view-devices.c:804
 msgid "The window"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:799
+#: shell/cc-luma-view-devices.c:805
 msgid "See alerts as well as hear them"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:801
+#: shell/cc-luma-view-devices.c:807
 msgid "Flash when the alert sound plays"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:804
+#: shell/cc-luma-view-devices.c:810
 msgctxt "Visual alerts"
 msgid "Flash"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:805
+#: shell/cc-luma-view-devices.c:811
 msgctxt "Button"
 msgid "Flash"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:805
+#: shell/cc-luma-view-devices.c:811
 msgid "Try it"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:808
+#: shell/cc-luma-view-devices.c:814
 msgid "Lets the volume go past 100%"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:808 shell/cc-luma-view-sound.c:220
+#: shell/cc-luma-view-devices.c:814 shell/cc-luma-view-sound.c:220
 msgid "Over-amplification"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:812
+#: shell/cc-luma-view-devices.c:818
 msgid "Keyboard help"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:814
+#: shell/cc-luma-view-devices.c:820
 msgid "Appears when you tap a text field"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:814
+#: shell/cc-luma-view-devices.c:820
 msgid "Screen keyboard"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:815
+#: shell/cc-luma-view-devices.c:821
 msgid "Repeat keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:816
+#: shell/cc-luma-view-devices.c:822
 msgid "Repeat when held"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
-#: shell/cc-luma-view-devices.c:838
+#: shell/cc-luma-view-devices.c:826 shell/cc-luma-view-devices.c:831
+#: shell/cc-luma-view-devices.c:844
 msgctxt "Speed"
 msgid "Fast"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:820 shell/cc-luma-view-devices.c:825
-#: shell/cc-luma-view-devices.c:838
+#: shell/cc-luma-view-devices.c:826 shell/cc-luma-view-devices.c:831
+#: shell/cc-luma-view-devices.c:844
 msgctxt "Speed"
 msgid "Slow"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:822
+#: shell/cc-luma-view-devices.c:828
 msgid "Text cursor"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:823
+#: shell/cc-luma-view-devices.c:829
 msgid "Blinking"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:826
+#: shell/cc-luma-view-devices.c:832
 msgid "Typing assist"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:827
+#: shell/cc-luma-view-devices.c:833
 msgid "Press Ctrl, then C, instead of both at once"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:827
+#: shell/cc-luma-view-devices.c:833
 msgid "Sticky keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:828
+#: shell/cc-luma-view-devices.c:834
 msgid "A key has to be held a moment to count"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:828
+#: shell/cc-luma-view-devices.c:834
 msgid "Slow keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:829
+#: shell/cc-luma-view-devices.c:835
 msgid "Bounce keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:829
+#: shell/cc-luma-view-devices.c:835
 msgid "Ignores quick repeats of the same key"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:830
+#: shell/cc-luma-view-devices.c:836
 msgid "Press Shift five times"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:830
+#: shell/cc-luma-view-devices.c:836
 msgid "Turn these on from the keyboard"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:834
+#: shell/cc-luma-view-devices.c:840
 msgid "Mouse and click help"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:836
+#: shell/cc-luma-view-devices.c:842
 msgid "Mouse keys"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:836
+#: shell/cc-luma-view-devices.c:842
 msgid "Move the pointer with the number pad"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:837
+#: shell/cc-luma-view-devices.c:843
 msgid "Find the pointer"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:837
+#: shell/cc-luma-view-devices.c:843
 msgid "Press Ctrl to show where it is"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:838
+#: shell/cc-luma-view-devices.c:844
 msgid "Double-click speed"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:839
+#: shell/cc-luma-view-devices.c:845
 msgid "Click assist"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:840
+#: shell/cc-luma-view-devices.c:846
 msgid "Hold to right click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:840
+#: shell/cc-luma-view-devices.c:846
 msgid "Press and hold the main button"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:841
+#: shell/cc-luma-view-devices.c:847
 msgid "Clicks when the pointer rests"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:841
+#: shell/cc-luma-view-devices.c:847
 msgid "Hover click"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:845
+#: shell/cc-luma-view-devices.c:851
 msgid "Keep it centred"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:845
+#: shell/cc-luma-view-devices.c:851
 msgid "Move in proportion"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:845
+#: shell/cc-luma-view-devices.c:851
 msgid "Push the view along"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:847
+#: shell/cc-luma-view-devices.c:853
 msgid "Off · Super Alt = zooms in"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:851
+#: shell/cc-luma-view-devices.c:857
 msgid "Magnification"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:852
+#: shell/cc-luma-view-devices.c:858
 msgid "Follow the pointer"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:854
+#: shell/cc-luma-view-devices.c:860
 msgid "Invert colors"
 msgstr ""
 
@@ -3870,6 +3896,208 @@ msgstr ""
 msgid "Using the other copy"
 msgstr ""
 
+#: shell/cc-luma-view-system.c:318
+msgid "The password can’t be changed right now"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:327
+msgid "Fingerprints can’t be set up right now"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:349
+msgid "Choose a picture stored on this computer"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:362
+msgid "Pictures"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:365
+msgid "Choose your account picture"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:468
+msgid "last in today"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:469
+msgid "last in yesterday"
+msgstr ""
+
+#. Translators: a g_date_time_format() pattern, "last in September 24".
+#: shell/cc-luma-view-system.c:471
+msgid "last in %B %-d"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:767
+msgid "Administrator"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:767
+msgctxt "Account type"
+msgid "Standard"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:617 shell/cc-luma-window.c:580
+msgid "Luma account"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:619 shell/cc-luma-window.c:68
+msgid "Account"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:620
+msgctxt "Person"
+msgid "Name"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:622 shell/cc-luma-view-system.c:683
+msgid "Change…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:650 shell/cc-luma-view-system.c:710
+msgid "Add someone"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:651
+msgid "Own files, settings and apps"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:658
+msgid "Full name"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:676
+msgid "Just you"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:676
+#, c-format
+msgid "You and %s"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:677
+#, c-format
+msgid "You and %u other"
+msgid_plural "You and %u others"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-system.c:680
+msgid "Administrator · signed in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:680
+msgid "Standard · signed in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:681
+msgid "Change picture"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:682
+msgid "Your account"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:686
+msgid "Fingerprint"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:687
+msgctxt "Fingerprint"
+msgid "Off"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:687
+msgctxt "Fingerprint"
+msgid "On"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:688
+msgid "Manage…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:688
+msgid "Set up…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:691
+msgid "Anyone who turns on this computer gets in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:691 shell/cc-luma-view-system.c:775
+msgid "Sign in automatically"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:772
+msgid "Account type"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:692
+msgid "Can install apps and change anything"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:694
+msgid "Other people"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:731
+msgid "Delete their files too"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:731
+msgid "Their account goes. Their files stay in /home unless you delete them too."
+msgstr ""
+
+#: shell/cc-luma-view-system.c:745
+#, c-format
+msgid "Password reset for %s…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:766
+#, c-format
+msgctxt "User"
+msgid "Remove %s"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:768
+msgid "Administrator account"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:768
+msgid "Standard account"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:773
+msgid "Only an administrator can change this"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:778
+msgid "Apps, web and screen time for this person"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:778
+msgid "Open…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:778
+msgid "Parental controls"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:781
+msgid "Reset…"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:781
+msgid "They choose a new one at their next sign-in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:785
+msgid "Choose whether their files stay"
+msgstr ""
+
 #: shell/cc-luma-view-vibration.c:83
 msgid "For calls, messages and touch"
 msgstr ""
@@ -4420,10 +4648,6 @@ msgstr ""
 msgid "Remotes"
 msgstr ""
 
-#: shell/cc-luma-window.c:68
-msgid "Account"
-msgstr ""
-
 #: shell/cc-luma-window.c:372
 msgid "Personalization"
 msgstr ""
@@ -4434,10 +4658,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:569
 msgid "About Settings"
-msgstr ""
-
-#: shell/cc-luma-window.c:580
-msgid "Luma account"
 msgstr ""
 
 #: shell/cc-panel-list.c:431
