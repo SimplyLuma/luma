@@ -235,6 +235,23 @@ class UnicodeEntryTests(NotesWindowCase):
         self.assertIsNot(self.window.get_focus(), editor)
 
 
+class SearchKeyTests(NotesWindowCase):
+    window_type = NotesLumaWindow
+
+    def test_ctrl_f_goes_to_the_search_field_and_brings_a_hidden_sidebar_back(self):
+        for hidden in (False, True):
+            self.window.editor.grab_focus()
+            if hidden:
+                self.window.sidebar_toggle.toggle()
+                pump(0.4)
+                self.assertFalse(self.window.sidebar.get_visible())
+            self.assertTrue(self.window._key_pressed(None, Gdk.KEY_f, 0, Gdk.ModifierType.CONTROL_MASK))
+            pump(0.4)
+            focus = self.window.get_focus()
+            self.assertTrue(self.window.sidebar.get_visible())
+            self.assertTrue(focus is self.window.search or focus.is_ancestor(self.window.search))
+
+
 class ListTests(NotesWindowCase):
     # Production activation opens this composition. The legacy window remains
     # available for the existing command/rename compatibility tests below.
