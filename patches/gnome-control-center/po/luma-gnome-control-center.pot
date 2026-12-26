@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 03:49+0100\n"
+"POT-Creation-Date: 2026-12-26 04:08-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -298,11 +298,11 @@ msgstr ""
 msgid "Bottom"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:210
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:213
 msgid "Left"
 msgstr ""
 
-#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:210
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-sound.c:213
 msgid "Right"
 msgstr ""
 
@@ -753,8 +753,27 @@ msgstr ""
 msgid "Invalid display configuration"
 msgstr ""
 
+#: shell/cc-luma-live-app-options.c:185
+msgid "Removable media settings are locked by policy"
+msgstr ""
+
+#: shell/cc-luma-live-app-options.c:232 shell/cc-luma-live-applications.c:494
+#: shell/cc-luma-live-notifications.c:178
+#, c-format
+msgid "%s can’t take that value"
+msgstr ""
+
 #: shell/cc-luma-live-appearance.c:204
 msgid "That wallpaper isn’t installed"
+msgstr ""
+
+#: shell/cc-luma-live-applications.c:469 shell/cc-luma-live-search.c:202
+msgid "Search results are locked by policy"
+msgstr ""
+
+#: shell/cc-luma-live-applications.c:503 shell/cc-luma-live-notifications.c:183
+#, c-format
+msgid "%s is locked by policy"
 msgstr ""
 
 #: shell/cc-luma-live-bluetooth.c:132
@@ -1023,143 +1042,137 @@ msgstr ""
 msgid "The network didn’t answer"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:269 shell/cc-luma-view.c:1067
+#: shell/cc-luma-live-network.c:258 shell/cc-luma-view.c:1067
 msgctxt "Wi-Fi security"
 msgid "Open"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:287
+#: shell/cc-luma-live-network.c:276
 msgctxt "Wi-Fi signal"
 msgid "Weak"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:288
+#: shell/cc-luma-live-network.c:277
 msgctxt "Wi-Fi signal"
 msgid "Fair"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:289
+#: shell/cc-luma-live-network.c:278
 msgctxt "Wi-Fi signal"
 msgid "Good"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:290
+#: shell/cc-luma-live-network.c:279
 msgctxt "Wi-Fi signal"
 msgid "Excellent"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:484 shell/cc-luma-view.c:1332
+#: shell/cc-luma-live-network.c:508 shell/cc-luma-view.c:1332
 msgid "No Ethernet port"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:485 shell/cc-luma-view.c:892
+#: shell/cc-luma-live-network.c:509 shell/cc-luma-view.c:892
 #: shell/cc-luma-view.c:1062
 msgid "Connecting…"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:592
+#: shell/cc-luma-live-network.c:616
 #, c-format
 msgid "%s, channel %u"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:595
+#: shell/cc-luma-live-network.c:619
 #, c-format
 msgid "Connected · %s · %s"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:742 shell/cc-luma-view.c:496
+#: shell/cc-luma-live-network.c:766 shell/cc-luma-view.c:496
 msgid "Network forgotten"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:764
+#: shell/cc-luma-live-network.c:788
 msgid "Join a network to change its settings"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:842 shell/cc-luma-live-network.c:950
-#: shell/cc-luma-live-network.c:1149
+#: shell/cc-luma-live-network.c:866 shell/cc-luma-live-network.c:974
+#: shell/cc-luma-live-network.c:1173
 msgid "This computer has no Wi‑Fi"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:844
+#: shell/cc-luma-live-network.c:868
 msgid "Turn on Wi‑Fi to join a network"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:845 shell/cc-luma-view.c:613
+#: shell/cc-luma-live-network.c:869 shell/cc-luma-view.c:613
 msgid "Type the network’s name"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:846
+#: shell/cc-luma-live-network.c:870
 msgid "That network is out of range"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:914 shell/cc-luma-live-network.c:988
+#: shell/cc-luma-live-network.c:938 shell/cc-luma-live-network.c:1012
 msgid "The password needs 8 to 63 characters"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:930
+#: shell/cc-luma-live-network.c:954
 msgid "A network is still being forgotten"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:941
+#: shell/cc-luma-live-network.c:965
 msgid "This network isn’t saved on this computer"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:943
+#: shell/cc-luma-live-network.c:967
 msgid "Forgetting network…"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:981
+#: shell/cc-luma-live-network.c:1005
 msgid "The hotspot name must contain 1 to 32 bytes of text"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:983 shell/cc-luma-live-network.c:1146
+#: shell/cc-luma-live-network.c:1007 shell/cc-luma-live-network.c:1170
 msgid "Choose an available hotspot band"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:986
+#: shell/cc-luma-live-network.c:1010
 msgid "This Wi‑Fi adapter cannot create a password-protected hotspot"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1056
+#: shell/cc-luma-live-network.c:1080
 msgid "This computer has no Wi‑Fi to share a connection with"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1104
+#: shell/cc-luma-live-network.c:1128
 msgid "This computer has no Ethernet port"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1114
+#: shell/cc-luma-live-network.c:1138
 msgid "Add a VPN first"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1124
+#: shell/cc-luma-live-network.c:1148
 msgid "Settings has closed"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1125
+#: shell/cc-luma-live-network.c:1149
 msgid "NetworkManager isn’t running"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1135
+#: shell/cc-luma-live-network.c:1159
 msgid "Invalid value"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1138
+#: shell/cc-luma-live-network.c:1162
 msgid "Choose On or Off"
 msgstr ""
 
-#: shell/cc-luma-live-network.c:1141
+#: shell/cc-luma-live-network.c:1165
 msgid "Enter a text value"
 msgstr ""
 
-#: shell/cc-luma-live-notifications.c:178
-#, c-format
-msgid "%s can’t take that value"
-msgstr ""
-
-#: shell/cc-luma-live-notifications.c:183
-#, c-format
-msgid "%s is locked by policy"
+#: shell/cc-luma-live-openh264.c:98
+msgid "OpenH264 is still changing"
 msgstr ""
 
 #: shell/cc-luma-live-power.c:67
@@ -1177,43 +1190,43 @@ msgstr ""
 msgid "%d h %d min"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:177
+#: shell/cc-luma-live-power.c:186
 #, c-format
 msgid "About %s left"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:178
+#: shell/cc-luma-live-power.c:187
 msgid "On battery"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:178
+#: shell/cc-luma-live-power.c:187
 #, c-format
 msgid "On battery · about %s left"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:184
+#: shell/cc-luma-live-power.c:193
 #, c-format
 msgid "Full in %s"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:185
+#: shell/cc-luma-live-power.c:194
 #, c-format
 msgid "Charging · full in %s"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:190
+#: shell/cc-luma-live-power.c:199
 msgid "Plugged in · not charging"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:194
+#: shell/cc-luma-live-power.c:203
 msgid "Battery level unknown"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:416
+#: shell/cc-luma-live-power.c:425
 msgid "Power modes aren’t available"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:431
+#: shell/cc-luma-live-power.c:440
 msgid "This battery has no charge limit"
 msgstr ""
 
@@ -1262,10 +1275,6 @@ msgstr ""
 msgid "Test page sent"
 msgstr ""
 
-#: shell/cc-luma-live-search.c:202
-msgid "Search results are locked by policy"
-msgstr ""
-
 #: shell/cc-luma-live-search.c:206
 msgid "Search results could not be saved"
 msgstr ""
@@ -1286,55 +1295,55 @@ msgstr ""
 msgid "Search folders can’t take that value"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:329
+#: shell/cc-luma-live-sound.c:362
 msgid "That sound isn’t playing now"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:331
+#: shell/cc-luma-live-sound.c:364
 msgid "Volume out of range"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:377
+#: shell/cc-luma-live-sound.c:410
 msgid "Unknown alert sound"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:404
+#: shell/cc-luma-live-sound.c:437
 msgid "The sound service isn’t connected"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:413
+#: shell/cc-luma-live-sound.c:446
 msgid "That output isn’t connected"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:424
+#: shell/cc-luma-live-sound.c:457
 msgid "No output is connected"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:426
+#: shell/cc-luma-live-sound.c:459
 msgid "Mute is on or off"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:434
+#: shell/cc-luma-live-sound.c:467
 msgid "This output has no balance"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:435
+#: shell/cc-luma-live-sound.c:468
 msgid "Balance out of range"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:451
+#: shell/cc-luma-live-sound.c:484
 msgid "The output refused that configuration"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:454
+#: shell/cc-luma-live-sound.c:487
 msgid "This output has no such configuration"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:462
+#: shell/cc-luma-live-sound.c:495
 msgid "That microphone isn’t connected"
 msgstr ""
 
-#: shell/cc-luma-live-sound.c:477
+#: shell/cc-luma-live-sound.c:510
 msgid "That app isn’t playing now"
 msgstr ""
 
@@ -1407,6 +1416,10 @@ msgstr ""
 msgid "Invalid sound setting"
 msgstr ""
 
+#: shell/cc-luma-view-app-permissions.c:924
+msgid "Apps that can use all your files"
+msgstr ""
+
 #: shell/cc-luma-view-appearance.c:168 shell/cc-luma-view-appearance.c:408
 msgid "Dark"
 msgstr ""
@@ -1451,6 +1464,207 @@ msgstr ""
 
 #: shell/cc-luma-view-appearance.c:418
 msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:427
+#: shell/cc-luma-view-application-options.c:562
+msgid "Installed"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:515
+msgid "OpenH264 video codec"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:516
+msgid "Cisco’s license terms"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:546
+#, c-format
+msgid "%u app · %s with its data"
+msgid_plural "%u apps · %s with their data"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-application-options.c:547
+#, c-format
+msgid "%u app"
+msgid_plural "%u apps"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-application-options.c:550
+#: shell/cc-luma-view-application-options.c:892
+msgid "Default apps"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:550
+msgid "Which app opens links, mail, music and photos"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:551
+#: shell/cc-luma-view-application-options.c:909
+msgid "Removable media"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:551
+msgid "What happens when you plug in a drive or phone"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:593
+msgid "This app is no longer installed"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:642
+#, c-format
+msgid "Could not clear the app cache: %s"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:664
+#, c-format
+msgid "Could not open the app cache: %s"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:681
+#: shell/cc-luma-view-application-options.c:691
+msgid "Cache cleared"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:699
+msgid "This app does not expose a separate cache"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:716
+msgid "Depot is not available to manage this app"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:806
+msgctxt "App"
+msgid "Open"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:825
+msgid "Allowed to"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:837
+msgid "Documents and data"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:843
+msgctxt "Cache"
+msgid "Clear"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:843
+msgid "Clear cache"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:843
+msgid "It fills up again as you use the app"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:856
+#, c-format
+msgid "Uninstall %s"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:857
+msgid "Depot confirms removal and whether to keep its data"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:858
+msgid "Open Depot…"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:892
+msgid "Opens links, files and media"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:900
+msgctxt "Default app"
+msgid "Web"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:901
+msgctxt "Default app"
+msgid "Mail"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:902
+msgctxt "Default app"
+msgid "Calendar"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:903
+msgctxt "Default app"
+msgid "Music"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:904
+msgctxt "Default app"
+msgid "Video"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:905
+msgctxt "Default app"
+msgid "Photos"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:910
+msgid "Nothing opens on its own"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:910
+msgid "When you plug in a drive, phone or disc"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:912
+msgid "Never open anything on its own"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
+msgctxt "Removable media"
+msgid "Ask what to do"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
+msgctxt "Removable media"
+msgid "Do nothing"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:915
+#: shell/cc-luma-view-application-options.c:916
+#: shell/cc-luma-view-application-options.c:917
+#: shell/cc-luma-view-application-options.c:918
+msgctxt "Removable media"
+msgid "Open the folder"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:920
+msgctxt "Removable media"
+msgid "Music"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:921
+msgctxt "Removable media"
+msgid "Photos"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:922
+msgctxt "Removable media"
+msgid "Videos"
+msgstr ""
+
+#: shell/cc-luma-view-application-options.c:923
+msgctxt "Removable media"
+msgid "Software"
 msgstr ""
 
 #: shell/cc-luma-view-bluetooth.c:216
@@ -1938,7 +2152,7 @@ msgstr ""
 msgid "Lets the volume go past 100%"
 msgstr ""
 
-#: shell/cc-luma-view-devices.c:808 shell/cc-luma-view-sound.c:217
+#: shell/cc-luma-view-devices.c:808 shell/cc-luma-view-sound.c:220
 msgid "Over-amplification"
 msgstr ""
 
@@ -2329,7 +2543,7 @@ msgstr ""
 msgid "Choose the other display to move the shelf"
 msgstr ""
 
-#: shell/cc-luma-view-displays.c:404 shell/cc-luma-view-hardware.c:196
+#: shell/cc-luma-view-displays.c:404 shell/cc-luma-view-hardware.c:201
 msgid "Color profile"
 msgstr ""
 
@@ -2401,51 +2615,51 @@ msgid_plural "%u printers"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-hardware.c:154 shell/cc-luma-view-hardware.c:160
+#: shell/cc-luma-view-hardware.c:159 shell/cc-luma-view-hardware.c:165
 msgid "Toner"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:189
+#: shell/cc-luma-view-hardware.c:194
 msgctxt "Paper size"
 msgid "Legal"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:189
+#: shell/cc-luma-view-hardware.c:194
 msgctxt "Paper size"
 msgid "Letter"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:190
+#: shell/cc-luma-view-hardware.c:195
 msgid "Flip on long edge"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:190
+#: shell/cc-luma-view-hardware.c:195
 msgid "Flip on short edge"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:190
+#: shell/cc-luma-view-hardware.c:195
 msgid "One-sided"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:191
+#: shell/cc-luma-view-hardware.c:196
 msgctxt "Color profile"
 msgid "Automatic"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:191
+#: shell/cc-luma-view-hardware.c:196
 msgctxt "Color profile"
 msgid "Black and white"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:193
+#: shell/cc-luma-view-hardware.c:198
 msgid "Default printer"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:198
+#: shell/cc-luma-view-hardware.c:203
 msgid "Remove this printer"
 msgstr ""
 
-#: shell/cc-luma-view-hardware.c:198
+#: shell/cc-luma-view-hardware.c:203
 msgid "Remove…"
 msgstr ""
 
@@ -2545,11 +2759,19 @@ msgstr ""
 msgid "See and change them"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:262
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Apps that can draw above everything"
+msgstr ""
+
+#: shell/cc-luma-view-layer-shell.c:178
+msgid "Display over other apps"
+msgstr ""
+
+#: shell/cc-luma-view-mixer.c:261
 msgid "Nothing playing"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:263
+#: shell/cc-luma-view-mixer.c:262
 #, c-format
 msgid "%u app playing"
 msgid_plural "%u apps playing"
@@ -2557,73 +2779,73 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. Translators: "2 apps playing · Speakers at 40%".
-#: shell/cc-luma-view-mixer.c:272
+#: shell/cc-luma-view-mixer.c:271
 #, c-format
 msgid "%s · %s at %d%%"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:393
+#: shell/cc-luma-view-mixer.c:392
 #, c-format
 msgid "Output for %s"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:400
+#: shell/cc-luma-view-mixer.c:399
 msgid "Main output"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:400
+#: shell/cc-luma-view-mixer.c:399
 #, c-format
 msgid "Main output (%s)"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:560
+#: shell/cc-luma-view-mixer.c:559
 #, c-format
 msgid "%s · Paused at %s"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:563
+#: shell/cc-luma-view-mixer.c:562
 #, c-format
 msgid "%s · Paused"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:604
+#: shell/cc-luma-view-mixer.c:603
 msgid "Alerts, clicks and the screenshot sound"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:605
+#: shell/cc-luma-view-mixer.c:604
 msgid "New message sounds"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:606
+#: shell/cc-luma-view-mixer.c:605
 msgid "Ringtone and calls"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:672 shell/cc-luma-view-sound.c:51
+#: shell/cc-luma-view-mixer.c:671 shell/cc-luma-view-sound.c:51
 msgid "System sounds"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:680
+#: shell/cc-luma-view-mixer.c:679
 #, c-format
 msgid "%s volume"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:1146 shell/cc-luma-view-sound.c:244
+#: shell/cc-luma-view-mixer.c:1145 shell/cc-luma-view-sound.c:247
 msgid "Volume mixer"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:1149
+#: shell/cc-luma-view-mixer.c:1148
 msgid "Each app’s volume needs the Luma sound service"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:1149
+#: shell/cc-luma-view-mixer.c:1148
 msgid "The volume mixer isn’t available"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:1187
+#: shell/cc-luma-view-mixer.c:1186
 msgid "Playing now"
 msgstr ""
 
-#: shell/cc-luma-view-mixer.c:1197
+#: shell/cc-luma-view-mixer.c:1196
 msgid "Other sounds"
 msgstr ""
 
@@ -2693,7 +2915,7 @@ msgstr ""
 msgid "Volume by app"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:66 shell/cc-luma-view-sound.c:245
+#: shell/cc-luma-view-sound.c:66 shell/cc-luma-view-sound.c:248
 msgid "Alert sound"
 msgstr ""
 
@@ -2706,59 +2928,59 @@ msgstr ""
 msgid "Volume %d%%"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:208
+#: shell/cc-luma-view-sound.c:211
 msgid "Mono"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:208
+#: shell/cc-luma-view-sound.c:211
 msgid "Stereo"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:209
+#: shell/cc-luma-view-sound.c:212
 msgid "Configuration"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:214
+#: shell/cc-luma-view-sound.c:217
 msgid "Playing…"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:214
+#: shell/cc-luma-view-sound.c:217
 msgid "Plays a sound from each speaker in turn"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:214
+#: shell/cc-luma-view-sound.c:217
 msgid "Test"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:217
+#: shell/cc-luma-view-sound.c:220
 msgid "Lets the volume go past 100%. Sound may distort."
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:233
+#: shell/cc-luma-view-sound.c:236
 msgid "Input volume"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:236
+#: shell/cc-luma-view-sound.c:239
 msgid "Level"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:236
+#: shell/cc-luma-view-sound.c:239
 msgid "Speak to test it"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:237
+#: shell/cc-luma-view-sound.c:240
 msgid "Microphone level"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:242 shell/cc-luma-view.c:1134
+#: shell/cc-luma-view-sound.c:245 shell/cc-luma-view.c:1134
 msgid "More"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:244
+#: shell/cc-luma-view-sound.c:247
 msgid "Each app’s volume, level and output"
 msgstr ""
 
-#: shell/cc-luma-view-sound.c:245
+#: shell/cc-luma-view-sound.c:248
 msgid "The sound when something needs you"
 msgstr ""
 
