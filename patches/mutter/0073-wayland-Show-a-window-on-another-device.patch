@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 19:13:35 -0600
+Date: Fri, 25 Dec 2026 19:46:49 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -26,6 +26,12 @@ refresh rate and size.
 
 give_back, or the end of the connection, returns every window to its place.
 
+The process behind a client and its connection say what may leave. Files, whose
+connection comes from the service channel, may, and its file dialogs follow the
+window they are for. Whatever else asks the person at this computer (portals,
+keyring, polkit, the Shell) stays and is shown here, also in front of a window
+that has left; the viewer is told that something is asked.
+
 The global is offered to the setgid luma-borrowd only. Every hook tests a
 counter or pointer that is zero without a borrowed window.
 
@@ -38,29 +44,35 @@ another device while a window is moved over the edge.
  src/compositor/meta-window-drag.h             |    2 +
  src/core/constraints.c                        |   26 +
  src/core/display.c                            |   22 +
+ src/core/meta-service-channel.c               |   15 +
+ src/core/meta-service-channel.h               |    4 +
  src/core/window-private.h                     |    3 +
- src/core/window.c                             |   15 +-
- src/meson.build                               |   13 +
+ src/core/window.c                             |   17 +-
+ src/meson.build                               |   15 +
  src/meta/display.h                            |    3 +
- src/tests/borrow-tests.c                      |  267 +++
+ src/tests/borrow-tests.c                      |  402 ++++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1586 ++++++++++++++++
- src/tests/wayland-test-clients/meson.build    |    3 +
+ src/tests/wayland-test-clients/borrow.c       | 1982 +++++++++++++++++
+ src/tests/wayland-test-clients/meson.build    |    6 +
  .../wayland-test-client-utils.c               |   20 +-
  .../wayland-test-client-utils.h               |    1 +
- src/wayland/meta-borrow-pen.c                 |  310 ++++
+ src/wayland/meta-borrow-leave.c               |  264 +++
+ src/wayland/meta-borrow-leave.h               |   34 +
+ src/wayland/meta-borrow-pen.c                 |  310 +++
  src/wayland/meta-borrow-pen.h                 |   48 +
- src/wayland/meta-borrow-screen.c              |  416 +++++
+ src/wayland/meta-borrow-screen.c              |  416 ++++
  src/wayland/meta-borrow-screen.h              |   38 +
- src/wayland/meta-borrow-seat.c                | 1603 +++++++++++++++++
- src/wayland/meta-borrow-seat.h                |  103 ++
- src/wayland/meta-borrow-surface.c             |  723 ++++++++
+ src/wayland/meta-borrow-seat.c                | 1603 +++++++++++++
+ src/wayland/meta-borrow-seat.h                |  103 +
+ src/wayland/meta-borrow-surface.c             |  723 ++++++
  src/wayland/meta-borrow-surface.h             |   50 +
- src/wayland/meta-borrow-text.c                |  415 +++++
+ src/wayland/meta-borrow-text.c                |  415 ++++
  src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1215 +++++++++++++
- src/wayland/meta-borrow.h                     |  123 ++
+ src/wayland/meta-borrow.c                     | 1286 +++++++++++
+ src/wayland/meta-borrow.h                     |  125 ++
  src/wayland/meta-wayland-activation.c         |   22 +
+ src/wayland/meta-wayland-client-sandbox.c     |   12 +-
+ src/wayland/meta-wayland-client-sandbox.h     |    5 +
  .../meta-wayland-color-representation.c       |   18 +
  .../meta-wayland-color-representation.h       |    4 +
  src/wayland/meta-wayland-cursor-shape.c       |    6 +
@@ -92,9 +104,11 @@ another device while a window is moved over the edge.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 60 files changed, 7815 insertions(+), 60 deletions(-)
+ 66 files changed, 8753 insertions(+), 67 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
+ create mode 100644 src/wayland/meta-borrow-leave.c
+ create mode 100644 src/wayland/meta-borrow-leave.h
  create mode 100644 src/wayland/meta-borrow-pen.c
  create mode 100644 src/wayland/meta-borrow-pen.h
  create mode 100644 src/wayland/meta-borrow-screen.c
@@ -342,6 +356,41 @@ index f636505..79d8ed5 100644
  static void
  meta_display_queue_retheme_all_windows (MetaDisplay *display)
  {
+diff --git a/src/core/meta-service-channel.c b/src/core/meta-service-channel.c
+index 14dbddd..318cc52 100644
+--- a/src/core/meta-service-channel.c
++++ b/src/core/meta-service-channel.c
+@@ -448,3 +448,18 @@ meta_service_channel_get_service_client (MetaServiceChannel    *service_channel,
+ 
+   return service_client->wayland_client;
+ }
++
++MetaServiceClientType
++meta_service_channel_get_client_type (MetaServiceChannel *service_channel,
++                                      MetaWaylandClient  *wayland_client)
++{
++  GHashTableIter iter;
++  MetaServiceClient *service_client;
++
++  g_hash_table_iter_init (&iter, service_channel->service_clients);
++  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &service_client))
++    if (service_client->wayland_client == wayland_client)
++      return service_client->service_client_type;
++
++  return META_SERVICE_CLIENT_TYPE_NONE;
++}
+diff --git a/src/core/meta-service-channel.h b/src/core/meta-service-channel.h
+index 6ae1ad4..22ad815 100644
+--- a/src/core/meta-service-channel.h
++++ b/src/core/meta-service-channel.h
+@@ -42,3 +42,7 @@ MetaServiceChannel * meta_service_channel_new (MetaContext *context);
+ META_EXPORT_TEST
+ MetaWaylandClient * meta_service_channel_get_service_client (MetaServiceChannel    *service_channel,
+                                                              MetaServiceClientType  service_client_type);
++
++/* NONE for a client that asked for a plain connection, or is not one of its. */
++MetaServiceClientType meta_service_channel_get_client_type (MetaServiceChannel *service_channel,
++                                                            MetaWaylandClient  *wayland_client);
 diff --git a/src/core/window-private.h b/src/core/window-private.h
 index 505b340..4cadd60 100644
 --- a/src/core/window-private.h
@@ -357,7 +406,7 @@ index 505b340..4cadd60 100644
     * kept in size_hints.min_aspect and max_aspect, like an ICCCM aspect hint,
     * but applies to the frame rectangle less this fixed size (the client's
 diff --git a/src/core/window.c b/src/core/window.c
-index d749506..9bcb288 100644
+index d749506..b29ccb6 100644
 --- a/src/core/window.c
 +++ b/src/core/window.c
 @@ -83,6 +83,7 @@
@@ -368,6 +417,15 @@ index d749506..9bcb288 100644
  #include "wayland/meta-wayland-private.h"
  #include "wayland/meta-wayland-surface-private.h"
  #include "wayland/meta-window-wayland.h"
+@@ -956,7 +957,7 @@ meta_window_should_attach_to_parent (MetaWindow *window)
+     return FALSE;
+ 
+   parent = meta_window_get_transient_for (window);
+-  if (!parent)
++  if (!parent || parent->borrow)
+     return FALSE;
+ 
+   switch (parent->type)
 @@ -1927,6 +1928,9 @@ static gboolean
  meta_window_should_show_on_workspace (MetaWindow    *window,
                                        MetaWorkspace *workspace)
@@ -419,21 +477,23 @@ index d749506..9bcb288 100644
    if (parent && parent->on_all_workspaces)
      meta_window_stick (window);
 +
-+  if (G_UNLIKELY (parent && parent->borrow && !window->constructing))
-+    meta_borrow_window_got_parent (window);
++  if (META_BORROW_ACTIVE () && !window->constructing)
++    meta_borrow_window_parent_changed (window);
  }
  
  void
 diff --git a/src/meson.build b/src/meson.build
-index e64a2a9..7b4a099 100644
+index e64a2a9..35634db 100644
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -685,6 +685,18 @@ mutter_sources += [
+@@ -685,6 +685,20 @@ mutter_sources += [
    'wayland/meta-wayland-xdg-toplevel-tag.h',
    'wayland/meta-wayland-window-capture.c',
    'wayland/meta-wayland-window-capture.h',
 +  'wayland/meta-borrow.c',
 +  'wayland/meta-borrow.h',
++  'wayland/meta-borrow-leave.c',
++  'wayland/meta-borrow-leave.h',
 +  'wayland/meta-borrow-screen.c',
 +  'wayland/meta-borrow-screen.h',
 +  'wayland/meta-borrow-seat.c',
@@ -447,7 +507,7 @@ index e64a2a9..7b4a099 100644
    'wayland/meta-wayland-window-shape.c',
    'wayland/meta-wayland-window-shape.h',
    'wayland/meta-wayland-client-sandbox.c',
-@@ -1098,6 +1110,7 @@ wayland_protocols = [
+@@ -1098,6 +1112,7 @@ wayland_protocols = [
    ['linux-drm-syncobj', 'staging', 1, ],
    # Luma: the XML is a package source (src/luma-platform/protocols in the
    # Luma tree), installed into this private protocol directory in %prep.
@@ -471,10 +531,10 @@ index 59a6787..5d4318f 100644
                                        const char          *name,
 diff --git a/src/tests/borrow-tests.c b/src/tests/borrow-tests.c
 new file mode 100644
-index 0000000..26b3f7b
+index 0000000..816cd83
 --- /dev/null
 +++ b/src/tests/borrow-tests.c
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,402 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -494,6 +554,8 @@ index 0000000..26b3f7b
 +
 +#include "config.h"
 +
++#include <glib/gstdio.h>
++
 +#include "core/meta-context-private.h"
 +#include "core/window-private.h"
 +#include "meta-test/meta-context-test.h"
@@ -501,6 +563,7 @@ index 0000000..26b3f7b
 +#include "tests/meta-wayland-test-driver.h"
 +#include "tests/meta-wayland-test-utils.h"
 +#include "wayland/meta-borrow-surface.h"
++#include "wayland/meta-wayland-client-private.h"
 +
 +static MetaContext *test_context;
 +static MetaWaylandTestDriver *test_driver;
@@ -510,6 +573,56 @@ index 0000000..26b3f7b
 +static MetaWindow *app_window, *other_window;
 +static gboolean finished, skipped;
 +static gboolean without_devices;
++static MetaWaylandClient *shell_client;
++static int answers;
++
++static MetaWindow *
++newest_child (void)
++{
++  g_autoptr (GSList) windows =
++    meta_display_list_windows (meta_context_get_display (test_context),
++                               META_LIST_DEFAULT);
++  MetaWindow *newest = NULL;
++  GSList *l;
++
++  for (l = windows; l; l = l->next)
++    {
++      MetaWindow *window = l->data;
++
++      if (g_strcmp0 (window->title, "borrow-child") == 0 &&
++          (!newest || window->stable_sequence > newest->stable_sequence))
++        newest = window;
++    }
++  return newest;
++}
++
++static gboolean
++answer_when_shown (gpointer driver)
++{
++  if (!newest_child () || newest_child ()->hidden)
++    return G_SOURCE_CONTINUE;
++  meta_wayland_test_driver_emit_sync_event (driver, ++answers);
++  return G_SOURCE_REMOVE;
++}
++
++/* A client that the compositor starts for itself, as the Shell does. */
++static void
++start_shell_client (struct wl_client *test_client)
++{
++  g_autoptr (GSubprocessLauncher) launcher =
++    g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDIN_PIPE);
++  g_autofree char *link = NULL, *path = NULL;
++  g_autoptr (GError) error = NULL;
++  pid_t pid;
++
++  wl_client_get_credentials (test_client, &pid, NULL, NULL);
++  link = g_strdup_printf ("/proc/%d/exe", pid);
++  path = g_file_read_link (link, NULL);
++  shell_client = meta_wayland_client_new_subprocess (
++    test_context, launcher,
++    (const char *[]) { path, "child", "-", "-", "org.example.Files", NULL }, &error);
++  g_assert_no_error (error);
++}
 +
 +static void
 +local_input (void)
@@ -606,6 +719,30 @@ index 0000000..26b3f7b
 +      /* Read and painted, in two tries. */
 +      g_test_expect_message ("libmutter", G_LOG_LEVEL_WARNING, "*cannot be read back*");
 +      meta_borrow_fail_reads = 4;
++      break;
++    case 13:
++      {
++        uint64_t id = meta_window_get_id (newest_child ());
++
++        meta_wayland_test_driver_set_property_int (driver, "id-hi", (int32_t) (id >> 32));
++        meta_wayland_test_driver_set_property_int (driver, "id-lo", (int32_t) id);
++        meta_wayland_test_driver_emit_sync_event (driver, ++answers);
++        break;
++      }
++    case 14:
++      g_assert_null (newest_child ()->borrow);
++      g_assert_false (newest_child ()->attached);
++      g_assert_false (meta_window_is_skip_taskbar (newest_child ()));
++      g_timeout_add (5, answer_when_shown, driver);
++      break;
++    case 15:
++      g_assert_nonnull (newest_child ()->borrow);
++      g_assert_true (newest_child ()->hidden);
++      meta_wayland_test_driver_emit_sync_event (driver, ++answers);
++      break;
++    case 16:
++      start_shell_client (client);
++      g_timeout_add (5, answer_when_shown, driver);
 +      break;
 +    case 9:
 +      finished = skipped = TRUE;
@@ -709,6 +846,58 @@ index 0000000..26b3f7b
 +}
 +
 +static void
++borrow_what_may_leave (void)
++{
++  MetaWaylandTestClient *client;
++  gulong handler_id;
++
++  without_devices = TRUE;
++  finished = FALSE;
++  g_object_set (test_context, "unsafe-mode", FALSE, NULL);
++  handler_id = g_signal_connect (test_driver, "sync-point",
++                                 G_CALLBACK (on_sync_point), NULL);
++  client = meta_wayland_test_client_new_with_args (test_context, "borrow",
++                                                   "leave", NULL);
++  meta_wayland_test_client_finish (client);
++  g_assert_true (finished);
++  meta_wayland_client_destroy (shell_client);
++  g_clear_object (&shell_client);
++  g_signal_handler_disconnect (test_driver, handler_id);
++}
++
++/* An application in the menu, and one that is not. */
++static char *
++install_applications (void)
++{
++  static const char * const applications[][3] = {
++    { "org.example.Files", "borrow-files", "false" },
++    { "org.example.Other", "borrow-other", "false" },
++    { "org.example.Hidden", "borrow-hidden", "true" },
++  };
++  char *data = g_dir_make_tmp ("borrow-data-XXXXXX", NULL);
++  g_autofree char *directory = g_build_filename (data, "applications", NULL);
++  size_t i;
++
++  g_assert_cmpint (g_mkdir (directory, 0700), ==, 0);
++  for (i = 0; i < G_N_ELEMENTS (applications); i++)
++    {
++      g_autofree char *path =
++        g_strdup_printf ("%s/%s.desktop", directory, applications[i][0]);
++      g_autofree char *program = g_build_filename (data, applications[i][1], NULL);
++      g_autofree char *text =
++        g_strdup_printf ("[Desktop Entry]\nType=Application\nName=%s\n"
++                         "Exec=%s --new-window %%U\nNoDisplay=%s\n",
++                         applications[i][0], program, applications[i][2]);
++
++      g_assert_true (g_file_set_contents (program, "", -1, NULL));
++      g_assert_cmpint (g_chmod (program, 0755), ==, 0);
++      g_assert_true (g_file_set_contents (path, text, -1, NULL));
++    }
++  g_setenv ("XDG_DATA_HOME", data, TRUE);
++  return data;
++}
++
++static void
 +on_before_tests (MetaContext *context)
 +{
 +  test_driver =
@@ -728,6 +917,9 @@ index 0000000..26b3f7b
 +      char *argv[])
 +{
 +  g_autoptr (MetaContext) context = NULL;
++  g_autofree char *data = install_applications ();
++  g_autofree char *command = g_strdup_printf ("rm -r '%s'", data);
++  int result;
 +
 +  context = meta_create_test_context (META_CONTEXT_TEST_TYPE_HEADLESS,
 +                                      META_CONTEXT_TEST_FLAG_NO_X11 |
@@ -737,10 +929,13 @@ index 0000000..26b3f7b
 +  g_test_add_func ("/wayland/borrow/no-devices", borrow_window_without_devices);
 +  g_test_add_func ("/wayland/borrow/window", borrow_window);
 +  g_test_add_func ("/wayland/borrow/dma-buf", borrow_dma_bufs);
++  g_test_add_func ("/wayland/borrow/what-may-leave", borrow_what_may_leave);
 +  g_signal_connect (context, "before-tests", G_CALLBACK (on_before_tests), NULL);
 +  g_signal_connect (context, "after-tests", G_CALLBACK (on_after_tests), NULL);
-+  return meta_context_test_run_tests (META_CONTEXT_TEST (context),
-+                                      META_TEST_RUN_FLAG_NONE);
++  result = meta_context_test_run_tests (META_CONTEXT_TEST (context),
++                                        META_TEST_RUN_FLAG_NONE);
++  g_spawn_command_line_sync (command, NULL, NULL, NULL, NULL);
++  return result;
 +}
 diff --git a/src/tests/meson.build b/src/tests/meson.build
 index 90d235d..3948e39 100644
@@ -766,10 +961,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..67fb877
+index 0000000..45d7290
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1586 @@
+@@ -0,0 +1,1982 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -794,8 +989,12 @@ index 0000000..67fb877
 +
 +#include <drm/vgem_drm.h>
 +#include <fcntl.h>
++#include <gio/gio.h>
++#include <gio/gunixfdlist.h>
++#include <glib/gstdio.h>
 +#include <linux/dma-buf.h>
 +#include <linux/input-event-codes.h>
++#include <poll.h>
 +#include <sys/ioctl.h>
 +#include <sys/mman.h>
 +#include <unistd.h>
@@ -807,6 +1006,7 @@ index 0000000..67fb877
 +#include "luma-borrow-host-v1-client-protocol.h"
 +#include "tablet-v2-client-protocol.h"
 +#include "text-input-unstable-v3-client-protocol.h"
++#include "xdg-foreign-unstable-v2-client-protocol.h"
 +
 +typedef struct
 +{
@@ -821,7 +1021,9 @@ index 0000000..67fb877
 +  uint32_t kind;
 +  int x, y, width, height, frames, closed, n_surfaces;
 +  uint32_t ask, ask_value, pixel, damage_area;
-+  int buffer_width, buffer_height, idle, buffers, buffers_gone;
++  int buffer_width, buffer_height, idle, buffers, buffers_gone, asking;
++  struct luma_borrow_output_v1 *output;
++  struct luma_borrow_window_v1 *parent;
 +} Remote;
 +
 +static WaylandDisplay *app, *other, *borrowd;
@@ -935,18 +1137,30 @@ index 0000000..67fb877
 +/* luma-borrowd */
 +
 +typedef struct { uint32_t id, width, height, stride; uint8_t *data; } Buffer;
-+typedef struct { Remote *remote; Buffer buffers[8]; int n; uint32_t area; } Surface;
++typedef struct { Remote *remote; Buffer buffers[8]; uint32_t area; } Surface;
 +
 +static struct luma_borrow_surface_v1 *remote_surface;
 +static uint32_t attached;
 +static int hold, n_attached, n_dmabufs, n_copies;
++
++/* Some buffers live long: those of a size that is not wanted for a while. */
++static Buffer *
++free_buffer (Surface *surface)
++{
++  int i;
++
++  for (i = 0; i < 8; i++)
++    if (!surface->buffers[i].data)
++      return &surface->buffers[i];
++  g_assert_not_reached ();
++}
 +
 +static void
 +s_shm (void *data, struct luma_borrow_surface_v1 *s, uint32_t id, int fd,
 +       int w, int h, int stride, uint32_t format)
 +{
 +  Surface *surface = data;
-+  Buffer *b = &surface->buffers[surface->n++ % 8];
++  Buffer *b = free_buffer (surface);
 +  surface->remote->buffers++;
 +  n_copies++;
 +  *b = (Buffer) { id, w, h, stride,
@@ -961,6 +1175,7 @@ index 0000000..67fb877
 +s_attach (void *data, struct luma_borrow_surface_v1 *s, uint32_t id)
 +{
 +  Surface *surface = data;
++  gboolean known = FALSE;
 +  int i;
 +
 +  for (i = 0; i < 8; i++)
@@ -971,7 +1186,9 @@ index 0000000..67fb877
 +        surface->remote->buffer_height = b->height;
 +        surface->remote->pixel =
 +          *(uint32_t *) (b->data + b->height / 2 * b->stride + b->width / 2 * 4);
++        known = TRUE;
 +      }
++  g_assert_true (known);
 +  surface->remote->damage_area = surface->area;
 +  surface->area = 0;
 +  attached = id;
@@ -986,7 +1203,7 @@ index 0000000..67fb877
 +          uint32_t offset, uint32_t format, uint32_t modifier_hi, uint32_t modifier_lo)
 +{
 +  Surface *surface = data;
-+  Buffer *b = &surface->buffers[surface->n++ % 8];
++  Buffer *b = free_buffer (surface);
 +
 +  g_assert_cmpint (plane, ==, 0);
 +  g_assert_cmpint (planes, ==, 1);
@@ -1059,9 +1276,13 @@ index 0000000..67fb877
 +static void
 +w_idle (void *data, struct luma_borrow_window_v1 *w, uint32_t active)
 +{ remote_for (w)->idle = active; }
++static void
++w_asking (void *data, struct luma_borrow_window_v1 *w, uint32_t active)
++{ remote_for (w)->asking = active; }
 +
 +static const struct luma_borrow_window_v1_listener window_listener = {
-+  noop, noop, noop, w_ask, w_surface, w_done, w_closed, w_idle
++  noop, noop, noop, w_ask, w_surface, w_done, w_closed, w_idle,
++  w_asking
 +};
 +
 +static void
@@ -1069,7 +1290,9 @@ index 0000000..67fb877
 +          struct luma_borrow_window_v1 *window, uint32_t hi, uint32_t lo,
 +          uint32_t kind, struct luma_borrow_window_v1 *parent)
 +{
-+  remotes[n_remotes++] = (Remote) { .window = window, .kind = kind };
++  remotes[n_remotes++] = (Remote) {
++    .window = window, .kind = kind, .output = o, .parent = parent
++  };
 +  luma_borrow_window_v1_add_listener (window, &window_listener, NULL);
 +}
 +static void
@@ -1748,6 +1971,9 @@ index 0000000..67fb877
 +                                       id_hi,
 +                                       id_lo,
 +                                       width, height);
++  /* The viewer sees the window as it was when the application is slow. */
++  while (!n_failed && !(n_remotes == 1 && remotes[0].frames > 0))
++    g_assert_cmpint (wl_display_roundtrip (borrowd->display), >=, 0);
 +  WAIT (app_surface->width == 500 || n_failed);
 +  g_assert_cmpint (n_failed, ==, 0);
 +  WAIT (n_remotes == 1 && remotes[0].width == 500 && remotes[0].height == 400);
@@ -2041,6 +2267,364 @@ index 0000000..67fb877
 +  wl_display_roundtrip (other->display);
 +}
 +
++/* What may leave this computer. Each of the windows here is another process,
++ * under the name of the program it stands for. */
++
++typedef struct
++{
++  struct zxdg_importer_v2 *importer;
++  struct zxdg_exporter_v2 *exporter;
++} Foreign;
++
++static char *app_handle, *other_handle, *programs;
++static int n_answers;
++
++static void
++foreign_global (void *data, struct wl_registry *registry, uint32_t name,
++                const char *interface, uint32_t version)
++{
++  Foreign *foreign = data;
++
++  if (g_str_equal (interface, zxdg_importer_v2_interface.name))
++    foreign->importer = wl_registry_bind (registry, name, &zxdg_importer_v2_interface, 1);
++  if (g_str_equal (interface, zxdg_exporter_v2_interface.name))
++    foreign->exporter = wl_registry_bind (registry, name, &zxdg_exporter_v2_interface, 1);
++}
++static const struct wl_registry_listener foreign_listener = { foreign_global, noop };
++
++static Foreign
++bind_foreign (WaylandDisplay *display)
++{
++  Foreign foreign = { 0 };
++
++  wl_registry_add_listener (wl_display_get_registry (display->display),
++                            &foreign_listener, &foreign);
++  wl_display_roundtrip (display->display);
++  g_assert_true (foreign.importer && foreign.exporter);
++  return foreign;
++}
++
++/* As the portals do: @type is a service client type, 0 for a plain connection. */
++static WaylandDisplay *
++connect_to_service_channel (int type)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GUnixFDList) fds = NULL;
++  g_autoptr (GError) error = NULL;
++
++  reply = g_dbus_connection_call_with_unix_fd_list_sync (
++    bus, "org.gnome.Mutter.ServiceChannel", "/org/gnome/Mutter/ServiceChannel",
++    "org.gnome.Mutter.ServiceChannel",
++    type ? "OpenWaylandServiceConnection" : "OpenWaylandConnection",
++    type ? g_variant_new ("(u)", type) : g_variant_new ("(a{sv})", NULL),
++    NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, &fds, NULL, &error);
++  g_assert_no_error (error);
++  return wayland_display_new_full (WAYLAND_DISPLAY_CAPABILITY_NONE,
++                                   wl_display_connect_to_fd (g_unix_fd_list_get (fds, 0, NULL)));
++}
++
++/* [SCRIPT] child CONNECTION PARENT APP-ID: one window, and one more for each line
++ * "PARENT" that comes in. Ends with the input. */
++static int
++child_main (char **argv)
++{
++  WaylandDisplay *display =
++    g_str_equal (argv[1], "-") ? wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_NONE)
++                               : connect_to_service_channel (atoi (argv[1]));
++  Foreign foreign = bind_foreign (display);
++  char line[256];
++
++  g_strlcpy (line, argv[2], sizeof line);
++  do
++    {
++      WaylandSurface *surface =
++        wayland_surface_new (display, "borrow-child", 110, 70, 0xff246802);
++
++      xdg_toplevel_set_app_id (surface->xdg_toplevel, argv[3]);
++      line[strcspn (line, "\n")] = '\0'; /* a handle may end with a space */
++      if (strlen (line) > 1)
++        zxdg_imported_v2_set_parent_of (
++          zxdg_importer_v2_import_toplevel (foreign.importer, line),
++          surface->wl_surface);
++      wl_surface_commit (surface->wl_surface);
++      while (!surface->last_serial)
++        g_assert_cmpint (wl_display_roundtrip (display->display), >=, 0);
++      wl_display_roundtrip (display->display);
++      wl_display_roundtrip (display->display);
++      g_print ("up\n");
++      for (;;)
++        {
++          struct pollfd fds[] = {
++            { 0, POLLIN }, { wl_display_get_fd (display->display), POLLIN }
++          };
++
++          wl_display_flush (display->display);
++          poll (fds, 2, -1);
++          if (fds[0].revents)
++            break;
++          if (wl_display_dispatch (display->display) < 0)
++            return EXIT_FAILURE;
++        }
++    }
++  while (fgets (line, sizeof line, stdin));
++  return EXIT_SUCCESS;
++}
++
++typedef struct
++{
++  GSubprocess *process;
++  GDataInputStream *out;
++} Child;
++
++static void
++child_wait (Child *child)
++{
++  g_autofree char *line = g_data_input_stream_read_line (child->out, NULL, NULL, NULL);
++
++  g_assert_cmpstr (line, ==, "up");
++}
++
++static Child
++child_new (const char *program,
++           const char *script,
++           const char *connection,
++           const char *parent,
++           const char *app_id)
++{
++  g_autofree char *path = g_build_filename (programs, program, NULL);
++  g_autoptr (GFile) self = g_file_new_for_path ("/proc/self/exe");
++  g_autoptr (GFile) copy = g_file_new_for_path (path);
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GSubprocessLauncher) launcher =
++    g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
++                               G_SUBPROCESS_FLAGS_STDOUT_PIPE);
++  Child child;
++
++  if (!g_file_test (path, G_FILE_TEST_EXISTS))
++    g_file_copy (self, copy, G_FILE_COPY_TARGET_DEFAULT_PERMS, NULL, NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_assert_cmpint (g_chmod (path, 0755), ==, 0);
++  g_subprocess_launcher_unsetenv (launcher, "G_MESSAGES_DEBUG"); /* on stdout */
++  child.process = g_subprocess_launcher_spawn (launcher, &error,
++                                               path, script ? script : "child",
++                                               connection, parent, app_id, NULL);
++  g_assert_no_error (error);
++  child.out = g_data_input_stream_new (g_subprocess_get_stdout_pipe (child.process));
++  child_wait (&child);
++  return child;
++}
++
++static void
++child_window (Child      *child,
++              const char *parent)
++{
++  g_autofree char *line = g_strconcat (parent, "\n", NULL);
++
++  g_assert_true (g_output_stream_write_all (g_subprocess_get_stdin_pipe (child->process),
++                                            line, strlen (line), NULL, NULL, NULL));
++  child_wait (child);
++}
++
++static void
++child_end (Child *child)
++{
++  g_output_stream_close (g_subprocess_get_stdin_pipe (child->process), NULL, NULL);
++  g_assert_true (g_subprocess_wait (child->process, NULL, NULL));
++  g_object_unref (child->out);
++  g_object_unref (child->process);
++}
++
++/* The compositor looks: 14 the newest child is a window of this computer, 15 it is
++ * shown elsewhere. */
++static void
++check_child (int where)
++{
++  test_driver_sync_point (other->test_driver, where, NULL);
++  wait_for_sync_event (other, ++n_answers);
++}
++
++static gboolean
++take_child (void)
++{
++  g_autoptr (WaylandDisplay) late = NULL;
++  int n = n_remotes;
++
++  n_failed = 0;
++  test_driver_sync_point (other->test_driver, 13, NULL);
++  wait_for_sync_event (other, ++n_answers);
++  late = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
++  luma_borrow_output_v1_attach_window (output, lookup_property_int (late, "id-hi"),
++                                       lookup_property_int (late, "id-lo"), 200, 150);
++  WAIT (n_failed || (n_remotes > n && remotes[n].frames > 0));
++  if (n_failed)
++    {
++      n_failed = 0;
++      check_child (14);
++      return FALSE;
++    }
++  check_child (15);
++  return TRUE;
++}
++
++static void
++handle_exported (void *data, struct zxdg_exported_v2 *exported, const char *handle)
++{ *(char **) data = g_strdup (handle); }
++static const struct zxdg_exported_v2_listener exported_listener = { handle_exported };
++
++static void
++what_may_leave (void)
++{
++  static const struct {
++    const char *program, *script, *connection;
++  } questions[] = {
++    { "xdg-desktop-portal-gnome", NULL, "1" }, /* sharing the screen, account */
++    { "xdg-desktop-portal-gtk", NULL, "-" },
++    { "xdg-desktop-portal-gnome", NULL, "2" }, /* whatever it says it is */
++    { "python3", "/usr/libexec/luma-portal-appchooser", "-" }, /* open with */
++    { "gnome-control-center-global-shortcuts-provider", NULL, "3" },
++    { "polkit-gnome-authentication-agent-1", NULL, "-" },
++    { "gcr-prompter", NULL, "-" },
++    { "python3", "/usr/libexec/luma-keyring", "-" },
++    { "borrow-files", NULL, "0" }, /* not on the connection for file dialogs */
++  };
++  struct luma_borrow_output_v1 *first_output;
++  struct luma_borrow_seat_v1 *first_seat;
++  Child child, files;
++  Remote *win;
++  size_t i;
++
++  programs = g_dir_make_tmp ("borrow-XXXXXX", NULL);
++  zxdg_exported_v2_add_listener (
++    zxdg_exporter_v2_export_toplevel (bind_foreign (app).exporter, app_surface->wl_surface),
++    &exported_listener, &app_handle);
++  zxdg_exported_v2_add_listener (
++    zxdg_exporter_v2_export_toplevel (bind_foreign (other).exporter, other_surface->wl_surface),
++    &exported_listener, &other_handle);
++  WAIT (app_handle && other_handle);
++
++  /* Questions, as windows of their own and in front of a window that has left. */
++  attach (500, 400);
++  win = &remotes[0];
++  for (i = 0; i < G_N_ELEMENTS (questions); i++)
++    {
++      const char *script = questions[i].script;
++
++      g_debug ("%s %s", questions[i].program, script ? script : "");
++      if (!g_str_equal (questions[i].connection, "0"))
++        {
++          child = child_new (questions[i].program, script, questions[i].connection,
++                             "-", "org.example.Files");
++          g_assert_false (take_child ());
++          child_end (&child);
++        }
++      g_assert_cmpint (win->asking, ==, 0);
++      child = child_new (questions[i].program, script, questions[i].connection,
++                         app_handle, "org.example.Files");
++      WAIT (win->asking);
++      check_child (14);
++      /* Two of them. */
++      child_window (&child, app_handle);
++      settle ();
++      g_assert_cmpint (win->asking, ==, 1);
++      g_assert_cmpint (n_remotes, ==, 1);
++      child_end (&child);
++      WAIT (!win->asking);
++    }
++
++  /* It is there before the window is taken, and after it is given back. */
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300);
++  child = child_new ("xdg-desktop-portal-gtk", NULL, "-", app_handle, "-");
++  check_child (14);
++  attach (500, 400);
++  WAIT (win->asking);
++  check_child (14);
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300);
++  check_child (14);
++  child_end (&child);
++
++  /* What the Shell starts for itself. */
++  test_driver_sync_point (other->test_driver, 16, NULL);
++  wait_for_sync_event (other, ++n_answers);
++  g_assert_false (take_child ());
++
++  /* A client of the service channel: an application in the menu, by what its
++   * process runs and not by what it says. */
++  child = child_new ("borrow-files", NULL, "2", "-", "org.example.Other");
++  g_assert_false (take_child ());
++  child_end (&child);
++  child = child_new ("borrow-hidden", NULL, "2", "-", "org.example.Hidden");
++  g_assert_false (take_child ());
++  child_end (&child);
++  child = child_new ("borrow-files", NULL, "0", "-", "org.example.Files");
++  n_remotes = 0;
++  g_assert_true (take_child ());
++  child_end (&child);
++  WAIT (remotes[0].closed);
++  luma_borrow_window_v1_give_back (remotes[0].window);
++
++  /* Files, and the file dialogs it shows for others. */
++  files = child_new ("borrow-files", NULL, "2", "-", "org.example.Files");
++  attach (500, 400);
++  child_window (&files, app_handle);
++  WAIT (n_remotes == 2 && remotes[1].frames > 0);
++  g_assert_cmpint (remotes[1].kind, ==, LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
++  g_assert_true (remotes[1].parent == win->window);
++  g_assert_cmpint (win->asking, ==, 0);
++  check_child (15);
++  child_end (&files);
++  WAIT (remotes[1].closed);
++  luma_borrow_window_v1_give_back (remotes[1].window);
++
++  /* The viewer works in Files. A file dialog for a window of this computer opens at
++   * the same moment and stays; one for another viewer's window goes there. */
++  files = child_new ("borrow-files", NULL, "2", "-", "org.example.Files");
++  n_remotes = 1;
++  g_assert_true (take_child ());
++  luma_borrow_seat_v1_pointer_motion (seat, remotes[1].window,
++                                      wl_fixed_from_int (20), wl_fixed_from_int (30));
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 1);
++  luma_borrow_seat_v1_pointer_button (seat, BTN_LEFT, 0);
++  settle ();
++  child_window (&files, "-");
++  WAIT (n_remotes == 3 && remotes[2].frames > 0);
++  g_assert_cmpint (remotes[2].kind, ==, LUMA_BORROW_WINDOW_V1_KIND_TOPLEVEL);
++  child_window (&files, other_handle);
++  settle ();
++  g_assert_cmpint (n_remotes, ==, 3);
++  check_child (14);
++
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300);
++  first_output = output;
++  first_seat = seat;
++  output = luma_borrow_manager_v1_create_output (manager, 240, 60000);
++  luma_borrow_output_v1_add_listener (output, &output_listener, NULL);
++  luma_borrow_output_v1_attach_window (output, id_hi, id_lo, 500, 400);
++  WAIT (n_remotes == 4 && remotes[3].width == 500);
++  luma_borrow_seat_v1_pointer_button (first_seat, BTN_LEFT, 1);
++  luma_borrow_seat_v1_pointer_button (first_seat, BTN_LEFT, 0);
++  settle ();
++  child_window (&files, app_handle);
++  WAIT (n_remotes == 5 && remotes[4].frames > 0);
++  g_assert_true (remotes[4].output == output);
++  g_assert_true (remotes[4].parent == remotes[3].window);
++  g_assert_true (remotes[2].output == first_output);
++  child_end (&files);
++  WAIT (remotes[1].closed && remotes[2].closed && remotes[4].closed);
++
++  luma_borrow_window_v1_give_back (remotes[3].window);
++  WAIT (app_surface->width == 300);
++  test_driver_sync_point (other->test_driver, 6, NULL);
++  wl_display_roundtrip (other->display);
++  {
++    g_autofree char *command = g_strdup_printf ("rm -r '%s'", programs);
++    g_spawn_command_line_sync (command, NULL, NULL, NULL, NULL);
++  }
++}
++
 +int
 +main (int argc, char **argv)
 +{
@@ -2051,6 +2635,8 @@ index 0000000..67fb877
 +  int fds[2];
 +  char text[8] = "";
 +
++  if (argc == 5)
++    return child_main (argv + 1);
 +  app = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_XDG_SHELL_V6);
 +  other = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
 +  if (argc < 2)
@@ -2088,6 +2674,11 @@ index 0000000..67fb877
 +  if (argc > 1 && g_str_equal (argv[1], "dma-buf"))
 +    {
 +      gpu_buffers ();
++      return EXIT_SUCCESS;
++    }
++  if (argc > 1 && g_str_equal (argv[1], "leave"))
++    {
++      what_may_leave ();
 +      return EXIT_SUCCESS;
 +    }
 +  if (argc > 1)
@@ -2357,15 +2948,18 @@ index 0000000..67fb877
 +  return EXIT_SUCCESS;
 +}
 diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
-index 9a318b9..61e9f67 100644
+index 9a318b9..e0cf41e 100644
 --- a/src/tests/wayland-test-clients/meson.build
 +++ b/src/tests/wayland-test-clients/meson.build
-@@ -26,6 +26,9 @@ wayland_test_client_utils_deps = [
+@@ -26,6 +26,12 @@ wayland_test_client_utils_deps = [
  ]
  
  wayland_test_clients = [
 +  {
 +    'name': 'borrow',
++    'extra_deps': [
++      gio_unix_dep,
++    ],
 +  },
    {
      'name': 'buffer-transform',
@@ -2435,6 +3029,316 @@ index 703796f..cdfae72 100644
  
    gboolean manual_paint;
    gboolean has_alpha;
+diff --git a/src/wayland/meta-borrow-leave.c b/src/wayland/meta-borrow-leave.c
+new file mode 100644
+index 0000000..9da9e03
+--- /dev/null
++++ b/src/wayland/meta-borrow-leave.c
+@@ -0,0 +1,264 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include "wayland/meta-borrow-leave.h"
++
++#include <gio/gdesktopappinfo.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "core/meta-context-private.h"
++#include "core/meta-service-channel.h"
++#include "core/window-private.h"
++#include "wayland/meta-wayland-client-private.h"
++#include "wayland/meta-wayland-client-sandbox.h"
++#include "wayland/meta-wayland-client-unit.h"
++#include "wayland/meta-wayland-surface-private.h"
++#include "wayland/meta-wayland-xdg-shell.h"
++#include "wayland/meta-window-wayland.h"
++
++/* Programs that ask the person at this computer: for permissions, for
++ * passwords, for what to open. Starts of the names of their executables or user
++ * services. */
++static const char * const askers[] = {
++  "xdg-desktop-portal",
++  "luma-portal",
++  "luma-background",
++  "luma-keyring",
++  "org.projectluma.Keyring",
++  "org.freedesktop.impl.portal.",
++  "org.gnome.keyring.",
++  "gnome-keyring",
++  "gcr-prompter",
++  "gcr-ssh-",
++  "gcr4-ssh-",
++  "gnome-control-center-global-shortcuts-provider",
++  "polkit-",
++  "lxpolkit",
++  "lxqt-policykit",
++  "pinentry",
++  "ksshaskpass",
++  "ssh-askpass",
++  "gnome-ssh-askpass",
++  "x11-ssh-askpass",
++};
++
++typedef enum
++{
++  CONNECTION_OF_THE_SHELL,
++  CONNECTION_OF_AN_APPLICATION,
++  CONNECTION_GIVEN, /* by the service channel, to a process that asked */
++  CONNECTION_FOR_FILES, /* the same, to show file dialogs for others */
++} Connection;
++
++/* The kernel says that the peers of the service channel are us; its clients
++ * keep the process that asked for the connection. */
++static Connection
++get_connection (struct wl_client *client,
++                pid_t            *pid)
++{
++  MetaWaylandClient *wayland_client = meta_get_wayland_client (client);
++  MetaServiceChannel *service_channel;
++
++  wl_client_get_credentials (client, pid, NULL, NULL);
++  if (wayland_client &&
++      meta_wayland_client_get_kind (wayland_client) == META_WAYLAND_CLIENT_KIND_SUBPROCESS)
++    return CONNECTION_OF_THE_SHELL;
++  if (*pid != getpid ())
++    return CONNECTION_OF_AN_APPLICATION;
++  if (!wayland_client ||
++      meta_wayland_client_get_kind (wayland_client) != META_WAYLAND_CLIENT_KIND_CREATED)
++    return CONNECTION_OF_THE_SHELL;
++
++  *pid = meta_wayland_client_get_pid (wayland_client);
++  if (*pid <= 0 || *pid == getpid ())
++    return CONNECTION_OF_THE_SHELL;
++  service_channel =
++    meta_context_get_service_channel (meta_wayland_client_get_context (wayland_client));
++  switch (meta_service_channel_get_client_type (service_channel, wayland_client))
++    {
++    case META_SERVICE_CLIENT_TYPE_NONE:
++      return CONNECTION_GIVEN;
++    case META_SERVICE_CLIENT_TYPE_FILECHOOSER_PORTAL_BACKEND:
++      return CONNECTION_FOR_FILES;
++    case META_SERVICE_CLIENT_TYPE_PORTAL_BACKEND:
++    case META_SERVICE_CLIENT_TYPE_GLOBAL_SHORTCUTS_PORTAL_BACKEND:
++      break;
++    }
++  return CONNECTION_OF_THE_SHELL;
++}
++
++static gboolean
++is_asker (const char *name,
++          size_t      known)
++{
++  size_t i;
++
++  for (i = 0; name && i < G_N_ELEMENTS (askers); i++)
++    if (strncmp (name, askers[i], MIN (known, strlen (askers[i]))) == 0)
++      return TRUE;
++  return FALSE;
++}
++
++/* A program written in Python or JavaScript runs in the interpreter's. */
++static char *
++read_script_name (pid_t       pid,
++                  const char *executable)
++{
++  static const char * const interpreters[] = { "python", "gjs", "node", "perl",
++                                               "bash", "sh" };
++  g_autofree char *path = g_strdup_printf ("/proc/%d/cmdline", pid);
++  g_autofree char *arguments = NULL;
++  gsize length, i;
++
++  for (i = 0; i < G_N_ELEMENTS (interpreters); i++)
++    if (g_str_has_prefix (executable, interpreters[i]))
++      break;
++  if (i == G_N_ELEMENTS (interpreters) ||
++      !g_file_get_contents (path, &arguments, &length, NULL))
++    return NULL;
++
++  for (i = strlen (arguments) + 1; i < length; i += strlen (arguments + i) + 1)
++    if (arguments[i] != '-')
++      return g_path_get_basename (arguments + i);
++  return NULL;
++}
++
++static gboolean
++asks_the_person_here (pid_t pid)
++{
++  g_autofree char *cgroup = meta_wayland_read_cgroup_path (pid);
++  g_autofree char *unit = meta_wayland_app_id_from_cgroup (cgroup);
++  g_autofree char *executable = meta_wayland_read_executable_name (pid);
++  g_autofree char *script = NULL;
++
++  if (is_asker (unit, SIZE_MAX))
++    return TRUE;
++  if (!executable)
++    {
++      /* A process that is not dumpable tells its name only, cut to 15 letters. */
++      g_autofree char *path = g_strdup_printf ("/proc/%d/comm", pid);
++      g_autofree char *name = NULL;
++
++      return g_file_get_contents (path, &name, NULL, NULL) &&
++             is_asker (g_strchomp (name), 15);
++    }
++  script = read_script_name (pid, executable);
++  return is_asker (executable, SIZE_MAX) || is_asker (script, SIZE_MAX);
++}
++
++static gboolean
++is_shown_application (const char *app_id,
++                      const char *executable)
++{
++  g_autofree char *id = NULL;
++  g_autofree char *program = NULL;
++  g_autoptr (GDesktopAppInfo) info = NULL;
++
++  if (!app_id)
++    return FALSE;
++  id = g_strconcat (app_id, ".desktop", NULL);
++  info = g_desktop_app_info_new (id);
++  if (!info || g_desktop_app_info_get_nodisplay (info))
++    return FALSE;
++  if (!executable)
++    return TRUE;
++  program = g_path_get_basename (g_app_info_get_executable (G_APP_INFO (info)) ?: "");
++  return g_str_equal (program, executable);
++}
++
++/* The name of its unit is the one of an application in the menu; or the window
++ * says which one it is, and that one is what the process runs. */
++static gboolean
++is_installed_application (pid_t       pid,
++                          const char *claimed_id)
++{
++  g_autofree char *cgroup = meta_wayland_read_cgroup_path (pid);
++  g_autofree char *unit = meta_wayland_app_id_from_cgroup (cgroup);
++  g_autofree char *executable = NULL;
++
++  if (is_shown_application (unit, NULL))
++    return TRUE;
++  executable = meta_wayland_read_executable_name (pid);
++  return executable && is_shown_application (claimed_id, executable);
++}
++
++static struct wl_client *
++get_client (MetaWindow *window)
++{
++  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
++
++  return surface && surface->resource ? wl_resource_get_client (surface->resource)
++                                      : NULL;
++}
++
++gboolean
++meta_borrow_window_may_leave (MetaWindow *window)
++{
++  MetaWaylandSurface *surface;
++  Connection connection;
++  pid_t pid;
++
++  if (window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND ||
++      window->is_layer_surface || window->type != META_WINDOW_NORMAL ||
++      meta_window_get_transient_for (window))
++    return FALSE;
++  surface = meta_window_get_wayland_surface (window);
++  if (!surface || !META_IS_WAYLAND_XDG_TOPLEVEL (surface->role))
++    return FALSE;
++
++  connection = get_connection (get_client (window), &pid);
++  if (connection == CONNECTION_OF_THE_SHELL || asks_the_person_here (pid))
++    return FALSE;
++  return connection == CONNECTION_OF_AN_APPLICATION ||
++         is_installed_application (pid, meta_window_get_wm_class (window));
++}
++
++gboolean
++meta_borrow_dialog_may_leave (MetaWindow *window,
++                              MetaWindow *parent)
++{
++  struct wl_client *client = get_client (window);
++  struct wl_client *parent_client = get_client (parent);
++  const MetaWaylandClientIdentity *identity, *parent_identity;
++  Connection connection;
++  pid_t pid, parent_pid;
++
++  if (!client || !parent_client)
++    return FALSE;
++  if (client == parent_client)
++    return TRUE;
++
++  connection = get_connection (client, &pid);
++  if (connection == CONNECTION_OF_THE_SHELL || asks_the_person_here (pid))
++    return FALSE;
++  if (connection == CONNECTION_FOR_FILES)
++    return TRUE;
++
++  /* An application with more than one connection or process. */
++  get_connection (parent_client, &parent_pid);
++  if (pid == parent_pid)
++    return TRUE;
++  identity = meta_wayland_client_get_identity (client);
++  parent_identity = meta_wayland_client_get_identity (parent_client);
++  return connection == CONNECTION_OF_AN_APPLICATION &&
++         identity->app_id &&
++         g_strcmp0 (identity->app_id, parent_identity->app_id) == 0 &&
++         g_strcmp0 (identity->engine, parent_identity->engine) == 0;
++}
+diff --git a/src/wayland/meta-borrow-leave.h b/src/wayland/meta-borrow-leave.h
+new file mode 100644
+index 0000000..49d3b00
+--- /dev/null
++++ b/src/wayland/meta-borrow-leave.h
+@@ -0,0 +1,34 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <glib.h>
++
++#include "meta/window.h"
++
++/* What may be shown on another device: decided by the process that is behind
++ * the client, as the kernel knows it, and by the connection it has. Titles and
++ * names that a client sets are not believed. */
++
++/* A window that is taken on its own, and not one that asks for something. */
++gboolean meta_borrow_window_may_leave (MetaWindow *window);
++
++/* Its parent has left. Does it follow, or is it a question for the person at
++ * this computer? */
++gboolean meta_borrow_dialog_may_leave (MetaWindow *window,
++                                       MetaWindow *parent);
 diff --git a/src/wayland/meta-borrow-pen.c b/src/wayland/meta-borrow-pen.c
 new file mode 100644
 index 0000000..3dd052a
@@ -6252,10 +7156,10 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..bf3e0a0
+index 0000000..f77d576
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
-@@ -0,0 +1,1215 @@
+@@ -0,0 +1,1286 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -6284,12 +7188,12 @@ index 0000000..bf3e0a0
 +#include "compositor/meta-surface-actor.h"
 +#include "core/display-private.h"
 +#include "core/meta-context-private.h"
++#include "wayland/meta-borrow-leave.h"
 +#include "wayland/meta-borrow-screen.h"
 +#include "wayland/meta-borrow-seat.h"
 +#include "wayland/meta-borrow-surface.h"
 +#include "wayland/meta-wayland-actor-surface.h"
 +#include "wayland/meta-wayland-buffer.h"
-+#include "wayland/meta-wayland-client-sandbox.h"
 +#include "wayland/meta-wayland-filter-manager.h"
 +#include "wayland/meta-wayland-idle-inhibit.h"
 +#include "wayland/meta-wayland-presentation-time-private.h"
@@ -6429,6 +7333,8 @@ index 0000000..bf3e0a0
 +  for (what = 0; what <= META_BORROW_ASK_ACTIVATE; what++)
 +    if (bw->early_asks & 1 << what)
 +      luma_borrow_window_v1_send_ask (bw->resource, what, 0);
++  if (bw->questions)
++    luma_borrow_window_v1_send_asking (bw->resource, 1);
 +
 +  for (l = bw->output->windows; l; l = l->next)
 +    if (!((MetaBorrowWindow *) l->data)->resource)
@@ -6693,6 +7599,36 @@ index 0000000..bf3e0a0
 +    g_object_notify (G_OBJECT (window), "skip-taskbar");
 +}
 +
++/* A dialog that stays on this computer, in front of a window that is not here:
++ * the viewer is told that somebody has to answer. */
++#define QUESTION_KEY "meta-borrow-question"
++
++static void
++remove_question (MetaWindow *window)
++{
++  MetaBorrowWindow *bw = g_object_steal_data (G_OBJECT (window), QUESTION_KEY);
++
++  if (!bw)
++    return;
++  g_signal_handlers_disconnect_by_func (window, remove_question, NULL);
++  window->attached = meta_window_should_attach_to_parent (window);
++  bw->questions = g_list_remove (bw->questions, window);
++  if (!bw->questions && bw->window && bw->resource)
++    luma_borrow_window_v1_send_asking (bw->resource, 0);
++}
++
++static void
++add_question (MetaBorrowWindow *bw,
++              MetaWindow       *window)
++{
++  g_object_set_data (G_OBJECT (window), QUESTION_KEY, bw);
++  g_signal_connect (window, "unmanaging", G_CALLBACK (remove_question), NULL);
++  window->attached = FALSE; /* It would be hidden with its parent. */
++  bw->questions = g_list_prepend (bw->questions, window);
++  if (!bw->questions->next && bw->resource)
++    luma_borrow_window_v1_send_asking (bw->resource, 1);
++}
++
 +static void
 +detach_window (MetaBorrowWindow *bw)
 +{
@@ -6712,6 +7648,8 @@ index 0000000..bf3e0a0
 +  if (window->unmanaging)
 +    window->skip_taskbar = TRUE;
 +  set_borrow (window, NULL);
++  while (bw->questions)
++    remove_question (bw->questions->data);
 +  meta_window_uninhibit_suspend_state (window);
 +  meta_wayland_idle_inhibit_update ();
 +}
@@ -6994,8 +7932,14 @@ index 0000000..bf3e0a0
 +          gboolean popup;
 +
 +          if (window->borrow || window->unmanaging || !parent ||
-+              !parent->borrow || parent->borrow->toplevel != toplevel)
++              !parent->borrow || parent->borrow->toplevel != toplevel ||
++              g_object_get_data (G_OBJECT (window), QUESTION_KEY))
 +            continue;
++          if (!meta_borrow_dialog_may_leave (window, parent))
++            {
++              add_question (parent->borrow, window);
++              continue;
++            }
 +
 +          popup = meta_window_get_placement_rule (window) != NULL;
 +          attach_window (toplevel->output, window, toplevel,
@@ -7011,17 +7955,17 @@ index 0000000..bf3e0a0
 +static void follow_window (MetaBorrowOutput *output,
 +                           MetaWindow       *window);
 +
-+static gboolean
-+may_leave (MetaWindow *window)
++static void
++join_parent (MetaWindow *window,
++             MetaWindow *parent)
 +{
-+  MetaWaylandSurface *surface = meta_window_get_wayland_surface (window);
-+
-+  return window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND &&
-+         !window->is_layer_surface && window->type == META_WINDOW_NORMAL &&
-+         !meta_window_get_transient_for (window) &&
-+         surface && META_IS_WAYLAND_XDG_TOPLEVEL (surface->role) &&
-+         !meta_wayland_client_get_identity (
-+           wl_resource_get_client (surface->resource))->is_shell;
++  if (!meta_borrow_dialog_may_leave (window, parent))
++    {
++      add_question (parent->borrow, window);
++      return;
++    }
++  attach_window (parent->borrow->output, window, parent->borrow->toplevel,
++                 LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
 +}
 +
 +/* Popups and dialogs of a borrowed window are borrowed before they are shown. */
@@ -7048,8 +7992,7 @@ index 0000000..bf3e0a0
 +  parent = meta_window_get_transient_for (window);
 +  if (parent && parent->borrow && parent->borrow->output == output)
 +    {
-+      attach_window (output, window, parent->borrow->toplevel,
-+                     LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
++      join_parent (window, parent);
 +      return;
 +    }
 +
@@ -7068,18 +8011,50 @@ index 0000000..bf3e0a0
 +  meta_window_update_visibility (window);
 +}
 +
++/* A window that came along because the viewer had just clicked in its
++ * application belongs to a window that is elsewhere. */
++static void
++stop_following (MetaBorrowWindow *bw)
++{
++  MetaWindow *window = bw->window;
++
++  if (bw->resource)
++    {
++      return_window (bw);
++      luma_borrow_window_v1_send_closed (bw->resource);
++      return;
++    }
++  detach_window (bw);
++  update_geometry_scale (window);
++  set_surfaces_scale (window);
++  meta_window_update_visibility (window);
++  borrow_window_free (bw);
++}
++
 +/* The parent is named after the window was made, and before it is shown. */
 +void
-+meta_borrow_window_got_parent (MetaWindow *window)
++meta_borrow_window_parent_changed (MetaWindow *window)
 +{
-+  MetaBorrowWindow *parent = meta_window_get_transient_for (window)->borrow;
++  MetaWindow *parent = meta_window_get_transient_for (window);
++  MetaBorrowWindow *bw = window->borrow;
 +
-+  if (window->borrow || window->unmanaging ||
-+      window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND)
++  if (window->unmanaging || window->client_type != META_WINDOW_CLIENT_TYPE_WAYLAND)
 +    return;
-+  attach_window (parent->output, window, parent->toplevel,
-+                 LUMA_BORROW_WINDOW_V1_KIND_DIALOG);
-+  meta_window_update_visibility (window);
++  remove_question (window);
++  if (!parent)
++    return;
++  if (bw)
++    {
++      if (parent->borrow ? parent->borrow->output == bw->output
++                         : bw->toplevel != bw)
++        return;
++      stop_following (bw);
++    }
++  if (parent->borrow)
++    {
++      join_parent (window, parent);
++      meta_window_update_visibility (window);
++    }
 +}
 +
 +gboolean
@@ -7095,7 +8070,7 @@ index 0000000..bf3e0a0
 +      return TRUE;
 +    }
 +  seat = meta_borrow_seat_for_new_window (window, serial);
-+  if (!seat || !may_leave (window))
++  if (!seat || !meta_borrow_window_may_leave (window))
 +    return FALSE;
 +  follow_window (meta_borrow_seat_get_output (seat), window);
 +  return TRUE;
@@ -7141,7 +8116,7 @@ index 0000000..bf3e0a0
 +                                         LUMA_BORROW_OUTPUT_V1_FAILURE_BUSY);
 +      return;
 +    }
-+  if (!may_leave (window))
++  if (!meta_borrow_window_may_leave (window))
 +    {
 +      luma_borrow_output_v1_send_failed (resource, id_hi, id_lo,
 +                                         LUMA_BORROW_OUTPUT_V1_FAILURE_REFUSED);
@@ -7473,10 +8448,10 @@ index 0000000..bf3e0a0
 +}
 diff --git a/src/wayland/meta-borrow.h b/src/wayland/meta-borrow.h
 new file mode 100644
-index 0000000..ca436f4
+index 0000000..8c78911
 --- /dev/null
 +++ b/src/wayland/meta-borrow.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,125 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -7557,6 +8532,7 @@ index 0000000..ca436f4
 +  guint export_id;
 +  uint32_t frame;
 +  gboolean idle_inhibited;
++  GList *questions; /* MetaWindow, its dialogs that stay on this computer */
 +  gulong unmanaging_id;
 +  gulong title_id;
 +};
@@ -7592,7 +8568,8 @@ index 0000000..ca436f4
 +gboolean meta_borrow_window_follow (MetaWindow *window,
 +                                    uint32_t    serial);
 +
-+void meta_borrow_window_got_parent (MetaWindow *window);
++/* A dialog is where its parent is, unless it may not leave. */
++void meta_borrow_window_parent_changed (MetaWindow *window);
 +
 +void meta_borrow_window_queue_export (MetaBorrowWindow *bw);
 +
@@ -7647,6 +8624,63 @@ index c76eb9f..a9efa56 100644
    if (!window->mapped)
      return FALSE;
  
+diff --git a/src/wayland/meta-wayland-client-sandbox.c b/src/wayland/meta-wayland-client-sandbox.c
+index d7bc7d5..8ef1979 100644
+--- a/src/wayland/meta-wayland-client-sandbox.c
++++ b/src/wayland/meta-wayland-client-sandbox.c
+@@ -353,8 +353,8 @@ luma_application_id (const char *level,
+ }
+ 
+ /* The path in the unified cgroup hierarchy ("0::/.../NAME.scope"). */
+-static char *
+-read_cgroup_path (pid_t pid)
++char *
++meta_wayland_read_cgroup_path (pid_t pid)
+ {
+   g_autofree char *path = g_strdup_printf ("/proc/%d/cgroup", pid);
+   g_autofree char *contents = NULL;
+@@ -374,8 +374,8 @@ read_cgroup_path (pid_t pid)
+   return NULL;
+ }
+ 
+-static char *
+-read_executable_name (pid_t pid)
++char *
++meta_wayland_read_executable_name (pid_t pid)
+ {
+   g_autofree char *path = g_strdup_printf ("/proc/%d/exe", pid);
+   g_autofree char *target = g_file_read_link (path, NULL);
+@@ -464,7 +464,7 @@ classify (struct wl_client          *client,
+       return;
+     }
+ 
+-  cgroup = read_cgroup_path (pid);
++  cgroup = meta_wayland_read_cgroup_path (pid);
+   if (cgroup)
+     {
+       leaf = strrchr (cgroup, '/');
+@@ -497,7 +497,7 @@ classify (struct wl_client          *client,
+ 
+   identity->app_id = meta_wayland_app_id_from_cgroup (cgroup);
+   if (!identity->app_id)
+-    identity->app_id = read_executable_name (pid);
++    identity->app_id = meta_wayland_read_executable_name (pid);
+ }
+ 
+ static void
+diff --git a/src/wayland/meta-wayland-client-sandbox.h b/src/wayland/meta-wayland-client-sandbox.h
+index 61b1469..6f1b6a8 100644
+--- a/src/wayland/meta-wayland-client-sandbox.h
++++ b/src/wayland/meta-wayland-client-sandbox.h
+@@ -60,3 +60,8 @@ const MetaWaylandClientIdentity * meta_wayland_client_get_identity (const struct
+ 
+ /* CLOCK_BOOTTIME, in microseconds, comparable with start_time_us. */
+ int64_t meta_wayland_client_identity_now_us (void);
++
++/* What /proc says about a process; NULL when it is gone or not readable. */
++char * meta_wayland_read_cgroup_path (pid_t pid);
++
++char * meta_wayland_read_executable_name (pid_t pid);
 diff --git a/src/wayland/meta-wayland-color-representation.c b/src/wayland/meta-wayland-color-representation.c
 index dc34f71..d4ab65b 100644
 --- a/src/wayland/meta-wayland-color-representation.c

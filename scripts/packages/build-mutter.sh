@@ -18,7 +18,7 @@ shape_protocol_sha256=a91d4786df709b563614c127ded9e1fe25fa3c515bf06e72836603c46c
 capture_protocol_sha256=0f8c54615183658ea91b265196f9bec545f235c9f337060e379ac30e5351bdee
 # wlroots' wlr-layer-shell-unstable-v1 (version 5), vendored as published.
 layer_shell_protocol_sha256=87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8
-borrow_protocol_sha256=a5db35d7323ed50f16e359c163693446d5276f3d15698c188805fd4878fad711
+borrow_protocol_sha256=460046bd56d591c1daaf16c4a57c03e7ab3ecf5c293bf60c6efaad3a4c117f46
 
 for tool in cpio curl git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {

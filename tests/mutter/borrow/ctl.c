@@ -44,7 +44,8 @@ static void w_ask(void*d,struct luma_borrow_window_v1*w,uint32_t a,uint32_t v){p
 static void w_surf(void*d,struct luma_borrow_window_v1*w,struct luma_borrow_surface_v1*s){Surf*u=calloc(1,sizeof*u);u->s=s;luma_borrow_surface_v1_add_listener(s,&sl,u);}
 static void w_done(void*d,struct luma_borrow_window_v1*w,uint32_t f,int x,int y,int W,int H,int gx,int gy){static int lw,lh;frames++;owed=1;if(W!=lw||H!=lh)printf("done %u at %d,%d size %dx%d geometry %d,%d\n",f,x,y,W,H,gx,gy);lw=W;lh=H;}
 static void w_closed(void*d,struct luma_borrow_window_v1*w){printf("closed\n");if(w==top)closed=1;}static void w_idle(void*d,struct luma_borrow_window_v1*w,uint32_t a){printf("idle_inhibit %u\n",a);}
-static const struct luma_borrow_window_v1_listener wl={w_s,w_s,w_lim,w_ask,w_surf,w_done,w_closed,w_idle};
+static void w_asking(void*d,struct luma_borrow_window_v1*w,uint32_t a){printf("asking %u\n",a);}
+static const struct luma_borrow_window_v1_listener wl={w_s,w_s,w_lim,w_ask,w_surf,w_done,w_closed,w_idle,w_asking};
 static void o_win(void*d,struct luma_borrow_output_v1*o,struct luma_borrow_window_v1*w,uint32_t h,uint32_t l,uint32_t k,struct luma_borrow_window_v1*p){printf("window %llu kind %u\n",(unsigned long long)h<<32|l,k);if(!top){top=w;puts("borrowed");}if(k==2)pop=w;luma_borrow_window_v1_add_listener(w,&wl,0);}
 static void o_fail(void*d,struct luma_borrow_output_v1*o,uint32_t h,uint32_t l,uint32_t r){printf("failed %u\n",r);failed=1;}
 static const struct luma_borrow_output_v1_listener ol={o_win,o_fail};
