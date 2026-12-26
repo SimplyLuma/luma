@@ -537,6 +537,22 @@ def _voice_modems(objects: dict) -> dict:
             if MM_VOICE in interfaces or interfaces[MM_MODEM].get("State", 0) < 3}
 
 
+MODEM_REST = "org.projectluma.ModemRest1"
+
+
+def wake_modem(reason: str) -> bool:
+    """End the rest of a modem whose line was refused (luma-modem-rest); True if that service
+    answered. An emergency call does not depend on it: phone_emergency powers the modems up itself."""
+    from gi.repository import Gio, GLib
+    try:
+        return Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+            MODEM_REST, "/org/projectluma/ModemRest1", MODEM_REST, "Wake",
+            GLib.Variant("(s)", (reason,)), GLib.VariantType("(b)"),
+            Gio.DBusCallFlags.NO_AUTO_START, 50_000, None).unpack()[0]
+    except GLib.Error:
+        return False  # not installed or not running: then nothing rests the modem
+
+
 class ModemVoiceTransport:
     """Calls through ModemManager's Modem.Voice and Call D-Bus interfaces."""
 
@@ -544,7 +560,13 @@ class ModemVoiceTransport:
         self.bus = bus or _mm_call
 
     def dial(self, address: str) -> str:
+        woken = wake_modem("call")
         capability = inspect_phone_capability()
+        for _ in range(25 if woken else 0):  # a rested modem needs a moment to register
+            if capability.available:
+                break
+            time.sleep(1)
+            capability = inspect_phone_capability()
         if not capability.available:
             raise RuntimeError(capability.reason)
         address = normalize_address(address)
