@@ -165,8 +165,9 @@ version 1
 options ostree=/ostree/boot.1/luma/abc/0 rw
 linux /ostree/luma-abc/vmlinuz
 initrd /ostree/luma-abc/initramfs.img
+devicetree /ostree/luma-abc/dtb/board.dtb
 """
-FIXED = ENTRY.replace("linux /ostree", "linux /boot/ostree").replace("initrd /ostree", "initrd /boot/ostree")
+FIXED = ENTRY.replace(" /ostree/luma-abc", " /boot/ostree/luma-abc")
 
 
 @unittest.skipUnless(shutil.which("ostree"), "ostree is not installed")

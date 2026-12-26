@@ -35,7 +35,7 @@ TARGETS = ("/mnt/sysimage", "/mnt/sysroot")
 MEDIUM = ("/run/install", "/run/initramfs/live")
 MOUNT_OPTIONS = {
     "ext2": "ro", "ext3": "ro,noload", "ext4": "ro,noload",
-    "xfs": "ro,norecovery", "btrfs": "ro,subvolid=5",
+    "xfs": "ro,norecovery", "btrfs": "ro,rescue=nologreplay,subvolid=5",
 }
 GRUB_DIRS = ("grub", "grub2")
 SAFE_PATH = re.compile(r"[A-Za-z0-9@._/+-]+")

@@ -102,6 +102,14 @@ class Survey(unittest.TestCase):
         (found,) = self.survey(part('sda2'))
         self.assertIsNone(found['method'])
 
+    def test_mounting_replays_no_journal(self):
+        # A read-only mount alone still replays one, which writes to the other system.
+        skip = {'ext3': 'noload', 'ext4': 'noload', 'xfs': 'norecovery', 'btrfs': 'rescue=nologreplay'}
+        for filesystem, options in others.MOUNT_OPTIONS.items():
+            self.assertIn('ro', options.split(','), filesystem)
+            if filesystem != 'ext2':
+                self.assertIn(skip[filesystem], options.split(','), filesystem)
+
     def test_windows_only_on_the_active_partition(self):
         sector = self.dir / 'sector'
         sector.write_bytes(b'\xeb\x52\x90NTFS' + b'BOOTMGR is missing'.ljust(503, b'\0') + b'\x55\xaa')
