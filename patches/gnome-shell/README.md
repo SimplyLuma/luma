@@ -1459,3 +1459,10 @@ of `build-gnome-shell.sh`.
 `0445-battery-level-unknown.patch`: UPower reports 0% for a level the kernel
 can't read. The status area shows the missing-battery icon without a number
 then, and the full menu says the level is unknown.
+
+`0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
+(`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
+and once more when the Shell ends. If PipeWire was not back by then (it tries
+again after 5 seconds), it wrote into the freed registry and core, and the
+Shell crashed on whatever had that memory. Upstream has the same code
+(25 December 2026).
