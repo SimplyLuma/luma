@@ -45,6 +45,9 @@ else sees it. So `set_work_area` right after `window`.
 **Places.** A dialog is in the middle of its parent, inside the viewer's work area; a menu fits around its parent in it.
 When a menu closes under the pointer, the pointer is on what was below without a new `pointer_motion`.
 
+**A move over the edge.** `global.display.cancel_window_drag()` ends the ongoing move or resize as Escape does: the window
+is back in its place, size, tile or maximized state. False: nothing was moved.
+
 **What nobody else pays:** all hooks test `meta_borrow_active` or `window->borrow` first, both zero.
 
 Order on the wire to `luma-borrowd`: `window`, `title`, `app_id`, `size_limits`, then per state: `surface`, `shm_buffer`
