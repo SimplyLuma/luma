@@ -113,6 +113,7 @@ install -m 0644 \
   "$repo_root/patches/phosh/0020-luma-gtk3-font-weights.patch" \
   "$repo_root/patches/phosh/0021-luma-status-icon-proportions.patch" \
   "$repo_root/patches/phosh/0052-luma-refresh-screenshot-thumbnail.patch" \
+  "$repo_root/patches/phosh/0053-luma-close-screenshot-thumbnail-async.patch" \
   "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/packaging/systemd/90-luma-phosh.conf" \
   "$rpmbuild_dir/SOURCES/"
