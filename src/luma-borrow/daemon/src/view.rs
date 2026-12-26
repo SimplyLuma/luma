@@ -291,14 +291,17 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
     let mut r = Remote { hands: In::default(), resumes: HashMap::new(), around, device, views: HashMap::new(), windows: HashMap::new(), surfaces: HashMap::new(), early: vec![], wants: HashMap::new(), granted: false,
                          input: InputTx::default(), from_view: tx, size: (120, 60_000), line: "good", held: Held::default(), lists: HashMap::new(), looks: HashMap::new(), first: vec![], asked: 0, used: None };
     let mut pause = Duration::from_millis(500);
+    let mut waited = false;
     loop {
         if r.idle() {
+            waited = false;
             match rx.recv().await { Some(m) => r.offline(m), None => return }
             continue;
         }
         let at = to.borrow_and_update().clone();
         match dial(&r.around.node, &at).await {
             Ok(conn) => {
+                waited = false;
                 let t = Instant::now();
                 let end = r.connected(&conn, &to, &mut rx, &mut views).await;
                 conn.conn.close(0u32.into(), b"");
@@ -309,6 +312,8 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
             }
             Err(e) => {
                 log::info!("{}: {e}", r.device);
+                // It may have started again and listens elsewhere: its new address is on its way.
+                if !std::mem::replace(&mut waited, true) && !r.wants.is_empty() && matches!(tokio::time::timeout(Duration::from_secs(6), to.changed()).await, Ok(Ok(()))) { continue; }
                 for id in r.wants.drain().map(|(id, _)| id).collect::<Vec<_>>() { let _ = r.around.said.send(Said::Unreachable(id)); }
                 r.first.clear();
             }
@@ -389,6 +394,7 @@ impl Remote {
         let mut line = Line::new(conn);
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut asked_password = false;
+        let mut knock: Option<tokio::task::JoinHandle<io::Result<Conn>>> = None;
         loop {
             let due = self.input.due(conn.conn.rtt());
             tokio::select! {
@@ -439,8 +445,15 @@ impl Remote {
                 _ = tick.tick() => {
                     let l = if line.lost() { "lost" } else if line.slow() { "slow" } else { "good" };
                     if l != self.line && self.granted { self.line = l; self.tell(); }
-                    // It started again and listens elsewhere: no use in waiting for this connection to run out.
-                    if line.quiet() && to.has_changed().unwrap_or(false) { return Err(Problem::HostFailed); }
+                    // It started again and listens elsewhere: no use in waiting for this connection to run out. Or at the same
+                    // place: then it answers somebody who knocks, and not us.
+                    if line.quiet() {
+                        if to.has_changed().unwrap_or(false) { return Err(Problem::HostFailed); }
+                        if knock.as_ref().is_some_and(|k| k.is_finished()) {
+                            if let Ok(Ok(c)) = knock.take().unwrap().await { c.conn.close(0u32.into(), b""); return Err(Problem::HostFailed); }
+                        }
+                        if knock.is_none() { let (node, at) = (self.around.node.clone(), to.borrow().clone()); knock = Some(tokio::spawn(async move { dial(&node, &at).await })); }
+                    } else if let Some(k) = knock.take() { k.abort(); }
                     if self.input.stuck() { return Err(Problem::HostFailed); }
                     // Nothing borrowed and nothing asked for: no reason to stay.
                     if self.idle() && self.held.answer.is_none() && self.used.map_or(self.granted, |t| t.elapsed() > LINGER) { return Ok(()); }

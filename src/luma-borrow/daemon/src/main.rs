@@ -33,6 +33,9 @@ pub fn dev(name: &str) -> Option<String> { if secure() { None } else { std::env:
 /// Released, or on for development.
 fn feature() -> bool { ["/usr/lib/luma/features.d/borrow", "/etc/luma/features.d/borrow"].iter().any(|f| Path::new(f).exists()) || dev("LUMA_BORROW_FEATURE").is_some() }
 
+/// The same after every start: the other devices know this one's address from before it was off. Hop has the one below.
+const PORT: u16 = 47131;
+
 struct Paths { runtime: PathBuf, state: PathBuf, config: PathBuf }
 
 fn paths() -> Paths {
@@ -122,8 +125,13 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
 
     let id = account::identity(&session).await;
     let g = grants.clone();
-    let cfg = Config { alpn: wire::ALPN.to_vec(), transport: line::transport, reflector: None, port_mapping: false, relay: false, port: dev("LUMA_BORROW_PORT").and_then(|p| p.parse().ok()).unwrap_or(0), ..Default::default() };
-    let node = Node::bind(id, Arc::new(move |k: &PeerKey| g.device(&k.0, boottime()).is_some()), cfg).await.map_err(|e| e.to_string())?;
+    let cfg = Config { alpn: wire::ALPN.to_vec(), transport: line::transport, reflector: None, port_mapping: false, relay: false, port: dev("LUMA_BORROW_PORT").and_then(|p| p.parse().ok()).unwrap_or(PORT), ..Default::default() };
+    let trust: luma_hop_net::Trust = Arc::new(move |k: &PeerKey| g.device(&k.0, boottime()).is_some());
+    let node = match Node::bind(id.clone(), trust.clone(), cfg.clone()).await {
+        // Somebody else has it, another person of this computer for one.
+        Err(e) if cfg.port == PORT => { log::info!("port {PORT}: {e}; any other"); Node::bind(id, trust, Config { port: 0, ..cfg }).await }
+        r => r,
+    }.map_err(|e| e.to_string())?;
     let port = node.local().port;
 
     let (me_tx, me) = watch::channel(Default::default());

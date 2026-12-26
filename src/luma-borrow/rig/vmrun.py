@@ -58,7 +58,7 @@ def app(name, *more, quiet=False):
     root("pc", f"systemctl --user -M tester@ stop rig-{name} 2>/dev/null; sleep .3; true")
     do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", "python3", "/var/w/app.py", name, f"/run/user/1000/{name}.log", *more)
     return until(f"{name} runs on the pc", lambda: next((w for w in rows("pc") if w["title"] == name), None), quiet=quiet)
-def shown(title): return next((w for w in rows("surface") if w["title"] == title and w["tag"].startswith("borrow:")), None)
+def shown(title): return next((w for w in rows("surface") if w["title"] == title and w["w"] > 100 and w["tag"].startswith("borrow:")), None)
 def borrow(w, options="{}"): return int(re.search(r"uint32 (\d+)", call("surface", "Borrow", device("surface"), "", w["id"], options))[1])
 def device(m): return re.search(r"'id': <'([\w-]+)'>", prop(m, "Devices"))[1]
 def password(request, words):
@@ -75,6 +75,8 @@ def first():
     assert "Enforcing" == root("pc", "getenforce")
     for m in ("pc", "surface"):
         do(m, "gsettings", "set", "org.gnome.desktop.session", "idle-delay", "0")
+        # At the screen's edge Glide takes the mouse to the other computer, and then no click arrives here any more.
+        root(m, "systemctl --user -M tester@ stop luma-glide 2>/dev/null; true")
         assert int(root(m, "df --output=pcent /run/user/1000 | tail -1").strip(" %")) < 60, "no room for the rig's own files"
     w = app("One")
     r = borrow(w)
@@ -110,7 +112,7 @@ def menu():
 def dialog():
     if not shown("One"): borrow(next(x for x in rows("pc") if x["title"] == "One")); until("borrowed again", lambda: shown("One")); time.sleep(1)
     pick(3); until("the dialog opened on the pc, its window is on the surface", lambda: said("One", "dialog"))
-    d = until("it is on the surface, over its window", lambda: next((w for w in rows("surface") if w["title"] == "A question" and w["parent"]), None))
+    d = until("it is on the surface, over its window", lambda: next((w for w in rows("surface") if w["title"] == "A question" and w["parent"] and w["w"] > 100), None))
     time.sleep(.6); shot("surface", "dialog")
     hands("surface", "click", d["x"] + d["w"] / 2, d["y"] + d["h"] - 60)
     until("its button works", lambda: said("One", "yes")); until("and it closed there", lambda: not any(w["title"] == "A question" for w in rows("surface")))
