@@ -23,7 +23,7 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
     src/luma-borrow/pixels       pixel codec 0, C library and Rust crate for its encoder (stream E)
     src/luma-borrow/protocols    Wayland protocols; Mutter, GTK and LumaUI builds copy them, pinned by checksum
     src/luma-borrow/dbus, fakes  D-Bus interface and the service fake
-    patches/mutter               0071 compositor side (stream A)
+    patches/mutter               0073 compositor side (stream A)
     patches/gtk4                 scene encoder (stream B)
     patches/gnome-shell          edge, tab, placeholder, menu (stream D)
 

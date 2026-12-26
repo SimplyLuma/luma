@@ -2237,3 +2237,131 @@ msgstr "Twoje urządzenia"
 #, c-format
 msgid "Connected · %d%% battery"
 msgstr "Połączone · bateria %d%%"
+
+#: shell/cc-luma-discovery.c:23
+msgid "Invalid notification or search setting"
+msgstr "To ustawienie jest nieprawidłowe"
+
+#: shell/cc-luma-live-notifications.c:178
+#, c-format
+msgid "%s can’t take that value"
+msgstr "%s nie przyjmuje tej wartości"
+
+#: shell/cc-luma-live-notifications.c:183
+#, c-format
+msgid "%s is locked by policy"
+msgstr "Zasady systemu blokują zmianę %s"
+
+#: shell/cc-luma-live-search.c:202
+msgid "Search results are locked by policy"
+msgstr "Zasady systemu blokują zmianę wyników"
+
+#: shell/cc-luma-live-search.c:206
+msgid "Search results could not be saved"
+msgstr "Nie udało się zapisać tych ustawień"
+
+#: shell/cc-luma-live-search.c:210
+msgid "Search results did not remain saved"
+msgstr "Te ustawienia się nie zapisały"
+
+#: shell/cc-luma-live-search.c:222 shell/cc-luma-live-search.c:236
+msgid "Search results can’t take that list"
+msgstr "Wyniki wyszukiwania nie przyjmują tej listy"
+
+#: shell/cc-luma-live-search.c:245
+msgid "Searching in apps is turned off"
+msgstr "Wyszukiwanie w programach jest wyłączone"
+
+#: shell/cc-luma-live-search.c:292 shell/cc-luma-live-search.c:320
+msgid "Search folders can’t take that value"
+msgstr "Te foldery nie przyjmują tej wartości"
+
+#: shell/cc-luma-search-locations.c:46
+msgid "Search indexer location settings are unavailable"
+msgstr "Ustawienia indeksera są niedostępne"
+
+#: shell/cc-luma-search-locations.c:112
+msgid "Search folders must be local folders"
+msgstr "Wybierz folder na tym komputerze"
+
+#: shell/cc-luma-search-locations.c:116
+msgid "Search folder settings are locked"
+msgstr "Zmiana tych folderów jest zablokowana"
+
+#: shell/cc-luma-search-locations.c:147
+#, c-format
+msgid "Search indexer rejected the folder update (%s)"
+msgstr "Indekser odrzucił zmianę folderów (%s)"
+
+#: shell/cc-luma-view-discovery.c:216
+#, c-format
+msgid "%u app can notify you"
+msgid_plural "%u apps can notify you"
+msgstr[0] "%u program może Cię powiadamiać"
+msgstr[1] "%u programy mogą Cię powiadamiać"
+msgstr[2] "%u programów może Cię powiadamiać"
+
+#: shell/cc-luma-view-discovery.c:216
+msgid "Do Not Disturb is on. Calls still come through."
+msgstr "Wyciszone. Połączenia nadal dochodzą."
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "On the lock screen"
+msgstr "Na ekranie blokady"
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "Show who a notification is from while locked"
+msgstr "Pokazuj, od kogo jest powiadomienie, gdy ekran jest zablokowany"
+
+#: shell/cc-luma-view-discovery.c:273
+#, c-format
+msgid "Searching %u apps and %u places"
+msgstr "Przeszukiwane programy: %u · miejsca: %u"
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Drag to change the order results appear in."
+msgstr "Przeciągnij, aby zmienić kolejność wyników."
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Results come from"
+msgstr "Źródła wyników"
+
+#: shell/cc-luma-view-discovery.c:307
+msgid "Places"
+msgstr "Miejsca"
+
+#: shell/cc-luma-view-discovery.c:309
+#, c-format
+msgid "%u folder"
+msgid_plural "%u folders"
+msgstr[0] "%u folder"
+msgstr[1] "%u foldery"
+msgstr[2] "%u folderów"
+
+#: shell/cc-luma-view-discovery.c:310
+msgid "Filer looks inside these"
+msgstr "Filer szuka w tych folderach"
+
+#: shell/cc-luma-view-discovery.c:310 shell/cc-luma-view-discovery.c:481
+msgid "Folders to search"
+msgstr "Przeszukiwane foldery"
+
+#: shell/cc-luma-view-discovery.c:348 shell/cc-luma-view-discovery.c:388
+msgid "A search folder write is still pending"
+msgstr "Poprzednia zmiana jeszcze się zapisuje"
+
+#: shell/cc-luma-view-discovery.c:440
+msgid "The search indexer is not available"
+msgstr "Indekser wyszukiwania jest niedostępny"
+
+#: shell/cc-luma-view-discovery.c:481
+msgid "Filer and search look inside these"
+msgstr "Filer i wyszukiwanie szukają w tych folderach"
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Add…"
+msgstr "Dodaj…"
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Another folder"
+msgstr "Inny folder"
