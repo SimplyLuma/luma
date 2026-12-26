@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Replacing a file syncs it to disk when it's closed, and an unclosed stream is
+# closed by the main thread as it's freed. Close the thumbnail from a worker
+# thread instead, so the shell doesn't stop until a slow disk is done.
+--- a/src/screenshot-manager.c
++++ b/src/screenshot-manager.c
+@@ -304,24 +304,44 @@
+                            "normal",
+                            name,
+                            NULL);
+ 
+   return g_steal_pointer (&path);
++}
++
++
++static void
++on_close_thumbnail_ready (GObject      *source_object,
++                          GAsyncResult *res,
++                          gpointer      user_data)
++{
++  g_autoptr (GError) err = NULL;
++
++  if (!g_output_stream_close_finish (G_OUTPUT_STREAM (source_object), res, &err))
++    g_warning ("Failed to close thumbnail: %s", err->message);
+ }
+ 
+ 
+ static void
+ on_save_thumbnail_ready (GObject      *source_object,
+                          GAsyncResult *res,
+                          gpointer      user_data)
+ {
+   gboolean success;
+   g_autoptr (GError) err = NULL;
++  g_autoptr (GOutputStream) stream = G_OUTPUT_STREAM (user_data);
+ 
+   success = gdk_pixbuf_save_to_stream_finish (res, &err);
+   if (!success)
+     g_warning ("Failed to save thumbnail: %s", err->message);
++
++  /* Replacing a file syncs it to disk on close, don't let the shell wait for that */
++  g_output_stream_close_async (stream,
++                               G_PRIORITY_DEFAULT,
++                               NULL,
++                               on_close_thumbnail_ready,
++                               NULL);
+ }
+ 
+ 
+ #define THUMBNAIL_SIZE 128
+ 
+@@ -379,11 +399,11 @@
+   gdk_pixbuf_save_to_stream_async (scaled,
+                                    G_OUTPUT_STREAM (stream),
+                                    "png",
+                                    NULL,
+                                    on_save_thumbnail_ready,
+-                                   NULL,
++                                   g_object_ref (stream),
+                                    "tEXt::Thumb::Image::Width", width_str,
+                                    "tEXt::Thumb::Image::Height", height_str,
+                                    "tEXt::Thumb::URI", uri,
+                                    "tEXt::Thumb::MTime", mtime_str,
+                                    "tEXt::Software", "Phosh::Shell",

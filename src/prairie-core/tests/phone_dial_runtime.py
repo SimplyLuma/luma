@@ -7,7 +7,7 @@ from unittest.mock import patch
 import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gio,GLib,Gtk
-os.environ['LUMA_PHONE_FIXTURE']=str(Path(__file__).resolve().parents[3]/'tests/fixtures/phone-v71.json')
+os.environ['LUMA_PHONE_FIXTURE']=str(Path(__file__).resolve().parents[3]/'tests/fixtures/phone-v70.json')
 from prairie_apps.phone import PhoneApplication,PhoneWindow
 
 def settle():
