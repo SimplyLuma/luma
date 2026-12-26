@@ -60,7 +60,7 @@ class ApiError(Exception):
 
     KINDS = {"invalid": "Invalid", "too_large": "TooLarge", "bad_descriptor": "BadDescriptor", "timed_out": "TimedOut",
              "not_found": "NotFound", "refused": "Refused", "quota": "Quota", "rate_limited": "RateLimited",
-             "failed": "Failed", "not_supported": "NotSupported"}
+             "failed": "Failed", "not_supported": "NotSupported", "account_changed": "AccountChanged"}
 
     def __init__(self, kind: str, message: str, limit: str = "") -> None:
         super().__init__(message)

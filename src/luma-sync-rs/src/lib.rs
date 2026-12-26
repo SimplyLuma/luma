@@ -18,6 +18,17 @@
 //! - A **lease** marks a record as in use on one device. It is advisory.
 //! - [`Event::Changed`] is a nudge: fetch with [`Store::fetch_changes`] from your saved token.
 //!
+//! ## When another Luma account signs in
+//!
+//! What an app holds belongs to the account it got it from. Its calls for a zone fail with
+//! [`ErrorKind::AccountChanged`], and its next fetch answers a [reset](Changes::reset). Then look at
+//! [`StatusInfo::account`]: put the copy aside under the old value, open the new account's or start empty, and fetch.
+//! Unsent changes wait with the old copy until that account is back. `examples/accounts.rs` does it in full.
+//!
+//! The app's calls go through again once it has read the zone from `""` to the end ([`Store::fetch_changes`] or
+//! [`Store::list`]), or called [`Store::status`] (then for every zone). One that only uses `get` and `put` has to call
+//! `status`. From there on what it writes is the new account's, so change the copy first.
+//!
 //! ## Without the portal
 //!
 //! On another OS, an older Luma or without a session bus, [`Store::status`] answers [`Status::Unavailable`]
@@ -53,6 +64,7 @@
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod account;
 mod client;
 mod error;
 #[cfg(feature = "fake")]

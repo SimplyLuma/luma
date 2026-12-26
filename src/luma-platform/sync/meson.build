@@ -1,7 +1,7 @@
 # LumaSyncStore (ADR-057 §3.7): Connect Sync for apps, on GIO alone so non-GTK
 # apps, games and the Rust core can use it. Namespace LumaSync 1.
 sync_headers = files('luma-sync.h')
-sync_sources = files('luma-sync-types.c', 'luma-sync-local.c', 'luma-sync-store.c')
+sync_sources = files('luma-sync-account.c', 'luma-sync-types.c', 'luma-sync-local.c', 'luma-sync-store.c')
 
 sync_inc = include_directories('.')
 sync_lib = library(
