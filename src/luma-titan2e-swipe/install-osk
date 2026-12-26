@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+# Return from the optional panel without Stevia's delayed startup Backspace.
+set -eu
+umask 077
+unit=mobi.phosh.OSK.service
+state=$XDG_RUNTIME_DIR/titan-glide-restore
+drop=$XDG_RUNTIME_DIR/systemd/user/$unit.d
+conf=$drop/90-titan-glide.conf
+replacement=/usr/local/libexec/luma-titan2e-swipe/stevia-return
+stock=/usr/bin/phosh-osk-stevia
+
+cleanup() {
+    rm -f "$conf" "$conf.$$"
+    rmdir "$drop" 2>/dev/null || :
+    systemctl --user daemon-reload
+}
+case "$1" in
+    take)
+        if systemctl --user is-active --quiet "$unit"; then
+            # Only take over the supported Fedora provider. Respect custom IMEs.
+            pid=$(systemctl --user show "$unit" -p MainPID --value)
+            test "$(readlink -f "/proc/$pid/exe")" = "$stock" ||
+                test "$(readlink -f "/proc/$pid/exe")" = "$replacement"
+            test -x "$replacement" && test ! -e "$conf" || exit 1
+            echo "f2e1f10248d5f37083f0ad8bdda786aecad2cad0c315a0f24332b30c05ddf823  $stock" | sha256sum --status -c -
+            touch "$state"
+            systemctl --user stop "$unit"
+        fi ;;
+    restore)
+        test -e "$state" || exit 0
+        if ! systemctl --user is-active --quiet "$unit"; then
+            mkdir -p "$drop"
+            trap cleanup EXIT
+            printf '%s\n' '[Service]' 'ExecStart=' "ExecStart=$replacement --allow-replacement" > "$conf.$$"
+            mv "$conf.$$" "$conf"
+            if ! systemctl --user daemon-reload || ! systemctl --user start "$unit"; then
+                cleanup
+                trap - EXIT
+                systemctl --user start "$unit"
+            fi
+        fi
+        rm -f "$state" ;;
+    *) exit 2 ;;
+esac

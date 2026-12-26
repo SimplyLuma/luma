@@ -11135,6 +11135,146 @@
     "bytes": 211
   },
   {
+    "path": "src/luma-titan2e-swipe/README.md",
+    "sha256": "af6df85fc257efb10605702d096361d7527050f4a46491d11e776722875784eb",
+    "bytes": 9000
+  },
+  {
+    "path": "src/luma-titan2e-swipe/bench.py",
+    "sha256": "215dc24824c41336d8183a7f981d53341dc067533b1345fbbdb8a822a85441c8",
+    "bytes": 2808
+  },
+  {
+    "path": "src/luma-titan2e-swipe/bridge.c",
+    "sha256": "1f06a0e7cad0aeca8118a140107533cf639f4cdfd366fae72fd58347dc8c129a",
+    "bytes": 3656
+  },
+  {
+    "path": "src/luma-titan2e-swipe/build.sh",
+    "sha256": "44dde33d68606ab48db50ec691f8e196c3fa4f47bbf8b424f325c3d8df4c73c1",
+    "bytes": 2215
+  },
+  {
+    "path": "src/luma-titan2e-swipe/check.sh",
+    "sha256": "c1eb0865828b9dd27108302b9e3c2ddd61ffd01b8aa861abfd92188bb9ad0b67",
+    "bytes": 939
+  },
+  {
+    "path": "src/luma-titan2e-swipe/decode.c",
+    "sha256": "c39d9622b305bf74aa290dbd002e13e178dc5d160e8b013c116a4a407df9915b",
+    "bytes": 4408
+  },
+  {
+    "path": "src/luma-titan2e-swipe/glide.py",
+    "sha256": "914251483ef29fbcb80179b475451c47faf31401f05dcdd05d6732b4479d2926",
+    "bytes": 9335
+  },
+  {
+    "path": "src/luma-titan2e-swipe/ime-test.py",
+    "sha256": "663ea9965d552c317f10e505c0f1cc5848e0208b03a912052fe328582854582a",
+    "bytes": 3197
+  },
+  {
+    "path": "src/luma-titan2e-swipe/install-osk",
+    "sha256": "15873f8b0fa93d34d303d7be640b37ac6050bc82ee448a6095f437b52331cfa7",
+    "bytes": 1738
+  },
+  {
+    "path": "src/luma-titan2e-swipe/io.titan.Glide.desktop",
+    "sha256": "15959a010afd434d0682efcfbc56cf538900955e8a814369fdf50ceaa1d49b05",
+    "bytes": 577
+  },
+  {
+    "path": "src/luma-titan2e-swipe/io.titan.Swipe.desktop",
+    "sha256": "d2b5702f602774e81e9569a6b093107b4faa85ec9a92e5636037ded6acc88d27",
+    "bytes": 547
+  },
+  {
+    "path": "src/luma-titan2e-swipe/makedict.py",
+    "sha256": "5ef4195fb8abaaad9a90e1505dbb19b79ea7d35ce9771c4757d055d86b6a7e83",
+    "bytes": 1540
+  },
+  {
+    "path": "src/luma-titan2e-swipe/panel.py",
+    "sha256": "39aa5636c0c100a64297e8ef77815cdb8871650d041ffacbef1e81865bbc9f2e",
+    "bytes": 11730
+  },
+  {
+    "path": "src/luma-titan2e-swipe/session.py",
+    "sha256": "610f2d872ff59f0d54d861d933ee3bc023dbdad38da1f78c06e5eb8410b55cfb",
+    "bytes": 1358
+  },
+  {
+    "path": "src/luma-titan2e-swipe/stevia-no-startup-backspace.patch",
+    "sha256": "85e435b4b520cc6afc00be1f5bcce8d3ceb9cfda0091ead26d7055ccf1db9e2b",
+    "bytes": 1285
+  },
+  {
+    "path": "src/luma-titan2e-swipe/t3_context.py",
+    "sha256": "3d3ffc875d6fe65d0724c57f361c09cbca0f02b1ab07ff3e12bf2dae923b8b62",
+    "bytes": 3362
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-bridge.c",
+    "sha256": "e6a774eed87c97eec8323e99f43a111cf5ef7970a623266b427362e3cd0dca20",
+    "bytes": 1086
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-glide.py",
+    "sha256": "178c2f4fa5a2a673435cff732ca540f390a637c955e60e2fe4b387d73b4085fb",
+    "bytes": 4650
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-pad.py",
+    "sha256": "8b11ad38a9d6e4253db2b92ee9df16133736c1737fbaf03d261eec1fc43e004c",
+    "bytes": 2731
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-restore.py",
+    "sha256": "8e23b24049fde8188b283c76b5b26077a2137bfd93e0941b98287f261342d594",
+    "bytes": 2061
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-session.py",
+    "sha256": "c1920bd374ebe69089802ba5933ef45128d7dc73966b8ee2fdb8fd2c83b35954",
+    "bytes": 1499
+  },
+  {
+    "path": "src/luma-titan2e-swipe/test-ui.py",
+    "sha256": "e7be089985743d49202493e24dcdf3f00c6b462510afe160a333441c25bbd031",
+    "bytes": 4348
+  },
+  {
+    "path": "src/luma-titan2e-swipe/titan-glide.service",
+    "sha256": "810e0584db4527d7dc51b6f80e917f9c547c7929e38d7cf6e81d5360cfa0949d",
+    "bytes": 556
+  },
+  {
+    "path": "src/luma-titan2e-swipe/titan-pad-reader",
+    "sha256": "12e1b2bc8c3cb5f4d16d92a6e57ae68cd932b70b12545c441ead0bf8b6c616e7",
+    "bytes": 6813
+  },
+  {
+    "path": "src/luma-titan2e-swipe/titan-pad.socket",
+    "sha256": "a0062d75df93cc551bf7fad861a588d4591a8ffe88df822489b7cd2a5df2dff0",
+    "bytes": 458
+  },
+  {
+    "path": "src/luma-titan2e-swipe/titan-pad@.service",
+    "sha256": "60464f61f06a392a5c0eacc2b325a369a2cb982961a46847fc3e797b8b38778e",
+    "bytes": 838
+  },
+  {
+    "path": "src/luma-titan2e-swipe/titan-swipe",
+    "sha256": "611697d338eac32182dbb3c7c4da0791cc2b7913a305b325789af00fcb9c9a3a",
+    "bytes": 26017
+  },
+  {
+    "path": "src/luma-titan2e-swipe/tr.po",
+    "sha256": "2e2a76be12f30d45fcf5922bd788358d3d19a64f91c6a4c6c70e1b55673fb115",
+    "bytes": 5315
+  },
+  {
     "path": "src/prairie-core/prairie_apps/camera_backend.py",
     "sha256": "5fec233644ce66e677c2d920ff5d2cf185238c8d50dc4d59585f393a1d32efd8",
     "bytes": 17625

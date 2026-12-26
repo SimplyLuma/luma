@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+[Unit]
+Description=Titan swipe input for the current Wayland session
+PartOf=graphical-session.target
+After=graphical-session.target
+[Service]
+Type=exec
+Environment=GSK_RENDERER=cairo
+ExecStartPre=/bin/sh /usr/local/libexec/luma-titan2e-swipe/install-osk take
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/luma-titan2e-swipe/panel.py
+ExecStopPost=/bin/sh /usr/local/libexec/luma-titan2e-swipe/install-osk restore
+TimeoutStopSec=6
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+Restart=no

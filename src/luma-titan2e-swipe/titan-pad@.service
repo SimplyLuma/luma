@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+[Unit]
+Description=Read the Titan keyboard touch surface for a single client
+# Tested on 7.2.0-luma-titan2e-m2-g5288ca7d6566. The reader itself checks the
+# board, the bus and that no driver owns the sensor.
+ConditionKernelVersion=7.2.*-luma-titan2e-m2-*
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/luma-titan2e-swipe/titan-pad-reader
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+RuntimeMaxSec=315
+TimeoutStopSec=2
+DevicePolicy=closed
+DeviceAllow=/dev/i2c-2 rw
+DeviceAllow=/dev/gpiochip0 r
+DeviceAllow=char-input r
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+RestrictNamespaces=yes
+CapabilityBoundingSet=

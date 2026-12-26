@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-titan2e-swipe 1\n"
+"PO-Revision-Date: 2026-12-26 02:00+0300\n"
+"Last-Translator: Murat Angin\n"
+"Language-Team: Turkish\n"
+"Language: tr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Swipe Typing"
+msgstr "Kaydırarak Yaz"
+
+msgid "Touch Test"
+msgstr "Kaydırma Testi"
+
+msgid "Tap"
+msgstr "Dokunuş"
+
+msgid "Right →"
+msgstr "Sağ →"
+
+msgid "Down right ↘"
+msgstr "Sağ alt ↘"
+
+msgid "Down ↓"
+msgstr "Aşağı ↓"
+
+msgid "Down left ↙"
+msgstr "Sol alt ↙"
+
+msgid "Left ←"
+msgstr "Sol ←"
+
+msgid "Up left ↖"
+msgstr "Sol üst ↖"
+
+msgid "Up ↑"
+msgstr "Yukarı ↑"
+
+msgid "Up right ↗"
+msgstr "Sağ üst ↗"
+
+msgid "Waiting"
+msgstr "Bekliyor"
+
+msgid "Close"
+msgstr "Kapat"
+
+msgid "Glide over the keyboard without pressing the keys."
+msgstr "Parmağını tuşlara basmadan klavyede kaydır."
+
+msgid "Try a word here, such as hello"
+msgstr "Burada dene · örneğin hello"
+
+msgid "Touches · 0"
+msgstr "0 temas"
+
+msgid "Direction"
+msgstr "Yön"
+
+msgid "Time"
+msgstr "Süre"
+
+msgid "Samples"
+msgstr "Örnek"
+
+msgid "Clear"
+msgstr "Temizle"
+
+msgid "Start"
+msgstr "Başlat"
+
+msgid "Calibrate"
+msgstr "Kalibre et"
+
+msgid "Options"
+msgstr "Seçenekler"
+
+msgid "System input and personal dictionary"
+msgstr "Sistem klavyesi ve kişisel sözlük"
+
+#, python-brace-format
+msgid "{step}/9 · Touch the center of {key} and lift your finger."
+msgstr "{step}/9 · {key} tuşunun ortasına hafifçe dokun ve kaldır."
+
+msgid "Tap Calibrate to locate the keys."
+msgstr "Tuş yerlerini doğrulamak için Kalibre et’e dokun."
+
+msgid "Trace a word with one finger, then lift."
+msgstr "Tek parmakla harflerin üzerinden geç ve kaldır."
+
+msgid "Cancel"
+msgstr "İptal"
+
+msgid "Temporarily replace the on-screen keyboard. Swipe in a text field. Tap × to exit. Stops on lock or after 5 minutes of inactivity."
+msgstr "Sistem modu normal ekran klavyesini geçici olarak değiştirir. Metin alanında kaydır. × ile çık. Ekran kilitlenince veya 5 dakika kullanılmayınca kapanır."
+
+msgid "Use in apps"
+msgstr "Sistemde aç"
+
+msgid "Calibrate 9 keys first"
+msgstr "Önce 9 tuşu kalibre et"
+
+msgid "Personal dictionary · Type a word to add or remove it."
+msgstr "Kişisel sözlük · Kelimeyi eklemek veya silmek için yaz."
+
+msgid "New word"
+msgstr "Yeni kelime"
+
+#, python-brace-format
+msgid "Saved on this phone · {count}"
+msgstr "{count} kayıt · Yalnızca bu telefonda"
+
+msgid "Removed"
+msgstr "Silindi"
+
+msgid "Word not found"
+msgstr "Kayıt bulunamadı"
+
+msgid "Use 2–24 letters"
+msgstr "2–24 harf kullan"
+
+msgid "Already saved"
+msgstr "Zaten kayıtlı"
+
+msgid "Dictionary full"
+msgstr "Sözlük dolu"
+
+msgid "Added"
+msgstr "Eklendi"
+
+#, python-brace-format
+msgid "{status} · Saved words · {count}"
+msgstr "{status} · {count} kayıt"
+
+msgid "Add"
+msgstr "Ekle"
+
+msgid "Remove"
+msgstr "Sil"
+
+msgid "Back"
+msgstr "Dön"
+
+msgid "Could not start"
+msgstr "Başlatılamadı"
+
+msgid "Same key touched twice"
+msgstr "Aynı yere dokundun"
+
+msgid "Calibrated. Try swiping now."
+msgstr "Kalibrasyon tamamlandı. Şimdi kaydır."
+
+#, python-brace-format
+msgid "Try {key}."
+msgstr "{key} tuşunu dene."
+
+msgid "Try again with a longer, clearer stroke."
+msgstr "Daha uzun ve net bir çizgiyle tekrar dene."
+
+msgid "The first word is selected. Tap another to change it."
+msgstr "İlk öneri seçili. Diğerlerine de dokunabilirsin."
+
+msgid "Tap a word to insert it."
+msgstr "Yazmak istediğin kelimeye dokun."
+
+msgid "Paused"
+msgstr "Duraklatıldı"
+
+msgid "Tap Start to try again."
+msgstr "Yeni bir ölçüm için Başlat’a dokun."
+
+msgid "In use by apps"
+msgstr "Sistem modu açık"
+
+msgid "Tap × on the bottom bar first."
+msgstr "Önce alt şeritteki × düğmesine dokun."
+
+msgid "Connecting"
+msgstr "Bağlanıyor"
+
+msgid "Pause"
+msgstr "Duraklat"
+
+msgid "Unavailable"
+msgstr "Bağlantı yok"
+
+msgid "●  Live"
+msgstr "●  Canlı"
+
+msgid "Some samples were unreadable. Restart the test."
+msgstr "Bazı ölçümler okunamadı. Testi yeniden başlat."
+
+msgid "Test ended"
+msgstr "Test bitti"
+
+msgid "Disconnected"
+msgstr "Bağlantı kesildi"
+
+msgid "Missing release signal. Try again."
+msgstr "Bırakma sinyali gelmedi. Tekrar dene."
+
+#, python-format
+msgid "Touches · %d"
+msgstr "%d temas"
+
+#, python-format
+msgid "Last stroke · Fingers · %d"
+msgstr "Son iz · %d parmak"
+
+msgid "Keys"
+msgstr "Tuş"
+
+msgid "Estimate"
+msgstr "Tahmin"
+
+msgid "Keys  —"
+msgstr "Tuş  —"
+
+msgid "Awaiting calibration"
+msgstr "Kalibrasyon bekleniyor"
+
+msgid "Tap a text field"
+msgstr "Yazı alanına dokun"
+
+msgid "Dismiss suggestion"
+msgstr "Öneriyi sil"
+
+msgid "Restore keyboard"
+msgstr "Normal klavyeye dön"
+
+msgid "Waiting for sensor"
+msgstr "Sensör bekleniyor"
+
+msgid "Swipe on the keyboard"
+msgstr "Klavyede kaydır"
+
+msgid "Connecting…"
+msgstr "Bağlanıyor…"
+
+msgid "Space"
+msgstr "Boşluk"
+
+msgid "Missing samples"
+msgstr "Eksik örnek"
+
+msgid "Outside sensor range"
+msgstr "Aralık"
+
+msgid "Keys too close together"
+msgstr "Ölçüm alanı çok dar"
+
+msgid "Key centers did not match"
+msgstr "Tuş merkezleri uyuşmadı"
+
+msgid "Tap again"
+msgstr "Yeniden dokun"
+
+msgid "Touch without sliding"
+msgstr "Kaydırmadan dokun"

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+[Unit]
+Description=Titan 2 Elite capacitive keyboard reader
+# Tested on 7.2.0-luma-titan2e-m2-g5288ca7d6566. The reader itself checks the
+# board, the bus and that no driver owns the sensor.
+ConditionKernelVersion=7.2.*-luma-titan2e-m2-*
+[Socket]
+ListenStream=/run/titan-pad.sock
+Accept=yes
+MaxConnections=1
+SocketUser=luma
+SocketMode=0600
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

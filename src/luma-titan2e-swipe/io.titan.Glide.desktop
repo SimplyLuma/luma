@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Murat Angin
+[Desktop Entry]
+Type=Application
+Name=Swipe Typing
+Name[tr]=Kaydırarak Yaz
+Comment=Trace words on the physical keyboard in English or Turkish
+Comment[tr]=Titan klavyende İngilizce veya Türkçe kaydırarak yaz
+Exec=/usr/local/libexec/luma-titan2e-swipe/titan-swipe --write
+Icon=accessories-text-editor
+Categories=Utility;
+Keywords=Keyboard;Swipe;Glide;Turkish;English;
+Keywords[tr]=Klavye;Swipe;Glide;Türkçe;English;
+Terminal=false
+StartupNotify=false
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactor=handset;
