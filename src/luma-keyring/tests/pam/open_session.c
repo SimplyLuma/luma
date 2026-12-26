@@ -8,6 +8,10 @@
  * set as XDG_RUNTIME_DIR as pam_systemd sets it ("-" for none). A prompt
  * in the session phase is printed as "prompt: TEXT" and fails. Prints
  * "result: N"; the exit status is the PAM result.
+ *
+ * open-session SERVICE USER RUNTIME_DIR unlock: a session that is already
+ * running is unlocked instead: pam_authenticate, then pam_setcred with
+ * PAM_REINITIALIZE_CRED only if it passed, and no session phase.
  */
 
 #define _GNU_SOURCE
@@ -55,8 +59,8 @@ int main(int argc, char **argv)
 	ssize_t length;
 	int result;
 
-	if (argc != 4) {
-		fprintf(stderr, "usage: %s SERVICE USER RUNTIME_DIR\n", argv[0]);
+	if (argc != 4 && !(argc == 5 && strcmp(argv[4], "unlock") == 0)) {
+		fprintf(stderr, "usage: %s SERVICE USER RUNTIME_DIR [unlock]\n", argv[0]);
 		return 2;
 	}
 	length = getline(&line, &size, stdin);
@@ -66,8 +70,18 @@ int main(int argc, char **argv)
 		line[length - 1] = '\0';
 	conv.appdata_ptr = line;
 	result = pam_start(argv[1], argv[2], &conv, &pamh);
-	if (result == PAM_SUCCESS && line[0] != '\0')
+	/* A sign-in without a password is a stack that never prompted. */
+	if (result == PAM_SUCCESS && (line[0] != '\0' || argc == 5))
 		result = pam_authenticate(pamh, 0);
+	if (argc == 5) {
+		in_session = true;
+		if (result == PAM_SUCCESS)
+			pam_setcred(pamh, PAM_REINITIALIZE_CRED);
+		printf("result: %d\n", result);
+		pam_end(pamh, result);
+		free(line);
+		return result;
+	}
 	if (result == PAM_SUCCESS && strcmp(argv[3], "-") != 0) {
 		snprintf(variable, sizeof(variable), "XDG_RUNTIME_DIR=%s", argv[3]);
 		result = pam_putenv(pamh, variable);

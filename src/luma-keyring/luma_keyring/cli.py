@@ -26,6 +26,8 @@ NUL; two are each NUL-terminated. They switch core dumps off first.
   session stack once it verified against /etc/shadow; PAM_USER names the
   account): the login keyring follows the password and the slots go.
   Exit 0 when it does or there was nothing to do, 1 when it was left alone.
+* `--screen-unlocked` (luma-keyring-unlock@.service, the password on the
+  socket from pam_luma_keyring.so): the session was unlocked with it.
 * `--enrol USER` (root): the installer's step.
 """
 
@@ -36,7 +38,7 @@ import sys
 from .state import read
 
 __all__ = ("check", "autologin", "enable_auto_unlock", "recover", "rewrap", "pam_rewrap",
-           "pam_login", "enrol", "dispatch")
+           "pam_login", "screen_unlocked", "enrol", "dispatch")
 
 
 def check() -> int:
@@ -46,11 +48,12 @@ def check() -> int:
 
 
 def autologin() -> int:
-    from .autounlock import ensure
-    from .secrets import KeyringError
+    from .autounlock import ensure, note_wants_password
+    from .secrets import Keyring, KeyringError
 
     try:
-        print(f"login keyring: {ensure()}")
+        print(f"login keyring: {ensure()}", flush=True)
+        note_wants_password(Keyring())
     except KeyringError as error:
         print(f"login keyring: left as it is ({error})", file=sys.stderr)
     return 0
@@ -138,6 +141,40 @@ def pam_login() -> int:
     return 1
 
 
+def _peer_is_root(stream) -> bool:
+    """Only PAM, as root, tells this session what was typed at the lock screen."""
+    import socket
+    import struct
+
+    try:
+        with socket.socket(fileno=socket.dup(stream.fileno())) as connection:
+            peer = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    except OSError:
+        return False
+    return struct.unpack("3i", peer)[1] == 0
+
+
+def screen_unlocked() -> int:
+    from .autounlock import screen_unlocked as unlocked
+    from .secrets import KeyringError
+    from .service_call import tell_service_settled
+
+    if not _peer_is_root(sys.stdin):
+        print("luma-keyring: not told by the lock screen; nothing done", file=sys.stderr)
+        return 1
+    (password,) = _secrets()
+    if not password:
+        return 0
+    try:
+        done = unlocked(password)
+    except (OSError, KeyringError) as error:
+        print(f"luma-keyring: login keyring left as it is: {error}", file=sys.stderr)
+        return 1
+    if done:
+        tell_service_settled()
+    return 0 if done else 1
+
+
 def enrol(args: list[str]) -> int:
     from .autounlock import enrol_user
     from .secrets import KeyringError
@@ -188,6 +225,8 @@ def dispatch(argv: list[str]) -> int | None:
         return pam_rewrap()
     if "--pam-login" in argv:
         return pam_login()
+    if "--screen-unlocked" in argv:
+        return screen_unlocked()
     if "--rewrap" in argv:
         return rewrap()
     if "--enrol" in argv:

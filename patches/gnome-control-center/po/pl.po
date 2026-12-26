@@ -2019,3 +2019,349 @@ msgstr "Podążanie za kursorem"
 #: shell/cc-luma-view-devices.c:854
 msgid "Invert colors"
 msgstr "Odwróć kolory"
+
+#: panels/display/cc-cast-page.c:333 shell/cc-luma-view-bluetooth.c:556
+#, c-format
+msgid "Forget %s"
+msgstr "Usuń %s"
+
+#: shell/cc-luma-bluetooth.c:73
+msgid "Unknown Bluetooth device or invalid fixture data"
+msgstr "Nieznane urządzenie Bluetooth albo błędne dane"
+
+#: shell/cc-luma-live-bluetooth.c:131
+msgctxt "Device type"
+msgid "Headphones"
+msgstr "Słuchawki"
+
+#: shell/cc-luma-live-bluetooth.c:131
+msgctxt "Device type"
+msgid "Headset"
+msgstr "Zestaw słuchawkowy"
+
+#: shell/cc-luma-live-bluetooth.c:132
+msgctxt "Device type"
+msgid "Speaker"
+msgstr "Głośnik"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Keyboard"
+msgstr "Klawiatura"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Mouse"
+msgstr "Mysz"
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Tablet"
+msgstr "Tablet"
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Game controller"
+msgstr "Kontroler do gier"
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Phone"
+msgstr "Telefon"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Computer"
+msgstr "Komputer"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Display"
+msgstr "Ekran"
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Printer"
+msgstr "Drukarka"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Camera"
+msgstr "Kamera"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Media player"
+msgstr "Odtwarzacz multimediów"
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Watch"
+msgstr "Zegarek"
+
+#: shell/cc-luma-live-bluetooth.c:140
+msgctxt "Device type"
+msgid "Device"
+msgstr "Urządzenie"
+
+#: shell/cc-luma-live-bluetooth.c:248
+msgid "Could not change power"
+msgstr "Nie udało się przełączyć Bluetooth"
+
+#: shell/cc-luma-live-bluetooth.c:257
+msgid "Could not connect"
+msgstr "Nie udało się połączyć"
+
+#: shell/cc-luma-live-bluetooth.c:266
+msgid "Could not change a device"
+msgstr "Nie udało się zmienić urządzenia"
+
+#: shell/cc-luma-live-bluetooth.c:404
+msgid "Could not pair"
+msgstr "Nie udało się sparować"
+
+#: shell/cc-luma-live-bluetooth.c:421
+msgid "Could not start pairing"
+msgstr "Nie udało się rozpocząć parowania"
+
+#: shell/cc-luma-live-bluetooth.c:448
+msgid "Could not look for devices"
+msgstr "Nie udało się wyszukać urządzeń"
+
+#: shell/cc-luma-live-bluetooth.c:448
+msgid "Could not stop looking for devices"
+msgstr "Nie udało się zatrzymać wyszukiwania urządzeń"
+
+#: shell/cc-luma-live-bluetooth.c:483
+msgid "Bluetooth Settings has closed"
+msgstr "Ustawienia Bluetooth zostały zamknięte"
+
+#: shell/cc-luma-live-bluetooth.c:490
+msgid "This computer has no Bluetooth"
+msgstr "Ten komputer nie ma Bluetooth"
+
+#: shell/cc-luma-live-bluetooth.c:494
+msgid "A hardware switch keeps Bluetooth off"
+msgstr "Bluetooth jest wyłączony przełącznikiem sprzętowym"
+
+#: shell/cc-luma-live-bluetooth.c:516 shell/cc-luma-view-bluetooth.c:437
+#: shell/cc-luma-view-bluetooth.c:441
+msgid "Bluetooth is off"
+msgstr "Bluetooth jest wyłączony"
+
+#: shell/cc-luma-live-bluetooth.c:530
+msgid "That device is no longer around"
+msgstr "Tego urządzenia nie ma już w pobliżu"
+
+#: shell/cc-luma-live-bluetooth.c:541
+msgid "Finish pairing the other device first"
+msgstr "Najpierw dokończ parowanie drugiego urządzenia"
+
+#: shell/cc-luma-live-bluetooth.c:543
+msgid "Bluetooth is not ready"
+msgstr "Bluetooth nie jest gotowy"
+
+#: shell/cc-luma-live-bluetooth.c:557
+msgid "That device isn’t pairing"
+msgstr "To urządzenie nie jest parowane"
+
+#: shell/cc-luma-view-bluetooth.c:216
+#, c-format
+msgctxt "Bluetooth device"
+msgid "Forget %s?"
+msgstr "Czy usunąć urządzenie %s?"
+
+#: shell/cc-luma-view-bluetooth.c:218
+msgid "You’ll need to pair it again to use it."
+msgstr "Aby znów z niego korzystać, sparuj je ponownie."
+
+#: shell/cc-luma-view-bluetooth.c:300
+#, c-format
+msgid "Does it show %s?"
+msgstr "Czy urządzenie pokazuje %s?"
+
+#: shell/cc-luma-view-bluetooth.c:301
+msgid "Allow it to pair?"
+msgstr "Czy zezwolić na parowanie?"
+
+#: shell/cc-luma-view-bluetooth.c:303
+#, c-format
+msgid "Type %s on it, then Return"
+msgstr "Wpisz na nim %s i naciśnij Enter"
+
+#: shell/cc-luma-view-bluetooth.c:309
+msgid "Pairing…"
+msgstr "Parowanie…"
+
+#: shell/cc-luma-view-bluetooth.c:414
+msgid "Search devices"
+msgstr "Szukaj urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:437
+#, c-format
+msgid "%u connected · visible as “%s”"
+msgid_plural "%u connected · visible as “%s”"
+msgstr[0] "%u połączone · widoczna nazwa: „%s”"
+msgstr[1] "%u połączone · widoczna nazwa: „%s”"
+msgstr[2] "%u połączonych · widoczna nazwa: „%s”"
+
+#: shell/cc-luma-view-bluetooth.c:450
+msgid "Looking for devices"
+msgstr "Szukanie urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:451
+msgid "Put a device in pairing mode and it appears here"
+msgstr "Włącz w urządzeniu tryb parowania, a pojawi się tutaj"
+
+#: shell/cc-luma-view-bluetooth.c:505
+msgid "Nearby devices"
+msgstr "Urządzenia w pobliżu"
+
+#: shell/cc-luma-view-bluetooth.c:505
+msgid "Unnamed devices"
+msgstr "Urządzenia bez nazwy"
+
+#: shell/cc-luma-view-bluetooth.c:516
+msgid "No matching devices"
+msgstr "Brak pasujących urządzeń"
+
+#: shell/cc-luma-view-bluetooth.c:527
+msgid "Pair"
+msgstr "Sparuj"
+
+#: shell/cc-luma-view-bluetooth.c:540
+msgid "Your devices"
+msgstr "Twoje urządzenia"
+
+#: shell/cc-luma-view-bluetooth.c:550
+#, c-format
+msgid "Connected · %d%% battery"
+msgstr "Połączone · bateria %d%%"
+
+#: shell/cc-luma-discovery.c:23
+msgid "Invalid notification or search setting"
+msgstr "To ustawienie jest nieprawidłowe"
+
+#: shell/cc-luma-live-notifications.c:178
+#, c-format
+msgid "%s can’t take that value"
+msgstr "%s nie przyjmuje tej wartości"
+
+#: shell/cc-luma-live-notifications.c:183
+#, c-format
+msgid "%s is locked by policy"
+msgstr "Zasady systemu blokują zmianę %s"
+
+#: shell/cc-luma-live-search.c:202
+msgid "Search results are locked by policy"
+msgstr "Zasady systemu blokują zmianę wyników"
+
+#: shell/cc-luma-live-search.c:206
+msgid "Search results could not be saved"
+msgstr "Nie udało się zapisać tych ustawień"
+
+#: shell/cc-luma-live-search.c:210
+msgid "Search results did not remain saved"
+msgstr "Te ustawienia się nie zapisały"
+
+#: shell/cc-luma-live-search.c:222 shell/cc-luma-live-search.c:236
+msgid "Search results can’t take that list"
+msgstr "Wyniki wyszukiwania nie przyjmują tej listy"
+
+#: shell/cc-luma-live-search.c:245
+msgid "Searching in apps is turned off"
+msgstr "Wyszukiwanie w programach jest wyłączone"
+
+#: shell/cc-luma-live-search.c:292 shell/cc-luma-live-search.c:320
+msgid "Search folders can’t take that value"
+msgstr "Te foldery nie przyjmują tej wartości"
+
+#: shell/cc-luma-search-locations.c:46
+msgid "Search indexer location settings are unavailable"
+msgstr "Ustawienia indeksera są niedostępne"
+
+#: shell/cc-luma-search-locations.c:112
+msgid "Search folders must be local folders"
+msgstr "Wybierz folder na tym komputerze"
+
+#: shell/cc-luma-search-locations.c:116
+msgid "Search folder settings are locked"
+msgstr "Zmiana tych folderów jest zablokowana"
+
+#: shell/cc-luma-search-locations.c:147
+#, c-format
+msgid "Search indexer rejected the folder update (%s)"
+msgstr "Indekser odrzucił zmianę folderów (%s)"
+
+#: shell/cc-luma-view-discovery.c:216
+#, c-format
+msgid "%u app can notify you"
+msgid_plural "%u apps can notify you"
+msgstr[0] "%u program może Cię powiadamiać"
+msgstr[1] "%u programy mogą Cię powiadamiać"
+msgstr[2] "%u programów może Cię powiadamiać"
+
+#: shell/cc-luma-view-discovery.c:216
+msgid "Do Not Disturb is on. Calls still come through."
+msgstr "Wyciszone. Połączenia nadal dochodzą."
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "On the lock screen"
+msgstr "Na ekranie blokady"
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "Show who a notification is from while locked"
+msgstr "Pokazuj, od kogo jest powiadomienie, gdy ekran jest zablokowany"
+
+#: shell/cc-luma-view-discovery.c:273
+#, c-format
+msgid "Searching %u apps and %u places"
+msgstr "Przeszukiwane programy: %u · miejsca: %u"
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Drag to change the order results appear in."
+msgstr "Przeciągnij, aby zmienić kolejność wyników."
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Results come from"
+msgstr "Źródła wyników"
+
+#: shell/cc-luma-view-discovery.c:307
+msgid "Places"
+msgstr "Miejsca"
+
+#: shell/cc-luma-view-discovery.c:309
+#, c-format
+msgid "%u folder"
+msgid_plural "%u folders"
+msgstr[0] "%u folder"
+msgstr[1] "%u foldery"
+msgstr[2] "%u folderów"
+
+#: shell/cc-luma-view-discovery.c:310
+msgid "Filer looks inside these"
+msgstr "Filer szuka w tych folderach"
+
+#: shell/cc-luma-view-discovery.c:310 shell/cc-luma-view-discovery.c:481
+msgid "Folders to search"
+msgstr "Przeszukiwane foldery"
+
+#: shell/cc-luma-view-discovery.c:348 shell/cc-luma-view-discovery.c:388
+msgid "A search folder write is still pending"
+msgstr "Poprzednia zmiana jeszcze się zapisuje"
+
+#: shell/cc-luma-view-discovery.c:440
+msgid "The search indexer is not available"
+msgstr "Indekser wyszukiwania jest niedostępny"
+
+#: shell/cc-luma-view-discovery.c:481
+msgid "Filer and search look inside these"
+msgstr "Filer i wyszukiwanie szukają w tych folderach"
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Add…"
+msgstr "Dodaj…"
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Another folder"
+msgstr "Inny folder"

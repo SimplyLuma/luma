@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 15:50+0100\n"
+"POT-Creation-Date: 2026-12-25 21:45+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -559,7 +559,7 @@ msgstr ""
 msgid "Pin %s"
 msgstr ""
 
-#: panels/display/cc-cast-page.c:333
+#: panels/display/cc-cast-page.c:333 shell/cc-luma-view-bluetooth.c:561
 #, c-format
 msgid "Forget %s"
 msgstr ""
@@ -741,12 +741,156 @@ msgstr ""
 msgid "Your password has been changed. The keyring holding saved Wi-Fi passwords and website logins could not be changed with it, so you will be asked for the old one when you log in. Saved Passwords can put that right."
 msgstr ""
 
+#: shell/cc-luma-bluetooth.c:73
+msgid "Unknown Bluetooth device or invalid fixture data"
+msgstr ""
+
+#: shell/cc-luma-discovery.c:23
+msgid "Invalid notification or search setting"
+msgstr ""
+
 #: shell/cc-luma-displays.c:11
 msgid "Invalid display configuration"
 msgstr ""
 
 #: shell/cc-luma-live-appearance.c:204
 msgid "That wallpaper isn’t installed"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:132
+msgctxt "Device type"
+msgid "Headphones"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:132
+msgctxt "Device type"
+msgid "Headset"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:133
+msgctxt "Device type"
+msgid "Speaker"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Keyboard"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Mouse"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:134
+msgctxt "Device type"
+msgid "Tablet"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Game controller"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:135
+msgctxt "Device type"
+msgid "Phone"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Computer"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Display"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:136
+msgctxt "Device type"
+msgid "Printer"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:137
+msgctxt "Device type"
+msgid "Camera"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:137
+msgctxt "Device type"
+msgid "Media player"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:137
+msgctxt "Device type"
+msgid "Watch"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:141
+msgctxt "Device type"
+msgid "Device"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:249
+msgid "Could not change power"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:258
+msgid "Could not connect"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:267
+msgid "Could not change a device"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:405
+msgid "Could not pair"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:422
+msgid "Could not start pairing"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:449
+msgid "Could not look for devices"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:449
+msgid "Could not stop looking for devices"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:484
+msgid "Bluetooth Settings has closed"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:491
+msgid "This computer has no Bluetooth"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:495
+msgid "A hardware switch keeps Bluetooth off"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:517 shell/cc-luma-view-bluetooth.c:442
+#: shell/cc-luma-view-bluetooth.c:446
+msgid "Bluetooth is off"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:531
+msgid "That device is no longer around"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:542
+msgid "Finish pairing the other device first"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:544
+msgid "Bluetooth is not ready"
+msgstr ""
+
+#: shell/cc-luma-live-bluetooth.c:558
+msgid "That device isn’t pairing"
 msgstr ""
 
 #: shell/cc-luma-live-displays.c:386
@@ -972,6 +1116,16 @@ msgstr ""
 msgid "Enter a text value"
 msgstr ""
 
+#: shell/cc-luma-live-notifications.c:178
+#, c-format
+msgid "%s can’t take that value"
+msgstr ""
+
+#: shell/cc-luma-live-notifications.c:183
+#, c-format
+msgid "%s is locked by policy"
+msgstr ""
+
 #: shell/cc-luma-live-power.c:67
 #, c-format
 msgid "%d min"
@@ -1025,6 +1179,30 @@ msgstr ""
 
 #: shell/cc-luma-live-power.c:431
 msgid "This battery has no charge limit"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:202
+msgid "Search results are locked by policy"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:206
+msgid "Search results could not be saved"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:210
+msgid "Search results did not remain saved"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:222 shell/cc-luma-live-search.c:236
+msgid "Search results can’t take that list"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:245
+msgid "Searching in apps is turned off"
+msgstr ""
+
+#: shell/cc-luma-live-search.c:292 shell/cc-luma-live-search.c:320
+msgid "Search folders can’t take that value"
 msgstr ""
 
 #: shell/cc-luma-live-sound.c:329
@@ -1127,6 +1305,23 @@ msgstr ""
 msgid "Copied"
 msgstr ""
 
+#: shell/cc-luma-search-locations.c:46
+msgid "Search indexer location settings are unavailable"
+msgstr ""
+
+#: shell/cc-luma-search-locations.c:112
+msgid "Search folders must be local folders"
+msgstr ""
+
+#: shell/cc-luma-search-locations.c:116
+msgid "Search folder settings are locked"
+msgstr ""
+
+#: shell/cc-luma-search-locations.c:147
+#, c-format
+msgid "Search indexer rejected the folder update (%s)"
+msgstr ""
+
 #: shell/cc-luma-sound.c:10
 msgid "Invalid sound setting"
 msgstr ""
@@ -1175,6 +1370,91 @@ msgstr ""
 
 #: shell/cc-luma-view-appearance.c:418
 msgid "A frame takes a little colour from its album, photo or folder"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:216
+#, c-format
+msgctxt "Bluetooth device"
+msgid "Forget %s?"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:218 shell/cc-luma-view.c:507
+#: shell/cc-luma-view.c:514
+msgid "Forget"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:218
+msgid "You’ll need to pair it again to use it."
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:305
+#, c-format
+msgid "Does it show %s?"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:306
+msgid "Allow it to pair?"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:308
+#, c-format
+msgid "Type %s on it, then Return"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:314
+msgid "Pairing…"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:419
+msgid "Search devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:442
+#, c-format
+msgid "%u connected · visible as “%s”"
+msgid_plural "%u connected · visible as “%s”"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-bluetooth.c:455
+msgid "Looking for devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:456
+msgid "Put a device in pairing mode and it appears here"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:510
+msgid "Nearby devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:510
+msgid "Unnamed devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:521
+msgid "No matching devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:532
+msgid "Pair"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:545
+msgid "Your devices"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:555
+#, c-format
+msgid "Connected · %d%% battery"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:556 shell/cc-luma-view.c:914
+msgid "Connect"
+msgstr ""
+
+#: shell/cc-luma-view-bluetooth.c:556 shell/cc-luma-view.c:1268
+msgid "Disconnect"
 msgstr ""
 
 #: shell/cc-luma-view-devices.c:431 shell/cc-luma-view-nightlight.c:77
@@ -1727,6 +2007,81 @@ msgstr ""
 
 #: shell/cc-luma-view-devices.c:854
 msgid "Invert colors"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:216
+#, c-format
+msgid "%u app can notify you"
+msgid_plural "%u apps can notify you"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-discovery.c:216
+msgid "Do Not Disturb is on. Calls still come through."
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:221 shell/cc-luma-view.c:555
+msgid "Do Not Disturb"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "On the lock screen"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:226
+msgid "Show who a notification is from while locked"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:273
+#, c-format
+msgid "Searching %u apps and %u places"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Drag to change the order results appear in."
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:275
+msgid "Results come from"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:307
+msgid "Places"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:309
+#, c-format
+msgid "%u folder"
+msgid_plural "%u folders"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-discovery.c:310
+msgid "Filer looks inside these"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:310 shell/cc-luma-view-discovery.c:481
+msgid "Folders to search"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:348 shell/cc-luma-view-discovery.c:388
+msgid "A search folder write is still pending"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:440
+msgid "The search indexer is not available"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:481
+msgid "Filer and search look inside these"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Add…"
+msgstr ""
+
+#: shell/cc-luma-view-discovery.c:501
+msgid "Another folder"
 msgstr ""
 
 #: shell/cc-luma-view-displays.c:152
@@ -2322,10 +2677,6 @@ msgstr ""
 msgid "Network restored"
 msgstr ""
 
-#: shell/cc-luma-view.c:507 shell/cc-luma-view.c:514
-msgid "Forget"
-msgstr ""
-
 #: shell/cc-luma-view.c:507
 msgid "This computer won’t join it on its own any more, and the password is removed."
 msgstr ""
@@ -2336,10 +2687,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:531
 msgid "Yes"
-msgstr ""
-
-#: shell/cc-luma-view.c:555
-msgid "Do Not Disturb"
 msgstr ""
 
 #: shell/cc-luma-view.c:617
@@ -2405,10 +2752,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:892
 msgid "Saved"
-msgstr ""
-
-#: shell/cc-luma-view.c:914
-msgid "Connect"
 msgstr ""
 
 #: shell/cc-luma-view.c:915
@@ -2551,10 +2894,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:1264
 msgid "Router"
-msgstr ""
-
-#: shell/cc-luma-view.c:1268
-msgid "Disconnect"
 msgstr ""
 
 #: shell/cc-luma-view.c:1268

@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 21:00:00 +0000
+Subject: [PATCH] Bluetooth: a device's kind is translated where it shows
+
+The TV's Remotes page finds the connected remote by its kind ("Keyboard",
+"Game controller", ...) in the model. With a translated kind it said that no
+remote is connected. The adapter publishes the English kind again and the
+Bluetooth page translates it, in the list and in its search.
+---
+diff --git a/shell/cc-luma-live-bluetooth.c b/shell/cc-luma-live-bluetooth.c
+index 308ea19..e026b7a 100644
+--- a/shell/cc-luma-live-bluetooth.c
++++ b/shell/cc-luma-live-bluetooth.c
+@@ -123,7 +123,8 @@ powered (Bt *b)
+   return prop_bool (adapter, "Powered") && !rfkill_flag (b, "AirplaneMode") && !rfkill_flag (b, "BluetoothAirplaneMode") && /* i18n: ignore */
+          !rfkill_flag (b, "BluetoothHardwareAirplaneMode");
+ }
+-/* The device's freedesktop icon (bluetooth_type_to_icon) as a Lucide face. */
++/* The device's freedesktop icon (bluetooth_type_to_icon) as a Lucide face. The kind stays
++ * English in the model: the TV's Remotes page looks for some of them. The page translates it. */
+ static void
+ face (const char *icon, const char **lucide, const char **kind)
+ {
+@@ -136,8 +137,8 @@ face (const char *icon, const char **lucide, const char **kind)
+     { "camera", "camera", NC_("Device type", "Camera") }, { "multimedia-player", "volume-2", NC_("Device type", "Media player") }, { "watch", "watch", NC_("Device type", "Watch") },
+   };
+   for (guint i = 0; icon && i < G_N_ELEMENTS (faces); i++)
+-    if (g_str_has_prefix (icon, faces[i].prefix)) { *lucide = faces[i].lucide; *kind = g_dpgettext2 (NULL, "Device type", faces[i].kind); return; } /* i18n: ignore */
+-  *lucide = "bluetooth"; *kind = C_("Device type", "Device");
++    if (g_str_has_prefix (icon, faces[i].prefix)) { *lucide = faces[i].lucide; *kind = faces[i].kind; return; }
++  *lucide = "bluetooth"; *kind = NC_("Device type", "Device");
+ }
+ /* A device of the default adapter by address (the page's id). */
+ static GDBusProxy *
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+index 48cd107..c004d5a 100644
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -289,6 +289,11 @@ static void scan_allocate (GtkWidget *box, int width, int height, int baseline)
+   scan_place (b, pw + 2 * SCAN_GAP + w1, (height - h2) / 2, w2, h2);
+ }
+ 
++/* The kind is English in the model (cc-luma-live-bluetooth.c marks the texts). */
++static const char *kind_text (JsonObject *d)
++{
++  return g_dpgettext2 (NULL, "Device type", json_object_get_string_member (d, "kind")); /* i18n: ignore */
++}
+ static GtkWidget *nearby_tile (View *v, JsonObject *d)
+ {
+   const char *id = json_object_get_string_member (d, "id");
+@@ -306,7 +311,7 @@ static GtkWidget *nearby_tile (View *v, JsonObject *d)
+   GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
+   GtkWidget *icon = luma_ui_icon_new (json_object_get_string_member (d, "i"));
+   GtkWidget *name = cf_text (json_object_get_string_member (d, "n"), "cf-ndev-name");
+-  GtkWidget *what = cf_text (pairing ? (prompt ? prompt : _("Pairing…")) : json_object_get_string_member (d, "kind"), "cf-ndev-kind");
++  GtkWidget *what = cf_text (pairing ? (prompt ? prompt : _("Pairing…")) : kind_text (d), "cf-ndev-kind");
+   gtk_widget_set_halign (icon, GTK_ALIGN_START);
+   gtk_widget_add_css_class (icon, "cf-ndev-icon");
+   gtk_label_set_wrap (GTK_LABEL (what), TRUE);
+@@ -509,7 +514,7 @@ void cc_luma_view_bluetooth_render (View *v)
+         if (!tile) { tile = nearby_tile (v, d); row_remember (v, d, FALSE, tile); }
+         gtk_widget_add_css_class (tile, "cf-bt-discovery-row");
+         g_autofree char *terms = g_strdup_printf ("%s %s %s", json_object_get_string_member (d, "n"),
+-                                                json_object_get_string_member (d, "kind"), json_object_get_string_member (d, "id"));
++                                                kind_text (d), json_object_get_string_member (d, "id"));
+         g_object_set_data_full (G_OBJECT (tile), "cf-bt-search-terms", g_utf8_casefold (terms, -1), g_free);
+         gtk_box_append (GTK_BOX (list), tile);
+       }
