@@ -2,7 +2,7 @@
 
 Name:           luma-installer-atlas
 Version:        0.1.0
-Release:        1.luma.25%{?dist}
+Release:        1.luma.26%{?dist}
 Summary:        Atlas, Luma's installer front end for Anaconda
 # Atlas and the reused anaconda-webui 68 code: LGPL-2.1-or-later.
 # Bundled React and React DOM: MIT. Bundled Figtree font: OFL-1.1.
