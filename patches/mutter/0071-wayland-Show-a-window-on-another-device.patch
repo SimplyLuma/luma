@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 18:07:17 -0600
+Date: Fri, 25 Dec 2026 19:13:35 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -28,13 +28,20 @@ give_back, or the end of the connection, returns every window to its place.
 
 The global is offered to the setgid luma-borrowd only. Every hook tests a
 counter or pointer that is zero without a borrowed window.
+
+meta_display_cancel_window_drag() does what Escape does, for a pointer that is on
+another device while a window is moved over the edge.
 ---
  src/compositor/meta-shaped-texture-private.h  |    5 +
  src/compositor/meta-shaped-texture.c          |   13 +
+ src/compositor/meta-window-drag.c             |   89 +-
+ src/compositor/meta-window-drag.h             |    2 +
  src/core/constraints.c                        |   26 +
+ src/core/display.c                            |   22 +
  src/core/window-private.h                     |    3 +
  src/core/window.c                             |   15 +-
  src/meson.build                               |   13 +
+ src/meta/display.h                            |    3 +
  src/tests/borrow-tests.c                      |  267 +++
  src/tests/meson.build                         |   11 +
  src/tests/wayland-test-clients/borrow.c       | 1586 ++++++++++++++++
@@ -85,7 +92,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 56 files changed, 7736 insertions(+), 23 deletions(-)
+ 60 files changed, 7815 insertions(+), 60 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-pen.c
@@ -138,6 +145,126 @@ index b47b4e6..d1d1a6d 100644
  static void
  meta_shaped_texture_clutter_paint_content (ClutterContent      *content,
                                             ClutterActor        *actor,
+diff --git a/src/compositor/meta-window-drag.c b/src/compositor/meta-window-drag.c
+index e145170..11ea45f 100644
+--- a/src/compositor/meta-window-drag.c
++++ b/src/compositor/meta-window-drag.c
+@@ -558,6 +558,57 @@ is_modifier (xkb_keysym_t keysym)
+     }
+ }
+ 
++/* What Escape does: the window is back where the drag has taken it from. */
++static void
++restore_initial_state (MetaWindowDrag *window_drag,
++                       MetaWindow     *window)
++{
++  MetaWindowConfig *initial_window_config =
++    window_drag->initial_window_config;
++  MetaTileMode initial_tile_mode;
++  int tile_monitor_number;
++
++  /* Hide the tiling preview if necessary */
++  if (window_drag->preview_tile_mode != META_TILE_NONE)
++    hide_tile_preview (window_drag);
++
++  /* Restore the original tile mode */
++  initial_tile_mode = meta_window_config_get_tile_mode (initial_window_config);
++  tile_monitor_number =
++    meta_window_config_get_tile_monitor_number (initial_window_config);
++  meta_window_config_set_tile_monitor_number (window->config,
++                                              tile_monitor_number);
++
++  /* End move or resize and restore to original state.  If the
++   * window was a maximized window that had been "shaken loose" we
++   * need to remaximize it.  In normal cases, we need to do a
++   * moveresize now to get the position back to the original.
++   */
++  if (window_drag->shaken_loose ||
++      meta_window_config_is_maximized (initial_window_config) ||
++      initial_tile_mode == META_TILE_MAXIMIZED)
++    meta_window_maximize (window);
++  else if (initial_tile_mode != META_TILE_NONE)
++    meta_window_restore_tile (window,
++                              initial_tile_mode,
++                              window_drag->initial_window_pos.width,
++                              window_drag->initial_window_pos.height);
++  else
++    meta_window_move_resize_frame (window_drag->effective_grab_window,
++                                   TRUE,
++                                   window_drag->initial_window_pos.x,
++                                   window_drag->initial_window_pos.y,
++                                   window_drag->initial_window_pos.width,
++                                   window_drag->initial_window_pos.height);
++}
++
++void
++meta_window_drag_cancel (MetaWindowDrag *window_drag)
++{
++  restore_initial_state (window_drag, window_drag->effective_grab_window);
++  meta_window_drag_end (window_drag);
++}
++
+ static gboolean
+ process_mouse_move_resize_grab (MetaWindowDrag  *window_drag,
+                                 MetaWindow      *window,
+@@ -569,43 +620,7 @@ process_mouse_move_resize_grab (MetaWindowDrag  *window_drag,
+ 
+   if (clutter_event_get_key_symbol ((ClutterEvent *) event) == CLUTTER_KEY_Escape)
+     {
+-      MetaWindowConfig *initial_window_config =
+-        window_drag->initial_window_config;
+-      MetaTileMode initial_tile_mode;
+-      int tile_monitor_number;
+-
+-      /* Hide the tiling preview if necessary */
+-      if (window_drag->preview_tile_mode != META_TILE_NONE)
+-        hide_tile_preview (window_drag);
+-
+-      /* Restore the original tile mode */
+-      initial_tile_mode = meta_window_config_get_tile_mode (initial_window_config);
+-      tile_monitor_number =
+-        meta_window_config_get_tile_monitor_number (initial_window_config);
+-      meta_window_config_set_tile_monitor_number (window->config,
+-                                                  tile_monitor_number);
+-
+-      /* End move or resize and restore to original state.  If the
+-       * window was a maximized window that had been "shaken loose" we
+-       * need to remaximize it.  In normal cases, we need to do a
+-       * moveresize now to get the position back to the original.
+-       */
+-      if (window_drag->shaken_loose ||
+-          meta_window_config_is_maximized (initial_window_config) ||
+-          initial_tile_mode == META_TILE_MAXIMIZED)
+-        meta_window_maximize (window);
+-      else if (initial_tile_mode != META_TILE_NONE)
+-        meta_window_restore_tile (window,
+-                                  initial_tile_mode,
+-                                  window_drag->initial_window_pos.width,
+-                                  window_drag->initial_window_pos.height);
+-      else
+-        meta_window_move_resize_frame (window_drag->effective_grab_window,
+-                                       TRUE,
+-                                       window_drag->initial_window_pos.x,
+-                                       window_drag->initial_window_pos.y,
+-                                       window_drag->initial_window_pos.width,
+-                                       window_drag->initial_window_pos.height);
++      restore_initial_state (window_drag, window);
+ 
+       /* End grab */
+       return FALSE;
+diff --git a/src/compositor/meta-window-drag.h b/src/compositor/meta-window-drag.h
+index e0a39bb..0eb3347 100644
+--- a/src/compositor/meta-window-drag.h
++++ b/src/compositor/meta-window-drag.h
+@@ -46,6 +46,8 @@ gboolean meta_window_drag_begin (MetaWindowDrag      *drag,
+ META_EXPORT_TEST
+ void meta_window_drag_end (MetaWindowDrag *drag);
+ 
++void meta_window_drag_cancel (MetaWindowDrag *drag);
++
+ void meta_window_drag_update_resize (MetaWindowDrag *drag);
+ 
+ META_EXPORT_TEST
 diff --git a/src/core/constraints.c b/src/core/constraints.c
 index f42e8d8..a8b5199 100644
 --- a/src/core/constraints.c
@@ -182,6 +309,39 @@ index f42e8d8..a8b5199 100644
    setup_constraint_info (backend,
                           &info,
                           window,
+diff --git a/src/core/display.c b/src/core/display.c
+index f636505..79d8ed5 100644
+--- a/src/core/display.c
++++ b/src/core/display.c
+@@ -1539,6 +1539,28 @@ meta_display_is_grabbed (MetaDisplay *display)
+   return meta_compositor_get_current_window_drag (display->compositor) != NULL;
+ }
+ 
++/**
++ * meta_display_cancel_window_drag:
++ * @display: The #MetaDisplay
++ *
++ * Luma: ends the ongoing move or resize of a window as Escape does. The window
++ * is back in its old place, size, tile or maximized state. For a pointer that
++ * is on another device, where Escape goes there too.
++ *
++ * Return value: %FALSE if no window was being moved or resized
++ */
++gboolean
++meta_display_cancel_window_drag (MetaDisplay *display)
++{
++  MetaWindowDrag *window_drag =
++    meta_compositor_get_current_window_drag (display->compositor);
++
++  if (!window_drag)
++    return FALSE;
++  meta_window_drag_cancel (window_drag);
++  return TRUE;
++}
++
+ static void
+ meta_display_queue_retheme_all_windows (MetaDisplay *display)
+ {
 diff --git a/src/core/window-private.h b/src/core/window-private.h
 index 505b340..4cadd60 100644
 --- a/src/core/window-private.h
@@ -295,6 +455,20 @@ index e64a2a9..7b4a099 100644
    ['luma-window-capture-v1', 'private', ],
    ['luma-window-shape-v1', 'private', ],
    ['wlr-layer-shell-unstable-v1', 'private', ],
+diff --git a/src/meta/display.h b/src/meta/display.h
+index 59a6787..5d4318f 100644
+--- a/src/meta/display.h
++++ b/src/meta/display.h
+@@ -133,6 +133,9 @@ MetaWindow* meta_display_get_tab_current (MetaDisplay   *display,
+ META_EXPORT
+ gboolean meta_display_is_grabbed (MetaDisplay *display);
+ 
++META_EXPORT
++gboolean meta_display_cancel_window_drag (MetaDisplay *display);
++
+ META_EXPORT
+ guint meta_display_add_keybinding    (MetaDisplay         *display,
+                                       const char          *name,
 diff --git a/src/tests/borrow-tests.c b/src/tests/borrow-tests.c
 new file mode 100644
 index 0000000..26b3f7b
