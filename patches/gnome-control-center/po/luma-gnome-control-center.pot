@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 06:49-0600\n"
+"POT-Creation-Date: 2026-12-26 14:45+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -809,13 +809,33 @@ msgstr ""
 msgid "Never used"
 msgstr ""
 
+#: shell/cc-luma-live-accounts.c:42
+msgctxt "Online account"
+msgid "mail"
+msgstr ""
+
+#: shell/cc-luma-live-accounts.c:43
+msgctxt "Online account"
+msgid "calendar"
+msgstr ""
+
+#: shell/cc-luma-live-accounts.c:44
+msgctxt "Online account"
+msgid "contacts"
+msgstr ""
+
+#: shell/cc-luma-live-accounts.c:45
+msgctxt "Online account"
+msgid "files"
+msgstr ""
+
 #: shell/cc-luma-live-app-options.c:185
 msgid "Removable media settings are locked by policy"
 msgstr ""
 
 #: shell/cc-luma-live-app-options.c:232 shell/cc-luma-live-applications.c:494
 #: shell/cc-luma-live-notifications.c:178 shell/cc-luma-live-privacy.c:269
-#: shell/cc-luma-live-users.c:473
+#: shell/cc-luma-live-users.c:473 shell/cc-luma-live-wellbeing.c:209
 #, c-format
 msgid "%s can’t take that value"
 msgstr ""
@@ -1240,17 +1260,17 @@ msgstr ""
 msgid "OpenH264 is still changing"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:67
+#: shell/cc-luma-live-power.c:67 shell/cc-luma-view-people.c:276
 #, c-format
 msgid "%d min"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:68
+#: shell/cc-luma-live-power.c:68 shell/cc-luma-view-people.c:278
 #, c-format
 msgid "%d h"
 msgstr ""
 
-#: shell/cc-luma-live-power.c:69
+#: shell/cc-luma-live-power.c:69 shell/cc-luma-view-people.c:277
 #, c-format
 msgid "%d h %d min"
 msgstr ""
@@ -1462,6 +1482,11 @@ msgstr ""
 
 #: shell/cc-luma-live-vibration.c:68 shell/cc-luma-live-vibration.c:76
 msgid "This setting can’t be changed"
+msgstr ""
+
+#: shell/cc-luma-live-wellbeing.c:212
+#, c-format
+msgid "%s is locked"
 msgstr ""
 
 #: shell/cc-luma-permissions.c:20
@@ -3600,6 +3625,146 @@ msgstr ""
 msgid "Warmer"
 msgstr ""
 
+#: shell/cc-luma-view-people.c:116
+msgid "This account is no longer connected."
+msgstr ""
+
+#: shell/cc-luma-view-people.c:123
+msgid "This account provider is not available."
+msgstr ""
+
+#: shell/cc-luma-view-people.c:169
+#, c-format
+msgid "%u account"
+msgid_plural "%u accounts"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-people.c:169
+msgid "No accounts"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:169
+msgid "One account"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:170 shell/cc-luma-window.c:41
+msgid "Online Accounts"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:195
+msgid "Connect an account"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:199
+msgid "Connect…"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:347
+msgid "Daily average"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:353 shell/cc-luma-view-people.c:377
+msgid "Daily limit"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:369
+#, c-format
+msgid "Today %s · %s a day this week"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:370
+msgid "No screen time recorded yet"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:370
+msgid "Screen time history is off"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "2 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "3 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "4 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "5 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "6 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:371
+msgid "8 hours"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:372
+msgid "10 minutes every hour"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:372
+msgid "5 minutes every half hour"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:372
+msgid "5 minutes every hour"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:374 shell/cc-luma-window.c:43
+msgid "Wellbeing"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:376
+msgid "Screen time"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:380
+msgid "Limit"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:381
+msgid "Colours drain away once you’re over"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:381
+msgid "Grey screen at the limit"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:383
+msgid "Breaks"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:384
+msgid "Look into the distance for 20 seconds, every 20 minutes"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:384
+msgid "Rest your eyes"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:385
+msgid "A reminder to stand up"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:385
+msgid "Move around"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:386
+msgid "How often"
+msgstr ""
+
+#: shell/cc-luma-view-people.c:387
+msgid "Sound when a break ends"
+msgstr ""
+
 #: shell/cc-luma-view-privacy.c:42
 msgid "Screen locks only when you lock it"
 msgstr ""
@@ -4626,14 +4791,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:29
 msgid "Home Screen"
-msgstr ""
-
-#: shell/cc-luma-window.c:41
-msgid "Online Accounts"
-msgstr ""
-
-#: shell/cc-luma-window.c:43
-msgid "Wellbeing"
 msgstr ""
 
 #: shell/cc-luma-window.c:45
