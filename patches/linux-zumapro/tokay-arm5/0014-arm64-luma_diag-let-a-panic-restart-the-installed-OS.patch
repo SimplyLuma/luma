@@ -1,0 +1,51 @@
+From 0cd4ae280144efdb9f7c86bf5a8f23109bb2689d Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 10:14:59 -0500
+Subject: [PATCH] arm64: luma_diag: let a panic restart the installed OS
+
+A panic always left the phone in fastboot, where a daily phone needs a
+computer or a key press. luma.diag_panic=0 keeps the normal restart.
+---
+ arch/arm64/kernel/luma_diag.c | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/kernel/luma_diag.c b/arch/arm64/kernel/luma_diag.c
+index c8b0da51a..b03bfb59c 100644
+--- a/arch/arm64/kernel/luma_diag.c
++++ b/arch/arm64/kernel/luma_diag.c
+@@ -26,6 +26,15 @@ static int __init luma_diag_restart_param(char *s)
+ }
+ early_param("luma.diag_restart", luma_diag_restart_param);
+ 
++/* luma.diag_panic=0: a panic restarts the installed OS too (panic=SECONDS) */
++static bool luma_diag_on_panic = true;
++
++static int __init luma_diag_panic_param(char *s)
++{
++	return kstrtobool(s, &luma_diag_on_panic) ? -EINVAL : 0;
++}
++early_param("luma.diag_panic", luma_diag_panic_param);
++
+ /*
+  * Registered at early_initcall, before the PMU probes, so a panic in an early
+  * built-in driver is covered too; the PMU regmap is looked up when needed.
+@@ -52,11 +61,13 @@ static struct notifier_block luma_diag_reboot_nb = {
+ 
+ static int __init luma_diag_init(void)
+ {
+-	atomic_notifier_chain_register(&panic_notifier_list, &luma_diag_nb);
++	if (luma_diag_on_panic)
++		atomic_notifier_chain_register(&panic_notifier_list, &luma_diag_nb);
+ 	if (luma_diag_restart)
+ 		register_reboot_notifier(&luma_diag_reboot_nb);
+-	pr_info("luma-diag: panic%s go to the bootloader\n",
+-		luma_diag_restart ? " and restart" : "");
++	pr_info("luma-diag: panic: %s, restart: %s\n",
++		luma_diag_on_panic ? "bootloader" : "boot",
++		luma_diag_restart ? "bootloader" : "boot");
+ 	return 0;
+ }
+ early_initcall(luma_diag_init);
+-- 
+2.55.0
+

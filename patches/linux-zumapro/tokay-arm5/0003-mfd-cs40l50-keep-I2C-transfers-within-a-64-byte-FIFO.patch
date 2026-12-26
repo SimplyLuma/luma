@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Sat, 31 Oct 2026 22:31:49 -0400
+Subject: [PATCH 03/13] mfd: cs40l50: keep I2C transfers within a 64-byte FIFO
+
+cs_dsp writes firmware regions of up to 20 KiB in one raw write, which the
+Exynos HSI2C fails with -ETIMEDOUT. regmap-i2c only takes transfer limits
+from adapter quirks, so register a small I2C regmap bus that caps raw reads
+and writes at 56 bytes.
+---
+ drivers/mfd/cs40l50-i2c.c | 47 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mfd/cs40l50-i2c.c b/drivers/mfd/cs40l50-i2c.c
+index 351530257..add7efa9a 100644
+--- a/drivers/mfd/cs40l50-i2c.c
++++ b/drivers/mfd/cs40l50-i2c.c
+@@ -11,6 +11,50 @@
+ #include <linux/i2c.h>
+ #include <linux/mfd/cs40l50.h>
+ 
++/*
++ * cs_dsp writes firmware regions of up to 20 KiB in one raw write; the Exynos
++ * HSI2C times these out. Keep each message (4-byte address + data) within a
++ * 64-byte controller FIFO. regmap-i2c takes transfer limits from adapter
++ * quirks only, so use a small bus that sets them.
++ */
++#define CS40L50_I2C_MAX_RAW	56
++
++static int cs40l50_i2c_write(void *context, const void *data, size_t count)
++{
++	struct i2c_client *i2c = to_i2c_client(context);
++	int ret;
++
++	ret = i2c_master_send(i2c, data, count);
++	if (ret == count)
++		return 0;
++
++	return ret < 0 ? ret : -EIO;
++}
++
++static int cs40l50_i2c_read(void *context, const void *reg, size_t reg_size,
++			    void *val, size_t val_size)
++{
++	struct i2c_client *i2c = to_i2c_client(context);
++	struct i2c_msg xfer[2] = {
++		{ .addr = i2c->addr, .len = reg_size, .buf = (u8 *)reg },
++		{ .addr = i2c->addr, .flags = I2C_M_RD, .len = val_size, .buf = val },
++	};
++	int ret;
++
++	ret = i2c_transfer(i2c->adapter, xfer, ARRAY_SIZE(xfer));
++	if (ret == ARRAY_SIZE(xfer))
++		return 0;
++
++	return ret < 0 ? ret : -EIO;
++}
++
++static const struct regmap_bus cs40l50_i2c_bus = {
++	.write = cs40l50_i2c_write,
++	.read = cs40l50_i2c_read,
++	.max_raw_read = CS40L50_I2C_MAX_RAW,
++	.max_raw_write = CS40L50_I2C_MAX_RAW,
++};
++
+ static int cs40l50_i2c_probe(struct i2c_client *i2c)
+ {
+ 	struct cs40l50 *cs40l50;
+@@ -24,7 +68,8 @@ static int cs40l50_i2c_probe(struct i2c_client *i2c)
+ 	cs40l50->dev = &i2c->dev;
+ 	cs40l50->irq = i2c->irq;
+ 
+-	cs40l50->regmap = devm_regmap_init_i2c(i2c, &cs40l50_regmap);
++	cs40l50->regmap = devm_regmap_init(&i2c->dev, &cs40l50_i2c_bus, &i2c->dev,
++					   &cs40l50_regmap);
+ 	if (IS_ERR(cs40l50->regmap))
+ 		return dev_err_probe(cs40l50->dev, PTR_ERR(cs40l50->regmap),
+ 				     "Failed to initialize register map\n");

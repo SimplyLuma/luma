@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Fri, 25 Dec 2026 13:13:10 -0500
+Subject: [PATCH] soc: samsung: s2mpu: leave a unit without power alone on
+ resume
+
+resume_early reprograms every unit. That is safe after a complete sleep,
+where genpd has turned all domains on in the noirq phase. When a wakeup
+aborts the suspend before that phase, resume_early runs with the domains as
+they were, and the write to the DPU's unit with the screen dark stops the
+SoC: all CPUs at once, no lockup report, only the watchdog.
+
+Seen on a Pixel 9 in the first minutes after a start, when the modem wakes
+the system often: 10 stops, the last two with marks in memory that end at
+19870000.s2mpu. Skip a unit whose domain is off; the genpd notifier programs
+it at the next power-on. Also skip a unit that was left as it is at probe.
+---
+ drivers/soc/samsung/exynos-s2mpu.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/samsung/exynos-s2mpu.c b/drivers/soc/samsung/exynos-s2mpu.c
+index a7b5be9c6..f8d38b297 100644
+--- a/drivers/soc/samsung/exynos-s2mpu.c
++++ b/drivers/soc/samsung/exynos-s2mpu.c
+@@ -59,6 +59,7 @@
+ struct exynos_s2mpu {
+ 	void __iomem *base;
+ 	struct notifier_block genpd_nb;
++	bool gated;		/* in a power domain that can be off */
+ 	unsigned int num_ctx;
+ };
+ 
+@@ -177,6 +178,8 @@ static int exynos_s2mpu_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "cannot watch the power domain\n");
+ 
++	s2mpu->gated = true;
++
+ 	/*
+ 	 * Nothing here ever takes a reference: the unit has no clients of its
+ 	 * own, and the masters it guards keep the domain up while they run.
+@@ -198,10 +201,20 @@ static int exynos_s2mpu_probe(struct platform_device *pdev)
+  * nothing fires.  Reinstall on resume_early, before any consumer's resume
+  * callback can issue a transaction -- consumers that name us in
+  * access-controllers are ordered after us, which is what that link is for here.
++ *
++ * After a complete sleep every domain is on at this point. After one that a
++ * wakeup aborted in the late phase, the noirq phase that turns them on never
++ * ran, and a domain that was off (the DPU with the screen dark) still is. A
++ * write to it stops the whole SoC. Leave such a unit to the notifier.
+  */
+ static int __maybe_unused exynos_s2mpu_resume_early(struct device *dev)
+ {
+-	exynos_s2mpu_install(dev_get_drvdata(dev));
++	struct exynos_s2mpu *s2mpu = dev_get_drvdata(dev);
++
++	if (!s2mpu || (s2mpu->gated && !dev_pm_genpd_is_on(dev)))
++		return 0;
++
++	exynos_s2mpu_install(s2mpu);
+ 	return 0;
+ }
+ 
+-- 
+2.55.0
+

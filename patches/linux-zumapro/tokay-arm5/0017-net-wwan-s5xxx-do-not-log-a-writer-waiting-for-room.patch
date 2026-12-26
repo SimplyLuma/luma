@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 20:48:15 -0500
+Subject: [PATCH] net: wwan: s5xxx: do not log a writer waiting for room
+
+The CP fetches its capability file (97 KB) at every network search and the
+whole of it goes through a 4 KiB ring, so the writer meets a full ring and
+retries as designed. On a refused line that filled the kernel log in bursts, 4 to 8 ms apart.
+A message that is dropped is still logged.
+---
+ drivers/net/wwan/s5xxx_modem.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/net/wwan/s5xxx_modem.c b/drivers/net/wwan/s5xxx_modem.c
+index 7c2122f70..475463e7e 100644
+--- a/drivers/net/wwan/s5xxx_modem.c
++++ b/drivers/net/wwan/s5xxx_modem.c
+@@ -2247,9 +2247,15 @@ static int s5xxx_ring_tx(struct s5xxx_modem *sm, const struct s5xxx_txring *r,
+ 	}
+ 	if (s5xxx_circ_space(r->size, in, out) < flen) {
+ 		spin_unlock_irqrestore(&sm->tx_lock, flags);
+-		dev_info_ratelimited(sm->dev,
+-			     "txq full: ch %#x len %u in %#x out %#x space %u\n",
+-			     ch, len, in, out, s5xxx_circ_space(r->size, in, out));
++		/*
++		 * A writer that waits and retries fills the 4 KiB ring with
++		 * every file it hands to the CP: only a drop is worth a line.
++		 */
++		if (full_err != -EBUSY)
++			dev_info_ratelimited(sm->dev,
++				"txq full: ch %#x len %u in %#x out %#x space %u\n",
++				ch, len, in, out,
++				s5xxx_circ_space(r->size, in, out));
+ 		/*
+ 		 * A full ring is when the CP most needs telling: re-signal it
+ 		 * (nudging AP2CP_WAKEUP if the link is parked) and let the wake

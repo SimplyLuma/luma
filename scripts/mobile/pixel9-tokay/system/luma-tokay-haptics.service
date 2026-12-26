@@ -1,0 +1,7 @@
+[Unit]
+Description=Pixel 9: factory calibration of the vibration motor
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/lib/luma-tokay/haptics.sh

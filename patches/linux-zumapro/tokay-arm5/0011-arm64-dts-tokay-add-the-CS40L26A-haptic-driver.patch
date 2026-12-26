@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:17:11 -0500
+Subject: [PATCH 11/13] arm64: dts: tokay: add the CS40L26A haptic driver
+
+As in the vendor overlay of this phone, limits included.
+---
+ .../boot/dts/exynos/google/zumapro-tokay.dts  | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+index ebfd12567..9f4b9e460 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+@@ -254,3 +254,53 @@ &max77779_fg {
+ 	nvmem-cell-names = "battery-id", "gauge-state", "cycle-count";
+ 	maxim,pmic = <&max77779_pmic>;
+ };
++
++/*
++ * Cirrus CS40L26A haptic driver on hsi2c_9 @0x43 (vendor dtbo for tokay MP):
++ * IRQ on gpa6-3, reset on gph2-3 (active low), GPIO trigger input driven
++ * low from gph2-0. Boost limits are the vendor's (2.5 A peak, 11 V).
++ */
++&pinctrl_gpio_alive {
++	haptics_irq: haptics-irq-pins {
++		samsung,pins = "gpa6-3";
++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++	};
++};
++
++&pinctrl_hsi1 {
++	haptics_rst: haptics-rst-pins {
++		samsung,pins = "gph2-3";
++		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
++	};
++
++	haptics_trig: haptics-trig-pins {
++		samsung,pins = "gph2-0";
++		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
++	};
++};
++
++&hsi2c_9 {
++	haptics: haptics@43 {
++		compatible = "cirrus,cs40l26a";
++		reg = <0x43>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&haptics_irq>, <&haptics_rst>, <&haptics_trig>;
++		interrupt-parent = <&gpa6>;
++		interrupts = <3 IRQ_TYPE_LEVEL_LOW>;
++		reset-gpios = <&gph2 3 GPIO_ACTIVE_LOW>;
++		vdd-io-supply = <&reg_placeholder>;
++		cirrus,bst-ipk-microamp = <2500000>;
++		cirrus,bst-ctl-microvolt = <11000000>;
++		cirrus,bst-dcm-disable;
++		cirrus,vpbr-thld-uv = <3008000>;
++		cirrus,f0-default = <0x208000>;
++		cirrus,redc-default = <0x68000>;
++	};
++};

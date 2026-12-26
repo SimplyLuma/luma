@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Fri, 25 Dec 2026 17:59:52 -0500
+Subject: [PATCH] wifi: brcmfmac: do not follow the console of a dead chip
+
+The reload of a dead firmware starts with a dump of its console. When the
+chip no longer answers there, the write index reads as all ones, which the
+read index never reaches: the reset work printed ones for ever, 400000 lines
+in three minutes, and the interface never came back. Return when the index
+lies outside the buffer.
+---
+ drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+index 9b0ad6a20..9165e5f72 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -1177,6 +1177,9 @@ static void brcmf_pcie_bus_console_read(struct brcmf_pciedev_info *devinfo,
+ 		return;
+ 	addr = console->base_addr + BRCMF_CONSOLE_WRITEIDX_OFFSET;
+ 	newidx = brcmf_pcie_read_tcm32(devinfo, addr);
++	/* A dead chip answers with all ones, an index the loop never reaches. */
++	if (newidx >= console->bufsize)
++		return;
+ 	while (newidx != console->read_idx) {
+ 		addr = console->buf_addr + console->read_idx;
+ 		ch = brcmf_pcie_read_tcm8(devinfo, addr);
+-- 
+2.55.0
+

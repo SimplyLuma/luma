@@ -1,0 +1,4 @@
+# The CS40L26 motor driver: feedbackd's list does not know it yet
+ACTION=="remove", GOTO="luma_tokay_haptics_end"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="cs40l26_vibra", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra", TAG+="systemd", ENV{SYSTEMD_WANTS}+="luma-tokay-haptics.service"
+LABEL="luma_tokay_haptics_end"

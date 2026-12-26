@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 00:15:37 -0500
+Subject: [PATCH 01/13] arm64: dts: zumapro: fix the main PMIC interrupt
+
+The S2MPG14 raises SPI 74 in every vendor device tree of the family (0x4a in
+all overlays), not 75. With the wrong line no PMIC interrupt arrived: the RTC
+alarm never fired and could not wake the system.
+---
+ arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
+index cfa6c9bad..43846f62e 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
+@@ -138,8 +138,7 @@ &acpm_ipc {
+ 	pmic-1 {
+ 		compatible = "samsung,s2mpg14-pmic";
+ 		interrupt-parent = <&gic>;
+-		interrupts = <GIC_SPI 75 IRQ_TYPE_LEVEL_HIGH 0>;
+-		// interrupts-extended = <&gpa0 75 IRQ_TYPE_LEVEL_HIGH>;
++		interrupts = <GIC_SPI 74 IRQ_TYPE_LEVEL_HIGH 0>;
+ 		gpios = <&gpa9 4 GPIO_ACTIVE_LOW>,		/* SMPL_WARN_R_L */
+ 			<&gpa10 0 GPIO_ACTIVE_HIGH>,		/* OCP_WARN_CPUCL1_R */
+ 			<&gpa10 1 GPIO_ACTIVE_HIGH>,		/* OCP_WARN_CPUCL2_R */

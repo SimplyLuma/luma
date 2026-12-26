@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 00:25:55 -0500
+Subject: [PATCH 05/13] mfd: sec: give the S2MPG14 its own interrupt layout
+
+The S2MPG14 was driven with the S2MPG10 register map. Its interrupt masks sit one
+register lower, there are five of them, and common register 0x02 is a virtual GPIO
+byte instead of the interrupt mask. It has no interrupt wire either: it sends in-band
+interrupts to the always-on block, which latches them in the VGPIO2AP combiner until
+they are written back. The RTC alarm therefore never arrived.
+
+Add its regmaps and interrupt chip, clear the combiner before reading the status
+registers, and register no interrupts for the S2MPG15, which reports through the
+S2MPG14 and has no user. Its GPU over-current pin is no longer a wake source.
+---
+ .../exynos/google/zumapro-pixel-common.dtsi   |   1 -
+ drivers/mfd/sec-acpm.c                        |  85 ++++++++++++-
+ drivers/mfd/sec-irq.c                         | 112 ++++++++++++++++--
+ include/linux/mfd/samsung/s2mpg14.h           |   2 +
+ 4 files changed, 185 insertions(+), 15 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
+index 43846f62e..1aa081376 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-pixel-common.dtsi
+@@ -211,7 +211,6 @@ pmic-2 {
+ 		gpios = <&gpp17 0 GPIO_ACTIVE_HIGH>,
+ 			<&gpp17 1 GPIO_ACTIVE_HIGH>;
+ 		pinctrl-names = "default";
+-		wakeup-source;
+ 
+ 		regulators {
+ 			s_buck1_reg: buck1s {
+diff --git a/drivers/mfd/sec-acpm.c b/drivers/mfd/sec-acpm.c
+index 552fdef6d..ac73f2c6d 100644
+--- a/drivers/mfd/sec-acpm.c
++++ b/drivers/mfd/sec-acpm.c
+@@ -613,12 +613,93 @@ static const struct sec_pmic_acpm_platform_data s2mpg11_data = {
+ 	.regmap_cfg_meter = &s2mpg11_regmap_config_meter,
+ };
+ 
++/* S2MPG14: other common registers than the S2MPG10, and five interrupt registers */
++static const struct regmap_range s2mpg14_common_registers[] = {
++	regmap_reg_range(S2MPG14_COMMON_VGPIO0, S2MPG14_COMMON_IBIM2),
++};
++
++static const struct regmap_range s2mpg14_common_wr_registers[] = {
++	regmap_reg_range(S2MPG14_COMMON_IBIM1, S2MPG14_COMMON_IBIM2),
++};
++
++static const struct regmap_range s2mpg14_common_precious_registers[] = {
++	regmap_reg_range(S2MPG14_COMMON_IBI0, S2MPG14_COMMON_IBI3),
++};
++
++static const struct regmap_access_table s2mpg14_common_rd_table = {
++	.yes_ranges = s2mpg14_common_registers,
++	.n_yes_ranges = ARRAY_SIZE(s2mpg14_common_registers),
++};
++
++static const struct regmap_access_table s2mpg14_common_wr_table = {
++	.yes_ranges = s2mpg14_common_wr_registers,
++	.n_yes_ranges = ARRAY_SIZE(s2mpg14_common_wr_registers),
++};
++
++static const struct regmap_access_table s2mpg14_common_precious_table = {
++	.yes_ranges = s2mpg14_common_precious_registers,
++	.n_yes_ranges = ARRAY_SIZE(s2mpg14_common_precious_registers),
++};
++
++static const struct regmap_config s2mpg14_regmap_config_common = {
++	.name = "common",
++	.reg_bits = ACPM_ADDR_BITS,
++	.val_bits = 8,
++	.max_register = S2MPG14_COMMON_IBIM2,
++	.wr_table = &s2mpg14_common_wr_table,
++	.rd_table = &s2mpg14_common_rd_table,
++	.precious_table = &s2mpg14_common_precious_table,
++};
++
++static const struct regmap_range s2mpg14_pmic_ro_registers[] = {
++	regmap_reg_range(S2MPG14_PMIC_INT1, S2MPG14_PMIC_INT5),
++	regmap_reg_range(0x0a, 0x0e), /* STATUSx PWRONSRC OFFSRCx */
++};
++
++static const struct regmap_range s2mpg14_pmic_nonvolatile_registers[] = {
++	regmap_reg_range(S2MPG14_PMIC_INT1M, S2MPG14_PMIC_INT5M),
++};
++
++static const struct regmap_range s2mpg14_pmic_precious_registers[] = {
++	regmap_reg_range(S2MPG14_PMIC_INT1, S2MPG14_PMIC_INT5),
++};
++
++static const struct regmap_access_table s2mpg14_pmic_wr_table = {
++	.yes_ranges = s2mpg10_pmic_registers,
++	.n_yes_ranges = ARRAY_SIZE(s2mpg10_pmic_registers),
++	.no_ranges = s2mpg14_pmic_ro_registers,
++	.n_no_ranges = ARRAY_SIZE(s2mpg14_pmic_ro_registers),
++};
++
++static const struct regmap_access_table s2mpg14_pmic_volatile_table = {
++	.no_ranges = s2mpg14_pmic_nonvolatile_registers,
++	.n_no_ranges = ARRAY_SIZE(s2mpg14_pmic_nonvolatile_registers),
++};
++
++static const struct regmap_access_table s2mpg14_pmic_precious_table = {
++	.yes_ranges = s2mpg14_pmic_precious_registers,
++	.n_yes_ranges = ARRAY_SIZE(s2mpg14_pmic_precious_registers),
++};
++
++static const struct regmap_config s2mpg14_regmap_config_pmic = {
++	.name = "pmic",
++	.reg_bits = ACPM_ADDR_BITS,
++	.val_bits = 8,
++	.max_register = S2MPG10_PMIC_LDO_SENSE4,
++	.wr_table = &s2mpg14_pmic_wr_table,
++	.rd_table = &s2mpg10_pmic_rd_table,
++	.volatile_table = &s2mpg14_pmic_volatile_table,
++	.precious_table = &s2mpg14_pmic_precious_table,
++	.num_reg_defaults_raw = S2MPG10_PMIC_LDO_SENSE4 + 1,
++	.cache_type = REGCACHE_FLAT,
++};
++
+ static const struct sec_pmic_acpm_platform_data s2mpg14_data = {
+ 	.device_type = S2MPG14,
+ 	.acpm_chan_id = 2,
+ 	.speedy_channel = 0,
+-	.regmap_cfg_common = &s2mpg10_regmap_config_common,
+-	.regmap_cfg_pmic = &s2mpg10_regmap_config_pmic,
++	.regmap_cfg_common = &s2mpg14_regmap_config_common,
++	.regmap_cfg_pmic = &s2mpg14_regmap_config_pmic,
+ 	.regmap_cfg_rtc = &s2mpg10_regmap_config_rtc,
+ 	.regmap_cfg_meter = &s2mpg1415_regmap_config_meter,
+ };
+diff --git a/drivers/mfd/sec-irq.c b/drivers/mfd/sec-irq.c
+index a722131c9..18f41e611 100644
+--- a/drivers/mfd/sec-irq.c
++++ b/drivers/mfd/sec-irq.c
+@@ -6,12 +6,15 @@
+ #include <linux/array_size.h>
+ #include <linux/build_bug.h>
+ #include <linux/dev_printk.h>
++#include <linux/device/devres.h>
+ #include <linux/interrupt.h>
++#include <linux/io.h>
+ #include <linux/irq.h>
+ #include <linux/mfd/samsung/core.h>
+ #include <linux/mfd/samsung/irq.h>
+ #include <linux/mfd/samsung/s2mpg10.h>
+ #include <linux/mfd/samsung/s2mpg11.h>
++#include <linux/mfd/samsung/s2mpg14.h>
+ #include <linux/mfd/samsung/s2mps11.h>
+ #include <linux/mfd/samsung/s2mps14.h>
+ #include <linux/mfd/samsung/s2mpu02.h>
+@@ -81,6 +84,30 @@ static const struct regmap_irq s2mpg10_pmic_irqs[] = {
+ 	REGMAP_IRQ_REG(S2MPG10_IRQ_PWR_WARN_CH7, 5, S2MPG10_IRQ_PWR_WARN_CH7_MASK),
+ };
+ 
++/*
++ * S2MPG14: INT1 and INT2 match the S2MPG10. INT3 to INT5 (thermal, over-current)
++ * stay masked; there is no sixth register, the meter reports in its own block.
++ */
++static const struct regmap_irq s2mpg14_pmic_irqs[] = {
++	REGMAP_IRQ_REG(S2MPG10_IRQ_PWRONF, 0, S2MPG10_IRQ_PWRONF_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_PWRONR, 0, S2MPG10_IRQ_PWRONR_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_JIGONBF, 0, S2MPG10_IRQ_JIGONBF_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_JIGONBR, 0, S2MPG10_IRQ_JIGONBR_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_ACOKBF, 0, S2MPG10_IRQ_ACOKBF_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_ACOKBR, 0, S2MPG10_IRQ_ACOKBR_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_PWRON1S, 0, S2MPG10_IRQ_PWRON1S_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_MRB, 0, S2MPG10_IRQ_MRB_MASK),
++
++	REGMAP_IRQ_REG(S2MPG10_IRQ_RTC60S, 1, S2MPG10_IRQ_RTC60S_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_RTCA1, 1, S2MPG10_IRQ_RTCA1_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_RTCA0, 1, S2MPG10_IRQ_RTCA0_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_RTC1S, 1, S2MPG10_IRQ_RTC1S_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_WTSR_COLDRST, 1, S2MPG10_IRQ_WTSR_COLDRST_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_WTSR, 1, S2MPG10_IRQ_WTSR_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_WRST, 1, S2MPG10_IRQ_WRST_MASK),
++	REGMAP_IRQ_REG(S2MPG10_IRQ_SMPL, 1, S2MPG10_IRQ_SMPL_MASK),
++};
++
+ static const struct regmap_irq s2mpg11_irqs[] = {
+ 	REGMAP_IRQ_REG(S2MPG11_COMMON_IRQ_PMIC, 0, S2MPG11_COMMON_INT_SRC_PMIC),
+ 	/* No documentation or other reference for remaining bits */
+@@ -325,6 +352,26 @@ static const struct regmap_irq_chip s2mpg10_irq_chip_pmic = {
+ 	.num_irqs = ARRAY_SIZE(s2mpg10_pmic_irqs),
+ };
+ 
++static int s2mpg14_irq_clear_vgpio(void *data)
++{
++	void __iomem *pend = data;
++
++	writel(readl(pend), pend);
++
++	return 0;
++}
++
++static const struct regmap_irq_chip s2mpg14_irq_chip_pmic = {
++	.name = "s2mpg14-pmic",
++	.domain_suffix = "pmic",
++	.status_base = S2MPG14_PMIC_INT1,
++	.mask_base = S2MPG14_PMIC_INT1M,
++	.num_regs = S2MPG14_PMIC_NUM_INT,
++	.irqs = s2mpg14_pmic_irqs,
++	.num_irqs = ARRAY_SIZE(s2mpg14_pmic_irqs),
++	.handle_pre_irq = s2mpg14_irq_clear_vgpio,
++};
++
+ static const struct regmap_irq_chip s2mpg11_irq_chip = {
+ 	.name = "s2mpg11",
+ 	.status_base = S2MPG11_COMMON_INT,
+@@ -457,16 +504,6 @@ static struct regmap_irq_chip_data *sec_irq_init_s2mpg1x(struct sec_pmic_dev *se
+ 		chained_irq_chip = &s2mpg11_irq_chip_pmic;
+ 		chained_pirq = S2MPG11_COMMON_IRQ_PMIC;
+ 		break;
+-	case S2MPG14:
+-		irq_chip = &s2mpg10_irq_chip;
+-		chained_irq_chip = &s2mpg10_irq_chip_pmic;
+-		chained_pirq = S2MPG10_COMMON_IRQ_PMIC;
+-		break;
+-	case S2MPG15:
+-		irq_chip = &s2mpg11_irq_chip;
+-		chained_irq_chip = &s2mpg11_irq_chip_pmic;
+-		chained_pirq = S2MPG11_COMMON_IRQ_PMIC;
+-		break;
+ 	default:
+ 		return dev_err_ptr_probe(sec_pmic->dev, -EINVAL, "Unsupported device type %d\n",
+ 					 sec_pmic->device_type);
+@@ -486,6 +523,54 @@ static struct regmap_irq_chip_data *sec_irq_init_s2mpg1x(struct sec_pmic_dev *se
+ 	return s2mpg1x_add_chained_pmic(sec_pmic, chained_pirq, irq_data, chained_irq_chip);
+ }
+ 
++/*
++ * The S2MPG14 has no interrupt wire. It sends in-band interrupts over I3C to the
++ * always-on block, which raises one SPI and latches it in the VGPIO2AP combiner
++ * until the pending bits are written back.
++ */
++#define ZUMA_VGPIO2AP_INTC0_IPEND	0x15090290
++
++static struct regmap_irq_chip_data *sec_irq_init_s2mpg14(struct sec_pmic_dev *sec_pmic)
++{
++	struct device *dev = sec_pmic->dev;
++	struct regmap_irq_chip_data *data;
++	struct regmap_irq_chip *chip;
++	struct regmap *common;
++	void __iomem *pend;
++	int i, ret;
++
++	common = dev_get_regmap(dev, "common");
++	if (!common)
++		return dev_err_ptr_probe(dev, -EINVAL, "No 'common' regmap\n");
++
++	chip = devm_kmemdup(dev, &s2mpg14_irq_chip_pmic, sizeof(*chip), GFP_KERNEL);
++	if (!chip)
++		return ERR_PTR(-ENOMEM);
++
++	pend = devm_ioremap(dev, ZUMA_VGPIO2AP_INTC0_IPEND, sizeof(u32));
++	if (!pend)
++		return ERR_PTR(-ENOMEM);
++	chip->irq_drv_data = pend;
++
++	for (i = 0; i < S2MPG14_PMIC_NUM_INT; i++) {
++		ret = regmap_write(sec_pmic->regmap_pmic, S2MPG14_PMIC_INT1M + i, 0xff);
++		if (ret)
++			return dev_err_ptr_probe(dev, ret, "Failed to mask interrupts\n");
++	}
++
++	/* Only the PMIC block may raise an in-band interrupt; the meter has no user */
++	ret = regmap_write(common, S2MPG14_COMMON_IBIM1, (u8)~S2MPG14_COMMON_INT_SRC_PMIC);
++	if (ret)
++		return dev_err_ptr_probe(dev, ret, "Failed to unmask the PMIC block\n");
++
++	ret = devm_regmap_add_irq_chip(dev, sec_pmic->regmap_pmic, sec_pmic->irq, IRQF_ONESHOT, 0,
++				       chip, &data);
++	if (ret)
++		return dev_err_ptr_probe(dev, ret, "Failed to add %s IRQ chip\n", chip->name);
++
++	return data;
++}
++
+ struct regmap_irq_chip_data *sec_irq_init(struct sec_pmic_dev *sec_pmic)
+ {
+ 	struct regmap_irq_chip_data *sec_irq_chip_data;
+@@ -493,6 +578,11 @@ struct regmap_irq_chip_data *sec_irq_init(struct sec_pmic_dev *sec_pmic)
+ 	int ret;
+ 
+ 	switch (sec_pmic->device_type) {
++	case S2MPG14:
++		return sec_irq_init_s2mpg14(sec_pmic);
++	case S2MPG15:
++		/* Reports through the S2MPG14; none of its interrupts has a user */
++		return NULL;
+ 	case S5M8767X:
+ 		sec_irq_chip = &s5m8767_irq_chip;
+ 		break;
+@@ -503,8 +593,6 @@ struct regmap_irq_chip_data *sec_irq_init(struct sec_pmic_dev *sec_pmic)
+ 		break;
+ 	case S2MPG10:
+ 	case S2MPG11:
+-	case S2MPG14:
+-	case S2MPG15:
+ 		return sec_irq_init_s2mpg1x(sec_pmic);
+ 	case S2MPS11X:
+ 		sec_irq_chip = &s2mps11_irq_chip;
+diff --git a/include/linux/mfd/samsung/s2mpg14.h b/include/linux/mfd/samsung/s2mpg14.h
+index bc0d908d8..860732671 100644
+--- a/include/linux/mfd/samsung/s2mpg14.h
++++ b/include/linux/mfd/samsung/s2mpg14.h
+@@ -32,6 +32,8 @@ enum s2mpg14_common_reg {
+ #define S2MPG14_COMMON_IBI0_PMIC_M    BIT(0)
+ #define S2MPG14_COMMON_IBI0_PMIC_S    BIT(1)
+ 
++#define S2MPG14_PMIC_NUM_INT          5
++
+ /* PMIC registers (type 0x100) */
+ enum s2mpg14_pmic_reg {
+ 	S2MPG14_PMIC_INT1 = 0x0,

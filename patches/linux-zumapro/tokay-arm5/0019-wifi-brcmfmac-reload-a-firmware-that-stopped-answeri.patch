@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Fri, 25 Dec 2026 09:58:34 -0500
+Subject: [PATCH] wifi: brcmfmac: reload a firmware that stopped answering
+
+After a resume the BCM4390 firmware sometimes never answers again (3 times in
+about 500 sleeps). Nothing reported that: each command ran into its 2 s
+timeout, then the control ring was full, every further suspend failed with
+-EIO for want of the D3 acknowledge, and the interface stayed off the network
+until the next restart.
+
+Take three commands in a row without an answer, or a missing D3 acknowledge,
+as a dead firmware and run the reload that a reported crash gets. The reload
+runs on a freezable queue and a suspend is refused while it is under way.
+---
+ .../broadcom/brcm80211/brcmfmac/bus.h         |  3 +++
+ .../broadcom/brcm80211/brcmfmac/core.c        | 21 ++++++++++++++++++-
+ .../broadcom/brcm80211/brcmfmac/msgbuf.c      |  5 +++++
+ .../broadcom/brcm80211/brcmfmac/pcie.c        |  6 ++++++
+ 4 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h
+index e661168db..d4a41aae0 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h
+@@ -186,6 +186,7 @@ struct brcmf_bus {
+ 	bool always_use_fws_queue;
+ 	bool wowl_supported;
+ 	bool removing;		/* device removal in progress; quiesce async work */
++	bool resetting;		/* firmware reload in progress */
+ 	struct mutex bus_reset_lock;
+ 
+ 	const struct brcmf_bus_ops *ops;
+@@ -328,6 +329,8 @@ void brcmf_dev_reset(struct device *dev);
+ void brcmf_dev_coredump(struct device *dev);
+ /* Indication that firmware has halted or crashed */
+ void brcmf_fw_crashed(struct device *dev);
++/* The firmware stopped answering: reload it. Safe under any lock. */
++void brcmf_fw_unresponsive(struct device *dev);
+ 
+ /* Configure the "global" bus state used by upper layers */
+ void brcmf_bus_change_state(struct brcmf_bus *bus, enum brcmf_bus_state state);
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+index 9dd9c3c1a..93590f885 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+@@ -1213,7 +1213,7 @@ static void brcmf_bus_schedule_reset(struct brcmf_bus *bus_if)
+ {
+ 	mutex_lock(&bus_if->bus_reset_lock);
+ 	if (bus_if->drvr && bus_if->drvr->bus_reset.func && !bus_if->removing)
+-		schedule_work(&bus_if->drvr->bus_reset);
++		queue_work(system_freezable_wq, &bus_if->drvr->bus_reset);
+ 	mutex_unlock(&bus_if->bus_reset_lock);
+ }
+ 
+@@ -1509,6 +1509,25 @@ void brcmf_fw_crashed(struct device *dev)
+ 	brcmf_bus_schedule_reset(bus_if);
+ }
+ 
++/*
++ * The reset lock is only tried: whoever holds it either arms the reset or
++ * removes the device, and removal waits for a work that may need the lock of
++ * the caller (rtnl).
++ */
++void brcmf_fw_unresponsive(struct device *dev)
++{
++	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
++
++	if (!bus_if || !mutex_trylock(&bus_if->bus_reset_lock))
++		return;
++
++	if (bus_if->drvr && bus_if->drvr->bus_reset.func &&
++	    !bus_if->removing && !bus_if->resetting &&
++	    queue_work(system_freezable_wq, &bus_if->drvr->bus_reset))
++		dev_warn(dev, "firmware does not answer, reloading it\n");
++	mutex_unlock(&bus_if->bus_reset_lock);
++}
++
+ void brcmf_detach(struct device *dev)
+ {
+ 	s32 i;
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+index dcffc452c..e94a47f28 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+@@ -33,6 +33,7 @@ MODULE_PARM_DESC(rxbufpost_max,
+ 		 "Cap on posted RX buffers (0=firmware default). Lower frees the dongle lbuf pool under sustained RX.");
+ 
+ #define MSGBUF_IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
++#define MSGBUF_IOCTL_MAX_TIMEOUTS		3
+ 
+ #define MSGBUF_TYPE_GEN_STATUS			0x1
+ #define MSGBUF_TYPE_RING_STATUS			0x2
+@@ -316,6 +317,7 @@ struct brcmf_msgbuf {
+ 	u32 reqid;
+ 	wait_queue_head_t ioctl_resp_wait;
+ 	bool ctl_completed;
++	unsigned int ctl_timeouts;	/* in a row */
+ 
+ 	struct brcmf_msgbuf_pktids *tx_pktids;
+ 	struct brcmf_msgbuf_pktids *rx_pktids;
+@@ -578,8 +580,11 @@ static int brcmf_msgbuf_query_dcmd(struct brcmf_pub *drvr, int ifidx,
+ 	timeout = brcmf_msgbuf_ioctl_resp_wait(msgbuf);
+ 	if (!timeout) {
+ 		bphy_err(drvr, "Timeout on response for query command\n");
++		if (++msgbuf->ctl_timeouts >= MSGBUF_IOCTL_MAX_TIMEOUTS)
++			brcmf_fw_unresponsive(drvr->bus_if->dev);
+ 		return -EIO;
+ 	}
++	msgbuf->ctl_timeouts = 0;
+ 
+ 	skb = brcmf_msgbuf_get_pktid(msgbuf->drvr->bus_if->dev,
+ 				     msgbuf->rx_pktids,
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+index 700675d66..9b0ad6a20 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -2231,6 +2231,7 @@ static int brcmf_pcie_reset(struct device *dev)
+ 	struct brcmf_fw_request *fwreq;
+ 	int err;
+ 
++	bus_if->resetting = true;
+ 	brcmf_pcie_intr_disable(devinfo);
+ 	/* intr_disable stops new interrupts but not an in-flight threaded-IRQ RX
+ 	 * handler; wait for it so brcmf_detach -> brcmf_net_detach can tear down
+@@ -3785,6 +3786,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 	dev_info(dev, "firmware bring-up complete after %u reload(s)\n",
+ 		 devinfo->setup_attempt);
+ 	devinfo->setup_attempt = 0;
++	bus->resetting = false;
+ 
+ 	return;
+ 
+@@ -4323,6 +4325,9 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
+ 	bus = dev_get_drvdata(dev);
+ 	devinfo = bus->bus_priv.pcie->devinfo;
+ 
++	if (bus->resetting)
++		return -EBUSY;
++
+ 	brcmf_pcie_fwcon_timer(devinfo, false);
+ 	brcmf_bus_change_state(bus, BRCMF_BUS_DOWN);
+ 
+@@ -4334,6 +4339,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
+ 	if (!devinfo->mbdata_completed) {
+ 		brcmf_err(bus, "Timeout on response for entering D3 substate\n");
+ 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
++		brcmf_fw_unresponsive(dev);
+ 		return -EIO;
+ 	}
+ 
+-- 
+2.55.0
+

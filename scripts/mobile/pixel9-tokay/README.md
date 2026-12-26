@@ -159,3 +159,43 @@ Tests: `CONFIG_BATTERY_MAX77779_KUNIT_TEST` (a register model of the gauge).
 - System suspend: the six fixes of `luma/comet-sleep` (PCIe links, USB PHY, power domains, charger poll, watchdog).
   Suspend itself is still masked on the command line.
 - Modem: a crashed CP goes offline and is reported instead of being nudged for two minutes.
+
+## arm5
+
+`build-tokay-arm5-dev.sh` = arm4 on kernel branch `luma/tokay-arm5` (`luma/tokay-arm4` + `patches/linux-zumapro/tokay-arm5`),
+without the sleep masks. Suspend-to-idle only; "deep" hangs, the PMU sleep setup is missing.
+
+- Alarms: the main PMIC is an S2MPG14 on SPI 74 with its own register map; before, no RTC alarm fired. The clock is
+  written back to the PMIC.
+- Sleep: the modem driver rang a doorbell on the PCIe link after the root complex had powered its PHY off (hard lockup
+  in `s5xxx_suspend_noirq`). It now suspends before the root complex and parks the link itself, and the PCI core keeps
+  its hands off the parked endpoint. UFS goes to level 5, its link did not leave hibern8.
+- Sleep that a wakeup aborts with the screen dark (patch 0020): the S2MPU driver wrote to the DPU's unit without power
+  in `resume_early`, which stops the SoC until the watchdog. The modem wakes the system often in the first minutes.
+- Wi-Fi (patches 0018, 0019, 0021): after about one resume in 150 the firmware never answers again. The driver now takes
+  three commands without an answer, or a missing D3 acknowledge, as a dead firmware and reloads it. Test: clear the
+  chip's bus master bit for 9 s; back online 27 s later.
+- X4 (patch 0022): the device tree leaves everything above 2.363 GHz to `cpufreq/boost`, which is off. The tmpfiles cap
+  comes 11 s into the start, and a warm phone reached the 115 C trip before it.
+- `system/luma-tokay-sleep-guard.sh`: two failed wakes in a row and the next boot keeps sleep off and says so.
+- Vibration: CS40L26A at 0x43 on `hsi2c_9`. The driver does not run the motor without the protection (`svc`) and
+  limiter (`dvl`) tuning. The initramfs carries `cs40l26.wmfw`, `cs40l26.bin`, `cs40l26-svc.bin` and `cs40l26-dvl.bin`
+  in `usr/lib/firmware`, taken from this phone's own vendor image: Comet's `.bin` files are tuned for another motor.
+  `luma-tokay-haptics.sh` reads the factory calibration from persist (read only) and hands it to the driver;
+  `google,tokay.json` is feedbackd's theme for this phone.
+- `luma-tokay-sleep-guard.sh enter`: a line that never registered on this phone does not wake it (the modem retries every
+  5 to 15 s); its radio stays on for emergency calls. Needs patch 0015.
+- Panel (patch 0016): sleep-in at screen-off, 118 to 5 mW on its rail; needs two frames of patience before it.
+- `luma-tokay-after-sleep.sh`: the AoC forgets its sensor clients in system sleep; the two sensor modules are loaded again.
+- `luma-tokay-usb-power.sh`: the USB-C port powers accessories it can see on the bus, not a switched-off laptop.
+- A panic restarts the installed OS (`luma.diag_panic=0`) and a hard hang is ended by the 60 s watchdog; both used to wait
+  in fastboot or forever.
+
+### Slots
+
+The first bootloader stage picks the slot from the UFS boot LUN (`bBootLunEn`, 1 = A, 2 = B) and moves the `active` bit
+in devinfo to match; writing devinfo alone switches nothing. A slot that is not marked successful has its `retry_count`
+taken down before each boot. At zero the bootloader goes back to the other slot if that one is marked successful (boot
+LUN included), else to fastboot. One try of a new image without a computer: write it to the other `boot_x`, set that
+slot to retry 1 and not successful, switch the boot LUN, restart. `/var/lib/luma-tokay/slot-hold` keeps hook 78 from
+marking the slot good while it is on trial.

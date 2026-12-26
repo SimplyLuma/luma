@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 9: start the vibration motor when its firmware was missed at boot
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/var/lib/luma-tokay/haptics-retry.sh
+
+[Install]
+WantedBy=multi-user.target

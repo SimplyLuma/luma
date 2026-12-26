@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:34:20 -0500
+Subject: [PATCH 13/13] mfd: cs40l50: read the protection status from its X
+ memory controls
+
+---
+ drivers/mfd/cs40l50-core.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mfd/cs40l50-core.c b/drivers/mfd/cs40l50-core.c
+index 7a3e63987..33cc3cf78 100644
+--- a/drivers/mfd/cs40l50-core.c
++++ b/drivers/mfd/cs40l50-core.c
+@@ -884,9 +884,9 @@ static int cs40l26_cal_config(struct cs40l50 *cs40l50)
+ 			return ret;
+ 	}
+ 
+-	ret = cs40l50_ctl_reg(cs40l50, "RE_EST_STATUS", CS40L26_SVC_ALGO, &cs40l50->svc_re_reg);
++	ret = cs40l50_ctl_reg(cs40l50, "XM_RE_EST_STATUS", CS40L26_SVC_ALGO, &cs40l50->svc_re_reg);
+ 	if (!ret)
+-		ret = cs40l50_ctl_reg(cs40l50, "ERROR_STATUS", CS40L26_SVC_ALGO,
++		ret = cs40l50_ctl_reg(cs40l50, "XM_ERROR_STATUS", CS40L26_SVC_ALGO,
+ 				      &cs40l50->svc_err_reg);
+ 	if (ret)
+ 		return ret;

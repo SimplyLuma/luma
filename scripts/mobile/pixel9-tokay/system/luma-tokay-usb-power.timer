@@ -1,0 +1,6 @@
+[Unit]
+Description=Pixel 9: look at the USB-C port again
+
+[Timer]
+OnBootSec=90
+OnUnitInactiveSec=10min

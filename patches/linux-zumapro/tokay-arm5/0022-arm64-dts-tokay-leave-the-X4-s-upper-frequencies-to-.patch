@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Fri, 25 Dec 2026 17:59:53 -0500
+Subject: [PATCH] arm64: dts: tokay: leave the X4's upper frequencies to boost
+
+At 3.1 GHz one busy thread takes the X4 from 50 to 95 C within 0.2 s. User
+space limits it to 2.363 GHz, but only 11 s into the start, and two starts
+in a row of a warm phone ended before that with "big-thermal: critical
+temperature reached": without a charger the phone stays off. Mark the
+operating points above 2.363 GHz as turbo, so that the limit holds from the
+first moment.
+---
+ .../boot/dts/exynos/google/zumapro-tokay.dts  | 39 +++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+index 9f4b9e460..25ab1bdeb 100644
+--- a/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
++++ b/arch/arm64/boot/dts/exynos/google/zumapro-tokay.dts
+@@ -45,6 +45,45 @@ &spitouch {
+ 	panel = <&panel0>;
+ };
+ 
++/*
++ * One busy thread takes the X4 from 50 to 95 C within 0.2 s at 3.1 GHz. A
++ * start of a warm phone ran into the 115 C trip that way, before user space
++ * could set a limit. 2.363 GHz stays below 85 C; leave the rest to boost.
++ */
++&cpucl2_opp_table {
++	opp-2499000000 {
++		turbo-mode;
++	};
++
++	opp-2687000000 {
++		turbo-mode;
++	};
++
++	opp-2802000000 {
++		turbo-mode;
++	};
++
++	opp-2914000000 {
++		turbo-mode;
++	};
++
++	opp-2943000000 {
++		turbo-mode;
++	};
++
++	opp-2970000000 {
++		turbo-mode;
++	};
++
++	opp-3015000000 {
++		turbo-mode;
++	};
++
++	opp-3105000000 {
++		turbo-mode;
++	};
++};
++
+ &cs35l41_l {
+ 	cirrus,subsystem-id = "tokay";
+ };
+-- 
+2.55.0
+

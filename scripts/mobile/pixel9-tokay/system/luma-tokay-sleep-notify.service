@@ -1,0 +1,9 @@
+[Unit]
+Description=Pixel 9: say that sleep is off
+After=display-manager.service
+ConditionPathExists=/run/luma-tokay-sleep-off
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 40
+ExecStart=/var/lib/luma-tokay/sleep-guard.sh notify

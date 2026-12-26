@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: luma <luma@luma.invalid>
+Date: Thu, 24 Dec 2026 01:18:17 -0500
+Subject: [PATCH 12/13] Input: cs40l50: play sine effects outside the motor's
+ band at resonance
+
+---
+ drivers/input/misc/cs40l50-vibra.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/misc/cs40l50-vibra.c b/drivers/input/misc/cs40l50-vibra.c
+index 121031c41..1df5a6069 100644
+--- a/drivers/input/misc/cs40l50-vibra.c
++++ b/drivers/input/misc/cs40l50-vibra.c
+@@ -468,9 +468,9 @@ static int cs40l50_buzz_params(struct cs40l50_vibra *vib, struct ff_effect *effe
+ 		break;
+ 	case FF_PERIODIC:
+ 		level = abs(effect->u.periodic.magnitude) >> 7;
+-		period = clamp_t(unsigned int, effect->u.periodic.period,
+-				 CS40L26_BUZZ_PERIOD_MIN_MS, CS40L26_BUZZ_PERIOD_MAX_MS);
+-		if (effect->u.periodic.period)
++		/* Periods the motor cannot follow play at resonance */
++		period = effect->u.periodic.period;
++		if (period >= CS40L26_BUZZ_PERIOD_MIN_MS && period <= CS40L26_BUZZ_PERIOD_MAX_MS)
+ 			work_data->buzz_freq = 1000 / period;
+ 		break;
+ 	default:
