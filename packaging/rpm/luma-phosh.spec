@@ -2,7 +2,7 @@
 
 Name:           luma-phosh
 Version:        0.55.0
-Release:        1.luma.60%{?dist}
+Release:        1.luma.61%{?dist}
 Summary:        Luma native handheld renderer based on Phosh
 License:        GPL-3.0-or-later
 URL:            https://gitlab.gnome.org/World/Phosh/phosh
