@@ -11,7 +11,10 @@ def go(app):
     w = Gtk.ApplicationWindow(application=app, title="Ask", default_width=640, default_height=360); w.set_child(Gtk.Label(label="s a o f"))
     bus, n, handle = Gio.bus_get_sync(Gio.BusType.SESSION), [0], [""]
     def token(): n[0] += 1; return S("s", f"t{n[0]}")
-    def call(iface, method, args, fds=None): bus.call_with_unix_fd_list("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal." + iface, method, args, None, 0, -1, fds, None, None)
+    def said(b, r, method):
+        try: print(method, b.call_with_unix_fd_list_finish(r)[0], flush=True)
+        except GLib.Error as e: print(method, e.message, flush=True)
+    def call(iface, method, args, fds=None): bus.call_with_unix_fd_list("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal." + iface, method, args, None, 0, -1, fds, None, said, method)
     def answer(b, sender, path, iface, sig, args):
         r = args.unpack()[1]
         if "session_handle" in r:

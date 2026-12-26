@@ -221,6 +221,8 @@ def ends():
             name = f"{how}{extra and ' with a ' + extra}"
             if how == "part" and extra not in ("dialog", "second") or how == "closed there" and extra == "dialog": continue
             w = app("One", extra, quiet=True); time.sleep(1.2)
+            # What it opens by itself has to be there before it is counted: on a busy server that takes longer.
+            want = 2 if extra in ("dialog", "second") else 1; until(f"{name}: all its windows", lambda: any(r.startswith("org.projectluma.RigOne") and r.endswith(f" {want}") for r in running()), quiet=True)
             before = [r for r in running() if "RigOne" in r]
             borrow(w); until(f"{name}: on the surface", lambda: shown("One"), quiet=True); time.sleep(.8)
             if extra == "dialog": until(f"{name}: the dialog too", lambda: any(x["title"] == "A question" for x in rows("surface")), quiet=True)
