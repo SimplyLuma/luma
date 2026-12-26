@@ -930,7 +930,6 @@ class PhoneWindow(AppWindow):
                 self._open_connect()
             return True
         readiness.connect("activate-link", open_connect)
-        page.append(readiness)
         failure = named(label("", "body", weight=600, wrap=True, margin_top=14,
                               justify=Gtk.Justification.CENTER), "pn-emergency-failed")
         page.append(failure)
@@ -963,8 +962,13 @@ class PhoneWindow(AppWindow):
             if failed:
                 failure.set_label(self.failed_emergency[1])
             failure.set_visible(failed)
-            readiness.set_visible(not failed and not self.fixture and not self.capability.available
-                                  and self.capability.no_modem)
+            # On the page only while it's needed, above the failure's place.
+            unpaired = (not failed and not self.fixture and not self.capability.available
+                        and self.capability.no_modem)
+            if unpaired and readiness.get_parent() is None:
+                page.insert_child_after(readiness, failure.get_prev_sibling())
+            elif not unpaired and readiness.get_parent() is not None:
+                page.remove(readiness)
 
         # A screen too low for five rows (the Titan, a phone on its side): the actions stand beside the
         # keys, delete next to 3 and the call key next to #, so that all of it fits above the bar with
