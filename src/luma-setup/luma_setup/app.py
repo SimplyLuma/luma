@@ -87,6 +87,9 @@ class SetupApplication(Adw.Application):
         trace("startup: lumaui")
         from .sheet import load_style
         load_style()
+        if self.frame is None:   # the cover has the text size of the frame it draws again
+            from .textsize import follow_setting
+            self.text_setting = follow_setting()
         trace("startup: style")
         # A field keeps what is in it when it takes the focus; nothing is selected for the person.
         Gtk.Settings.get_default().props.gtk_entry_select_on_focus = False
