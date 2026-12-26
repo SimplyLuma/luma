@@ -3827,12 +3827,12 @@ msgid "last in %B %-d"
 msgstr "ostatnio %-d %B"
 
 #: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:759
 msgid "Administrator"
 msgstr "Administrator"
 
 #: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:759
 msgctxt "Account type"
 msgid "Standard"
 msgstr "Standardowe"
@@ -3946,7 +3946,7 @@ msgstr "Konto zostanie usunięte. Pliki tej osoby zostaną w folderze /home, chy
 msgid "Password reset for %s…"
 msgstr "Resetowanie hasła: %s…"
 
-#: shell/cc-luma-view-system.c:759
+#: shell/cc-luma-view-system.c:757
 #, c-format
 msgctxt "User"
 msgid "Remove %s"
@@ -3956,11 +3956,11 @@ msgstr "Usuń użytkownika %s"
 msgid "They choose a new one at their next sign-in"
 msgstr "Nowe wybierze przy następnym logowaniu"
 
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:760
 msgid "Administrator account"
 msgstr "Konto administratora"
 
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:760
 msgid "Standard account"
 msgstr "Konto standardowe"
 
@@ -4145,3 +4145,17 @@ msgstr "Jak często"
 #: shell/cc-luma-view-people.c:387
 msgid "Sound when a break ends"
 msgstr "Dźwięk na koniec przerwy"
+
+#: shell/cc-luma-view-system.c:757
+#, c-format
+msgid "Reset the password for %s?"
+msgstr "Zresetować hasło użytkownika %s?"
+
+#: shell/cc-luma-view-system.c:759
+msgid "Their old password stops working. Until they sign in and choose a new one, anyone at this computer could choose it."
+msgstr "Dotychczasowe hasło przestanie działać. Dopóki ta osoba nie zaloguje się i nie wybierze nowego, może je wybrać każdy, kto ma dostęp do tego komputera."
+
+#: shell/cc-luma-view-system.c:760
+msgctxt "Password"
+msgid "Reset"
+msgstr "Zresetuj"
