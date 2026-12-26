@@ -1,0 +1,118 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Fri, 25 Dec 2026 21:00:00 -0600
+Subject: [PATCH] view: the keyboard doesn't change a window's scale
+
+With scale-to-fit every window was measured against the area above the on
+screen keyboard: an app that needs more height than that shrank, down to half
+its size, each time somebody typed. Measure against the display without the
+keyboard, so a window keeps its size and is covered as before.
+
+A maximized window that names no minimum size can take any size, but was
+measured by the size it had. It shrank when the keyboard opened or the phone
+was turned, and stayed small.
+
+diff --git a/src/layer-shell.c b/src/layer-shell.c
+--- a/src/layer-shell.c
++++ b/src/layer-shell.c
+@@ -254,6 +254,35 @@ phoc_layer_shell_find_osk (PhocOutput *output)
+ }
+ 
+ 
++/**
++ * phoc_layer_shell_get_osk_height:
++ * @output: An output
++ *
++ * Get the height the on screen keyboard currently takes from the
++ * output's usable area.
++ *
++ * Returns: The height, 0 without a visible keyboard
++ */
++int
++phoc_layer_shell_get_osk_height (PhocOutput *output)
++{
++  const uint32_t bottom = (ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
++                           ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
++                           ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
++  PhocLayerSurface *osk = phoc_layer_shell_find_osk (output);
++  struct wlr_layer_surface_v1_state *state;
++
++  if (!osk || !osk->layer_surface->surface->mapped)
++    return 0;
++
++  state = &osk->layer_surface->current;
++  if ((state->anchor & bottom) != bottom || state->exclusive_zone <= 0)
++    return 0;
++
++  return MAX (state->exclusive_zone + state->margin.bottom, 0);
++}
++
++
+ static gboolean
+ view_arrange_iter (PhocDesktop *desktop, PhocView *view, gpointer unused)
+ {
+diff --git a/src/layer-shell.h b/src/layer-shell.h
+--- a/src/layer-shell.h
++++ b/src/layer-shell.h
+@@ -22,6 +22,7 @@ void                    phoc_layer_shell_update_focus            (void);
+ void                    phoc_layer_shell_update_osk              (PhocOutput *output,
+                                                                   gboolean    arrange);
+ PhocLayerSurface *      phoc_layer_shell_find_osk                (PhocOutput *output);
++int                     phoc_layer_shell_get_osk_height          (PhocOutput *output);
+ 
+ void                    phoc_handle_layer_shell_surface          (struct wl_listener *listener,
+                                                                   void       *data);
+diff --git a/src/view.c b/src/view.c
+--- a/src/view.c
++++ b/src/view.c
+@@ -17,6 +17,7 @@
+ #include "timed-animation.h"
+ #include "view-child-private.h"
+ #include "view-private.h"
++#include "layer-shell.h"
+ #include "xdg-toplevel.h"
+ #include "workspace.h"
+ 
+@@ -832,13 +833,15 @@ phoc_view_get_maximized_box (PhocView *self, PhocOutput *output, struct wlr_box
+ }
+ 
+ 
+-/* The scale at which the view fits the output's usable area, at most 1.0 */
++/* The scale at which the view fits the output's usable area, at most 1.0.
++ * The on screen keyboard isn't taken into account: it comes and goes, and a
++ * view that changed its size each time would be worse than one it covers. */
+ static float
+ view_get_scale_for_output (PhocView *self, PhocOutput *output)
+ {
+   PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
+   PhocViewPrivate *priv = phoc_view_get_instance_private (self);
+-  int width = self->box.width, height = self->box.height;
++  int width = self->box.width, height = self->box.height, usable_height;
+   float scale;
+ 
+   if (!priv->scale_to_fit && !phoc_desktop_get_scale_to_fit (desktop))
+@@ -849,19 +852,14 @@ view_get_scale_for_output (PhocView *self, PhocOutput *output)
+ 
+   /* A maximized view takes the size it's given down to its minimum. Its
+    * current size already includes the scale that was used so far: going by
+-   * that a view could never grow back after rotation or on a larger output. */
+-  if (phoc_view_is_maximized (self) && PHOC_IS_XDG_TOPLEVEL (self)) {
+-    int min_width, min_height;
+-
+-    phoc_xdg_toplevel_get_min_size (PHOC_XDG_TOPLEVEL (self), &min_width, &min_height);
+-    if (min_width > 0 || min_height > 0) {
+-      width = min_width;
+-      height = min_height;
+-    }
+-  }
++   * that a view could never grow back after rotation or on a larger output.
++   * Without a minimum it fits everywhere. */
++  if (phoc_view_is_maximized (self) && PHOC_IS_XDG_TOPLEVEL (self))
++    phoc_xdg_toplevel_get_min_size (PHOC_XDG_TOPLEVEL (self), &width, &height);
+ 
++  usable_height = output->usable_area.height + phoc_layer_shell_get_osk_height (output);
+   scale = MIN (output->usable_area.width / (float)MAX (width, 1),
+-               output->usable_area.height / (float)MAX (height, 1));
++               usable_height / (float)MAX (height, 1));
+ 
+   /* Rather cut a hair off the edge than resample the whole view */
+   if (scale > 0.99f)
