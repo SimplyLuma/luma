@@ -16,6 +16,12 @@ draws the edge for that window and no other, and logs a process that only says s
 
 `Wake(session)` wakes the host and resumes; until then the cover says "Waking". `why` is a key of the session.
 
+**A question on the other computer.** `asking` is a key of a borrowed session: a permission, a password or "open with" waits for
+a person at the computer the app runs on. The tab opens and says so until the key is false again; nothing of the question is
+shown. Two sources: Mutter for questions that are windows (`asking` of `luma_borrow_window_v1`), the Shell there for its own
+dialogs with `Asking(window, asking)`: permissions, location, screen sharing, polkit, keyring. The last two may not know whose
+question it is; then every lent window says so.
+
 **Where a borrowed window is** the Shell says with `Placed(session, window, frame, area)`: a Wayland client cannot know its place,
 and the app's menus have to open to the free side. In the window's own coordinates the work area is `area` minus the frame's `x` and `y`.
 
