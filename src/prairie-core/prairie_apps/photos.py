@@ -38,6 +38,7 @@ from .photos_backend import APPLICATION_ID,IMAGE_SUFFIXES,VIDEO_SUFFIXES,PhotoLi
 from .photos_content import decode_photo,decode_face,decode_square,prepare_print_pdf,decode_export_photo,edited_photo_node
 from .photos_data import NAVIGATION,groups_for,memories_for,photo_count_label
 from .photos_state import PAGE_SIZE,PhotosState,source_from_environment
+from .photos_video import VideoDialog
 
 WIDGET_NAMES=('ph-sidebar','ph-island','ph-title','ph-body','ph-action-center','ph-corner',
               'ph-details','ph-editor','ph-image','ph-more','ph-import','ph-new-album')
@@ -1027,6 +1028,14 @@ class PhotosWindow(AppWindow):
         meta.add_css_class('ph-viewer-meta')
         meta.set_margin_top(3)
         titlebox.append(title); titlebox.append(meta); stage.add_overlay(titlebox)
+        # The filmstrip and the arrows lead to videos too: those play from here.
+        play=make_control(BarAction('play',tooltip='Play video',on_activate=self._play_shown_video))
+        play.set_name('ph-play-video')
+        play.add_css_class('ph-play')
+        play.set_size_request(64,64)
+        play.set_halign(Gtk.Align.CENTER);play.set_valign(Gtk.Align.CENTER)
+        kit.media_context(play)
+        stage.add_overlay(play);stage.play=play
         if not editing:
             # v71 phone: swipe to step, tap to hide all the chrome.
             drag=Gtk.GestureDrag()
@@ -1054,7 +1063,9 @@ class PhotosWindow(AppWindow):
         self.viewport.set_paintable(None)
         self.viewport.set_crop_editing(state.editing and state.edit_mode == 'crop',
             on_change=lambda rect: self._adjustment_changed('crop_rect', rect))
-        self._decode_into(record.path,self.viewport,2048,values=state.draft if state.editing else state.adjustments.get(record.id,{}))
+        stage.play.set_visible(getattr(record,'is_video',False))
+        if not getattr(record,'is_video',False):
+            self._decode_into(record.path,self.viewport,2048,values=state.draft if state.editing else state.adjustments.get(record.id,{}))
         if self._phone:
             self._title_island(record,labels)
         if state.editing:
@@ -1982,22 +1993,16 @@ class PhotosWindow(AppWindow):
         if self.state:self._resolve_pending_open()
 
     def _show_video(self,path):
-        dialog=Adw.Dialog(title=path.name,content_width=800,content_height=520)
-        stream=Gtk.MediaFile.new_for_filename(str(path))
-        video=Gtk.Video(media_stream=stream,autoplay=False)
-        view=Adw.ToolbarView(content=video)
-        view.add_top_bar(Adw.HeaderBar())
-        dialog.set_child(view)
-
+        dialog=VideoDialog(path)
         def closed(*_):
-            stream.pause()
-            video.set_media_stream(None)
-            stream.clear()
-            if self._video_dialog is dialog:
-                self._video_dialog=None
+            if self._video_dialog is dialog:self._video_dialog=None
         dialog.connect('closed',closed)
         self._video_dialog=dialog
         dialog.present(self)
+
+    def _play_shown_video(self):
+        record=self.state.current if self.state else None
+        if record:self._show_video(record.path)
 
     def _resolve_pending_open(self):
         path=self._pending_open_path

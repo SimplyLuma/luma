@@ -14,6 +14,7 @@
     "--share=ipc",
     "--socket=wayland",
     "--socket=fallback-x11",
+    "--socket=pulseaudio",
     "--device=dri",
     "--share=network",
     "--talk-name=org.projectluma.AppData1",
