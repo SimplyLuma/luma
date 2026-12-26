@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 17:54:54 -0600
+Date: Fri, 25 Dec 2026 18:07:17 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -37,7 +37,7 @@ counter or pointer that is zero without a borrowed window.
  src/meson.build                               |   13 +
  src/tests/borrow-tests.c                      |  267 +++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1575 ++++++++++++++++
+ src/tests/wayland-test-clients/borrow.c       | 1586 ++++++++++++++++
  src/tests/wayland-test-clients/meson.build    |    3 +
  .../wayland-test-client-utils.c               |   20 +-
  .../wayland-test-client-utils.h               |    1 +
@@ -51,7 +51,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-borrow-surface.h             |   50 +
  src/wayland/meta-borrow-text.c                |  415 +++++
  src/wayland/meta-borrow-text.h                |   49 +
- src/wayland/meta-borrow.c                     | 1180 ++++++++++++
+ src/wayland/meta-borrow.c                     | 1215 +++++++++++++
  src/wayland/meta-borrow.h                     |  123 ++
  src/wayland/meta-wayland-activation.c         |   22 +
  .../meta-wayland-color-representation.c       |   18 +
@@ -85,7 +85,7 @@ counter or pointer that is zero without a borrowed window.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 56 files changed, 7690 insertions(+), 23 deletions(-)
+ 56 files changed, 7736 insertions(+), 23 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-pen.c
@@ -592,10 +592,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..6b71cfc
+index 0000000..67fb877
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1575 @@
+@@ -0,0 +1,1586 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -2139,16 +2139,27 @@ index 0000000..6b71cfc
 +  WAIT (app_surface->preferred_buffer_scale == 1);
 +  WAIT (app_screen->removed == 1);
 +  g_assert_true (app_surface->entered_output != app_screen->output);
++  settle ();
 +  test_driver_sync_point (other->test_driver, 5, NULL);
 +  wait_for_sync_event (other, 4);
 +
 +  taken_with_company (win);
++
++  /* Taken, given back and taken again at once. */
++  attach (500, 400);
++  luma_borrow_window_v1_give_back (win->window);
++  luma_borrow_output_v1_attach_window (output, id_hi, id_lo, 510, 410);
++  n_remotes = 0;
++  WAIT (n_remotes == 1 && remotes[0].width == 510);
++  luma_borrow_window_v1_give_back (win->window);
++  WAIT (app_surface->width == 300 && app_surface->height == 200);
 +
 +  /* luma-borrowd dies: nothing is lost. */
 +  attach (500, 400);
 +  wl_display_disconnect (borrowd->display);
 +  borrowd = other;
 +  WAIT (app_surface->width == 300 && app_surface->height == 200);
++  settle ();
 +  test_driver_sync_point (other->test_driver, 5, NULL);
 +  wait_for_sync_event (other, 5);
 +
@@ -6067,10 +6078,10 @@ index 0000000..885ff43
 +                              uint32_t        after);
 diff --git a/src/wayland/meta-borrow.c b/src/wayland/meta-borrow.c
 new file mode 100644
-index 0000000..dede7cd
+index 0000000..bf3e0a0
 --- /dev/null
 +++ b/src/wayland/meta-borrow.c
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1215 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -6554,6 +6565,32 @@ index 0000000..dede7cd
 +                                      meta_window_get_title (window) ?: "");
 +}
 +
++/* A window that was given back has the viewer's size until its client has drawn
++ * the old one. Taken again before that, it still belongs in the old place. */
++#define RETURN_KEY "meta-borrow-return"
++
++static void
++on_returned (MetaWindow *window)
++{
++  g_signal_handlers_disconnect_by_func (window, on_returned, NULL);
++  g_object_set_data (G_OBJECT (window), RETURN_KEY, NULL);
++}
++
++static void
++remember_return (MetaWindow         *window,
++                 const MtkRectangle *rect)
++{
++  MtkRectangle now;
++
++  meta_window_get_frame_rect (window, &now);
++  if (window->unmanaging ||
++      (now.width == rect->width && now.height == rect->height))
++    return;
++  g_object_set_data_full (G_OBJECT (window), RETURN_KEY,
++                          g_memdup2 (rect, sizeof *rect), g_free);
++  g_signal_connect (window, "size-changed", G_CALLBACK (on_returned), NULL);
++}
++
 +/* The window comes back to where it was. A window whose place is gone, because
 + * the monitor is, is placed by the constraints as for any other monitor change. */
 +static void
@@ -6603,6 +6640,7 @@ index 0000000..dede7cd
 +                                        META_PLACE_FLAG_NONE,
 +                                        rect, NULL);
 +      meta_wayland_surface_update_outputs (surface);
++      remember_return (window, &rect);
 +    }
 +}
 +
@@ -6714,6 +6752,7 @@ index 0000000..dede7cd
 +{
 +  MetaBorrowWindow *bw = g_new0 (MetaBorrowWindow, 1);
 +  int pixel_scale = meta_window_wayland_get_geometry_scale (window);
++  const MtkRectangle *returning;
 +
 +  bw->output = output;
 +  bw->window = window;
@@ -6723,6 +6762,12 @@ index 0000000..dede7cd
 +    ? LUMA_BORROW_WINDOW_V1_STATE_ACTIVATED : 0;
 +  bw->work_area = (MtkRectangle) { -8192, -8192, 16384, 16384 };
 +  meta_window_get_frame_rect (window, &bw->saved_rect);
++  returning = g_object_get_data (G_OBJECT (window), RETURN_KEY);
++  if (returning)
++    {
++      bw->saved_rect = *returning;
++      on_returned (window);
++    }
 +  bw->surfaces = g_hash_table_new_full (NULL, NULL, NULL,
 +                                        (GDestroyNotify) meta_borrow_surface_free);
 +  bw->seen = g_hash_table_new (NULL, NULL);
@@ -6735,8 +6780,9 @@ index 0000000..dede7cd
 +  set_borrow (window, bw);
 +  if (pixel_scale != 1)
 +    {
-+      MtkRectangle rect = bw->saved_rect;
++      MtkRectangle rect;
 +
++      meta_window_get_frame_rect (window, &rect);
 +      update_geometry_scale (window);
 +      rect.width /= pixel_scale;
 +      rect.height /= pixel_scale;
