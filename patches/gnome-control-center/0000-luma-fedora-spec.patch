@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,185 @@
+@@ -28,14 +28,186 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -174,6 +174,7 @@
 +Patch1153:      0154-lumaui-notifications-search-translatable.patch
 +Patch1154:      0155-tests-live-services-on-a-busy-machine.patch
 +Patch1155:      0156-power-skip-inconsistent-discharge-estimates.patch
++Patch1156:      0157-settings-bind-typing-timings.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -187,7 +188,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +256,15 @@
+@@ -85,6 +257,15 @@
  %endif
  
  # Versioned library deps
@@ -203,7 +204,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +347,16 @@
+@@ -167,19 +348,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -228,7 +229,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +377,59 @@
+@@ -200,6 +378,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
