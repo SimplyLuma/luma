@@ -701,7 +701,20 @@ class PhoneWindow(AppWindow):
             return
         self._fill_results(text)
         if self.center.grown != "search":  # growing the same key again would fold it
+            entry = self.bar_search.entry
+            editing = entry is not None and entry.has_focus()
             self.center.grow("search", self.results)
+            if editing:
+                # The panel focuses its first action on idle. Keep typing in
+                # the search field without selecting the query on focus-in.
+                def restore_search():
+                    focus = self.get_focus()
+                    if (self.center.grown == "search" and entry is self.bar_search.entry
+                            and focus is not None and focus.is_ancestor(self.results)):
+                        entry.grab_focus_without_selecting()
+                    return GLib.SOURCE_REMOVE
+
+                GLib.idle_add(restore_search)
 
     def _fill_results(self, text):
         """The grown search panel: a typed number to call, then up to five people, each with Message, Video and Call."""

@@ -1,0 +1,170 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Filer: change only the number when a folder changes
+
+While files came and went, 0164 rebuilt the whole header up to ten times a
+second and copied the folder's file list each time. The breadcrumb was a
+different one every time, so a press on it could get lost during a download.
+
+Ask the model, which knows its size, at most five times a second, and change
+the label only when the number is another one. The model leaves out hidden
+files unless they are shown; the header counted them.
+
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -124,6 +124,7 @@ struct _NautilusWindow
+     GFile *search_origin;
+     GObject *location_model;
+     guint location_update_id;
++    GtkWidget *location_count;
+     GtkWidget *information_host;
+     LumaDetailsPane *information_pane;
+ 
+@@ -414,17 +415,55 @@ on_search_scope_changed (LumaModeSwitch *switcher,
+     }
+ }
+ 
++/* How long live changes are collected before the count is refreshed. */
++#define LOCATION_COUNT_INTERVAL 200
++
+ static void update_location_header (NautilusWindow *window);
++static void filer_update_title_island (NautilusWindow *window,
++                                       const char     *title,
++                                       const char     *count_meta,
++                                       gboolean        searching);
+ 
++/* The items the folder shows, without hidden files. The model knows how many
++ * there are; nothing is walked or read. */
++static guint
++location_item_count (NautilusViewModel *model)
++{
++    return nautilus_view_model_get_unfiltered_root_count (model);
++}
++
++/* Only the number: the breadcrumb next to it stays, or a press on it would
++ * get lost while files come and go. */
+ static gboolean
+ refresh_location_count (gpointer data)
+ {
+     NautilusWindow *window = NAUTILUS_WINDOW (data);
+ 
+     window->location_update_id = 0;
+-    if (window->active_slot != NULL)
++    if (window->active_slot == NULL || nautilus_window_slot_get_loading (window->active_slot))
++    {
++        /* The load completion handler counts. */
++        return G_SOURCE_REMOVE;
++    }
++
++    NautilusFilesView *view = nautilus_window_slot_get_current_view (window->active_slot);
++    NautilusViewModel *model = view != NULL ? nautilus_files_view_get_private_model (view) : NULL;
++
++    if (model == NULL || G_OBJECT (model) != window->location_model ||
++        nautilus_files_view_get_search_query (view) != NULL || window->location_count == NULL)
+     {
+         update_location_header (window);
++        return G_SOURCE_REMOVE;
++    }
++
++    guint count = location_item_count (model);
++    g_autofree char *count_meta = g_strdup_printf (ngettext ("%u item", "%u items", count), count);
++    if (g_strcmp0 (gtk_label_get_label (GTK_LABEL (window->location_count)), count_meta) != 0)
++    {
++        const char *title = nautilus_window_slot_get_title (window->active_slot);
++
++        gtk_label_set_label (GTK_LABEL (window->location_count), count_meta);
++        filer_update_title_island (window, title != NULL ? title : _("Files"), count_meta, FALSE);
+     }
+     return G_SOURCE_REMOVE;
+ }
+@@ -450,11 +489,11 @@ on_location_items_changed (GListModel     *model,
+     }
+ 
+     /* The load completion handler already counts the initial listing.
+-     * Coalesce live changes and skip reorders before walking it again. */
++     * Collect live changes, thousands of them included, and skip reorders. */
+     if (removed != added && !nautilus_window_slot_get_loading (window->active_slot) &&
+         window->location_update_id == 0)
+     {
+-        window->location_update_id = g_idle_add (refresh_location_count, window);
++        window->location_update_id = g_timeout_add (LOCATION_COUNT_INTERVAL, refresh_location_count, window);
+     }
+ }
+ 
+@@ -583,6 +622,7 @@ update_location_header (NautilusWindow *window)
+     gtk_label_set_label (GTK_LABEL (window->location_title),
+                          title != NULL ? title : _("Files"));
+     GtkWidget *child;
++    window->location_count = NULL;
+     while ((child = gtk_widget_get_first_child (window->location_meta)) != NULL)
+     {
+         gtk_box_remove (GTK_BOX (window->location_meta), child);
+@@ -616,6 +656,10 @@ update_location_header (NautilusWindow *window)
+     {
+         count = model != NULL ? g_list_model_get_n_items (G_LIST_MODEL (model)) : 0;
+     }
++    else if (model != NULL && !nautilus_window_slot_get_loading (window->active_slot))
++    {
++        count = location_item_count (model);
++    }
+     else if (listing != NULL && nautilus_directory_are_all_files_seen (listing))
+     {
+         g_autolist (NautilusFile) files = nautilus_directory_get_file_list (listing);
+@@ -667,6 +711,7 @@ update_location_header (NautilusWindow *window)
+     }
+     GtkWidget *count_label = gtk_label_new (count_meta);
+     gtk_widget_add_css_class (count_label, "filer-location-count");
++    window->location_count = count_label;
+     gtk_box_append (GTK_BOX (window->location_meta), count_label);
+     filer_update_title_island (window, title != NULL ? title : _("Files"), count_meta, FALSE);
+ }
+--- a/test/automated/test-properties-about.c
++++ b/test/automated/test-properties-about.c
+@@ -238,21 +238,48 @@ live_folder_count (void)
+     g_autoptr (GFile) folder = g_file_new_for_path (path);
+     NautilusWindow *window = nautilus_window_new ();
+ 
++    g_autofree char *hidden = g_build_filename (path, ".hidden", NULL);
++
+     g_assert_cmpint (g_mkdir_with_parents (first, 0700), ==, 0);
++    g_assert_cmpint (g_mkdir (hidden, 0700), ==, 0);
+     gtk_window_set_default_size (GTK_WINDOW (window), 432, 480);
+     gtk_window_present (GTK_WINDOW (window));
+     nautilus_window_open_location_full (window, folder, 0, NULL);
+     /* Let the initial load and its asynchronous count request settle. */
+     spin (600);
+     wait_for_folder_count (window, "1 item");
++    /* The header is updated in place, or a press on its breadcrumb gets lost. */
++    GtkWidget *count = find_css (GTK_WIDGET (window), "filer-location-count");
++    g_object_add_weak_pointer (G_OBJECT (count), (gpointer *) &count);
+     g_assert_cmpint (g_mkdir (second, 0700), ==, 0);
+     wait_for_folder_count (window, "2 items");
+     g_assert_cmpint (g_rmdir (second), ==, 0);
+     wait_for_folder_count (window, "1 item");
+ 
++    /* Many changes: the count is right once they stop. */
++    for (guint i = 0; i < 400; i++)
++    {
++        g_autofree char *name = g_strdup_printf ("%s/Part %u", path, i);
++        g_assert_cmpint (g_mkdir (name, 0700), ==, 0);
++        if (i % 40 == 0)
++        {
++            spin (30);
++        }
++    }
++    wait_for_folder_count (window, "401 items");
++    for (guint i = 0; i < 400; i++)
++    {
++        g_autofree char *name = g_strdup_printf ("%s/Part %u", path, i);
++        g_assert_cmpint (g_rmdir (name), ==, 0);
++    }
++    wait_for_folder_count (window, "1 item");
++    g_assert_nonnull (count);
++    g_object_remove_weak_pointer (G_OBJECT (count), (gpointer *) &count);
++
+     gtk_window_destroy (GTK_WINDOW (window));
+     spin (100);
+     g_assert_cmpint (g_rmdir (first), ==, 0);
++    g_assert_cmpint (g_rmdir (hidden), ==, 0);
+     g_assert_cmpint (g_rmdir (path), ==, 0);
+ }
+ 
