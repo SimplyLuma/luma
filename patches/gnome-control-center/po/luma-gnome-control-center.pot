@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 14:41-0600\n"
+"POT-Creation-Date: 2026-12-26 23:27+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -835,8 +835,8 @@ msgstr ""
 
 #: shell/cc-luma-live-app-options.c:232 shell/cc-luma-live-applications.c:494
 #: shell/cc-luma-live-datetime.c:169 shell/cc-luma-live-notifications.c:178
-#: shell/cc-luma-live-privacy.c:269 shell/cc-luma-live-users.c:473
-#: shell/cc-luma-live-wellbeing.c:212
+#: shell/cc-luma-live-privacy.c:269 shell/cc-luma-live-sharing.c:254
+#: shell/cc-luma-live-users.c:473 shell/cc-luma-live-wellbeing.c:212
 #, c-format
 msgid "%s can’t take that value"
 msgstr ""
@@ -1442,6 +1442,18 @@ msgstr ""
 msgid "Thunderbolt isn’t available"
 msgstr ""
 
+#: shell/cc-luma-live-sharing.c:224
+msgid "Sharing needs a network"
+msgstr ""
+
+#: shell/cc-luma-live-sharing.c:239
+msgid "The password rule is locked"
+msgstr ""
+
+#: shell/cc-luma-live-sharing.c:247
+msgid "Remote control is locked"
+msgstr ""
+
 #: shell/cc-luma-live-sound.c:362
 msgid "That sound isn’t playing now"
 msgstr ""
@@ -1503,12 +1515,20 @@ msgstr ""
 msgid "%s: not a Sync change"
 msgstr ""
 
-#: shell/cc-luma-live-users.c:191
-msgid "This change needs administrator permission"
+#: shell/cc-luma-live-system.c:249 shell/cc-luma-live-users.c:393
+msgid "Type a name"
 msgstr ""
 
-#: shell/cc-luma-live-users.c:393
-msgid "Type a name"
+#: shell/cc-luma-live-system.c:256
+msgid "Use 1 to 64 characters"
+msgstr ""
+
+#: shell/cc-luma-live-system.c:394
+msgid "Secure Shell permission was not granted"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:191
+msgid "This change needs administrator permission"
 msgstr ""
 
 #: shell/cc-luma-live-users.c:428
@@ -4740,7 +4760,7 @@ msgstr ""
 msgid "Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop."
 msgstr ""
 
-#: shell/cc-luma-view-sync.c:2519
+#: shell/cc-luma-view-sync.c:2519 shell/cc-luma-view-system.c:923
 msgid "On this network"
 msgstr ""
 
@@ -5269,6 +5289,127 @@ msgstr ""
 
 #: shell/cc-luma-view-system.c:817
 msgid "Choose whether their files stay"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:823 shell/cc-luma-view-system.c:935
+msgctxt "Secure Shell"
+msgid "Off"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:823
+msgid "Signing in from a terminal is allowed"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:825
+msgid "Sign in to this computer from a terminal elsewhere"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:828
+msgid "Connect with"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:916
+#, c-format
+msgid "Visible as “%s”"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:918 shell/cc-luma-window.c:45
+msgid "Sharing"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:920
+msgid "Computer name"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:920
+msgid "How it appears to other devices"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:926
+msgid "File sharing"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:926
+msgid "Your Public folder"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:927
+msgid "Ask for a password"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:930
+msgid "Media sharing"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:930
+msgid "Music, videos and photos, for TVs and speakers"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:934 shell/cc-luma-view-system.c:954
+msgctxt "Remote desktop"
+msgid "Off"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:934
+msgctxt "Remote desktop"
+msgid "On"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:934
+msgid "Remote desktop"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:934
+msgid "Use this computer from another one"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:935
+msgctxt "Secure Shell"
+msgid "On"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:935
+msgid "Sign in from a terminal"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:947
+msgid "Share this screen"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:948
+msgid "Sign in remotely"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:950
+msgid "Mode"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:954
+msgid "Others can see this screen"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:954
+msgid "Others can sign in remotely"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:960
+msgid "Desktop sharing"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:960
+msgid "Someone can see your screen while you’re signed in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:961
+msgid "Let them use the mouse and keyboard"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:964
+msgid "Remote sign-in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:964
+msgid "Sign in to this computer when nobody is using it"
 msgstr ""
 
 #: shell/cc-luma-view-system.c:1021
@@ -5925,10 +6066,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:29
 msgid "Home Screen"
-msgstr ""
-
-#: shell/cc-luma-window.c:45
-msgid "Sharing"
 msgstr ""
 
 #: shell/cc-luma-window.c:63
