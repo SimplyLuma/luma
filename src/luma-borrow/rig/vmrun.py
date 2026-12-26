@@ -222,7 +222,7 @@ def ends():
             if how == "part" and extra not in ("dialog", "second") or how == "closed there" and extra == "dialog": continue
             w = app("One", extra, quiet=True); time.sleep(1.2)
             # What it opens by itself has to be there before it is counted: on a busy server that takes longer.
-            want = 2 if extra in ("dialog", "second") else 1; until(f"{name}: all its windows", lambda: any(r.startswith("org.projectluma.RigOne") and r.endswith(f" {want}") for r in running()), quiet=True)
+            if extra in ("dialog", "second"): until(f"{name}: both its windows", lambda: "org.projectluma.RigOne.desktop 2" in running(), quiet=True)
             before = [r for r in running() if "RigOne" in r]
             borrow(w); until(f"{name}: on the surface", lambda: shown("One"), quiet=True); time.sleep(.8)
             if extra == "dialog": until(f"{name}: the dialog too", lambda: any(x["title"] == "A question" for x in rows("surface")), quiet=True)
@@ -264,7 +264,9 @@ def web():
     for name in BROWSERS: end(name)
     until("no browser runs", lambda: not any("P y=" in (w["title"] or "") for m in ("pc", "surface") for w in rows(m)))
     for name in os.environ.get("WEB", "epiphany,viola").split(","):
-        do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", *BROWSERS[name], "file:///run/user/1000/page/page.html")
+        # Firefox counts how often it was killed (end) and then asks whether to start in its troubleshoot mode.
+        if name == "firefox": do("pc", "sh", "-c", """rm -rf /var/tmp/rig/f; mkdir -p /var/tmp/rig/f; echo 'user_pref("toolkit.startup.max_resumed_crashes", -1); user_pref("browser.aboutwelcome.enabled", false); user_pref("browser.shell.checkDefaultBrowser", false); user_pref("datareporting.policy.dataSubmissionEnabled", false);' > /var/tmp/rig/f/user.js""")
+        do("pc", "systemd-run", "--user", "--collect", "-q", "--property=ExitType=cgroup", f"--unit=rig-{name}", *BROWSERS[name], "file:///run/user/1000/page/page.html")
         page = lambda m: next((w for w in rows(m) if "P y=" in (w["title"] or "") and (m == "pc" or w["tag"].startswith("borrow:"))), None)
         said = lambda: {k: v for k, v in re.findall(r"(\w)=(\S*)", (page("surface") or {"title": ""})["title"] or "")}
         w = until(f"{name} runs on the pc", lambda: page("pc"), 60); time.sleep(2)

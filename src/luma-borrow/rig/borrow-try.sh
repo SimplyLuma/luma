@@ -3,7 +3,7 @@
 #   sudo ./borrow-try.sh check      looks, changes nothing
 #   sudo ./borrow-try.sh install    the packages, then restart
 #   sudo ./borrow-try.sh verify     after the restart: is everything there and does the rest work as before
-#   sudo ./borrow-try.sh undo       before or after the restart: everything back, then restart
+#   sudo ./borrow-try.sh undo       before or after the restart: everything back; it says whether to restart and run it once more
 # It lies beside the RPMs, SHA256SUMS and made-for. "install" changes nothing before every check has passed.
 set -u
 H=$(cd "$(dirname "$0")" && pwd); STATE=/var/lib/luma-borrow-try
@@ -92,23 +92,39 @@ verify)
   [ $bad = 0 ] && say "Everything is there." || { say "Something is wrong. Back: sudo $H/borrow-try.sh undo"; exit 1; } ;;
 undo)
   [ -e "$STATE" ] || no "it isn't installed"; . "$STATE/state"
-  names=$(NEW); rep=() add=()
-  while read -r k n; do [ "$k" = r ] && rep+=("$n") || add+=("$n"); done < <(rpm-ostree status --json | N="$names" python3 -c "
+  [ "$(rpm-ostree status --json | python3 -c "import json,sys; print(json.load(sys.stdin).get('transaction') or '')")" = "" ] || no "a change to the system is running; wait for it, then run this again"
+  names=$(NEW)
+  # What of this is in the version that starts next: r replaced, a added.
+  left() { rpm-ostree status --json | N="$names" python3 -c "
 import json,os,re,sys
-b=json.load(sys.stdin)['deployments'][0]; names=os.environ['N'].split()
-loc=[re.sub(r'-[^-]+-[^-]+$','',p) for p in b.get('requested-local-packages',[])]
-for n in names: print('a' if n in loc else 'r', n)")
+d=json.load(sys.stdin)['deployments']; x=d[0] if '$1'=='next' else next(y for y in d if y['booted']); names=os.environ['N'].split()
+loc=[re.sub(r'-[^-]+-[^-]+$','',p) for p in x.get('requested-local-packages',[])]
+rep=[p[0][1] for p in x.get('base-local-replacements') or []]
+for n in names:
+    if n in loc: print('a', n)
+    elif n in rep: print('r', n)"; }
   rpm-ostree cleanup -p >/dev/null 2>&1
-  if J "sys.exit(0 if b['checksum']=='$deployment' else 1)"; then say "The version of before is running; the one with the packages is gone."; restart=no
-  else a=(); for n in "${add[@]}"; do a+=(--uninstall "$n"); done
-    rpm-ostree override reset "${rep[@]}" "${a[@]}" || { say "STOP: undo failed. The version of before is in the start menu, or: sudo rpm-ostree rollback"; exit 1; }; restart=yes; fi
+  if [ -n "$(left booted)" ]; then
+    # The key of this device, in the keyring of whoever is signed in.
+    loginctl list-sessions --no-legend | awk '{print $2}' | sort -u | while read -r uid; do [ "$uid" -ge 1000 ] 2>/dev/null && [ -S /run/user/$uid/bus ] || continue
+      U="runuser -u $(id -nu "$uid") -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+      $U systemctl --user stop luma-borrowd 2>/dev/null; timeout 5 $U secret-tool clear xdg:schema org.projectluma.Borrow.DeviceKey key borrow-transport 2>/dev/null; done
+    rep=() a=(); while read -r k n; do [ "$k" = r ] && rep+=("$n") || a+=(--uninstall "$n"); done < <(left booted)
+    rpm-ostree override reset "${rep[@]}" "${a[@]}" || { say "STOP: undo failed. The version of before is in the start menu, or: sudo rpm-ostree rollback"; exit 1; }
+  fi
   rm -f /etc/luma/features.d/borrow; [ "$features_dir" = yes ] || rmdir /etc/luma/features.d 2>/dev/null
-  [ "$pinned_before" = True ] || { i=$(J "print(next((n for n,x in enumerate(d) if x['checksum']=='$deployment'), -1))"); [ "$i" -lt 0 ] || ostree admin pin --unpin "$i" >/dev/null; }
-  # The key of this device, in the keyring of whoever is signed in.
-  loginctl list-sessions --no-legend | awk '{print $2}' | sort -u | while read -r uid; do [ "$uid" -ge 1000 ] 2>/dev/null && [ -S /run/user/$uid/bus ] || continue
-    U="runuser -u $(id -nu "$uid") -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
-    $U systemctl --user stop luma-borrowd 2>/dev/null; timeout 5 $U secret-tool clear xdg:schema org.projectluma.Borrow.DeviceKey key borrow-transport 2>/dev/null; done
   for h in $(getent passwd | awk -F: '$3>=1000 && $3<60000 {print $6}'); do rm -rf "$h/.local/state/luma-borrow"; done
-  rm -rf "$STATE"; [ $restart = no ] && say "Everything is as it was. No restart needed." || say "Done. Restart now." ;;
+  if [ -n "$(left booted)" ]; then say "Done. Restart now, then run this once more: it removes what can only go when it isn't running."; exit; fi
+  # The version of before runs: away with the one that has the packages, and with the second copy of what runs. Only
+  # those two, by number; what else is in the start menu isn't ours.
+  [ "$pinned_before" = True ] || J "[print(n) for n,x in enumerate(d) if x.get('pinned') and x['checksum']=='$deployment']" | while read -r i; do ostree admin pin --unpin "$i" >/dev/null; done
+  for _ in 1 2 3; do
+    i=$(N="$names" J "
+import os; names=set(os.environ['N'].split())
+ours=lambda x: any(p[0][1] in names for p in x.get('base-local-replacements') or []) and any(p.startswith('luma-borrow-') for p in x.get('requested-local-packages') or [])
+print(next((n for n,x in enumerate(d) if not x['booted'] and not x.get('pinned') and (ours(x) or x['checksum']=='$deployment')), ''))")
+    [ -n "$i" ] || break; ostree admin undeploy "$i" >/dev/null || break
+  done
+  rm -rf "$STATE"; say "Everything is as it was. No restart needed." ;;
 *) sed -n 2,8p "$0"; exit 2 ;;
 esac
