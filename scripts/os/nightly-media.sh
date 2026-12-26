@@ -36,6 +36,9 @@
 #        channels, the live Depot store, the install commands, Fedora cannot
 #        replace Luma packages), with no SELinux denials, plus verify-media.sh's
 #        own checks (release, remote, key, image contract);
+#      an x86_64 install beside another system, on one partition without a
+#        /boot of its own, in a BIOS VM (scripts/os/verify-beside-system.sh):
+#        Luma, its next update and the other system start;
 #      the previous verified medium, installed fresh, picks Nightly, receives
 #        this build as a delta from the real origin, boots it, rolls back and
 #        returns to Official;
@@ -315,6 +318,20 @@ set_status "interim=$([ "$interim" -eq 1 ] && echo true || echo false)"
   --expect-build-id "$build_id" "${expect_args[@]}" "${scope_args[@]}" >"$dir/verify-install.log" 2>&1 ||
   fail "a fresh install from the medium failed verification: $(failures_of "$dir/verify-install.log") (see verify-install.log)"
 step_done verify_install
+
+# Beside another system, on one partition without a /boot of its own, on a
+# computer that starts through BIOS: Luma, its next update and the other system
+# all have to start afterwards. The disk is removed at the end.
+if [ "$LUMA_OS_ARCH" = x86_64 ]; then
+  step verify_beside
+  beside_repo=$(luma_os_channel_repo "$channel")
+  [ -z "$candidate" ] || beside_repo="$LUMA_OS_ROOT/ostree/candidate-repo"
+  /usr/bin/bash "$luma_os_repo_root/scripts/os/verify-beside-system.sh" --iso "$iso" --repo "$beside_repo" --commit "$head" \
+    --work "$LUMA_OS_ROOT/vm/beside-$build_id" >"$dir/verify-beside.log" 2>&1 ||
+    fail "an install beside another system without a separate /boot failed: $(failures_of "$dir/verify-beside.log") (see verify-beside.log)"
+  rm -rf "$LUMA_OS_ROOT/vm/beside-$build_id"
+  step_done verify_beside
+fi
 
 # The update path out of the box: the previous verified medium, installed
 # fresh, picks Nightly and receives this build as a delta from the real
