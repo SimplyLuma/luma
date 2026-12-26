@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 12:15-0600\n"
+"POT-Creation-Date: 2026-12-26 14:41-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -834,8 +834,9 @@ msgid "Removable media settings are locked by policy"
 msgstr ""
 
 #: shell/cc-luma-live-app-options.c:232 shell/cc-luma-live-applications.c:494
-#: shell/cc-luma-live-notifications.c:178 shell/cc-luma-live-privacy.c:269
-#: shell/cc-luma-live-users.c:473 shell/cc-luma-live-wellbeing.c:212
+#: shell/cc-luma-live-datetime.c:169 shell/cc-luma-live-notifications.c:178
+#: shell/cc-luma-live-privacy.c:269 shell/cc-luma-live-users.c:473
+#: shell/cc-luma-live-wellbeing.c:212
 #, c-format
 msgid "%s can’t take that value"
 msgstr ""
@@ -991,6 +992,15 @@ msgstr ""
 
 #: shell/cc-luma-live-bluetooth.c:558
 msgid "That device isn’t pairing"
+msgstr ""
+
+#: shell/cc-luma-live-datetime.c:135
+msgid "The time service isn’t available"
+msgstr ""
+
+#: shell/cc-luma-live-datetime.c:144 shell/cc-luma-view-system.c:398
+#: shell/cc-luma-view-system.c:1097
+msgid "Turn off automatic time first"
 msgstr ""
 
 #: shell/cc-luma-live-displays.c:386
@@ -1376,6 +1386,34 @@ msgstr ""
 msgid "That app no longer has a permission entry"
 msgstr ""
 
+#: shell/cc-luma-live-region.c:104
+msgctxt "Format"
+msgid "Metric"
+msgstr ""
+
+#: shell/cc-luma-live-region.c:104
+msgctxt "Format"
+msgid "US Customary"
+msgstr ""
+
+#: shell/cc-luma-live-region.c:110
+msgctxt "Format"
+msgid "Letter"
+msgstr ""
+
+#: shell/cc-luma-live-region.c:301
+#, c-format
+msgid "This computer doesn’t have %s"
+msgstr ""
+
+#: shell/cc-luma-live-region.c:307
+msgid "Formats are locked"
+msgstr ""
+
+#: shell/cc-luma-live-region.c:313 shell/cc-luma-live-users.c:384
+msgid "Accounts aren’t available"
+msgstr ""
+
 #: shell/cc-luma-live-search.c:206
 msgid "Search results could not be saved"
 msgstr ""
@@ -1467,10 +1505,6 @@ msgstr ""
 
 #: shell/cc-luma-live-users.c:191
 msgid "This change needs administrator permission"
-msgstr ""
-
-#: shell/cc-luma-live-users.c:384
-msgid "Accounts aren’t available"
 msgstr ""
 
 #: shell/cc-luma-live-users.c:393
@@ -1866,7 +1900,7 @@ msgstr ""
 
 #: shell/cc-luma-view-app-permissions.c:781 shell/cc-luma-view-hardware.c:203
 #: shell/cc-luma-view-sync.c:2696 shell/cc-luma-view-sync.c:2783
-#: shell/cc-luma-view-system.c:802
+#: shell/cc-luma-view-system.c:817
 msgid "Remove…"
 msgstr ""
 
@@ -4938,220 +4972,429 @@ msgstr ""
 msgid "Luma Connect"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:318
+#: shell/cc-luma-view-system.c:319
 msgid "The password can’t be changed right now"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:327
+#: shell/cc-luma-view-system.c:328
 msgid "Fingerprints can’t be set up right now"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:349
+#: shell/cc-luma-view-system.c:350
 msgid "Choose a picture stored on this computer"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:362
+#: shell/cc-luma-view-system.c:363
 msgid "Pictures"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:365
+#: shell/cc-luma-view-system.c:366
 msgid "Choose your account picture"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:468
+#: shell/cc-luma-view-system.c:386
+msgid "Choose a date from 1970 onwards"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:404
+msgid "Set date and time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:415 shell/cc-luma-view-system.c:1025
+#: shell/cc-luma-view-system.c:1116
+msgid "Date"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:416
+msgid "Hour (0–23)"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:418
+msgid "Save"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:486
 msgid "last in today"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:469
+#: shell/cc-luma-view-system.c:487
 msgid "last in yesterday"
 msgstr ""
 
 #. Translators: a g_date_time_format() pattern, "last in September 24".
-#: shell/cc-luma-view-system.c:471
+#: shell/cc-luma-view-system.c:489
 msgid "last in %B %-d"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
-#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:784
+#: shell/cc-luma-view-system.c:496 shell/cc-luma-view-system.c:497
+#: shell/cc-luma-view-system.c:707 shell/cc-luma-view-system.c:799
 msgid "Administrator"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
-#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:784
+#: shell/cc-luma-view-system.c:496 shell/cc-luma-view-system.c:497
+#: shell/cc-luma-view-system.c:707 shell/cc-luma-view-system.c:799
 msgctxt "Account type"
 msgid "Standard"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:617 shell/cc-luma-window.c:580
+#. Translators: a g_date_time_format() pattern, "Thursday, September 24, 2026".
+#: shell/cc-luma-view-system.c:577
+msgid "%A, %B %-d, %Y"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:584
+msgid "Central Daylight Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:584
+msgid "Central Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:585
+msgid "Eastern Daylight Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:585
+msgid "Eastern Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:586
+msgid "Pacific Daylight Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:586
+msgid "Pacific Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:587
+msgid "British Summer Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:587
+msgid "Greenwich Mean Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:588
+msgid "Central European Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:588
+msgid "Central European Summer Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:589
+msgid "India Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:590
+msgid "Japan Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:591
+msgid "Australian Eastern Daylight Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:591
+msgid "Australian Eastern Standard Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:632 shell/cc-luma-window.c:580
 msgid "Luma account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:619 shell/cc-luma-window.c:68
+#: shell/cc-luma-view-system.c:634 shell/cc-luma-window.c:68
 msgid "Account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:620
+#: shell/cc-luma-view-system.c:635
 msgctxt "Person"
 msgid "Name"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:622 shell/cc-luma-view-system.c:683
+#: shell/cc-luma-view-system.c:637 shell/cc-luma-view-system.c:698
+#: shell/cc-luma-view-system.c:1096
 msgid "Change…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:650 shell/cc-luma-view-system.c:710
+#: shell/cc-luma-view-system.c:665 shell/cc-luma-view-system.c:725
 msgid "Add someone"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:651
+#: shell/cc-luma-view-system.c:666
 msgid "Own files, settings and apps"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:658
+#: shell/cc-luma-view-system.c:673
 msgid "Full name"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:676
+#: shell/cc-luma-view-system.c:691
 msgid "Just you"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:676
+#: shell/cc-luma-view-system.c:691
 #, c-format
 msgid "You and %s"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:677
+#: shell/cc-luma-view-system.c:692
 #, c-format
 msgid "You and %u other"
 msgid_plural "You and %u others"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-system.c:680
+#: shell/cc-luma-view-system.c:695
 msgid "Administrator · signed in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:680
+#: shell/cc-luma-view-system.c:695
 msgid "Standard · signed in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:681
+#: shell/cc-luma-view-system.c:696
 msgid "Change picture"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:682
+#: shell/cc-luma-view-system.c:697
 msgid "Your account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:686
+#: shell/cc-luma-view-system.c:701
 msgid "Fingerprint"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:687
+#: shell/cc-luma-view-system.c:702
 msgctxt "Fingerprint"
 msgid "Off"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:687
+#: shell/cc-luma-view-system.c:702
 msgctxt "Fingerprint"
 msgid "On"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:688
+#: shell/cc-luma-view-system.c:703
 msgid "Manage…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:688
+#: shell/cc-luma-view-system.c:703
 msgid "Set up…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:691
+#: shell/cc-luma-view-system.c:706
 msgid "Anyone who turns on this computer gets in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:691 shell/cc-luma-view-system.c:792
+#: shell/cc-luma-view-system.c:706 shell/cc-luma-view-system.c:807
 msgid "Sign in automatically"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:789
+#: shell/cc-luma-view-system.c:707 shell/cc-luma-view-system.c:804
 msgid "Account type"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:692
+#: shell/cc-luma-view-system.c:707
 msgid "Can install apps and change anything"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:694
+#: shell/cc-luma-view-system.c:709
 msgid "Other people"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:731
+#: shell/cc-luma-view-system.c:746
 msgid "Delete their files too"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:731
+#: shell/cc-luma-view-system.c:746
 msgid "Their account goes. Their files stay in /home unless you delete them too."
 msgstr ""
 
-#: shell/cc-luma-view-system.c:748
+#: shell/cc-luma-view-system.c:763
 #, c-format
 msgid "Password reset for %s…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:757
+#: shell/cc-luma-view-system.c:772
 #, c-format
 msgid "Reset the password for %s?"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:759
+#: shell/cc-luma-view-system.c:774
 msgid "Their old password stops working. Until they sign in and choose a new one, anyone at this computer could choose it."
 msgstr ""
 
-#: shell/cc-luma-view-system.c:760
+#: shell/cc-luma-view-system.c:775
 msgctxt "Password"
 msgid "Reset"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:783
+#: shell/cc-luma-view-system.c:798
 #, c-format
 msgctxt "User"
 msgid "Remove %s"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:785
+#: shell/cc-luma-view-system.c:800
 msgid "Administrator account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:785
+#: shell/cc-luma-view-system.c:800
 msgid "Standard account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:790
+#: shell/cc-luma-view-system.c:805
 msgid "Only an administrator can change this"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:795
+#: shell/cc-luma-view-system.c:810
 msgid "Apps, web and screen time for this person"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:795
+#: shell/cc-luma-view-system.c:810
 msgid "Open…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:795
+#: shell/cc-luma-view-system.c:810
 msgid "Parental controls"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:798
+#: shell/cc-luma-view-system.c:813
 msgid "Reset…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:798
+#: shell/cc-luma-view-system.c:813
 msgid "They choose a new one at their next sign-in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:802
+#: shell/cc-luma-view-system.c:817
 msgid "Choose whether their files stay"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1021
+#, c-format
+msgid "%s · %s formats"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1025
+msgid "Measures"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1025
+msgid "Money"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1025
+msgctxt "Format"
+msgid "Number"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1025
+msgctxt "Format"
+msgid "Time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1057
+msgctxt "Region"
+msgid "You"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1057
+msgid "Your change takes effect the next time you sign in."
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1058 shell/cc-luma-view-system.c:1061
+msgid "Language"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1058
+msgid "Menus and windows"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1059
+msgid "Dates, times, numbers and money"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1060
+msgid "Sign-in screen"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1061
+msgid "For everyone on this computer"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1072
+#, c-format
+msgid "%s · set automatically"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1072
+#, c-format
+msgid "%s · set by hand"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1095
+msgid "From the internet"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1095
+msgid "Set the time automatically"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1096
+msgid "Date and time"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1100
+msgid "Set the time zone automatically"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1101
+msgid "From your location"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1101
+msgid "Location is off in Privacy & Security"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1108
+msgid "Time zone"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1109
+msgid "Turn off automatic time zone first"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1110
+msgid "Clock"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1112
+msgid "24-hour"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1112
+msgid "AM/PM"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1113
+msgid "Time format"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1115
+msgid "Weekday"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1117
+msgid "Seconds"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1118
+msgid "Calendar"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:1119
+msgid "Week numbers"
 msgstr ""
 
 #: shell/cc-luma-view-vibration.c:83

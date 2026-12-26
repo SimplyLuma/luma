@@ -1,0 +1,304 @@
+From 0675efd35aa884f8d57ef290bbb38f7f94f6b8aa Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:57:18 +0100
+Subject: [PATCH] Settings: mark Region & Language and Date & Time
+
+---
+ shell/cc-luma-live-datetime.c | 12 +++--
+ shell/cc-luma-live-region.c   | 14 +++---
+ shell/cc-luma-view-system.c   | 89 +++++++++++++++++------------------
+ 3 files changed, 59 insertions(+), 56 deletions(-)
+
+diff --git a/shell/cc-luma-live-datetime.c b/shell/cc-luma-live-datetime.c
+index bc3eac7..b8a9cb4 100644
+--- a/shell/cc-luma-live-datetime.c
++++ b/shell/cc-luma-live-datetime.c
+@@ -2,8 +2,10 @@
+ /* Live Date & Time, as panels/system/datetime/cc-datetime-page.c: timedated
+  * (automatic time, time zone, the zone list) with its own interactive polkit
+  * checks, and GSettings for automatic time zone and the clock's format. */
++#include "config.h"
+ #include "cc-luma-live-gsettings.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "datetime"
+ static const char * const pages[] = { "datetime", NULL };
+@@ -49,10 +51,12 @@ publish (Clock *c)
+   check_ready (c);
+ }
+ 
+-/* v70's CFZONE pairs: zone id and the city it is named after. */
++/* v70's CFZONE pairs: zone id and the city it is named after, in the words
++ * of the time zone catalog that cc-tz-item.c uses. */
+ static char *
+ city_of (const char *zone)
+ {
++  zone = dgettext (GETTEXT_PACKAGE "-timezones", zone);
+   const char *slash = strrchr (zone, '/');
+   g_autofree char *city = g_strdup (slash ? slash + 1 : zone);
+   g_strdelimit (city, "_", ' ');
+@@ -124,7 +128,7 @@ clock_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "autoTime") && !g_str_equal (key, "zone") && !g_str_equal (key, "manualTime")) return FALSE;
+   if (!c->timedated)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "The time service isn’t available");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("The time service isn’t available"));
+       return FALSE;
+     }
+   if (g_str_equal (key, "manualTime"))
+@@ -133,7 +137,7 @@ clock_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       if (type != G_TYPE_INT64 || json_node_get_int (value) < 0) goto invalid;
+       if (!ntp || g_variant_get_boolean (ntp))
+         {
+-          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Turn off automatic date and time before setting it manually");
++          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic date and time before setting it manually"));
+           return FALSE;
+         }
+       g_dbus_proxy_call (c->timedated, "SetTime", g_variant_new ("(xbb)", json_node_get_int (value), FALSE, TRUE),
+@@ -158,7 +162,7 @@ clock_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       }
+   }
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-live-region.c b/shell/cc-luma-live-region.c
+index eff242f..c1dadc8 100644
+--- a/shell/cc-luma-live-region.c
++++ b/shell/cc-luma-live-region.c
+@@ -15,6 +15,7 @@
+ #include <locale.h>
+ #include <monetary.h>
+ #include <unistd.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "region"
+ static const char * const pages[] = { "region", NULL };
+@@ -87,13 +88,13 @@ static char *sample_money (void)
+ static char *sample_measures (void)
+ {
+   const char *m = nl_langinfo (_NL_MEASUREMENT_MEASUREMENT);
+-  return g_strdup (m && *m == 2 ? "US Customary" : "Metric");
++  return g_strdup (m && *m == 2 ? NC_("Format", "US Customary") : NC_("Format", "Metric"));
+ }
+ static char *sample_paper (void)
+ {
+   int w = (int) (intptr_t) nl_langinfo (_NL_PAPER_WIDTH), h = (int) (intptr_t) nl_langinfo (_NL_PAPER_HEIGHT);
+   if (w == 210 && h == 297) return g_strdup ("A4");
+-  if (w == 216 && h == 279) return g_strdup ("Letter");
++  if (w == 216 && h == 279) return g_strdup (NC_("Format", "Letter"));
+   return w > 0 && h > 0 ? g_strdup_printf ("%d × %d mm", w, h) : NULL;
+ }
+ 
+@@ -111,7 +112,8 @@ add_format (JsonObject *formats, const char *id)
+   for (guint i = 0; i < G_N_ELEMENTS (makers); i++)
+     {
+       g_autofree char *value = in_locale (id, masks[i], makers[i]);
+-      json_array_add_string_element (row, value ? value : "");
++      /* The samples are made under their own locale, where gettext finds nothing. */
++      json_array_add_string_element (row, value && *value ? g_dpgettext2 (NULL, "Format", value) : ""); /* i18n: ignore */
+     }
+   json_object_set_array_member (formats, id, row);
+ }
+@@ -283,19 +285,19 @@ region_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!g_str_equal (key, "lang") && !g_str_equal (key, "fmt")) return FALSE;
+   if (!known_locale (id))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s isn’t a language this computer has", id ? id : "");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s isn’t a language this computer has"), id ? id : "");
+       return FALSE;
+     }
+   if (g_str_equal (key, "fmt"))
+     {
+       if (r->locale && g_settings_set_string (r->locale, "region", id)) return TRUE;
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Formats are locked");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Formats are locked"));
+       return FALSE;
+     }
+   ActUser *me = act_user_manager_get_user_by_id (r->manager, getuid ());
+   if (!me || !act_user_is_loaded (me))
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "Accounts aren’t available");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, _("Accounts aren’t available"));
+       return FALSE;
+     }
+   act_user_set_language (me, id);
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 2f007fa..2f1646b 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -257,7 +257,7 @@ static gboolean live (View *v);
+ static void set_time_clicked (GtkButton *b, View *v)
+ {
+   if (live (v)) { live_datetime_panel (b, v); return; }
+-  toast (v, "Pick a date and time", "done");
++  toast (v, "Pick a date and time", "done"); /* i18n: ignore */
+ }
+ static void updates_clicked (GtkButton *b, View *v) { toast (v, "Opens Depot", "opening"); }
+ 
+@@ -382,7 +382,7 @@ static void live_time_done (LumaBarItem *item, GtkWidget *root)
+     g_date_time_get_day_of_month (day), gtk_spin_button_get_value_as_int (hour), gtk_spin_button_get_value_as_int (minute), 0) : NULL;
+   if (!chosen || g_date_time_to_unix (chosen) < 0)
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Choose a valid date and time from 1970 onwards");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Choose a valid date and time from 1970 onwards"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+@@ -394,13 +394,13 @@ static void live_datetime_panel (GtkButton *button, View *v)
+ {
+   if (cc_luma_view_flag (v, "autoTime"))
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Turn off automatic date and time before setting it manually");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Turn off automatic date and time before setting it manually"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+   g_autoptr (GTimeZone) zone = g_time_zone_new_identifier (cc_luma_view_text (v, "zone"));
+   g_autoptr (GDateTime) now = zone ? g_date_time_new_now (zone) : g_date_time_new_now_local ();
+-  LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new ("Set date and time", "clock"));
++  LumaActionEditor *editor = LUMA_ACTION_EDITOR (luma_action_editor_new (_("Set date and time"), "clock"));
+   luma_action_editor_set_summary (editor, cc_luma_view_text (v, "zone"), NULL);
+   luma_action_editor_set_body (editor, gtk_box_new (GTK_ORIENTATION_VERTICAL, 0));
+   g_signal_connect_object (editor, "discarded", G_CALLBACK (editor_discarded), v->root, 0);
+@@ -411,10 +411,10 @@ static void live_datetime_panel (GtkButton *button, View *v)
+   gtk_calendar_select_day (GTK_CALENDAR (calendar), now);
+   gtk_spin_button_set_value (GTK_SPIN_BUTTON (hour), g_date_time_get_hour (now));
+   gtk_spin_button_set_value (GTK_SPIN_BUTTON (minute), g_date_time_get_minute (now));
+-  luma_action_editor_add_field (editor, "Date", calendar);
+-  luma_action_editor_add_field (editor, "Hour (0–23)", hour);
+-  luma_action_editor_add_field (editor, "Minute", minute);
+-  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action ("check", "Save", NULL);
++  luma_action_editor_add_field (editor, _("Date"), calendar);
++  luma_action_editor_add_field (editor, _("Hour (0–23)"), hour);
++  luma_action_editor_add_field (editor, _("Minute"), minute);
++  g_autoptr (LumaBarItem) primary = luma_bar_item_new_action ("check", _("Save"), NULL);
+   luma_bar_item_set_primary (primary, TRUE);
+   g_object_set_data (G_OBJECT (primary), "cf-calendar", calendar);
+   g_object_set_data (G_OBJECT (primary), "cf-hour", hour);
+@@ -555,29 +555,26 @@ static char *clock_time (View *v, GDateTime *t)
+ 
+ static char *clock_date (GDateTime *t)
+ {
+-  static const char *days[] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
+-  static const char *months[] = { "January", "February", "March", "April", "May", "June", "July",
+-                                  "August", "September", "October", "November", "December" };
+-  return g_strdup_printf ("%s, %s %d, %d", days[g_date_time_get_day_of_week (t) - 1],
+-                          months[g_date_time_get_month (t) - 1], g_date_time_get_day_of_month (t), g_date_time_get_year (t));
++  /* Translators: a g_date_time_format() pattern, "Thursday, September 24, 2026". */
++  return g_date_time_format (t, _("%A, %B %-d, %Y"));
+ }
+ 
+ /* Intl's long zone names (en-US) for the zones v70 offers. */
+ static const char *zone_name (const char *zone, GDateTime *t)
+ {
+   static const struct { const char *id, *standard, *summer; } names[] = {
+-    { "America/Chicago", "Central Standard Time", "Central Daylight Time" },
+-    { "America/New_York", "Eastern Standard Time", "Eastern Daylight Time" },
+-    { "America/Los_Angeles", "Pacific Standard Time", "Pacific Daylight Time" },
+-    { "Europe/London", "Greenwich Mean Time", "British Summer Time" },
+-    { "Europe/Berlin", "Central European Standard Time", "Central European Summer Time" },
+-    { "Asia/Kolkata", "India Standard Time", "India Standard Time" },
+-    { "Asia/Tokyo", "Japan Standard Time", "Japan Standard Time" },
+-    { "Australia/Sydney", "Australian Eastern Standard Time", "Australian Eastern Daylight Time" },
++    { "America/Chicago", N_("Central Standard Time"), N_("Central Daylight Time") },
++    { "America/New_York", N_("Eastern Standard Time"), N_("Eastern Daylight Time") },
++    { "America/Los_Angeles", N_("Pacific Standard Time"), N_("Pacific Daylight Time") },
++    { "Europe/London", N_("Greenwich Mean Time"), N_("British Summer Time") },
++    { "Europe/Berlin", N_("Central European Standard Time"), N_("Central European Summer Time") },
++    { "Asia/Kolkata", N_("India Standard Time"), N_("India Standard Time") },
++    { "Asia/Tokyo", N_("Japan Standard Time"), N_("Japan Standard Time") },
++    { "Australia/Sydney", N_("Australian Eastern Standard Time"), N_("Australian Eastern Daylight Time") },
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (names); i++)
+     if (g_str_equal (zone, names[i].id))
+-      return g_date_time_is_daylight_savings (t) ? names[i].summer : names[i].standard;
++      return _(g_date_time_is_daylight_savings (t) ? names[i].summer : names[i].standard);
+   return g_date_time_get_timezone_abbreviation (t);
+ }
+ 
+@@ -1001,11 +998,11 @@ static void region (View *v)
+   const char *fmt_id = cc_luma_view_text (v, "fmt");
+   JsonArray *fmt = format_of (v, fmt_id);
+   const char *fmt_name = fmt ? json_array_get_string_element (fmt, 0) : fmt_id;
+-  g_autofree char *meta = g_strdup_printf ("%s · %s formats", pair_label (langs, cc_luma_view_text (v, "lang")), fmt_name);
+-  cf_header (v, "Region & Language", meta, NULL);
++  g_autofree char *meta = g_strdup_printf (_("%s · %s formats"), pair_label (langs, cc_luma_view_text (v, "lang")), fmt_name);
++  cf_header (v, _("Region & Language"), meta, NULL);
+   if (fmt)
+     {
+-      static const char *names[] = { "Date", "Time", "Number", "Money", "Measures", "Paper" };
++      const char *names[] = { _("Date"), C_("Format", "Time"), C_("Format", "Number"), _("Money"), _("Measures"), _("Paper") };
+       GtkWidget *grid = gtk_grid_new ();
+       int columns = v->phone ? 2 : 3, at = 0;
+       gtk_widget_add_css_class (grid, "cf-fmt");
+@@ -1036,11 +1033,11 @@ static void region (View *v)
+     }
+   g_auto (GStrv) fmt_choices = g_strv_builder_end (b);
+   g_strv_builder_unref (b);
+-  GtkBox *g = cf_group (v, "You", NULL);
+-  pk (v, g, "lang", "Language", "Menus and windows", lang_choices);
+-  pk (v, g, "fmt", "Formats", "Dates, times, numbers and money", fmt_choices);
+-  g = cf_group (v, "Sign-in screen", NULL);
+-  pk (v, g, "loginLang", "Language", "For everyone on this computer", lang_choices);
++  GtkBox *g = cf_group (v, C_("Region", "You"), NULL);
++  pk (v, g, "lang", _("Language"), _("Menus and windows"), lang_choices);
++  pk (v, g, "fmt", _("Formats"), _("Dates, times, numbers and money"), fmt_choices);
++  g = cf_group (v, _("Sign-in screen"), NULL);
++  pk (v, g, "loginLang", _("Language"), _("For everyone on this computer"), lang_choices);
+ }
+ 
+ static void datetime (View *v)
+@@ -1051,9 +1048,9 @@ static void datetime (View *v)
+   gboolean auto_time = cc_luma_view_flag (v, "autoTime");
+   g_autoptr (GDateTime) now = now_in (v, zone);
+   g_autofree char *time = clock_time (v, now), *date = clock_date (now);
+-  g_autofree char *meta = g_strdup_printf ("%s · %s", city, auto_time ? "set automatically" : "set by hand");
++  g_autofree char *meta = g_strdup_printf (auto_time ? _("%s · set automatically") : _("%s · set by hand"), city);
+   g_autofree char *where = g_strdup_printf ("%s · %s", city, zone_name (zone, now));
+-  cf_header (v, "Date & Time", meta, NULL);
++  cf_header (v, _("Date & Time"), meta, NULL);
+   {
+     GtkWidget *clock = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+     GtkWidget *place = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+@@ -1072,23 +1069,23 @@ static void datetime (View *v)
+     cf_hero (v, clock, "cf-datetime-clock");
+   }
+   GtkBox *g = cf_group (v, NULL, NULL);
+-  cf_sw (v, g, "autoTime", "Set the time automatically", "From the internet", NULL);
+-  GtkWidget *row = bt_lead (v, g, NULL, "Date and time", date, "Change…", FALSE, G_CALLBACK (set_time_clicked), "cf-settime");
+-  if (auto_time) lock_row (row, "Turn off automatic time first");
+-  cf_sw (v, g, "autoZone", "Set the time zone automatically", "From your location", NULL);
++  cf_sw (v, g, "autoTime", _("Set the time automatically"), _("From the internet"), NULL);
++  GtkWidget *row = bt_lead (v, g, NULL, _("Date and time"), date, _("Change…"), FALSE, G_CALLBACK (set_time_clicked), "cf-settime");
++  if (auto_time) lock_row (row, _("Turn off automatic time first"));
++  cf_sw (v, g, "autoZone", _("Set the time zone automatically"), _("From your location"), NULL);
+   g_auto (GStrv) zone_choices = pair_choices (zones);
+-  row = pk (v, g, "zone", "Time zone", NULL, zone_choices);
+-  if (cc_luma_view_flag (v, "autoZone")) lock_row (row, "Turn off automatic time zone first");
+-  g = cf_group (v, "Clock", NULL);
++  row = pk (v, g, "zone", _("Time zone"), NULL, zone_choices);
++  if (cc_luma_view_flag (v, "autoZone")) lock_row (row, _("Turn off automatic time zone first"));
++  g = cf_group (v, _("Clock"), NULL);
+   {
+-    const char *formats[] = { "false", "AM/PM", "true", "24-hour", NULL };
+-    cf_sg (v, g, "h24", "Time format", NULL, formats);
++    const char *formats[] = { "false", _("AM/PM"), "true", _("24-hour"), NULL };
++    cf_sg (v, g, "h24", _("Time format"), NULL, formats);
+   }
+-  cf_sw (v, g, "wday", "Weekday", NULL, NULL);
+-  cf_sw (v, g, "date", "Date", NULL, NULL);
+-  cf_sw (v, g, "secs", "Seconds", NULL, NULL);
+-  g = cf_group (v, "Calendar", NULL);
+-  cf_sw (v, g, "wnum", "Week numbers", NULL, NULL);
++  cf_sw (v, g, "wday", _("Weekday"), NULL, NULL);
++  cf_sw (v, g, "date", _("Date"), NULL, NULL);
++  cf_sw (v, g, "secs", _("Seconds"), NULL, NULL);
++  g = cf_group (v, _("Calendar"), NULL);
++  cf_sw (v, g, "wnum", _("Week numbers"), NULL, NULL);
+ }
+ 
+ static void users (View *v)
