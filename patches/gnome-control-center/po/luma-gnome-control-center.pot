@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 13:12+0100\n"
+"POT-Creation-Date: 2026-12-26 06:49-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1453,7 +1453,7 @@ msgid "Type their full name"
 msgstr ""
 
 #: shell/cc-luma-live-users.c:434
-msgid "A username uses lower-case letters, digits, “_”, “-” and “.”, and doesn’t start with a digit"
+msgid "Only a-z, 0-9, “_”, “-”, “.”, letter first"
 msgstr ""
 
 #: shell/cc-luma-live-users.c:444
@@ -1831,7 +1831,7 @@ msgid "Remove %s"
 msgstr ""
 
 #: shell/cc-luma-view-app-permissions.c:781 shell/cc-luma-view-hardware.c:203
-#: shell/cc-luma-view-system.c:778
+#: shell/cc-luma-view-system.c:785
 msgid "Remove…"
 msgstr ""
 
@@ -3896,206 +3896,205 @@ msgstr ""
 msgid "Using the other copy"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:312
-msgid "Password changes are not available in this Settings session"
+#: shell/cc-luma-view-system.c:318
+msgid "The password can’t be changed right now"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:321
-msgid "Fingerprint setup is not available in this Settings session"
+#: shell/cc-luma-view-system.c:327
+msgid "Fingerprints can’t be set up right now"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:343
+#: shell/cc-luma-view-system.c:349
 msgid "Choose a picture stored on this computer"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:356
+#: shell/cc-luma-view-system.c:362
 msgid "Pictures"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:359
+#: shell/cc-luma-view-system.c:365
 msgid "Choose your account picture"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:462
+#: shell/cc-luma-view-system.c:468
 msgid "last in today"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:463
+#: shell/cc-luma-view-system.c:469
 msgid "last in yesterday"
 msgstr ""
 
 #. Translators: a g_date_time_format() pattern, "last in September 24".
-#: shell/cc-luma-view-system.c:465
+#: shell/cc-luma-view-system.c:471
 msgid "last in %B %-d"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:767
 msgid "Administrator"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:478 shell/cc-luma-view-system.c:479
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:767
 msgctxt "Account type"
 msgid "Standard"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:611 shell/cc-luma-window.c:580
+#: shell/cc-luma-view-system.c:617 shell/cc-luma-window.c:580
 msgid "Luma account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:613 shell/cc-luma-window.c:68
+#: shell/cc-luma-view-system.c:619 shell/cc-luma-window.c:68
 msgid "Account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:614
+#: shell/cc-luma-view-system.c:620
 msgctxt "Person"
 msgid "Name"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:616 shell/cc-luma-view-system.c:677
+#: shell/cc-luma-view-system.c:622 shell/cc-luma-view-system.c:683
 msgid "Change…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:644 shell/cc-luma-view-system.c:704
+#: shell/cc-luma-view-system.c:650 shell/cc-luma-view-system.c:710
 msgid "Add someone"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:645
-msgid "They get their own files, settings and apps."
+#: shell/cc-luma-view-system.c:651
+msgid "Own files, settings and apps"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:652
+#: shell/cc-luma-view-system.c:658
 msgid "Full name"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:670
+#: shell/cc-luma-view-system.c:676
 msgid "Just you"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:670
+#: shell/cc-luma-view-system.c:676
 #, c-format
 msgid "You and %s"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:671
+#: shell/cc-luma-view-system.c:677
 #, c-format
 msgid "You and %u other"
 msgid_plural "You and %u others"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-system.c:674
+#: shell/cc-luma-view-system.c:680
 msgid "Administrator · signed in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:674
+#: shell/cc-luma-view-system.c:680
 msgid "Standard · signed in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:675
+#: shell/cc-luma-view-system.c:681
 msgid "Change picture"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:676
+#: shell/cc-luma-view-system.c:682
 msgid "Your account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:680
+#: shell/cc-luma-view-system.c:686
 msgid "Fingerprint"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:681
+#: shell/cc-luma-view-system.c:687
 msgctxt "Fingerprint"
 msgid "Off"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:681
+#: shell/cc-luma-view-system.c:687
 msgctxt "Fingerprint"
 msgid "On"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:682
+#: shell/cc-luma-view-system.c:688
 msgid "Manage…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:682
+#: shell/cc-luma-view-system.c:688
 msgid "Set up…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:685
+#: shell/cc-luma-view-system.c:691
 msgid "Anyone who turns on this computer gets in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:685 shell/cc-luma-view-system.c:769
+#: shell/cc-luma-view-system.c:691 shell/cc-luma-view-system.c:775
 msgid "Sign in automatically"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:766
+#: shell/cc-luma-view-system.c:692 shell/cc-luma-view-system.c:772
 msgid "Account type"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:686
+#: shell/cc-luma-view-system.c:692
 msgid "Can install apps and change anything"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:688
+#: shell/cc-luma-view-system.c:694
 msgid "Other people"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:724
-msgid "Keep their files"
+#: shell/cc-luma-view-system.c:731
+msgid "Delete their files too"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:724
-msgid "Their account goes. Choose whether their files stay in /home."
+#: shell/cc-luma-view-system.c:731
+msgid "Their account goes. Their files stay in /home unless you delete them too."
 msgstr ""
 
-#: shell/cc-luma-view-system.c:738
+#: shell/cc-luma-view-system.c:745
 #, c-format
-msgid "Requesting a password reset for %s…"
+msgid "Password reset for %s…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:759
+#: shell/cc-luma-view-system.c:766
 #, c-format
 msgctxt "User"
 msgid "Remove %s"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:760
-#, c-format
-msgid "Set a new one for %s"
-msgstr ""
-
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:768
 msgid "Administrator account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:768
 msgid "Standard account"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:767
+#: shell/cc-luma-view-system.c:773
 msgid "Only an administrator can change this"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:772
+#: shell/cc-luma-view-system.c:778
 msgid "Apps, web and screen time for this person"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:772
+#: shell/cc-luma-view-system.c:778
 msgid "Open…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:772
+#: shell/cc-luma-view-system.c:778
 msgid "Parental controls"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:775
+#: shell/cc-luma-view-system.c:781
 msgid "Reset…"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:778
+#: shell/cc-luma-view-system.c:781
+msgid "They choose a new one at their next sign-in"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:785
 msgid "Choose whether their files stay"
 msgstr ""
 

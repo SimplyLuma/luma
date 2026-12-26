@@ -3786,7 +3786,7 @@ msgid "Type their full name"
 msgstr "Wpisz imię i nazwisko tej osoby"
 
 #: shell/cc-luma-live-users.c:434
-msgid "A username uses lower-case letters, digits, “_”, “-” and “.”, and doesn’t start with a digit"
+msgid "Only a-z, 0-9, “_”, “-”, “.”, letter first"
 msgstr "Zacznij od litery: a-z, 0-9, „_”, „-” i „.”"
 
 #: shell/cc-luma-live-users.c:444
@@ -3794,11 +3794,11 @@ msgid "That account is gone"
 msgstr "Tego konta już nie ma"
 
 #: shell/cc-luma-view-system.c:312
-msgid "Password changes are not available in this Settings session"
+msgid "The password can’t be changed right now"
 msgstr "Nie można teraz zmienić hasła"
 
 #: shell/cc-luma-view-system.c:321
-msgid "Fingerprint setup is not available in this Settings session"
+msgid "Fingerprints can’t be set up right now"
 msgstr "Nie można teraz ustawić odcisku palca"
 
 #: shell/cc-luma-view-system.c:343
@@ -3851,8 +3851,8 @@ msgid "Add someone"
 msgstr "Dodaj osobę"
 
 #: shell/cc-luma-view-system.c:645
-msgid "They get their own files, settings and apps."
-msgstr "Własne pliki, ustawienia i programy"
+msgid "Own files, settings and apps"
+msgstr "Własne pliki, opcje i programy"
 
 #: shell/cc-luma-view-system.c:652
 msgid "Full name"
@@ -3934,17 +3934,17 @@ msgid "Other people"
 msgstr "Inne osoby"
 
 #: shell/cc-luma-view-system.c:724
-msgid "Keep their files"
-msgstr "Zachowaj pliki"
+msgid "Delete their files too"
+msgstr "Usuń też pliki tej osoby"
 
 #: shell/cc-luma-view-system.c:724
-msgid "Their account goes. Choose whether their files stay in /home."
-msgstr "Konto zostanie usunięte. Zdecyduj, czy zachować pliki tej osoby w folderze /home."
+msgid "Their account goes. Their files stay in /home unless you delete them too."
+msgstr "Konto zostanie usunięte. Pliki tej osoby zostaną w folderze /home, chyba że też je usuniesz."
 
 #: shell/cc-luma-view-system.c:738
 #, c-format
-msgid "Requesting a password reset for %s…"
-msgstr "Resetowanie hasła użytkownika %s…"
+msgid "Password reset for %s…"
+msgstr "Resetowanie hasła: %s…"
 
 #: shell/cc-luma-view-system.c:759
 #, c-format
@@ -3952,10 +3952,9 @@ msgctxt "User"
 msgid "Remove %s"
 msgstr "Usuń użytkownika %s"
 
-#: shell/cc-luma-view-system.c:760
-#, c-format
-msgid "Set a new one for %s"
-msgstr "Ustaw nowe dla użytkownika %s"
+#: shell/cc-luma-view-system.c:782
+msgid "They choose a new one at their next sign-in"
+msgstr "Nowe wybierze przy następnym logowaniu"
 
 #: shell/cc-luma-view-system.c:762
 msgid "Administrator account"

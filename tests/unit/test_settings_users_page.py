@@ -19,8 +19,14 @@ SPEC.loader.exec_module(check)
 class SettingsUsersPages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        patch = (PATCHES / "0176-lumaui-users-translatable.patch").read_text(encoding="utf-8")
-        cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
+        shell = lambda name: (PATCHES / name).read_text(encoding="utf-8").split("diff --git a/shell/test-luma-view.c")[0]
+        text = lambda name, sign: [line[1:] for line in shell(name).splitlines()
+                                   if line.startswith(sign) and not line.startswith(sign * 3)]
+        # 0177 words some of the texts again
+        later = "0177-settings-remove-person-keeps-files.patch"
+        gone = set(text(later, "-"))
+        kept = [line for line in text("0176-lumaui-users-translatable.patch", "+") if line not in gone]
+        cls.added = "\n".join(kept + text(later, "+"))
         cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
 
     def test_every_text_is_marked(self):
@@ -39,7 +45,7 @@ class SettingsUsersPages(unittest.TestCase):
                 self.assertTrue(polish.get(text))
 
     def test_polish_errors_fit_a_phone(self):
-        """An error is one line in a message at the bottom; about 43 letters fit at 360 px."""
+        """An error is one line in a message at the bottom; about 43 letters fit at 360 px, in English too."""
         catalog = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
         errors = {text for line in self.added.splitlines() if "g_set_error" in line or "g_error_new" in line
                   for text in re.findall(r'\b_\("([^"]+)"\)', line)}
@@ -48,12 +54,18 @@ class SettingsUsersPages(unittest.TestCase):
             with self.subTest(text=text):
                 polish = re.search(rf'^msgid "{re.escape(text)}"\nmsgstr "(.+)"$', catalog, re.M)[1]
                 self.assertLessEqual(len(polish), 43)
+                self.assertLessEqual(len(text), 43)
 
     def test_every_text_of_the_live_pages_is_marked(self):
         """The rest of cc-luma-view-system.c is not converted yet, so only this patch's own lines are checked."""
         left = [line for line in self.added.splitlines()
                 if "i18n: ignore" not in line and re.search(r'"[A-Z][a-z]+ [a-z][^"]*"', re.sub(r'(?:_|C_|ngettext) ?\([^)]*\)', "", line))]
         self.assertEqual(left, [])
+
+    def test_removing_a_person_keeps_their_files(self):
+        """The question's option deletes the files, and it starts switched off (GtkCheckButton's default)."""
+        self.assertIn('_("Delete their files too"));', self.added)
+        self.assertIn("json_node_init_boolean (json_node_alloc (), !checked);", self.added)
 
     def test_the_number_of_others_has_plural_forms(self):
         self.assertIn('ngettext ("You and %u other", "You and %u others", n)', self.added)
