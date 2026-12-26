@@ -9,7 +9,7 @@
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
-@@ -37,6 +37,71 @@
+@@ -37,6 +37,72 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
  Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
@@ -78,10 +78,11 @@
 +Patch1068:     0069-kms-Read-the-device-state-again-after-a-failed-mode-set.patch
 +Patch1069:     0070-kms-Recover-from-mode-sets-the-kernel-keeps-rejecting.patch
 +Patch1070:     0071-Close-every-file-descriptor-once.patch
++Patch1071:     0072-input-capture-Let-the-release-of-an-earlier-press-th.patch
  
  
  BuildRequires: cvt
-@@ -170,6 +235,14 @@
+@@ -170,6 +236,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -96,7 +97,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -180,6 +253,44 @@
+@@ -180,6 +254,44 @@
  
  %find_lang %{name}
  
@@ -141,7 +142,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -201,6 +312,7 @@
+@@ -201,6 +313,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
