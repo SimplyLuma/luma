@@ -28,7 +28,7 @@ Requires:       gnome-session
 Requires:       polkit
 # The system services Finish applies through, and what the pages read.
 Requires:       accountsservice
-# The Luma Connect sign-in QR code (connect.qr_modules).
+# The QR codes: Luma Connect's sign-in and the last page (connect.qr_modules).
 Requires:       qrencode-libs
 Requires:       systemd
 Requires:       shadow-utils

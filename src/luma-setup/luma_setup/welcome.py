@@ -10,9 +10,11 @@ with the same head, so the two read as one motion.
     Make it yours   (desktop only) windows stacking or tiling, the dash style
     Luma Connect    sign in or create an account (Connect's own sign-in)
     Add apps        Depot's collections, installed in the background by Depot
+    All set         the end: a welcome, and the way to the community (a code for the phone)
 
-Every page has "I don't want to do this.", which ends it for good with no
-confirmation; Settings has each choice. Esc does nothing; Return presses the key.
+Every page but the last has "I don't want to do this.", which ends it for good with
+no confirmation; Settings has each choice. The last has nothing to leave. Esc does
+nothing; Return presses the key.
 """
 from __future__ import annotations
 
@@ -25,18 +27,20 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import system  # noqa: E402
 from .model import first_name  # noqa: E402
-from .sheet import ScaleBin, box, button, icon, label, prefers_light, snapshot, softened_wallpaper  # noqa: E402
+from .sheet import (  # noqa: E402
+    ScaleBin, Settle, StepGate, box, button, community_card, describe_done, done_words, icon, label,
+    light_dot, prefers_light, snapshot, softened_wallpaper)
 
 __all__ = ("WelcomeWindow", "pending", "mark_done", "DASH_PRESETS", "apply_dash", "set_tiling")
 
 log = logging.getLogger("luma-setup")
 
 from .session import (  # noqa: E402,F401 - the first session's helpers, without GTK
-    SYSTEM_WELCOME, LEAVE, TILING_UUID, SHELL_STATE, DASH_PRESETS, _state_dir, pending, mark_done, carry_accessibility, _shell_settings, current_dash, apply_dash, tiling_on, set_tiling, collections, start_installs, open_connect, connect_account, page_names, first_session, _set_tiling_setting, _notify)
+    SYSTEM_WELCOME, LEAVE, TILING_UUID, SHELL_STATE, DASH_PRESETS, _state_dir, pending, mark_done, carry_accessibility, _shell_settings, current_dash, apply_dash, tiling_on, set_tiling, collections, start_installs, open_connect, open_community, connect_account, page_names, first_session, _set_tiling_setting, _notify)
 from .i18n import _, ngettext
 
 class WelcomeWindow(Gtk.ApplicationWindow):
@@ -59,6 +63,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         self.tiling = tiling_on()
         self.dash = current_dash()
         self.chosen: set[str] = set()
+        self._gate = StepGate(self)   # one press, one step: a double click never skips the last page
 
         root = Gtk.Overlay()
         for css in ("su", "su-in") + (("su-light",) if self.light else ()) + (("su-ph",) if phone else ()):
@@ -127,7 +132,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         sep.add_css_class("su-sep")
         self.dots = Gtk.Box(spacing=5, valign=Gtk.Align.CENTER)
         self.dots.add_css_class("su-dots")
-        head = box(_logo(self.light), sep, label(_("Welcome, {name}").format(name=self.name) if self.name else _("Welcome")),
+        head = box(_logo(self.light), sep, label(_("Welcome, {name}").format(name=self.name) if self.name else _("Welcome"),
+                                               ellipsize=Pango.EllipsizeMode.END),
                    Gtk.Box(hexpand=True), self.dots, spacing=10, css=("su-head",))
         head.set_name("su-head")
         return head
@@ -145,7 +151,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             dot.add_css_class("su-dot")
             dot.add_css_class("su-on" if i == here else "su-past" if i < here else "su-next")
             self.dots.append(dot)
-        title, lede, body, app_icon = {"desk": self._desk, "connect": self._connect, "apps": self._apps}[self.page]()
+        title, lede, body, app_icon = {"desk": self._desk, "connect": self._connect, "apps": self._apps,
+                                         "done": self._done}[self.page]()
         pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         pane.add_css_class("su-body")
         heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -154,13 +161,19 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             picture = Gtk.Image(icon_name=app_icon, pixel_size=60 if not self.phone else 52)
             picture.add_css_class("su-app")
             heading.append(picture)
-        heading.append(label(title, "su-title", xalign=0.5, wrap=True))
-        heading.append(label(lede, "su-lede", xalign=0.5, wrap=True))
-        pane.append(heading)
+        done = self.page == "done"
+        title_label = label(title, "su-title", xalign=0.5, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                            justify=Gtk.Justification.CENTER)
+        if done:
+            heading.add_css_class("su-greet")   # it ends as large as it began (Hello)
+            light_dot(title_label, self.light)
+        heading.append(title_label)
+        heading.append(label(lede, "su-lede", xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER))
+        pane.append(Settle(heading, 120) if done else heading)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         main.add_css_class("su-main")
         main.append(body)
-        pane.append(main)
+        pane.append(Settle(main, 300) if done else main)
         old = self.stack.get_visible_child()
         self.stack.add_child(pane)
         self.stack.set_visible_child(pane)
@@ -173,7 +186,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
     def _foot(self) -> None:
         while (child := self.foot.get_first_child()) is not None:
             self.foot.remove(child)
-        leave = button(_(LEAVE), "su-leave", on_click=self.leave)
+        # On the last page there is nothing left to refuse, and leaving would drop the apps just chosen.
+        leave = button(_(LEAVE), "su-leave", on_click=self.leave) if self.page != "done" else None
         back = button(_("Back"), "su-bt", "su-fill", on_click=lambda: self.go(-1)) if self.index > 0 else None
         skip = None
         last = self.index == len(self.pages) - 1
@@ -185,6 +199,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         else:
             key = button(_("Continue"), "su-bt", "su-key", on_click=lambda: self.go(1))
         key.set_name("su-key")
+        if self.page == "done":
+            describe_done(key, self.name, "phone" if self.phone else "desktop")
         self.key = key
         GLib.idle_add(lambda: (key.get_mapped() and key.grab_focus(), False)[1])  # Return goes on
         if self.phone:
@@ -194,31 +210,36 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             if back or skip:
                 pair = box(back, skip, homogeneous=True)
                 self.foot.append(pair)
-            self.foot.append(leave)
+            if leave is not None:
+                self.foot.append(leave)
         else:
             for part in (leave, Gtk.Box(hexpand=True), back, skip, key):
                 if part is not None:
                     self.foot.append(part)
 
     def go(self, step: int) -> None:
+        if not self._gate.open():
+            return
         if self.page == "desk":
             set_tiling(self.tiling)
             apply_dash(self.dash)
         self.index = max(0, min(len(self.pages) - 1, self.index + step))
         self.draw()
+        self._gate.shown()
 
     def leave(self) -> None:
         """For good, no questions: Settings has each choice."""
         mark_done("left")
         self.close()
 
-    def finish(self) -> None:
-        if self.page == "desk":
-            set_tiling(self.tiling)
-            apply_dash(self.dash)
+    def finish(self, community: bool = False) -> None:
+        if not self._gate.open():
+            return
         start_installs(sorted(self.chosen))
         mark_done("finished")
         self.close()
+        if community:
+            open_community()
 
     def _key(self, _controller, keyval: int, _code: int, _state) -> bool:
         if keyval == Gdk.KEY_Escape:
@@ -333,6 +354,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         summary.set_visible(bool(count))
         return _("Add apps"), _("Free tools for your next project."), box(groups, summary, vertical=True), \
             "org.projectluma.Depot"
+
+    # -- All set ----------------------------------------------------------------------
+    def _done(self):
+        title, lede = done_words(self.name)
+        return title, lede, community_card(self.phone, lambda: self.finish(community=True)), ""
 
     def _toggle(self, app_id: str) -> None:
         self.chosen.symmetric_difference_update({app_id})
