@@ -176,12 +176,12 @@ luma-approvals-0.1.0-1.luma.2.fc44.x86_64
 # Graphics drivers with hardware H.264/H.265 encode (replace Fedora's, which
 # build none): Mesa with video-codecs h264enc/h265enc (patches/mesa) on every
 # CPU, and on x86_64 the Intel media driver with VDEnc encode.
-mesa-dri-drivers-26.2.5-1.luma.5.fc44.x86_64
-mesa-filesystem-26.2.5-1.luma.5.fc44.x86_64
-mesa-libEGL-26.2.5-1.luma.5.fc44.x86_64
-mesa-libGL-26.2.5-1.luma.5.fc44.x86_64
-mesa-libgbm-26.2.5-1.luma.5.fc44.x86_64
-mesa-vulkan-drivers-26.2.5-1.luma.5.fc44.x86_64
+mesa-dri-drivers-26.3.3-1.luma.1.fc44.x86_64
+mesa-filesystem-26.3.3-1.luma.1.fc44.x86_64
+mesa-libEGL-26.3.3-1.luma.1.fc44.x86_64
+mesa-libGL-26.3.3-1.luma.1.fc44.x86_64
+mesa-libgbm-26.3.3-1.luma.1.fc44.x86_64
+mesa-vulkan-drivers-26.3.3-1.luma.1.fc44.x86_64
 libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 
 # Call audio routing on phones (earpiece, speaker, headset), ARM images only
