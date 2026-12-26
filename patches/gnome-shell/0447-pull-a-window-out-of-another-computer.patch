@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 17:18:54 -0600
+Date: Fri, 25 Dec 2026 18:44:42 -0600
 Subject: [PATCH] Pull a window out of another computer's screen
 
 Hop shows another of the person's computers. A window moved there and on
@@ -86,7 +86,7 @@ index 424fac8..b61814d 100644
      <file>ui/lumaBorrowStrings.js</file>
      <file>ui/lumaGlide.js</file>
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
-index cc45655..998eab2 100644
+index eb7c99e..105f9ca 100644
 --- a/js/ui/lumaBorrow.js
 +++ b/js/ui/lumaBorrow.js
 @@ -31,12 +31,13 @@ import * as ModalDialog from './modalDialog.js';
@@ -337,16 +337,16 @@ index cc45655..998eab2 100644
 +            this._lending = new Lending({
 +                canLeave: window => this._lendable().includes(window), describe: window => this._describeWindow(window),
 +            });
-             global.display.connectObject('window-created', (_d, window) => this._windowCreated(window), this);
-             global.get_window_actors().forEach(a => this._claim(a.meta_window));
+             global.display.connectObject('window-created', (_d, window) => this._watchWindow(window), this);
+             global.get_window_actors().forEach(a => this._watchWindow(a.meta_window));
          } else if (!this.available && this._watching) {
              this._watching = false;
 +            this._lending.destroy();
 +            this._lending = null;
              global.display.disconnectObject(this);
-             this._tagged.clear();
-         }
-@@ -229,12 +431,17 @@ export class Borrow extends Signals.EventEmitter {
+             for (const actor of global.get_window_actors()) {
+                 actor.meta_window.disconnectObject(this);
+@@ -226,12 +428,17 @@ export class Borrow extends Signals.EventEmitter {
              if (!edge) {
                  // A dialog wears the edge; the tab is on the window it belongs to.
                  const parent = window.get_transient_for();
@@ -365,7 +365,7 @@ index cc45655..998eab2 100644
              }
              edge.setState(session);
          }
-@@ -256,6 +463,31 @@ export class Borrow extends Signals.EventEmitter {
+@@ -253,6 +460,31 @@ export class Borrow extends Signals.EventEmitter {
          this._syncBadges(wanted, live, byId);
      }
  
@@ -397,7 +397,7 @@ index cc45655..998eab2 100644
      // luma-borrow-view names its windows "borrow:<session>:<window>" before
      // they show (xdg-toplevel tag), so the edge comes up with the window. Any
      // app can set such a tag; it counts only from the process luma-borrowd
-@@ -294,7 +526,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -288,7 +520,8 @@ export class Borrow extends Signals.EventEmitter {
      _addPlace(session, byId) {
          const id = session.windows?.find(w => this._pictures.has(w) || byId.has(w));
          const window = byId.get(id);
@@ -407,7 +407,7 @@ index cc45655..998eab2 100644
          for (const w of session.windows ?? [])
              this._pictures.delete(w);
          const frame = picture?.frame ?? window?.get_frame_rect();
-@@ -436,6 +669,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -424,6 +657,8 @@ export class Borrow extends Signals.EventEmitter {
                  closed: card => {
                      if (this._card === card)
                          this._card = null;
@@ -416,7 +416,7 @@ index cc45655..998eab2 100644
                  },
              });
              return;
-@@ -445,6 +680,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -433,6 +668,8 @@ export class Borrow extends Signals.EventEmitter {
              return;
          }
          this._requests.delete(request);
@@ -425,7 +425,7 @@ index cc45655..998eab2 100644
          if (asked?.window)
              this._forget(asked.window);
          this._card?.close();
-@@ -665,7 +902,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+@@ -653,7 +890,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
              this._closeId = 0;
              if (this.active)
                  this._open();
@@ -434,7 +434,7 @@ index cc45655..998eab2 100644
              return;
          }
          this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
-@@ -703,7 +940,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+@@ -691,7 +928,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
      }
  
      _shut() {
@@ -443,7 +443,7 @@ index cc45655..998eab2 100644
          this._panel.hide();
      }
  
-@@ -840,6 +1077,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+@@ -828,6 +1065,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
      }
  
      succeed() {
@@ -1144,7 +1144,7 @@ index 0000000..4c292ac
 +    return {x, y, width, height};
 +};
 diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
-index 3394a0d..a80603f 100644
+index 7d62bcf..4ff714a 100644
 --- a/js/ui/lumaBorrowEdge.js
 +++ b/js/ui/lumaBorrowEdge.js
 @@ -29,7 +29,7 @@ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
@@ -1195,7 +1195,7 @@ index 3394a0d..a80603f 100644
          super._init({reactive: false});
          loadStylesheet();
          this._window = window;
-@@ -250,15 +250,15 @@ export const BorrowEdge = GObject.registerClass({
+@@ -252,15 +252,15 @@ export const BorrowEdge = GObject.registerClass({
          St.ThemeContext.get_for_stage(global.stage).connectObject('changed', () => this._restyle(), this);
          this.connect('destroy', () => this._onDestroy());
          this._restyle();
@@ -1214,7 +1214,7 @@ index 3394a0d..a80603f 100644
          if (this._placeId)
              global.compositor.get_laters().remove(this._placeId);
          this._placeId = 0;
-@@ -266,9 +266,11 @@ export const BorrowEdge = GObject.registerClass({
+@@ -268,9 +268,11 @@ export const BorrowEdge = GObject.registerClass({
      }
  
      // It lights up, and calms down after two seconds.
@@ -1229,7 +1229,7 @@ index 3394a0d..a80603f 100644
          if (reduceMotion() || St.Settings.get().high_contrast) {
              this._settle(false);
              return;
-@@ -336,6 +338,7 @@ export const BorrowEdge = GObject.registerClass({
+@@ -338,6 +340,7 @@ export const BorrowEdge = GObject.registerClass({
          this._scale = scale;
          this._holdScreen(this._window.is_fullscreen());
          this._syncFold();
@@ -1237,7 +1237,7 @@ index 3394a0d..a80603f 100644
      }
  
      // Mutter can put a full screen window on the display without drawing the
-@@ -548,12 +551,13 @@ const COVER_CODE = `
+@@ -550,12 +553,13 @@ const COVER_CODE = `
  vec2 half_size = size * 0.5;
  vec2 q = abs(origin + cogl_tex_coord_in[0].st * extent - half_size) - (half_size - vec2(radius));
  float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
