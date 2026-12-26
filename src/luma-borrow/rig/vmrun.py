@@ -227,6 +227,9 @@ def ends():
             if extra == "popup": shot("surface", "popup")
             if how == "closed there":
                 x = shown("One")
+                # OPEN: without this move a click is lost when the window before was closed at this very spot and this one came
+                # with its menu open. Under a pointer that merely rests every click counts.
+                hands("surface", "move", 640, 700)
                 # With a menu open the first click only closes the menu, as it does at home.
                 for _ in range(1 + (extra == "popup")): hands("surface", "click", x["x"] + x["w"] - 24, x["y"] + 22); time.sleep(.5)
             elif how == "killed": root("pc", "systemctl --user -M tester@ kill -s KILL rig-One")
@@ -299,15 +302,20 @@ loop.run()
 
 def questions():
     """What this computer asks its person for leave stays here: nobody answers it from another one."""
+    if states("surface"): call("surface", "GiveBack", session("surface")); time.sleep(1)
     before = {w["id"] for w in rows("pc")}
     root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; sleep 1; true"); do("pc", "systemd-run", "--user", "--collect", "-q", "--unit=rig-ask", "python3", "-c", ASK_SCREEN)
-    w = until("the pc asks whether an app may see its screen", lambda: next((w for w in rows("pc") if w["id"] not in before and w["w"] > 100), None), 30); time.sleep(1); shot("pc", "question")
-    print("     its window:", w["app"], repr(w["title"]))
-    r = borrow(w)
-    try: until("it can't be borrowed", lambda: failed("surface", r) == ["cant-leave"], 10); assert not states("surface")
+    # luma-portal asks in the Shell itself: no window, so nothing that could leave. A window, from another portal, must be refused.
+    until("the question is asked", lambda: "screen sharing session" in root("pc", "journalctl -b --no-pager -o cat --since -8s | grep luma-portal; true"), 15); time.sleep(3); shot("pc", "question")
+    new = [w for w in rows("pc") if w["id"] not in before and w["w"] > 60]; print("     windows that came with it:", [w["app"] for w in new])
+    try:
+        for w in new:
+            r = borrow(w); until(f"{w['app']} can't be borrowed", lambda: failed("surface", r) == ["cant-leave"], 10)
+        assert not states("surface"), "a question left"
+        print("ok   nothing of the question can leave the pc")
     finally:
         if states("surface"): call("surface", "GiveBack", session("surface"))
-        root("pc", "systemctl --user -M tester@ kill -s KILL rig-ask 2>/dev/null; true")
+        root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; true")
 
 
 def revoke():
