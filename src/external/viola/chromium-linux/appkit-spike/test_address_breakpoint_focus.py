@@ -35,7 +35,7 @@ class AddressBreakpointFocus(unittest.TestCase):
         entry.grab_focus();entry.set_text('unfinished typed query');entry.select_region(14,3)
         before=AddressEdit.capture(entry,host.new_tab_pending)
         chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
-        chrome.phone=False;chrome.compact=False;chrome.query_generation=0
+        chrome.phone=False;chrome.compact=False;chrome.query_generation=0;chrome.tv=None
         chrome.center=SimpleNamespace(searching=False,close_search=lambda:None,fold=lambda:None)
         chrome.reveal_bar=lambda:None
         chrome.render=lambda **_: (first.remove(entry),second.append(entry))
@@ -58,7 +58,7 @@ class AddressBreakpointFocus(unittest.TestCase):
             set_phone_bleed=lambda _:None,sidebar_layout=SimpleNamespace(hide_peek=lambda:None,
                 fixed=Gtk.Box(),handle=Gtk.Box(),edge=Gtk.Box(),collapsed=False))
         chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
-        chrome.phone=False;chrome.compact=False;chrome.query_generation=0
+        chrome.phone=False;chrome.compact=False;chrome.query_generation=0;chrome.tv=None
         chrome.center=SimpleNamespace(searching=False,close_search=lambda:None,fold=lambda:None)
         chrome.reveal_bar=lambda:None;chrome.render=lambda **_:None
         ResponsiveChrome.allocated(chrome)
@@ -81,6 +81,37 @@ class AddressBreakpointFocus(unittest.TestCase):
         self.assertEqual(field.get_position(),5)
         self.assertEqual(tuple(field.get_selection_bounds()),())
         self.assertTrue(host.new_tab_pending)
+
+    def test_phone_suggestions_preserve_the_live_edit(self):
+        install_appkit()
+        region = ToastHost(Gtk.Box())
+        window = Gtk.Window(child=region, default_width=420, default_height=600)
+        self.addCleanup(window.destroy)
+        center = ActionCenter().attach(region)
+        search = BarSearch('Address', text='', opens=True)
+        center.show_bar([search])
+        window.present()
+        settle()
+        chrome = ResponsiveChrome.__new__(ResponsiveChrome)
+        chrome.host = SimpleNamespace(get_focus=window.get_focus, state={'activeTabId': 1})
+        chrome.phone, chrome.center = True, center
+        center.open_search(search)
+        settle()
+        field = window.get_focus()
+        field.set_text('w')
+        field.set_position(1)
+        for generation in (1, 2):
+            chrome.query_generation = generation
+            chrome.suggestions(generation, 1, [{'title': 'Result', 'url': 'https://example.invalid/'}])
+            settle()
+            self.assertIs(window.get_focus(), field)
+            if generation == 1:
+                self.assertEqual(field.get_selection_bounds(), ())
+                self.assertEqual(field.get_position(), 1)
+                field.set_text('wifi')
+                field.select_region(3, 1)
+        self.assertEqual(field.get_selection_bounds(), (1, 3))
+        self.assertEqual(field.get_position(), 1)
 
     def test_phone_restore_does_not_overwrite_or_refocus_another_editor(self):
         install_appkit()
