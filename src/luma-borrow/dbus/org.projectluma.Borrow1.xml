@@ -1,0 +1,68 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- luma-borrowd on the session bus, /org/projectluma/Borrow1. Callers: Shell, Hop, Glide, Settings, Depot.
+     Sandboxed callers are refused. Dictionaries are a{sv}; unknown keys may appear. docs/borrow/dbus.md -->
+<node>
+  <interface name="org.projectluma.Borrow1">
+    <!-- The feature switch and "Allow my devices to borrow" are on, and the compositor offers the interface. -->
+    <property name="Available" type="b" access="read"/>
+    <property name="Allowed" type="b" access="read"/>
+    <!-- Every session this device hosts or shows. -->
+    <property name="Sessions" type="aa{sv}" access="read"/>
+    <!-- The account's devices: id s, name s, class s, reachable b, granted b (password once was given). -->
+    <property name="Devices" type="aa{sv}" access="read"/>
+
+    <!-- Show a window of DEVICE here. window: its MetaWindow id there, 0 for the session's windows. session: "" with a
+         window id. options: x y width height i (the frame the window is to have here, stage coordinates; the Shell puts
+         it there, luma-borrowd asks for the size before the first picture), source s ("hop", "glide", "menu", "icon"), force b.
+         Returns at once; SessionChanged and Failed follow. -->
+    <method name="Borrow"><arg name="device" type="s" direction="in"/><arg name="session" type="s" direction="in"/>
+      <arg name="window" type="t" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="request" type="u" direction="out"/></method>
+    <!-- Show a window of this device on DEVICE ("Show on"). -->
+    <method name="ShowOn"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/><arg name="request" type="u" direction="out"/></method>
+    <!-- The switch a person has in Settings, "Allow my devices to borrow". Off: this device lends nothing and what it lends
+         comes back. It can still borrow. Allowed is false too when the feature is off. Only from outside a sandbox. -->
+    <method name="SetAllowed"><arg name="allowed" type="b" direction="in"/></method>
+    <!-- A window pulled out of DEVICE (shell.md, "The drag"): the one a person is moving there right now. The move ends and
+         the window waits, unseen, for Borrow or DragBack. Empty: nothing is being moved, or it can't leave. Shell only. -->
+    <method name="DragOut"><arg name="device" type="s" direction="in"/><arg name="window" type="a{sv}" direction="out"/></method>
+    <!-- Whether a window that could leave is being moved on DEVICE right now. Changes nothing. Shell only. -->
+    <method name="Held"><arg name="device" type="s" direction="in"/><arg name="held" type="b" direction="out"/></method>
+    <!-- Its picture, RGBA, rows of 4 x width bytes. The luma-borrowd that shows it has decoded and checked it. Shell only. -->
+    <method name="DragPicture"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="width" type="u" direction="out"/><arg name="height" type="u" direction="out"/><arg name="pixels" type="ay" direction="out"/></method>
+    <!-- Not let go here after all. moving: the button is still down and the window goes on with DEVICE's own pointer. Shell only. -->
+    <method name="DragBack"><arg name="device" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="moving" type="b" direction="in"/></method>
+    <!-- Where a borrowed window is here, which its program cannot know: the frame and the work area of its screen, both x y width
+         height in stage coordinates. WINDOW is the number in its tag. When it appears, 150 ms after it last moved or changed
+         its size, and when the work area changes. For the app's menus: they open to the free side and stay on the screen. Shell only. -->
+    <method name="Placed"><arg name="session" type="s" direction="in"/><arg name="window" type="t" direction="in"/>
+      <arg name="frame" type="(iiii)" direction="in"/><arg name="area" type="(iiii)" direction="in"/></method>
+    <!-- Host: the Shell asks a person something for the application of WINDOW (its MetaWindow id here) in a dialog of its own, or no
+         longer. Questions that are windows are seen by the compositor. Shell only. -->
+    <method name="Asking"><arg name="window" type="t" direction="in"/><arg name="asking" type="b" direction="in"/></method>
+    <!-- Viewer or host: the windows return to the host's screen. -->
+    <method name="GiveBack"><arg name="session" type="s" direction="in"/></method>
+    <!-- Viewer: leave it running and waiting on the host. -->
+    <method name="PutAway"><arg name="session" type="s" direction="in"/></method>
+    <!-- Viewer: wake the host of a waiting session and resume it; SessionChanged follows. -->
+    <method name="Wake"><arg name="session" type="s" direction="in"/></method>
+    <!-- The host's password for the pair, after Failed "need-password". Only from the Shell. -->
+    <method name="Authenticate"><arg name="request" type="u" direction="in"/><arg name="password" type="s" direction="in"/></method>
+    <!-- Settings: DEVICE has to give the password again; ends what it shows. -->
+    <method name="Revoke"><arg name="device" type="s" direction="in"/></method>
+    <!-- What runs on DEVICE and could be borrowed ("Bring here"): window t, app_id s, title s, session s. -->
+    <method name="WindowsOn"><arg name="device" type="s" direction="in"/><arg name="windows" type="aa{sv}" direction="out"/></method>
+
+    <!-- session s, device s, name s, direction s ("borrowed" here from there, "lent" there from here), app_id s, title s,
+         state s ("here", "shown", "waiting", "ended"), windows at (MetaWindow ids on this device; empty when borrowed, the Shell knows those by their tag),
+         line s ("good", "slow", "lost"), why s (while waiting: "line", "asleep", "locked", "put-away"), engine s,
+         request u (the Borrow or ShowOn it came from; 0: from the other device, or resumed),
+         asking b (borrowed: the other computer asks something in front of it; only a person there can answer),
+         pid u (borrowed: the luma-borrow-view that luma-borrowd started; a window's tag counts only from this process, view.md) -->
+    <signal name="SessionChanged"><arg name="session" type="a{sv}"/></signal>
+    <!-- reason: need-password, wrong-password, locked-out, viewer-locked, off, unreachable, not-found, cant-leave, busy, too-many, failed. -->
+    <signal name="Failed"><arg name="request" type="u"/><arg name="reason" type="s"/></signal>
+  </interface>
+</node>

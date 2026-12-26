@@ -1,0 +1,16 @@
+[package]
+name = "luma-borrow-proto"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "What two luma-borrowd say to each other (docs/borrow/wire.md)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "luma-borrow-fake"
+path = "src/bin/luma-borrow-fake.rs"
+
+[profile.release]
+panic = "abort"
