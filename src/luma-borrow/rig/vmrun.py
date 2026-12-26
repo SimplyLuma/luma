@@ -61,7 +61,11 @@ def app(name, *more, quiet=False):
 def shown(title): return next((w for w in rows("surface") if w["title"] == title and w["tag"].startswith("borrow:")), None)
 def borrow(w, options="{}"): return int(re.search(r"uint32 (\d+)", call("surface", "Borrow", device("surface"), "", w["id"], options))[1])
 def device(m): return re.search(r"'id': <'([\w-]+)'>", prop(m, "Devices"))[1]
-def password(request, words): do("surface", "sh", "-c", f"echo '{request} {words}' > /run/user/1000/rig.password.new; mv /run/user/1000/rig.password.new /run/user/1000/rig.password")
+def password(request, words):
+    """Into the Shell's own card, by hand; past it only with a Shell that has none."""
+    if (json.loads(do("surface", "cat", "/run/user/1000/rig.json")).get("borrow")) is not None:
+        time.sleep(.8); hands("surface", "key", "ctrl+a", "type", words, "wait", .2, "key", "ret"); return
+    do("surface", "sh", "-c", f"echo '{request} {words}' > /run/user/1000/rig.password.new; mv /run/user/1000/rig.password.new /run/user/1000/rig.password")
 
 
 def first():
@@ -75,7 +79,7 @@ def first():
     w = app("One")
     r = borrow(w)
     until("the password is asked for", lambda: failed("surface", r) == ["need-password"])
-    password(r, "wrong"); until("a wrong one is refused", lambda: failed("surface", r)[-1:] == ["wrong-password"])
+    password(r, "wrong"); until("a wrong one is refused", lambda: failed("surface", r)[-1:] == ["wrong-password"]); shot("surface", "wrong-password")
     assert not states("surface")
     password(r, PW)
     until("the window is on the surface, a real one of its own", lambda: shown("One"))

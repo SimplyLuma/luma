@@ -39,6 +39,7 @@ use generated::{luma_borrow_manager_v1 as wl_manager, luma_borrow_output_v1 as w
 const MAX_SESSIONS: usize = 64;
 const MAX_WINDOWS: usize = 256;
 const MAX_SURFACES: usize = 256;
+const ANYWHERE: i32 = 8192;
 
 pub type ConnId = u64;
 
@@ -499,6 +500,9 @@ impl Dispatch<wl_output::LumaBorrowOutputV1, u32> for Host {
                 if h.windows.len() >= MAX_WINDOWS { window.give_back(); return; }
                 let kind = match kind { WEnum::Value(wl_window::Kind::Dialog) => wire::Kind::Dialog, WEnum::Value(wl_window::Kind::Popup) => wire::Kind::Popup, _ => wire::Kind::Toplevel };
                 let native = (id_hi as u64) << 32 | id_lo as u64;
+                // Before its first menu. Where it is on the viewer's screen only the viewer's Shell knows, and says so once it is
+                // there (WorkArea); until then a menu may open to any side, and the view keeps it on its screen.
+                if kind == wire::Kind::Toplevel { window.set_work_area(-ANYWHERE, -ANYWHERE, 2 * ANYWHERE, 2 * ANYWHERE); }
                 let w = *window.data::<u32>().unwrap();
                 let parent = parent.and_then(|p| p.data::<u32>().copied()).unwrap_or(0);
                 h.windows.insert(w, Window { proxy: window, session: id, native, kind, parent, app_id: String::new(), title: String::new(), limits: None, open: false, known: false, surfaces: HashSet::new() });

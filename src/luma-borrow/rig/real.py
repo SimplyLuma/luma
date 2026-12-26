@@ -28,7 +28,7 @@ def hop_in():
 
 # How each is started, part of its id, and where its bar can be grabbed (from the window's corner; negative: from the right).
 APPS = {"rig": (None, "RigOne", (200, 20)), "notes": (["flatpak", "run", "org.projectluma.Notes"], "Notes", (-170, 20)), "text": (["env", "LD_LIBRARY_PATH=/var/w/te/usr/lib64", "XDG_DATA_DIRS=/var/w/te/usr/share:/usr/share", "GSETTINGS_SCHEMA_DIR=/var/w/te/usr/share/glib-2.0/schemas", "/var/w/te/usr/bin/gnome-text-editor", "--standalone"], "TextEditor", (-230, 20)),
-        "files": (["nautilus", "--new-window", "/usr/share"], "Nautilus", (-200, 20)), "firefox": ([*v.BROWSERS["firefox"], "about:blank"], "irefox", (-190, 16))}
+        "files": (["nautilus", "--new-window", "/usr/share"], "Nautilus", (-200, 20)), "firefox": ([*v.BROWSERS["firefox"], "about:blank"], "irefox", (-160, 16))}
 
 
 def place(m, part, *n):
