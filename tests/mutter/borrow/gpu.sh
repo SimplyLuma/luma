@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# DMA-BUFs of a borrowed window (patches/mutter 0071) on a real GPU. mutter:borrow proves the
+# DMA-BUFs of a borrowed window (patches/mutter 0073) on a real GPU. mutter:borrow proves the
 # logic with vgem; only a GPU shows tiled and compressed modifiers imported by another process,
 # fences of a real driver, and what a frame costs. GNOME Shell runs headless in a session of its
 # own on the render node: no screen, keyboard or login of the machine is involved. Needs Fedora 44

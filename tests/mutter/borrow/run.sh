@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Borrowed windows (patches/mutter 0071) in a real GNOME Shell: every way a borrowed window can
+# Borrowed windows (patches/mutter 0073) in a real GNOME Shell: every way a borrowed window can
 # end, each followed by another application opening. The Shell keeps its own count of the windows
 # of an application and relies on notify::skip-taskbar coming exactly when the value changes; a
 # count that goes wrong ends the Shell, and the whole session with it, later. mutter:borrow has
