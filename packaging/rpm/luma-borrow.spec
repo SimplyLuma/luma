@@ -48,7 +48,7 @@ file /etc/luma/features.d/borrow exists.
 %autosetup -n luma-borrow
 
 %build
-%set_build_flags
+# Without Fedora's flags for Rust: they keep the debug data in the program (109 MB), and there is no debug package.
 export CARGO_HOME=$PWD/.cargo-home
 (cd src/luma-borrow/daemon && cargo build --release --offline --locked)
 cd src/luma-borrow
