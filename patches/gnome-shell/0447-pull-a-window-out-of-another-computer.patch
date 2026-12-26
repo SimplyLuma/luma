@@ -1,0 +1,1269 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 21:21:14 -0600
+Subject: [PATCH] Pull a window out of another computer's screen
+
+Hop shows another of the person's computers. A window moved there and on
+past Hop's edge comes along: it is under the pointer with the orange edge
+and "Let go to borrow from <device>", and when it is let go the app's real
+window takes its place, with the same edge in the same spot.
+
+Hop's window only says that a drag has left its picture (PullOut). Whether a
+window is being moved the other computer's Shell knows (DragOut): it ends the
+move, puts the window back unseen and draws a dashed outline in its place. If
+nothing is being moved, nothing happens on either side. Escape, a refused
+password or a failure brings the picture back into Hop; back over Hop with
+the button down, the window moves on there and can be pulled out again.
+
+The picture is what Hop shows of the window, already here, until the whole
+of it has come. Full screen Hop has no outside; there it takes a push past
+the lower edge, where no window tiles, as far as Glide's.
+
+Also: the Shell says where a borrowed window is and how much room its screen
+has (Placed), for the app's menus; a still no longer darkens while it fades;
+in the window menu "Show on" stays lit while its list is open and "Nearby"
+is dimmed.
+---
+ data/theme/luma-borrow.css    |  15 +-
+ js/js-resources.gresource.xml |   1 +
+ js/ui/lumaBorrow.js           | 248 +++++++++++-
+ js/ui/lumaBorrowDrag.js       | 686 ++++++++++++++++++++++++++++++++++
+ js/ui/lumaBorrowEdge.js       |  32 +-
+ js/ui/lumaBorrowStrings.js    |   3 +
+ 6 files changed, 963 insertions(+), 22 deletions(-)
+ create mode 100644 js/ui/lumaBorrowDrag.js
+
+diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
+index 412e553..8e3ebf2 100644
+--- a/data/theme/luma-borrow.css
++++ b/data/theme/luma-borrow.css
+@@ -28,6 +28,14 @@
+ .luma-borrow-tab-button:focus { box-shadow: inset 0 0 0 2px rgba(28, 14, 2, 0.7); }
+ .luma-borrow-tab-button:insensitive { color: rgba(28, 14, 2, 0.5); }
+ 
++/* Under the pointer on its way here, until its picture is there. */
++.luma-borrow-lift { background-color: #1f2226; }
++.luma-borrow-lift-light { background-color: #eceef1; }
++
++/* The way out of a full screen Hop: its lower edge. */
++.luma-borrow-pull { background-color: #ff8f31; box-shadow: 0 0 22px 2px rgba(255, 143, 49, 0.7); }
++.luma-borrow-pull-light { background-color: #f16a00; box-shadow: 0 0 22px 2px rgba(241, 106, 0, 0.6); }
++
+ /* The still is dark in both modes, so what stands on it is light. */
+ .luma-borrow-cover { font-family: 'Figtree', system-ui, sans-serif; color: #f3f4f5; }
+ .luma-borrow-still { background-color: #17191d; }
+@@ -66,7 +74,8 @@
+ .luma-borrow-flyout { padding: 6px; }
+ .luma-borrow-flyout-arrow { icon-size: 14px; }
+ .luma-borrow-device { min-width: 190px; }
+-.luma-borrow-device-note { font-size: 12px; padding-left: 18px; opacity: 0.66; }
++.luma-borrow-device-note { font-size: 12px; padding-left: 18px; color: rgba(243, 244, 245, 0.6); }
++.luma-surface-light .luma-borrow-device-note { color: rgba(29, 32, 37, 0.6); }
+ 
+ .luma-borrow-card-mark {
+   width: 56px;
+@@ -75,8 +84,8 @@
+   color: #1c0e02;
+   background-color: #ff8f31; }
+ .luma-borrow-card-icon { icon-size: 26px; }
+-.luma-borrow-flyout-item:checked { background-color: rgba(255, 255, 255, 0.1); }
+-.luma-surface-light .luma-borrow-flyout-item:checked { background-color: rgba(35, 44, 52, 0.08); }
++.luma-borrow-flyout-open, .luma-borrow-device:selected { background-color: rgba(255, 255, 255, 0.1); }
++.luma-surface-light .luma-borrow-flyout-open, .luma-surface-light .luma-borrow-device:selected { background-color: rgba(35, 44, 52, 0.08); }
+ 
+ /* Around the window's card in the window picker (lumaGrid.js); radius 9 there. */
+ .luma-borrow-card-edge { border: 3px solid #ff8f31; border-radius: 12px; box-shadow: 0 0 14px rgba(255, 143, 49, 0.5); }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 424fac8..b61814d 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -137,6 +137,7 @@
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
+     <file>ui/lumaBorrow.js</file>
++    <file>ui/lumaBorrowDrag.js</file>
+     <file>ui/lumaBorrowEdge.js</file>
+     <file>ui/lumaBorrowStrings.js</file>
+     <file>ui/lumaGlide.js</file>
+diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
+index af3ef34..6a2526f 100644
+--- a/js/ui/lumaBorrow.js
++++ b/js/ui/lumaBorrow.js
+@@ -31,12 +31,13 @@ import * as ModalDialog from './modalDialog.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {BorrowEdge, Cover, GLYPHS, Picture, Still, glyph, isLight, loadStylesheet, reduceMotion, stageScale} from './lumaBorrowEdge.js';
++import {Lending, Lift, pushedPast} from './lumaBorrowDrag.js';
+ import {Strings} from './lumaBorrowStrings.js';
+ import {windowCornerRadius} from './lumaWindowCorners.js';
+ 
+ const NAME = 'org.projectluma.Borrow1';
+ const PATH = '/org/projectluma/Borrow1';
+-// What luma-borrowd asks this Shell, on org.gnome.Shell (docs/borrow/shell.md).
++// What luma-borrowd and Hop's window ask this Shell, on org.gnome.Shell (docs/borrow/shell.md).
+ const SHELL_PATH = '/org/projectluma/BorrowShell';
+ const SHELL_INTERFACE = `
+ <node>
+@@ -44,8 +45,17 @@ const SHELL_INTERFACE = `
+     <method name="Windows"><arg name="windows" type="aa{sv}" direction="out"/></method>
+     <method name="WindowAt"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/>
+       <arg name="window" type="a{sv}" direction="out"/></method>
++    <method name="DragOut"><arg name="device" type="s" direction="in"/><arg name="window" type="a{sv}" direction="out"/></method>
++    <method name="Held"><arg name="device" type="s" direction="in"/><arg name="held" type="b" direction="out"/></method>
++    <method name="DragPicture"><arg name="window" type="t" direction="in"/><arg name="png" type="ay" direction="out"/></method>
++    <method name="DragBack"><arg name="window" type="t" direction="in"/><arg name="moving" type="b" direction="in"/></method>
++    <method name="PullOut"><arg name="device" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/>
++      <arg name="outcome" type="s" direction="out"/></method>
+   </interface>
+ </node>`;
++const LIFT_LIMIT_S = 30;
++const PLACED_MS = 150;
++const HOP_NAME = 'org.projectluma.Hop';
+ const SEAL_STYLESHEET = 'resource:///org/gnome/shell/theme/luma-seal.css';
+ 
+ const log = message => console.log(`Luma Borrow: ${message}`);
+@@ -82,6 +92,7 @@ export class Borrow extends Signals.EventEmitter {
+ 
+     _start() {
+         this._checker = new DBusSenderChecker([NAME]);
++        this._hopChecker = new DBusSenderChecker([HOP_NAME]);
+         this._exported = Gio.DBusExportedObject.wrapJSObject(SHELL_INTERFACE, this);
+         this._exported.export(Gio.DBus.session, SHELL_PATH);
+         const subscribe = (iface, member, arg0, callback) => this._signals.push(
+@@ -124,6 +135,7 @@ export class Borrow extends Signals.EventEmitter {
+         this.devices = [];
+         this.sessions.clear();
+         this._requests.clear();
++        this._lift?.goBack();
+         [...this._pictures.keys()].forEach(id => this._forget(id));
+         this._card?.close();
+         this._sync();
+@@ -174,6 +186,191 @@ export class Borrow extends Signals.EventEmitter {
+         invocation.return_value(new GLib.Variant(`(${type})`, [value(!Main.sessionMode.isLocked)]));
+     }
+ 
++    // ── The drag, on the computer the app runs on ────────────────────────
++
++    async DragOutAsync([device], invocation) {
++        await this._reply(invocation, this._checker, 'a{sv}', async () =>
++            this._mayPull(device) && await this._lending?.out() || {}, {});
++    }
++
++    async HeldAsync([device], invocation) {
++        await this._reply(invocation, this._checker, 'b', () => this._mayPull(device) && !!this._lending?.isHeld, false);
++    }
++
++    async DragPictureAsync([window], invocation) {
++        await this._reply(invocation, this._checker, 'ay', async () => {
++            const png = await this._lending?.picture(window);
++            return png ? GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), png, true) : new Uint8Array();
++        }, new Uint8Array());
++    }
++
++    async DragBackAsync([window, moving], invocation) {
++        await this._reply(invocation, this._checker, null, () => {
++            if (this._lending?.window?.get_id() === window)
++                this._lending.back(moving);
++        });
++    }
++
++    // Who gave the password once, or sees this screen in Hop anyway.
++    _mayPull(device) {
++        return !!this.device(device)?.granted ||
++            (Main.lumaHop?.hosting ?? []).some(h => h.device === device);
++    }
++
++    async _reply(invocation, checker, type, answer, locked = null) {
++        try {
++            await checker.checkInvocation(invocation);
++            const value = Main.sessionMode.isLocked ? locked : await answer();
++            invocation.return_value(!type ? null : value instanceof GLib.Variant
++                ? GLib.Variant.new_tuple([value]) : new GLib.Variant(`(${type})`, [value]));
++        } catch (e) {
++            invocation.return_gerror(e instanceof GLib.Error ? e
++                : new GLib.Error(Gio.DBusError, Gio.DBusError.FAILED, e.message));
++        }
++    }
++
++    // ── The drag, where the person is ────────────────────────────────────
++
++    // Hop's window says a drag has left the screen it shows. Whether a window
++    // is being moved only the other computer knows.
++    async PullOutAsync([device, options], invocation) {
++        await this._reply(invocation, this._hopChecker, 's', async () => {
++            const o = Object.fromEntries(Object.entries(options).map(([k, v]) => [k, v.deepUnpack()]));
++            const hop = global.display.focus_window;
++            const pid = this._pidOf(invocation.get_sender());
++            const target = this.device(device);
++            if (!this.available || !target || this._lift || this._asking || hop?.get_pid() !== await pid ||
++                !(o.width > 0 && o.height > 0 && o.shown_width > 0))
++                return 'nothing';
++            this._asking = true;
++            try {
++                if (o.push && !await pushedPast(hop, () => this._isHeldOn(device)))
++                    return 'nothing';
++                return await this._pull(target, hop, o);
++            } finally {
++                this._asking = false;
++            }
++        }, 'nothing');
++    }
++
++    async _isHeldOn(device) {
++        return (await this._call('Held', new GLib.Variant('(s)', [device]), '(b)'))[0];
++    }
++
++    async _pidOf(sender) {
++        const reply = await Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
++            'GetConnectionUnixProcessID', new GLib.Variant('(s)', [sender]), new GLib.VariantType('(u)'),
++            Gio.DBusCallFlags.NONE, 1000, null);
++        return reply.deepUnpack()[0];
++    }
++
++    async _pull(device, hop, o) {
++        const [window] = await this._call('DragOut', new GLib.Variant('(s)', [device.id]), '(a{sv})');
++        if (!(window.width > 0 && window.height > 0) || !hop.get_compositor_private())
++            return 'nothing';
++        const buffer = hop.get_buffer_rect();
++        // Screen pixels of the other computer to stage pixels here.
++        const k = o.width / o.shown_width;
++        const from = {x: buffer.x + o.x, y: buffer.y + o.y, width: o.width, height: o.height};
++        const small = k * (window.scale > 0 ? window.scale : 1);
++        const home = {x: from.x + window.x * small - o.shown_x * k, y: from.y + window.y * small - o.shown_y * k};
++        const lift = this._lift = new Lift({window, device, hop, from, home, small, inside: !!o.push, touch: !!o.touch});
++        lift.connect('destroy', () => {
++            if (this._lift === lift)
++                this._lift = null;
++        });
++        this._sharpen(lift);
++        return new Promise(resolve => {
++            lift.connect('dropped', () => {
++                this._borrow(lift, 'hop');
++                resolve('gone');
++            });
++            lift.connect('cancelled', (_l, moving) => {
++                this._dragBack(lift, moving);
++                resolve(moving ? 'back' : 'gone');
++            });
++            // The service went away under it.
++            lift.connect('destroy', () => resolve('gone'));
++        });
++    }
++
++    async _sharpen(lift) {
++        try {
++            const reply = await Gio.DBus.session.call(NAME, PATH, NAME, 'DragPicture',
++                new GLib.Variant('(st)', [lift.device.id, lift.window]), new GLib.VariantType('(uuay)'),
++                Gio.DBusCallFlags.NO_AUTO_START, 10000, null);
++            lift.sharpen(reply.get_child_value(0).get_uint32(), reply.get_child_value(1).get_uint32(),
++                reply.get_child_value(2).get_data_as_bytes());
++        } catch (e) {
++            log(`DragPicture: ${e.message}`);
++        }
++    }
++
++    async _borrow(lift, source) {
++        const i = v => new GLib.Variant('i', v), {x, y, width, height} = lift.rect;
++        try {
++            [lift.request] = await this._call('Borrow', new GLib.Variant('(ssta{sv})', [lift.device.id, '', lift.window,
++                {x: i(x), y: i(y), width: i(width), height: i(height), source: new GLib.Variant('s', source)}]), '(u)');
++            this._requests.set(lift.request, {device: lift.device.id, lift});
++            // luma-borrowd always says how it ended. If it ever doesn't,
++            // nothing stays on the screen.
++            GLib.timeout_add_seconds(GLib.PRIORITY_LOW, LIFT_LIMIT_S, () => {
++                if (this._lift === lift && !lift.landing && !this._card)
++                    this._refuseLift(lift);
++                return GLib.SOURCE_REMOVE;
++            });
++            this._sync();
++        } catch (e) {
++            log(`Borrow: ${e.message}`);
++            this._refuseLift(lift);
++            this._say('failed', lift.device, false);
++        }
++    }
++
++    _dragBack(lift, moving) {
++        this._try('DragBack', new GLib.Variant('(stb)', [lift.device.id, lift.window, moving]));
++    }
++
++    _refuseLift(lift) {
++        this._dragBack(lift, false);
++        lift.goBack();
++    }
++
++    // The window a Lift waits for is there: it takes the picture's place
++    // before anyone sees it.
++    _landOn(window, lift) {
++        const actor = window.get_compositor_private();
++        if (!actor || lift.landing)
++            return;
++        lift.landing = window;
++        this._requests.delete(lift.request);
++        Main.wm.skipNextEffect(actor);
++        actor.opacity = 0;
++        const {x, y, width, height} = lift.rect;
++        // As a person's own move: half off a screen is allowed.
++        const put = () => {
++            const frame = window.get_frame_rect();
++            if (frame.width !== width || frame.height !== height)
++                window.move_resize_frame(true, x, y, width, height);
++            else if (frame.x !== x || frame.y !== y)
++                window.move_frame(true, x, y);
++        };
++        const reveal = () => {
++            put();
++            // One frame later its picture is where it belongs.
++            global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
++                put();
++                actor.opacity = 255;
++                lift.land();
++                return GLib.SOURCE_REMOVE;
++            });
++        };
++        if (window.get_frame_rect().width > 1 && actor.visible)
++            reveal();
++        else
++            actor.connectObject('first-frame', reveal, lift);
++    }
++
+     WindowsAsync(_params, invocation) {
+         this._answer(invocation, 'aa{sv}', open => open ? this._lendable().map(w => this._describeWindow(w)) : []);
+     }
+@@ -235,10 +432,15 @@ export class Borrow extends Signals.EventEmitter {
+         const live = this.available ? [...this.sessions.values()] : [];
+         if (this.available && !this._watching) {
+             this._watching = true;
++            this._lending = new Lending({
++                canLeave: window => this._lendable().includes(window), describe: window => this._describeWindow(window),
++            });
+             global.display.connectObject('window-created', (_d, window) => this._watchWindow(window), this);
+             global.get_window_actors().forEach(a => this._watchWindow(a.meta_window));
+         } else if (!this.available && this._watching) {
+             this._watching = false;
++            this._lending.destroy();
++            this._lending = null;
+             global.display.disconnectObject(this);
+             for (const actor of global.get_window_actors()) {
+                 actor.meta_window.disconnectObject(this);
+@@ -265,12 +467,17 @@ export class Borrow extends Signals.EventEmitter {
+             if (!edge) {
+                 // A dialog wears the edge; the tab is on the window it belongs to.
+                 const parent = window.get_transient_for();
+-                edge = new BorrowEdge(window, {device: session.name, withTab: !parent || !wanted.has(parent)});
++                const lift = session.request > 0 && this._lift?.request === session.request ? this._lift : null;
++                if (lift && !parent)
++                    this._landOn(window, lift);
++                edge = new BorrowEdge(window, {device: session.name, withTab: !parent || !wanted.has(parent), lit: !!lift});
+                 edge.connect('give-back', () => this.giveBack(session.session));
+                 edge.connect('wake', () => this._try('Wake', new GLib.Variant('(s)', [session.session])));
+                 edge.connect('put-away', () => this._try('PutAway', new GLib.Variant('(s)', [session.session])));
++                edge.connect('moved', () => this._placeLater(window, edge, session.session));
+                 edge.connect('destroy', () => this._edges.delete(window));
+                 this._edges.set(window, edge);
++                this._placeLater(window, edge, session.session);
+             }
+             edge.setState(session);
+         }
+@@ -293,6 +500,31 @@ export class Borrow extends Signals.EventEmitter {
+         this._syncQuestions();
+     }
+ 
++    // Where it is, for the app's menus: a client is never told. Said once it
++    // rests, and again only when it is somewhere else.
++    _placeLater(window, edge, session) {
++        const number = /^borrow:.+:(\d+)$/.exec(window.get_tag?.() ?? '')?.[1];
++        edge.movedAt = GLib.get_monotonic_time();
++        if (!number || edge.placeId)
++            return;
++        const wait = edge.placed ? PLACED_MS : 0;
++        edge.placeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait, () => {
++            const rest = edge.movedAt / 1000 + wait - GLib.get_monotonic_time() / 1000;
++            if (wait && rest > 5)
++                return GLib.SOURCE_CONTINUE;
++            edge.placeId = 0;
++            const values = [window.get_frame_rect(), window.get_work_area_current_monitor()]
++                .map(({x, y, width, height}) => [x, y, width, height]);
++            // It has no size before its first picture.
++            if (!values[0][2])
++                return GLib.SOURCE_REMOVE;
++            if (`${values}` !== edge.placed)
++                this._try('Placed', new GLib.Variant('(st(iiii)(iiii))', [session, Number(number), ...values]));
++            edge.placed = `${values}`;
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
+     // luma-borrow-view names its windows "borrow:<session>:<window>" before
+     // they show (xdg-toplevel tag), so the edge comes up with the window. Any
+     // app can set such a tag; it counts only from the process luma-borrowd
+@@ -328,7 +560,8 @@ export class Borrow extends Signals.EventEmitter {
+     _addPlace(session, byId) {
+         const id = session.windows?.find(w => this._pictures.has(w) || byId.has(w));
+         const window = byId.get(id);
+-        const picture = this._pictures.get(id) ?? (window ? Picture.of(window) : null);
++        const lent = this._lending?.window?.get_id() === id ? this._lending.left() : null;
++        const picture = lent ?? this._pictures.get(id) ?? (window ? Picture.of(window) : null);
+         for (const w of session.windows ?? [])
+             this._pictures.delete(w);
+         const frame = picture?.frame ?? window?.get_frame_rect();
+@@ -464,6 +697,8 @@ export class Borrow extends Signals.EventEmitter {
+                 closed: card => {
+                     if (this._card === card)
+                         this._card = null;
++                    if (!card.succeeded && asked?.lift)
++                        this._refuseLift(asked.lift);
+                 },
+             });
+             this._card.request = request;
+@@ -474,6 +709,8 @@ export class Borrow extends Signals.EventEmitter {
+             return;
+         }
+         this._requests.delete(request);
++        if (asked?.lift)
++            this._refuseLift(asked.lift);
+         if (asked?.window)
+             this._forget(asked.window);
+         this._card?.close();
+@@ -694,7 +931,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+             this._closeId = 0;
+             if (this.active)
+                 this._open();
+-            this.checked = true;
++            this.add_style_class_name('luma-borrow-flyout-open');
+             return;
+         }
+         this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
+@@ -732,7 +969,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+     }
+ 
+     _shut() {
+-        this.checked = false;
++        this.remove_style_class_name('luma-borrow-flyout-open');
+         this._panel.hide();
+     }
+ 
+@@ -869,6 +1106,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+     }
+ 
+     succeed() {
++        this.succeeded = true;
+         this._entry.set_text('');
+         this.popModal();
+         this._scrim.ease({opacity: 0, duration: 180});
+diff --git a/js/ui/lumaBorrowDrag.js b/js/ui/lumaBorrowDrag.js
+new file mode 100644
+index 0000000..4c292ac
+--- /dev/null
++++ b/js/ui/lumaBorrowDrag.js
+@@ -0,0 +1,686 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Pulling a window out of another computer's screen (docs/borrow/shell.md,
++// "The drag"). A person moves a window in Hop, on over Hop's edge, and lets
++// go: it is here. Two halves of it are in this file, one for each computer:
++//
++// - Lift, where the person is: the window under the pointer with the orange
++//   edge and "Let go to borrow from ...", until the real one is in its place.
++// - Lending, where the app runs: ends the move, puts the window back and
++//   draws the outline of where it was.
++
++import Clutter from 'gi://Clutter';
++import Cogl from 'gi://Cogl';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Meta from 'gi://Meta';
++import Mtk from 'gi://Mtk';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import {adjustAnimationTime} from '../misc/animationUtils.js';
++import * as Main from './main.js';
++import {BORROW, CoverEffect, Picture, Tab, isLight, loadStylesheet, profiles, reduceMotion, stageScale} from './lumaBorrowEdge.js';
++import {Strings} from './lumaBorrowStrings.js';
++import {WindowRing} from './lumaWindowRing.js';
++import {windowCornerRadius} from './lumaWindowCorners.js';
++
++const GROW_MS = 240;
++const GLOW_MS = 140;
++const SHARP_MS = 120;
++const LAND_MS = 180;
++const BACK_MS = 260;
++const GHOST_MS = 160;
++// The app's own window takes its time: after this long the tab says so.
++const PATIENCE_MS = 900;
++// How far a push goes on past the lower edge (as Glide's), and the pause that ends one.
++const PUSH_PX = 140;
++const PUSH_PAUSE_MS = 300;
++// Hop asks this near the edge (its PULL_NEAR).
++const NEAR_EDGE = 90;
++const GRAB_FLAGS = 1024;
++
++const mix = (a, b, t) => a + (b - a) * t;
++const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
++const isMove = op => (op & ~GRAB_FLAGS) === Meta.GrabOp.MOVING;
++
++// At the lower edge while a window is held there: that this is a way out, and
++// how far the push has come.
++const PullHint = GObject.registerClass(
++class BorrowPullHint extends Clutter.Actor {
++    _init(monitor) {
++        super._init({reactive: false, opacity: 0});
++        loadStylesheet();
++        this._monitor = monitor;
++        this._scale = stageScale();
++        const light = isLight();
++        this._line = new St.Widget({style_class: `luma-borrow-pull ${light ? 'luma-borrow-pull-light' : ''}`});
++        this._tab = new Tab({device: '', quiet: true});
++        this._tab.reactive = false;
++        this._tab.setShape('above', light ? 'light' : 'dark');
++        this._tab.setText(Strings.pullDown(), 'pull');
++        this.add_child(this._line);
++        this.add_child(this._tab);
++        Shell.util_set_hidden_from_pick(this, true);
++        Main.uiGroup.add_child(this);
++        this.setProgress(0);
++        this.ease({opacity: 255, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    setProgress(progress) {
++        const {x, y, width, height} = this._monitor;
++        const thick = Math.round((3 + 5 * Math.min(1, progress)) * this._scale);
++        this._line.set_position(x, y + height - thick);
++        this._line.set_size(width, thick);
++        const [, natural] = this._tab._row.get_preferred_width(-1);
++        this._tab.set_size(Math.ceil(natural), 30 * this._scale);
++        this._tab.set_position(Math.round(x + (width - natural) / 2), y + height - thick - 30 * this._scale);
++    }
++
++    leave() {
++        this.ease({opacity: 0, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => this.destroy()});
++    }
++});
++
++/**
++ * Hop fills the screen and the pointer, holding something, comes near the
++ * lower edge: does it push on past it? The other edges are where a window
++ * tiles over there; the lower one does nothing there, so a push on it means
++ * only this. isHeld(): whether it is a window that is held.
++ */
++export async function pushedPast(window, isHeld) {
++    if (!await isHeld())
++        return false;
++    const m = Main.layoutManager.monitors[window.get_monitor()], line = m.y + m.height;
++    const barrier = new Meta.Barrier({
++        backend: global.backend, x1: m.x, x2: m.x + m.width - 1, y1: line, y2: line,
++        directions: Meta.BarrierDirection.NEGATIVE_Y,
++    });
++    const hint = new PullHint(m);
++    let pushed = 0, last = 0, id = 0;
++    const result = await new Promise(resolve => {
++        barrier.connect('hit', (_b, {dy, time}) => {
++            pushed = (time - last > PUSH_PAUSE_MS ? 0 : pushed) + Math.max(0, dy);
++            last = time;
++            hint.setProgress(pushed / PUSH_PX);
++            if (pushed >= PUSH_PX)
++                resolve(true);
++        });
++        // Gone from the edge, or let go.
++        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
++            const [, y, state] = global.get_pointer();
++            if (y < line - NEAR_EDGE - 16 || !(state & Clutter.ModifierType.BUTTON1_MASK))
++                resolve(false);
++            else if (pushed && global.get_current_time() - last > PUSH_PAUSE_MS)
++                hint.setProgress(pushed = 0);
++            return GLib.SOURCE_CONTINUE;
++        });
++    });
++    GLib.source_remove(id);
++    barrier.destroy();
++    hint.leave();
++    return result;
++}
++
++// ── Where the person is ────────────────────────────────────────────────────
++
++/**
++ * window: what the other Shell said. hop: the MetaWindow it is pulled out of.
++ * from: the shown screen's rectangle on this stage. small: stage pixels for
++ * one of the other stage's.
++ */
++export const Lift = GObject.registerClass({
++    Signals: {
++        'dropped': {}, 'cancelled': {param_types: [GObject.TYPE_BOOLEAN]},
++    },
++}, class BorrowLift extends Clutter.Actor {
++    _init({window, device, hop, from, home, small, inside = false, touch = false}) {
++        super._init({reactive: false});
++        loadStylesheet();
++        this.device = device;
++        this.window = window.window;
++        this.request = 0;
++        this._from = from;
++        this._home = home;
++        this._grabAt = [window.grab_x, window.grab_y];
++        this._scale = stageScale();
++        this._radius = window.radius ?? 15;
++        this._touch = touch;
++        // Full screen Hop has no outside to come back from.
++        this._inside = inside;
++        this._growth = 0;
++
++        const area = this._area();
++        const most = [area.width - 16 * this._scale, area.height - 16 * this._scale];
++        const fit = Math.min(1, most[0] / window.width, most[1] / window.height);
++        // As large as it will be. From here to there it grows out of Hop's size.
++        this._full = [Math.round(window.width * fit), Math.round(window.height * fit)];
++        this._small = clamp(small / fit, 0.2, 1);
++
++        const {fresh, rest} = profiles(isLight() ? 'light' : 'dark', St.Settings.get().high_contrast);
++        this._fresh = new WindowRing(fresh);
++        this._ring = new WindowRing(rest);
++        this._body = new St.Widget({style_class: `luma-borrow-lift ${isLight() ? 'luma-borrow-lift-light' : ''}`, clip_to_allocation: true});
++        this._corners = new CoverEffect();
++        this._corners.set('saturation', [1]);
++        this._corners.set('brightness', [1]);
++        this._corners.set('radius', [this._radius * this._scale]);
++        this._body.add_effect(this._corners);
++        this._tab = new Tab({device: device.name, quiet: true});
++        this._tab.reactive = false;
++        this._tab.setShape('above', isLight() ? 'light' : 'dark');
++        this._tab.setText(Strings.letGo(device.name), 'computer');
++        for (const child of [this._fresh, this._ring, this._body, this._tab])
++            this.add_child(child);
++        this._pointer = this._read();
++        this._showHop(hop);
++        Shell.util_set_hidden_from_pick(this, true);
++        Main.uiGroup.insert_child_above(this, global.window_group);
++        global.compositor.disable_unredirect();
++        this.connect('destroy', () => this._onDestroy());
++
++        this._place();
++        // It lies exactly on Hop's picture of it; the light goes on around it.
++        for (const part of [this._fresh, this._ring, this._tab]) {
++            part.opacity = 0;
++            part.ease({opacity: 255, duration: GLOW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        }
++        this._grow(1, GROW_MS, Clutter.AnimationMode.EASE_OUT_CUBIC);
++        this._take();
++    }
++
++    _onDestroy() {
++        this._giveUp();
++        this._timeline?.stop();
++        this._timeline = null;
++        this._beCalm();
++        global.compositor.enable_unredirect();
++    }
++
++    _beCalm() {
++        if (this._patienceId)
++            GLib.source_remove(this._patienceId);
++        this._patienceId = 0;
++    }
++
++    _area() {
++        const [x, y] = this._pointer ?? this._read();
++        const index = global.display.get_monitor_index_for_rect(
++            new Mtk.Rectangle({x: Math.round(x), y: Math.round(y), width: 1, height: 1}));
++        return Main.layoutManager.getWorkAreaForMonitor(index >= 0 ? index : Main.layoutManager.primaryIndex);
++    }
++
++    _read() {
++        const [x, y] = global.get_pointer();
++        return [x, y];
++    }
++
++    // ── The pointer ──
++
++    // From here on it is the Shell's: Hop's window sees neither the motion nor
++    // the release, and Escape works.
++    _take() {
++        const catcher = new St.Widget({reactive: true, width: global.stage.width, height: global.stage.height});
++        catcher.connect('captured-event', (_a, event) => this._onEvent(event));
++        Main.uiGroup.add_child(catcher);
++        this._catcher = catcher;
++        this._grab = Main.pushModal(catcher, {actionMode: Shell.ActionMode.NORMAL});
++        catcher.set_cursor_type(Clutter.CursorType.GRABBING);
++        // Let go while the question was on its way: it lands where they are.
++        const [,, state] = global.get_pointer();
++        if (!this._touch && !(state & Clutter.ModifierType.BUTTON1_MASK))
++            GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => this._drop());
++    }
++
++    _giveUp() {
++        if (!this._catcher)
++            return;
++        const catcher = this._catcher;
++        this._catcher = null;
++        if (this._grab)
++            Main.popModal(this._grab);
++        this._grab = null;
++        catcher.destroy();
++    }
++
++    _onEvent(event) {
++        switch (event.type()) {
++        case Clutter.EventType.MOTION:
++        case Clutter.EventType.TOUCH_UPDATE:
++            this._pointer = event.get_coords();
++            if (this._isBack())
++                this._cancel(true);
++            else
++                this._place();
++            break;
++        case Clutter.EventType.BUTTON_RELEASE:
++            if (event.get_button() === Clutter.BUTTON_PRIMARY)
++                this._drop();
++            break;
++        case Clutter.EventType.TOUCH_END:
++            this._drop();
++            break;
++        case Clutter.EventType.TOUCH_CANCEL:
++            this._cancel(false);
++            break;
++        case Clutter.EventType.KEY_PRESS:
++            if (event.get_key_symbol() === Clutter.KEY_Escape)
++                this._cancel(false);
++            break;
++        }
++        return Clutter.EVENT_STOP;
++    }
++
++    _isBack() {
++        const [x, y] = this._pointer, f = this._from;
++        return !this._inside && x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
++    }
++
++    _drop() {
++        if (!this._catcher)
++            return;
++        this._giveUp();
++        this._settled = this._keepOnScreen();
++        this._grow(1, GROW_MS, Clutter.AnimationMode.EASE_OUT_CUBIC);
++        this._patienceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PATIENCE_MS, () => {
++            this._patienceId = 0;
++            this._tab.setText(Strings.coming(this.device.name), 'computer');
++            this._place();
++            return GLib.SOURCE_REMOVE;
++        });
++        this.emit('dropped');
++    }
++
++    _cancel(moving) {
++        if (!this._catcher)
++            return;
++        this._giveUp();
++        this.emit('cancelled', moving);
++        this.goBack(moving);
++    }
++
++    // ── Where it is and how large ──
++
++    // The frame it has when fully grown, on this stage.
++    get rect() {
++        const [width, height] = this._full;
++        const {x, y} = this._settled ?? {
++            x: Math.round(this._pointer[0] - this._grabAt[0] * width),
++            y: Math.round(this._pointer[1] - this._grabAt[1] * height),
++        };
++        return {x, y, width, height};
++    }
++
++    // Let go half off the screen it stays there, as any window does; its
++    // title row stays in reach.
++    _keepOnScreen() {
++        const rect = this.rect, area = this._area(), reach = 60 * this._scale;
++        return {
++            x: clamp(rect.x, area.x + reach - rect.width, area.x + area.width - reach),
++            y: clamp(rect.y, area.y, Math.max(area.y, area.y + area.height - reach)),
++        };
++    }
++
++    _grow(to, duration, mode, home = null, onDone = null) {
++        this._timeline?.stop();
++        const start = this._growth, origin = {x: this.x, y: this.y};
++        const time = adjustAnimationTime(duration);
++        const step = t => {
++            this._growth = mix(start, to, t);
++            this._place(home ? {x: mix(origin.x, home.x, t), y: mix(origin.y, home.y, t)} : null);
++        };
++        if (!time) {
++            this._timeline = null;
++            step(1);
++            onDone?.();
++            return;
++        }
++        this._timeline = new Clutter.Timeline({actor: this, duration: time, progress_mode: mode});
++        this._timeline.connect('new-frame', timeline => step(timeline.get_progress()));
++        this._timeline.connect('stopped', (_t, finished) => finished && onDone?.());
++        this._timeline.start();
++    }
++
++    _place(at = null) {
++        const k = mix(this._small, 1, this._growth), [fw, fh] = this._full;
++        const width = fw * k, height = fh * k;
++        const full = this.rect;
++        // It grows around the point it is held by.
++        const x = at?.x ?? full.x + this._grabAt[0] * (fw - width);
++        const y = at?.y ?? full.y + this._grabAt[1] * (fh - height);
++        this.set_position(x, y);
++        const resolution = Math.ceil(global.display.get_monitor_scale(
++            Math.max(0, Main.layoutManager.findIndexForActor(this))) || 1) * this._scale;
++        for (const ring of [this._ring, this._fresh])
++            ring.place(width, height, this._radius, this._scale, resolution);
++        this._body.set_size(width, height);
++        this._corners.set('size', [width, height]);
++        this._hopStill?.fit(width, height);
++        this._still?.set_size(width, height);
++        const [, natural] = this._tab._row.get_preferred_width(-1);
++        const tab = Math.min(Math.ceil(natural), Math.max(30, width - 2 * this._radius));
++        this._tab.set_size(tab, 30 * this._scale);
++        this._tab.set_position(Math.round((width - tab) / 2), -32 * this._scale);
++    }
++
++    // ── What is in it ──
++
++    // Hop's own picture of it, cut out: there at once, and it was on the
++    // screen anyway. What lay beyond the other screen's rim stays dark.
++    _showHop(hop) {
++        const picture = Picture.of(hop);
++        if (!picture)
++            return;
++        const {frame} = picture;
++        const f = this._from, width = this._full[0] * this._small, height = this._full[1] * this._small;
++        // There the pointer stopped at the rim.
++        const x = clamp(this._pointer[0], f.x, f.x + f.width) - this._grabAt[0] * width;
++        const y = clamp(this._pointer[1], f.y, f.y + f.height) - this._grabAt[1] * height;
++        this._hopStill = new Cut(picture.content, {
++            x: x - frame.x + picture.offset[0], y: y - frame.y + picture.offset[1], width,
++        }, picture.size, {x: f.x - x, y: f.y - y, width: f.width, height: f.height});
++        this._body.add_child(this._hopStill);
++    }
++
++    // The window as it is there, whole and sharp.
++    sharpen(width, height, bytes) {
++        if (this._gone || width * height * 4 !== bytes.get_size())
++            return;
++        const content = St.ImageContent.new_with_preferred_size(width, height);
++        content.set_bytes(global.stage.context.get_backend().get_cogl_context(), bytes,
++            Cogl.PixelFormat.RGBA_8888, width, height, width * 4);
++        this._still = new Clutter.Actor({content, opacity: 0});
++        this._body.add_child(this._still);
++        this._still.ease({
++            opacity: 255, duration: SHARP_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
++            onStopped: () => {
++                this._hopStill?.destroy();
++                this._hopStill = null;
++            },
++        });
++        this._place();
++    }
++
++    // ── The end ──
++
++    /** The real window is under it, in the same place and with the same edge. */
++    land() {
++        if (this._gone)
++            return;
++        this._gone = true;
++        this._beCalm();
++        this._timeline?.stop();
++        this._growth = 1;
++        this._place();
++        this._ring.hide();
++        this._fresh.hide();
++        this._tab.ease({opacity: 0, duration: LAND_MS / 2, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        this._body.ease({
++            opacity: 0, duration: LAND_MS, mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
++            onStopped: () => this.destroy(),
++        });
++    }
++
++    /** Back into Hop, where the window is again. */
++    goBack(quick = false) {
++        if (this._gone)
++            return;
++        this._gone = true;
++        this._beCalm();
++        this._giveUp();
++        this._tab.ease({opacity: 0, duration: 90});
++        if (quick || reduceMotion()) {
++            this.ease({opacity: 0, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => this.destroy()});
++            return;
++        }
++        this._fresh.ease({opacity: 0, duration: BACK_MS});
++        this._grow(0, BACK_MS, Clutter.AnimationMode.EASE_IN_OUT_CUBIC, this._home,
++            () => this.ease({opacity: 0, duration: 120, onStopped: () => this.destroy()}));
++    }
++});
++
++// A part of a picture, scaled with the box it is in. Where the picture ends
++// before the box does, its last row or column goes on: a window's bars and
++// panes are mostly that, and it is there for a few frames only.
++const Cut = GObject.registerClass(
++class BorrowCut extends Clutter.Actor {
++    _init(content, part, size, visible) {
++        super._init({clip_to_allocation: true});
++        this._part = part;
++        this._size = size;
++        this._visible = visible;
++        [this._across, this._down, this._pane] = [0, 0, 0].map(() => {
++            const pane = new Clutter.Actor({clip_to_allocation: true});
++            pane.add_child(new Clutter.Actor({content}));
++            this.add_child(pane);
++            return pane;
++        });
++        for (const pane of [this._across, this._down])
++            pane.add_effect(new Shell.BlurEffect({mode: Shell.BlurMode.ACTOR, radius: 24 * stageScale(), brightness: 1}));
++    }
++
++    // The part of the picture at (x, y), width by height, in a box.
++    _show(pane, box, x, y, width, height) {
++        pane.visible = box.width > 0 && box.height > 0;
++        const [kx, ky] = [box.width / width, box.height / height];
++        pane.set_position(box.x, box.y);
++        pane.set_size(Math.max(0, box.width), Math.max(0, box.height));
++        const image = pane.get_first_child();
++        image.set_position(-x * kx, -y * ky);
++        image.set_size(this._size[0] * kx, this._size[1] * ky);
++    }
++
++    fit(width, height) {
++        const k = width / this._part.width, v = this._visible;
++        this.set_size(width, height);
++        const p = this._part, inset = 3;
++        const x1 = Math.max(0, v.x), y1 = Math.max(0, v.y);
++        const x2 = Math.min(p.width, v.x + v.width - inset), y2 = Math.min(height / k, v.y + v.height - inset);
++        const part = (x, y, w, h) => ({x: x * k, y: y * k, width: w * k, height: h * k});
++        this._show(this._pane, part(x1, y1, x2 - x1, y2 - y1), p.x + x1, p.y + y1, x2 - x1, y2 - y1);
++        const left = x1 > 0;
++        this._show(this._across, left ? part(0, y1, x1, y2 - y1) : part(x2, y1, p.width - x2, y2 - y1),
++            p.x + (left ? x1 + inset : x2 - 1), p.y + y1, 1, y2 - y1);
++        const top = y1 > 0;
++        this._show(this._down, top ? part(x1, 0, x2 - x1, y1) : part(x1, y2, x2 - x1, height / k - y2),
++            p.x + x1, p.y + (top ? y1 + inset : y2 - 1), x2 - x1, 1);
++    }
++});
++
++// ── Where the app runs ─────────────────────────────────────────────────────
++
++const Ghost = GObject.registerClass(
++class BorrowGhost extends St.DrawingArea {
++    _init({x, y, width, height}, radius) {
++        super._init({x, y, width, height, opacity: 0, reactive: false});
++        this._radius = radius;
++        Shell.util_set_hidden_from_pick(this, true);
++        this.ease({opacity: 255, duration: GHOST_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    vfunc_repaint() {
++        const cr = this.get_context();
++        const [width, height] = this.get_surface_size();
++        const [r, g, b] = BORROW[isLight() ? 'light' : 'dark'].map(v => v / 255);
++        const line = 2 * stageScale(), radius = Math.max(1, this._radius * stageScale() - line / 2);
++        const [x1, y1, x2, y2] = [line / 2, line / 2, width - line / 2, height - line / 2];
++        cr.newSubPath();
++        cr.arc(x2 - radius, y1 + radius, radius, -Math.PI / 2, 0);
++        cr.arc(x2 - radius, y2 - radius, radius, 0, Math.PI / 2);
++        cr.arc(x1 + radius, y2 - radius, radius, Math.PI / 2, Math.PI);
++        cr.arc(x1 + radius, y1 + radius, radius, Math.PI, 1.5 * Math.PI);
++        cr.closePath();
++        cr.setSourceRGBA(r, g, b, 0.1);
++        cr.fillPreserve();
++        cr.setSourceRGBA(r, g, b, 0.8);
++        cr.setLineWidth(line);
++        cr.setDash([3 * line, 3 * line], 0);
++        cr.stroke();
++        cr.$dispose();
++    }
++});
++
++/** The window that is being moved here, and what becomes of it when it leaves. */
++export class Lending {
++    constructor({canLeave, describe}) {
++        this._canLeave = canLeave;
++        this._describe = describe;
++        this._held = null;
++        this._out = null;
++        global.display.connectObject(
++            'grab-op-begin', (_d, window, op) => this._begin(window, op),
++            'grab-op-end', (_d, window) => this._end(window), this);
++    }
++
++    destroy() {
++        global.display.disconnectObject(this);
++        this.back(false);
++        this._held = null;
++    }
++
++    get window() {
++        return this._out?.window ?? null;
++    }
++
++    _begin(window, op) {
++        this._held = window && isMove(op) ? {window} : null;
++    }
++
++    _end(window) {
++        if (this._held?.window === window)
++            this._held = null;
++        const waiting = this._waiting;
++        this._waiting = null;
++        waiting?.();
++    }
++
++    /** Whether a window that could leave is being moved. */
++    get isHeld() {
++        return !!this._held?.window.get_compositor_private() && this._canLeave(this._held.window);
++    }
++
++    /** The window under the pointer leaves: its place, its size, or null. */
++    async out() {
++        const held = this._held;
++        if (!held ||
++            !held.window.get_compositor_private() || !this._canLeave(held.window))
++            return null;
++        this._held = null;
++        this.back(false);
++        const {window} = held, actor = window.get_compositor_private();
++        const frame = window.get_frame_rect(), [px, py] = global.get_pointer();
++        const picture = Picture.of(window);
++        // Neither tile nor desktop takes it when the move ends.
++        Main.wm.windowCarry?._settleDown?.();
++        // At once: it goes back to its place unseen.
++        actor.opacity = 0;
++        if (!await this._endMove())
++            return void actor.ease({opacity: 255, duration: 90});
++        const rect = window.get_frame_rect();
++        const radius = windowCornerRadius(window);
++        const ghost = new Ghost(rect, radius);
++        global.window_group.insert_child_above(ghost, actor);
++        this._out = {
++            window, actor, picture, ghost, unmanaged: window.connect('unmanaged', () => this.back(false)),
++            grab: [clamp((px - frame.x) / frame.width, 0, 1), clamp((py - frame.y) / frame.height, 0, 1)],
++        };
++        if (picture) {
++            picture.radius = radius;
++            picture.workspace = window.get_workspace();
++        }
++        const monitor = Math.max(0, window.get_monitor());
++        const d = v => new GLib.Variant('d', v), i = v => new GLib.Variant('i', Math.round(v));
++        // Hop shows the primary screen.
++        const shown = Main.layoutManager.primaryMonitor;
++        return {
++            ...this._describe(window), x: i(rect.x - shown.x), y: i(rect.y - shown.y), width: i(frame.width), height: i(frame.height),
++            grab_x: d(this._out.grab[0]), grab_y: d(this._out.grab[1]), radius: i(radius),
++            scale: d(global.display.get_monitor_scale(monitor) || 1),
++        };
++    }
++
++    // Escape is how a person takes a move back; Mutter then puts the window
++    // where it was, maximized if it was.
++    _endMove() {
++        return new Promise(resolve => {
++            const late = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
++                this._waiting = null;
++                resolve(false);
++                return GLib.SOURCE_REMOVE;
++            });
++            this._waiting = () => {
++                GLib.source_remove(late);
++                // Mutter says it before it has let go.
++                GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => resolve(true));
++            };
++            this._keys ??= global.stage.context.get_backend().get_default_seat()
++                .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
++            const time = GLib.get_monotonic_time();
++            this._keys.notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
++            this._keys.notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
++        });
++    }
++
++    async picture(id) {
++        const {window, picture} = this._out ?? {};
++        if (!picture || window.get_id() !== id)
++            return null;
++        const texture = picture.content.get_texture();
++        const k = texture.get_width() / picture.size[0];
++        const stream = Gio.MemoryOutputStream.new_resizable();
++        await Shell.Screenshot.composite_to_stream(texture,
++            Math.round(picture.offset[0] * k), Math.round(picture.offset[1] * k),
++            Math.round(picture.frame.width * k), Math.round(picture.frame.height * k), 1, null, 0, 0, 1, stream);
++        stream.close(null);
++        return stream.steal_as_bytes();
++    }
++
++    /** It shows elsewhere now: the picture of it, for its place. */
++    left() {
++        const out = this._forget();
++        if (!out)
++            return null;
++        // Mutter has taken it off the screen; when it returns it is seen.
++        out.actor.remove_all_transitions();
++        out.actor.opacity = 255;
++        out.picture && (out.picture.frame = {...frameOf(out.window)});
++        return out.picture;
++    }
++
++    /** It stays. moving: it goes on with the pointer, whose button is down. */
++    back(moving) {
++        const out = this._forget();
++        if (!out?.window.get_compositor_private())
++            return;
++        const {window, actor, grab} = out;
++        actor.remove_all_transitions();
++        if (!moving) {
++            actor.ease({opacity: 255, duration: GHOST_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++            return;
++        }
++        const [x, y, state] = global.get_pointer(), rect = window.get_frame_rect();
++        if (state & Clutter.ModifierType.BUTTON1_MASK && !window.is_maximized()) {
++            window.move_frame(true, Math.round(x - grab[0] * rect.width), Math.round(y - grab[1] * rect.height));
++            const sprite = global.stage.context.get_backend().get_pointer_sprite(global.stage);
++            window.begin_grab_op(Meta.GrabOp.MOVING, sprite, global.get_current_time(), null);
++        }
++        actor.ease({opacity: 255, duration: 90, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    _forget() {
++        const out = this._out;
++        this._out = null;
++        if (!out)
++            return null;
++        out.window.disconnect(out.unmanaged);
++        out.ghost.ease({
++            opacity: 0, duration: GHOST_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD, onStopped: () => out.ghost.destroy(),
++        });
++        return out;
++    }
++}
++
++const frameOf = window => {
++    const {x, y, width, height} = window.get_frame_rect();
++    return {x, y, width, height};
++};
+diff --git a/js/ui/lumaBorrowEdge.js b/js/ui/lumaBorrowEdge.js
+index 23c7f66..3dc8c0f 100644
+--- a/js/ui/lumaBorrowEdge.js
++++ b/js/ui/lumaBorrowEdge.js
+@@ -29,7 +29,7 @@ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-borrow.css';
+ 
+ // The LumaUI pair borrow / borrow-glow: dark oklch(.76 .17 55) and
+ // oklch(.70 .19 45), light oklch(.68 .19 48) and oklch(.62 .20 42).
+-const BORROW = {dark: [255, 143, 49], light: [241, 106, 0]};
++export const BORROW = {dark: [255, 143, 49], light: [241, 106, 0]};
+ const GLOW = {dark: [250, 110, 29], light: [227, 77, 0]};
+ 
+ const LINE = 3;
+@@ -50,7 +50,7 @@ const COVER_MS = 320;
+ export const GLYPHS = {
+     computer: 'lumaui-monitor-symbolic', laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
+     handheld: 'lumaui-smartphone-symbolic', phone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
+-    slow: 'lumaui-wifi-high-symbolic', chevron: 'lumaui-chevron-right-symbolic',
++    slow: 'lumaui-wifi-high-symbolic', chevron: 'lumaui-chevron-right-symbolic', pull: 'lumaui-chevron-down-symbolic',
+ };
+ 
+ export const reduceMotion = () => !St.Settings.get().enable_animations;
+@@ -79,7 +79,7 @@ export function glyph(name, styleClass) {
+ // Outside: the line on the window's outline, a dark hairline on both sides so
+ // it stands on any wallpaper, and the glow. Inside, for a window that fills
+ // the screen, the same line just within its outline.
+-function profiles(mode, contrast) {
++export function profiles(mode, contrast) {
+     const [line, glow] = [BORROW[mode], GLOW[mode]];
+     const width = contrast ? LINE + 1 : LINE;
+     const hair = contrast ? 1 : 0.25;
+@@ -118,7 +118,7 @@ function profiles(mode, contrast) {
+ }
+ 
+ /** The tab: whose window it is, and the way back. */
+-const Tab = GObject.registerClass({
++export const Tab = GObject.registerClass({
+     Signals: {'give-back': {}, 'drag': {param_types: [Clutter.Event.$gtype]}, 'unfold': {}},
+ }, class BorrowTab extends St.Widget {
+     _init({device, quiet = false}) {
+@@ -217,9 +217,9 @@ const Tab = GObject.registerClass({
+ 
+ /** The edge, the glow, the tab and the cover of one borrowed window. */
+ export const BorrowEdge = GObject.registerClass({
+-    Signals: {'give-back': {}, 'wake': {}, 'put-away': {}},
++    Signals: {'give-back': {}, 'wake': {}, 'put-away': {}, 'moved': {}},
+ }, class BorrowEdge extends Clutter.Actor {
+-    _init(window, {device, withTab = true}) {
++    _init(window, {device, withTab = true, lit = false}) {
+         super._init({reactive: false});
+         loadStylesheet();
+         this._window = window;
+@@ -261,15 +261,15 @@ export const BorrowEdge = GObject.registerClass({
+         St.ThemeContext.get_for_stage(global.stage).connectObject('changed', () => this._restyle(), this);
+         this.connect('destroy', () => this._onDestroy());
+         this._restyle();
+-        this._enter();
++        this._enter(lit);
+     }
+ 
+     _onDestroy() {
+-        for (const id of [this._calmId, this._foldId, this._coverId]) {
++        for (const id of [this._calmId, this._foldId, this._coverId, this.placeId]) {
+             if (id)
+                 GLib.source_remove(id);
+         }
+-        this._calmId = this._foldId = this._coverId = 0;
++        this._calmId = this._foldId = this._coverId = this.placeId = 0;
+         if (this._placeId)
+             global.compositor.get_laters().remove(this._placeId);
+         this._placeId = 0;
+@@ -277,9 +277,11 @@ export const BorrowEdge = GObject.registerClass({
+     }
+ 
+     // It lights up, and calms down after two seconds.
+-    _enter() {
+-        this.opacity = 0;
+-        this.ease({opacity: 255, duration: SHOW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    _enter(lit) {
++        if (!lit) {
++            this.opacity = 0;
++            this.ease({opacity: 255, duration: SHOW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        }
+         if (reduceMotion() || St.Settings.get().high_contrast) {
+             this._settle(false);
+             return;
+@@ -347,6 +349,7 @@ export const BorrowEdge = GObject.registerClass({
+         this._scale = scale;
+         this._holdScreen(this._window.is_fullscreen());
+         this._syncFold();
++        this.emit('moved');
+     }
+ 
+     // Mutter can put a full screen window on the display without drawing the
+@@ -568,12 +571,13 @@ const COVER_CODE = `
+ vec2 half_size = size * 0.5;
+ vec2 q = abs(origin + cogl_tex_coord_in[0].st * extent - half_size) - (half_size - vec2(radius));
+ float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+-vec3 c = cogl_color_out.rgb;
++// The actor's opacity is in it already; it comes back with the alpha.
++vec3 c = cogl_color_out.rgb / max(cogl_color_in.a, 0.004);
+ c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, saturation) * brightness;
+ cogl_color_out = vec4(c, 1.0) * clamp(0.5 - d * scale, 0.0, 1.0) * cogl_color_in.a;
+ `;
+ 
+-const CoverEffect = GObject.registerClass(
++export const CoverEffect = GObject.registerClass(
+ class BorrowCoverEffect extends Shell.GLSLEffect {
+     vfunc_build_pipeline() {
+         this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, COVER_DECLARATIONS, COVER_CODE, false);
+diff --git a/js/ui/lumaBorrowStrings.js b/js/ui/lumaBorrowStrings.js
+index 02e84cd..7df4042 100644
+--- a/js/ui/lumaBorrowStrings.js
++++ b/js/ui/lumaBorrowStrings.js
+@@ -16,6 +16,9 @@ export const Strings = {
+     letGo: device => fill(_('Let go to borrow from %s'), device),
+     letGoThere: device => fill(_('Let go to show it on %s'), device),
+ 
++    pullDown: () => _('Pull down to borrow'),
++    coming: device => fill(_('Coming from %s…'), device),
++
+     // Over the window while its computer cannot be reached.
+     waiting: device => fill(_('Waiting for %s'), device),
+     asleep: device => fill(_('%s is asleep'), device),
