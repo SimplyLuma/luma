@@ -153,6 +153,105 @@ class NotesWindowCase(unittest.TestCase):
         self.window._toggle_format(style)
 
 
+class UnicodeEntryTests(NotesWindowCase):
+    window_type = NotesLumaWindow
+
+    def key_while_composing(self, text, keyval, taken, press=None):
+        """Press a key while an input method shows text, and takes the key or passes it on."""
+        self.window.editor.emit("preedit-changed", text)
+        controller = mock.Mock()
+        with mock.patch.object(type(self.page.view), "im_context_filter_keypress", return_value=taken) as ask:
+            handled = (press or self.page._key_pressed)(controller, keyval, 0, Gdk.ModifierType(0))
+        ask.assert_called_once_with(controller.get_current_event())
+        self.window.editor.emit("preedit-changed", "")
+        return handled
+
+    def test_confirming_preedit_does_not_split_a_list_item(self):
+        self.start_list("bulleted", "Item")
+        self.assertTrue(self.key_while_composing("u11f", Gdk.KEY_Return, True))
+        self.assertEqual(self.lines(), ["Item"])
+        self.assertTrue(self.key(Gdk.KEY_Return))
+        self.assertEqual(self.lines(), ["Item", ""])
+
+    def test_a_key_the_input_method_passes_on_edits_the_list(self):
+        # A word from the on-screen keyboard can still be open when a key on a
+        # real keyboard is pressed; that input method never sees the key.
+        self.start_list("bulleted", "Item")
+        before = self.block(0)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Tab, True))
+        self.assertEqual(self.block(0), before)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Tab, False))
+        self.assertNotEqual(self.block(0), before)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Return, False))
+        self.assertEqual(self.lines(), ["Item", ""])
+
+    def test_unicode_entry_preserves_underline_shortcut_and_restores_im(self):
+        editor = self.window.editor
+        original = editor.props.im_module
+        control = Gdk.ModifierType.CONTROL_MASK
+        chord = control | Gdk.ModifierType.SHIFT_MASK
+        controller = mock.Mock()
+
+        def forward(view):
+            self.assertIs(view, editor)
+            self.assertEqual(view.props.im_module, "gtk-im-context-simple")
+            view.emit("preedit-changed", "u11f")
+            return True
+
+        controller.forward.side_effect = forward
+        with mock.patch.object(self.window, "_toggle_format") as toggle:
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_U, 0, chord))
+            controller.forward.assert_called_once_with(editor)
+            toggle.assert_not_called()
+            editor.emit("preedit-changed", "")
+            pump()
+            self.assertEqual(editor.props.im_module, original)
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_u, 0, control))
+            toggle.assert_called_once_with("underline")
+            self.assertTrue(self.window._key_pressed(controller, Gdk.KEY_U, 0, chord))
+            self.window.title_entry.grab_focus()
+            pump()
+            self.assertEqual(editor.props.im_module, original)
+
+    def test_a_word_being_composed_survives_unicode_entry(self):
+        editor = self.window.editor
+        controller = mock.Mock()
+        controller.forward.return_value = False
+        chord = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        type_text(self.buffer, "a ")
+        editor.emit("preedit-changed", "word")
+        self.window._key_pressed(controller, Gdk.KEY_U, 0, chord)
+        editor.emit("preedit-changed", "")
+        self.assertEqual(self.lines(), ["a word"])
+        self.window._key_pressed(controller, Gdk.KEY_U, 0, chord)
+        self.assertEqual(self.lines(), ["a word"])
+
+    def test_escape_ends_the_composition_before_the_typing(self):
+        press = self.page.ink._key
+        editor = self.window.editor
+        self.assertTrue(self.key_while_composing("u11f", Gdk.KEY_Escape, True, press))
+        self.assertIs(self.window.get_focus(), editor)
+        self.assertTrue(self.key_while_composing("wor", Gdk.KEY_Escape, False, press))
+        self.assertIsNot(self.window.get_focus(), editor)
+
+
+class SearchKeyTests(NotesWindowCase):
+    window_type = NotesLumaWindow
+
+    def test_ctrl_f_goes_to_the_search_field_and_brings_a_hidden_sidebar_back(self):
+        for hidden in (False, True):
+            self.window.editor.grab_focus()
+            if hidden:
+                self.window.sidebar_toggle.toggle()
+                pump(0.4)
+                self.assertFalse(self.window.sidebar.get_visible())
+            self.assertTrue(self.window._key_pressed(None, Gdk.KEY_f, 0, Gdk.ModifierType.CONTROL_MASK))
+            pump(0.4)
+            focus = self.window.get_focus()
+            self.assertTrue(self.window.sidebar.get_visible())
+            self.assertTrue(focus is self.window.search or focus.is_ancestor(self.window.search))
+
+
 class ListTests(NotesWindowCase):
     # Production activation opens this composition. The legacy window remains
     # available for the existing command/rename compatibility tests below.

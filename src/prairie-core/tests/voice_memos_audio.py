@@ -55,8 +55,16 @@ class SavedAudioTests(unittest.TestCase):
     def test_saved_pcm_and_production_playback_preserve_signal(self):
         Gst = audio.gst()
         with tempfile.TemporaryDirectory(prefix='memos-signal-') as directory:
-            session = audio.start_recording(directory, source='audiotestsrc', source_label='Private test sine')
-            time.sleep(1.3)
+            levels = []
+            session = audio.start_recording(directory, source='audiotestsrc', source_label='Private test sine',
+                                            on_level=levels.append)
+            # One level for each tenth of a second recorded. Wait for the
+            # sound, not the clock: a busy machine starts recording late.
+            deadline = time.monotonic() + 30
+            while len(levels) < 13 and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(.005)
+            self.assertGreaterEqual(len(levels), 13, 'The test sound was not recorded')
             path = session.stop()
             encoded = path.read_bytes()
             reference = decode(path)
@@ -87,7 +95,10 @@ class SavedAudioTests(unittest.TestCase):
                     self.assertTrue(ended, 'Production playback never reached EOS')
                     self.assertFalse(errors)
                     curvature = continuous_sine(result)
-                    self.assertAlmostEqual(len(result) * rate, len(reference), delta=1600)
+                    # At another speed scaletempo works in steps of 30 ms (2160
+                    # samples of the original at 1.5) and searches 14 ms ahead;
+                    # what is left of the last step at the end isn't played.
+                    self.assertAlmostEqual(len(result) * rate, len(reference), delta=1600 if rate == 1. else 3200)
                     if rate == 1.:
                         self.assertAlmostEqual(curvature, reference_curvature, delta=.001)
                     print(f'PASS saved PCM versus production playback rate={rate}: samples={len(result)}, curvature={curvature:.6f}')

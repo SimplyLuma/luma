@@ -1,6 +1,6 @@
 # Native Network adapter checks
 
-Run `python3 run-network-extra.py --source /path/to/settings/shell` in the Settings build environment. If the shell is staged separately, pass `--upstream /path/to/full/settings/source` for the existing NetworkManager private test service and QR utility. Requires `gcc`, libnm/JSON/GIO development packages, `dbus-daemon`, Python D-Bus and GI modules.
+Run `python3 run-network-extra.py --source /path/to/settings/shell` in the Settings build environment. If the shell is staged separately, pass `--upstream /path/to/full/settings/source` for the existing NetworkManager private test service and QR utility. Requires `gcc`, libnm/LumaUI/JSON/GIO development packages, `dbus-daemon`, Python D-Bus and GI modules.
 
 The test launches its own private bus and NetworkManager test service. It does not modify the machine's network connection.
 

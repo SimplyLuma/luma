@@ -552,7 +552,7 @@ class PhoneWindow(AppWindow):
                                      mark and self.person == person.uid,
                                      lambda uid=person.uid: self._select_person(uid), "pn-person-" + person.uid)
                 row.pn_letter = letter
-            count = named(label(f"{len(people)} contacts", "caption", muted=True), "pn-count")
+            count = named(label("1 contact" if len(people) == 1 else f"{len(people)} contacts", "caption", muted=True), "pn-count")
             self.sidebar.list.append(Gtk.ListBoxRow(child=count, selectable=False, activatable=False))
             if self.is_phone:
                 # v71 lAZ: A to Z down the right edge, the list in its own lane beside it.
