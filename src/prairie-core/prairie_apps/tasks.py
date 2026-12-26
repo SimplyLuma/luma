@@ -1250,8 +1250,9 @@ class TasksWindow(AppWindow):
         tasks = [t for t in self.data['tasks'] if t['l'] == uid]
         def confirm(destination=None):
             target = self.source_list(destination) if destination else None
-            consequence = (f'Move {len(tasks)} tasks to {target["n"]}, then delete this list.' if target else
-                           f'Delete this list and its {len(tasks)} tasks.' if tasks else 'Delete this empty list.')
+            count = '1 task' if len(tasks) == 1 else f'{len(tasks)} tasks'
+            consequence = (f'Move {count} to {target["n"]}, then delete this list.' if target else
+                           f'Delete this list and its {count}.' if tasks else 'Delete this empty list.')
             def removed(_option):
                 def saved():
                     self.view = destination or 'today'

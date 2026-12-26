@@ -108,6 +108,8 @@ class PhotosStateTests(unittest.TestCase):
         self.assertEqual([(g.title,len(g.records)) for g in months],[('September',18),('August',4)])
         self.assertEqual(len(groups_for(self.state.records,'all',self.state.now,self.source)),1)
         self.assertEqual(groups_for((),'days',self.state.now,self.source),())
+        self.assertEqual(groups_for(self.state.records,'months',self.state.now,self.source)[0].subtitle,'18 photos')
+        self.assertEqual(groups_for(self.state.records[:1],'months',self.state.now,self.source)[0].subtitle,'1 photo')
 
 if __name__=='__main__':
     unittest.main()

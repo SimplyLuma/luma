@@ -859,7 +859,7 @@ class CalendarWindow(AppWindow):
             for month in range(1,13):
                 count=sum(e.start.year==year[0] and e.start.month==month and e.source_uid not in self.hidden_sources for e in self.events)
                 name=date(year[0],month,1).strftime("%b")
-                description = f"{date(year[0], month, 1).strftime('%B')}, " + (f"{count} event{'s' if count != 1 else ''}" if count else "nothing planned")
+                description = f"{date(year[0], month, 1).strftime('%B')}, " + (event_count_label(count) if count else "nothing planned")
                 selected = (year[0], month) == (self.anchor.year, self.anchor.month)
                 control = TextButton(name, style="key" if selected else "raised",
                                      on_click=lambda m=month: pick(date(year[0],m,1)))
