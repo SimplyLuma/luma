@@ -268,3 +268,8 @@ never starts it; without the service the tile says Nearby is off. The
 Flatpak needs `--talk-name=org.projectluma.Nearby1.Hand`.
 `test-filer-nearby` runs the client against a stand-in service on a
 private bus.
+
+`0164-filer-refresh-folder-count.patch` keeps the header count in sync
+when files appear or disappear in an open folder. Changes in the same
+main loop iteration share one recount. Searches keep their live result
+count and the initial folder load still updates on completion.
