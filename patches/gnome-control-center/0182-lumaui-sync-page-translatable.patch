@@ -1,0 +1,842 @@
+From 01a3fffb9b935e142a58d4781eb3b5b5a06b813a Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 17:46:00 +0100
+Subject: [PATCH] Settings: mark the Sync page
+
+---
+ shell/cc-luma-live-sync.c |   5 +-
+ shell/cc-luma-view-sync.c | 321 ++++++++++++++++++++------------------
+ 2 files changed, 169 insertions(+), 157 deletions(-)
+
+diff --git a/shell/cc-luma-live-sync.c b/shell/cc-luma-live-sync.c
+index f7051d3..4363a64 100644
+--- a/shell/cc-luma-live-sync.c
++++ b/shell/cc-luma-live-sync.c
+@@ -8,6 +8,7 @@
+  * Without the service CFSYNC.state is null and the page says so. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-sync.h"
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "sync"
+ 
+@@ -174,7 +175,7 @@ sync_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     return FALSE;
+   if (!s->bus)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Sync isn’t running");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("Sync isn’t running"));
+       return FALSE;
+     }
+   /* SetEnabled(false) asks for the password (polkit): no timeout while it does. */
+@@ -182,7 +183,7 @@ sync_write (gpointer state, const char *key, JsonNode *value, GError **error)
+                           G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, G_MAXINT, s->cancel, call_done, s);
+   return TRUE;
+ bad:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s: not a Sync change", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s: not a Sync change"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index b0dd535..ca49d6b 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -13,8 +13,8 @@
+ 
+ /* TV posture draws the sheet at 1.5 times (sheet.html ?posture=tv). */
+ #define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
+-#define LOCK_LINE "Only your devices can read what syncs. Luma can’t."
+-#define KEEP_NOTE "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device."
++#define LOCK_LINE N_("Only your devices can read what syncs. Luma can’t.")
++#define KEEP_NOTE N_("Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device.")
+ #define KEY_WORDS_SHOW N_("If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe.")
+ #define KEY_WORDS_NEW N_("A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+ #define KEY_WORDS_ASKED N_("You made a new recovery key, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them.")
+@@ -90,13 +90,12 @@ char *
+ cc_luma_sync_when (gint64 when, gint64 now, gboolean row)
+ {
+   gint64 ago = MAX ((gint64) 0, now - when);
+-  const char *lead = row ? "synced" : "Synced";
+-  if (ago < 60) return g_strdup_printf ("%s just now", lead);
++  if (ago < 60) return g_strdup (row ? _("synced just now") : _("Synced just now"));
+   if (ago < 3600)
+     {
+-      gint64 m = ago / 60;
+-      if (row) return g_strdup_printf ("%s %" G_GINT64_FORMAT " min ago", lead, m);
+-      return g_strdup_printf ("%s %" G_GINT64_FORMAT " %s ago", lead, m, m == 1 ? "minute" : "minutes");
++      int m = ago / 60;
++      if (row) return g_strdup_printf (_("synced %d min ago"), m);
++      return g_strdup_printf (ngettext ("Synced %d minute ago", "Synced %d minutes ago", m), m);
+     }
+   g_autoptr (GDateTime) then = g_date_time_new_from_unix_local (when);
+   g_autoptr (GDateTime) today = g_date_time_new_from_unix_local (now);
+@@ -104,12 +103,14 @@ cc_luma_sync_when (gint64 when, gint64 now, gboolean row)
+              365 * (g_date_time_get_year (today) - g_date_time_get_year (then));
+   if (days <= 0)
+     {
+-      gint64 h = ago / 3600;
+-      return g_strdup_printf ("%s %" G_GINT64_FORMAT " %s ago", lead, h, h == 1 ? "hour" : "hours");
++      int h = ago / 3600;
++      return g_strdup_printf (row ? ngettext ("synced %d hour ago", "synced %d hours ago", h)
++                                  : ngettext ("Synced %d hour ago", "Synced %d hours ago", h), h);
+     }
+-  if (days == 1) return g_strdup_printf ("%s yesterday", lead);
++  if (days == 1) return g_strdup (row ? _("synced yesterday") : _("Synced yesterday"));
+   g_autofree char *day = g_date_time_format (then, "%-d %b");
+-  return g_strdup_printf ("%s %s", lead, day);
++  /* Translators: %s is a day, as in "synced 21 Nov". */
++  return g_strdup_printf (row ? _("synced %s") : _("Synced %s"), day);
+ }
+ 
+ /* "today", "yesterday", "21 Nov" */
+@@ -120,11 +121,18 @@ cc_luma_sync_day (gint64 when, gint64 now)
+   g_autoptr (GDateTime) today = g_date_time_new_from_unix_local (now);
+   int days = g_date_time_get_day_of_year (today) - g_date_time_get_day_of_year (then) +
+              365 * (g_date_time_get_year (today) - g_date_time_get_year (then));
+-  if (days <= 0) return g_strdup ("today");
+-  if (days == 1) return g_strdup ("yesterday");
++  if (days <= 0) return g_strdup (_("today"));
++  if (days == 1) return g_strdup (_("yesterday"));
+   return g_date_time_format (then, "%-d %b");
+ }
+ 
++/* "today", "yesterday", "on 21 Nov": the day inside a sentence. */
++static char *
++on_day (const char *day)
++{
++  return g_ascii_isdigit (*day) ? g_strdup_printf (C_("Day in a sentence", "on %s"), day) : g_strdup (day);
++}
++
+ static gint64
+ now_for (JsonObject *sync)
+ {
+@@ -138,15 +146,15 @@ cc_luma_sync_app_line (JsonObject *app, gint64 now)
+   g_autofree char *size = cc_luma_sync_size (num (app, "size", 0));
+   const char *state = str (app, "state");
+   gint64 last = num (app, "last_synced", 0);
+-  if (flag (app, "uses_api", FALSE)) return g_strdup_printf ("%s · its own sync", size);
+-  if (!flag (app, "enabled", TRUE)) return g_strdup_printf ("%s · not syncing", size);
+-  if (g_strcmp0 (state, "restoring") == 0) return g_strdup_printf ("%s · bringing over its data", size);
++  if (flag (app, "uses_api", FALSE)) return g_strdup_printf (_("%s · its own sync"), size);
++  if (!flag (app, "enabled", TRUE)) return g_strdup_printf (_("%s · not syncing"), size);
++  if (g_strcmp0 (state, "restoring") == 0) return g_strdup_printf (_("%s · bringing over its data"), size);
+   if (g_strcmp0 (state, "synced") == 0 && last > 0)
+     {
+       g_autofree char *when = cc_luma_sync_when (last, now, TRUE);
+       return g_strdup_printf ("%s · %s", size, when);
+     }
+-  return g_strdup_printf ("%s · syncs when closed", size);
++  return g_strdup_printf (_("%s · syncs when closed"), size);
+ }
+ 
+ guint
+@@ -209,9 +217,9 @@ class_icon (const char *klass)
+ static const char *
+ class_word (const char *klass)
+ {
+-  if (g_strcmp0 (klass, "handheld") == 0) return "Handheld";
+-  if (g_strcmp0 (klass, "tv") == 0) return "TV";
+-  return "Computer";
++  if (g_strcmp0 (klass, "handheld") == 0) return _("Handheld");
++  if (g_strcmp0 (klass, "tv") == 0) return _("TV");
++  return C_("Device type", "Computer");
+ }
+ 
+ static GtkWidget *
+@@ -685,7 +693,7 @@ draw_page (GtkPrintOperation *op, GtkPrintContext *context, int page, Sheet *s)
+   cairo_t *cr = gtk_print_context_get_cairo_context (context);
+   g_autoptr (PangoLayout) layout = gtk_print_context_create_pango_layout (context);
+   g_autofree char *text = words_text (s->words);
+-  g_autoptr (PangoFontDescription) font = pango_font_description_from_string ("Monospace 12");
++  g_autoptr (PangoFontDescription) font = pango_font_description_from_string ("Monospace 12"); /* i18n: ignore */
+   pango_layout_set_font_description (layout, font);
+   pango_layout_set_width (layout, (int) (gtk_print_context_get_width (context) * PANGO_SCALE));
+   pango_layout_set_text (layout, text, -1);
+@@ -1602,63 +1610,64 @@ look_for (JsonObject *sync, gint64 now)
+       const char *who = str (attention, "from_name") ? str (attention, "from_name") : str (attention, "from");
+       gint64 at = num (attention, "at", 0);
+       g_autofree char *when = at > 0 ? cc_luma_sync_day (at, now) : NULL;
+-      look.icon = "cloud-off"; look.cls = "cs-bad"; look.title = "Removed from Sync";
+-      look.line = who && when ? g_strdup_printf ("On %s · %s. Sign in again to rejoin.", who, when)
+-                : who ? g_strdup_printf ("On %s. Sign in again to rejoin.", who)
+-                : when ? g_strdup_printf ("Removed %s%s. Sign in again to rejoin.", g_ascii_isdigit (*when) ? "on " : "", when)
+-                : g_strdup ("Sign in again to rejoin.");
++      g_autofree char *day = when ? on_day (when) : NULL;
++      look.icon = "cloud-off"; look.cls = "cs-bad"; look.title = _("Removed from Sync");
++      look.line = who && when ? g_strdup_printf (_("On %s · %s. Sign in again to rejoin."), who, when)
++                : who ? g_strdup_printf (_("On %s. Sign in again to rejoin."), who)
++                : when ? g_strdup_printf (_("Removed %s. Sign in again to rejoin."), day)
++                : g_strdup (_("Sign in again to rejoin."));
+       return look;
+     }
+   if (new_key (st))
+     {
+-      look.icon = "key-round"; look.cls = "cs-warn"; look.title = "New recovery key";
++      look.icon = "key-round"; look.cls = "cs-warn"; look.title = _("New recovery key");
+       look.line = g_strdup (asked_for (sync)
+-                            ? "You made a new one, so your old words stopped working"
+-                            : "A device was removed, so your old words stopped working");
++                            ? _("You made a new one, so your old words stopped working")
++                            : _("A device was removed, so your old words stopped working"));
+       return look;
+     }
+   if (g_strcmp0 (state, "joining") == 0 && !member (st))
+     {
+-      look.icon = "refresh-cw"; look.cls = "cs-dim"; look.title = "Waiting for approval";
+-      look.line = g_strdup ("Choose Approve on one of your other devices");
++      look.icon = "refresh-cw"; look.cls = "cs-dim"; look.title = _("Waiting for approval");
++      look.line = g_strdup (_("Choose Approve on one of your other devices"));
+       return look;
+     }
+   if (!st || !flag (st, "enabled", TRUE) || g_strcmp0 (state, "off") == 0 || !member (st))
+     {
+-      look.icon = "cloud-off"; look.cls = "cs-dim"; look.title = "Off";
+-      look.line = g_strdup ("This device doesn’t sync");
++      look.icon = "cloud-off"; look.cls = "cs-dim"; look.title = C_("Sync", "Off");
++      look.line = g_strdup (_("This device doesn’t sync"));
+       return look;
+     }
+   if (g_strcmp0 (reason, "quota") == 0)
+     {
+       g_autofree char *used = cc_luma_sync_size (num (attention, "used", num (obj (st, "storage"), "used", 0)));
+       g_autofree char *quota = cc_luma_sync_size (num (attention, "quota", num (obj (st, "storage"), "quota", 0)));
+-      look.icon = "cloud-alert"; look.cls = "cs-warn"; look.title = "Storage full";
+-      look.line = g_strdup_printf ("%s of %s", used, quota);
++      look.icon = "cloud-alert"; look.cls = "cs-warn"; look.title = _("Storage full");
++      look.line = g_strdup_printf (C_("Sync storage", "%s of %s"), used, quota);
+       return look;
+     }
+   if (g_strcmp0 (reason, "conflict") == 0)
+     {
+       look.icon = "cloud-alert"; look.cls = "cs-warn";
+-      look.title = str (attention, "detail") ? str (attention, "detail") : "Changed on two devices";
+-      look.line = g_strdup ("Kept both · today");
++      look.title = str (attention, "detail") ? str (attention, "detail") : _("Changed on two devices");
++      look.line = g_strdup (_("Kept both · today"));
+       return look;
+     }
+   if (g_strcmp0 (state, "syncing") == 0)
+     {
+-      look.icon = "refresh-cw"; look.title = "Syncing";
+-      look.line = g_strdup (detail && *detail ? detail : "Bringing your devices up to date");
++      look.icon = "refresh-cw"; look.title = _("Syncing");
++      look.line = g_strdup (detail && *detail ? detail : _("Bringing your devices up to date"));
+       return look;
+     }
+   if (g_strcmp0 (state, "paused") == 0)
+     {
+-      look.icon = "cloud-off"; look.title = "Paused";
+-      look.line = g_strdup (detail && *detail ? detail : "Waiting for a connection");
++      look.icon = "cloud-off"; look.title = C_("Sync", "Paused");
++      look.line = g_strdup (detail && *detail ? detail : _("Waiting for a connection"));
+       return look;
+     }
+-  look.cls = "cs-ok"; look.title = "Up to date";
++  look.cls = "cs-ok"; look.title = _("Up to date");
+   gint64 last = num (st, "last_sync", 0);
+-  look.line = last > 0 ? cc_luma_sync_when (last, now, FALSE) : g_strdup ("Synced just now");
++  look.line = last > 0 ? cc_luma_sync_when (last, now, FALSE) : g_strdup (_("Synced just now"));
+   return look;
+ }
+ 
+@@ -1680,7 +1689,7 @@ apps_storage (JsonObject *sync)
+   for (guint i = 0; kinds && i < json_array_get_length (kinds); i++)
+     {
+       JsonArray *k = json_array_get_array_element (kinds, i);
+-      if (k && g_strcmp0 (json_array_get_string_element (k, 0), "Apps") == 0) return json_array_get_int_element (k, 1);
++      if (k && g_strcmp0 (json_array_get_string_element (k, 0), "Apps") == 0) return json_array_get_int_element (k, 1); /* i18n: ignore */
+     }
+   return apps_bytes (sync);
+ }
+@@ -1699,7 +1708,7 @@ sign_in_clicked (GtkButton *button, View *v)
+   g_autoptr (GError) error = NULL;
+   if (!app || !g_app_info_launch (G_APP_INFO (app), NULL, NULL, &error))
+     {
+-      luma_toast_show (v->root, "Luma Connect isn’t installed", "error");
++      luma_toast_show (v->root, _("Luma Connect isn’t installed"), "error");
+       return;
+     }
+   g_object_set_data (G_OBJECT (v->root), "cs-after-sign-in", GINT_TO_POINTER (1));
+@@ -1741,7 +1750,7 @@ hero (View *v, JsonObject *sync)
+   if (new_key (st))
+     {
+       /* S1: Show new key… (polkit, RevealRecoveryKey) opens the new words; the switch waits until they're kept. */
+-      GtkWidget *show = luma_text_button_new ("Show new key…", "key-round", "fill");
++      GtkWidget *show = luma_text_button_new (_("Show new key…"), "key-round", "fill");
+       luma_text_button_set_small (GTK_BUTTON (show), TRUE);
+       gtk_widget_set_name (show, "cs-show-new-key");
+       gtk_widget_set_valign (show, GTK_ALIGN_CENTER);
+@@ -1751,7 +1760,7 @@ hero (View *v, JsonObject *sync)
+   else if (removed (st))
+     {
+       /* review 1: a removed device signs in to Luma Connect again, then joins; no switch. */
+-      GtkWidget *again = luma_text_button_new ("Sign in again…", "log-in", "fill");
++      GtkWidget *again = luma_text_button_new (_("Sign in again…"), "log-in", "fill");
+       luma_text_button_set_small (GTK_BUTTON (again), TRUE);
+       gtk_widget_set_name (again, "cs-sign-in");
+       gtk_widget_set_valign (again, GTK_ALIGN_CENTER);
+@@ -1760,7 +1769,7 @@ hero (View *v, JsonObject *sync)
+     }
+   else
+     {
+-      GtkWidget *sw = switch_button ("Sync", on, NULL, "cs-main");
++      GtkWidget *sw = switch_button (_("Sync"), on, NULL, "cs-main");
+       g_signal_handlers_disconnect_by_func (sw, row_clicked, NULL);
+       g_signal_connect (sw, "clicked", G_CALLBACK (main_switch_clicked), NULL);
+       gtk_button_set_child (GTK_BUTTON (sw), g_object_get_data (G_OBJECT (sw), "cf-switch"));
+@@ -1774,12 +1783,12 @@ hero (View *v, JsonObject *sync)
+       GtkWidget *quota_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+       gtk_widget_add_css_class (quota_box, "cs-quota");
+       GtkWidget *bar = luma_progress_line_new (CLAMP ((double) used / quota, 0, 1), "well", NULL);
+-      luma_progress_line_set_label (LUMA_PROGRESS_LINE (bar), "Sync storage");
++      luma_progress_line_set_label (LUMA_PROGRESS_LINE (bar), _("Sync storage"));
+       gtk_box_append (GTK_BOX (quota_box), bar);
+       GtkWidget *words = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+       gtk_widget_add_css_class (words, "cs-qwords");
+       g_autofree char *u = cc_luma_sync_size (used), *q = cc_luma_sync_size (quota);
+-      g_autofree char *of = g_strdup_printf ("%s of %s", u, q);
++      g_autofree char *of = g_strdup_printf (C_("Sync storage", "%s of %s"), u, q);
+       GtkWidget *left = label (of, NULL);
+       gtk_widget_set_hexpand (left, TRUE);
+       gtk_box_append (GTK_BOX (words), left);
+@@ -1797,7 +1806,7 @@ hero (View *v, JsonObject *sync)
+           if (!list && apps_bytes (sync) > 0)
+             {
+               g_autofree char *size = cc_luma_sync_size (apps_bytes (sync));
+-              g_string_append_printf (kinds, "Apps %s", size);
++              g_string_append_printf (kinds, _("Apps %s"), size);
+             }
+           GtkWidget *right = label (kinds->str, NULL);
+           gtk_label_set_xalign (GTK_LABEL (right), 1);
+@@ -1813,13 +1822,13 @@ hero (View *v, JsonObject *sync)
+ 
+ /* line_on: the subtitle while the switch is on, for a row whose words say which way it is set. */
+ static const struct { const char *key, *icon, *title, *line, *line_on; } categories[] = {
+-  { "apps", "package", "Apps installed", "Installs them on your other computers · offered on other devices" },
+-  { "app_data", "app-window", "App data", NULL },
+-  { "settings", "sliders-horizontal", "Settings", "Language, region, clock, accessibility everywhere; the rest between computers" },
+-  { "appearance", "palette", "Appearance", "Dark mode and accent" },
+-  { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own", "On: your devices share one wallpaper" },
+-  { "keyboard", "keyboard", "Keyboard", "Layouts everywhere; shortcuts and key repeat between computers" },
+-  { "clipboard", "clipboard", "Clipboard", "Copy on one device, paste on another for two minutes" },
++  { "apps", "package", N_("Apps installed"), N_("Installs them on your other computers · offered on other devices") },
++  { "app_data", "app-window", N_("App data"), NULL },
++  { "settings", "sliders-horizontal", N_("Settings"), N_("Language, region, clock, accessibility everywhere; the rest between computers") },
++  { "appearance", "palette", N_("Appearance"), N_("Dark mode and accent") },
++  { "wallpaper", "image", N_("Same wallpaper everywhere"), N_("Off: each device keeps its own"), N_("On: your devices share one wallpaper") },
++  { "keyboard", "keyboard", N_("Keyboard"), N_("Layouts everywhere; shortcuts and key repeat between computers") },
++  { "clipboard", "clipboard", N_("Clipboard"), N_("Copy on one device, paste on another for two minutes") },
+   /* Wi-Fi networks, Passwords and sign-ins and Browser come back here, in this order, once they sync
+    * (design-center 49153a5); until then KEEP_NOTE names them. */
+ };
+@@ -1863,9 +1872,9 @@ delete_clicked (GtkButton *button, gpointer data)
+   View *v = view_of (GTK_WIDGET (button));
+   if (!v) return;
+   const char *name = g_object_get_data (G_OBJECT (button), "cs-name");
+-  g_autofree char *title = g_strdup_printf ("Delete %s’s synced data?", name);
++  g_autofree char *title = g_strdup_printf (_("Delete %s’s synced data?"), name);
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "What’s on this device stays. Your other devices stop getting it.", "Delete", NULL, NULL);
++    _("What’s on this device stays. Your other devices stop getting it."), _("Delete"), NULL, NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-app", g_strdup (g_object_get_data (G_OBJECT (button), "cs-app")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (delete_confirmed), v->root, 0);
+ }
+@@ -1902,7 +1911,7 @@ app_row (View *v, GtkBox *card, JsonObject *app, gint64 now)
+       GtkWidget *l = sub_label (lead);
+       gtk_label_set_wrap (GTK_LABEL (l), FALSE);
+       gtk_box_append (GTK_BOX (words), l);
+-      GtkWidget *rm = gtk_button_new_with_label ("Delete synced data");
++      GtkWidget *rm = gtk_button_new_with_label (_("Delete synced data"));
+       gtk_widget_add_css_class (rm, "cs-rm");
+       /* The subtitle's own type, so the line is no taller than its neighbours'. */
+       luma_ui_apply_type_full (gtk_button_get_child (GTK_BUTTON (rm)), "row-subtitle", FALSE);
+@@ -1916,7 +1925,7 @@ app_row (View *v, GtkBox *card, JsonObject *app, gint64 now)
+   g_autofree char *row_name = g_strconcat ("cs-app-", id, NULL);
+   GtkWidget *button = switch_button (name, flag (app, "enabled", TRUE), flip_app, row_name);
+   g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (id), g_free);
+-  custom_row (card, app_lead (v, app, 30), title_line (name, api ? "Uses Luma Connect" : NULL, "cs-api"), words,
++  custom_row (card, app_lead (v, app, 30), title_line (name, api ? _("Uses Luma Connect") : NULL, "cs-api"), words,
+               g_object_get_data (G_OBJECT (button), "cf-switch"), button);
+ }
+ 
+@@ -1979,9 +1988,9 @@ static void
+ remove_clicked (GtkButton *button, View *v)
+ {
+   const char *name = g_object_get_data (G_OBJECT (button), "cs-name");
+-  g_autofree char *title = g_strdup_printf ("Remove %s from Sync?", name);
++  g_autofree char *title = g_strdup_printf (_("Remove %s from Sync?"), name);
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "It keeps what it has but won’t get anything new. Your other devices get new keys.", "Remove",
++    _("It keeps what it has but won’t get anything new. Your other devices get new keys."), _("Remove"),
+     g_object_get_data (G_OBJECT (button), "cs-icon"), NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-device", g_strdup (g_object_get_data (G_OBJECT (button), "cs-device")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (remove_confirmed), v->root, 0);
+@@ -2112,7 +2121,7 @@ lock_line (View *v)
+   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
+   gtk_widget_add_css_class (line, "cs-lock");
+   gtk_box_append (GTK_BOX (line), glyph ("lock", "cs-ok"));
+-  gtk_box_append (GTK_BOX (line), wrap (label (LOCK_LINE, NULL)));
++  gtk_box_append (GTK_BOX (line), wrap (label (_(LOCK_LINE), NULL)));
+   gtk_box_append (v->body, line);
+ }
+ 
+@@ -2121,16 +2130,16 @@ category_row (GtkBox *card, JsonObject *cats, guint i)
+ {
+   gboolean on = flag (cats, categories[i].key, !g_str_equal (categories[i].key, "wallpaper"));
+   g_autofree char *name = g_strconcat ("cs-cat-", categories[i].key, NULL);
+-  GtkWidget *button = switch_button (categories[i].title, on, flip_category, name);
++  GtkWidget *button = switch_button (_(categories[i].title), on, flip_category, name);
+   g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (categories[i].key), g_free);
+-  GtkWidget *title = cf_text (categories[i].title, "cf-title");
++  GtkWidget *title = cf_text (_(categories[i].title), "cf-title");
+   luma_ui_apply_type (title, "row-title");
+-  GtkWidget *sub = sub_label (on && categories[i].line_on ? categories[i].line_on : categories[i].line);
++  GtkWidget *sub = sub_label (_(on && categories[i].line_on ? categories[i].line_on : categories[i].line));
+   if (categories[i].line_on)
+     {
+       g_object_set_data (G_OBJECT (button), "cs-sub", sub);
+-      g_object_set_data (G_OBJECT (button), "cs-line-on", (gpointer) categories[i].line_on);
+-      g_object_set_data (G_OBJECT (button), "cs-line-off", (gpointer) categories[i].line);
++      g_object_set_data (G_OBJECT (button), "cs-line-on", (gpointer) _(categories[i].line_on));
++      g_object_set_data (G_OBJECT (button), "cs-line-off", (gpointer) _(categories[i].line));
+     }
+   return custom_row (card, cf_lead_icon (categories[i].icon), title, sub,
+                      g_object_get_data (G_OBJECT (button), "cf-switch"), button);
+@@ -2142,15 +2151,15 @@ app_data_row (View *v, GtkBox *card, JsonObject *sync, JsonObject *cats)
+   /* App data: its own switch, and the row opens the full list. */
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   g_autofree char *size = cc_luma_sync_size (apps_storage (sync));
+-  g_autofree char *line = g_strdup_printf ("%u %s · %s", apps->len, apps->len == 1 ? "app" : "apps", size);
+-  GtkWidget *sw = switch_button ("App data", flag (cats, "app_data", TRUE), flip_category, "cs-cat-app_data");
++  g_autofree char *line = g_strdup_printf (ngettext ("%u app · %s", "%u apps · %s", apps->len), apps->len, size);
++  GtkWidget *sw = switch_button (_("App data"), flag (cats, "app_data", TRUE), flip_category, "cs-cat-app_data");
+   g_object_set_data_full (G_OBJECT (sw), "cs-key", g_strdup ("app_data"), g_free);
+   gtk_button_set_child (GTK_BUTTON (sw), g_object_get_data (G_OBJECT (sw), "cf-switch"));
+   gtk_widget_add_css_class (sw, "cs-switch");
+   GtkWidget *trail = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+   gtk_box_append (GTK_BOX (trail), sw);
+   gtk_box_append (GTK_BOX (trail), cf_chevron ());
+-  GtkWidget *row = cf_row (card, cf_lead_icon ("app-window"), "App data", line, trail, TRUE);
++  GtkWidget *row = cf_row (card, cf_lead_icon ("app-window"), _("App data"), line, trail, TRUE);
+   gtk_widget_set_name (row, "cf-go-sync-apps");
+   cc_luma_view_bind_navigation (v, row, "sync-apps");
+ }
+@@ -2161,7 +2170,7 @@ app_data_row (View *v, GtkBox *card, JsonObject *sync, JsonObject *cats)
+  * which deletes the local snapshot and this device's record (ConnectSync1.ClearContinue).
+  * The fixture keeps its own copy in CFSYNC.continue {offer, share, windows, saved}. */
+ #define SESSION_SCHEMA "org.projectluma.session"
+-#define CONTINUE_NOTE "Only your computers and phones get your windows. A TV only gets what you were watching or listening to."
++#define CONTINUE_NOTE N_("Only your computers and phones get your windows. A TV only gets what you were watching or listening to.")
+ 
+ static GSettings *
+ session_settings (void)
+@@ -2266,14 +2275,14 @@ continue_switch_row (GtkBox *card, const char *key, const char *icon, const char
+ static void
+ continue_group (View *v, JsonObject *sync)
+ {
+-  GtkBox *card = cf_group (v, "Continue", NULL);
++  GtkBox *card = cf_group (v, C_("Sync", "Continue"), NULL);
+   gtk_widget_add_css_class (gtk_widget_get_parent (GTK_WIDGET (card)), "cs-continue");
+-  continue_switch_row (card, "offer", "square-stack", "Offer windows from my other devices",
+-                       "After you unlock, asks before anything opens", continue_flag (v, "offer"));
++  continue_switch_row (card, "offer", "square-stack", _("Offer windows from my other devices"),
++                       _("After you unlock, asks before anything opens"), continue_flag (v, "offer"));
+   JsonObject *me = this_device (sync);
+-  g_autofree char *share = g_strdup_printf ("Let my other devices continue from this %s", device_name (sync));
++  g_autofree char *share = g_strdup_printf (_("Let my other devices continue from this %s"), device_name (sync));
+   continue_switch_row (card, "share", class_icon (me ? str (me, "class") : NULL), share,
+-                       "Its windows are kept for 72 hours, encrypted", continue_flag (v, "share"));
++                       _("Its windows are kept for 72 hours, encrypted"), continue_flag (v, "share"));
+   guint windows = 0;
+   gint64 taken = 0;
+   gboolean saved = saved_windows (v, &windows, &taken);
+@@ -2281,17 +2290,17 @@ continue_group (View *v, JsonObject *sync)
+   if (saved)
+     {
+       gint64 minutes = MAX (0, (g_get_real_time () / G_USEC_PER_SEC - taken) / 60);
+-      g_autofree char *ago = minutes < 1 ? g_strdup ("just now")
+-                           : minutes < 60 ? g_strdup_printf ("%" G_GINT64_FORMAT " min ago", minutes)
+-                           : g_strdup_printf ("%" G_GINT64_FORMAT " h ago", (minutes + 30) / 60);
+-      line = g_strdup_printf ("%u %s · saved %s", windows, windows == 1 ? "window" : "windows", ago);
++      g_autofree char *ago = minutes < 1 ? g_strdup (_("saved just now"))
++                           : minutes < 60 ? g_strdup_printf (_("saved %d min ago"), (int) minutes)
++                           : g_strdup_printf (_("saved %d h ago"), (int) ((minutes + 30) / 60));
++      line = g_strdup_printf (ngettext ("%u window · %s", "%u windows · %s", windows), windows, ago);
+     }
+-  GtkWidget *clear = cf_button ("Clear", "fill", TRUE);
++  GtkWidget *clear = cf_button (C_("Saved windows", "Clear"), "fill", TRUE);
+   gtk_widget_set_name (clear, "cs-continue-clear");
+   gtk_widget_set_sensitive (clear, saved);
+   g_signal_connect (clear, "clicked", G_CALLBACK (clear_continue), NULL);
+-  cf_row (card, cf_lead_icon ("clock"), "Saved windows", saved ? line : "None saved", clear, FALSE);
+-  GtkWidget *note = wrap (label (CONTINUE_NOTE, "cs-note"));
++  cf_row (card, cf_lead_icon ("clock"), _("Saved windows"), saved ? line : _("None saved"), clear, FALSE);
++  GtkWidget *note = wrap (label (_(CONTINUE_NOTE), "cs-note"));
+   gtk_widget_add_css_class (note, "cs-continue-note");
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
+ }
+@@ -2303,7 +2312,7 @@ continue_group (View *v, JsonObject *sync)
+  * The fixture keeps CFSYNC.hop {enabled, ask, paused, sessions: [{id, name, route}]}. */
+ #define HOP_NAME "org.projectluma.HopAuth1"
+ #define HOP_PATH "/org/projectluma/HopAuth1"
+-#define HOP_NOTE "Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop."
++#define HOP_NOTE N_("Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop.")
+ 
+ static JsonObject *
+ hop_fixture (View *v)
+@@ -2333,8 +2342,8 @@ static gboolean
+ hop_flag (View *v, const char *key)
+ {
+   if (!live (v)) return flag (hop_fixture (v), key, FALSE);
+-  g_autoptr (GVariant) value = hop_property (g_str_equal (key, "enabled") ? "Enabled"
+-                                            : g_str_equal (key, "ask") ? "AskOwnDevices" : "Paused");
++  g_autoptr (GVariant) value = hop_property (g_str_equal (key, "enabled") ? "Enabled" /* i18n: ignore */
++                                            : g_str_equal (key, "ask") ? "AskOwnDevices" : "Paused"); /* i18n: ignore */
+   return value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value);
+ }
+ 
+@@ -2400,7 +2409,7 @@ hop_resume (GtkButton *button, gpointer data)
+       cc_luma_view_queue_refresh (v);
+       return;
+     }
+-  hop_call (GTK_WIDGET (button), "Resume", NULL);
++  hop_call (GTK_WIDGET (button), "Resume", NULL); /* i18n: ignore */
+ }
+ 
+ static void
+@@ -2421,23 +2430,23 @@ hop_stop (GtkButton *button, gpointer data)
+       cc_luma_view_queue_refresh (v);
+       return;
+     }
+-  hop_call (GTK_WIDGET (button), "Stop", g_variant_new ("(s)", id));
++  hop_call (GTK_WIDGET (button), "Stop", g_variant_new ("(s)", id)); /* i18n: ignore */
+ }
+ 
+ static const char *
+ hop_route (const char *route)
+ {
+-  if (g_strcmp0 (route, "local") == 0) return "On this network";
+-  if (g_strcmp0 (route, "direct") == 0) return "Direct";
+-  if (g_strcmp0 (route, "relayed") == 0) return "Relayed, encrypted";
+-  return "Connected";
++  if (g_strcmp0 (route, "local") == 0) return _("On this network");
++  if (g_strcmp0 (route, "direct") == 0) return C_("Hop", "Direct");
++  if (g_strcmp0 (route, "relayed") == 0) return _("Relayed, encrypted");
++  return C_("Hop", "Connected");
+ }
+ 
+ static void
+ hop_session_row (GtkBox *card, const char *id, const char *name, const char *route)
+ {
+-  g_autofree char *line = g_strdup_printf ("Viewing now · %s", hop_route (route));
+-  GtkWidget *stop = cf_button ("Stop", "fill", TRUE);
++  g_autofree char *line = g_strdup_printf (_("Viewing now · %s"), hop_route (route));
++  GtkWidget *stop = cf_button (_("Stop"), "fill", TRUE);
+   gtk_widget_set_name (stop, "cs-hop-stop");
+   g_object_set_data_full (G_OBJECT (stop), "cs-hop-session", g_strdup (id), g_free);
+   g_signal_connect (stop, "clicked", G_CALLBACK (hop_stop), NULL);
+@@ -2448,34 +2457,34 @@ static void
+ hop_group (View *v, JsonObject *sync)
+ {
+   gboolean on = hop_flag (v, "enabled");
+-  GtkBox *card = cf_group (v, "Hop", NULL);
++  GtkBox *card = cf_group (v, _("Hop"), NULL);
+   gtk_widget_add_css_class (gtk_widget_get_parent (GTK_WIDGET (card)), "cs-hop");
+-  g_autofree char *title = g_strdup ("Allow my devices to Hop in");
++  g_autofree char *title = g_strdup (_("Allow my devices to Hop in"));
+   GtkWidget *button = switch_button (title, on, flip_hop, "cs-hop-allow");
+   GtkWidget *t = wrap (cf_text (title, "cf-title"));
+   luma_ui_apply_type (t, "row-title");
+-  g_autofree char *line = on ? g_strdup_printf ("Your other devices can view and control this %s", device_name (sync))
+-                             : g_strdup ("Off: no other device can reach this one");
++  g_autofree char *line = on ? g_strdup_printf (_("Your other devices can view and control this %s"), device_name (sync))
++                             : g_strdup (_("Off: no other device can reach this one"));
+   custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
+               button);
+   if (!on) return;
+   gboolean ask = hop_flag (v, "ask");
+-  const char *ask_title = "Ask before letting my devices in";
++  const char *ask_title = _("Ask before letting my devices in");
+   GtkWidget *ask_button = switch_button (ask_title, ask, flip_hop_ask, "cs-hop-ask");
+   GtkWidget *ask_t = wrap (cf_text (ask_title, "cf-title"));
+   luma_ui_apply_type (ask_t, "row-title");
+-  g_autofree char *ask_line = ask ? g_strdup_printf ("When someone is using this %s, they allow or deny each one",
++  g_autofree char *ask_line = ask ? g_strdup_printf (_("When someone is using this %s, they allow or deny each one"),
+                                                      device_name (sync))
+-                                  : g_strdup ("Off: the right password is enough, even with nobody here");
++                                  : g_strdup (_("Off: the right password is enough, even with nobody here"));
+   custom_row (card, cf_lead_icon ("hand"), ask_t, sub_label (ask_line),
+               g_object_get_data (G_OBJECT (ask_button), "cf-switch"), ask_button);
+   if (hop_flag (v, "paused"))
+     {
+-      GtkWidget *resume = cf_button ("Resume", "fill", TRUE);
++      GtkWidget *resume = cf_button (_("Resume"), "fill", TRUE);
+       gtk_widget_set_name (resume, "cs-hop-resume");
+       g_signal_connect (resume, "clicked", G_CALLBACK (hop_resume), NULL);
+-      cf_row (card, cf_lead_icon ("shield-x"), "Paused after many wrong passwords",
+-              "Resume if it was you", resume, FALSE);
++      cf_row (card, cf_lead_icon ("shield-x"), _("Paused after many wrong passwords"),
++              _("Resume if it was you"), resume, FALSE);
+     }
+   if (!live (v))
+     {
+@@ -2488,7 +2497,7 @@ hop_group (View *v, JsonObject *sync)
+     }
+   else
+     {
+-      g_autoptr (GVariant) sessions = hop_property ("Sessions");
++      g_autoptr (GVariant) sessions = hop_property ("Sessions"); /* i18n: ignore */
+       if (sessions && g_variant_is_of_type (sessions, G_VARIANT_TYPE ("a(sssx)")))
+         {
+           GVariantIter iter;
+@@ -2499,7 +2508,7 @@ hop_group (View *v, JsonObject *sync)
+             hop_session_row (card, id, name, route);
+         }
+     }
+-  GtkWidget *note = wrap (label (HOP_NOTE, "cs-note"));
++  GtkWidget *note = wrap (label (_(HOP_NOTE), "cs-note"));
+   gtk_widget_add_css_class (note, "cs-hop-note");
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
+ }
+@@ -2555,21 +2564,21 @@ cc_luma_view_sync_render (View *v)
+     members += g_strcmp0 (str (json_array_get_object_element (devices, i), "state"), "member") == 0 ||
+                !str (json_array_get_object_element (devices, i), "state");
+   members = MAX (members, (guint) num (st, "devices", 0));
+-  g_autofree char *meta = members && !removed (st) ? g_strdup_printf ("%u %s · end-to-end encrypted", members, members == 1 ? "device" : "devices")
+-                                                   : g_strdup ("End-to-end encrypted");
+-  cf_header (v, "Sync", meta, NULL);
++  g_autofree char *meta = members && !removed (st) ? g_strdup_printf (ngettext ("%u device · end-to-end encrypted", "%u devices · end-to-end encrypted", members), members)
++                                                   : g_strdup (_("End-to-end encrypted"));
++  cf_header (v, _("Sync"), meta, NULL);
+   if (!st)
+     {
+       gboolean missing = g_strcmp0 (str (sync, "error"), "unavailable") == 0;
+-      cf_hero (v, cf_off_hero (v, "cloud-off", missing ? "Sync isn’t available" : "Sign in to Luma Connect",
+-                               missing ? "Luma Connect Sync isn’t installed on this device" : "Sync keeps your devices in step once you’re signed in", NULL, NULL), "cs-none");
++      cf_hero (v, cf_off_hero (v, "cloud-off", missing ? _("Sync isn’t available") : _("Sign in to Luma Connect"),
++                               missing ? _("Luma Connect Sync isn’t installed on this device") : _("Sync keeps your devices in step once you’re signed in"), NULL, NULL), "cs-none");
+       return;
+     }
+   GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
+   lock_line (v);
+   JsonObject *cats = obj (st, "categories");
+-  GtkBox *card = cf_group (v, "What syncs", NULL);
+-  GtkWidget *keep = wrap (label (KEEP_NOTE, "cs-note"));
++  GtkBox *card = cf_group (v, _("What syncs"), NULL);
++  GtkWidget *keep = wrap (label (_(KEEP_NOTE), "cs-note"));
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), keep);
+   for (guint i = 0; i < G_N_ELEMENTS (categories); i++)
+     {
+@@ -2583,33 +2592,33 @@ cc_luma_view_sync_render (View *v)
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   if (apps->len)
+     {
+-      card = cf_group (v, "App data", NULL);
++      card = cf_group (v, _("App data"), NULL);
+       for (guint i = 0; i < apps->len && i < 4; i++) app_row (v, card, apps->pdata[i], now);
+-      g_autofree char *all = g_strdup_printf ("All %u apps", apps->len);
++      g_autofree char *all = g_strdup_printf (_("All %u apps"), apps->len);
+       cf_nv (v, card, "sync-apps", all, NULL, NULL, NULL);
+     }
+   if (member (st) && devices && json_array_get_length (devices))
+     {
+-      card = cf_group (v, "Devices", NULL);
++      card = cf_group (v, _("Devices"), NULL);
+       gtk_widget_add_css_class (gtk_widget_get_parent (GTK_WIDGET (card)), "cs-dev");
+       for (guint i = 0; i < json_array_get_length (devices); i++)
+         {
+           JsonObject *d = json_array_get_object_element (devices, i);
+-          const char *klass = str (d, "class"), *name = str (d, "name") ? str (d, "name") : "Device";
++          const char *klass = str (d, "class"), *name = str (d, "name") ? str (d, "name") : _("Device");
+           gboolean me = flag (d, "this_device", FALSE);
+           gint64 last = num (d, "last_sync", 0);
+-          g_autofree char *when = last > 0 ? cc_luma_sync_when (last, now, TRUE) : g_strdup ("not synced yet");
++          g_autofree char *when = last > 0 ? cc_luma_sync_when (last, now, TRUE) : g_strdup (_("not synced yet"));
+           g_autofree char *line = g_strdup_printf ("%s · %s", class_word (klass), when);
+           GtkWidget *control = NULL;
+           if (!me)
+             {
+-              control = cf_button ("Remove…", "fill", TRUE);
++              control = cf_button (_("Remove…"), "fill", TRUE);
+               g_object_set_data_full (G_OBJECT (control), "cs-device", g_strdup (str (d, "device")), g_free);
+               g_object_set_data_full (G_OBJECT (control), "cs-name", g_strdup (name), g_free);
+               g_object_set_data (G_OBJECT (control), "cs-icon", (gpointer) class_icon (klass));
+               cc_luma_view_bind_command (v, control, G_CALLBACK (remove_clicked));
+             }
+-          GtkWidget *row = custom_row (card, cf_lead_icon (class_icon (klass)), title_line (name, me ? "This device" : NULL, "cs-me"),
++          GtkWidget *row = custom_row (card, cf_lead_icon (class_icon (klass)), title_line (name, me ? _("This device") : NULL, "cs-me"),
+                                        sub_label (line), control, NULL);
+           g_autofree char *row_name = g_strconcat ("cs-device-", str (d, "device") ? str (d, "device") : "", NULL);
+           gtk_widget_set_name (row, row_name);
+@@ -2618,8 +2627,9 @@ cc_luma_view_sync_render (View *v)
+       gint64 held = num (st, "join_requests_held", 0);
+       if (held > 0)
+         {
+-          g_autofree char *words = g_strdup_printf ("%" G_GINT64_FORMAT " more request%s to join %s waiting. Each gets its code after you answer the one before.",
+-                                                    held, held == 1 ? "" : "s", held == 1 ? "is" : "are");
++          g_autofree char *words = g_strdup_printf (ngettext ("%d more request to join is waiting. Each gets its code after you answer the one before.",
++                                                              "%d more requests to join are waiting. Each gets its code after you answer the one before.", held),
++                                                    (int) held);
+           GtkWidget *note = wrap (label (words, "cs-note"));
+           gtk_widget_add_css_class (note, "cs-held");
+           gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
+@@ -2627,34 +2637,35 @@ cc_luma_view_sync_render (View *v)
+     }
+   if (member (st))
+     {
+-      card = cf_group (v, "Recovery key", NULL);
++      card = cf_group (v, _("Recovery key"), NULL);
+       gint64 saved_at = num (obj (st, "recovery"), "saved_at", 0);
+       g_autofree char *line = NULL;
+       if (saved_at > 0)
+         {
+           g_autoptr (GDateTime) t = g_date_time_new_from_unix_local (saved_at);
+           g_autofree char *day = g_date_time_format (t, "%-d %b");
+-          line = g_strdup_printf ("Saved %s · the only way back if you lose every device", day);
++          line = g_strdup_printf (_("Saved %s · the only way back if you lose every device"), day);
+         }
+       if (new_key (st))
+         {
+           gint64 at = num (obj (st, "attention"), "at", 0);
+           g_autofree char *day = at > 0 ? cc_luma_sync_day (at, now) : NULL;
+           g_free (line);
+-          line = day ? g_strdup_printf ("Replaced %s%s · not saved yet", g_ascii_isdigit (*day) ? "on " : "", day)
+-                     : g_strdup ("Replaced · not saved yet");
++          g_autofree char *on = day ? on_day (day) : NULL;
++          line = day ? g_strdup_printf (_("Replaced %s · not saved yet"), on)
++                     : g_strdup (_("Replaced · not saved yet"));
+         }
+-      GtkWidget *show = cf_button (new_key (st) ? "Show new key…" : "Show…", "fill", TRUE);
++      GtkWidget *show = cf_button (new_key (st) ? _("Show new key…") : _("Show…"), "fill", TRUE);
+       gtk_widget_set_name (show, new_key (st) ? "cs-show-new-key-row" : "cs-show-key");
+       cc_luma_view_bind_command (v, show, new_key (st) ? G_CALLBACK (show_new_key_clicked) : G_CALLBACK (show_key_clicked));
+-      cf_row (card, cf_lead_icon ("key-round"), "Recovery key", line ? line : "The only way back if you lose every device", show, FALSE);
++      cf_row (card, cf_lead_icon ("key-round"), _("Recovery key"), line ? line : _("The only way back if you lose every device"), show, FALSE);
+       /* A key someone saw: new words, every device kept. Not while new words still wait to be written down. */
+       if (!new_key (st))
+         {
+-          GtkWidget *replace = cf_button ("Replace…", "fill", TRUE);
++          GtkWidget *replace = cf_button (_("Replace…"), "fill", TRUE);
+           gtk_widget_set_name (replace, "cs-replace-key");
+           cc_luma_view_bind_command (v, replace, G_CALLBACK (replace_key_clicked));
+-          cf_row (card, cf_lead_icon ("refresh-cw"), "Replace recovery key", "Every device keeps syncing; the old words stop working",
++          cf_row (card, cf_lead_icon ("refresh-cw"), _("Replace recovery key"), _("Every device keeps syncing; the old words stop working"),
+                   replace, FALSE);
+         }
+     }
+@@ -2688,7 +2699,7 @@ cc_luma_view_sync_render (View *v)
+             {
+               JsonObject *d = json_array_get_object_element (devices, i);
+               if (g_strcmp0 (str (d, "device"), what + 7) != 0 || flag (d, "this_device", FALSE)) continue;
+-              GtkWidget *b = cf_button ("Remove…", "fill", TRUE);
++              GtkWidget *b = cf_button (_("Remove…"), "fill", TRUE);
+               g_object_set_data_full (G_OBJECT (b), "cs-device", g_strdup (str (d, "device")), g_free);
+               g_object_set_data_full (G_OBJECT (b), "cs-name", g_strdup (str (d, "name")), g_free);
+               g_object_set_data (G_OBJECT (b), "cs-icon", (gpointer) class_icon (str (d, "class")));
+@@ -2737,7 +2748,7 @@ changed (gint64 at, gint64 now)
+   g_autoptr (GDateTime) t = g_date_time_new_from_unix_local (at);
+   g_autofree char *day = cc_luma_sync_day (at, now);
+   g_autofree char *time = g_date_time_format (t, "%-H:%M");
+-  return g_strdup_printf ("Changed %s at %s", day, time);
++  return g_strdup_printf (_("Changed %s at %s"), day, time);
+ }
+ 
+ static void
+@@ -2767,9 +2778,9 @@ use_clicked (GtkButton *button, View *v)
+ {
+   const char *who = g_object_get_data (G_OBJECT (button), "cs-who");
+   g_autofree char *title = g_strcmp0 (who, device_name (sync_of (v))) == 0
+-    ? g_strdup ("Use the earlier copy?") : g_strdup_printf ("Use the copy from %s?", who);
+-  g_autofree char *body = g_strdup_printf ("This %s’s copy stays here for 30 days.", device_name (sync_of (v)));
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, "Use this one", "history", NULL);
++    ? g_strdup (_("Use the earlier copy?")) : g_strdup_printf (_("Use the copy from %s?"), who);
++  g_autofree char *body = g_strdup_printf (_("This %s’s copy stays here for 30 days."), device_name (sync_of (v)));
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, _("Use this one"), "history", NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-app", g_strdup (g_object_get_data (G_OBJECT (button), "cs-app")), g_free);
+   g_object_set_data_full (G_OBJECT (dialog), "cs-label", g_strdup (g_object_get_data (G_OBJECT (button), "cs-label")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (use_confirmed), v->root, 0);
+@@ -2783,7 +2794,7 @@ cc_luma_view_sync_versions_render (View *v)
+   if (!id) id = g_getenv ("LUMA_SETTINGS_SYNC_APP");
+   JsonObject *app = app_of (sync, id);
+   gint64 now = now_for (sync);
+-  g_autofree char *name = app ? app_name (v, app) : g_strdup (id ? id : "App");
++  g_autofree char *name = app ? app_name (v, app) : g_strdup (id ? id : _("App"));
+   g_autofree char *line = app ? cc_luma_sync_app_line (app, now) : NULL;
+   cf_header (v, name, line, NULL);
+   JsonArray *kept = arr (obj (obj (sync, "conflicts"), "kept"), id ? id : "");
+@@ -2795,23 +2806,23 @@ cc_luma_view_sync_versions_render (View *v)
+       if (g_strcmp0 (str (c, "app"), id) == 0) mine = MAX (mine, num (c, "at", 0));
+     }
+   if (!mine) mine = num (app, "last_synced", 0);
+-  GtkBox *card = cf_group (v, "Versions", NULL);
++  GtkBox *card = cf_group (v, _("Versions"), NULL);
+   JsonObject *me = this_device (sync);
+-  g_autofree char *this_one = g_strdup_printf ("This %s", device_name (sync));
+-  g_autofree char *mine_line = mine > 0 ? changed (mine, now) : g_strdup ("In use on this device");
+-  custom_row (card, cf_lead_icon (class_icon (str (me, "class"))), title_line (this_one, "In use", "cs-me"), sub_label (mine_line), NULL, NULL);
++  g_autofree char *this_one = g_strdup_printf (_("This %s"), device_name (sync));
++  g_autofree char *mine_line = mine > 0 ? changed (mine, now) : g_strdup (_("In use on this device"));
++  custom_row (card, cf_lead_icon (class_icon (str (me, "class"))), title_line (this_one, _("In use"), "cs-me"), sub_label (mine_line), NULL, NULL);
+   for (guint i = 0; kept && i < json_array_get_length (kept); i++)
+     {
+       JsonObject *k = json_array_get_object_element (kept, i);
+-      const char *who = str (k, "device") && *str (k, "device") ? str (k, "device") : "another device";
++      const char *who = str (k, "device") && *str (k, "device") ? str (k, "device") : C_("Sync device", "another device");
+       /* Using a copy keeps the one it replaces under this device's own name. */
+       gboolean own = g_strcmp0 (who, device_name (sync)) == 0;
+-      g_autofree char *from = own ? g_strdup_printf ("Earlier on this %s", who) : g_strdup_printf ("From %s", who);
++      g_autofree char *from = own ? g_strdup_printf (_("Earlier on this %s"), who) : g_strdup_printf (_("From %s"), who);
+       g_autofree char *when = changed (num (k, "at", 0), now);
+       g_autoptr (GDateTime) until = g_date_time_new_from_unix_local (num (k, "kept_until", 0));
+       g_autofree char *until_day = g_date_time_format (until, "%-d %b");
+-      g_autofree char *words = g_strdup_printf ("%s · kept until %s", when, until_day);
+-      GtkWidget *use = cf_button ("Use this one…", "fill", TRUE);
++      g_autofree char *words = g_strdup_printf (_("%s · kept until %s"), when, until_day);
++      GtkWidget *use = cf_button (_("Use this one…"), "fill", TRUE);
+       g_object_set_data_full (G_OBJECT (use), "cs-app", g_strdup (id), g_free);
+       g_object_set_data_full (G_OBJECT (use), "cs-label", g_strdup (str (k, "label")), g_free);
+       g_object_set_data_full (G_OBJECT (use), "cs-who", g_strdup (who), g_free);
+@@ -2819,14 +2830,14 @@ cc_luma_view_sync_versions_render (View *v)
+       cc_luma_view_bind_command (v, use, G_CALLBACK (use_clicked));
+       custom_row (card, cf_lead_icon ("laptop"), title_line (from, NULL, NULL), sub_label (words), use, NULL);
+     }
+-  g_autofree char *note = g_strdup_printf ("%s changed on two devices before they synced, so both copies are kept. "
+-                                           "Using the other one keeps this one here for 30 days.", name);
++  g_autofree char *note = g_strdup_printf (_("%s changed on two devices before they synced, so both copies are kept. "
++                                           "Using the other one keeps this one here for 30 days."), name);
+   GtkWidget *keep = wrap (label (note, "cs-note"));
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), keep);
+   if (app)
+     {
+       card = cf_group (v, NULL, NULL);
+-      g_autofree char *title = g_strdup_printf ("Sync %s’s data", name);
++      g_autofree char *title = g_strdup_printf (_("Sync %s’s data"), name);
+       GtkWidget *button = switch_button (title, flag (app, "enabled", TRUE), flip_app, "cs-app-switch");
+       g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (id), g_free);
+       GtkWidget *t = cf_text (title, "cf-title");
+@@ -2842,10 +2853,10 @@ cc_luma_view_sync_apps_render (View *v)
+   JsonObject *sync = sync_of (v);
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   g_autofree char *size = cc_luma_sync_size (apps_storage (sync));
+-  g_autofree char *meta = g_strdup_printf ("%u %s · %s", apps->len, apps->len == 1 ? "app" : "apps", size);
+-  cf_header (v, "App data", meta, NULL);
++  g_autofree char *meta = g_strdup_printf (ngettext ("%u app · %s", "%u apps · %s", apps->len), apps->len, size);
++  cf_header (v, _("App data"), meta, NULL);
+   if (!apps->len) return;
+-  GtkBox *card = cf_group (v, NULL, "Turning an app off stops syncing it. What’s on this device stays.");
++  GtkBox *card = cf_group (v, NULL, _("Turning an app off stops syncing it. What’s on this device stays."));
+   for (guint i = 0; i < apps->len; i++) app_row (v, card, apps->pdata[i], now_for (sync));
+ }
+ 
+@@ -2856,8 +2867,8 @@ cc_luma_view_sync_row (View *v)
+   JsonObject *sync = sync_of (v);
+   if (!sync) return FALSE;
+   Look look = look_for (sync, now_for (sync));
+-  GtkBox *card = cf_group (v, "Luma Connect", NULL);
+-  cf_nv (v, card, "sync", "Sync", look.title, NULL, cf_lead_icon ("cloud"));
++  GtkBox *card = cf_group (v, _("Luma Connect"), NULL);
++  cf_nv (v, card, "sync", _("Sync"), look.title, NULL, cf_lead_icon ("cloud"));
+   g_free (look.line);
+   return TRUE;
+ }

@@ -23,7 +23,6 @@
         "shell/cc-luma-live-region.c",
         "shell/cc-luma-live-sharing.c",
         "shell/cc-luma-live-shelf.c",
-        "shell/cc-luma-live-sync.c",
         "shell/cc-luma-live-system.c",
         "shell/cc-luma-live-windows.c",
         "shell/cc-luma-live.c",
@@ -36,7 +35,6 @@
         "shell/cc-luma-view-beam.c",
         "shell/cc-luma-view-nearby.c",
         "shell/cc-luma-view-shelf.c",
-        "shell/cc-luma-view-sync.c",
         "shell/cc-luma-view-system.c",
         "shell/cc-luma-view-tv.c",
         "shell/luma-live-conn-probe.c"
