@@ -31,6 +31,7 @@ Patch17:        0018-luma-single-owner-touch-drawers.patch
 Patch18:        0019-luma-bound-favorite-dock.patch
 Patch19:        0020-luma-gtk3-font-weights.patch
 Patch20:        0021-luma-status-icon-proportions.patch
+Patch21:        0052-luma-refresh-screenshot-thumbnail.patch
 
 ExclusiveArch:  aarch64
 
