@@ -4,7 +4,7 @@
 
 Name: phoc
 Version: 0.55.1
-Release: 2.luma.9%{?dist}
+Release: 2.luma.10%{?dist}
 Summary: Display compositor designed for phones
 License: GPL-3.0-or-later
 URL: https://gitlab.gnome.org/World/Phosh/phoc
