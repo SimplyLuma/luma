@@ -49,6 +49,11 @@ color-scheme='prefer-dark'
 [sm/puri/phoc/application/org-mozilla-firefox]
 scale-to-fit=true
 
+# GNOME Calculator's basic keypad can require 616px of height.
+# Keep the bottom rows and equals key reachable on short displays.
+[sm/puri/phoc/application/org-gnome-calculator]
+scale-to-fit=true
+
 [org/project-luma/shell-state]
 # Home is an ordered desktop, not the all-apps catalog. Folder entries are
 # native GNOME app-folder objects consumed directly by Luma's Phosh renderer.
