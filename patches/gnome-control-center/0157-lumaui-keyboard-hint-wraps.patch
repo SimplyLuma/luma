@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 25 Dec 2026 23:45:00 +0000
+Subject: [PATCH] keyboard: the line under the keys wraps on a phone
+
+With both special keys on, "Press a key to try it" was cut to a few letters
+on a phone, in every language, and with large text the page was wider than
+the screen. What doesn't fit now goes on a second line. A page with room
+looks the same.
+---
+diff --git a/shell/cc-luma-view-keyboard.c b/shell/cc-luma-view-keyboard.c
+index 6764913..8a4e620 100644
+--- a/shell/cc-luma-view-keyboard.c
++++ b/shell/cc-luma-view-keyboard.c
+@@ -92,6 +92,18 @@ static gboolean keyboard_set (View *v, const char *key, JsonNode *value, GError
+   return cc_luma_keyboard_set_choice (v->model, key, json_node_get_string (value), error);
+ }
+ 
++/* A colour of the drawn keyboard and what its key does. */
++static GtkWidget *special_key (const char *color, const char *text)
++{
++  GtkWidget *part = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  GtkWidget *swatch = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++  gtk_widget_add_css_class (swatch, color);
++  gtk_widget_set_valign (swatch, GTK_ALIGN_CENTER);
++  gtk_box_append (GTK_BOX (part), swatch);
++  gtk_box_append (GTK_BOX (part), cf_text (text, NULL));
++  return part;
++}
++
+ /* v70 cfKeys: the layout in use, drawn from CFKB. */
+ static GtkWidget *keyboard_hero (View *v)
+ {
+@@ -132,30 +144,20 @@ static GtkWidget *keyboard_hero (View *v)
+       gtk_box_append (GTK_BOX (keys), line);
+     }
+   gtk_box_append (GTK_BOX (hero), keys);
+-  GtkWidget *hint = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  /* A narrow page puts what doesn't fit on the next line. */
++  GtkWidget *hint = adw_wrap_box_new ();
++  adw_wrap_box_set_child_spacing (ADW_WRAP_BOX (hint), 16);
++  adw_wrap_box_set_line_spacing (ADW_WRAP_BOX (hint), 4);
++  adw_wrap_box_set_align (ADW_WRAP_BOX (hint), .5);
+   gtk_widget_add_css_class (hint, "cf-hint");
+   gtk_widget_set_halign (hint, GTK_ALIGN_CENTER);
+   if (*alt && !g_str_equal (alt, "off"))
+-    {
+-      GtkWidget *swatch = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+-      gtk_widget_add_css_class (swatch, "cf-k1");
+-      gtk_widget_set_valign (swatch, GTK_ALIGN_CENTER);
+-      gtk_box_append (GTK_BOX (hint), swatch);
+-      gtk_box_append (GTK_BOX (hint), cf_text (_("Hold for accents and symbols"), NULL));
+-    }
++    adw_wrap_box_append (ADW_WRAP_BOX (hint), special_key ("cf-k1", _("Hold for accents and symbols")));
+   if (*compose && !g_str_equal (compose, "off"))
+-    {
+-      GtkWidget *swatch = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+-      gtk_widget_add_css_class (swatch, "cf-k2");
+-      gtk_widget_set_valign (swatch, GTK_ALIGN_CENTER);
+-      if (gtk_widget_get_first_child (hint)) gtk_widget_set_margin_start (swatch, 8);
+-      gtk_box_append (GTK_BOX (hint), swatch);
+-      gtk_box_append (GTK_BOX (hint), cf_text (C_("keyboard key", "Compose"), NULL));
+-    }
++    adw_wrap_box_append (ADW_WRAP_BOX (hint), special_key ("cf-k2", C_("keyboard key", "Compose")));
+   GtkWidget *try = cf_text (_("Press a key to try it"), "cf-hint-faint");
+   gtk_label_set_ellipsize (GTK_LABEL (try), PANGO_ELLIPSIZE_END);
+-  if (gtk_widget_get_first_child (hint)) gtk_widget_set_margin_start (try, 8);
+-  gtk_box_append (GTK_BOX (hint), try);
++  adw_wrap_box_append (ADW_WRAP_BOX (hint), try);
+   gtk_box_append (GTK_BOX (hero), hint);
+   return hero;
+ }
