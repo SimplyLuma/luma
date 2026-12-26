@@ -46,6 +46,10 @@ def photo_labels(record: PhotoRecord, now: datetime, fixture=None) -> dict[str, 
             'stored': 'This computer' if any(c.reachable for c in record.copies) else 'Out of reach'}
 
 
+def photo_count_label(count: int) -> str:
+    return '1 photo' if count == 1 else f'{count} photos'
+
+
 def groups_for(records, zoom: str, now: datetime, fixture=None) -> tuple[PhotoGroup, ...]:
     records = tuple(records)
     if zoom == 'all':
@@ -60,7 +64,7 @@ def groups_for(records, zoom: str, now: datetime, fixture=None) -> tuple[PhotoGr
         labels = photo_labels(items[0], now, fixture)
         if zoom == 'months':
             title = datetime.fromisoformat(key + '-01').strftime('%B')
-            subtitle = f'{len(items)} photos'
+            subtitle = photo_count_label(len(items))
         else:
             title = labels['day']
             places = list(dict.fromkeys(p.place for p in items if p.place))[:2]

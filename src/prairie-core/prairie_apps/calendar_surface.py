@@ -10,6 +10,10 @@ from .calendar_fixture import events_on, free_gaps, minute_text, month_days, ove
 from .calendar_data import same_occurrence, participant_rows, contact_for_person
 
 
+def event_count_label(count: int) -> str:
+    return "1 event" if count == 1 else f"{count} events"
+
+
 def label(text, role="body", *, wrap=False, weight=None, tone=None):
     widget = Gtk.Label(label=text, xalign=0, wrap=wrap, hexpand=True)
     apply_type(widget, role, weight=weight)
@@ -417,7 +421,7 @@ class CalendarSurface(Gtk.Box):
             cell.set_child(column)
             cell.set_size_request(-1, 52)
             cell.update_property([Gtk.AccessibleProperty.LABEL],
-                                 [day.strftime("%A, %B %-d") + (f", {len(events)} events" if events else ", nothing planned")])
+                                 [day.strftime("%A, %B %-d") + (f", {event_count_label(len(events))}" if events else ", nothing planned")])
             cell.connect("clicked", lambda _b, d=day: window.select_day(d))
             grid.attach(cell, index % 7, index // 7, 1, 1)
         swipe = Gtk.GestureDrag(propagation_phase=Gtk.PropagationPhase.CAPTURE)

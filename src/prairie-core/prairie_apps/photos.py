@@ -36,7 +36,7 @@ from luma_appkit.action_center import make_control
 from luma_appkit.action_bubble import FloatingMenu
 from .photos_backend import APPLICATION_ID,IMAGE_SUFFIXES,PhotoLibrary,_walk_files
 from .photos_content import decode_photo,decode_face,decode_square,prepare_print_pdf,decode_export_photo,edited_photo_node
-from .photos_data import NAVIGATION,groups_for,memories_for
+from .photos_data import NAVIGATION,groups_for,memories_for,photo_count_label
 from .photos_state import PAGE_SIZE,PhotosState,source_from_environment
 
 WIDGET_NAMES=('ph-sidebar','ph-island','ph-title','ph-body','ph-action-center','ph-corner',
@@ -443,7 +443,7 @@ class PhotosWindow(AppWindow):
             self._library_bar()
             return
         if state.total:
-            self.meta.set_meta([f'{state.total} photos',f'{state.place_count} places',state.month])
+            self.meta.set_meta([photo_count_label(state.total),'1 place' if state.place_count==1 else f'{state.place_count} places',state.month])
         else:
             self.meta.set_meta(['Nothing here'])
         # v71 Memories: the library's top (not while searching, not in Years). The
@@ -1647,7 +1647,7 @@ class PhotosWindow(AppWindow):
         if drive is None:return
         name,count,root=drive
         if self.state.fixture or root is None:
-            Toast.show(self.host,f'Adding {count} photos from {name}',kind='added')
+            Toast.show(self.host,f'Adding {photo_count_label(count)} from {name}',kind='added')
             return
         self._import_paths(lambda:_walk_files(root,lambda:self._closed),f'from {name}')
 
@@ -1949,7 +1949,7 @@ class PhotosWindow(AppWindow):
             return
         def imported(result):
             self._load()
-            text=f'Imported {len(result.completed)} photos'
+            text=f'Imported {photo_count_label(len(result.completed))}'
             if result.errors:text+=' · '+ '; '.join(result.errors)
             Toast.show(self.host,text,kind='error' if result.errors else 'added')
         self._work(lambda:self.state.source.import_files(_walk_files(Path(path),lambda:self._closed)),imported)
