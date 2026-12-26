@@ -44,14 +44,11 @@ clock-show-date=false
 clock-show-weekday=false
 color-scheme='prefer-dark'
 
-# Firefox can request a 500px minimum width. Let Phoc fit oversized
-# windows so the application menu stays reachable on narrower handsets.
-[sm/puri/phoc/application/org-mozilla-firefox]
-scale-to-fit=true
-
-# GNOME Calculator's basic keypad can require 616px of height.
-# Keep the bottom rows and equals key reachable on short displays.
-[sm/puri/phoc/application/org-gnome-calculator]
+# A window whose minimum size is larger than the display is made smaller
+# instead of being cut off: Firefox asks for 500px of width, GNOME
+# Calculator's keypad for 616px of height, and many apps for more height than
+# a phone has on its side. Windows that fit are not touched.
+[sm/puri/phoc]
 scale-to-fit=true
 
 [org/project-luma/shell-state]
