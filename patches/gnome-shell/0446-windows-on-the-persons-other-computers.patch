@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 18:44:42 -0600
+Date: Fri, 25 Dec 2026 19:38:39 -0600
 Subject: [PATCH] Windows from and on the person's other computers
 
 luma-borrowd (org.projectluma.Borrow1, docs/borrow) shows a running app's
@@ -26,7 +26,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/js-resources.gresource.xml        |   4 +
  js/ui/boxpointer.js                  |   6 +
  js/ui/dash.js                        |   5 +-
- js/ui/lumaBorrow.js                  | 846 +++++++++++++++++++++++++++
+ js/ui/lumaBorrow.js                  | 849 +++++++++++++++++++++++++++
  js/ui/lumaBorrowEdge.js              | 722 +++++++++++++++++++++++
  js/ui/lumaBorrowStrings.js           |  64 ++
  js/ui/lumaGrid.js                    |   9 +
@@ -34,7 +34,7 @@ and nothing else. Every word is in lumaBorrowStrings.js.
  js/ui/lumaWindowRing.js              | 151 +++++
  js/ui/main.js                        |  12 +
  js/ui/windowMenu.js                  |   2 +
- 13 files changed, 1928 insertions(+), 4 deletions(-)
+ 13 files changed, 1931 insertions(+), 4 deletions(-)
  create mode 100644 data/theme/luma-borrow.css
  create mode 100644 js/ui/lumaBorrow.js
  create mode 100644 js/ui/lumaBorrowEdge.js
@@ -210,10 +210,10 @@ index 355502d..dd28c86 100644
      badgeAccessibleName(name) {
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
 new file mode 100644
-index 0000000..eb7c99e
+index 0000000..1f2c20f
 --- /dev/null
 +++ b/js/ui/lumaBorrow.js
-@@ -0,0 +1,846 @@
+@@ -0,0 +1,849 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A running app's window, shown and used on another of the person's computers
 +// (docs/borrow). luma-borrowd carries it; this is what a person sees of it in
@@ -348,7 +348,9 @@ index 0000000..eb7c99e
 +            this.sessions.delete(session.session);
 +        else
 +            this.sessions.set(session.session, session);
-+        if (this._card?.device === session.device && session.state === 'shown')
++        // Not only the Shell asks for windows: then it knows the request, but no device.
++        if (session.state === 'shown' && this._card &&
++            (this._card.device === session.device || this._card.request === session.request))
 +            this._card.succeed();
 +        this._sync();
 +    }
@@ -642,6 +644,7 @@ index 0000000..eb7c99e
 +                        this._card = null;
 +                },
 +            });
++            this._card.request = request;
 +            return;
 +        }
 +        if ((reason === 'wrong-password' || reason === 'locked-out') && this._card) {
