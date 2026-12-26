@@ -2365,3 +2365,136 @@ msgstr "Dodaj…"
 #: shell/cc-luma-view-discovery.c:501
 msgid "Another folder"
 msgstr "Inny folder"
+
+#: shell/cc-luma-live-keyboard.c:208
+msgid "At least one valid keyboard layout is required"
+msgstr "Potrzebny jest co najmniej jeden układ"
+
+#: shell/cc-luma-live-keyboard.c:211
+msgid "Keyboard layouts are locked by policy"
+msgstr "Zasady systemu blokują zmianę układów"
+
+#: shell/cc-luma-live-keyboard.c:222
+msgid "Unknown or duplicate keyboard layout"
+msgstr "Nieznany lub powtórzony układ klawiatury"
+
+#: shell/cc-luma-live-keyboard.c:228
+msgid "Keyboard layouts could not be saved"
+msgstr "Nie udało się zapisać układów klawiatury"
+
+#: shell/cc-luma-live-keyboard.c:232
+msgid "Keyboard layouts did not remain saved"
+msgstr "Układy klawiatury się nie zapisały"
+
+#: shell/cc-luma-live-keyboard.c:247
+msgid "Unknown keyboard layout"
+msgstr "Nieznany układ klawiatury"
+
+#: shell/cc-luma-live-keyboard.c:257
+msgid "The keyboard layout could not be selected"
+msgstr "Nie udało się wybrać układu klawiatury"
+
+#: shell/cc-luma-live-keyboard.c:274
+msgid "Special keyboard keys are locked by policy"
+msgstr "Zmiana tych klawiszy jest zablokowana"
+
+#: shell/cc-luma-live-keyboard.c:287
+msgid "Special keyboard keys could not be saved"
+msgstr "Nie udało się zapisać tych klawiszy"
+
+#: shell/cc-luma-view-keyboard.c:17
+msgid "Use"
+msgstr "Użyj"
+
+#: shell/cc-luma-view-keyboard.c:20
+#, c-format
+msgid "Remove %s"
+msgstr "Usuń układ: %s"
+
+#: shell/cc-luma-view-keyboard.c:20
+#, c-format
+msgid "Use %s"
+msgstr "Użyj układu: %s"
+
+#: shell/cc-luma-view-keyboard.c:41 shell/cc-luma-view-keyboard.c:200
+msgid "Add a layout"
+msgstr "Dodaj układ"
+
+#: shell/cc-luma-view-keyboard.c:42
+msgid "Search layouts"
+msgstr "Szukaj układu"
+
+#: shell/cc-luma-view-keyboard.c:144
+msgid "Hold for accents and symbols"
+msgstr "Przytrzymaj: znaki specjalne"
+
+#: shell/cc-luma-view-keyboard.c:153
+msgctxt "keyboard key"
+msgid "Compose"
+msgstr "Compose"
+
+#: shell/cc-luma-view-keyboard.c:155
+msgid "Press a key to try it"
+msgstr "Wypróbuj klawisze"
+
+#: shell/cc-luma-view-keyboard.c:167
+#, c-format
+msgid "%s · one layout"
+msgstr "%s · jeden układ"
+
+#: shell/cc-luma-view-keyboard.c:168
+#, c-format
+msgid "%s · %u layout"
+msgid_plural "%s · %u layouts"
+msgstr[0] "%s · %u układ"
+msgstr[1] "%s · %u układy"
+msgstr[2] "%s · %u układów"
+
+#: shell/cc-luma-view-keyboard.c:176
+msgid "Layouts"
+msgstr "Układy"
+
+#: shell/cc-luma-view-keyboard.c:190
+msgid "In use"
+msgstr "W użyciu"
+
+#: shell/cc-luma-view-keyboard.c:209
+msgid "Same layout in every window"
+msgstr "Ten sam układ w każdym oknie"
+
+#: shell/cc-luma-view-keyboard.c:210
+msgid "Each window remembers its layout"
+msgstr "Każde okno pamięta swój układ"
+
+#: shell/cc-luma-view-keyboard.c:212
+msgid "Typing special characters"
+msgstr "Wpisywanie znaków specjalnych"
+
+#: shell/cc-luma-view-keyboard.c:213 shell/cc-luma-view-keyboard.c:214
+msgctxt "keyboard key"
+msgid "Menu"
+msgstr "Menu"
+
+#: shell/cc-luma-view-keyboard.c:215
+msgid "Accents and symbols key"
+msgstr "Klawisz znaków specjalnych"
+
+#: shell/cc-luma-view-keyboard.c:215
+msgid "Hold it and type a letter"
+msgstr "Przytrzymaj go i wpisz literę"
+
+#: shell/cc-luma-view-keyboard.c:216
+msgid "Compose key"
+msgstr "Klawisz Compose"
+
+#: shell/cc-luma-view-keyboard.c:216
+msgid "Press it, then two characters: o then e makes œ"
+msgstr "Naciśnij go, a potem dwa znaki, np. o i e, aby wpisać œ"
+
+#: shell/cc-luma-view-keyboard.c:218
+msgid "Keyboard shortcuts"
+msgstr "Skróty klawiszowe"
+
+#: shell/cc-luma-view-keyboard.c:218
+msgid "See and change them"
+msgstr "Zobacz je i zmień"

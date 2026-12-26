@@ -853,17 +853,11 @@ class PhoneWindow(AppWindow):
         page.set_margin_bottom(120 if self.is_phone else 24)
         page.set_margin_start(20)
         page.set_margin_end(20)
-        display = named(label(dial_display(self.number) if self.number else "Type a number",
-                              "dial" if self.number else "dial-prompt",
-                              muted=not self.number, valign=Gtk.Align.CENTER), "pn-number", "pn-number")
+        display = named(label("", valign=Gtk.Align.CENTER), "pn-number", "pn-number")
         display.set_size_request(-1, 60 if self.is_phone else 52)
         page.append(display)
         match = named(box(spacing=8, halign=Gtk.Align.CENTER), "pn-match")
         match.set_size_request(-1, 26)
-        person = matching_person(self.source.people, self.number) if self.source else None
-        if person:
-            match.append(self._avatar(person.uid, 22))
-            match.append(label(person.name))
         page.append(match)
         keys = self._keys()
         keys.set_margin_top(18)
@@ -872,31 +866,25 @@ class PhoneWindow(AppWindow):
         actions = named(Gtk.Grid(column_spacing=26 if self.is_phone else 24, column_homogeneous=True,
                                  halign=Gtk.Align.CENTER), "pn-pad-actions")
         actions.set_margin_top(22)
+        buttons = []
         for column, (kind, icon, title) in enumerate((("video", "video", "Video call"), ("voice", "phone", "Call"))):
-            available = bool(self.number) and (bool(self.fixture) or (self._may_call(self.number) and kind == "voice"))
             control = named(DialKey(icon=icon, label=title,
                                     variant="call" if kind == "voice" else "action", phone=self.is_phone,
                                     on_activate=lambda kind=kind: self._tap_call(kind)), "pn-call-" + kind)
-            control.set_sensitive(available)
-            control.set_tooltip_text(title)
-            if not self.fixture:
-                control.set_tooltip_text(title if self.capability.available or available else self.capability.reason)
+            buttons.append((kind, title, control))
             actions.attach(control, column, 0, 1, 1)
         delete = button("delete", "Delete", self._delete_digit, "pn-delete", css="pn-plain",
                         sensitive=bool(self.number), size=22)
         delete.set_size_request(48, 48)
         delete.set_halign(Gtk.Align.CENTER)
         delete.set_valign(Gtk.Align.CENTER)
-        delete.set_opacity(1 if self.number else 0)
         slot = Gtk.CenterBox()
         slot.set_size_request(76, 76)
         slot.set_center_widget(delete)
         actions.attach(slot, 2, 0, 1, 1)
         page.append(actions)
-        if self.number and self.number == self.failed_emergency[0]:
-            page.append(named(label(self.failed_emergency[1], "body", weight=600, wrap=True, margin_top=14,
-                                    justify=Gtk.Justification.CENTER), "pn-emergency-failed"))
-        elif not self.fixture and not self.capability.available and self.capability.no_modem:
+        readiness = None
+        if not self.fixture and not self.capability.available and self.capability.no_modem:
             readiness = named(label("", "caption", muted=True, wrap=True, justify=Gtk.Justification.CENTER),
                               "pn-call-readiness")
             readiness.set_markup('To make calls, <a href="luma-connect:">pair your phone in Connect</a>.')
@@ -907,7 +895,61 @@ class PhoneWindow(AppWindow):
                 return True
             readiness.connect("activate-link", open_connect)
             page.append(readiness)
-        self._put(ScrollView(page))
+        failure = named(label("", "body", weight=600, wrap=True, margin_top=14,
+                              justify=Gtk.Justification.CENTER), "pn-emergency-failed")
+        page.append(failure)
+
+        # Keep the activating button alive during accessibility and touch events.
+        # Editing a number must not replace the focused key or its scroll view.
+        def refresh():
+            display.set_label(dial_display(self.number) if self.number else "Type a number")
+            apply_type(display, "dial" if self.number else "dial-prompt", muted=not self.number)
+            while child := match.get_first_child():
+                match.remove(child)
+            person = matching_person(self.source.people, self.number) if self.source else None
+            if person:
+                match.append(self._avatar(person.uid, 22))
+                match.append(label(person.name))
+            delete.set_sensitive(bool(self.number))
+            delete.set_opacity(1 if self.number else 0)
+            for kind, title, control in buttons:
+                available = bool(self.number) and (bool(self.fixture) or (self._may_call(self.number) and kind == "voice"))
+                control.set_sensitive(available)
+                control.set_tooltip_text(title)
+                if not self.fixture:
+                    control.set_tooltip_text(title if self.capability.available or available else self.capability.reason)
+            failed = bool(self.number) and self.number == self.failed_emergency[0]
+            failure.set_visible(failed)
+            if failed:
+                failure.set_label(self.failed_emergency[1])
+            if readiness:
+                readiness.set_visible(not failed)
+
+        self._refresh_dial = refresh
+        refresh()
+        scroll = ScrollView(page)
+        if not self.is_phone:
+            self._put(scroll)
+            return
+
+        # At short heights keep all four rows and the actions above the bar.
+        # The breakpoint belongs to this pad, not to the whole window.
+        frame = Adw.BreakpointBin(child=scroll, width_request=1, height_request=1)
+        short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-height: 739px"))
+        short.add_setter(page, "margin-top", 44)
+        short.add_setter(page, "margin-bottom", 100)
+        short.add_setter(display, "height-request", 36)
+        short.add_setter(match, "height-request", 0)
+        short.add_setter(keys, "margin-top", 4)
+        short.add_setter(keys, "row-spacing", 4)
+        short.add_setter(actions, "margin-top", 6)
+        if readiness:
+            short.add_setter(readiness, "margin-top", 6)
+        for key in (*keys, *actions):
+            short.add_setter(key, "width-request", 52)
+            short.add_setter(key, "height-request", 52)
+        frame.add_breakpoint(short)
+        self._put(frame)
 
     def _open_connect(self):
         Gio.AppInfo.launch_default_for_uri("luma-connect:", None)
@@ -1128,15 +1170,15 @@ class PhoneWindow(AppWindow):
                 self.voice.dtmf(value)
         else:
             self.number += value
-            self._pad()
+            self._refresh_dial()
 
     def _plus(self):
         self.number += "+"
-        self._pad()
+        self._refresh_dial()
 
     def _delete_digit(self):
         self.number = self.number[:-1]
-        self._pad()
+        self._refresh_dial()
 
     def _may_call(self, address):
         return self.capability.available or is_emergency(address)
@@ -1779,7 +1821,7 @@ class PhoneWindow(AppWindow):
             return True
         if character == "+" and not self.call:
             self.number += "+"
-            self._pad()
+            self._refresh_dial()
             return True
         if keyval == Gdk.KEY_BackSpace and not self.call:
             self._delete_digit()
