@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches/gnome-control-center"
 # GNOME's own catalog has these
 GNOME = {"Add", "Password", "Remove", "Remove %s?", "Username", "Users"}
-CONTEXTS = {"Account type", "Fingerprint", "Person", "User"}
+CONTEXTS = {"Account type", "Fingerprint", "Password", "Person", "User"}
 PAGES = {"shell/cc-luma-live-users.c"}
 SPEC = importlib.util.spec_from_file_location("check_strings", ROOT / "tools/i18n/check_strings.py")
 check = importlib.util.module_from_spec(SPEC)
@@ -26,7 +26,9 @@ class SettingsUsersPages(unittest.TestCase):
         later = "0177-settings-remove-person-keeps-files.patch"
         gone = set(text(later, "-"))
         kept = [line for line in text("0176-lumaui-users-translatable.patch", "+") if line not in gone]
-        cls.added = "\n".join(kept + text(later, "+"))
+        # 0179 asks before a reset
+        cls.asks = "\n".join(text("0179-settings-reset-asks-wellbeing-week.patch", "+"))
+        cls.added = "\n".join(kept + text(later, "+") + [cls.asks])
         cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
 
     def test_every_text_is_marked(self):
@@ -66,6 +68,12 @@ class SettingsUsersPages(unittest.TestCase):
         """The question's option deletes the files, and it starts switched off (GtkCheckButton's default)."""
         self.assertIn('_("Delete their files too"));', self.added)
         self.assertIn("json_node_init_boolean (json_node_alloc (), !checked);", self.added)
+
+    def test_a_password_reset_is_asked_first(self):
+        """The button only asks; the reset itself hangs on the question's answer."""
+        clicked = self.asks.split("static void live_reset_clicked")[1]
+        self.assertIn("luma_destructive_dialog_ask", clicked)
+        self.assertNotIn("users.reset", clicked)
 
     def test_the_number_of_others_has_plural_forms(self):
         self.assertIn('ngettext ("You and %u other", "You and %u others", n)', self.added)

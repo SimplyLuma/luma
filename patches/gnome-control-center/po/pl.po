@@ -3827,12 +3827,12 @@ msgid "last in %B %-d"
 msgstr "ostatnio %-d %B"
 
 #: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:759
 msgid "Administrator"
 msgstr "Administrator"
 
 #: shell/cc-luma-view-system.c:472 shell/cc-luma-view-system.c:473
-#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:761
+#: shell/cc-luma-view-system.c:686 shell/cc-luma-view-system.c:759
 msgctxt "Account type"
 msgid "Standard"
 msgstr "Standardowe"
@@ -3946,7 +3946,7 @@ msgstr "Konto zostanie usunięte. Pliki tej osoby zostaną w folderze /home, chy
 msgid "Password reset for %s…"
 msgstr "Resetowanie hasła: %s…"
 
-#: shell/cc-luma-view-system.c:759
+#: shell/cc-luma-view-system.c:757
 #, c-format
 msgctxt "User"
 msgid "Remove %s"
@@ -3956,11 +3956,11 @@ msgstr "Usuń użytkownika %s"
 msgid "They choose a new one at their next sign-in"
 msgstr "Nowe wybierze przy następnym logowaniu"
 
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:760
 msgid "Administrator account"
 msgstr "Konto administratora"
 
-#: shell/cc-luma-view-system.c:762
+#: shell/cc-luma-view-system.c:760
 msgid "Standard account"
 msgstr "Konto standardowe"
 
@@ -3987,3 +3987,175 @@ msgstr "Zresetuj…"
 #: shell/cc-luma-view-system.c:778
 msgid "Choose whether their files stay"
 msgstr "Zdecydujesz, czy zachować pliki"
+
+#: shell/cc-luma-live-accounts.c:42
+msgctxt "Online account"
+msgid "mail"
+msgstr "poczta"
+
+#: shell/cc-luma-live-accounts.c:43
+msgctxt "Online account"
+msgid "calendar"
+msgstr "kalendarz"
+
+#: shell/cc-luma-live-accounts.c:44
+msgctxt "Online account"
+msgid "contacts"
+msgstr "kontakty"
+
+#: shell/cc-luma-live-accounts.c:45
+msgctxt "Online account"
+msgid "files"
+msgstr "pliki"
+
+#: shell/cc-luma-live-wellbeing.c:212
+#, c-format
+msgid "%s is locked"
+msgstr "Zasady blokują zmianę %s"
+
+#: shell/cc-luma-view-people.c:116
+msgid "This account is no longer connected."
+msgstr "To konto nie jest już połączone."
+
+#: shell/cc-luma-view-people.c:123
+msgid "This account provider is not available."
+msgstr "Ten dostawca kont jest niedostępny."
+
+#: shell/cc-luma-view-people.c:169
+#, c-format
+msgid "%u account"
+msgid_plural "%u accounts"
+msgstr[0] "%u konto"
+msgstr[1] "%u konta"
+msgstr[2] "%u kont"
+
+#: shell/cc-luma-view-people.c:169
+msgid "No accounts"
+msgstr "Brak kont"
+
+#: shell/cc-luma-view-people.c:169
+msgid "One account"
+msgstr "Jedno konto"
+
+#: shell/cc-luma-view-people.c:195
+msgid "Connect an account"
+msgstr "Połącz konto"
+
+#: shell/cc-luma-view-people.c:199
+msgid "Connect…"
+msgstr "Połącz…"
+
+#: shell/cc-luma-view-people.c:347
+msgid "Daily average"
+msgstr "Średnia dzienna"
+
+#: shell/cc-luma-view-people.c:353 shell/cc-luma-view-people.c:377
+msgid "Daily limit"
+msgstr "Dzienny limit"
+
+#: shell/cc-luma-view-people.c:369
+#, c-format
+msgid "Today %s · %s a day this week"
+msgstr "Dzisiaj %s · średnio %s dziennie"
+
+#: shell/cc-luma-view-people.c:370
+msgid "No screen time recorded yet"
+msgstr "Nie ma jeszcze danych o czasie przed ekranem"
+
+#: shell/cc-luma-view-people.c:370
+msgid "Screen time history is off"
+msgstr "Historia czasu przed ekranem jest wyłączona"
+
+#: shell/cc-luma-view-people.c:371
+msgid "2 hours"
+msgstr "2 godziny"
+
+#: shell/cc-luma-view-people.c:371
+msgid "3 hours"
+msgstr "3 godziny"
+
+#: shell/cc-luma-view-people.c:371
+msgid "4 hours"
+msgstr "4 godziny"
+
+#: shell/cc-luma-view-people.c:371
+msgid "5 hours"
+msgstr "5 godzin"
+
+#: shell/cc-luma-view-people.c:371
+msgid "6 hours"
+msgstr "6 godzin"
+
+#: shell/cc-luma-view-people.c:371
+msgid "8 hours"
+msgstr "8 godzin"
+
+#: shell/cc-luma-view-people.c:372
+msgid "10 minutes every hour"
+msgstr "10 minut co godzinę"
+
+#: shell/cc-luma-view-people.c:372
+msgid "5 minutes every half hour"
+msgstr "5 minut co pół godziny"
+
+#: shell/cc-luma-view-people.c:372
+msgid "5 minutes every hour"
+msgstr "5 minut co godzinę"
+
+#: shell/cc-luma-view-people.c:376
+msgid "Screen time"
+msgstr "Czas przed ekranem"
+
+#: shell/cc-luma-view-people.c:380
+msgid "Limit"
+msgstr "Limit"
+
+#: shell/cc-luma-view-people.c:381
+msgid "Colours drain away once you’re over"
+msgstr "Kolory stopniowo znikną"
+
+#: shell/cc-luma-view-people.c:381
+msgid "Grey screen at the limit"
+msgstr "Szary ekran po przekroczeniu limitu"
+
+#: shell/cc-luma-view-people.c:383
+msgid "Breaks"
+msgstr "Przerwy"
+
+#: shell/cc-luma-view-people.c:384
+msgid "Look into the distance for 20 seconds, every 20 minutes"
+msgstr "Co 20 minut patrz w dal przez 20 sekund"
+
+#: shell/cc-luma-view-people.c:384
+msgid "Rest your eyes"
+msgstr "Odpoczynek dla oczu"
+
+#: shell/cc-luma-view-people.c:385
+msgid "A reminder to stand up"
+msgstr "Przypomnienie, aby wstać"
+
+#: shell/cc-luma-view-people.c:385
+msgid "Move around"
+msgstr "Ruch"
+
+#: shell/cc-luma-view-people.c:386
+msgid "How often"
+msgstr "Jak często"
+
+#: shell/cc-luma-view-people.c:387
+msgid "Sound when a break ends"
+msgstr "Dźwięk na koniec przerwy"
+
+#: shell/cc-luma-view-system.c:757
+#, c-format
+msgid "Reset the password for %s?"
+msgstr "Zresetować hasło użytkownika %s?"
+
+#: shell/cc-luma-view-system.c:759
+msgid "Their old password stops working. Until they sign in and choose a new one, anyone at this computer could choose it."
+msgstr "Dotychczasowe hasło przestanie działać. Dopóki ta osoba nie zaloguje się i nie wybierze nowego, może je wybrać każdy, kto ma dostęp do tego komputera."
+
+#: shell/cc-luma-view-system.c:760
+msgctxt "Password"
+msgid "Reset"
+msgstr "Zresetuj"

@@ -1,0 +1,282 @@
+From 81fd7cf73b2fc254bfa3f9e0745c42c5d8de9e86 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:45:55 +0100
+Subject: [PATCH] Settings: mark Online Accounts and Wellbeing
+
+---
+ shell/cc-luma-live-accounts.c  |  9 ++--
+ shell/cc-luma-live-wellbeing.c |  7 +--
+ shell/cc-luma-view-people.c    | 99 +++++++++++++++++-----------------
+ 3 files changed, 59 insertions(+), 56 deletions(-)
+
+diff --git a/shell/cc-luma-live-accounts.c b/shell/cc-luma-live-accounts.c
+index b3f99ee..1254b92 100644
+--- a/shell/cc-luma-live-accounts.c
++++ b/shell/cc-luma-live-accounts.c
+@@ -9,6 +9,7 @@
+ #include <goa/goa.h>
+ #define GOA_BACKEND_API_IS_SUBJECT_TO_CHANGE
+ #include <goabackend/goabackend.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "accounts"
+ static const char * const pages[] = { "accounts", NULL };
+@@ -38,10 +39,10 @@ static char *
+ services_of (GoaObject *object, GoaAccount *account)
+ {
+   g_autoptr (GPtrArray) on = g_ptr_array_new ();
+-  if (goa_object_peek_mail (object) && !goa_account_get_mail_disabled (account)) g_ptr_array_add (on, "mail");
+-  if (goa_object_peek_calendar (object) && !goa_account_get_calendar_disabled (account)) g_ptr_array_add (on, "calendar");
+-  if (goa_object_peek_contacts (object) && !goa_account_get_contacts_disabled (account)) g_ptr_array_add (on, "contacts");
+-  if (goa_object_peek_files (object) && !goa_account_get_files_disabled (account)) g_ptr_array_add (on, "files");
++  if (goa_object_peek_mail (object) && !goa_account_get_mail_disabled (account)) g_ptr_array_add (on, (gpointer) C_("Online account", "mail"));
++  if (goa_object_peek_calendar (object) && !goa_account_get_calendar_disabled (account)) g_ptr_array_add (on, (gpointer) C_("Online account", "calendar"));
++  if (goa_object_peek_contacts (object) && !goa_account_get_contacts_disabled (account)) g_ptr_array_add (on, (gpointer) C_("Online account", "contacts"));
++  if (goa_object_peek_files (object) && !goa_account_get_files_disabled (account)) g_ptr_array_add (on, (gpointer) C_("Online account", "files"));
+   g_ptr_array_add (on, NULL);
+   g_autofree char *joined = g_strjoinv (", ", (char **) on->pdata);
+   if (*joined) joined[0] = g_ascii_toupper (joined[0]);
+diff --git a/shell/cc-luma-live-wellbeing.c b/shell/cc-luma-live-wellbeing.c
+index 4642ad0..862c5db 100644
+--- a/shell/cc-luma-live-wellbeing.c
++++ b/shell/cc-luma-live-wellbeing.c
+@@ -10,6 +10,7 @@
+  * With history off there is no week: the page leaves the chart out. */
+ #include "cc-luma-live-gsettings.h"
+ #include <stdio.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "wellbeing"
+ static const char * const pages[] = { "wellbeing", NULL };
+@@ -135,7 +136,7 @@ publish_week (Wellbeing *w)
+       for (int i = 0; i < 7; i++)
+         {
+           g_autoptr (GDateTime) day = g_date_time_add_days (now, i - 6);
+-          g_autofree char *name = i == 6 ? g_strdup ("Today") : g_date_time_format (day, "%a");
++          g_autofree char *name = i == 6 ? g_strdup (_("Today")) : g_date_time_format (day, "%a");
+           JsonArray *entry = json_array_new ();
+           json_array_add_string_element (entry, name);
+           json_array_add_int_element (entry, (gint64) (minutes[i] + 0.5));
+@@ -205,10 +206,10 @@ wellbeing_write (gpointer state, const char *key, JsonNode *value, GError **erro
+     }
+   return FALSE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ locked:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s is locked", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("%s is locked"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-view-people.c b/shell/cc-luma-view-people.c
+index 6555465..66dda34 100644
+--- a/shell/cc-luma-view-people.c
++++ b/shell/cc-luma-view-people.c
+@@ -6,6 +6,7 @@
+ #include <goa/goa.h>
+ #define GOA_BACKEND_API_IS_SUBJECT_TO_CHANGE
+ #include <goabackend/goabackend.h>
++#include <glib/gi18n.h>
+ 
+ gboolean cc_luma_view_people_page (const char *page)
+ {
+@@ -43,7 +44,7 @@ static void spill_subtitle (GtkWidget *row)
+ static void connect_clicked (GtkButton *button, View *v)
+ {
+   const char *name = g_object_get_data (G_OBJECT (button), "cf-provider");
+-  g_autofree char *message = g_strdup_printf ("Opens %s sign-in", name ? name : "");
++  g_autofree char *message = g_strdup_printf ("Opens %s sign-in", name ? name : ""); /* i18n: ignore */
+   luma_toast_show (v->root, message, "done");
+ }
+ /* Native provider dialogs retain this Settings pane. Requests refer weakly
+@@ -112,14 +113,14 @@ static void account_client_done (GObject *source, GAsyncResult *result, gpointer
+     }
+     g_list_free_full (accounts, g_object_unref);
+     if (!object) {
+-      error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "This account is no longer connected.");
++      error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("This account is no longer connected."));
+       account_request_done (r, error); return;
+     }
+   }
+   const char *type = r->add ? r->id : goa_account_get_provider_type (goa_object_peek_account (object));
+   g_autoptr (GoaProvider) provider = goa_provider_get_for_provider_type (type);
+   if (!provider) {
+-    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This account provider is not available.");
++    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("This account provider is not available."));
+     account_request_done (r, error); return;
+   }
+   if (r->add)
+@@ -165,12 +166,12 @@ static void live_accounts (View *v)
+ {
+   JsonArray *accts = live_data (v, "LIVEACCTS"), *providers = live_data (v, "LIVEPROVIDERS");
+   guint n = accts ? json_array_get_length (accts) : 0;
+-  g_autofree char *meta = n == 0 ? g_strdup ("No accounts") : n == 1 ? g_strdup ("One account") : g_strdup_printf ("%u accounts", n);
+-  cf_header (v, "Online Accounts", meta, NULL);
++  g_autofree char *meta = n == 0 ? g_strdup (_("No accounts")) : n == 1 ? g_strdup (_("One account")) : g_strdup_printf (ngettext ("%u account", "%u accounts", n), n);
++  cf_header (v, _("Online Accounts"), meta, NULL);
+   GtkBox *rows;
+   if (n)
+     {
+-      rows = cf_group (v, "Connected", NULL);
++      rows = cf_group (v, _("Connected"), NULL);
+       for (guint i = 0; i < n; i++)
+         {
+           JsonObject *o = json_array_get_object_element (accts, i);
+@@ -191,11 +192,11 @@ static void live_accounts (View *v)
+     }
+   guint p = providers ? json_array_get_length (providers) : 0;
+   if (!p) return;
+-  rows = cf_group (v, "Connect an account", NULL);
++  rows = cf_group (v, _("Connect an account"), NULL);
+   for (guint i = 0; i < p; i++)
+     {
+       JsonArray *pair = json_array_get_array_element (providers, i);
+-      GtkWidget *row = cf_bt (v, rows, json_array_get_string_element (pair, 0), NULL, "Connect…", FALSE, G_CALLBACK (live_connect));
++      GtkWidget *row = cf_bt (v, rows, json_array_get_string_element (pair, 0), NULL, _("Connect…"), FALSE, G_CALLBACK (live_connect));
+       if (json_array_get_length (pair) > 2)
+         g_object_set_data_full (G_OBJECT (row_button (row)), "cf-provider-id",
+                                g_strdup (json_array_get_string_element (pair, 2)), g_free);
+@@ -208,17 +209,17 @@ static void accounts (View *v)
+ {
+   if (live (v)) { live_accounts (v); return; }
+   static const char *providers[][2] = {
+-    { "Google", "globe" }, { "Microsoft 365", "briefcase" }, { "Microsoft Exchange", "briefcase" },
+-    { "Fastmail", "mail" }, { "Nextcloud", "cloud" }, { "Mail (IMAP and SMTP)", "mail" },
+-    { "WebDAV", "server" }, { "Enterprise login", "key-round" } };
+-  cf_header (v, "Online Accounts", "Two accounts", NULL);
+-  GtkBox *rows = cf_group (v, "Connected", NULL);
+-  spill_subtitle (cf_nv (v, rows, "acct-fm", "Fastmail", "nick@studionorth.net", "Mail, calendar, contacts", cf_lead_icon ("mail")));
+-  spill_subtitle (cf_nv (v, rows, "acct-nc", "Nextcloud", "cloud.studionorth.net", "Files, calendar", cf_lead_icon ("cloud")));
+-  rows = cf_group (v, "Connect an account", NULL);
++    { "Google", "globe" }, { "Microsoft 365", "briefcase" }, { "Microsoft Exchange", "briefcase" }, /* i18n: ignore */
++    { "Fastmail", "mail" }, { "Nextcloud", "cloud" }, { "Mail (IMAP and SMTP)", "mail" }, /* i18n: ignore */
++    { "WebDAV", "server" }, { "Enterprise login", "key-round" } }; /* i18n: ignore */
++  cf_header (v, "Online Accounts", "Two accounts", NULL); /* i18n: ignore */
++  GtkBox *rows = cf_group (v, "Connected", NULL); /* i18n: ignore */
++  spill_subtitle (cf_nv (v, rows, "acct-fm", "Fastmail", "nick@studionorth.net", "Mail, calendar, contacts", cf_lead_icon ("mail"))); /* i18n: ignore */
++  spill_subtitle (cf_nv (v, rows, "acct-nc", "Nextcloud", "cloud.studionorth.net", "Files, calendar", cf_lead_icon ("cloud"))); /* i18n: ignore */
++  rows = cf_group (v, "Connect an account", NULL); /* i18n: ignore */
+   for (guint i = 0; i < G_N_ELEMENTS (providers); i++)
+     {
+-      GtkWidget *row = cf_bt (v, rows, providers[i][0], NULL, "Connect…", FALSE, G_CALLBACK (connect_clicked));
++      GtkWidget *row = cf_bt (v, rows, providers[i][0], NULL, "Connect…", FALSE, G_CALLBACK (connect_clicked)); /* i18n: ignore */
+       GtkWidget *button = row_button (row);
+       g_autofree char *name = g_strdup_printf ("cf-connect-%u", i);
+       gtk_box_prepend (GTK_BOX (row), cf_lead_icon (providers[i][1]));
+@@ -238,8 +239,8 @@ static void remove_confirmed (LumaDestructiveDialog *dialog, gboolean checked, G
+ static void remove_clicked (GtkButton *button, View *v)
+ {
+   if (!g_str_has_prefix (v->page, "acct-")) return;
+-  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Remove this account?",
+-    "Mail, events and contacts from it leave this computer. Nothing is deleted online.", "Remove", "trash-2", NULL);
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Remove this account?", /* i18n: ignore */
++    "Mail, events and contacts from it leave this computer. Nothing is deleted online.", "Remove", "trash-2", NULL); /* i18n: ignore */
+   guint64 *generation = g_new (guint64, 1);
+   *generation = v->generation;
+   g_object_set_data_full (G_OBJECT (dialog), "cf-acct-generation", generation, g_free);
+@@ -248,33 +249,33 @@ static void remove_clicked (GtkButton *button, View *v)
+ static void account (View *v)
+ {
+   gboolean fastmail = g_str_equal (v->page, "acct-fm");
+-  cf_header (v, fastmail ? "Fastmail" : "Nextcloud", fastmail ? "nick@studionorth.net" : "cloud.studionorth.net", NULL);
+-  GtkBox *rows = cf_group (v, "Use this account for", NULL);
++  cf_header (v, fastmail ? "Fastmail" : "Nextcloud", fastmail ? "nick@studionorth.net" : "cloud.studionorth.net", NULL); /* i18n: ignore */
++  GtkBox *rows = cf_group (v, "Use this account for", NULL); /* i18n: ignore */
+   if (fastmail)
+     {
+-      cf_sw (v, rows, "fmMail", "Mail", "In Charlie", NULL);
+-      cf_sw (v, rows, "fmCal", "Calendar", NULL, NULL);
+-      cf_sw (v, rows, "fmCon", "Contacts", NULL, NULL);
+-      cf_sw (v, rows, "fmFiles", "Files", "In Filer", NULL);
++      cf_sw (v, rows, "fmMail", "Mail", "In Charlie", NULL); /* i18n: ignore */
++      cf_sw (v, rows, "fmCal", "Calendar", NULL, NULL); /* i18n: ignore */
++      cf_sw (v, rows, "fmCon", "Contacts", NULL, NULL); /* i18n: ignore */
++      cf_sw (v, rows, "fmFiles", "Files", "In Filer", NULL); /* i18n: ignore */
+     }
+   else
+     {
+-      cf_sw (v, rows, "ncFiles", "Files", "In Filer", NULL);
+-      cf_sw (v, rows, "ncCal", "Calendar", NULL, NULL);
+-      cf_sw (v, rows, "ncCon", "Contacts", NULL, NULL);
++      cf_sw (v, rows, "ncFiles", "Files", "In Filer", NULL); /* i18n: ignore */
++      cf_sw (v, rows, "ncCal", "Calendar", NULL, NULL); /* i18n: ignore */
++      cf_sw (v, rows, "ncCon", "Contacts", NULL, NULL); /* i18n: ignore */
+     }
+   rows = cf_group (v, NULL, NULL);
+-  GtkWidget *row = cf_bt (v, rows, "Remove this account", fastmail ? "Mail and events from it leave this computer" : NULL,
+-                          "Remove…", TRUE, G_CALLBACK (remove_clicked));
++  GtkWidget *row = cf_bt (v, rows, "Remove this account", fastmail ? "Mail and events from it leave this computer" : NULL, /* i18n: ignore */
++                          "Remove…", TRUE, G_CALLBACK (remove_clicked)); /* i18n: ignore */
+   gtk_widget_set_name (row_button (row), "cf-rmacct");
+ }
+ 
+ /* ── Wellbeing ───────────────────────────────────────────────────────────── */
+ static char *hours_minutes (gint64 m)
+ {
+-  if (m < 60) return g_strdup_printf ("%" G_GINT64_FORMAT " min", m);
+-  if (m % 60) return g_strdup_printf ("%" G_GINT64_FORMAT " h %" G_GINT64_FORMAT " min", m / 60, m % 60);
+-  return g_strdup_printf ("%" G_GINT64_FORMAT " h", m / 60);
++  if (m < 60) return g_strdup_printf (_("%d min"), (int) m);
++  if (m % 60) return g_strdup_printf (_("%d h %d min"), (int) (m / 60), (int) (m % 60));
++  return g_strdup_printf (_("%d h"), (int) (m / 60));
+ }
+ /* A dashed rule `bottom` px above the bars' foot (v70 .cfwb hr). */
+ static GtkWidget *rule (double bottom, const char *cls)
+@@ -343,13 +344,13 @@ static GtkWidget *week (View *v)
+   if (count)
+     {
+       GtkWidget *average = rule ((double) sum / count / top * scale + 21, NULL);
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (average), GTK_ACCESSIBLE_PROPERTY_LABEL, "Daily average", -1);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (average), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Daily average"), -1);
+       gtk_overlay_add_overlay (GTK_OVERLAY (overlay), average);
+     }
+   if (limit > 0)
+     {
+       GtkWidget *line = rule (limit / top * scale + 21, "lim");
+-      gtk_accessible_update_property (GTK_ACCESSIBLE (line), GTK_ACCESSIBLE_PROPERTY_LABEL, "Daily limit", -1);
++      gtk_accessible_update_property (GTK_ACCESSIBLE (line), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Daily limit"), -1);
+       gtk_overlay_add_overlay (GTK_OVERLAY (overlay), line);
+     }
+   return overlay;
+@@ -365,25 +366,25 @@ static void wellbeing (View *v)
+   g_autofree char *average = hours_minutes ((gint64) ((double) sum / 7 + 0.5));
+   /* Live with screen-time history off (or not yet written): no week. */
+   gboolean chart = count > 0 || !live (v);
+-  g_autofree char *meta = chart ? g_strdup_printf ("Today %s · %s a day this week", today, average)
+-                                : g_strdup (cc_luma_view_flag (v, "wb.history") ? "No screen time recorded yet" : "Screen time history is off");
+-  const char * const hours[] = { "2", "2 hours", "3", "3 hours", "4", "4 hours", "5", "5 hours", "6", "6 hours", "8", "8 hours", NULL };
+-  const char * const breaks[] = { "5-30", "5 minutes every half hour", "5-60", "5 minutes every hour", "10-60", "10 minutes every hour", NULL };
++  g_autofree char *meta = chart ? g_strdup_printf (_("Today %s · %s a day this week"), today, average)
++                                : g_strdup (cc_luma_view_flag (v, "wb.history") ? _("No screen time recorded yet") : _("Screen time history is off"));
++  const char * const hours[] = { "2", _("2 hours"), "3", _("3 hours"), "4", _("4 hours"), "5", _("5 hours"), "6", _("6 hours"), "8", _("8 hours"), NULL };
++  const char * const breaks[] = { "5-30", _("5 minutes every half hour"), "5-60", _("5 minutes every hour"), "10-60", _("10 minutes every hour"), NULL };
+   gboolean limit = cc_luma_view_flag (v, "limit");
+-  cf_header (v, "Wellbeing", meta, NULL);
++  cf_header (v, _("Wellbeing"), meta, NULL);
+   if (chart) cf_hero (v, week (v), "cf-week");
+-  GtkBox *rows = cf_group (v, "Screen time", NULL);
+-  cf_sw (v, rows, "limit", "Daily limit", NULL, NULL);
++  GtkBox *rows = cf_group (v, _("Screen time"), NULL);
++  cf_sw (v, rows, "limit", _("Daily limit"), NULL, NULL);
+   if (limit)
+     {
+-      cf_pk (v, rows, "limitH", "Limit", NULL, hours);
+-      cf_sw (v, rows, "gray", "Grey screen at the limit", "Colours drain away once you’re over", NULL);
++      cf_pk (v, rows, "limitH", _("Limit"), NULL, hours);
++      cf_sw (v, rows, "gray", _("Grey screen at the limit"), _("Colours drain away once you’re over"), NULL);
+     }
+-  rows = cf_group (v, "Breaks", NULL);
+-  cf_sw (v, rows, "eyes", "Rest your eyes", "Look into the distance for 20 seconds, every 20 minutes", NULL);
+-  cf_sw (v, rows, "move", "Move around", "A reminder to stand up", NULL);
+-  if (cc_luma_view_flag (v, "move")) cf_pk (v, rows, "moveS", "How often", NULL, breaks);
+-  cf_sw (v, rows, "brSound", "Sound when a break ends", NULL, NULL);
++  rows = cf_group (v, _("Breaks"), NULL);
++  cf_sw (v, rows, "eyes", _("Rest your eyes"), _("Look into the distance for 20 seconds, every 20 minutes"), NULL);
++  cf_sw (v, rows, "move", _("Move around"), _("A reminder to stand up"), NULL);
++  if (cc_luma_view_flag (v, "move")) cf_pk (v, rows, "moveS", _("How often"), NULL, breaks);
++  cf_sw (v, rows, "brSound", _("Sound when a break ends"), NULL, NULL);
+ }
+ 
+ void cc_luma_view_people_render (View *v)
