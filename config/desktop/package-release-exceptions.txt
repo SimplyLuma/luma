@@ -11,3 +11,4 @@
 #
 # NAME  VERSION-RELEASE  OWNER  EXPIRES  REASON
 luma-phosh  0.55.0-1.luma.51  mobile-lane  -  Retained physical FP6 pin; its 1.luma.51 source is not on a pushed ref. This tree now builds 1.luma.59 with the four-favorite dock and GTK3 CSS fixes; ARM package/device qualification is required before replacing the retained pin. Not in the x86_64 desktop image.
+viola-browser-stable  151.0.7922.72-15.viola8210.native58.creator20261214.1  viola  -  Retained pin: this tree builds host release native59 (the phone address keeps its text while suggestions open); no package of it is built yet. The engines are unchanged. Remove this line when the next Viola release moves the pin.
