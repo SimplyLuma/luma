@@ -148,32 +148,20 @@ _FP6_MOUNT_ROTATIONS = {
     "/base/soc@0/cci@ac16000/i2c-bus@1/camera@3d": 270,
 }
 
-# Physical FP6 acceptance found every mount-derived preview exactly upside
-# down: the DT-reported mount rotations are 180 degrees off from the physical
-# sensor orientation. This correction is FP6-specific empirical data. It is
-# baked into CameraDevice.rotation at enumeration time by
-# _effective_mount_rotation() (same mechanism as _FP6_MOUNT_ROTATIONS above)
-# so the generic image_rotation_from_mount() stays device-agnostic and
-# reatoll / desktop devices never inherit the FP6 offset.
-_FP6_MOUNT_ROTATION_CORRECTION = 180
-
-# Device-tree path prefixes identifying Fairphone 6 hardware. Used to scope
-# the FP6-specific +180 mount rotation correction to FP6 devices only.
-_FP6_PATH_PREFIXES = ("/base/soc@0/cci@ac15000/", "/base/soc@0/cci@ac16000/")
-
 
 def _effective_mount_rotation(identifier: str, reported: int) -> int:
-    """Return the mount rotation with device-specific corrections applied.
+    """Return the mount rotation with genuine devicetree overrides applied.
 
-    FP6 devices carry an empirical +180 correction (their DT mount angles
-    were found 180 degrees off during physical acceptance). All other
-    devices — reatoll, desktop webcams, anything else — get the reported
-    value unchanged, so image_rotation_from_mount() stays fully generic.
+    Only real DT errors are corrected here (the FP6 front sensor's
+    _FP6_MOUNT_ROTATIONS entry). Every other device — reatoll, desktop
+    webcams, anything else — gets the reported value unchanged, so
+    image_rotation_from_mount() stays fully generic. The Wave-2 empirical
+    +180 (_FP6_MOUNT_ROTATION_CORRECTION) is deliberately gone: it
+    compensated for the CCW/CW sign error in image_rotation_from_mount(),
+    which is now fixed at the source, and keeping it would double-correct
+    FP6 sensors by 180 degrees.
     """
-    mount = _FP6_MOUNT_ROTATIONS.get(identifier, reported)
-    if identifier.startswith(_FP6_PATH_PREFIXES):
-        mount = (mount + _FP6_MOUNT_ROTATION_CORRECTION) % 360
-    return mount
+    return _FP6_MOUNT_ROTATIONS.get(identifier, reported)
 
 # OV13B10's smaller 1364x768 mode caps exposure at 8.245 ms.  This request
 # selects the 2080x1170 mode (16.553 ms ceiling). Keep this FP6 hardware
@@ -282,14 +270,24 @@ def image_rotation_from_mount(
 ) -> int:
     """Return Android-compatible clockwise image rotation in degrees.
 
-    Generic mount-to-image rotation with no device-specific corrections.
-    Device-specific empirical corrections (the FP6 +180) are baked into
-    CameraDevice.rotation at enumeration time by _effective_mount_rotation(),
-    not applied here — otherwise every device (reatoll, desktop webcams)
-    would inherit the FP6-specific offset.
+    The devicetree `rotation` property (passed through unchanged as
+    api.libcamera.rotation) is a *counter-clockwise* correction per
+    Documentation/devicetree/bindings/media/video-interface-devices.yaml
+    and V4L2_CID_CAMERA_SENSOR_ROTATION: `rotation = <90>` means "rotate
+    the captured image 90 degrees counter-clockwise to compensate for the
+    sensor's physical mounting". Android and GStreamer instead expect a
+    *clockwise* rotation, so the correction is negated here:
+    0 -> 0, 90 -> 270, 180 -> 180, 270 -> 90.
+
+    Device-specific mount overrides (the FP6 front-sensor
+    _FP6_MOUNT_ROTATIONS entry, a genuine devicetree error) are baked
+    into CameraDevice.rotation at enumeration time by
+    _effective_mount_rotation(), not applied here — otherwise every
+    device (reatoll, desktop webcams) would inherit the FP6-specific
+    value.
     """
 
-    sensor = mount_rotation % 360
+    sensor = (360 - (mount_rotation % 360)) % 360  # CCW correction -> CW rotation
     display = display_rotation % 360
     if front_facing:
         return (sensor + display) % 360

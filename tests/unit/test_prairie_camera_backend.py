@@ -106,9 +106,12 @@ class CameraCapabilityTests(unittest.TestCase):
         self.assertEqual(devices["Wide"].rotation, 270)
 
     def test_display_point_maps_through_sensor_mount_rotation(self) -> None:
-        self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 0), (500, 750))
+        # mount_rotation is the DT counter-clockwise correction;
+        # image_rotation_from_mount() negates it to a clockwise rotation.
+        # DT=0 needs no correction (identity), DT=180 maps to the antipode.
+        self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 0), (500, 250))
         self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 90), (750, 500))
-        self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 180), (500, 250))
+        self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 180), (500, 750))
         self.assertEqual(sensor_point_from_display(50, 25, 100, 100, 270), (250, 500))
 
     def test_mobile_rotation_matches_sensor_and_display_orientation(self) -> None:

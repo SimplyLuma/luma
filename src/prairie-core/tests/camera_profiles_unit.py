@@ -282,76 +282,93 @@ class PortalPathResolution(unittest.TestCase):
 
 from prairie_apps.camera_backend import (
     _effective_mount_rotation,
+    _FP6_MOUNT_ROTATIONS,
     _SENSOR_MODEL_ALIASES,
     image_rotation_from_mount,
+    sensor_point_from_display,
     video_direction_for_transform,
 )
 
 
 class ImageRotationFromMountGeneric(unittest.TestCase):
-    """image_rotation_from_mount() is now fully generic — no FP6 +180 leak."""
+    """image_rotation_from_mount() negates the CCW DT correction to CW.
+
+    The devicetree `rotation` property is a counter-clockwise correction
+    (video-interface-devices.yaml / V4L2_CID_CAMERA_SENSOR_ROTATION);
+    Android/GStreamer expect a clockwise rotation, so the value is
+    negated: 0->0, 90->270, 180->180, 270->90. No device-specific offset
+    leaks into the generic function.
+    """
 
     def test_zero_mount_rotation_returns_zero(self):
         # Standard webcam: identity transform, zero change.
         self.assertEqual(image_rotation_from_mount(0), 0)
         self.assertEqual(image_rotation_from_mount(0, front_facing=True), 0)
 
-    def test_no_fp6_plus_180_leak(self):
-        # The old code applied +180 unconditionally. Verify it is gone:
-        # mount=0 must return 0 (not 180), mount=90 must return 90 (not 270).
+    def test_ccw_correction_is_negated_to_clockwise(self):
+        # Spec-correct CCW->CW conversion. The Wave-2 code passed the CCW
+        # DT value through unchanged, rotating every 90/270 sensor the
+        # wrong way (a net 180-degree error on all four reatoll rear
+        # cameras). The old shared +180 hack is also gone: mount=0 must
+        # return 0 (not 180) and mount=180 must return 180 (not 0).
         self.assertEqual(image_rotation_from_mount(0), 0)
         self.assertNotEqual(image_rotation_from_mount(0), 180)
-        self.assertEqual(image_rotation_from_mount(90), 90)
-        self.assertNotEqual(image_rotation_from_mount(90), 270)
-        self.assertEqual(image_rotation_from_mount(270), 270)
-        self.assertNotEqual(image_rotation_from_mount(270), 90)
+        self.assertEqual(image_rotation_from_mount(90), 270)
+        self.assertEqual(image_rotation_from_mount(180), 180)
+        self.assertEqual(image_rotation_from_mount(270), 90)
 
     def test_back_camera_rotations(self):
-        self.assertEqual(image_rotation_from_mount(90, front_facing=False), 90)
-        self.assertEqual(image_rotation_from_mount(270, front_facing=False), 270)
+        self.assertEqual(image_rotation_from_mount(90, front_facing=False), 270)
+        self.assertEqual(image_rotation_from_mount(270, front_facing=False), 90)
         self.assertEqual(image_rotation_from_mount(180, front_facing=False), 180)
 
     def test_front_camera_rotations(self):
-        self.assertEqual(image_rotation_from_mount(90, front_facing=True), 90)
-        self.assertEqual(image_rotation_from_mount(270, front_facing=True), 270)
+        self.assertEqual(image_rotation_from_mount(90, front_facing=True), 270)
+        self.assertEqual(image_rotation_from_mount(270, front_facing=True), 90)
 
     def test_display_rotation_back(self):
-        # back: (sensor - display + 360) % 360
+        # back: (sensor_cw - display + 360) % 360
         self.assertEqual(
-            image_rotation_from_mount(90, display_rotation=90, front_facing=False), 0)
+            image_rotation_from_mount(90, display_rotation=90, front_facing=False), 180)
         self.assertEqual(
             image_rotation_from_mount(0, display_rotation=90, front_facing=False), 270)
 
     def test_display_rotation_front(self):
-        # front: (sensor + display) % 360
+        # front: (sensor_cw + display) % 360
         self.assertEqual(
-            image_rotation_from_mount(90, display_rotation=90, front_facing=True), 180)
+            image_rotation_from_mount(90, display_rotation=90, front_facing=True), 0)
         self.assertEqual(
             image_rotation_from_mount(0, display_rotation=90, front_facing=True), 90)
 
 
-class Fp6MountRotationCorrection(unittest.TestCase):
-    """FP6 +180 is baked into CameraDevice.rotation at enumeration time.
+class Fp6MountRotationOverride(unittest.TestCase):
+    """FP6 keeps the genuine DT override; the Wave-2 +180 correction is gone.
 
-    Zero regression: the effective image rotation for FP6 must be identical
-    to the old code path (which applied +180 inside image_rotation_from_mount).
+    _FP6_MOUNT_ROTATIONS (front sensor 90->270) corrects a real devicetree
+    error and stays. _FP6_MOUNT_ROTATION_CORRECTION = 180 only compensated
+    for the CCW/CW sign error in image_rotation_from_mount(); with the sign
+    fixed at the source it would double-correct FP6 by 180 degrees, so it
+    is removed. Zero regression: for every mount value FP6 sensors actually
+    carry (90/270), (m+180)%360 == (360-m)%360, so the fixed code returns
+    the EXACT same image rotations as the pre-Wave-2 code path.
     """
 
-    def test_fp6_front_gets_correction(self):
-        # FP6 front: _FP6_MOUNT_ROTATIONS says 270, +180 correction = 90.
-        result = _effective_mount_rotation(FP6_FRONT, 90)
-        self.assertEqual(result, (270 + 180) % 360)  # = 90
+    def test_fp6_front_keeps_genuine_dt_override(self):
+        # FP6 front: DT says 90, physical mount is 270 — the override
+        # replaces the reported value (and a missing one) with 270,
+        # with no +180 on top.
+        self.assertEqual(_effective_mount_rotation(FP6_FRONT, 90), 270)
+        self.assertEqual(_effective_mount_rotation(FP6_FRONT, 0), 270)
 
-    def test_fp6_main_gets_correction(self):
-        result = _effective_mount_rotation(FP6_MAIN, 0)
-        self.assertEqual(result, 180)
-
-    def test_fp6_wide_gets_correction(self):
-        result = _effective_mount_rotation(FP6_WIDE, 0)
-        self.assertEqual(result, 180)
+    def test_fp6_rear_sensors_pass_through_unchanged(self):
+        for identifier in (FP6_MAIN, FP6_WIDE):
+            for reported in (0, 90, 180, 270):
+                with self.subTest(identifier=identifier, reported=reported):
+                    self.assertEqual(
+                        _effective_mount_rotation(identifier, reported), reported)
 
     def test_reatoll_gets_no_correction(self):
-        # Reatoll paths must NOT match FP6 prefixes — zero correction.
+        # Reatoll paths must NOT match FP6 overrides — value passes through.
         for path in REATOLL_PATHS:
             with self.subTest(path=path):
                 self.assertEqual(_effective_mount_rotation(path, 0), 0)
@@ -363,26 +380,58 @@ class Fp6MountRotationCorrection(unittest.TestCase):
         self.assertEqual(_effective_mount_rotation("usb-camera", 0), 0)
         self.assertEqual(_effective_mount_rotation("libcamera_input_123", 0), 0)
 
-    def test_fp6_effective_rotation_preserved(self):
-        # Zero regression proof: old code did generic(mount) + 180 inside the
-        # function, where mount came from _FP6_MOUNT_ROTATIONS.get(id, reported).
-        # New code does generic(_effective_mount_rotation(id, reported)) where
-        # the +180 is baked into the mount value. These must be identical.
-        from prairie_apps.camera_backend import _FP6_MOUNT_ROTATIONS
+    def test_fp6_effective_rotation_matches_pre_wave2(self):
+        # Zero-regression proof against the pre-Wave-2 reference
+        # implementation (reference/fedora-work-20261225/var-tmp/
+        # luma-phase2-final/src/prairie-core/prairie_apps/camera_backend.py):
+        #   rotation = ((mount [+/- display]) % 360 + 180) % 360
+        # with mount = _FP6_MOUNT_ROTATIONS.get(id, reported) chosen at
+        # enumeration time — the same override the fixed code applies.
+        # For every mount value FP6 hardware carries (90/270), the shared
+        # +180 and the CCW->CW negation are mathematically identical, for
+        # any display rotation and either camera facing.
+        def pre_wave2(mount, display=0, front=False):
+            sensor = mount % 360
+            disp = display % 360
+            if front:
+                rotation = (sensor + disp) % 360
+            else:
+                rotation = (sensor - disp + 360) % 360
+            return (rotation + 180) % 360
+
         for identifier in (FP6_MAIN, FP6_WIDE, FP6_FRONT):
             front = identifier == FP6_FRONT
-            for reported in (0, 90, 180, 270):
-                with self.subTest(identifier=identifier, reported=reported):
-                    # Old code path: mount override, then generic + 180
-                    old_mount = _FP6_MOUNT_ROTATIONS.get(identifier, reported)
-                    old_effective = (
-                        image_rotation_from_mount(old_mount, front_facing=front) + 180
-                    ) % 360
-                    # New code path: correction baked into mount, then generic
-                    new_mount = _effective_mount_rotation(identifier, reported)
-                    new_effective = image_rotation_from_mount(
-                        new_mount, front_facing=front)
-                    self.assertEqual(old_effective, new_effective)
+            for reported in (90, 270):
+                mount = _FP6_MOUNT_ROTATIONS.get(identifier, reported)
+                for display in (0, 90, 180, 270):
+                    with self.subTest(identifier=identifier, reported=reported,
+                                      display=display):
+                        self.assertEqual(
+                            image_rotation_from_mount(
+                                _effective_mount_rotation(identifier, reported),
+                                display_rotation=display,
+                                front_facing=front,
+                            ),
+                            pre_wave2(mount, display, front),
+                        )
+
+    def test_fp6_portrait_mount_270_returns_90_like_pre_wave2(self):
+        # FP6 acceptance scenario: a sensor whose effective mount is 270
+        # (rear/wide DT 270, or the front override 270) yielded a 90-degree
+        # clockwise image rotation for portrait (display_rotation=0) under
+        # the pre-Wave-2 code; the fixed code must return the exact same 90.
+        self.assertEqual(_FP6_MOUNT_ROTATIONS[FP6_FRONT], 270)
+        for identifier, reported in (
+            (FP6_MAIN, 270),
+            (FP6_WIDE, 270),
+            (FP6_FRONT, 90),  # DT 90 replaced by the 270 override
+        ):
+            front = identifier == FP6_FRONT
+            mount = _effective_mount_rotation(identifier, reported)
+            with self.subTest(identifier=identifier):
+                self.assertEqual(mount, 270)
+                self.assertEqual(
+                    image_rotation_from_mount(mount, front_facing=front), 90)
 
 
 class SensorModelAlias(unittest.TestCase):
@@ -670,15 +719,192 @@ class VideoDirectionForTransformTest(unittest.TestCase):
         self.assertEqual(video_direction_for_transform(270, mirror_horizontal=True), 7)
 
     def test_front_mirror_interaction(self):
-        # Front camera with mirror: rotation 90 + mirror -> method 6.
-        # This verifies video_direction_for_transform(rotation, mirror) composes
-        # cleanly for the front-camera mirror use case.
-        rotation = image_rotation_from_mount(90, front_facing=True)
+        # Front camera with mirror: the DT CCW correction is negated to a
+        # CW rotation first, then composed with the horizontal mirror as
+        # H o R_theta (rotate first, then mirror) — the composition order
+        # proven in VideoFlipDihedralMath below.
+        # reatoll front main (imx471, Nura DT=270): CW 90 -> vd=1, mirror vd=6.
+        rotation = image_rotation_from_mount(270, front_facing=True)
         self.assertEqual(rotation, 90)
+        self.assertEqual(video_direction_for_transform(rotation), 1)
         self.assertEqual(
             video_direction_for_transform(rotation, mirror_horizontal=True), 6)
+        # reatoll front wide (gc8054, Nura DT=90): CW 270 -> vd=3, mirror vd=7.
+        rotation = image_rotation_from_mount(90, front_facing=True)
+        self.assertEqual(rotation, 270)
+        self.assertEqual(video_direction_for_transform(rotation), 3)
         self.assertEqual(
-            video_direction_for_transform(rotation, mirror_horizontal=False), 1)
+            video_direction_for_transform(rotation, mirror_horizontal=True), 7)
+
+
+class VideoFlipDihedralMath(unittest.TestCase):
+    """Explicit 2x2 verification of GstVideoOrientationMethod semantics.
+
+    Pixel mappings transcribed from gst-plugins-good
+    gst/videofilter/gstvideoflip.c (fetched 2026-12-26); each method maps
+    dest[y][x] to a source pixel. Applied to [[A, B], [C, D]] they produce
+    the matrices asserted below, which proves the composition order behind
+    video_direction_for_transform()'s mirror table:
+      ul-lr (6) = horizontal flip AFTER 90r  (90 CW then mirror)
+      ur-ll (7) = horizontal flip AFTER 90l  (90 CCW then mirror)
+    and that the code tables encode R_theta (plain) and H o R_theta
+    (mirror) exactly.
+    """
+
+    SRC = (("A", "B"), ("C", "D"))
+
+    @staticmethod
+    def _apply(method, src):
+        h, w = len(src), len(src[0])
+        dh, dw = (w, h) if method in (1, 3, 6, 7) else (h, w)
+        out = [[None] * dw for _ in range(dh)]
+        for y in range(dh):
+            for x in range(dw):
+                if method == 0:
+                    out[y][x] = src[y][x]
+                elif method == 1:
+                    out[y][x] = src[h - 1 - x][y]
+                elif method == 2:
+                    out[y][x] = src[h - 1 - y][w - 1 - x]
+                elif method == 3:
+                    out[y][x] = src[x][w - 1 - y]
+                elif method == 4:
+                    out[y][x] = src[y][w - 1 - x]
+                elif method == 5:
+                    out[y][x] = src[h - 1 - y][x]
+                elif method == 6:
+                    out[y][x] = src[x][y]
+                else:
+                    out[y][x] = src[h - 1 - x][w - 1 - y]
+        return out
+
+    def test_method_matrices(self):
+        a, b, c, d = "A", "B", "C", "D"
+        self.assertEqual(self._apply(0, self.SRC), [[a, b], [c, d]])  # identity
+        self.assertEqual(self._apply(1, self.SRC), [[c, a], [d, b]])  # 90r CW
+        self.assertEqual(self._apply(2, self.SRC), [[d, c], [b, a]])  # 180
+        self.assertEqual(self._apply(3, self.SRC), [[b, d], [a, c]])  # 90l CCW
+        self.assertEqual(self._apply(4, self.SRC), [[b, a], [d, c]])  # horiz
+        self.assertEqual(self._apply(5, self.SRC), [[c, d], [a, b]])  # vert
+        self.assertEqual(self._apply(6, self.SRC), [[a, c], [b, d]])  # ul-lr
+        self.assertEqual(self._apply(7, self.SRC), [[d, b], [c, a]])  # ur-ll
+
+    def test_ul_lr_is_90cw_then_horizontal_flip(self):
+        # ul-lr (6) = horiz AFTER 90r. The reverse order (horiz then 90r)
+        # gives ur-ll (7), not ul-lr — the order genuinely matters.
+        self.assertEqual(
+            self._apply(4, self._apply(1, self.SRC)), self._apply(6, self.SRC))
+        self.assertEqual(
+            self._apply(1, self._apply(4, self.SRC)), self._apply(7, self.SRC))
+
+    def test_ur_ll_is_90ccw_then_horizontal_flip(self):
+        self.assertEqual(
+            self._apply(4, self._apply(3, self.SRC)), self._apply(7, self.SRC))
+
+    def test_code_tables_match_rotate_then_mirror_composition(self):
+        # plain table = R_theta; mirror table = H o R_theta (rotate first,
+        # then mirror) for every theta — exactly what
+        # video_direction_for_transform() encodes.
+        rotate_cw = {0: 0, 90: 1, 180: 2, 270: 3}
+        for theta, method in rotate_cw.items():
+            with self.subTest(theta=theta):
+                self.assertEqual(video_direction_for_transform(theta), method)
+                self.assertEqual(
+                    self._apply(video_direction_for_transform(theta), self.SRC),
+                    self._apply(method, self.SRC),
+                )
+                mirrored = video_direction_for_transform(
+                    theta, mirror_horizontal=True)
+                self.assertEqual(
+                    self._apply(mirrored, self.SRC),
+                    self._apply(4, self._apply(method, self.SRC)),
+                )
+
+
+class ReatollNuraOrientationTable(unittest.TestCase):
+    """reatoll sensors with Nura DT values -> spec-correct video-direction.
+
+    DT rotation is a CCW correction; image_rotation_from_mount() negates it
+    to the CW rotation Android/GStreamer expect, and
+    video_direction_for_transform() maps that to GstVideoOrientationMethod.
+    Nura DT values per reference/.incoming-fedora-home/nura.dts.
+    """
+
+    def test_rear_sensors(self):
+        # (sensor, Nura DT rotation, expected CW rotation, expected vd)
+        cases = (
+            ("s5kgw1 rear main", 270, 90, 1),    # 90r
+            ("s5k3m5 rear tele", 90, 270, 3),     # 90l
+            ("hi846 rear wide", 270, 90, 1),      # 90r
+            ("gc2375h rear macro", 90, 270, 3),   # 90l
+        )
+        for name, dt, cw, vd in cases:
+            with self.subTest(sensor=name):
+                rotation = image_rotation_from_mount(dt, front_facing=False)
+                self.assertEqual(rotation, cw)
+                self.assertEqual(video_direction_for_transform(rotation), vd)
+
+    def test_front_sensors_mirrored(self):
+        # (sensor, Nura DT rotation, CW rotation, plain vd, mirrored vd)
+        cases = (
+            ("imx471 front main", 270, 90, 1, 6),   # 90r / ul-lr
+            ("gc8054 front wide", 90, 270, 3, 7),   # 90l / ur-ll
+        )
+        for name, dt, cw, vd, vd_mirror in cases:
+            with self.subTest(sensor=name):
+                rotation = image_rotation_from_mount(dt, front_facing=True)
+                self.assertEqual(rotation, cw)
+                self.assertEqual(video_direction_for_transform(rotation), vd)
+                self.assertEqual(
+                    video_direction_for_transform(
+                        rotation, mirror_horizontal=True),
+                    vd_mirror,
+                )
+
+    def test_desktop_webcam_identity(self):
+        rotation = image_rotation_from_mount(0, front_facing=False)
+        self.assertEqual(rotation, 0)
+        self.assertEqual(video_direction_for_transform(rotation), 0)
+
+
+class SensorPointRoundTrip(unittest.TestCase):
+    """Tap-to-focus mapping inverts the fixed rotation chain exactly.
+
+    sensor_point_from_display() un-mirrors the display point, then applies
+    the inverse of image_rotation_from_mount()'s CW rotation. Mapping a
+    sensor point forward through display = H(R_theta(sensor)) and back must
+    return the original sensor point for every mount/facing/mirror combo.
+    """
+
+    @staticmethod
+    def _forward(sensor_x, sensor_y, rotation, mirror):
+        x, y = sensor_x, sensor_y
+        if rotation == 90:
+            x, y = 1.0 - y, x
+        elif rotation == 180:
+            x, y = 1.0 - x, 1.0 - y
+        elif rotation == 270:
+            x, y = y, 1.0 - x
+        if mirror:
+            x = 1.0 - x
+        return x, y
+
+    def test_round_trip_all_rotations(self):
+        # Dyadic-rational coordinates stay exact through the float math.
+        for mount in (0, 90, 180, 270):
+            for front in (False, True):
+                for mirror in (False, True):
+                    rotation = image_rotation_from_mount(
+                        mount, front_facing=front)
+                    for sx, sy in ((0.25, 0.75), (0.5, 0.5), (0.125, 0.625)):
+                        dx, dy = self._forward(sx, sy, rotation, mirror)
+                        point = sensor_point_from_display(
+                            dx * 100, dy * 100, 100, 100, mount,
+                            front_facing=front, mirror_horizontal=mirror)
+                        with self.subTest(mount=mount, front=front,
+                                          mirror=mirror, sensor=(sx, sy)):
+                            self.assertEqual(
+                                point, (round(sx * 1000), round(sy * 1000)))
 
 
 if __name__ == "__main__":

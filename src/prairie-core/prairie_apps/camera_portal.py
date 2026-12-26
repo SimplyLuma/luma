@@ -180,8 +180,10 @@ class CameraPortal:
             # metadata only — verified on reatoll: zero portrait sizes in
             # EnumFormat across all 6 nodes). Read the DT rotation libcamera
             # reports and carry it into CameraDevice.rotation so the capture
-            # pipelines can apply the videoflip transform. The FP6 +180
-            # correction is baked in here via _effective_mount_rotation().
+            # pipelines can apply the videoflip transform. Only genuine DT
+            # overrides (the FP6 front-sensor _FP6_MOUNT_ROTATIONS entry) are
+            # baked in here via _effective_mount_rotation(); the CCW->CW sign
+            # conversion itself lives in image_rotation_from_mount().
             rotation = _effective_mount_rotation(path, _portal_rotation(props))
             _still_w, _still_h, focus = _still_capture_profile(path)
             devices.append(CameraDevice(identifier=identifier,
