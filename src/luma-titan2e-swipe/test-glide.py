@@ -62,6 +62,34 @@ for j in range(6):
     gst.feed(1600 + 10 * j, [[1, j * 55, 100, 75]])
 assert gst.feed(1670, []) == ([(j * 55, 100) for j in range(6)], 70)
 print("multi-contact, ID switch, overflow, normal stroke OK")
+
+
+def hold(*before, during=()):
+    """A finger resting on A for 450 ms, as when that key is pressed slowly."""
+    gst = g.Gesture()
+    for t in before:
+        gst.press(t)
+    for t in range(1000, 1450, 10):
+        if t in during:
+            gst.press(t)
+        assert gst.feed(t, [[1, 54, 225, 73]]) is None
+    return gst.feed(1450, []), gst
+
+
+typed = g.Decoder("en")
+line, ms = hold()[0]
+assert g.choices(typed, line, g.DEFAULT, ms, False) == (["a"], True)
+assert hold(990)[0] is None and hold(during=(1030,))[0] is None
+assert hold(500)[0] is not None  # an earlier key says nothing about this one
+result, gst = hold(during=(1030,))
+for j in range(6):
+    gst.feed(1600 + 10 * j, [[1, j * 55, 100, 75]])
+assert gst.feed(1670, []) is not None
+gst.feed(1700, [[1, 54, 225, 73]])
+gst.drop()  # the text changed under a resting finger
+gst.feed(1720, [[1, 54, 225, 73]])
+assert gst.feed(2100, []) is None
+print("pressed keys never become a word, the next stroke does OK")
 for lang, words in [
     (
         "en",

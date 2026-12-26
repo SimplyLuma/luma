@@ -33,10 +33,14 @@ are required.
 ## Hardware and privacy
 
 This is a bring-up tool for the standard MT6878 board. The reader was exercised
-on `7.2.0-luma-titan2e-m2-g5288ca7d6566`. The units also allow the device
-branch's pinned `7.2.0-luma-titan2e-m2-gbc8cc196b48d` build. That second
-build still needs physical verification. Do not enable this on another
-board, a Pro variant or a kernel with its own keyboard touch driver.
+on `7.2.0-luma-titan2e-m2-g5288ca7d6566`. The units allow any 7.2 kernel built
+for this phone; other builds still need physical verification. Do not enable
+this on another board, a Pro variant or a kernel with its own keyboard touch
+driver.
+
+Pressing a key types it as always. The reader also listens to the built-in
+keyboard, only to tell the tools that a key went down, never which one: a
+finger that pushes a key down is not taken for a stroke.
 
 The socket activates one short-lived reader. It checks the device tree model
 and I²C controller, rejects an existing client at bus 2 address 0x5b, requests

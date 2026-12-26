@@ -566,6 +566,9 @@ class Viewer:
                 elif "p" in event:
                     self.packet(event["t"], event["p"])
                     self.last = time.monotonic()
+                elif "key" in event:
+                    self.gesture.press(event["key"])
+                    self.cancel_word()
                 elif "invalid" in event:
                     self.gesture.invalid = True
                     self.faults = event["invalid"]

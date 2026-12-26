@@ -68,6 +68,26 @@ def sensor():
             os.close(irq)
 
 
+@contextmanager
+def keyboard():
+    """The keys above the sensor. Only that one went down is ever used, not which."""
+    for name in Path("/sys/class/input").glob("event*/device/name"):
+        if name.read_text().strip() == "AW9523B keyboard":
+            with open(f"/dev/input/{name.parts[-3]}", "rb", buffering=0) as keys:
+                os.set_blocking(keys.fileno(), False)
+                yield keys
+            return
+    raise RuntimeError("no built-in keyboard")
+
+
+def pressed(keys):
+    down = False
+    while data := keys.read(24 * 32):
+        for _, _, kind, _, value in struct.iter_unpack("llHHi", data):
+            down |= kind == 1 and value == 1
+    return down
+
+
 def query(bus, cmd, size):
     if bus.write(cmd) != len(cmd):
         raise IOError("write")
@@ -151,15 +171,17 @@ def serve(conn):
         conn.sendall((json.dumps(kw, separators=(",", ":")) + "\n").encode())
 
     conn.settimeout(0.6)
-    with sensor() as (bus, irq):
+    with keyboard() as keys, sensor() as (bus, irq):
         start(bus)
         emit(ready=[1080, 600])
         deadline = time.monotonic() + 300
         errors = 0
         while time.monotonic() < deadline:
-            ready = select.select([conn, irq], [], [], 1)[0]
+            ready = select.select([conn, irq, keys], [], [], 1)[0]
             if conn in ready:
                 return
+            if keys in ready and pressed(keys):
+                emit(key=time.monotonic_ns() // 1_000_000)
             if irq not in ready:
                 continue
             os.read(irq, 16)

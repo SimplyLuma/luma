@@ -2,9 +2,9 @@
 # Copyright 2026 Murat Angin
 [Unit]
 Description=Titan 2 Elite capacitive keyboard reader
-# Alpha 1 hardware test and the device branch's pinned matrix-rescan build.
-ConditionKernelVersion=|7.2.0-luma-titan2e-m2-g5288ca7d6566
-ConditionKernelVersion=|7.2.0-luma-titan2e-m2-gbc8cc196b48d
+# Tested on 7.2.0-luma-titan2e-m2-g5288ca7d6566. The reader itself checks the
+# board, the bus and that no driver owns the sensor.
+ConditionKernelVersion=7.2.*-luma-titan2e-m2-*
 [Socket]
 ListenStream=/run/titan-pad.sock
 Accept=yes

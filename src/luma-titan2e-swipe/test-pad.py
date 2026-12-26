@@ -79,6 +79,25 @@ except ValueError:
 else:
     raise AssertionError("Missing failure")
 assert r["read_report"](Bus(bytes(9))) is None
+
+
+def events(*items):
+    return b"".join(struct.pack("llHHi", 0, 0, *i) for i in items)
+
+
+class Keys:
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def read(self, n):
+        return self.items.pop(0) if self.items else None
+
+
+assert r["pressed"](Keys(events((4, 4, 30), (1, 30, 1), (0, 0, 0))))
+assert r["pressed"](Keys(events((1, 30, 0)), events((1, 31, 1), (0, 0, 0))))
+assert not r["pressed"](Keys(events((1, 30, 0), (1, 31, 2), (0, 0, 0))))
+assert not r["pressed"](Keys())
+print("key presses: down only, not release or repeat OK")
 print(
     "reports: boundaries, two contacts, release, button, checksum, duplicate, ACK and retry OK"
 )

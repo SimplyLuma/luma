@@ -262,7 +262,18 @@ class Gesture:
     """Group one contact into a stroke. Ignore multi-touch until all lift."""
 
     def __init__(self):
+        self.pressed_at = None
         self.reset()
+
+    def drop(self):
+        """Ignore the contact in progress until it lifts."""
+        self.invalid |= self.start is not None
+
+    def press(self, t):
+        # A finger that pushes a key down types it. It isn't a stroke, however
+        # long it stays, and the key can be reported just before the contact.
+        self.pressed_at = t
+        self.drop()
 
     def reset(self):
         self.start = None
@@ -283,6 +294,8 @@ class Gesture:
         if self.start is None:
             self.start = t
             self.id = pts[0][0]
+            if self.pressed_at is not None and t - self.pressed_at < 150:
+                self.invalid = True
         if (
             len(pts) != 1
             or self.id != pts[0][0]

@@ -180,7 +180,12 @@ class Keyboard:
             else:
                 self.close()
         elif changes != self.changes:
-            self.cancel()
+            # Some apps report our own word as their change. By then the next
+            # stroke may be under way.
+            if time.monotonic() - self.last_commit > 0.3:
+                self.cancel()
+            else:
+                self.reset_bar()
         self.changes = changes
 
     def bind_editor(self, epoch):
@@ -227,6 +232,7 @@ class Keyboard:
         self.sock = None
         self.ready = False
         self.cancel()
+        self.gesture.reset()
 
     def reset_bar(self):
         self.auto = False
@@ -241,7 +247,7 @@ class Keyboard:
         )
 
     def cancel(self, *_):
-        self.gesture.reset()
+        self.gesture.drop()
         self.reset_bar()
 
     def pick(self, n):
@@ -301,6 +307,9 @@ class Keyboard:
                     self.reset_bar()
                 elif "p" in e:
                     self.packet(e["t"], e["p"])
+                elif "key" in e:
+                    self.gesture.press(e["key"])
+                    self.reset_bar()
                 elif "invalid" in e:
                     self.gesture.invalid = True
                 elif "done" in e:

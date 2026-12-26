@@ -11136,8 +11136,8 @@
   },
   {
     "path": "src/luma-titan2e-swipe/README.md",
-    "sha256": "0d8afc5bffde8ae130ad546916c20d308dfc659ba37a04f2baa7463edd1ee436",
-    "bytes": 8839
+    "sha256": "af6df85fc257efb10605702d096361d7527050f4a46491d11e776722875784eb",
+    "bytes": 9000
   },
   {
     "path": "src/luma-titan2e-swipe/bench.py",
@@ -11166,8 +11166,8 @@
   },
   {
     "path": "src/luma-titan2e-swipe/glide.py",
-    "sha256": "b4b70135f33d70c4f2df992a94479cca6e428413bde5e4c3671142165c3165b0",
-    "bytes": 8835
+    "sha256": "914251483ef29fbcb80179b475451c47faf31401f05dcdd05d6732b4479d2926",
+    "bytes": 9335
   },
   {
     "path": "src/luma-titan2e-swipe/ime-test.py",
@@ -11196,8 +11196,8 @@
   },
   {
     "path": "src/luma-titan2e-swipe/panel.py",
-    "sha256": "ad69d84fbdcd466c693a2ad1c4a5168d00daf6daffdcfdf996cf2b686c9243b0",
-    "bytes": 11353
+    "sha256": "39aa5636c0c100a64297e8ef77815cdb8871650d041ffacbef1e81865bbc9f2e",
+    "bytes": 11730
   },
   {
     "path": "src/luma-titan2e-swipe/session.py",
@@ -11221,13 +11221,13 @@
   },
   {
     "path": "src/luma-titan2e-swipe/test-glide.py",
-    "sha256": "c7b8bcd3c88ec55dcbded78ef53fbe2c79bab79f1dba19e62bc779fa67236836",
-    "bytes": 3672
+    "sha256": "178c2f4fa5a2a673435cff732ca540f390a637c955e60e2fe4b387d73b4085fb",
+    "bytes": 4650
   },
   {
     "path": "src/luma-titan2e-swipe/test-pad.py",
-    "sha256": "6d52ef813ae490e3a4ab2ccd534c70e8a23ab6a46021f6722f8949c2536ab60e",
-    "bytes": 2171
+    "sha256": "8b11ad38a9d6e4253db2b92ee9df16133736c1737fbaf03d261eec1fc43e004c",
+    "bytes": 2731
   },
   {
     "path": "src/luma-titan2e-swipe/test-restore.py",
@@ -11251,23 +11251,23 @@
   },
   {
     "path": "src/luma-titan2e-swipe/titan-pad-reader",
-    "sha256": "1f0da92445a1690257641cb2d61a6559bfb330b35216e5d3db7f4e1fe9171234",
-    "bytes": 5995
+    "sha256": "12e1b2bc8c3cb5f4d16d92a6e57ae68cd932b70b12545c441ead0bf8b6c616e7",
+    "bytes": 6813
   },
   {
     "path": "src/luma-titan2e-swipe/titan-pad.socket",
-    "sha256": "8d5674980bbdbe0016554f33e024d301cc102230215f99a3c4c843259d8fd828",
-    "bytes": 476
+    "sha256": "a0062d75df93cc551bf7fad861a588d4591a8ffe88df822489b7cd2a5df2dff0",
+    "bytes": 458
   },
   {
     "path": "src/luma-titan2e-swipe/titan-pad@.service",
-    "sha256": "f664a36d8995d9f061a3dd954e0845b4d90ebdf5cbf7035179ee68d7dfd582c9",
-    "bytes": 831
+    "sha256": "60464f61f06a392a5c0eacc2b325a369a2cb982961a46847fc3e797b8b38778e",
+    "bytes": 838
   },
   {
     "path": "src/luma-titan2e-swipe/titan-swipe",
-    "sha256": "80058341e8dd9518c0b142f2eb7275de694d474dcaed6cdd8f03395ed4ec1586",
-    "bytes": 25888
+    "sha256": "611697d338eac32182dbb3c7c4da0791cc2b7913a305b325789af00fcb9c9a3a",
+    "bytes": 26017
   },
   {
     "path": "src/luma-titan2e-swipe/tr.po",
