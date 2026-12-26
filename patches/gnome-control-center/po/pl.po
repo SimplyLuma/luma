@@ -5040,3 +5040,239 @@ msgstr "Część danych programów nie jest zsynchronizowana"
 #: shell/cc-luma-view-sync.c:1726
 msgid "Sync has stopped"
 msgstr "Synchronizacja nie działa"
+
+#: shell/cc-luma-live-datetime.c:131
+msgid "The time service isn’t available"
+msgstr "Usługa czasu jest niedostępna"
+
+#: shell/cc-luma-live-datetime.c:140 shell/cc-luma-view-system.c:397
+msgid "Turn off automatic date and time before setting it manually"
+msgstr "Najpierw wyłącz automatyczny czas"
+
+#: shell/cc-luma-live-region.c:91
+msgctxt "Format"
+msgid "Metric"
+msgstr "Metryczne"
+
+#: shell/cc-luma-live-region.c:91
+msgctxt "Format"
+msgid "US Customary"
+msgstr "Amerykańskie"
+
+#: shell/cc-luma-live-region.c:97
+msgctxt "Format"
+msgid "Letter"
+msgstr "Letter"
+
+#: shell/cc-luma-live-region.c:288
+#, c-format
+msgid "%s isn’t a language this computer has"
+msgstr "Na tym komputerze nie ma języka %s"
+
+#: shell/cc-luma-live-region.c:294
+msgid "Formats are locked"
+msgstr "Formaty są zablokowane"
+
+#: shell/cc-luma-view-system.c:385
+msgid "Choose a valid date and time from 1970 onwards"
+msgstr "Wybierz datę nie wcześniejszą niż 1970 rok"
+
+#: shell/cc-luma-view-system.c:403
+msgid "Set date and time"
+msgstr "Ustaw datę i godzinę"
+
+#: shell/cc-luma-view-system.c:414 shell/cc-luma-view-system.c:1005
+#: shell/cc-luma-view-system.c:1085
+msgid "Date"
+msgstr "Data"
+
+#: shell/cc-luma-view-system.c:415
+msgid "Hour (0–23)"
+msgstr "Godzina (0–23)"
+
+#: shell/cc-luma-view-system.c:417
+msgid "Save"
+msgstr "Zapisz"
+
+#. Translators: a g_date_time_format() pattern, "Thursday, September 24, 2026".
+#: shell/cc-luma-view-system.c:559
+msgid "%A, %B %-d, %Y"
+msgstr "%A, %-d %B %Y"
+
+#: shell/cc-luma-view-system.c:566
+msgid "Central Daylight Time"
+msgstr "czas środkowoamerykański letni"
+
+#: shell/cc-luma-view-system.c:566
+msgid "Central Standard Time"
+msgstr "czas środkowoamerykański standardowy"
+
+#: shell/cc-luma-view-system.c:567
+msgid "Eastern Daylight Time"
+msgstr "czas wschodnioamerykański letni"
+
+#: shell/cc-luma-view-system.c:567
+msgid "Eastern Standard Time"
+msgstr "czas wschodnioamerykański standardowy"
+
+#: shell/cc-luma-view-system.c:568
+msgid "Pacific Daylight Time"
+msgstr "czas pacyficzny letni"
+
+#: shell/cc-luma-view-system.c:568
+msgid "Pacific Standard Time"
+msgstr "czas pacyficzny standardowy"
+
+#: shell/cc-luma-view-system.c:569
+msgid "British Summer Time"
+msgstr "brytyjski czas letni"
+
+#: shell/cc-luma-view-system.c:569
+msgid "Greenwich Mean Time"
+msgstr "czas uniwersalny"
+
+#: shell/cc-luma-view-system.c:570
+msgid "Central European Standard Time"
+msgstr "czas środkowoeuropejski standardowy"
+
+#: shell/cc-luma-view-system.c:570
+msgid "Central European Summer Time"
+msgstr "czas środkowoeuropejski letni"
+
+#: shell/cc-luma-view-system.c:571
+msgid "India Standard Time"
+msgstr "czas indyjski standardowy"
+
+#: shell/cc-luma-view-system.c:572
+msgid "Japan Standard Time"
+msgstr "czas japoński standardowy"
+
+#: shell/cc-luma-view-system.c:573
+msgid "Australian Eastern Daylight Time"
+msgstr "czas wschodnioaustralijski letni"
+
+#: shell/cc-luma-view-system.c:573
+msgid "Australian Eastern Standard Time"
+msgstr "czas wschodnioaustralijski standardowy"
+
+#: shell/cc-luma-view-system.c:1001
+#, c-format
+msgid "%s · %s formats"
+msgstr "%s · formaty: %s"
+
+#: shell/cc-luma-view-system.c:1005
+msgid "Measures"
+msgstr "Miary"
+
+#: shell/cc-luma-view-system.c:1005
+msgid "Money"
+msgstr "Waluta"
+
+#: shell/cc-luma-view-system.c:1005
+msgctxt "Format"
+msgid "Number"
+msgstr "Liczba"
+
+#: shell/cc-luma-view-system.c:1005
+msgctxt "Format"
+msgid "Time"
+msgstr "Godzina"
+
+#: shell/cc-luma-view-system.c:1036
+msgctxt "Region"
+msgid "You"
+msgstr "Twoje konto"
+
+#: shell/cc-luma-view-system.c:1037 shell/cc-luma-view-system.c:1040
+msgid "Language"
+msgstr "Język"
+
+#: shell/cc-luma-view-system.c:1037
+msgid "Menus and windows"
+msgstr "Menu i okna"
+
+#: shell/cc-luma-view-system.c:1038
+msgid "Dates, times, numbers and money"
+msgstr "Daty, godziny, liczby i waluty"
+
+#: shell/cc-luma-view-system.c:1039
+msgid "Sign-in screen"
+msgstr "Ekran logowania"
+
+#: shell/cc-luma-view-system.c:1040
+msgid "For everyone on this computer"
+msgstr "Dla wszystkich na tym komputerze"
+
+#: shell/cc-luma-view-system.c:1051
+#, c-format
+msgid "%s · set automatically"
+msgstr "%s · czas automatyczny"
+
+#: shell/cc-luma-view-system.c:1051
+#, c-format
+msgid "%s · set by hand"
+msgstr "%s · czas ustawiony ręcznie"
+
+#: shell/cc-luma-view-system.c:1072
+msgid "From the internet"
+msgstr "Z internetu"
+
+#: shell/cc-luma-view-system.c:1072
+msgid "Set the time automatically"
+msgstr "Ustawiaj czas automatycznie"
+
+#: shell/cc-luma-view-system.c:1073
+msgid "Date and time"
+msgstr "Data i godzina"
+
+#: shell/cc-luma-view-system.c:1074
+msgid "Turn off automatic time first"
+msgstr "Najpierw wyłącz automatyczny czas"
+
+#: shell/cc-luma-view-system.c:1075
+msgid "From your location"
+msgstr "Na podstawie położenia"
+
+#: shell/cc-luma-view-system.c:1075
+msgid "Set the time zone automatically"
+msgstr "Ustawiaj strefę czasową automatycznie"
+
+#: shell/cc-luma-view-system.c:1077
+msgid "Time zone"
+msgstr "Strefa czasowa"
+
+#: shell/cc-luma-view-system.c:1078
+msgid "Turn off automatic time zone first"
+msgstr "Najpierw wyłącz automatyczną strefę czasową"
+
+#: shell/cc-luma-view-system.c:1079
+msgid "Clock"
+msgstr "Zegar"
+
+#: shell/cc-luma-view-system.c:1081
+msgid "24-hour"
+msgstr "24-godzinny"
+
+#: shell/cc-luma-view-system.c:1081
+msgid "AM/PM"
+msgstr "AM/PM"
+
+#: shell/cc-luma-view-system.c:1082
+msgid "Time format"
+msgstr "Format godziny"
+
+#: shell/cc-luma-view-system.c:1084
+msgid "Weekday"
+msgstr "Dzień tygodnia"
+
+#: shell/cc-luma-view-system.c:1086
+msgid "Seconds"
+msgstr "Sekundy"
+
+#: shell/cc-luma-view-system.c:1087
+msgid "Calendar"
+msgstr "Kalendarz"
+
+#: shell/cc-luma-view-system.c:1088
+msgid "Week numbers"
+msgstr "Numery tygodni"
