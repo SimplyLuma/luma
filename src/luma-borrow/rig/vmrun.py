@@ -273,6 +273,36 @@ def web():
         call("surface", "GiveBack", session("surface")); until(f"{name} is home", lambda: not shown("P") and not states("pc")); time.sleep(1); c = page("pc"); print("     home:", c and c["title"], c and c["hidden"]); end(name); time.sleep(1)
 
 
+ASK_SCREEN = """
+import gi, sys
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION); me = bus.get_unique_name()[1:].replace(".", "_"); loop = GLib.MainLoop()
+def ask(method, args, token, then):
+    path = f"/org/freedesktop/portal/desktop/request/{me}/{token}"
+    bus.signal_subscribe(None, "org.freedesktop.portal.Request", "Response", path, None, 0, lambda *a: then(a[5].unpack()))
+    bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast", method, args, None, 0, -1, None)
+S = GLib.Variant
+def made(r):
+    s = r[1]["session_handle"]
+    ask("SelectSources", S("(oa{sv})", (s, {"handle_token": S("s", "b"), "types": S("u", 1)})), "b", lambda r: ask("Start", S("(osa{sv})", (s, "", {"handle_token": S("s", "c")})), "c", lambda r: print("answered", r, flush=True)))
+ask("CreateSession", S("(a{sv})", ({"handle_token": S("s", "a"), "session_handle_token": S("s", "x")},)), "a", made)
+loop.run()
+"""
+
+
+def questions():
+    """What this computer asks its person for leave stays here: nobody answers it from another one."""
+    before = {w["id"] for w in rows("pc")}
+    root("pc", "systemctl --user -M tester@ stop rig-ask 2>/dev/null; sleep 1; true"); do("pc", "systemd-run", "--user", "--collect", "-q", "--unit=rig-ask", "python3", "-c", ASK_SCREEN)
+    w = until("the pc asks whether an app may see its screen", lambda: next((w for w in rows("pc") if w["id"] not in before and w["w"] > 100), None), 30); time.sleep(1); shot("pc", "question")
+    print("     its window:", w["app"], repr(w["title"]))
+    r = borrow(w)
+    try: until("it can't be borrowed", lambda: failed("surface", r) == ["cant-leave"], 10); assert not states("surface")
+    finally:
+        if states("surface"): call("surface", "GiveBack", session("surface"))
+        root("pc", "systemctl --user -M tester@ kill -s KILL rig-ask 2>/dev/null; true")
+
+
 def revoke():
     w = next(x for x in rows("pc") if x["title"] == "One")
     if not shown("One"): borrow(w); until("shown", lambda: shown("One"))
@@ -280,7 +310,7 @@ def revoke():
     r = borrow(w); until("the password is asked for again", lambda: "need-password" in failed("surface", r))
 
 
-STEPS = [first, typing, menu, dialog, second_window, touch, second_session, resize, line, lock, lost_compositor, back, show_on, ends, web, revoke]
+STEPS = [first, typing, menu, dialog, second_window, touch, second_session, resize, line, lock, lost_compositor, back, show_on, ends, web, questions, revoke]
 if __name__ == "__main__":
     os.makedirs(f"{VM}/out", exist_ok=True)
     names, SHELLS = sys.argv[1:], shells()

@@ -112,7 +112,9 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     let off = paths.config.join("off");
 
     let (table, lent) = watch::channel(vec![]);
-    let compositor = match stream { Ok(s) => host::Mutter::new(s, table)?, Err(e) => { log::warn!("Wayland: {e}"); None } };
+    let compositor = match stream { Ok(s) => host::Mutter::new(s, table)?, 
+        // Not there yet: only a new start has the group to try again, and systemd makes one.
+        Err(e) => return Err(format!("Wayland: {e}")) };
     let (to_host, host_rx) = mpsc::channel(1024);
     let has_mutter = compositor.is_some();
     if !has_mutter { log::warn!("this compositor doesn't lend windows; borrowing works"); }

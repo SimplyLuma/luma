@@ -36,13 +36,22 @@ def place(m, part, *n):
     return until(f"{part} is in its place", lambda: next((w for w in rows(m) if part in (w["app"] or "") and not w["hidden"] and (w["x"], w["y"]) == n[:2]), None), quiet=True)
 
 
+def end(name):
+    flatpak = {"files": "org.gnome.Nautilus", "notes": "org.projectluma.Notes"}.get(name)
+    if flatpak: do("pc", "sh", "-c", f"timeout 10 flatpak kill {flatpak} 2>/dev/null; true"); time.sleep(1)
+    root("pc", f"timeout 15 systemctl --user -M tester@ stop rig-{'One' if name == 'rig' else name} 2>/dev/null; true")
+
+
 def one(name, h, k):
     """One window out of Hop, used, and back. What went wrong, in words."""
     wrong = []
     def check(ok, what):
         if not ok: wrong.append(what)
     start, part, grab = APPS[name]
-    v.stop(name); time.sleep(.5)
+    # Only one window of it, or the hand takes one and the eye watches the other. Never SIGKILL a Flatpak's unit: systemd's
+    # user manager was seen spinning after that, and nothing starts or stops any more.
+    end(name)
+    until(f"no window of {name} is left", lambda: not any(part in (w["app"] or "") for w in rows("pc")), quiet=True)
     if start: do("pc", "systemd-run", "--user", "--collect", "-q", f"--unit=rig-{name}", *start)
     else: app("One", quiet=True)
     until(f"{name} runs", lambda: next((w for w in rows("pc") if part in (w["app"] or "") and w["w"] > 200), None), 40, quiet=True); time.sleep(2.5)
@@ -68,7 +77,7 @@ def one(name, h, k):
     v.call("surface", "GiveBack", v.session("surface")); hands("surface", *FILM, "wait", 1.3)
     until(f"{name}: given back", lambda: states("pc") == [] and not there() and any(x["id"] == w["id"] and not x["hidden"] for x in rows("pc")), quiet=True); time.sleep(.8)
     now = next(x for x in rows("pc") if x["id"] == w["id"]); check([now[q] for q in "xywh"] == home, f"home at {[now[q] for q in 'xywh']}, was at {home}")
-    shot("surface", f"real-{name}-back"); root("pc", f"systemctl --user -M tester@ kill -s KILL rig-{name if start else 'One'} 2>/dev/null; true"); time.sleep(1)
+    shot("surface", f"real-{name}-back"); end(name); time.sleep(1)
     return wrong
 
 
