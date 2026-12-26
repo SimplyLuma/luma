@@ -703,7 +703,11 @@ class PhoneWindow(AppWindow):
         if self.center.grown != "search":  # growing the same key again would fold it
             entry = self.bar_search.entry
             editing = entry is not None and entry.has_focus()
+            # A panel focuses its first action when it has one that can take it. While the search is
+            # typed in, none can: even a moment without focus drops the word an input method is composing.
+            self.results.set_sensitive(not editing)
             self.center.grow("search", self.results)
+            self.results.set_sensitive(True)
             if editing:
                 # The panel focuses its first action on idle. Keep typing in
                 # the search field without selecting the query on focus-in.

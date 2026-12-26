@@ -39,6 +39,9 @@ class NavigationWorkflow(unittest.TestCase):
         with patch.object(window, '_contacts', return_value=(PhonePerson('qa', 'Test', '5550100'),)):
             field = window.bar_search.entry
             field.grab_focus()
+            settle()
+            moves = []
+            window.connect('notify::focus-widget', lambda *_: moves.append(window.get_focus()))
             field.set_text('T')
             field.set_position(1)
             settle()
@@ -54,6 +57,8 @@ class NavigationWorkflow(unittest.TestCase):
             self.assertTrue(field.has_focus())
             self.assertEqual(field.get_selection_bounds(), (0, 2))
             self.assertEqual(field.get_position(), 0)
+            self.assertEqual(moves, [])  # not even for a moment
+            self.assertTrue(find(window, 'pn-result-open-987').is_sensitive())
 
     def test_lists_and_recent_sidebar_across_widths(self):
         app = PhoneApplication()
