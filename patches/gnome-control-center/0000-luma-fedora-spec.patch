@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,193 @@
+@@ -28,14 +28,194 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -182,6 +182,7 @@
 +Patch1161:      0162-settings-show-active-vpn.patch
 +Patch1162:      0163-settings-vpn-while-connecting.patch
 +Patch1163:      0164-settings-forget-disconnected-mixer.patch
++Patch1164:      0165-lumaui-printers-translatable.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -195,7 +196,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +264,15 @@
+@@ -85,6 +265,15 @@
  %endif
  
  # Versioned library deps
@@ -211,7 +212,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +355,16 @@
+@@ -167,19 +356,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -236,7 +237,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +385,59 @@
+@@ -200,6 +386,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  
