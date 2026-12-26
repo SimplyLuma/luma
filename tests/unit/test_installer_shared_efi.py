@@ -2,6 +2,7 @@
 """Exercise native initial-deployment policy against a real OSTree repository."""
 import ast
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,7 +18,7 @@ UPSTREAM = (HERE / "upstream/anaconda-ostree-installation-44.30.py").read_bytes(
 
 
 class InitialEFIDeployment(unittest.TestCase):
-    def exercise(self, *, efi=True, policy=None, failure=False, patched=True):
+    def exercise(self, *, efi=True, policy=None, failure=False, patched=True, separate_boot=True):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory) / "ostree/repo"
             repo.parent.mkdir()
@@ -49,8 +50,13 @@ class InitialEFIDeployment(unittest.TestCase):
                     pass
             tree = ast.parse(PATCH.patched_pull_source(UPSTREAM).decode() if patched else UPSTREAM.decode())
             tree.body = [node for node in tree.body if getattr(node, "name", "") in
-                         ("safe_exec_program", "_luma_initial_efi_deploy", "DeployOSTreeTask")]
-            namespace = dict(Task=Task, STORAGE=SimpleNamespace(get_proxy=lambda _: SimpleNamespace(IsEFI=lambda: efi)),
+                         ("safe_exec_program", "_luma_initial_efi_deploy", "_luma_boot_prefix", "DeployOSTreeTask")]
+            # A test directory has one file system, like / without a /boot.
+            boot_path = str(Path(directory) / "boot")
+            def stat(path):
+                device = os.stat(path).st_dev
+                return SimpleNamespace(st_dev=device + 1 if separate_boot and str(path) == boot_path else device)
+            namespace = dict(os=SimpleNamespace(stat=stat, path=os.path), Task=Task, STORAGE=SimpleNamespace(get_proxy=lambda _: SimpleNamespace(IsEFI=lambda: efi)),
                              BOOTLOADER="bootloader", execProgram=execute, PayloadInstallationError=RuntimeError,
                              _=lambda text: text, _get_ref=lambda _: "test/ref", _get_stateroot=lambda _: "luma",
                              arch=SimpleNamespace(is_s390=lambda: False), log=SimpleNamespace(info=lambda *a: None))
@@ -65,6 +71,8 @@ class InitialEFIDeployment(unittest.TestCase):
             self.assertEqual(after.returncode, 1 if policy is None else 0)
             if policy is not None:
                 self.assertEqual(after.stdout.strip(), policy)
+            prefix = subprocess.run(["ostree", *config, "get", "sysroot.bootprefix"], capture_output=True, text=True)
+            self.assertEqual(prefix.stdout.strip(), "" if separate_boot or not patched else "true")
             self.assertEqual(ubuntu.read_text(), "Ubuntu vendor config must survive\n")
             return error, deployment_policies, calls
 
@@ -74,6 +82,13 @@ class InitialEFIDeployment(unittest.TestCase):
         error, policies, _ = self.exercise()
         self.assertIsNone(error)
         self.assertEqual(policies, ["none"])
+
+    def test_boot_inside_the_root_file_system_sets_the_prefix_before_deploying(self):
+        for efi in (True, False):
+            error, _, calls = self.exercise(efi=efi, separate_boot=False)
+            self.assertIsNone(error)
+            prefix = next(i for i, call in enumerate(calls) if "sysroot.bootprefix" in call)
+            self.assertLess(prefix, next(i for i, call in enumerate(calls) if "deploy" in call))
 
     def test_explicit_policies_are_restored_even_when_deployment_fails(self):
         for policy in (None, "auto", "grub2", "none"):

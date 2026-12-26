@@ -62,6 +62,20 @@ INITIAL_EFI_DEPLOY = '''def _luma_initial_efi_deploy(physroot, argv):
 '''
 
 
+BOOT_PREFIX = '''def _luma_boot_prefix(physroot):
+    # OSTree writes kernel paths relative to a /boot file system. With /boot a
+    # folder of the root file system, GRUB needs them to begin with /boot.
+    # The installed system keeps the setting, so every update follows it.
+    boot = physroot + "/boot"
+    if not os.path.isdir(boot) or os.stat(boot).st_dev == os.stat(physroot).st_dev:
+        log.info("/boot is part of the root file system: setting sysroot.bootprefix")
+        safe_exec_program("ostree", ["config", "--repo=" + physroot + "/ostree/repo",
+                                     "set", "sysroot.bootprefix", "true"])
+
+
+'''
+
+
 INSTALL_BOOTUPD = '''def _luma_firmware_order():
     rc, output = execProgram("efibootmgr", [])
     if rc:
@@ -140,7 +154,7 @@ def patched_pull_source(data):
     before = "class DeployOSTreeTask(Task):\n"
     if text.count(before) != 1:
         raise ValueError("unsupported Anaconda initial deployment owner")
-    text = text.replace(before, INITIAL_EFI_DEPLOY + INSTALL_BOOTUPD + before, 1)
+    text = text.replace(before, INITIAL_EFI_DEPLOY + BOOT_PREFIX + INSTALL_BOOTUPD + before, 1)
     before = '''            log.info("ostree admin deploy starting")
             safe_exec_program(
                 "ostree",
@@ -148,6 +162,7 @@ def patched_pull_source(data):
     if text.count(before) != 1:
         raise ValueError("unsupported Anaconda initial deployment boundary")
     text = text.replace(before, '''            log.info("ostree admin deploy starting")
+            _luma_boot_prefix(self._physroot)
             _luma_initial_efi_deploy(
                 self._physroot,
 ''', 1)

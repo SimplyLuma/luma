@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "config/boot/luma-boot-hidden-menu"
@@ -157,6 +158,81 @@ class HiddenMenu(unittest.TestCase):
     def test_result_passes_grub2_script_check(self):
         self.run_helper(text=bootupd(PIECES))
         subprocess.run(["grub2-script-check", str(self.cfg)], check=True)
+
+
+ENTRY = """title Luma
+version 1
+options ostree=/ostree/boot.1/luma/abc/0 rw
+linux /ostree/luma-abc/vmlinuz
+initrd /ostree/luma-abc/initramfs.img
+"""
+FIXED = ENTRY.replace("linux /ostree", "linux /boot/ostree").replace("initrd /ostree", "initrd /boot/ostree")
+
+
+@unittest.skipUnless(shutil.which("ostree"), "ostree is not installed")
+class BootPaths(unittest.TestCase):
+    """/boot as a folder of the root file system (one directory tree here)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "ostree/repo"
+        self.repo.parent.mkdir()
+        subprocess.run(["ostree", "init", f"--repo={self.repo}", "--mode=bare-user"], check=True)
+        (self.root / "boot/grub2").mkdir(parents=True)
+        (self.root / "boot/loader.1/entries").mkdir(parents=True)
+        (self.root / "boot/loader").symlink_to("loader.1")
+        self.entry = self.root / "boot/loader/entries/ostree-1.conf"
+        self.entry.write_text(ENTRY)
+        self.cfg = self.root / "boot/grub2/grub.cfg"
+        self.cfg.write_text(bootupd(PIECES))
+
+    def helper(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = menu.main(["--grub-cfg", str(self.cfg), "--source", str(ROOT / "config/boot/09_luma_hidden_menu.cfg"),
+                              "--sysroot", str(self.root), *extra])
+        return code, out.getvalue()
+
+    def prefix(self):
+        return subprocess.run(["ostree", "config", f"--repo={self.repo}", "get", "sysroot.bootprefix"],
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_repairs_an_installed_computer_once(self):
+        code, out = self.helper()
+        self.assertEqual((code, self.prefix(), self.entry.read_text()), (0, "true", FIXED))
+        self.assertIn("corrected the kernel paths of 1 boot entries", out)
+        code, out = self.helper()
+        self.assertEqual((code, self.entry.read_text()), (0, FIXED))
+        self.assertNotIn("corrected", out)
+
+    def test_also_beside_a_grub_cfg_that_is_not_bootupds(self):
+        self.cfg.write_text("set timeout=5\nblscfg\n")
+        self.assertEqual(self.helper()[0], 0)
+        self.assertEqual((self.prefix(), self.entry.read_text(), self.cfg.read_text()), ("true", FIXED, "set timeout=5\nblscfg\n"))
+
+    def test_a_boot_of_its_own_and_a_dry_run_change_nothing(self):
+        real = os.stat
+        def separate(path, *args, **kwargs):
+            result = real(path, *args, **kwargs)
+            if str(path) != str(self.root / "boot"):
+                return result
+            values = list(result)
+            values[2] += 1
+            return os.stat_result(values)
+        with unittest.mock.patch.object(menu.os, "stat", separate):
+            self.assertEqual(self.helper()[0], 0)
+        self.assertEqual((self.prefix(), self.entry.read_text()), ("", ENTRY))
+        self.cfg.write_text(bootupd(PIECES))
+        self.assertIn("would have put /boot", self.helper("--dry-run")[1])
+        self.assertEqual((self.prefix(), self.entry.read_text()), ("", ENTRY))
+
+    def test_a_failure_is_reported_and_the_menu_piece_still_lands(self):
+        (self.repo / "config").write_text("not a key file")
+        code, out = self.helper()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.entry.read_text(), ENTRY)
+        self.assertIn("added the hidden-menu piece", out)
 
 
 if __name__ == "__main__":
