@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
-Date: Fri, 25 Dec 2026 19:46:49 -0600
+Date: Fri, 25 Dec 2026 20:01:36 -0600
 Subject: [PATCH] wayland: Show a window on another device
 
 luma_borrow_host_v1 takes a window off the monitors of this computer for
@@ -52,7 +52,7 @@ another device while a window is moved over the edge.
  src/meta/display.h                            |    3 +
  src/tests/borrow-tests.c                      |  402 ++++
  src/tests/meson.build                         |   11 +
- src/tests/wayland-test-clients/borrow.c       | 1982 +++++++++++++++++
+ src/tests/wayland-test-clients/borrow.c       | 1983 +++++++++++++++++
  src/tests/wayland-test-clients/meson.build    |    6 +
  .../wayland-test-client-utils.c               |   20 +-
  .../wayland-test-client-utils.h               |    1 +
@@ -104,7 +104,7 @@ another device while a window is moved over the edge.
  src/wayland/meta-wayland-xdg-shell.c          |   56 +
  src/wayland/meta-wayland.c                    |    8 +
  src/wayland/meta-window-wayland.c             |    3 +-
- 66 files changed, 8753 insertions(+), 67 deletions(-)
+ 66 files changed, 8754 insertions(+), 67 deletions(-)
  create mode 100644 src/tests/borrow-tests.c
  create mode 100644 src/tests/wayland-test-clients/borrow.c
  create mode 100644 src/wayland/meta-borrow-leave.c
@@ -961,10 +961,10 @@ index 90d235d..3948e39 100644
  test_cases += wayland_test_cases
 diff --git a/src/tests/wayland-test-clients/borrow.c b/src/tests/wayland-test-clients/borrow.c
 new file mode 100644
-index 0000000..45d7290
+index 0000000..6994dfb
 --- /dev/null
 +++ b/src/tests/wayland-test-clients/borrow.c
-@@ -0,0 +1,1982 @@
+@@ -0,0 +1,1983 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -1043,20 +1043,21 @@ index 0000000..45d7290
 +static void nothing (void) {}
 +
 +static void
-+pump (int64_t     end,
++pump (int         rounds_left,
 +      const char *what)
 +{
 +  g_assert_cmpint (wl_display_roundtrip (borrowd->display), >=, 0);
 +  if (app)
 +    g_assert_cmpint (wl_display_roundtrip (app->display), >=, 0);
 +  g_assert_cmpint (wl_display_roundtrip (other->display), >=, 0);
-+  if (g_get_monotonic_time () > end)
++  if (!rounds_left)
 +    g_error ("timed out: %s", what);
 +  g_usleep (1000);
 +}
++/* Rounds and not seconds: a busy computer stops everything for some of them. */
 +#define WAIT(expr) \
-+  for (int64_t end = g_get_monotonic_time () + 3 * G_USEC_PER_SEC; !(expr);) \
-+    pump (end, #expr)
++  for (int rounds = 2000; !(expr); rounds--) \
++    pump (rounds, #expr)
 +
 +static void
 +settle (void)
