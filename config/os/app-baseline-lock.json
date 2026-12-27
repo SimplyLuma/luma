@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Valet's Signed by follows a signature check, and the changes of the update service; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "c9e105da8a14f9f39173f7e0bee1c0f68d17167dc3504765f90d748144e3a6f7"
+        "source_sha256": "5baecf3cc6c00cb02aa8eb4d5c8ebd2b2dc8b2c50d874ac8a3bfa7c7c8a8c70f"
       }
     },
     "org.projectluma.Imager": {
