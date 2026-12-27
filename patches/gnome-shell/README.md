@@ -1471,6 +1471,17 @@ of `build-gnome-shell.sh`.
 can't read. The status area shows the missing-battery icon without a number
 then, and the full menu says the level is unknown.
 
+`0460-dock-battery-percentage-in-full.patch`: the status slots in the Dock are
+a grid of equal 26 px cells (`src/luma-shell-presentation/statusGrid.js`). A
+slot takes one, or as many whole ones as its widest value needs: the battery
+with its percentage takes two, measured from "100%" as the person's language
+writes it, so nothing moves between 0 and 100. Past eight cells the last slots
+give way to "+N"; camera, microphone and battery never do. The Dock measures
+the island again when the slots change, not only when the clock does. The glyph
+follows level and charging, as on the phone (`statusGlyph`), and is left out
+without a battery. While the Dock shows the number, Quick Options' header says
+the time left instead of repeating it. Test: `tests/shell-surfaces/status-grid.mjs`.
+
 `0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
 (`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
 and once more when the Shell ends. If PipeWire was not back by then (it tries
