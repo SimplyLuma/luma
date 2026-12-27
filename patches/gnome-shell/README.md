@@ -1501,3 +1501,9 @@ lost its pin. The list keeps it after the app it followed. Test:
 `0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
 `RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
 an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.
+
+`0454-app-menu-update-and-uninstall.patch`: an app's menu (Dock, app drawer,
+app grid) has Update while `org.projectluma.ApplicationUpdates1` has one, and
+Uninstall at its end for what Valet may remove; the grid's icons carry the mark.
+`appUpdates.js`, `appUpdatesModel.js`;
+test: `tests/gnome-shell/app-updates.js` in %check.

@@ -272,6 +272,14 @@
     box-shadow: 0 8px 24px -4px rgba(0,0,0,.24);
 }
 
+/* A menu without a blur behind it is solid: nothing may shine through. */
+.app-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-dark,
+.app-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-frost,
+.background-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-dark,
+.background-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-frost,
+.luma-dash-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-dark,
+.luma-dash-menu .popup-menu-content.lumaui-floating-reduced.luma-surface-frost { background-color: #202124; }
+
 /* The experience control shares the surrounding secondary text color. */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title,

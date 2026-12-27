@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 27 Dec 2026 16:30:00 -0600
+Subject: [PATCH] appMenu: Update and Uninstall for an app
+
+Update stands after the ways to open the app, only while
+org.projectluma.ApplicationUpdates1 has an update for it. Uninstall stands
+alone at the end, for what Valet may remove. Without the service neither is
+shown. The icons of the app grid carry the mark of a waiting update, as the
+desktop's app drawer does. The rows, the calls and the marks live in
+lumaPresentation/appUpdates.js.
+---
+ 3 files changed, 41 insertions(+), 1 deletions(-)
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -195,6 +195,8 @@
+     <file>ui/lumaPresentation/launcherFolders.js</file>
+     <file>ui/lumaPresentation/fileFaces.js</file>
+     <file>ui/lumaPresentation/launcherModel.js</file>
++    <file>ui/lumaPresentation/appUpdates.js</file>
++    <file>ui/lumaPresentation/appUpdatesModel.js</file>
+     <file>ui/lumaPresentation/launcherFolders.css</file>
+     <file>ui/lumaPresentation/launcher.svg</file>
+     <file>ui/lumaPresentation/frameTokens.js</file>
+diff --git a/js/ui/appDisplay.js b/js/ui/appDisplay.js
+--- a/js/ui/appDisplay.js
++++ b/js/ui/appDisplay.js
+@@ -25,6 +25,7 @@
+ import * as SystemActions from '../misc/systemActions.js';
+ 
+ import * as LumaSyncRestore from './lumaConnectSyncRestore.js';
++import * as AppUpdates from './lumaPresentation/appUpdates.js';
+ import * as Main from './main.js';
+ import * as LumaWindowMotion from './lumaWindowMotion.js';
+ 
+@@ -1552,6 +1553,7 @@
+                 const app = appSys.lookup_app(appId);
+ 
+                 icon = new AppIcon(app, {isDraggable});
++                AppUpdates.attachIcon(icon);
+             }
+ 
+             appIcons.push(icon);
+@@ -2204,6 +2206,7 @@
+             let icon = this._items.get(app.get_id());
+             if (!icon)
+                 icon = new AppIcon(app);
++                AppUpdates.attachIcon(icon);
+ 
+             items.push(icon);
+         });
+diff --git a/js/ui/appMenu.js b/js/ui/appMenu.js
+--- a/js/ui/appMenu.js
++++ b/js/ui/appMenu.js
+@@ -12,6 +12,7 @@
+ import * as ParentalControlsManager from '../misc/parentalControlsManager.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SessionApplications from './sessionApplications.js';
++import * as AppUpdates from './lumaPresentation/appUpdates.js';
+ 
+ Gio._promisify(Gio.DBusConnection.prototype, 'call');
+ 
+@@ -121,6 +122,16 @@
+         super.activate(event);
+     }
+ });
++
++// Lets the window that opens for this click come forward.
++function activationToken(event) {
++    try {
++        return global.create_app_launch_context(event?.get_time() ?? 0, -1)
++            .get_startup_notify_id(null, []) ?? '';
++    } catch {
++        return '';
++    }
++}
+ 
+ /*
+  * The rule between two groups. Drawn like the menu's separator, but its
+@@ -225,6 +236,8 @@
+         this.connect('open-state-changed', (menu, open) => {
+             if (!open)
+                 return;
++            AppUpdates.ensure();
++            this._updateManageItems();
+             this._syncTitleInk();
+             this._syncGroups();
+             this._queryBackground().catch(logError);
+@@ -258,7 +271,24 @@
+             this._sessionApplications.requestQuit(this._app);
+         });
+ 
+-        this._groups = [this._windowSection, this._actionsGroup, this._startGroup, this._systemGroup];
++        // Shown only when there is something to do: Update follows the ways to
++        // open the app, Uninstall stands alone at the end.
++        this._updateItem = this._actionsGroup.addAction(_('Update'), event =>
++            AppUpdates.update(this._app, activationToken(event)));
++        this._uninstallGroup = new PopupMenu.PopupMenuSection();
++        this._uninstallItem = this._uninstallGroup.addAction(_('Uninstall…'), () => {
++            AppUpdates.uninstall(this._app);
++            Main.overview.hide();
++        });
++        const forget = AppUpdates.connect(() => {
++            this._updateManageItems();
++            if (this.isOpen)
++                this._syncGroups();
++        });
++        this.actor.connect('destroy', forget);
++
++        this._groups = [this._windowSection, this._actionsGroup, this._startGroup, this._systemGroup,
++            this._uninstallGroup];
+         this._groupRules = [];
+         for (const group of this._groups) {
+             const rule = new GroupRule();
+@@ -293,8 +323,15 @@
+         this._updateFavoriteItem();
+         this._updateGpuItem();
+         this._updateDetailsVisibility();
++        this._updateManageItems();
+     }
+ 
++    _updateManageItems() {
++        const row = AppUpdates.rowFor(this._app);
++        this._updateItem.visible = AppUpdates.isWaiting(row);
++        this._uninstallItem.visible = row.removable;
++    }
++
+     _onAppStateChanged(sys, app) {
+         if (this._app !== app)
+             return;
+@@ -588,6 +625,7 @@
+             () => this._queueUpdateWindowsSection(), this);
+ 
+         this._updateWindowsSection();
++        this._updateManageItems();
+ 
+         const appInfo = app?.app_info;
+         const actions = appInfo?.list_actions() ?? [];

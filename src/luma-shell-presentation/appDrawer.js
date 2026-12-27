@@ -12,6 +12,7 @@ import {AppMenu} from 'resource:///org/gnome/shell/ui/appMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as SurfaceMaterials from 'resource:///org/gnome/shell/ui/lumaSurfaceMaterials.js';
 import * as SyncRestore from 'resource:///org/gnome/shell/ui/lumaConnectSyncRestore.js';
+import * as AppUpdates from './appUpdates.js';
 import {appCells, catalogPage, PAGE_SIZE} from './launcherModel.js';
 
 class DrawerAppMenu extends AppMenu {
@@ -228,6 +229,7 @@ class AppDrawer extends St.Widget {
         // Still restoring from the person's other devices (Connect Sync): dimmed,
         // ringed, and opening it shows its row in Valet instead.
         SyncRestore.attachTile(tile, item.app, art, box);
+        AppUpdates.attachTile(tile, item.app, art, label);
         tile.connect('clicked', () => {
             if (this._suppressClick || this._appMenu?.isOpen) return;
             this.close();
