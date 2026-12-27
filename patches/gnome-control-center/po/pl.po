@@ -5286,12 +5286,8 @@ msgid "Sharing needs a network"
 msgstr "Udostępnianie wymaga sieci"
 
 #: shell/cc-luma-live-sharing.c:239
-msgid "The password rule is locked"
-msgstr "Wymaganie hasła jest zablokowane"
-
-#: shell/cc-luma-live-sharing.c:247
-msgid "Remote control is locked"
-msgstr "Zdalne sterowanie jest zablokowane"
+msgid "The password setting can’t be changed"
+msgstr "Tego ustawienia hasła nie można zmienić"
 
 #: shell/cc-luma-live-system.c:256
 msgid "Use 1 to 64 characters"
@@ -5348,8 +5344,8 @@ msgid "Media sharing"
 msgstr "Udostępnianie multimediów"
 
 #: shell/cc-luma-view-system.c:930
-msgid "Music, videos and photos, for TVs and speakers"
-msgstr "Muzyka, filmy i zdjęcia dla telewizorów i głośników"
+msgid "Your music, videos and photos, for any device on this network"
+msgstr "Twoja muzyka, filmy i zdjęcia dla każdego urządzenia w tej sieci"
 
 #: shell/cc-luma-view-system.c:934 shell/cc-luma-view-system.c:954
 msgctxt "Remote desktop"
@@ -5404,7 +5400,7 @@ msgstr "Udostępnianie pulpitu"
 
 #: shell/cc-luma-view-system.c:960
 msgid "Someone can see your screen while you’re signed in"
-msgstr "Inni widzą Twój ekran podczas Twojej sesji"
+msgstr "Inni mogą widzieć Twój ekran podczas Twojej sesji"
 
 #: shell/cc-luma-view-system.c:961
 msgid "Let them use the mouse and keyboard"
@@ -5415,5 +5411,65 @@ msgid "Remote sign-in"
 msgstr "Zdalne logowanie"
 
 #: shell/cc-luma-view-system.c:964
-msgid "Sign in to this computer when nobody is using it"
-msgstr "Logowanie, gdy nikt nie używa tego komputera"
+msgid "Sign in from another device to an account that isn’t in use here"
+msgstr "Logowanie z innego urządzenia na konto, którego nikt tu nie używa"
+
+#: shell/cc-luma-live-sharing.c
+msgid "Nothing is shared over mobile data"
+msgstr "W sieci komórkowej nic nie udostępniasz"
+
+#: shell/cc-luma-live-sharing.c
+msgid "Nothing is shared on open Wi‑Fi"
+msgstr "W otwartej sieci Wi‑Fi nic nie udostępniasz"
+
+#: shell/cc-luma-live-sharing.c
+msgid "The password wasn’t saved"
+msgstr "Nie zapisano hasła"
+
+#: shell/cc-luma-live-sharing.c
+msgid "Desktop sharing is still on"
+msgstr "Udostępnianie pulpitu jest nadal włączone"
+
+#: shell/cc-luma-live-sharing.c
+msgid "Remote sign-in is still on"
+msgstr "Zdalne logowanie jest nadal włączone"
+
+#: shell/cc-luma-live-system.c
+msgid "No permission to change the name"
+msgstr "Brak zgody na zmianę nazwy"
+
+#: shell/cc-luma-live-system.c
+msgid "Secure Shell couldn’t be turned on"
+msgstr "Nie udało się włączyć powłoki SSH"
+
+#: shell/cc-luma-live-system.c
+msgid "Secure Shell is still on"
+msgstr "Powłoka SSH jest nadal włączona"
+
+#: shell/cc-luma-view-system.c
+msgid "Anyone on this network can open and change your Public folder"
+msgstr "Każdy w tej sieci może otwierać i zmieniać Twój folder Publiczny"
+
+#: shell/cc-luma-view-system.c
+msgid "Your Public folder, for anyone with the password"
+msgstr "Twój folder Publiczny, dla osób znających hasło"
+
+#: shell/cc-luma-view-system.c
+msgid "Others sign in as “guest”"
+msgstr "Nazwa użytkownika: „guest”"
+
+#: shell/cc-luma-view-system.c
+msgid "Until you set one, nobody can open the folder"
+msgstr "Dopóki go nie ustawisz, nikt nie otworzy folderu"
+
+#: shell/cc-luma-view-system.c
+msgid "Others can control this screen"
+msgstr "Inni mogą sterować tym ekranem"
+
+#: shell/cc-luma-view-system.c
+msgid "Others can see this screen and sign in"
+msgstr "Inni mogą widzieć ekran i się logować"
+
+#: shell/cc-luma-view-system.c
+msgid "Others can control this screen and sign in"
+msgstr "Inni mogą sterować ekranem i się logować"
