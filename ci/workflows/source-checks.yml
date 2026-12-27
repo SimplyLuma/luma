@@ -124,6 +124,7 @@ jobs:
       - name: Search contracts and missing-application regressions
         run: |
           /usr/bin/python3 -B -m unittest tests.unit.test_luma_search
+          /usr/bin/python3 -B -m unittest tests.unit.test_first_party_launchers
           /usr/bin/python3 -B -m unittest discover -s tests/search -p 'test_*.py'
   ari:
     runs-on: ubuntu-24.04
