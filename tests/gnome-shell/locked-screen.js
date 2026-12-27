@@ -75,6 +75,30 @@ equal(group, 'windows shield shelf panel note card topWindows keyboard folder os
 frame();
 equal(group.over('shield').split(' ').length, 11, 'a late frame changes nothing after unlocking');
 
+// A dialog that was open is out of sight until it is unlocked, one that was allowed or
+// opened on the lock screen is not; a menu that was open closes.
+{
+    const dialog = (name, visible = true) => ({name, visible, connect() {},
+        hide() { this.visible = false; }, show() { this.visible = true; }});
+    const search = dialog('search'), call = allowOverShield(dialog('call')), asleep = dialog('asleep', false);
+    const dialogs = new Group();
+    dialogs.list.push(search, call, asleep);
+    const all = new Group('windows', 'shield', 'topWindows');
+    const menu = all.add('menu', {_delegate: {_getTopMenu() {}, isOpen: true, close() { this.isOpen = false; }}});
+    const mode = new Emitter();
+    new ShieldOrder({group: all, shield: all.get('shield'), windows: all.get('topWindows'), dialogs,
+        sessionMode: mode, later: callback => callback()});
+    mode.isLocked = true;
+    mode.emit('updated');
+    dialogs.list.push(dialog('power'));
+    const seen = () => dialogs.list.filter(child => child.visible).map(child => child.name).join(' ');
+    equal(seen(), 'call power', 'what was open before the lock is out of sight');
+    equal(menu._delegate.isOpen, false, 'a menu closes when the session locks');
+    mode.isLocked = false;
+    mode.emit('updated');
+    equal(seen(), 'search call power', 'and is there again afterwards');
+}
+
 // Who is allowed: a list that is read as a whole.
 const allows = {
     'layout.js': ['this.panelBox', 'this.modalDialogGroup', 'this.keyboardBox', 'global.top_window_group',
@@ -82,6 +106,7 @@ const allows = {
     'lightbox.js': ['this'], 'osdWindow.js': ['this'], 'messageTray.js': ['this'],
     'keyboard.js': ['this._boxPointer', 'this._previewLayer'],
     'ibusCandidatePopup.js': ['this._dummyCursor', 'this'],
+    'lumaPresentation/incomingCall.js': ['this._actor'],
     'lumaPresentation/presentation.js': ['this._status', 'this._gestureBar'],
     'pointerA11yTimeout.js': ['this._pieTimer'], 'prairieLogin.js': ['this._progressOverlay'],
 };

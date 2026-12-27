@@ -3,7 +3,8 @@ On a locked screen only what is allowed is in sight
 Nearly everything the Shell draws is a child of uiGroup, above the lock screen's
 group. While the session is locked, everything that isn't allowed there stands
 under it (lumaShield.js), whatever its owner does; the order comes back with the
-session. An open Dock folder closes when the screen locks and stays closed.
+session. Menus that are open when it locks close, dialogs that were open are out
+of sight until it is unlocked; an open Dock folder closes and stays closed.
 
 ---
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
@@ -134,7 +135,7 @@ index 362912a..629b1e3 100644
  
          this._backgroundGroup = new Meta.BackgroundGroup();
          global.window_group.add_child(this._backgroundGroup);
-@@ -357,11 +358,25 @@ export const LayoutManager = GObject.registerClass({
+@@ -357,11 +358,26 @@ export const LayoutManager = GObject.registerClass({
          this._monitorsChanged();
  
          this.screenTransition = new ScreenTransition();
@@ -151,6 +152,7 @@ index 362912a..629b1e3 100644
 +            group: this.uiGroup,
 +            shield: this.screenShieldGroup,
 +            windows: global.top_window_group,
++            dialogs: this.modalDialogGroup,
 +            sessionMode: Main.sessionMode,
 +            later: callback => global.compositor.get_laters().add(
 +                Meta.LaterType.BEFORE_REDRAW, () => {
@@ -216,7 +218,7 @@ new file mode 100644
 index 0000000..7c9c462
 --- /dev/null
 +++ b/js/ui/lumaShield.js
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,133 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// What can be seen while the screen is locked.
@@ -229,8 +231,10 @@ index 0000000..7c9c462
 +//
 +// Allowed is what the lock screen itself needs (its curtains, the keyboard,
 +// dialogs, on-screen displays) and what has a policy of its own for a locked
-+// screen (the panel, notifications, a phone's status bar). Menus close when
-+// the session locks, so one that is open then was opened from there.
++// screen (the panel, notifications, a phone's status bar). A menu or a dialog
++// is allowed when it was opened on the lock screen: menus that are open when
++// the session locks are closed, dialogs that are open then (search with its
++// results) are out of sight until it is unlocked.
 +//
 +// No imports: the rule is tested without the Shell (tests/gnome-shell/locked-screen.js).
 +
@@ -246,11 +250,14 @@ index 0000000..7c9c462
 +export class ShieldOrder {
 +    // group: the parent of everything; shield: the lock screen's own group;
 +    // windows: the group of windows that stand over chrome (addChrome puts
-+    // actors under it); later(callback): before the next frame is drawn.
-+    constructor({group, shield, windows, sessionMode, later}) {
++    // actors under it); dialogs: the group of modal dialogs;
++    // later(callback): before the next frame is drawn.
++    constructor({group, shield, windows, dialogs = null, sessionMode, later}) {
 +        this._group = group;
 +        this._shield = shield;
 +        this._windows = windows;
++        this._dialogs = dialogs;
++        this._hidden = new Set();
 +        this._sessionMode = sessionMode;
 +        this._later = later;
 +        this._order = null;
@@ -270,12 +277,28 @@ index 0000000..7c9c462
 +        if (locked && !this.locked) {
 +            this._order = this._group.get_children();
 +            this._sink();
++            this._putAway();
 +        } else if (!locked && this.locked) {
 +            this._restore();
 +        }
 +        // Others hear of it after this, and may put something on top.
 +        if (locked)
 +            this._sinkLater();
++    }
++
++    // What was opened before the lock and would be allowed after it.
++    _putAway() {
++        for (const child of this._dialogs?.get_children() ?? []) {
++            if (!child.visible || allowed.has(child))
++                continue;
++            this._hidden.add(child);
++            child.connect('destroy', () => this._hidden.delete(child));
++            child.hide();
++        }
++        for (const child of this._order) {
++            if (isMenu(child) && child._delegate.isOpen)
++                child._delegate.close();
++        }
 +    }
 +
 +    _sinkLater() {
@@ -324,6 +347,9 @@ index 0000000..7c9c462
 +        }
 +        this._order = null;
 +        this._sunk.clear();
++        const hidden = [...this._hidden];
++        this._hidden.clear();
++        hidden.forEach(child => child.show());
 +    }
 +}
 diff --git a/js/ui/messageTray.js b/js/ui/messageTray.js
