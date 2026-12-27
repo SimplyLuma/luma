@@ -760,6 +760,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-thumbnails.spec",
+      "package_names": [
+        "luma-thumbnails"
+      ],
+      "license_expressions": [
+        "Apache-2.0"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-tide.spec",
       "package_names": [
         "luma-tide"

@@ -41,3 +41,4 @@ luma-glide 0.1.0-1.luma.7.fc44 Rebuilt unchanged: only the URL field of the pack
 luma-hop 0.1.0-1.luma.13.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
 luma-hop-viewer 0.1.0-1.luma.3.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
 luma-nearbyd 0.1.0-1.luma.13.fc44 Rebuilt unchanged: only the URL field of the package moved to GitHub.
+luma-thumbnails 0.1.0-1.luma.1.fc44 New, and not used by anything yet: the Dock's and Filer's own notes describe it.

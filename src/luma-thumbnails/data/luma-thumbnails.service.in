@@ -1,0 +1,26 @@
+[Unit]
+Description=Pictures of files
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Thumbnails1
+ExecStart=@libexecdir@/luma-thumbnails
+Slice=background.slice
+# Behind everything somebody is waiting for.
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+# A group for each picture, with a limit of its own (luma-thumbnails.c); this
+# one is for all of them together.
+Delegate=memory
+DelegateSubgroup=main
+MemoryMax=1400M
+MemorySwapMax=0
+TasksMax=96
+OOMPolicy=continue
+KillMode=control-group
+TimeoutStopSec=5
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+UMask=0077
