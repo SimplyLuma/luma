@@ -1,6 +1,6 @@
 Name:           luma-boot-theme
 Version:        0.1.0
-Release:        1.luma.21.creator20261006.2%{?dist}
+Release:        1.luma.22%{?dist}
 Summary:        Project Luma quiet Plymouth boot surface
 # The Luma wordmark and loader artwork are brand identifiers, governed by the
 # Luma Trademark Policy rather than by these copyright licenses.
@@ -244,7 +244,7 @@ fi
 %{_datadir}/luma/boot/
 
 %changelog
-* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - Repair the startup entries of computers without a separate /boot
 - Cover device tree paths in the same repair
 
