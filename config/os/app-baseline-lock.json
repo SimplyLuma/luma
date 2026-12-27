@@ -125,7 +125,12 @@
         "x86_64": "bbb6c89f8cd155bed4219e54b082c2972b745c33f60da4ea7fcc3167606436e4"
       },
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
-      "version": "0.1.25"
+      "version": "0.1.25",
+      "pending": {
+        "reason": "The shared installer folder changed (the folders Leaf's and Tide's libraries are in); this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "b500abdfb32d6b37f270b84daecf3ef1e3ccccb8bac63c42c50b4629d3c027bd"
+      }
     },
     "org.projectluma.Imager": {
       "commits": {
@@ -161,7 +166,12 @@
         "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
       },
       "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12"
+      "version": "0.1.12",
+      "pending": {
+        "reason": "The shared installer folder changed (the folders Leaf's and Tide's libraries are in); this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
