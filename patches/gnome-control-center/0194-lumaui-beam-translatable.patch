@@ -1,0 +1,171 @@
+From 0850a6deb3c92683a12de2d5c15008992969d48e Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 19:34:59 +0100
+Subject: [PATCH] Settings: mark Beam
+
+---
+ shell/cc-luma-live-beam.c |  8 ++++---
+ shell/cc-luma-view-beam.c | 49 ++++++++++++++++++++++++---------------
+ 2 files changed, 35 insertions(+), 22 deletions(-)
+
+diff --git a/shell/cc-luma-live-beam.c b/shell/cc-luma-live-beam.c
+index dcbaf79..7abe1f7 100644
+--- a/shell/cc-luma-live-beam.c
++++ b/shell/cc-luma-live-beam.c
+@@ -11,6 +11,8 @@
+  * the Cast page (gcc 0016) instead. */
+ #include "cc-luma-live-gsettings.h"
+ 
++#include <glib/gi18n.h>
++
+ #define ADAPTER "beam"
+ #define BEAM_BUS "org.projectluma.Beam1"
+ #define BEAM_PATH "/org/projectluma/Beam1"
+@@ -45,10 +47,10 @@ static void
+ publish_receiver (Beam *s)
+ {
+   static const struct { const char *key, *prop; } flags[] = {
+-    { "beamOn", "Enabled" }, { "beamRoom", "RoomMode" }, { "beamCode", "RoomCodeRequired" },
++    { "beamOn", "Enabled" }, { "beamRoom", "RoomMode" }, { "beamCode", "RoomCodeRequired" }, /* i18n: ignore */
+   };
+   static const struct { const char *key, *prop; } texts[] = {
+-    { "beamReach", "Reach" }, { "beamCodeText", "RoomCode" }, { "beamName", "Name" },
++    { "beamReach", "Reach" }, { "beamCodeText", "RoomCode" }, { "beamName", "Name" }, /* i18n: ignore */
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (flags); i++)
+     {
+@@ -207,7 +209,7 @@ beam_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!method || !s->owned)
+     {
+       if (args) g_variant_unref (g_variant_ref_sink (args));
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->owned ? "Invalid Beam setting: %s" : "Beam isn’t running", key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->owned ? _("Invalid Beam setting: %s") : _("Beam isn’t running"), key);
+       return FALSE;
+     }
+   g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, iface, method, args, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
+diff --git a/shell/cc-luma-view-beam.c b/shell/cc-luma-view-beam.c
+index 0a8719e..58f99fe 100644
+--- a/shell/cc-luma-view-beam.c
++++ b/shell/cc-luma-view-beam.c
+@@ -5,6 +5,8 @@
+  * cc-luma-live-beam.c keeps from luma-nearbyd's org.projectluma.Beam1. */
+ #include "cc-luma-rows.h"
+ 
++#include <glib/gi18n.h>
++
+ gboolean cc_luma_view_beam_page (const char *page)
+ {
+   return g_strcmp0 (page, "display-beam") == 0;
+@@ -43,9 +45,9 @@ static void forget_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+-  g_autofree char *title = g_strdup_printf ("Forget %s?", (char *) g_object_get_data (G_OBJECT (button), "cf-name"));
++  g_autofree char *title = g_strdup_printf (C_("Screen", "Forget %s?"), (char *) g_object_get_data (G_OBJECT (button), "cf-name"));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+-    "It stays in the list while it’s nearby, without its choices.", "Forget", "trash-2", NULL);
++    _("It stays in the list while it’s nearby, without its choices."), _("Forget"), "trash-2", NULL);
+   g_object_set_data_full (G_OBJECT (dialog), "cf-screen", g_strdup (g_object_get_data (G_OBJECT (button), "cf-screen")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (forget_confirmed), v->root, 0);
+ }
+@@ -62,15 +64,21 @@ static const char *screen_icon (const char *kind)
+ /* "Mirror · Sound on the TV": the screen's chosen mode, and where its sound plays. */
+ static char *screen_line (JsonObject *s)
+ {
+-  static const char * const modes[] = { "mirror", "Mirror", "extend", "Extend", "window", "One app", "stage", "Stage", "media", "Media", NULL };
++  const char * const modes[] = {
++    "mirror", C_("Beam mode", "Mirror"),
++    "extend", C_("Beam mode", "Extend"),
++    "window", C_("Beam mode", "One app"),
++    "stage", C_("Beam mode", "Stage"),
++    "media", C_("Beam mode", "Media"),
++    NULL };
+   const char *mode = json_object_get_string_member_with_default (s, "preferred_mode",
+                      json_object_get_string_member_with_default (s, "default_mode", ""));
+   const char *kind = json_object_get_string_member_with_default (s, "kind", "");
+   const char *label = NULL;
+   for (guint i = 0; modes[i]; i += 2)
+     if (g_str_equal (mode, modes[i])) label = modes[i + 1];
+-  const char *sound = !json_object_get_boolean_member_with_default (s, "audio", FALSE) ? "Sound here"
+-                    : g_str_equal (kind, "tv") ? "Sound on the TV" : "Sound on the screen";
++  const char *sound = !json_object_get_boolean_member_with_default (s, "audio", FALSE) ? _("Sound here")
++                    : g_str_equal (kind, "tv") ? _("Sound on the TV") : _("Sound on the screen");
+   return label ? g_strdup_printf ("%s · %s", label, sound) : g_strdup (sound);
+ }
+ 
+@@ -100,25 +108,28 @@ static void beam_page (View *v)
+   JsonArray *screens = beam && json_object_has_member (beam, "screens") ? json_object_get_array_member (beam, "screens") : NULL;
+   const char *name = cc_luma_view_text (v, "beamName");
+   gboolean on = cc_luma_view_flag (v, "beamOn");
+-  cf_header (v, "Beam", "Put your screen, a window or what’s playing on another screen", NULL);
++  cf_header (v, _("Beam"), _("Put your screen, a window or what’s playing on another screen"), NULL);
+ 
+-  g_autofree char *heading = g_strdup_printf ("This %s as a screen", v->phone ? "phone" : *name ? name : "computer");
++  /* whole sentences: "this phone" and a name take different words around them in some languages */
++  g_autofree char *heading = v->phone ? g_strdup (_("This phone as a screen")) : *name ?
++    g_strdup_printf (_("This %s as a screen"), name) :
++    g_strdup (_("This computer as a screen"));
+   GtkBox *card = cf_group (v, heading, NULL);
+-  cf_sw (v, card, "beamOn", "Let others beam here", NULL, cf_lead_icon ("cast"));
+-  GtkWidget *who = cf_row (card, cf_lead_icon ("users"), "Who can beam", "Your own devices never ask", NULL, FALSE);
++  cf_sw (v, card, "beamOn", _("Let others beam here"), NULL, cf_lead_icon ("cast"));
++  GtkWidget *who = cf_row (card, cf_lead_icon ("users"), _("Who can beam"), _("Your own devices never ask"), NULL, FALSE);
+   gtk_widget_set_sensitive (who, on);
+-  static const char * const reach[] = { "my-devices", "Your devices", "contacts", "Your contacts", "everyone", "Everyone", NULL };
++  const char * const reach[] = { "my-devices", _("Your devices"), "contacts", _("Your contacts"), "everyone", _("Everyone"), NULL };
+   for (guint i = 0; reach[i]; i += 2)
+     {
+       GtkWidget *row = cf_rd (v, card, "beamReach", reach[i], reach[i + 1], NULL);
+       gtk_widget_add_css_class (row, "bm-radio");
+       gtk_widget_set_sensitive (row, on);
+     }
+-  gtk_widget_set_sensitive (cf_sw (v, card, "beamRoom", "Room mode", "Everyone nearby can beam without asking", cf_lead_icon ("tv")), on);
+-  gtk_widget_set_sensitive (cf_sw (v, card, "beamCode", "Room code", "Ask for a 4-digit code", cf_lead_icon ("lock")), on);
++  gtk_widget_set_sensitive (cf_sw (v, card, "beamRoom", _("Room mode"), _("Everyone nearby can beam without asking"), cf_lead_icon ("tv")), on);
++  gtk_widget_set_sensitive (cf_sw (v, card, "beamCode", _("Room code"), _("Ask for a 4-digit code"), cf_lead_icon ("lock")), on);
+   if (on && cc_luma_view_flag (v, "beamCode") && *cc_luma_view_text (v, "beamCodeText"))
+     {
+-      GtkWidget *button = luma_text_button_new ("New code", "refresh-cw", "fill");
++      GtkWidget *button = luma_text_button_new (_("New code"), "refresh-cw", "fill");
+       luma_text_button_set_small (GTK_BUTTON (button), TRUE);
+       gtk_widget_add_css_class (button, "cf-bt");
+       gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+@@ -132,7 +143,7 @@ static void beam_page (View *v)
+ 
+   if (screens && json_array_get_length (screens))
+     {
+-      card = cf_group (v, "Screens", NULL);
++      card = cf_group (v, _("Screens"), NULL);
+       for (guint i = 0; i < json_array_get_length (screens); i++)
+         {
+           JsonObject *s = json_array_get_object_element (screens, i);
+@@ -141,15 +152,15 @@ static void beam_page (View *v)
+           gboolean pinned = json_object_get_boolean_member_with_default (s, "pinned", FALSE);
+           g_autofree char *line = screen_line (s);
+           GtkWidget *controls = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+-          GtkWidget *pin = luma_icon_button_new ("pin", pinned ? "Unpin" : "Pin");
++          GtkWidget *pin = luma_icon_button_new ("pin", pinned ? _("Unpin") : _("Pin"));
+           gtk_widget_add_css_class (pin, "bm-pin");
+           if (pinned) gtk_widget_add_css_class (pin, "on");
+-          gtk_widget_set_tooltip_text (pin, pinned ? "Unpin" : "Pin");
++          gtk_widget_set_tooltip_text (pin, pinned ? _("Unpin") : _("Pin"));
+           gtk_widget_set_valign (pin, GTK_ALIGN_CENTER);
+           g_object_set_data_full (G_OBJECT (pin), "cf-screen", g_strdup (id), g_free);
+           g_object_set_data (G_OBJECT (pin), "cf-pinned", GINT_TO_POINTER (pinned));
+           g_signal_connect_object (pin, "clicked", G_CALLBACK (pin_clicked), v->root, 0);
+-          GtkWidget *forget = cf_button ("Forget…", "fill", TRUE);
++          GtkWidget *forget = cf_button (_("Forget…"), "fill", TRUE);
+           gtk_widget_set_valign (forget, GTK_ALIGN_CENTER);
+           g_object_set_data_full (G_OBJECT (forget), "cf-screen", g_strdup (id), g_free);
+           g_object_set_data_full (G_OBJECT (forget), "cf-name", g_strdup (screen), g_free);
+@@ -162,8 +173,8 @@ static void beam_page (View *v)
+ 
+   if (!cc_luma_fixture_is_live (v->model) || cc_luma_view_flag (v, "beamSilenceOwned"))
+     {
+-      card = cf_group (v, "While beaming", NULL);
+-      cf_sw (v, card, "beamSilence", "Silence notifications", "Until you stop", cf_lead_icon ("bell-off"));
++      card = cf_group (v, _("While beaming"), NULL);
++      cf_sw (v, card, "beamSilence", _("Silence notifications"), _("Until you stop"), cf_lead_icon ("bell-off"));
+     }
+ }
+ 

@@ -5724,3 +5724,141 @@ msgstr "Odblokuj"
 #: shell/cc-luma-view-nearby.c:210
 msgid "No blocked devices"
 msgstr "Brak zablokowanych urządzeń"
+
+#: panels/display/cc-cast-page.c:322 shell/cc-luma-view-beam.c:155
+#: shell/cc-luma-view-beam.c:158
+msgid "Unpin"
+msgstr "Odepnij"
+
+#: panels/display/cc-cast-page.c:525 shell/cc-luma-view-beam.c:146
+msgid "Screens"
+msgstr "Ekrany"
+
+#: shell/cc-luma-live-beam.c:212
+msgid "Beam isn’t running"
+msgstr "Usługa Beam nie działa"
+
+#: shell/cc-luma-live-beam.c:212
+#, c-format
+msgid "Invalid Beam setting: %s"
+msgstr "Nieprawidłowe ustawienie Beam: %s"
+
+#: shell/cc-luma-view-beam.c:48
+#, c-format
+msgctxt "Screen"
+msgid "Forget %s?"
+msgstr "Czy usunąć ekran %s?"
+
+#: shell/cc-luma-view-beam.c:50
+msgid "It stays in the list while it’s nearby, without its choices."
+msgstr "Zostanie na liście, dopóki jest w pobliżu, ale bez zapisanych ustawień."
+
+#: shell/cc-luma-view-beam.c:68
+msgctxt "Beam mode"
+msgid "Mirror"
+msgstr "Powielanie"
+
+#: shell/cc-luma-view-beam.c:69
+msgctxt "Beam mode"
+msgid "Extend"
+msgstr "Rozszerzanie"
+
+#: shell/cc-luma-view-beam.c:70
+msgctxt "Beam mode"
+msgid "One app"
+msgstr "Jedna aplikacja"
+
+#: shell/cc-luma-view-beam.c:71
+msgctxt "Beam mode"
+msgid "Stage"
+msgstr "Prezentacja"
+
+#: shell/cc-luma-view-beam.c:72
+msgctxt "Beam mode"
+msgid "Media"
+msgstr "Multimedia"
+
+#: shell/cc-luma-view-beam.c:80
+msgid "Sound here"
+msgstr "Dźwięk tutaj"
+
+#: shell/cc-luma-view-beam.c:81
+msgid "Sound on the TV"
+msgstr "Dźwięk z telewizora"
+
+#: shell/cc-luma-view-beam.c:81
+msgid "Sound on the screen"
+msgstr "Dźwięk z ekranu"
+
+#: shell/cc-luma-view-beam.c:111
+msgid "Put your screen, a window or what’s playing on another screen"
+msgstr "Wyślij obraz, okno lub multimedia na inny ekran"
+
+#: shell/cc-luma-view-beam.c:114
+msgid "This phone as a screen"
+msgstr "Ten telefon jako ekran"
+
+#: shell/cc-luma-view-beam.c:115
+#, c-format
+msgid "This %s as a screen"
+msgstr "%s jako ekran"
+
+#: shell/cc-luma-view-beam.c:116
+msgid "This computer as a screen"
+msgstr "Ten komputer jako ekran"
+
+#: shell/cc-luma-view-beam.c:118
+msgid "Let others beam here"
+msgstr "Odbieraj Beam od innych"
+
+#: shell/cc-luma-view-beam.c:119
+msgid "Who can beam"
+msgstr "Kto może przesyłać"
+
+#: shell/cc-luma-view-beam.c:119
+msgid "Your own devices never ask"
+msgstr "Twoje urządzenia nie muszą pytać o zgodę"
+
+#: shell/cc-luma-view-beam.c:121
+msgid "Everyone"
+msgstr "Wszyscy"
+
+#: shell/cc-luma-view-beam.c:121
+msgid "Your contacts"
+msgstr "Twoje kontakty"
+
+#: shell/cc-luma-view-beam.c:128
+msgid "Everyone nearby can beam without asking"
+msgstr "Każdy w pobliżu może przesyłać bez pytania"
+
+#: shell/cc-luma-view-beam.c:128
+msgid "Room mode"
+msgstr "Tryb wspólnego ekranu"
+
+#: shell/cc-luma-view-beam.c:129
+msgid "Ask for a 4-digit code"
+msgstr "Wymagaj 4-cyfrowego kodu"
+
+#: shell/cc-luma-view-beam.c:129
+msgid "Room code"
+msgstr "Kod dostępu"
+
+#: shell/cc-luma-view-beam.c:132
+msgid "New code"
+msgstr "Nowy kod"
+
+#: shell/cc-luma-view-beam.c:155 shell/cc-luma-view-beam.c:158
+msgid "Pin"
+msgstr "Przypnij"
+
+#: shell/cc-luma-view-beam.c:176
+msgid "While beaming"
+msgstr "Podczas przesyłania"
+
+#: shell/cc-luma-view-beam.c:177
+msgid "Silence notifications"
+msgstr "Wycisz powiadomienia"
+
+#: shell/cc-luma-view-beam.c:177
+msgid "Until you stop"
+msgstr "Do zakończenia przesyłania"
