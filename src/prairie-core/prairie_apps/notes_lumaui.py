@@ -29,6 +29,7 @@ from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _double_click_ms, 
 from luma_appkit.rows_navigation import append_section
 from .notes_backend import Note, Folder
 from .notes_richtext import RichTextPage, INLINE_STYLES
+from .scroll_fill import ScrollFill
 from .notes_phone import NotesPhone
 from .notes_deleted_view import NotesDeleted
 
@@ -521,6 +522,7 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         root_drop.connect('drop', self._blank_root_drop)
         self.sidebar_list.add_controller(root_drop)
         self.sidebar_scroll = self.sidebar_list.get_ancestor(Gtk.ScrolledWindow)
+        self._tree_fill = ScrollFill(self.sidebar_scroll)
         self.foot = SidebarFoot(search="Search notes", on_search=lambda _text: self._sidebar_searched(),
                                 add=("New note", "square-pen", self.create_note))
         self.foot.set_name("nt-foot")
@@ -2182,33 +2184,96 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         if getattr(self, 'phone', False) and self.phone_page == 'list':
             self._render_phone_list()
 
+    # The rows by note and folder. Reading them makes the whole list; what
+    # only cares for rows on screen reads _rows_shown().
+    @property
+    def note_rows(self):
+        self._finish_tree()
+        return self._note_rows
+
+    @note_rows.setter
+    def note_rows(self, rows):
+        self._note_rows = rows
+
+    @property
+    def folder_rows(self):
+        self._finish_tree()
+        return self._folder_rows
+
+    @folder_rows.setter
+    def folder_rows(self, rows):
+        self._folder_rows = rows
+
+    def _rows_shown(self):
+        return self._note_rows, self._folder_rows
+
+    def _finish_tree(self):
+        if getattr(self, '_tree_fill', None) is not None:
+            self._tree_fill.finish()
+
+    def _update_row(self, note):
+        if note.id not in self._tree_notes:
+            return False
+        self._tree_notes[note.id] = note  # for a row that is made later
+        if note.id in self._note_rows:
+            self._note_rows[note.id].update(note)
+        return True
+
+    def _select_row_for(self, note_id):
+        self._tree_selected = note_id
+        if note_id in self._tree_notes and note_id not in self._note_rows:
+            self.sidebar_list.unselect_all()  # its row is selected when it is made
+        else:
+            super()._select_row_for(note_id)
+
     def _reload_tree(self, select_id=None):
+        """The sidebar's list: rows are made as they come on screen (ScrollFill)."""
+        self._tree_fill.clear()
         self.sidebar.clear()
         self.note_rows, self.folder_rows, self.folder_children = {}, {}, {}
+        self._tree_notes, self._tree_places = {}, {}
         if self._deleted_tree():
             return
+        makers = self._tree_makers(select_id)
+        self._tree_fill.start(makers, first=self._tree_places.get(select_id, 0) + 1)
+
+    def _tree_makers(self, select_id):
+        """One call for each row, in order, that makes and appends it."""
+        makers = []
         notes = self.store.list_notes(search=self.search.get_text())
         # Newly created notes lead their scope, as v70 nNew/NOTES.unshift.
         # Existing favorite/manual ordering is otherwise retained unchanged.
         notes = tuple(sorted(notes, key=lambda n: (0, n.sort_order) if n.sort_order < 0 else (1, 0)))
         parents = self.store.note_parents()
-        selected = select_id or (self.current.id if self.current else None)
+        self._tree_selected = select_id or (self.current.id if self.current else None)
+        def note_row(note, **parts):
+            self._tree_notes[note.id], self._tree_places[note.id] = note, len(makers)
+            makers.append(lambda: self._append_note_row(
+                self._tree_notes[note.id], nested=False,
+                children=note.id in owners, **parts))
+        owners = set(parents.values())
         if self.search.get_text():
             for note in notes:
-                self._append_note_row(note, nested=False, selected=selected)
+                note_row(note)
             if not notes:
                 hint = apply_type(Gtk.Label(label='No notes match.', xalign=0), 'body', muted=True)
                 row = Gtk.ListBoxRow(selectable=False, activatable=False)
                 row.set_child(hint)
-                self.sidebar_list.append(row)
-            return
+                makers.append(lambda: self.sidebar_list.append(row))
+            return makers
         pinned = [n for n in notes if n.favorite]
         if pinned:
-            append_section(self.sidebar, "Pinned")
+            makers.append(lambda: append_section(self.sidebar, "Pinned"))
             for note in pinned:
-                self._append_note_row(note, nested=False, selected=selected, pinned=True)
-        section = append_section(self.sidebar, "Notes", action=("plus", "New note", self.create_note))
-        section.action_button.set_name('nt-new-note')
+                note_row(note, pinned=True)
+        def heading():
+            section = append_section(self.sidebar, "Notes", action=("plus", "New note", self.create_note))
+            section.action_button.set_name('nt-new-note')
+        makers.append(heading)
+        children = {}
+        for note in notes:
+            if note.id in parents:
+                children.setdefault(parents[note.id], []).append(note)
         folder_parents = self.store.folder_parents()
         def tree(folder_id, depth):
             items = self.store.root_items() if folder_id is None else (
@@ -2218,34 +2283,38 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
                 if isinstance(item, Folder):
                     if folder_parents.get(item.id) != folder_id:
                         continue
-                    row = _TreeRow(item, self, depth=depth, folder=True, expanded=item.expanded,
-                                   mark=self._mark_value("folder", item.id), trail=self._folder_count(item.id, notes),
-                                   on_expand=lambda expanded, fid=item.id: self._set_folder_expanded(fid, expanded),
-                                   on_mark=lambda value, fid=item.id: self._save_mark("folder", fid, value))
-                    row.set_name("nt-folder-" + item.id)
-                    row.mark_button.set_name('nt-folder-mark-' + item.id)
-                    row.mark_button.connect('clicked', lambda _b: self._label_mark_controls())
-                    self.folder_rows[item.id] = row
-                    self.sidebar_list.append(row)
+                    count = self._folder_count(item.id, notes)
+                    makers.append(lambda item=item, count=count: folder_row(item, depth, count))
                     if item.expanded:
                         tree(item.id, depth + 1)
-                        if not self._folder_count(item.id, notes) and item.id not in folder_parents.values():
-                            # An open folder with nothing in it says so, rather than looking unopened.
-                            from luma_appkit import rows_tokens
-                            hint = Gtk.ListBoxRow(selectable=False, activatable=False)
-                            hint.set_name('nt-folder-empty-' + item.id)
-                            label = apply_type(Gtk.Label(label='No notes', xalign=0), 'caption', muted=True)
-                            label.set_margin_start((depth + 1) * int(rows_tokens.value('nav_tree', 'indent')) + 12)
-                            hint.set_child(label)
-                            self.sidebar_list.append(hint)
+                        if not count and item.id not in folder_parents.values():
+                            makers.append(lambda item=item: no_notes(item, depth))
                 elif item.id not in shared_ids and not (self.fixture and self.store.raw_notes.get(item.id, {}).get("from")):
                     leaf(item, depth)
+        def folder_row(item, depth, count):
+            row = _TreeRow(item, self, depth=depth, folder=True, expanded=item.expanded,
+                           mark=self._mark_value("folder", item.id), trail=count,
+                           on_expand=lambda expanded: self._set_folder_expanded(item.id, expanded),
+                           on_mark=lambda value: self._save_mark("folder", item.id, value))
+            row.set_name("nt-folder-" + item.id)
+            row.mark_button.set_name('nt-folder-mark-' + item.id)
+            row.mark_button.connect('clicked', lambda _b: self._label_mark_controls())
+            self._folder_rows[item.id] = row
+            self.sidebar_list.append(row)
+        def no_notes(item, depth):
+            # An open folder with nothing in it says so, rather than looking unopened.
+            from luma_appkit import rows_tokens
+            hint = Gtk.ListBoxRow(selectable=False, activatable=False)
+            hint.set_name('nt-folder-empty-' + item.id)
+            label = apply_type(Gtk.Label(label='No notes', xalign=0), 'caption', muted=True)
+            label.set_margin_start((depth + 1) * int(rows_tokens.value('nav_tree', 'indent')) + 12)
+            hint.set_child(label)
+            self.sidebar_list.append(hint)
         def leaf(note, depth):
-            row = self._append_note_row(note, nested=False, selected=selected, depth=depth)
+            note_row(note, depth=depth)
             if "n" + note.id in self.open_nodes or not self.fixture:
-                for child in notes:
-                    if parents.get(child.id) == note.id:
-                        leaf(child, depth + 1)
+                for child in children.get(note.id, ()):
+                    leaf(child, depth + 1)
         shared_ids, invitations = set(), []
         if not self.fixture and not self.independent_account and self._collaboration_path().is_file():
             try:
@@ -2266,15 +2335,15 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
             hint = Gtk.ListBoxRow(selectable=False, activatable=False)
             hint.set_name('nt-sidebar-empty')
             hint.set_child(apply_type(Gtk.Label(label='No notes yet', xalign=0), 'caption', muted=True))
-            self.sidebar_list.append(hint)
+            makers.append(lambda: self.sidebar_list.append(hint))
         shared = [n for n in notes if n.id in shared_ids or self.fixture and self.store.raw_notes.get(n.id, {}).get("from")]
         if shared:
-            append_section(self.sidebar, "Shared with me")
+            makers.append(lambda: append_section(self.sidebar, "Shared with me"))
             for note in shared:
                 leaf(note, 0)
         if invitations:
-            append_section(self.sidebar, "Invitations")
-            for invitation in invitations:
+            makers.append(lambda: append_section(self.sidebar, "Invitations"))
+            def invited(invitation):
                 row = SidebarRow("Shared " + invitation['kind'])
                 row.connect('activate', lambda _row, invitation=dict(invitation), anchor=row: self._menu(CommandRegistry((CommandGroup(None, (
                         Command('collaboration.accept', 'Accept invitation', lambda: self._accept_collaboration(invitation, True), 'check'),
@@ -2282,7 +2351,9 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
                     )),)), anchor))
                 row.set_name('nt-collaboration-invitation')
                 self.sidebar_list.append(row)
-        self._append_deleted_entry()
+            makers.extend(lambda invitation=invitation: invited(invitation) for invitation in invitations)
+        makers.append(self._append_deleted_entry)
+        return makers
 
     def _accept_collaboration(self, invitation, accept):
         def worker():
@@ -2432,8 +2503,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         composer.set_sensitive(snapshot['role'] in ('owner', 'edit', 'comment'))
         self._shared_comments.append(composer)
 
-    def _append_note_row(self, note, *, nested, selected, depth=0, pinned=False):
-        children = bool(self.store.descendants(note.id)) and not pinned
+    def _append_note_row(self, note, *, nested, children, depth=0, pinned=False):
+        children = children and not pinned
         search = bool(self.search.get_text())
         raw = self.store.raw_notes.get(note.id, {}) if self.fixture else {}
         people = self._fixture_people() if self.fixture else {}
@@ -2451,9 +2522,9 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         if row.mark_button is not None:
             row.mark_button.set_name('nt-note-mark-' + note.id)
             row.mark_button.connect('clicked', lambda _b: self._label_mark_controls())
-        self.note_rows[note.id] = row
+        self._note_rows[note.id] = row
         self.sidebar_list.append(row)
-        if note.id == selected:
+        if note.id == self._tree_selected:
             self.sidebar_list.select_row(row)
         return row
 
