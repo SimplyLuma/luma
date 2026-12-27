@@ -189,6 +189,23 @@ class Counter(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("rpm-ostree", self.calls_text())
 
+    def test_armed_but_never_finalized_keeps_the_booted_deployment(self):
+        # The power went between arming and finalizing. greenboot rolls back
+        # whenever greenboot_next_deployment_id is not the booted deployment.
+        for counter in ("2", "-1"):
+            self.grubenv.write_text(f"boot_counter={counter}\nboot_success=0\ngreenboot_next_deployment_id={NEW}\nfallback=1\n")
+            result = self.run_counter("fallback", status(f"* luma {OLD}.0", f"  luma {OTHER}.0 (rollback)"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("rpm-ostree", self.calls_text())
+            self.assertEqual(self.env(), {"boot_success": "0"})
+
+    def test_trial_boot_keeps_its_counter(self):
+        armed = {"boot_counter": "2", "boot_success": "0", "greenboot_next_deployment_id": NEW, "fallback": "1"}
+        self.grubenv.write_text("".join(f"{key}={value}\n" for key, value in armed.items()))
+        result = self.run_counter("fallback", status(f"* luma {NEW}.0", f"  luma {OLD}.0 (rollback)"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.env(), armed)
+
     def test_counting_boots_are_left_to_greenboot(self):
         for counter in ("2", "0"):
             self.grubenv.write_text(f"boot_counter={counter}\nboot_success=0\n")
@@ -229,6 +246,21 @@ class Units(unittest.TestCase):
         self.assertIn("DefaultDependencies=no", lines)
         self.assertIn("WantedBy=ostree-finalize-staged.service", lines)
         self.assertFalse([line for line in lines if line.startswith("ExecStart=")])
+
+    def test_both_triggers_are_stopped_at_shutdown(self):
+        # Their work is in ExecStop= and they have no default dependencies.
+        # Where /boot is part of the root file system nothing else stops them:
+        # no counter, and a release that cannot start is started forever.
+        spec = Path(__file__).resolve().parents[3] / "packaging/rpm/luma-update.spec"
+        dropin = "greenboot-set-rollback-trigger.service.d/50-luma-stop-at-shutdown.conf"
+        for name in ("luma-greenboot-arm.service", dropin):
+            lines = self.unit(name)
+            unit = lines[lines.index("[Unit]"):]
+            self.assertIn("Conflicts=final.target", unit, name)
+            before = [word for line in unit if line.startswith("Before=") for word in line[7:].split()]
+            self.assertIn("final.target", before, name)
+        if spec.exists():
+            self.assertIn(f"%{{_unitdir}}/{dropin}", spec.read_text())
 
     def test_fallback_runs_before_greenboot(self):
         lines = self.unit("luma-greenboot-fallback.service")
