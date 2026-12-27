@@ -19,11 +19,30 @@ index 74a1a99..6dd0a7e 100644
      <file>ui/lumaGlide.js</file>
      <file>ui/lumaNearby.js</file>
      <file>ui/lumaConnectSync.js</file>
+diff --git a/js/ui/ctrlAltTab.js b/js/ui/ctrlAltTab.js
+--- a/js/ui/ctrlAltTab.js
++++ b/js/ui/ctrlAltTab.js
+@@ -5,6 +5,7 @@ import * as Main from './main.js';
+ import St from 'gi://St';
+ 
+ import * as Main from './main.js';
++import {allowOverShield} from './lumaShield.js';
+ import * as SwitcherPopup from './switcherPopup.js';
+ import * as Params from '../misc/params.js';
+ 
+@@ -137,6 +138,8 @@ class CtrlAltTabPopup extends SwitcherPopup.SwitcherPo
+         super._init(items);
+ 
+         this._switcherList = new CtrlAltTabSwitcher(this._items);
++        // What can be reached by keyboard on the lock screen.
++        allowOverShield(this);
+     }
+ 
+     _keyPressHandler(keysym, action) {
 diff --git a/js/ui/ibusCandidatePopup.js b/js/ui/ibusCandidatePopup.js
-index eb18562..39a3231 100644
 --- a/js/ui/ibusCandidatePopup.js
 +++ b/js/ui/ibusCandidatePopup.js
-@@ -6,6 +6,7 @@ import St from 'gi://St';
+@@ -6,6 +6,7 @@ import * as Main from './main.js';
  
  import * as BoxPointer from './boxpointer.js';
  import * as Main from './main.js';
@@ -31,7 +50,7 @@ index eb18562..39a3231 100644
  
  const MAX_CANDIDATES_PER_PAGE = 16;
  
-@@ -154,9 +155,9 @@ class IbusCandidatePopup extends BoxPointer.BoxPointer {
+@@ -154,9 +155,9 @@ class IbusCandidatePopup extends BoxPointer.BoxPointer
          this.style_class = 'candidate-popup-boxpointer';
  
          this._dummyCursor = new Clutter.Actor({opacity: 0});
@@ -44,10 +63,9 @@ index eb18562..39a3231 100644
          const box = new St.BoxLayout({
              style_class: 'candidate-popup-content',
 diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
-index 3ad2eca..72bcd9b 100644
 --- a/js/ui/keyboard.js
 +++ b/js/ui/keyboard.js
-@@ -15,6 +15,7 @@ import * as InputSourceManager from './status/keyboard.js';
+@@ -15,6 +15,7 @@ import * as Main from './main.js';
  import * as IBusManager from '../misc/ibusManager.js';
  import * as BoxPointer from './boxpointer.js';
  import * as Main from './main.js';
@@ -64,6 +82,15 @@ index 3ad2eca..72bcd9b 100644
          this._boxPointer.setPosition(this.keyButton, 0.5);
  
          // Adds style to existing keyboard style to avoid repetition
+@@ -3223,7 +3224,7 @@ export const Keyboard = GObject.registerClass({
+             layer.add_child(actor);
+         setKeycapVariantClass(this._pressCover);
+         setKeycapVariantClass(this._tint);
+-        Main.layoutManager.uiGroup.insert_child_above(layer, Main.layoutManager.keyboardBox);
++        Main.layoutManager.uiGroup.insert_child_above(allowOverShield(layer), Main.layoutManager.keyboardBox);
+         this._pressLayer = layer;
+     }
+ 
 @@ -3287,7 +3288,7 @@ export const Keyboard = GObject.registerClass({
              // another character raises nothing.
              if (!this._previewLayer) {
@@ -74,10 +101,9 @@ index 3ad2eca..72bcd9b 100644
              // Drawn directly, not through St.Label's offscreen text cache:
              // showing and moving a preview then renders nothing offscreen
 diff --git a/js/ui/layout.js b/js/ui/layout.js
-index 362912a..629b1e3 100644
 --- a/js/ui/layout.js
 +++ b/js/ui/layout.js
-@@ -13,6 +13,7 @@ import * as BackgroundMenu from './backgroundMenu.js';
+@@ -13,6 +13,7 @@ import * as Main from './main.js';
  
  import * as DND from './dnd.js';
  import * as Main from './main.js';
@@ -112,7 +138,7 @@ index 362912a..629b1e3 100644
  
          // No hover tracking: a touch enters and leaves the box on every key,
          // and a :hover change restyles the whole keyboard under it, which
-@@ -309,7 +310,7 @@ export const LayoutManager = GObject.registerClass({
+@@ -309,23 +310,23 @@ export const LayoutManager = GObject.registerClass({
              name: 'keyboardBox',
              reactive: true,
          });
@@ -121,7 +147,12 @@ index 362912a..629b1e3 100644
          this._keyboardHeightNotifyId = 0;
  
          this.screenshotUIGroup = new St.Widget({
-@@ -321,11 +322,11 @@ export const LayoutManager = GObject.registerClass({
+             name: 'screenshotUIGroup',
+             layout_manager: new Clutter.BinLayout(),
+         });
+-        this.addTopChrome(this.screenshotUIGroup);
++        this.addTopChrome(allowOverShield(this.screenshotUIGroup));
+ 
          // A dummy actor that tracks the mouse or text cursor, based on the
          // position and size set in setDummyCursorGeometry.
          this.dummyCursor = new St.Widget({width: 0, height: 0, opacity: 0, name: 'Dummy Cursor'});
@@ -164,10 +195,9 @@ index 362912a..629b1e3 100644
  
      // This is called by Main after everything else is constructed
 diff --git a/js/ui/lightbox.js b/js/ui/lightbox.js
-index fdba082..043ce88 100644
 --- a/js/ui/lightbox.js
 +++ b/js/ui/lightbox.js
-@@ -4,6 +4,7 @@ import GObject from 'gi://GObject';
+@@ -4,6 +4,7 @@ import St from 'gi://St';
  import Shell from 'gi://Shell';
  import St from 'gi://St';
  
@@ -185,10 +215,9 @@ index fdba082..043ce88 100644
  
          this.connect('destroy', this._onDestroy.bind(this));
 diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
-index f2b7a02..ed195f5 100644
 --- a/js/ui/lumaDockFolders.js
 +++ b/js/ui/lumaDockFolders.js
-@@ -949,6 +949,16 @@ class DockFolders extends GObject.Object {
+@@ -944,6 +944,16 @@ class DockFolders extends GObject.Object {
              'file-drag-begin', (_handler, folders) => this.setFolderDragActive(folders),
              'file-drag-end', () => this.setFolderDragActive(false), this);
          global.display.connectObject('workareas-changed', () => this._place(), this);
@@ -205,7 +234,7 @@ index f2b7a02..ed195f5 100644
  
          this._sync();
          this._desktopUI = new LauncherFolders(this);
-@@ -2207,6 +2217,7 @@ class DockFolders extends GObject.Object {
+@@ -2202,6 +2212,7 @@ class DockFolders extends GObject.Object {
          this._cancelThumbnails();
          this._endHeaderDrag();
          Main.xdndHandler?.disconnectObject(this);
@@ -213,12 +242,27 @@ index f2b7a02..ed195f5 100644
          this._popGrab();
          this._menu?.destroy();
          this._itemMenu?.destroy();
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -117,7 +117,11 @@ export const NotificationLip = GObject.registerClass(c
+         for (const s of Main.messageTray.getSources())
+             this._watch(s);
+         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
+-        Main.sessionMode.connectObject('updated', () => this._syncLockState(), this);
++        // In braces: a handler that returns true ends the signal, and nobody after
++        // this one heard that the screen locks.
++        Main.sessionMode.connectObject('updated', () => {
++            this._syncLockState();
++        }, this);
+         lockSettings().connectObject('changed::show-in-lock-screen', () => this._syncLockState(), this);
+         St.ThemeContext.get_for_stage(global.stage).connectObject('notify::scale-factor', () => this._render(), this);
+         global.stage.connectObject('notify::key-focus', () => this._engagementChanged(), this);
 diff --git a/js/ui/lumaShield.js b/js/ui/lumaShield.js
 new file mode 100644
-index 0000000..7c9c462
---- /dev/null
+--- a/js/ui/lumaShield.js
 +++ b/js/ui/lumaShield.js
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,146 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// What can be seen while the screen is locked.
@@ -246,6 +290,10 @@ index 0000000..7c9c462
 +}
 +
 +const isMenu = actor => typeof actor._delegate?._getTopMenu === 'function';
++
++// ModalDialog's State: 1 is closed, 3 closing. One that was closed while the
++// screen was locked doesn't come back with it.
++const isOpenDialog = actor => actor.state !== 1 && actor.state !== 3;
 +
 +export class ShieldOrder {
 +    // group: the parent of everything; shield: the lock screen's own group;
@@ -296,8 +344,16 @@ index 0000000..7c9c462
 +            child.hide();
 +        }
 +        for (const child of this._order) {
-+            if (isMenu(child) && child._delegate.isOpen)
++            if (!isMenu(child) || !child._delegate.isOpen)
++                continue;
++            // One that fails to close must not keep the others open, nor
++            // stay in sight itself.
++            try {
 +                child._delegate.close();
++            } catch (error) {
++                globalThis.logError?.(error, 'Closing a menu as the screen locks');
++                child.hide();
++            }
 +        }
 +    }
 +
@@ -328,9 +384,11 @@ index 0000000..7c9c462
 +    // the windows where it had been put there.
 +    _restore() {
 +        const present = this._group.get_children();
-+        const known = new Set(this._order);
++        const order = this._order;
++        const known = new Set(order);
++        this._order = null;
 +        let below = null;
-+        for (const child of this._order) {
++        for (const child of order) {
 +            if (!present.includes(child))
 +                continue;
 +            if (below)
@@ -345,18 +403,16 @@ index 0000000..7c9c462
 +            else
 +                this._group.set_child_above_sibling(child, null);
 +        }
-+        this._order = null;
 +        this._sunk.clear();
 +        const hidden = [...this._hidden];
 +        this._hidden.clear();
-+        hidden.forEach(child => child.show());
++        hidden.filter(isOpenDialog).forEach(child => child.show());
 +    }
 +}
 diff --git a/js/ui/messageTray.js b/js/ui/messageTray.js
-index 36a94b7..a198af0 100644
 --- a/js/ui/messageTray.js
 +++ b/js/ui/messageTray.js
-@@ -9,6 +9,7 @@ import St from 'gi://St';
+@@ -9,6 +9,7 @@ import * as Main from './main.js';
  import * as GnomeSession from '../misc/gnomeSession.js';
  import * as Layout from './layout.js';
  import * as Main from './main.js';
@@ -374,10 +430,9 @@ index 36a94b7..a198af0 100644
  
          global.display.connectObject(
 diff --git a/js/ui/osdWindow.js b/js/ui/osdWindow.js
-index eedcb0c..a5356ce 100644
 --- a/js/ui/osdWindow.js
 +++ b/js/ui/osdWindow.js
-@@ -6,6 +6,7 @@ import GObject from 'gi://GObject';
+@@ -6,6 +6,7 @@ import * as Main from './main.js';
  import St from 'gi://St';
  
  import * as Main from './main.js';
@@ -395,10 +450,9 @@ index eedcb0c..a5356ce 100644
  
      setIcon(icon) {
 diff --git a/js/ui/pointerA11yTimeout.js b/js/ui/pointerA11yTimeout.js
-index 8e77719..6613758 100644
 --- a/js/ui/pointerA11yTimeout.js
 +++ b/js/ui/pointerA11yTimeout.js
-@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
+@@ -2,6 +2,7 @@ import * as Main from './main.js';
  import GObject from 'gi://GObject';
  import St from 'gi://St';
  import * as Main from './main.js';
@@ -416,10 +470,9 @@ index 8e77719..6613758 100644
              this._pieTimer.connect('destroy', () => (this._pieTimer = null));
  
 diff --git a/js/ui/prairieLogin.js b/js/ui/prairieLogin.js
-index eabdb4f..12f788c 100644
 --- a/js/ui/prairieLogin.js
 +++ b/js/ui/prairieLogin.js
-@@ -12,6 +12,7 @@ import St from 'gi://St';
+@@ -12,6 +12,7 @@ import * as Main from './main.js';
  import {formatDateWithCFormatString} from '../misc/dateUtils.js';
  import {BaselineClockRow} from './lumaClockLayout.js';
  import * as Main from './main.js';
@@ -436,3 +489,47 @@ index eabdb4f..12f788c 100644
          Main.uiGroup.set_child_below_sibling(
              this._progressOverlay, Main.layoutManager.modalDialogGroup);
          this._pendingAction = null;
+diff --git a/js/ui/ripples.js b/js/ui/ripples.js
+--- a/js/ui/ripples.js
++++ b/js/ui/ripples.js
+@@ -1,6 +1,8 @@ import St from 'gi://St';
+ import Clutter from 'gi://Clutter';
+ import St from 'gi://St';
+ 
++import {allowOverShield} from './lumaShield.js';
++
+ // Shamelessly copied from the layout "hotcorner" ripples implementation
+ export class Ripples {
+     constructor(px, py, styleClass, animationRequired = false) {
+@@ -84,9 +86,8 @@ export class Ripples {
+             throw new Error('Ripples already added');
+ 
+         this._stage = stage;
+-        this._stage.add_child(this._ripple1);
+-        this._stage.add_child(this._ripple2);
+-        this._stage.add_child(this._ripple3);
++        for (const ripple of [this._ripple1, this._ripple2, this._ripple3])
++            this._stage.add_child(allowOverShield(ripple));
+     }
+ 
+     playAnimation(x, y) {
+diff --git a/js/ui/status/keyboard.js b/js/ui/status/keyboard.js
+--- a/js/ui/status/keyboard.js
++++ b/js/ui/status/keyboard.js
+@@ -12,6 +12,7 @@ import * as Main from '../main.js';
+ import * as IBusManager from '../../misc/ibusManager.js';
+ import * as KeyboardManager from '../../misc/keyboardManager.js';
+ import * as Main from '../main.js';
++import {allowOverShield} from '../lumaShield.js';
+ import * as PopupMenu from '../popupMenu.js';
+ import * as PanelMenu from '../panelMenu.js';
+ import * as SwitcherPopup from '../switcherPopup.js';
+@@ -84,6 +85,8 @@ class InputSourcePopup extends SwitcherPopup.SwitcherP
+         this._actionBackward = actionBackward;
+ 
+         this._switcherList = new InputSourceSwitcher(this._items);
++        // A password can need another layout than the current one.
++        allowOverShield(this);
+     }
+ 
+     _keyPressHandler(keysym, action) {

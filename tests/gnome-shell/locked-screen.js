@@ -82,9 +82,13 @@ equal(group.over('shield').split(' ').length, 11, 'a late frame changes nothing 
         hide() { this.visible = false; }, show() { this.visible = true; }});
     const search = dialog('search'), call = allowOverShield(dialog('call')), asleep = dialog('asleep', false);
     const dialogs = new Group();
-    dialogs.list.push(search, call, asleep);
+    const closed = {...dialog('closed'), state: 0};
+    dialogs.list.push(search, call, asleep, closed);
     const all = new Group('windows', 'shield', 'topWindows');
     const menu = all.add('menu', {_delegate: {_getTopMenu() {}, isOpen: true, close() { this.isOpen = false; }}});
+    const stuck = {...dialog('stuck'), _delegate: {_getTopMenu() {}, isOpen: true, close() { throw new Error('stuck'); }}};
+    all.list.splice(3, 0, stuck);
+    globalThis.logError ??= () => {};
     const mode = new Emitter();
     new ShieldOrder({group: all, shield: all.get('shield'), windows: all.get('topWindows'), dialogs,
         sessionMode: mode, later: callback => callback()});
@@ -94,17 +98,21 @@ equal(group.over('shield').split(' ').length, 11, 'a late frame changes nothing 
     const seen = () => dialogs.list.filter(child => child.visible).map(child => child.name).join(' ');
     equal(seen(), 'call power', 'what was open before the lock is out of sight');
     equal(menu._delegate.isOpen, false, 'a menu closes when the session locks');
+    equal(stuck.visible, false, 'one that fails to close is out of sight, and the next one closes all the same');
+    closed.state = 1;
     mode.isLocked = false;
     mode.emit('updated');
-    equal(seen(), 'search call power', 'and is there again afterwards');
+    equal(seen(), 'search call power', 'and is there again afterwards, unless it was closed in the meantime');
 }
 
 // Who is allowed: a list that is read as a whole.
 const allows = {
     'layout.js': ['this.panelBox', 'this.modalDialogGroup', 'this.keyboardBox', 'global.top_window_group',
-        'this.dummyCursor', 'feedbackGroup', 'this.screenTransition'],
+        'this.dummyCursor', 'feedbackGroup', 'this.screenTransition',
+        'this.screenshotUIGroup'],
+    'ctrlAltTab.js': ['this'], 'status/keyboard.js': ['this'], 'ripples.js': ['ripple'],
     'lightbox.js': ['this'], 'osdWindow.js': ['this'], 'messageTray.js': ['this'],
-    'keyboard.js': ['this._boxPointer', 'this._previewLayer'],
+    'keyboard.js': ['this._boxPointer', 'this._previewLayer', 'layer'],
     'ibusCandidatePopup.js': ['this._dummyCursor', 'this'],
     'lumaPresentation/incomingCall.js': ['this._actor'],
     'lumaPresentation/presentation.js': ['this._status', 'this._gestureBar'],

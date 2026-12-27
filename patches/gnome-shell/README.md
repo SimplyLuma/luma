@@ -1489,6 +1489,10 @@ Settings has the same fix (`gnome-control-center` 0168). Test:
 every child of `uiGroup` that isn't allowed over the lock screen stands under
 it (`js/ui/lumaShield.js`, held by LayoutManager), and goes back to its place
 afterwards. What belongs there says so with `allowOverShield()`: the panel,
-dialogs, the keyboard, on-screen displays, notifications, a phone's status bar.
+dialogs, the keyboard, on-screen displays, notifications, a phone's status bar,
+the choice of input source, Ctrl+Alt+Tab, the screenshot tool. What takes the
+keyboard while it is locked has to be on that list, or it takes it unseen.
+The notification lip's `updated` handler no longer returns a value: `true`
+ended the signal, and nothing connected after it heard that the screen locks.
 An open Dock folder closes when the screen locks. Test:
 `tests/gnome-shell/locked-screen.js` in %check.
