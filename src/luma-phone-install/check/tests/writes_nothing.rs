@@ -152,7 +152,9 @@ fn helper() -> Helper {
 fn play(what: &str, phone: Phone) -> (Rig, Result<luma_phone_check::look::Report, String>) {
     let (parts, locked, slot) = (phone.parts.clone(), phone.locked, phone.slot);
     let rig = Rig::new(phone);
-    let out = pollster::block_on(look(&rig, &helper(), &rig)).map_err(|s| s.0);
+    let (report, result) = pollster::block_on(look(&rig, &helper(), &rig));
+    let words = format!("{}{}{}", rig.said.borrow(), report.text(), result.as_ref().map_or_else(|s| s.0.clone(), |()| String::new()));
+    let out = result.map(|()| report).map_err(|s| s.0);
     {
         let p = rig.phone.borrow();
         assert!(p.parts == parts, "{what}: the storage changed");
@@ -163,7 +165,6 @@ fn play(what: &str, phone: Phone) -> (Rig, Result<luma_phone_check::look::Report
             assert!(memory || HARMLESS.contains(&c.as_str()), "{what}: {c}");
         }
         assert!(p.started.as_ref().is_none_or(|s| s.starts_with(HELPER_BOOT)), "{what}: started something else");
-        let words = format!("{}{}", rig.said.borrow(), out.as_ref().map_or_else(|e| e.clone(), |r| r.text()));
         assert!(!words.contains(SERIAL), "{what}: the serial number was shown");
     }
     (rig, out)

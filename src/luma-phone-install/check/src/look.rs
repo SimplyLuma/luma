@@ -135,12 +135,16 @@ async fn value<U: Usb>(wire: &Wire<'_, U>, ask: Ask) -> Result<Option<String>, S
 }
 
 /// Everything up to the end. `good` in the report says whether the helper found
-/// everything it needs.
-pub async fn look<U: Usb<Bytes = Vec<u8>>>(usb: &U, helper: &Helper, person: &impl Person) -> Result<Report, Stop> {
+/// everything it needs. Where it ends early the report has what was seen so far.
+pub async fn look<U: Usb<Bytes = Vec<u8>>>(usb: &U, helper: &Helper, person: &impl Person) -> (Report, Result<(), Stop>) {
     let mut report = Report::default();
     let result = steps(usb, helper, person, &mut report).await;
     usb.close().await;
-    result.map(|()| report.clone()).map_err(|Stop(why)| Stop(why.lines().map(|l| report.clean(l)).collect::<Vec<_>>().join("\n")))
+    let result = result.map_err(|Stop(why)| Stop(why.lines().map(|l| report.clean(l)).collect::<Vec<_>>().join("\n")));
+    if let Err(Stop(why)) = &result {
+        report.add("ended early", &why.replace('\n', " "));
+    }
+    (report, result)
 }
 
 async fn steps<U: Usb<Bytes = Vec<u8>>>(usb: &U, helper: &Helper, person: &impl Person, report: &mut Report) -> Result<(), Stop> {
@@ -213,7 +217,7 @@ async fn start<U: Usb<Bytes = Vec<u8>>>(
     match value(wire, Ask::Unlocked).await?.as_deref() {
         Some("yes") => report.add("unlocked", "yes"),
         Some("no") => {
-            return stop(format!("This phone is LOCKED, so it starts nothing from outside.\n{NEEDS}\nNothing was done."));
+            return stop("This phone is LOCKED, so it starts nothing from outside. Unlocking erases everything on it, and this program doesn't do that. Nothing was done.");
         }
         _ => return stop("The phone doesn't say whether it is unlocked. Nothing was done."),
     }

@@ -38,23 +38,19 @@ impl Person for Terminal {
 
 fn run<U: Usb<Bytes = Vec<u8>>>(usb: &U, helper: &Helper, folder: Option<&PathBuf>) -> ExitCode {
     println!("{NEEDS}\n");
-    match pollster::block_on(look(usb, helper, &Terminal(std::time::Instant::now()))) {
-        Ok(report) => {
-            let text = report.text();
-            println!("\n{}", text.split("\nThe helper's own log:").next().unwrap_or(&text));
-            if let Some(path) = folder.map(|f| f.join("report.txt")) {
-                match std::fs::write(&path, &text) {
-                    Ok(()) => println!("The same with the helper's log: {}", path.display()),
-                    Err(e) => println!("{}: {e}", path.display()),
-                }
-            }
-            if report.good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
-        }
-        Err(Stop(why)) => {
-            println!("\n{why}");
-            ExitCode::FAILURE
+    let (report, result) = pollster::block_on(look(usb, helper, &Terminal(std::time::Instant::now())));
+    let text = report.text();
+    match &result {
+        Ok(()) => println!("\n{}", text.split("\nThe helper's own log:").next().unwrap_or(&text)),
+        Err(Stop(why)) => println!("\n{why}\n"),
+    }
+    if let Some(path) = folder.map(|f| f.join("report.txt")) {
+        match std::fs::write(&path, &text) {
+            Ok(()) => println!("The report, with the helper's log: {}", path.display()),
+            Err(e) => println!("{}: {e}", path.display()),
         }
     }
+    if report.good && result.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 fn main() -> ExitCode {
