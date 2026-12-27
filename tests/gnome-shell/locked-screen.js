@@ -124,4 +124,13 @@ for (const [name, actors] of Object.entries(allows)) {
 }
 const folders = read('lumaDockFolders.js');
 equal(/sessionMode\.connectObject\('updated'/.test(folders), true, 'a Dock folder hears that the session locks');
+// A handler that returns true ends the signal for everybody after it.
+equal(/'updated', \(\) => this\._syncLockState\(\)/.test(read('lumaNotificationBeacon.js')), false,
+    'the notification lip leaves the signal to the others');
+// A session that gdm starts again by itself after a crash comes back locked.
+const shield = read('screenShield.js');
+equal(/set_runtime_state\(LOCKED_STATE_STR,\s*locked \? GLib\.Variant\.new\('b', true\) : null\)/.test(shield), true,
+    'the lock leaves a mark for the next Shell');
+equal(/async lockIfWasLocked\(\)[^]*service !== 'gdm-autologin'[^]*this\.lock\(false\)/.test(shield), true,
+    'and the next Shell locks again after an automatic sign-in');
 globalThis[gjs ? 'print' : 'console'][gjs ? 'call' : 'log'](...gjs ? [null, 'locked screen: ok'] : ['locked screen: ok']);

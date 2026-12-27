@@ -1494,5 +1494,8 @@ the choice of input source, Ctrl+Alt+Tab, the screenshot tool. What takes the
 keyboard while it is locked has to be on that list, or it takes it unseen.
 The notification lip's `updated` handler no longer returns a value: `true`
 ended the signal, and nothing connected after it heard that the screen locks.
+`screenShield.js` notes in the runtime directory that it is locked, and a
+session that gdm signs in again after a crash (gdm 0003, automatic sign-in only)
+comes back locked.
 An open Dock folder closes when the screen locks. Test:
 `tests/gnome-shell/locked-screen.js` in %check.

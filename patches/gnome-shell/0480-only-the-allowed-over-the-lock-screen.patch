@@ -513,6 +513,62 @@ diff --git a/js/ui/ripples.js b/js/ui/ripples.js
      }
  
      playAnimation(x, y) {
+diff --git a/js/ui/screenShield.js b/js/ui/screenShield.js
+--- a/js/ui/screenShield.js
++++ b/js/ui/screenShield.js
+@@ -172,6 +172,12 @@ export class ScreenShield extends Signals.EventEmitter
+ 
+         if (this._loginSession)
+             this._loginSession.SetLockedHintAsync(locked).catch(logError);
++
++        // For lockIfWasLocked().
++        if (!Main.sessionMode.isGreeter) {
++            global.set_runtime_state(LOCKED_STATE_STR,
++                locked ? GLib.Variant.new('b', true) : null);
++        }
+     }
+ 
+     _activateDialog() {
+@@ -593,7 +599,6 @@ export class ScreenShield extends Signals.EventEmitter
+         this._activationTime = 0;
+         this._setActive(false);
+         this._setLocked(false);
+-        global.set_runtime_state(LOCKED_STATE_STR, null);
+     }
+ 
+     activate(animate) {
+@@ -669,13 +674,25 @@ export class ScreenShield extends Signals.EventEmitter
+         this._setLocked(true);
+     }
+ 
+-    // If the previous shell crashed, and gnome-session restarted us, then re-lock
+-    lockIfWasLocked() {
+-        if (!this._settings.get_boolean(LOCK_ENABLED_KEY))
+-            return;
+-        const wasLocked = global.get_runtime_state('b', LOCKED_STATE_STR);
+-        if (wasLocked === null)
++    // The Shell crashed on a locked screen: where automatic sign-in is on, gdm
++    // signs in again by itself, and that comes back locked. Who has just typed
++    // the password on the login screen isn't asked for it a second time.
++    async lockIfWasLocked() {
++        if (global.get_runtime_state('b', LOCKED_STATE_STR) === null)
+             return;
++
++        let service = '';
++        try {
++            const session = await this._loginManager.getCurrentSessionProxy();
++            service = session.get_cached_property('Service')?.unpack() ?? '';
++        } catch (error) {
++            logError(error, 'How this session was signed in');
++        }
++        if (service.startsWith('gdm-') && service !== 'gdm-autologin') {
++            global.set_runtime_state(LOCKED_STATE_STR, null);
++            return;
++        }
++
+         const laters = global.compositor.get_laters();
+         laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+             this.lock(false);
 diff --git a/js/ui/status/keyboard.js b/js/ui/status/keyboard.js
 --- a/js/ui/status/keyboard.js
 +++ b/js/ui/status/keyboard.js
