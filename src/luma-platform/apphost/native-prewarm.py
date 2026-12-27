@@ -149,6 +149,29 @@ def prepared_command(app_id, launchers='/usr/libexec/luma-app-launchers'):
     return ['/usr/bin/env', 'LUMA_APP_PREPARE=1', command, '--gapplication-service']
 
 
+def prepare_signed(app_id, bus, installed=None, wait=10):
+    """Start a signed application as its own D-Bus service, once. The image's
+    command would only hand over to it, and nothing it was given to report
+    back with reaches into the sandbox: it is ready when it has its name."""
+    import time
+    link = Path(installed or '/var/lib/flatpak/exports/bin') / app_id
+    if not valid_app_id(app_id) or not os.access(link, os.X_OK):
+        return False
+    subprocess.run(['systemd-run', '--user', '--collect', '--quiet', f'--unit=app-luma-prepared-{app_id}',
+                    '--property=PartOf=graphical-session.target', '--property=KillMode=mixed',
+                    'flatpak', 'run', '--system', '--env=LUMA_APP_PREPARE=1',
+                    # The same library, from the application's own runtime.
+                    '--env=LD_PRELOAD=libluma-app-prepare.so', '--env=LUMA_APP_PREPARE_LIBRARY=libluma-app-prepare.so',
+                    app_id, '--gapplication-service'],
+                   capture_output=True, timeout=10)
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if name_owned(bus):
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def prepared(app_id):
     """luma-app-prepared@.service: exec the app prepared (75: nothing to prepare)."""
     command = prepared_command(app_id)
@@ -186,7 +209,11 @@ def main():
             for entry in json.loads(manifest.read_text())[:2]:
                 if available_mb() < 1024:
                     break
-                name, program, bus = entry['id'], entry['program'], entry['bus']
+                name, program, bus = entry['id'], entry.get('program', ''), entry['bus']
+                if 'application' in entry:
+                    if not name_owned(bus) and prepare_signed(entry['application'], bus):
+                        print(f'Prepared {name}', flush=True)
+                    continue
                 if not name.replace('-', '').isascii() or not name.replace('-', '').isalnum() or not Path(program).is_absolute():
                     continue
                 if not Path(program).is_file():

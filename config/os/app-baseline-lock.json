@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Follows updates started from the Dock or Filer, the question about an older copy's data in plain words, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "9ef86a09d087a5a7f4134dd9a8ef8607c3da25ceb72209f9c89e3c2f3d7d8c0d"
+        "source_sha256": "9a6f48f176a99988eeca79c215d9bc9bd50d44afef7e54aef690e9c70d9b6bcb"
       }
     },
     "org.projectluma.Imager": {
@@ -166,7 +166,12 @@
         "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
       },
       "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12"
+      "version": "0.1.12",
+      "pending": {
+        "reason": "Only the image's command luma-mods hands over to the installed app; inside the sandbox it does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "04bb76fc904843fdcd5bec4c8011c4a0a02ddb9e9c13efd649437c04d911254b"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {

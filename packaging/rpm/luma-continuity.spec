@@ -77,6 +77,11 @@ install -m 0644 luma_continuity/*.py %{buildroot}%{python3_sitelib}/luma_continu
 install -D -m 0755 bin/luma-connect-device %{buildroot}%{_bindir}/luma-connect-device
 
 install -D -m 0755 bin/luma-connect %{buildroot}%{_bindir}/luma-connect
+# luma-app-launch opens the signed application, or says that it is missing;
+# this program runs its agent, and its window on a system without signed ones.
+install -d %{buildroot}%{_libexecdir}/luma-app-launchers
+mv %{buildroot}%{_bindir}/luma-connect %{buildroot}%{_libexecdir}/luma-app-launchers/
+ln -s %{_libexecdir}/luma-app-launch %{buildroot}%{_bindir}/luma-connect
 install -D -m 0755 bin/luma-connect-daemon %{buildroot}%{_bindir}/luma-connect-daemon
 install -D -m 0644 data/org.projectluma.Connect.desktop %{buildroot}%{_datadir}/applications/org.projectluma.Connect.desktop
 # A click on a notification opens the app through it.
@@ -127,6 +132,7 @@ node shell/test-notification-export.mjs
 %{_bindir}/luma-connect-device
 
 %{_bindir}/luma-connect
+%{_libexecdir}/luma-app-launchers/luma-connect
 %{_bindir}/luma-connect-daemon
 %{_datadir}/applications/org.projectluma.Connect.desktop
 %{_datadir}/dbus-1/services/org.projectluma.Connect.service
