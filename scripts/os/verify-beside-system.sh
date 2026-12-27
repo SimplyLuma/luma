@@ -14,9 +14,10 @@
 #
 # Checked: Luma starts from its own entry; an update is staged, starts from its
 # own entry and keeps the right paths; an installation with the wrong paths is
-# repaired by luma-boot-hidden-menu; and on BIOS Luma's menu starts the other
-# system. DIR gets checks.txt, the serial logs and the disk (removed at the end
-# unless LUMA_KEEP_VM=1). Needs KVM, about 13 GB in DIR and 6 GB of memory.
+# repaired by luma-boot-hidden-menu; an update that cannot start is tried three
+# times, then the previous release runs again; and on BIOS Luma's menu starts
+# the other system. DIR gets checks.txt, the serial logs and the disk (removed
+# at the end unless LUMA_KEEP_VM=1). Needs KVM, about 13 GB in DIR and 6 GB of memory.
 # ATLAS_APPEND adds installer boot options, e.g. inst.updates=.
 
 set -euo pipefail
@@ -142,7 +143,8 @@ network --bootproto=dhcp --device=link --activate
 $esp
 part / --fstype=ext4 --onpart=sda2
 # GATE-ONLY: the first boot does not unpack or download apps; it saves 5 GB here.
-bootloader --timeout=1 --append="systemd.mask=luma-app-baseline.service systemd.mask=luma-app-baseline-fetch.service systemd.mask=luma-openh264.service"
+# A kernel panic restarts at once and is seen on the serial port.
+bootloader --timeout=1 --append="panic=1 console=tty0 console=ttyS0 systemd.mask=luma-app-baseline.service systemd.mask=luma-app-baseline-fetch.service systemd.mask=luma-openh264.service"
 firstboot --disable
 user --name=luma-gate --lock
 rootpw --lock
@@ -182,6 +184,42 @@ check 'the old, wrong state is there to repair' guest 'grep -q "^linux /ostree/"
 check 'luma-boot-hidden-menu runs' guest 'systemctl restart luma-boot-hidden-menu.service'
 check 'it repaired the boot entries' guest "$right_paths"
 
+# --- An update that cannot start: three tries, then the previous release. ---
+# Nothing unmounts /boot here at shutdown, so the units that arm the boot
+# counter in ExecStop= must be stopped by final.target. 1: it cannot go on.
+broken_update() {
+  local panics end
+  check 'greenboot judged the update healthy' guest 'for _ in $(seq 1 100); do
+    systemctl is-active -q greenboot-healthcheck.service && ! grub2-editenv list | grep -q ^boot_counter= && exit 0; sleep 3; done; exit 1'
+  guest 'bash -s' >>check-output.log 2>&1 <<'G' || { bad 'the broken update could not be staged'; return 0; }
+set -e
+d=$(mktemp -d /var/tmp/gate-broken.XXXXXX)
+mkdir -p "$d/usr/lib/systemd"
+printf '#!/usr/bin/sh\nexit 1\n' >"$d/usr/lib/systemd/systemd"
+find "$d" -exec chmod 0755 {} +
+# No SELinux labels: relabelling the tree takes minutes, and this release ends
+# before a policy is loaded.
+unshare -m bash -ec "mount -o remount,rw /sysroot
+  ostree commit --repo=/ostree/repo -b gate/broken --tree=ref=gate/update --tree=dir=$d --bootable --add-metadata-string=version=gate-broken
+  ostree admin deploy --stage --os=luma gate/broken"
+G
+  guest 'systemctl reboot' 2>/dev/null || true
+  # Up again with panics behind it; five tries without a rollback are enough.
+  end=$((SECONDS + 420)) panics=0
+  while [ "$SECONDS" -lt "$end" ]; do
+    panics=$(grep -ac 'Attempted to kill init' update.serial.log || true)
+    [ "$panics" -lt 5 ] || break
+    if [ "$panics" -gt 0 ] && guest true 2>/dev/null; then break; fi
+    sleep 3
+  done
+  check "a broken update is tried three times (tried $panics times)" test "$panics" = 3
+  if [ "$panics" -ge 5 ]; then bad 'the previous release does not come back'; return 1; fi
+  check 'then the previous release runs and is the default' guest 'for _ in $(seq 1 40); do
+    status=$(ostree admin status)
+    printf "%s\n" "$status" | head -n 1 | grep -q "^\*" && printf "%s\n" "$status" | grep -A1 "^\*" | grep -q "Version: gate-update" && exit 0; sleep 3; done; exit 1'
+  return 0
+}
+
 # --- An update: a new deployment, finalized when the computer goes down. ---
 guest 'bash -s' >>check-output.log 2>&1 <<'G' || bad 'the update could not be staged'
 set -e
@@ -196,7 +234,7 @@ if wait_ssh; then
   check 'the update starts from its own entry' guest 'ostree admin status | grep -A1 "^\*" | grep -q "Version: gate-update"'
   check 'the update kept the right paths' guest "$right_paths"
   entries=$(guest 'ls /boot/loader/entries/*.conf | wc -l')
-  power_off
+  if broken_update; then power_off; else stop_vm; fi
 else
   bad 'the updated system does not start from its own entry'
   stop_vm
