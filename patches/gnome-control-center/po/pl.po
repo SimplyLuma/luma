@@ -5526,3 +5526,12 @@ msgstr "Skopiuj wszystko"
 #: shell/cc-luma-view-system.c:921
 msgid "Copy these into a bug report"
 msgstr "Skopiuj je do zgłoszenia błędu"
+
+#: shell/cc-luma-live-system.c
+msgid "The name wasn’t changed"
+msgstr "Nie zmieniono nazwy"
+
+#: shell/cc-luma-live-system.c
+msgctxt "Computer"
+msgid "Type a name"
+msgstr "Wpisz nazwę"

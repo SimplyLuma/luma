@@ -18,7 +18,8 @@ SPEC.loader.exec_module(check)
 class SettingsAboutPages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        patch = (PATCHES / "0189-lumaui-about-translatable.patch").read_text(encoding="utf-8")
+        patch = "".join((PATCHES / name).read_text(encoding="utf-8") for name in (
+            "0189-lumaui-about-translatable.patch", "0190-settings-about-shows-all-of-it.patch"))
         cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
         cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
         cls.polish = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
@@ -39,6 +40,9 @@ class SettingsAboutPages(unittest.TestCase):
     def test_facts_are_translated_on_the_page_and_copied_in_english(self):
         self.assertIn("live_vl (v, g, _(live_facts[i].label), live_facts[i].key, TRUE);", self.added)
         self.assertNotIn('"%s: %s\\n", _(', self.added)
+        # Sizes follow the language too: "31,1 GiB" is "31.1 GiB" in the report.
+        for key in ("sys.en.mem", "sys.en.disk"):
+            self.assertEqual(self.added.count(f'"{key}"'), 3)  # the adapter, the page, its test
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 18:59-0600\n"
+"POT-Creation-Date: 2026-12-26 20:51-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -999,7 +999,7 @@ msgid "The time service isn’t available"
 msgstr ""
 
 #: shell/cc-luma-live-datetime.c:144 shell/cc-luma-view-system.c:398
-#: shell/cc-luma-view-system.c:1142
+#: shell/cc-luma-view-system.c:1154
 msgid "Turn off automatic time first"
 msgstr ""
 
@@ -1446,15 +1446,15 @@ msgstr ""
 msgid "Remote sign-in is still on"
 msgstr ""
 
-#: shell/cc-luma-live-sharing.c:342 shell/cc-luma-view-system.c:932
+#: shell/cc-luma-live-sharing.c:342 shell/cc-luma-view-system.c:944
 msgid "Sharing needs a network"
 msgstr ""
 
-#: shell/cc-luma-live-sharing.c:348 shell/cc-luma-view-system.c:934
+#: shell/cc-luma-live-sharing.c:348 shell/cc-luma-view-system.c:946
 msgid "Nothing is shared on open Wi‑Fi"
 msgstr ""
 
-#: shell/cc-luma-live-sharing.c:348 shell/cc-luma-view-system.c:933
+#: shell/cc-luma-live-sharing.c:348 shell/cc-luma-view-system.c:945
 msgid "Nothing is shared over mobile data"
 msgstr ""
 
@@ -1540,27 +1540,41 @@ msgstr ""
 msgid "%s: not a Sync change"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:236
+#: shell/cc-luma-live-system.c:209
+#, c-format
+msgid "%s used of %s"
+msgstr ""
+
+#: shell/cc-luma-live-system.c:230
+msgid "The name wasn’t changed"
+msgstr ""
+
+#: shell/cc-luma-live-system.c:268
 msgid "No permission to change the name"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:248 shell/cc-luma-live-users.c:393
+#: shell/cc-luma-live-system.c:280
+msgctxt "Computer"
 msgid "Type a name"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:255
+#: shell/cc-luma-live-users.c:393
+msgid "Type a name"
+msgstr ""
+
+#: shell/cc-luma-live-system.c:287
 msgid "Use 1 to 64 characters"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:372
+#: shell/cc-luma-live-system.c:404
 msgid "Secure Shell couldn’t be turned on"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:372
+#: shell/cc-luma-live-system.c:404
 msgid "Secure Shell is still on"
 msgstr ""
 
-#: shell/cc-luma-live-system.c:403
+#: shell/cc-luma-live-system.c:435
 msgid "Secure Shell permission was not granted"
 msgstr ""
 
@@ -4793,7 +4807,7 @@ msgstr ""
 msgid "Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop."
 msgstr ""
 
-#: shell/cc-luma-view-sync.c:2519 shell/cc-luma-view-system.c:958
+#: shell/cc-luma-view-sync.c:2519 shell/cc-luma-view-system.c:970
 msgid "On this network"
 msgstr ""
 
@@ -5053,8 +5067,8 @@ msgstr ""
 msgid "Set date and time"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:415 shell/cc-luma-view-system.c:1070
-#: shell/cc-luma-view-system.c:1164
+#: shell/cc-luma-view-system.c:415 shell/cc-luma-view-system.c:1082
+#: shell/cc-luma-view-system.c:1176
 msgid "Date"
 msgstr ""
 
@@ -5165,7 +5179,7 @@ msgid "Name"
 msgstr ""
 
 #: shell/cc-luma-view-system.c:637 shell/cc-luma-view-system.c:698
-#: shell/cc-luma-view-system.c:1141
+#: shell/cc-luma-view-system.c:1153
 msgid "Change…"
 msgstr ""
 
@@ -5324,278 +5338,326 @@ msgstr ""
 msgid "Choose whether their files stay"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:823 shell/cc-luma-view-system.c:975
+#: shell/cc-luma-view-system.c:840 shell/cc-luma-view-system.c:987
 msgctxt "Secure Shell"
 msgid "Off"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:823
+#: shell/cc-luma-view-system.c:840
 msgid "Signing in from a terminal is allowed"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:825
+#: shell/cc-luma-view-system.c:842
 msgid "Sign in to this computer from a terminal elsewhere"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:830
+#: shell/cc-luma-view-system.c:847
 msgid "Connect with"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:944
+#: shell/cc-luma-view-system.c:882 shell/cc-luma-view-system.c:967
+msgid "Computer name"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:883
+msgid "Hardware"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:894
+msgid "Open Disks"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:903
+msgid "Software"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:904
+msgid "For support and bug reports"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:904 shell/cc-luma-view-system.c:932
+msgid "System details"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:909
+msgid "Build"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:909
+msgid "Firmware"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:909
+msgid "Kernel"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:911
+msgid "Disk"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:925
+msgid "System details copied"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:930
+msgid "Copy all"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:932
+msgid "Copy these into a bug report"
+msgstr ""
+
+#: shell/cc-luma-view-system.c:956
 msgid "Others sign in as “guest”"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:944
+#: shell/cc-luma-view-system.c:956
 msgid "Until you set one, nobody can open the folder"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:951
+#: shell/cc-luma-view-system.c:963
 #, c-format
 msgid "Visible as “%s”"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:953 shell/cc-luma-window.c:45
+#: shell/cc-luma-view-system.c:965 shell/cc-luma-window.c:45
 msgid "Sharing"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:955
-msgid "Computer name"
-msgstr ""
-
-#: shell/cc-luma-view-system.c:955
+#: shell/cc-luma-view-system.c:967
 msgid "How it appears to other devices"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:963
+#: shell/cc-luma-view-system.c:975
 msgid "File sharing"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:964
+#: shell/cc-luma-view-system.c:976
 msgid "Your Public folder"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:964
+#: shell/cc-luma-view-system.c:976
 msgid "Your Public folder, for anyone with the password"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:965
+#: shell/cc-luma-view-system.c:977
 msgid "Anyone on this network can open and change your Public folder"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:966
+#: shell/cc-luma-view-system.c:978
 msgid "Ask for a password"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:970
+#: shell/cc-luma-view-system.c:982
 msgid "Media sharing"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:970
+#: shell/cc-luma-view-system.c:982
 msgid "Your music, videos and photos, for any device on this network"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:974 shell/cc-luma-view-system.c:999
+#: shell/cc-luma-view-system.c:986 shell/cc-luma-view-system.c:1011
 msgctxt "Remote desktop"
 msgid "Off"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:974
+#: shell/cc-luma-view-system.c:986
 msgctxt "Remote desktop"
 msgid "On"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:974
+#: shell/cc-luma-view-system.c:986
 msgid "Remote desktop"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:974
+#: shell/cc-luma-view-system.c:986
 msgid "Use this computer from another one"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:975
+#: shell/cc-luma-view-system.c:987
 msgctxt "Secure Shell"
 msgid "On"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:975
+#: shell/cc-luma-view-system.c:987
 msgid "Sign in from a terminal"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:987
+#: shell/cc-luma-view-system.c:999
 msgid "Share this screen"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:988
+#: shell/cc-luma-view-system.c:1000
 msgid "Sign in remotely"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:990
+#: shell/cc-luma-view-system.c:1002
 msgid "Mode"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:997
+#: shell/cc-luma-view-system.c:1009
 msgid "Others can control this screen and sign in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:997
+#: shell/cc-luma-view-system.c:1009
 msgid "Others can see this screen and sign in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:998
+#: shell/cc-luma-view-system.c:1010
 msgid "Others can control this screen"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:998
+#: shell/cc-luma-view-system.c:1010
 msgid "Others can see this screen"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:999
+#: shell/cc-luma-view-system.c:1011
 msgid "Others can sign in remotely"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1005
+#: shell/cc-luma-view-system.c:1017
 msgid "Desktop sharing"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1005
+#: shell/cc-luma-view-system.c:1017
 msgid "Someone can see your screen while you’re signed in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1006
+#: shell/cc-luma-view-system.c:1018
 msgid "Let them use the mouse and keyboard"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1009
+#: shell/cc-luma-view-system.c:1021
 msgid "Remote sign-in"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1009
+#: shell/cc-luma-view-system.c:1021
 msgid "Sign in from another device to an account that isn’t in use here"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1066
+#: shell/cc-luma-view-system.c:1078
 #, c-format
 msgid "%s · %s formats"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1070
+#: shell/cc-luma-view-system.c:1082
 msgid "Measures"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1070
+#: shell/cc-luma-view-system.c:1082
 msgid "Money"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1070
+#: shell/cc-luma-view-system.c:1082
 msgctxt "Format"
 msgid "Number"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1070
+#: shell/cc-luma-view-system.c:1082
 msgctxt "Format"
 msgid "Time"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1102
+#: shell/cc-luma-view-system.c:1114
 msgctxt "Region"
 msgid "You"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1102
+#: shell/cc-luma-view-system.c:1114
 msgid "Your change takes effect the next time you sign in."
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1103 shell/cc-luma-view-system.c:1106
+#: shell/cc-luma-view-system.c:1115 shell/cc-luma-view-system.c:1118
 msgid "Language"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1103
+#: shell/cc-luma-view-system.c:1115
 msgid "Menus and windows"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1104
+#: shell/cc-luma-view-system.c:1116
 msgid "Dates, times, numbers and money"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1105
+#: shell/cc-luma-view-system.c:1117
 msgid "Sign-in screen"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1106
+#: shell/cc-luma-view-system.c:1118
 msgid "For everyone on this computer"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1117
+#: shell/cc-luma-view-system.c:1129
 #, c-format
 msgid "%s · set automatically"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1117
+#: shell/cc-luma-view-system.c:1129
 #, c-format
 msgid "%s · set by hand"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1140
+#: shell/cc-luma-view-system.c:1152
 msgid "From the internet"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1140
+#: shell/cc-luma-view-system.c:1152
 msgid "Set the time automatically"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1141
+#: shell/cc-luma-view-system.c:1153
 msgid "Date and time"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1145
+#: shell/cc-luma-view-system.c:1157
 msgid "Set the time zone automatically"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1146
+#: shell/cc-luma-view-system.c:1158
 msgid "From your location"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1146
+#: shell/cc-luma-view-system.c:1158
 msgid "Location is off in Privacy & Security"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1153
+#: shell/cc-luma-view-system.c:1165
 msgid "Time zone"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1154
+#: shell/cc-luma-view-system.c:1166
 msgid "Turn off automatic time zone first"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1155
+#: shell/cc-luma-view-system.c:1167
 msgid "Clock"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1157
+#: shell/cc-luma-view-system.c:1169
 msgid "24-hour"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1157
+#: shell/cc-luma-view-system.c:1169
 msgid "AM/PM"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1158
+#: shell/cc-luma-view-system.c:1170
 msgid "Time format"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1163
+#: shell/cc-luma-view-system.c:1175
 msgid "Weekday"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1166
+#: shell/cc-luma-view-system.c:1178
 msgid "Seconds"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1167
+#: shell/cc-luma-view-system.c:1179
 msgid "Calendar"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1168
+#: shell/cc-luma-view-system.c:1180
 msgid "Week numbers"
 msgstr ""
 
