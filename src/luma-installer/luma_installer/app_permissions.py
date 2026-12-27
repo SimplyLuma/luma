@@ -764,6 +764,27 @@ def declared_level(app: str) -> str:
     return "" if declared is None else flatpak_permissions.level(declared)[0]
 
 
+def _well_known(remote: str, installation: str) -> bool:
+    """Whether REMOTE is the source its name says. Anybody's file can name a source for this person
+    alone "flathub"; the device's own are an administrator's."""
+    if installation != "user":
+        return True
+    from .depot_flatpak import REMOTES
+    policy = REMOTES.get({"luma-system": "luma", "depot": "luma", "luma-depot": "luma"}.get(remote, remote))
+    if policy is None:
+        return remote.casefold() not in {"flathub", "luma", "depot", "built in", "fedora", "debian"}
+    import configparser
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    home = Path(os.environ.get("FLATPAK_USER_DIR") or
+                Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "flatpak")
+    try:
+        config.read(home / "repo/config", encoding="utf-8")
+        section = config[f'remote "{remote}"']
+        return section.get("url", "") in policy.urls and section.get("gpg-verify", "true").strip().lower() == "true"
+    except (OSError, UnicodeError, KeyError, configparser.Error):
+        return False
+
+
 def origin(record: dict[str, object]) -> tuple[str, str]:
     """(format, where from) for Settings' origin line."""
     kind = str(record.get("format") or "")
@@ -775,6 +796,8 @@ def origin(record: dict[str, object]) -> tuple[str, str]:
         if remote in {"luma", "luma-system"} and str(record.get("flatpak_id") or "").startswith("org.projectluma.") \
                 and str(record.get("installation") or "system") == "system":
             return "flatpak", "Built in"
+        if remote and not _well_known(remote, str(record.get("installation") or "")):
+            return "flatpak", "another source"
         return "flatpak", ("Depot" if remote in {"luma", "depot", "luma-depot"} else
                            "Flathub" if remote == "flathub" else remote or "Flatpak")
     if kind == "deb":

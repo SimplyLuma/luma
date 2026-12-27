@@ -19,6 +19,7 @@ from luma_appkit import (AppWindow, Command, CommandGroup, CommandRegistry,
 from luma_appkit.lumaui import mobile_form_factor
 from .errors import InstallerError
 from .inspectors import architecture_is_compatible, architecture_mismatch_message, inspect_package
+from .package_signature import Signature, State, origin_of, safe_name, safe_text
 from .progress import Transaction, Progress, Cancelled, current
 from .safety import cleanup_abandoned_user_transactions
 from . import workflow
@@ -210,14 +211,13 @@ class InstallerWindow(AppWindow):
         self.card.name.set_label(report.title)
         self.card.name.set_tooltip_text(report.title)
         # Missing metadata is not replaced with invented publisher/version facts.
-        self.card.set_subtitle(report.summary, report.publisher if report.publisher != 'Not declared' else '',
-                               verified=report.verified)
+        self.card.set_subtitle(report.summary)
         self.card.set_icon(report.icon)
         self.card.set_lit_name(report.title)
         self.card.advanced_file.set_label(report.path.name if report.path else '')
         # ADR-052 step 3: the one permission sheet (Files, Never) for every format
         # that has a plan (package_access).
-        if report.access and not self.removing:
+        if report.access and not self.removing and not report.signature.broken:
             access = Access(report.access, review=bool(self.review_key))
             if self.review_key:
                 self.review_plan = access.chosen()
@@ -231,14 +231,14 @@ class InstallerWindow(AppWindow):
             from .app_permissions import origin
             words = {'flatpak': 'Flatpak', 'deb': 'Debian package', 'rpm': 'Fedora package', 'appimage': 'AppImage'}
             kind, source = origin(record)
+            source_file = Path(str(record.get('source') or ''))
             facts = [('Version', str(record.get('version') or report.version or 'Not declared')),
                      ('Format', words.get(kind, kind.upper() or 'Not declared')),
-                     ('From', source or 'Not declared')]
+                     # Where its libraries come from is not where the file came from.
+                     ('From', (source if kind == 'flatpak' else source_file.name) or 'Not declared')]
             if record.get('source_bytes'):
                 facts.insert(1, ('Size', human_size(int(record['source_bytes']))))
-            facts.append(('Signed by', str(record.get('publisher') or report.publisher or 'Not declared')))
-            self.card.set_facts(facts)
-            source_file = Path(str(record.get('source') or ''))
+            self.card.set_facts(facts, origin=origin_of(report.signature, str(record.get('publisher') or report.publisher)))
             self.card.file_label.set_label(source_file.name if source_file.name else report.title)
         else:
             self.card.set_facts([
@@ -246,8 +246,7 @@ class InstallerWindow(AppWindow):
                 ('Package size', human_size(report.byte_size)),
                 ('Format', report.kind.upper()),
                 ('From', report.details.get('Repository', report.path.name if report.path else 'Not declared')),
-                ('Signed by', report.publisher or 'Not declared'),
-            ])
+            ], origin=origin_of(report.signature, report.publisher))
         self.card.keep.set_sensitive(report.kind != 'snap')
         # Keeping data is the default every time; deleting it takes an explicit uncheck.
         self.card.keep.set_active(True)
@@ -265,6 +264,9 @@ class InstallerWindow(AppWindow):
             # A .deb or .rpm without a launcher that has no route yet (placement.py): say why, install nothing.
             self.eligible = False
             return self.failed(report.title + ' can’t be installed yet. ' + unavailable)
+        if report.signature.broken and not self.removing:
+            self.eligible = False
+            return self.failed(report.signature.advice)
         self.ready()
         if not self.removing and not self.review_key and report.kind == 'appimage':
             self.run_appimage()
@@ -359,6 +361,7 @@ class InstallerWindow(AppWindow):
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
             line.add_css_class('valet-advanced-row')
             line.add_css_class('valet-advanced-fact')
+            key, value = safe_text(key), safe_text(value)
             line.append(apply_type(Gtk.Label(label=key, xalign=0), 'meta'))
             if key == 'SHA-256':
                 copy = Gtk.Button(halign=Gtk.Align.END, hexpand=True)
@@ -422,19 +425,20 @@ class InstallerWindow(AppWindow):
         package = section('Package')
         package_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         package.append(package_rows)
+        origin = origin_of(self.report.signature, self.report.publisher, limit=200)
         for key, value in (('Architecture', self.report.architecture),
                            ('Download', human_size(self.report.byte_size)),
                            ('Version', self.report.version or 'Not declared'),
-                           ('Publisher', self.report.publisher or 'Not declared'),
+                           (origin.label, origin.value) if origin else ('Publisher', 'Not named'),
                            ('SHA-256', self.report.sha256)):
             pair(package_rows, key, value)
         extra = {k: v for k, v in self.report.details.items()
-                 if k not in {'Metadata source', 'Runtime'}}
+                 if k not in {'Metadata source', 'Runtime', 'Maintainer', 'Vendor'}}  # who made it is above
         if extra:
             details = section('More details')
             for key, value in extra.items():
                 pair(details, key, value)
-        if not self.removing and self.report.requires_system_change:
+        if not self.removing and self.report.requires_system_change and not self.report.signature.broken:
             self.trust = Gtk.CheckButton()
             self.trust.set_child(Gtk.Label(label='I trust this source and approve the changes shown here', wrap=True, xalign=0))
             self.trust.connect('toggled', lambda *_: self.card.primary.set_sensitive(True))
@@ -522,7 +526,7 @@ class InstallerWindow(AppWindow):
         if not self.removing: self.record = result
         if not self.removing and self.report.kind == 'android' and result.get('name'):
             from dataclasses import replace
-            self.report = replace(self.report, title=result['name'])
+            self.report = replace(self.report, title=safe_name(result['name'], 120) or self.report.title)
             self.card.name.set_label(self.report.title)
             if result.get('icon'):
                 self.card.set_icon(result['icon'])
@@ -708,7 +712,7 @@ class InstallerWindow(AppWindow):
         self.inspecting = False
         if self.report is None:
             self.card.name.set_label('Cannot read application')
-            self.card.set_subtitle('Choose a valid application package', '', verified=False)
+            self.card.set_subtitle('Choose a valid application package')
             self.card.set_permissions([])
         self.ready(message)
         self.card.phase_label.add_css_class('error')
@@ -1050,7 +1054,9 @@ class FixtureWindow(AppWindow):
         ticket.set_fixture_icon(app)
         ticket.set_lit_name(app['n'])
         ticket.name.set_label(app['n'])
-        ticket.set_subtitle(app['desc'], app['dev'], verified=app['ok'])
+        ticket.set_subtitle(app['desc'])
+        # The sample's own "signed" flag, in memory only.
+        origin = origin_of(Signature(State.SIGNED, app['sig']) if app['ok'] and app['sig'] else Signature(), app['dev'])
         if app.get('access'):
             review = self._fixture_state == 'cli'
             key = (app['id'], review)
@@ -1061,7 +1067,7 @@ class FixtureWindow(AppWindow):
             ticket.file_label.set_label(app['file'])
             ticket.set_stamp(None)
             ticket.set_facts([('Version', app['v']), ('Size', app['inst']), ('Format', self.FORMATS[app['fmt']]),
-                              ('From', app['src']), ('Signed by', app['sig'] or 'Not signed')])
+                              ('From', app['src'])], origin=origin)
             ticket.set_phase('ready', 'Done' if review else 'Install')
             ticket.secondary.set_label('Open ' + app['n'] if review else 'Cancel')
             self._show_advanced(app)
@@ -1078,8 +1084,8 @@ class FixtureWindow(AppWindow):
         installed = f.installed.get(app['id'])
         update = installed is not None and installed.get('v') != app['v']
         ticket.set_facts([('Version', installed['v'] + ' → ' + app['v'] if update else app['v']), ('Size', app['inst']),
-                          ('Format', self.FORMATS[app['fmt']]), ('From', app['src']),
-                          ('Signed by', app['sig'] or 'Not signed')])
+                          ('Format', self.FORMATS[app['fmt']]), ('From', app['src'])],
+                         origin=origin)
         action = 'Open ' + app['n'] if f.done else 'Update' if update else 'Reinstall' if installed else 'Install'
         message = ('In Apps' if f.done else
                    'Update from ' + installed['v'] + '. Settings and data stay.' if update else
