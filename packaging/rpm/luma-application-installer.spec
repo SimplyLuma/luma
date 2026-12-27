@@ -283,6 +283,7 @@ install -D -m 0644 data/luma-system-app-related.service %{buildroot}%{_unitdir}/
 install -D -m 0644 data/49-luma-system-app-related.rules \
   %{buildroot}%{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 install -D -m 0644 data/org.projectluma.AppData1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+install -D -m 0644 data/org.projectluma.ApplicationUpdates1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 install -D -m 0644 data/org.projectluma.DepotHost1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 install -D -m 0644 data/app-org.projectluma.Depot@host.service %{buildroot}%{_userunitdir}/app-org.projectluma.Depot@host.service
 install -D -m 0644 data/org.projectluma.ApplicationDirectory1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
@@ -447,6 +448,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 %{_tmpfilesdir}/luma-app-baseline.conf
 %{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 %{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 %{_userunitdir}/app-org.projectluma.Depot@host.service
 %{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
