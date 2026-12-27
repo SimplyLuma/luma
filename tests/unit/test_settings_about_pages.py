@@ -18,7 +18,7 @@ SPEC.loader.exec_module(check)
 class SettingsAboutPages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        patch = (PATCHES / "0188-lumaui-about-translatable.patch").read_text(encoding="utf-8")
+        patch = (PATCHES / "0189-lumaui-about-translatable.patch").read_text(encoding="utf-8")
         cls.added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
         cls.marked = {text for _first, _last, text, marked in check.c_strings(cls.added) if marked}
         cls.polish = (PATCHES / "po/pl.po").read_text(encoding="utf-8")
