@@ -1,0 +1,1649 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 20:00:00 +0000
+Subject: [PATCH] Settings: one owner of navigation, and plain toasts
+
+A search draws every page into its results, "Folders to search" among them.
+Drawn, that page bound the live folder index to the window's one view, and the
+view refused any other page from then on, with a toast for developers: "Live
+Settings backend is not connected for page: shelf". The sidebar moved, the
+page didn't.
+
+- The folder index belongs to its page while that is shown.
+- The shell owns navigation. Rows, the sidebar and the command line ask it,
+  the last request is what is shown, and it ends a search, the field and what
+  was still being typed included. Emptying the field shows what was behind the
+  results, also when that was a GNOME panel.
+- A click selected its row and then activated it, and opened the page twice.
+- A page that can't be shown says so itself, with Try again.
+- cc-luma-said.c is the only way from an error to a toast: Settings' own
+  sentences, listed there, else the page's. A service's text, keys and page
+  names go to the journal, and so do errors found while drawing and answers
+  for a page the person has left.
+
+---
+ .../connection-editor/net-connection-editor.c    |   5 +-
+ .../online-accounts/cc-online-accounts-panel.c   |   3 +-
+ panels/privacy/bolt/cc-bolt-device-dialog.c      |   3 +-
+ panels/privacy/bolt/cc-bolt-page.c               |   2 +-
+ panels/privacy/camera/cc-camera-page.c           |   3 +-
+ panels/privacy/cc-privacy-panel.c                |   4 +-
+ panels/privacy/location/cc-location-page.c       |   3 +-
+ panels/privacy/screen/cc-screen-page.c           |   3 +-
+ panels/wwan/cc-wwan-errors-private.h             |   5 +-
+ shell/cc-luma-fixture.c                          |   3 +
+ shell/cc-luma-fixture.h                          |   2 +
+ shell/cc-luma-live-bluetooth.c                   |   4 +-
+ shell/cc-luma-live-network.c                     |   5 +-
+ shell/cc-luma-live-printers.c                    |   7 +-
+ shell/cc-luma-said.c                             | 174 +++++++++++++++++++
+ shell/cc-luma-said.h                             |  14 ++
+ shell/cc-luma-shell.c                            | 168 ++++++++++++++----
+ shell/cc-luma-shell.h                            |   6 +-
+ shell/cc-luma-view-bluetooth.c                   |  15 +-
+ shell/cc-luma-view-discovery.c                   |  13 +-
+ shell/cc-luma-view-image.c                       |   4 +-
+ shell/cc-luma-view-live-lock.c                   |   2 +-
+ shell/cc-luma-view-live-permission.c             |   7 +-
+ shell/cc-luma-view-private.h                     |   5 +
+ shell/cc-luma-view-tv.c                          |   7 +-
+ shell/cc-luma-view.c                             | 112 +++++++-----
+ shell/cc-luma-view.h                             |   5 +-
+ shell/cc-luma-window.c                           |  52 +++++-
+ shell/meson.build                                |   3 +-
+ shell/test-luma-view.c                           |   5 +
+ shell/test-luma-window.c                         | 136 +++++++++++++++
+ 31 files changed, 661 insertions(+), 119 deletions(-)
+
+diff --git a/panels/network/connection-editor/net-connection-editor.c b/panels/network/connection-editor/net-connection-editor.c
+index 3ec0c89..971980e 100644
+--- a/panels/network/connection-editor/net-connection-editor.c
++++ b/panels/network/connection-editor/net-connection-editor.c
+@@ -451,10 +451,9 @@ net_connection_editor_do_fallback (NetConnectionEditor *self, const gchar *type)
+ 
+         if (error) {
+                 AdwToast *toast;
+-                g_autofree gchar *message = NULL;
+ 
+-                message = g_strdup_printf (_("Unable to open connection editor: %s"), error->message);
+-                toast = adw_toast_new (message);
++                g_warning ("Unable to open connection editor: %s", error->message);
++                toast = adw_toast_new (_("Couldn’t open this connection’s settings"));
+ 
+                 adw_toast_overlay_add_toast (self->toast_overlay, toast);
+         } else {
+diff --git a/panels/online-accounts/cc-online-accounts-panel.c b/panels/online-accounts/cc-online-accounts-panel.c
+index def0883..3aaa125 100644
+--- a/panels/online-accounts/cc-online-accounts-panel.c
++++ b/panels/online-accounts/cc-online-accounts-panel.c
+@@ -167,7 +167,8 @@ create_account_cb (GoaProvider *provider,
+         {
+           AdwToast *toast = NULL;
+ 
+-          toast = adw_toast_new (error->message);
++          g_warning ("Adding an account: %s", error->message);
++          toast = adw_toast_new (_("Couldn’t add this account. Try again."));
+           adw_toast_set_use_markup (toast, FALSE);
+           adw_toast_overlay_add_toast (ADW_TOAST_OVERLAY (self->toast_overlay),
+                                        toast);
+diff --git a/panels/privacy/bolt/cc-bolt-device-dialog.c b/panels/privacy/bolt/cc-bolt-device-dialog.c
+index 404703e..b7d9ddb 100644
+--- a/panels/privacy/bolt/cc-bolt-device-dialog.c
++++ b/panels/privacy/bolt/cc-bolt-device-dialog.c
+@@ -217,7 +217,8 @@ dialog_operation_done (CcBoltDeviceDialog *dialog,
+ 
+   if (error != NULL)
+     {
+-      AdwToast *toast = adw_toast_new (error->message);
++      AdwToast *toast = adw_toast_new (_("Couldn’t change this setting. Try again."));
++      g_warning ("Thunderbolt: %s", error->message);
+       adw_toast_overlay_add_toast (dialog->toast_overlay, toast);
+ 
+       /* set the *other* button to sensitive */
+diff --git a/panels/privacy/bolt/cc-bolt-page.c b/panels/privacy/bolt/cc-bolt-page.c
+index cb31434..f60ddfd 100644
+--- a/panels/privacy/bolt/cc-bolt-page.c
++++ b/panels/privacy/bolt/cc-bolt-page.c
+@@ -670,7 +670,7 @@ on_authmode_ready (GObject      *source_object,
+         return;
+ 
+       self = CC_BOLT_PAGE (user_data);
+-      toast = adw_toast_new_format (_("Error switching direct mode: %s"), error->message);
++      toast = adw_toast_new (_("Couldn’t change this setting. Try again."));
+       adw_toast_overlay_add_toast (self->toast_overlay, toast);
+ 
+       /* make sure we are reflecting the correct state */
+diff --git a/panels/privacy/camera/cc-camera-page.c b/panels/privacy/camera/cc-camera-page.c
+index bb2a4aa..568a623 100644
+--- a/panels/privacy/camera/cc-camera-page.c
++++ b/panels/privacy/camera/cc-camera-page.c
+@@ -5,12 +5,13 @@
+  */
+ #include "cc-camera-page.h"
+ #include "../../../shell/cc-luma-view.h"
++#include "../../../shell/cc-luma-said.h"
+ #include <luma-ui.h>
+ #include <glib/gi18n.h>
+ struct _CcCameraPage { AdwNavigationPage parent_instance; };
+ G_DEFINE_TYPE (CcCameraPage, cc_camera_page, ADW_TYPE_NAVIGATION_PAGE)
+ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+-{ if (gtk_widget_get_root (view)) luma_toast_show (view, error->message, "error"); }
++{ cc_luma_say_error (view, "p-cam", error); }
+ static void cc_camera_page_class_init (CcCameraPageClass *klass) {}
+ static void cc_camera_page_init (CcCameraPage *self)
+ {
+diff --git a/panels/privacy/cc-privacy-panel.c b/panels/privacy/cc-privacy-panel.c
+index 26e7c84..ed9d8c1 100644
+--- a/panels/privacy/cc-privacy-panel.c
++++ b/panels/privacy/cc-privacy-panel.c
+@@ -34,6 +34,7 @@
+ #include "screen/cc-screen-page.h"
+ #include "usage/cc-usage-page.h"
+ #include "../../shell/cc-luma-view.h"
++#include "../../shell/cc-luma-said.h"
+ #include <luma-ui.h>
+ #include <glib/gi18n.h>
+ 
+@@ -52,8 +53,7 @@ microphone_failed (GtkWidget    *view,
+                    const GError *error,
+                    gpointer      unused)
+ {
+-  if (gtk_widget_get_root (view))
+-    luma_toast_show (view, error->message, "error");
++  cc_luma_say_error (view, "p-mic", error);
+ }
+ 
+ static const char *
+diff --git a/panels/privacy/location/cc-location-page.c b/panels/privacy/location/cc-location-page.c
+index 8d155c3..31f7707 100644
+--- a/panels/privacy/location/cc-location-page.c
++++ b/panels/privacy/location/cc-location-page.c
+@@ -5,12 +5,13 @@
+  */
+ #include "cc-location-page.h"
+ #include "../../../shell/cc-luma-view.h"
++#include "../../../shell/cc-luma-said.h"
+ #include <luma-ui.h>
+ #include <glib/gi18n.h>
+ struct _CcLocationPage { AdwNavigationPage parent_instance; };
+ G_DEFINE_TYPE (CcLocationPage, cc_location_page, ADW_TYPE_NAVIGATION_PAGE)
+ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+-{ if (gtk_widget_get_root (view)) luma_toast_show (view, error->message, "error"); }
++{ cc_luma_say_error (view, "p-loc", error); }
+ static void cc_location_page_class_init (CcLocationPageClass *klass) {}
+ static void cc_location_page_init (CcLocationPage *self)
+ {
+diff --git a/panels/privacy/screen/cc-screen-page.c b/panels/privacy/screen/cc-screen-page.c
+index 3b34530..9eda003 100644
+--- a/panels/privacy/screen/cc-screen-page.c
++++ b/panels/privacy/screen/cc-screen-page.c
+@@ -8,6 +8,7 @@
+  */
+ #include "cc-screen-page.h"
+ #include "../../../shell/cc-luma-view.h"
++#include "../../../shell/cc-luma-said.h"
+ #include "../../../shell/cc-luma-screen-touch.h"
+ #include <luma-ui.h>
+ #include <glib/gi18n.h>
+@@ -17,7 +18,7 @@ G_DEFINE_TYPE (CcScreenPage, cc_screen_page, ADW_TYPE_NAVIGATION_PAGE)
+ 
+ static void failed (GtkWidget *view, const GError *error, gpointer unused)
+ {
+-  if (gtk_widget_get_root (view)) luma_toast_show (view, error->message, "error");
++  cc_luma_say_error (view, "p-lock", error);
+ }
+ static void cc_screen_page_class_init (CcScreenPageClass *klass) {}
+ static void cc_screen_page_init (CcScreenPage *self)
+diff --git a/panels/wwan/cc-wwan-errors-private.h b/panels/wwan/cc-wwan-errors-private.h
+index 15cc76a..0821146 100644
+--- a/panels/wwan/cc-wwan-errors-private.h
++++ b/panels/wwan/cc-wwan-errors-private.h
+@@ -97,7 +97,10 @@ cc_wwan_error_get_message (GError *error)
+    return _("Access denied");
+ 
+   if (error->domain != MM_MOBILE_EQUIPMENT_ERROR)
+-    return error->message;
++    {
++      g_warning ("Mobile network: %s", error->message);
++      return _("Couldn’t change this setting. Try again.");
++    }
+ 
+   for (guint i = 0; i < G_N_ELEMENTS (me_errors); i++)
+     if (me_errors[i].code == error->code)
+diff --git a/shell/cc-luma-fixture.c b/shell/cc-luma-fixture.c
+index cec28f8..b6efc4c 100644
+--- a/shell/cc-luma-fixture.c
++++ b/shell/cc-luma-fixture.c
+@@ -11,6 +11,7 @@ struct _CcLumaFixture
+   char *resource_dir;
+   /* Live mode: a model whose values come from the system's own owners. */
+   gboolean live;
++  gint64 last_write;
+   CcLumaModelWriter writer;
+   gpointer writer_data;
+   GHashTable *writable; /* keys the live writer owns */
+@@ -627,6 +628,7 @@ gboolean
+ cc_luma_fixture_write (CcLumaFixture *self, const char *key, JsonNode *value, GError **error)
+ {
+   if (!self->live) return TRUE;
++  self->last_write = g_get_monotonic_time ();
+   if (!cc_luma_fixture_key_verified (self, key))
+     {
+       g_set_error (error, CC_LUMA_WRITE_DELEGATED, 0, "This setting is not supported yet: %s", key);
+@@ -639,6 +641,7 @@ cc_luma_fixture_write (CcLumaFixture *self, const char *key, JsonNode *value, GE
+     }
+   return self->writer (self, key, value, self->writer_data, error);
+ }
++gint64 cc_luma_fixture_last_write (CcLumaFixture *self) { return self ? self->last_write : 0; }
+ static gboolean
+ emit_changed (gpointer data)
+ {
+diff --git a/shell/cc-luma-fixture.h b/shell/cc-luma-fixture.h
+index 6b883cc..a84b8cc 100644
+--- a/shell/cc-luma-fixture.h
++++ b/shell/cc-luma-fixture.h
+@@ -53,6 +53,8 @@ void cc_luma_fixture_set_writer (CcLumaFixture *self, CcLumaModelWriter writer,
+ void cc_luma_fixture_own_key (CcLumaFixture *self, const char *key);
+ gboolean cc_luma_fixture_writable (CcLumaFixture *self, const char *key);
+ gboolean cc_luma_fixture_write (CcLumaFixture *self, const char *key, JsonNode *value, GError **error);
++/* When the person last changed something (monotonic, 0: never). */
++gint64 cc_luma_fixture_last_write (CcLumaFixture *self);
+ void cc_luma_fixture_changed (CcLumaFixture *self);
+ /* Accepted asynchronous writes can fail later. Surface the service error
+  * in the existing view, without claiming success or switching panels. */
+diff --git a/shell/cc-luma-live-bluetooth.c b/shell/cc-luma-live-bluetooth.c
+index e026b7a..5c9aacc 100644
+--- a/shell/cc-luma-live-bluetooth.c
++++ b/shell/cc-luma-live-bluetooth.c
+@@ -235,8 +235,8 @@ warn (Bt *b, GError *error, const char *problem)
+ {
+   if (b->stopped || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+   if (error) {
+-    g_autofree char *message = g_strconcat (problem, ": ", error->message, NULL);
+-    cc_luma_fixture_publish_string (b->model, "btError", message);
++    g_message ("Settings, bluetooth: %s: %s", problem, error->message);
++    cc_luma_fixture_publish_string (b->model, "btError", problem);
+   }
+   queue_refresh (b);
+ }
+diff --git a/shell/cc-luma-live-network.c b/shell/cc-luma-live-network.c
+index ac72bad..985e65a 100644
+--- a/shell/cc-luma-live-network.c
++++ b/shell/cc-luma-live-network.c
+@@ -5,6 +5,7 @@
+  * Joining a new secured network leaves the password to NetworkManager's secret
+  * agent (the shell's prompt), exactly as the Wi‑Fi panel does. */
+ #include "cc-luma-live.h"
++#include "cc-luma-said.h"
+ #include <NetworkManager.h>
+ #include <gio/gio.h>
+ #include <glib/gi18n.h>
+@@ -689,7 +690,7 @@ report (Net *n, GError *error)
+ {
+   if (n->stopped || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+   if (error)
+-    { notice (n, error->message, TRUE); cc_luma_fixture_report_write_error (n->model, error); }
++    { g_autofree char *said = cc_luma_error_said ("network", error); notice (n, said, TRUE); cc_luma_fixture_report_write_error (n->model, error); }
+   queue_refresh (n);
+ }
+ /* A one-shot scan follows adapter readiness and radio On. NM also scans on
+@@ -1198,7 +1199,7 @@ client_ready (GObject *source, GAsyncResult *result, gpointer data)
+   NMClient *client = nm_client_new_finish (result, &error);
+   Net *n = data;
+   if (n->stopped || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) { g_clear_object (&client); net_unref (n); return; }
+-  if (!client) { notice (n, error->message, TRUE); net_unref (n); return; }
++  if (!client) { cc_luma_note_error ("network", error); notice (n, _("NetworkManager isn’t running"), TRUE); net_unref (n); return; }
+   n->client = client;
+   g_signal_connect_swapped (client, "notify", G_CALLBACK (queue_refresh), n);
+   g_signal_connect_swapped (client, "any-device-added", G_CALLBACK (queue_refresh), n);
+diff --git a/shell/cc-luma-live-printers.c b/shell/cc-luma-live-printers.c
+index 4fda394..de917fa 100644
+--- a/shell/cc-luma-live-printers.c
++++ b/shell/cc-luma-live-printers.c
+@@ -10,6 +10,7 @@
+ #include <luma-ui.h>
+ #include "cc-luma-live-admin.h"
+ #include "cc-luma-live-apps.h"
++#include "cc-luma-said.h"
+ #include "panels/printers/pp-cups.h"
+ #include "panels/printers/pp-printer.h"
+ #include "panels/printers/pp-new-printer.h"
+@@ -416,7 +417,11 @@ command_finished (PrinterCommand *command, gboolean ok, GError *error)
+ {
+   g_autoptr (GtkWidget) parent = g_weak_ref_get (&command->parent);
+   if (parent && gtk_widget_get_root (parent) && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-    luma_toast_show (parent, ok ? command->success : error ? error->message : _("The printer refused this action"), ok ? "done" : "error");
++    {
++      g_autoptr (GError) refused = ok || error ? NULL : g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, _("The printer refused this action"));
++      if (ok) luma_toast_show (parent, command->success, "done");
++      else cc_luma_say_error (parent, "printers", error ? error : refused);
++    }
+   if (!command->self->stopped) refresh (command->self);
+   command_free (command);
+ }
+diff --git a/shell/cc-luma-said.c b/shell/cc-luma-said.c
+new file mode 100644
+index 0000000..2660fa6
+--- /dev/null
++++ b/shell/cc-luma-said.c
+@@ -0,0 +1,174 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-said.h"
++#include "cc-luma-fixture.h"
++#include <glib/gi18n.h>
++#include <luma-ui.h>
++#include <string.h>
++
++/* Sentences Settings writes itself, where it finds out why something can't be done. A new one is
++ * added here to be read as it is (tests/unit/test_settings_toasts.py keeps the list whole). */
++static const char * const plain[] = {
++  N_("A hardware switch keeps Bluetooth off"),
++  N_("A network is still being forgotten"),
++  N_("A search folder write is still pending"),
++  N_("Add a VPN first"),
++  N_("App permissions are not available"),
++  N_("Apply the changes before keeping them"),
++  N_("Beam isn’t running"),
++  N_("Bluetooth is not ready"),
++  N_("Bluetooth is off"),
++  N_("Choose a date from 1970 onwards"),
++  N_("Choose a picture stored on this computer"),
++  N_("Choose one of the folders in your home folder"),
++  N_("Depot is not available to manage this app"),
++  N_("Desktop sharing is still on"),
++  N_("Display changes aren’t allowed now"),
++  N_("Drag works with two displays"),
++  N_("Fingerprints can’t be set up right now"),
++  N_("Finish pairing the other device first"),
++  N_("Join a network to change its settings"),
++  N_("Keep or revert the preview before changing displays again"),
++  N_("Keyboard layouts are locked by policy"),
++  N_("Keyboard layouts could not be saved"),
++  N_("Make another printer the default instead"),
++  N_("Nearby isn’t running"),
++  N_("No output is connected"),
++  N_("No permission to change the name"),
++  N_("No test page is installed"),
++  N_("Nothing is shared on open Wi‑Fi"),
++  N_("Nothing is shared over mobile data"),
++  N_("Only a-z, 0-9, “_”, “-”, “.”, letter first"),
++  N_("OpenH264 is still changing"),
++  N_("Power modes aren’t available"),
++  N_("Remote sign-in is still on"),
++  N_("Removable media settings are locked by policy"),
++  N_("Screen lock can’t be changed right now"),
++  N_("Search results are locked by policy"),
++  N_("Search results could not be saved"),
++  N_("Searching in apps is turned off"),
++  N_("Secure Shell permission was not granted"),
++  N_("Sharing needs a network"),
++  N_("Special keyboard keys are locked by policy"),
++  N_("Special keyboard keys could not be saved"),
++  N_("Sync isn’t running"),
++  N_("That account is gone"),
++  N_("That app isn’t playing now"),
++  N_("That device is no longer around"),
++  N_("That device isn’t pairing"),
++  N_("That display isn’t connected"),
++  N_("That microphone isn’t connected"),
++  N_("That network is out of range"),
++  N_("That output isn’t connected"),
++  N_("That screen isn’t nearby any more"),
++  N_("That sound isn’t playing now"),
++  N_("That wallpaper isn’t installed"),
++  N_("The display can’t turn that way"),
++  N_("The display can’t use that scale"),
++  N_("The display has no such mode"),
++  N_("The displays changed"),
++  N_("The hotspot name must contain 1 to 32 bytes of text"),
++  N_("The keyboard layout could not be selected"),
++  N_("The output refused that configuration"),
++  N_("The password can’t be changed right now"),
++  N_("The password needs 8 to 63 characters"),
++  N_("The password setting can’t be changed"),
++  N_("The password wasn’t saved"),
++  N_("The printer did not accept this option"),
++  N_("The printer refused this action"),
++  N_("The search indexer is not available"),
++  N_("The selected printer changed. Open its removal confirmation again."),
++  N_("The sound service isn’t connected"),
++  N_("The time service isn’t available"),
++  N_("There are no pending display changes"),
++  N_("There is no printer"),
++  N_("These displays can’t show the same picture"),
++  N_("This Wi‑Fi adapter cannot create a password-protected hotspot"),
++  N_("This account is no longer connected."),
++  N_("This account provider is not available."),
++  N_("This action is not available yet."),
++  N_("This app is no longer installed"),
++  N_("This battery has no charge limit"),
++  N_("This change is not supported yet."),
++  N_("This change needs administrator permission"),
++  N_("This computer has no Bluetooth"),
++  N_("This computer has no Ethernet port"),
++  N_("This computer has no Wi‑Fi"),
++  N_("This computer has no Wi‑Fi to share a connection with"),
++  N_("This display has no HDR"),
++  N_("This network isn’t saved on this computer"),
++  N_("This output has no balance"),
++  N_("This setting can’t be changed"),
++  N_("Thunderbolt isn’t available"),
++  N_("Turn off automatic time first"),
++  N_("Turn on Wi‑Fi to join a network"),
++  N_("Type a name"),
++  N_("Type the network’s name"),
++  N_("Type their full name"),
++  N_("Use 1 to 64 characters"),
++};
++
++/* The rest: what didn't change, named by the page the person was on. */
++static const struct { const char *page; const char *said; } pages[] = {
++  { "wifi", N_("Couldn’t change the network. Try again.") }, { "wifi-net", N_("Couldn’t change the network. Try again.") },
++  { "wifi-known", N_("Couldn’t change the network. Try again.") }, { "hotspot", N_("Couldn’t change the network. Try again.") },
++  { "network", N_("Couldn’t change the network. Try again.") },
++  { "bluetooth", N_("Couldn’t change Bluetooth. Try again.") },
++  { "nearby", N_("Couldn’t change Nearby. Try again.") },
++  { "display-beam", N_("Couldn’t change Beam. Try again.") },
++  { "displays", N_("Couldn’t change the display. Try again.") }, { "nightlight", N_("Couldn’t change the display. Try again.") },
++  { "sound", N_("Couldn’t change the sound. Try again.") }, { "sound-levels", N_("Couldn’t change the sound. Try again.") },
++  { "sound-alert", N_("Couldn’t change the sound. Try again.") }, { "sound-mixer", N_("Couldn’t change the volume. Try again.") },
++  { "printers", N_("The printer didn’t take that. Try again.") },
++  { "accounts", N_("Couldn’t change this account. Try again.") }, { "users", N_("Couldn’t change this account. Try again.") },
++  { "me", N_("Couldn’t change this account. Try again.") },
++  { "sync", N_("Couldn’t change Sync. Try again.") }, { "sync-apps", N_("Couldn’t change Sync. Try again.") },
++  { "sync-versions", N_("Couldn’t change Sync. Try again.") },
++};
++
++static gboolean
++remote_is (const char *remote, const char * const *endings)
++{
++  for (; remote && *endings; endings++)
++    if (g_str_has_suffix (remote, *endings)) return TRUE;
++  return FALSE;
++}
++
++char *
++cc_luma_error_said (const char *page, const GError *error)
++{
++  g_autofree char *remote = error ? g_dbus_error_get_remote_error (error) : NULL;
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ||
++      g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED) ||
++      g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) ||
++      remote_is (remote, (const char * const[]) { ".Dismissed", ".Cancelled", ".AuthorizationDismissed", NULL }))
++    return NULL;
++  if (error && error->domain == CC_LUMA_WRITE_DELEGATED) return g_strdup (_("This change is not supported yet."));
++  if (error && !remote)
++    for (guint i = 0; i < G_N_ELEMENTS (plain); i++)
++      if (g_strcmp0 (error->message, _(plain[i])) == 0) return g_strdup (error->message);
++  if (error && !remote && g_strcmp0 (error->message, C_("Computer", "Type a name")) == 0) return g_strdup (error->message);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED) ||
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_AUTH_FAILED) ||
++      remote_is (remote, (const char * const[]) { ".NotAuthorized", ".PermissionDenied", ".AccessDenied", NULL }))
++    return g_strdup (_("You don’t have permission to change this"));
++  for (guint i = 0; page && i < G_N_ELEMENTS (pages); i++)
++    if (g_str_equal (pages[i].page, page)) return g_strdup (_(pages[i].said));
++  if (page && g_str_has_prefix (page, "app:")) return g_strdup (_("Couldn’t change this app. Try again."));
++  return g_strdup (_("Couldn’t change this setting. Try again."));
++}
++
++void
++cc_luma_note_error (const char *page, const GError *error)
++{
++  if (error && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    g_message ("Settings, %s: %s (%s %d)", page ? page : "no page", error->message, g_quark_to_string (error->domain), error->code);
++}
++
++void
++cc_luma_say_error (GtkWidget *where, const char *page, const GError *error)
++{
++  g_autofree char *said = cc_luma_error_said (page, error);
++  cc_luma_note_error (page, error);
++  if (said && where && gtk_widget_get_root (where)) luma_toast_show (where, said, "error");
++}
+diff --git a/shell/cc-luma-said.h b/shell/cc-luma-said.h
+new file mode 100644
+index 0000000..fa7300e
+--- /dev/null
++++ b/shell/cc-luma-said.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include <gtk/gtk.h>
++G_BEGIN_DECLS
++/* What a person reads when something they did didn't work: one plain, translated sentence.
++ * An error's own text is only used when it is one of the sentences listed in cc-luma-said.c;
++ * anything else (a service's text, a key, a page's name) goes to the journal, and the page's
++ * sentence is said instead. NULL: nothing to say (they called it off themselves). */
++char *cc_luma_error_said (const char *page, const GError *error);
++/* The only way an error becomes a toast in Settings. Call it for something the person did. */
++void cc_luma_say_error (GtkWidget *where, const char *page, const GError *error);
++/* For the journal alone. */
++void cc_luma_note_error (const char *page, const GError *error);
++G_END_DECLS
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index 61004ac..ff3d486 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -13,6 +13,7 @@
+ #include <act/act.h>
+ #include <unistd.h>
+ #include <luma-ui.h>
++#include <glib/gi18n.h>
+ 
+ struct _CcLumaShell
+ {
+@@ -30,6 +31,12 @@ struct _CcLumaShell
+   gpointer handler_data;
+   CcLumaViewListFunc list_handler;
+   gpointer list_data;
++  /* A search covers the page and isn't one: ending it shows what was behind, a navigation ends it. */
++  char *query;
++  const char *behind; /* the stack's child while results are shown (NULL: no results shown) */
++  CcLumaViewSearchFunc search_handler;
++  gpointer search_data;
++  AdwStatusPage *trouble; /* a page nothing could show, and a way to try again */
+ };
+ 
+ static void shell_iface_init (CcShellInterface *iface);
+@@ -114,17 +121,25 @@ view_page_changed (GtkWidget *view, const char *page, gpointer data)
+   set_page (CC_LUMA_SHELL (data), page);
+ }
+ 
+-/* The view asks before it draws a page: pages the live model can't draw yet
+- * go to their GNOME panel instead. */
++/* The view's rows ask here: the shell is the one owner of navigation, whoever asks (a row, the
++ * sidebar, the command line). What was asked for last is what is shown. */
+ static gboolean
+ view_route (GtkWidget *view, const char *page, gpointer data)
+ {
+-  CcLumaShell *self = data;
+-  if (cc_luma_live_page_ready (self->model, page)) return FALSE;
+-  cc_luma_shell_go (self, page);
++  cc_luma_shell_go (data, page);
+   return TRUE;
+ }
+ 
++/* Going somewhere ends a search, one still being typed included. */
++static void
++end_search (CcLumaShell *self)
++{
++  g_clear_pointer (&self->query, g_free);
++  self->behind = NULL;
++  if (self->view) cc_luma_view_end_search (self->view);
++  if (self->search_handler) self->search_handler (self->view, NULL, self->search_data);
++}
++
+ static gboolean show_panel (CcLumaShell *self, const char *panel, const char *page, GVariant *parameters, GError **error);
+ /* Live: an action Luma hasn't proven on a real system runs in the page's GNOME panel. */
+ static gboolean
+@@ -138,27 +153,35 @@ view_delegate (GtkWidget *view, const char *page, gpointer data)
+   return TRUE;
+ }
+ 
++static gboolean
++make_view (CcLumaShell *self, const char *page)
++{
++  g_autoptr (GError) error = NULL;
++  if (!cc_luma_live_page_ready (self->model, page)) return FALSE;
++  self->view = cc_luma_view_new (self->model, page, &error);
++  if (!self->view)
++    {
++      g_message ("Settings page %s: %s", page, error->message);
++      return FALSE;
++    }
++  cc_luma_view_set_page_handler (self->view, view_page_changed, self);
++  cc_luma_view_set_list_handler (self->view, self->list_handler, self->list_data);
++  cc_luma_view_set_router (self->view, view_route, self);
++  cc_luma_view_set_delegate (self->view, view_delegate, self);
++  gtk_widget_set_vexpand (self->view, TRUE);
++  gtk_stack_add_named (GTK_STACK (self->stack), self->view, "view");
++  return TRUE;
++}
++
+ static gboolean
+ show_view (CcLumaShell *self, const char *page)
+ {
+   if (!self->view)
+     {
+-      g_autoptr (GError) error = NULL;
+-      self->view = cc_luma_view_new (self->model, page, &error);
+-      if (!self->view)
+-        {
+-          g_warning ("Settings page %s: %s", page, error->message);
+-          return FALSE;
+-        }
+-      cc_luma_view_set_page_handler (self->view, view_page_changed, self);
+-      cc_luma_view_set_list_handler (self->view, self->list_handler, self->list_data);
+-      cc_luma_view_set_router (self->view, view_route, self);
+-      cc_luma_view_set_delegate (self->view, view_delegate, self);
+-      gtk_widget_set_vexpand (self->view, TRUE);
+-      gtk_stack_add_named (GTK_STACK (self->stack), self->view, "view");
++      if (!make_view (self, page)) return FALSE;
+     }
+-  else
+-    cc_luma_view_go (self->view, page);
++  else if (!cc_luma_view_go (self->view, page))
++    return FALSE;
+   gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "view");
+   set_page (self, page);
+   return TRUE;
+@@ -252,15 +275,47 @@ show_panel (CcLumaShell *self, const char *panel, const char *page, GVariant *pa
+   return TRUE;
+ }
+ 
++static void
++try_again (GtkButton *button, CcLumaShell *self)
++{
++  g_autofree char *page = g_strdup (self->page);
++  if (page) cc_luma_shell_go (self, page);
++}
++
++/* Nothing could show the page: it says so itself, and offers another try. */
++static void
++show_trouble (CcLumaShell *self, const char *page)
++{
++  if (!self->trouble)
++    {
++      GtkWidget *again = gtk_button_new_with_label (_("Try again"));
++      gtk_widget_add_css_class (again, "lumaui-text-button");
++      gtk_widget_add_css_class (again, "fill");
++      gtk_widget_set_halign (again, GTK_ALIGN_CENTER);
++      g_signal_connect_object (again, "clicked", G_CALLBACK (try_again), self, 0);
++      self->trouble = ADW_STATUS_PAGE (adw_status_page_new ());
++      luma_empty_state_configure (self->trouble, FALSE);
++      adw_status_page_set_description (self->trouble, _("It isn’t answering right now."));
++      adw_status_page_set_child (self->trouble, again);
++      gtk_stack_add_named (GTK_STACK (self->stack), GTK_WIDGET (self->trouble), "trouble");
++    }
++  adw_status_page_set_title (self->trouble, _(page_title (self, page, N_("Settings"))));
++  gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "trouble");
++  set_page (self, page);
++}
++
+ void
+ cc_luma_shell_go (CcLumaShell *self, const char *page)
+ {
+   g_autoptr (GError) error = NULL;
+   self->pinned = FALSE;
++  end_search (self);
+   if (cc_luma_live_page_ready (self->model, page) && show_view (self, page))
+     return;
+-  if (!show_panel (self, cc_luma_shell_panel_for_page (page), page, NULL, &error))
+-    g_warning ("%s", error->message);
++  if (show_panel (self, cc_luma_shell_panel_for_page (page), page, NULL, &error))
++    return;
++  g_message ("Settings: %s", error->message);
++  show_trouble (self, page);
+ }
+ 
+ static gboolean
+@@ -269,6 +324,7 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+   CcLumaShell *self = CC_LUMA_SHELL (shell);
+   const char *page = cc_luma_shell_page_for_panel (id);
+   gboolean has_parameters = parameters && g_variant_n_children (parameters) > 0;
++  end_search (self);
+   /* A LumaUI page under the panel, named after it: ('applications', ['overlay-apps']),
+    * as the Shell's links send it and `gnome-control-center applications overlay-apps`.
+    * Luma Connect Sync, as the Shell's links ask for it: ('users', ['sync']) opens
+@@ -367,6 +423,8 @@ cc_luma_shell_dispose (GObject *object)
+   g_clear_object (&self->model);
+   g_clear_pointer (&self->page, g_free);
+   g_clear_pointer (&self->panel_id, g_free);
++  g_clear_pointer (&self->query, g_free);
++  self->search_handler = NULL;
+   G_OBJECT_CLASS (cc_luma_shell_parent_class)->dispose (object);
+ }
+ 
+@@ -396,7 +454,7 @@ static void password_action (GSimpleAction *action, GVariant *parameter, gpointe
+   if (!self->view || !gtk_widget_get_root (self->view)) return;
+   ActUser *user = act_user_manager_get_user_by_id (act_user_manager_get_default (), getuid ());
+   if (!user || !act_user_is_loaded (user)) {
+-    luma_toast_show (self->view, "Your account is not available yet.", "error");
++    luma_toast_show (self->view, _("Your account isn’t ready yet. Try again in a moment."), "error");
+     return;
+   }
+   CcPasswordDialog *dialog = cc_password_dialog_new (user);
+@@ -413,7 +471,7 @@ static void fingerprint_action (GSimpleAction *action, GVariant *parameter, gpoi
+   CcFingerprintManager *manager = g_object_get_data (G_OBJECT (self->model), "luma-fingerprint-manager");
+   if (!manager)
+     {
+-      luma_toast_show (self->view, "Your account is not available yet.", "error");
++      luma_toast_show (self->view, _("Your account isn’t ready yet. Try again in a moment."), "error");
+       return;
+     }
+   CcFingerprintDialog *dialog = cc_fingerprint_dialog_new (manager);
+@@ -452,10 +510,21 @@ cc_luma_shell_init (CcLumaShell *self)
+ 
+ /* A page shown as its GNOME panel while its owners were still reporting
+  * becomes the LumaUI page once they have, unless the person went deeper. */
++static void run_search (CcLumaShell *self);
+ static void
+ model_changed (CcLumaShell *self)
+ {
+-  if (self->pinned || !self->page || g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (self->stack)), "panel") != 0)
++  /* Typed before any page could be drawn: the results come with the first that can. */
++  if (self->query && !self->behind) run_search (self);
++  const char *shown = gtk_stack_get_visible_child_name (GTK_STACK (self->stack));
++  if (self->pinned || !self->page) return;
++  if (g_strcmp0 (shown, "trouble") == 0 && cc_luma_live_page_ready (self->model, self->page))
++    {
++      g_autofree char *page = g_strdup (self->page);
++      show_view (self, page);
++      return;
++    }
++  if (g_strcmp0 (shown, "panel") != 0)
+     return;
+   if (adw_navigation_view_get_previous_page (ADW_NAVIGATION_VIEW (self->panels),
+         adw_navigation_view_get_visible_page (ADW_NAVIGATION_VIEW (self->panels))) != NULL)
+@@ -524,16 +593,49 @@ cc_luma_shell_set_list_handler (CcLumaShell *self, CcLumaViewListFunc handler, g
+   if (self->view) cc_luma_view_set_list_handler (self->view, handler, data);
+ }
+ 
++/* Search needs the LumaUI pages: without a view yet, one on any page that can be drawn. */
++static gboolean
++view_for_search (CcLumaShell *self)
++{
++  if (self->view) return TRUE;
++  JsonArray *pages = cc_luma_fixture_get_pages (self->model);
++  if (self->page && make_view (self, self->page)) return TRUE;
++  for (guint i = 0; pages && i < json_array_get_length (pages); i++)
++    if (make_view (self, json_object_get_string_member_with_default (json_array_get_object_element (pages, i), "id", ""))) return TRUE;
++  return FALSE;
++}
++
++static void
++run_search (CcLumaShell *self)
++{
++  if (!view_for_search (self)) return; /* model_changed tries again */
++  if (!self->behind) self->behind = g_intern_string (gtk_stack_get_visible_child_name (GTK_STACK (self->stack)));
++  cc_luma_view_set_search_handler (self->view, self->search_handler, self->search_data);
++  gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "view");
++  cc_luma_view_search (self->view, self->query);
++}
++
+ void
+-cc_luma_shell_search (CcLumaShell *self, const char *text, CcLumaViewSearchFunc handler, gpointer data)
++cc_luma_shell_set_search_handler (CcLumaShell *self, CcLumaViewSearchFunc handler, gpointer data)
+ {
+-  if (!self->view)
++  self->search_handler = handler;
++  self->search_data = data;
++}
++
++void
++cc_luma_shell_search (CcLumaShell *self, const char *text)
++{
++  g_free (self->query);
++  self->query = text && *text ? g_strdup (text) : NULL;
++  if (self->query) { run_search (self); return; }
++  const char *behind = self->behind;
++  self->behind = NULL;
++  if (behind)
+     {
+-      /* Search needs the LumaUI pages; start them on the page shown if it can be drawn. */
+-      if (!self->page || !cc_luma_live_page_ready (self->model, self->page) || !show_view (self, self->page))
+-        return;
++      cc_luma_view_search (self->view, NULL);
++      gtk_stack_set_visible_child_name (GTK_STACK (self->stack), behind);
++      /* Its owners may have reported meanwhile. */
++      model_changed (self);
+     }
+-  cc_luma_view_set_search_handler (self->view, handler, data);
+-  gtk_stack_set_visible_child_name (GTK_STACK (self->stack), "view");
+-  cc_luma_view_search (self->view, text);
++  else if (self->search_handler) self->search_handler (self->view, NULL, self->search_data);
+ }
+diff --git a/shell/cc-luma-shell.h b/shell/cc-luma-shell.h
+index 4d59a2d..0e40c60 100644
+--- a/shell/cc-luma-shell.h
++++ b/shell/cc-luma-shell.h
+@@ -25,6 +25,8 @@ void cc_luma_shell_set_list_handler (CcLumaShell *self, CcLumaViewListFunc handl
+ /* GNOME panel ids (command line, other panels) to pages and back. */
+ const char *cc_luma_shell_page_for_panel (const char *panel);
+ const char *cc_luma_shell_panel_for_page (const char *page);
+-/* Search rows across the LumaUI pages; handler gets the sidebar's counts. */
+-void cc_luma_shell_search (CcLumaShell *self, const char *text, CcLumaViewSearchFunc handler, gpointer data);
++/* Search rows across the LumaUI pages; the handler gets the sidebar's counts, and NULL when a search
++ * ends: the text was emptied, or a page was asked for. */
++void cc_luma_shell_set_search_handler (CcLumaShell *self, CcLumaViewSearchFunc handler, gpointer data);
++void cc_luma_shell_search (CcLumaShell *self, const char *text);
+ G_END_DECLS
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+index c004d5a..4903ccb 100644
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-view-private.h"
++#include "cc-luma-said.h"
+ #include "cc-luma-rows.h"
+ #include "cc-luma-bluetooth.h"
+ #include <glib/gi18n.h>
+@@ -117,7 +118,7 @@ static void bluetooth_on (GtkButton *button, View *v)
+ {
+   g_autoptr (GError) error = NULL;
+   if (!cc_luma_fixture_set_flag (v->model, "bt", TRUE, &error))
+-    { luma_toast_show (v->root, error->message, "error"); return; }
++    { cc_luma_say_error (v->root, v->page, error); return; }
+   cc_luma_view_bluetooth_start (v); cc_luma_view_queue_refresh (v);
+ }
+ static void device_connection (GtkButton *button, View *v)
+@@ -126,7 +127,7 @@ static void device_connection (GtkButton *button, View *v)
+   gboolean active = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "cf-connected"));
+   g_autoptr (GError) error = NULL;
+   if (cc_luma_bluetooth_connect (v->model, id, !active, &error)) cc_luma_view_queue_refresh (v);
+-  else luma_toast_show (v->root, error->message, "error");
++  else cc_luma_say_error (v->root, v->page, error);
+ }
+ static gboolean device_paired (gpointer data)
+ {
+@@ -141,7 +142,7 @@ static gboolean device_paired (gpointer data)
+       if (g_strcmp0 (json_object_get_string_member (d, "id"), v->pairing) == 0)
+         device_name = g_strdup (json_object_get_string_member (d, "n"));
+     }
+-  if (!cc_luma_bluetooth_pair (v->model, v->pairing, &error)) luma_toast_show (v->root, error->message, "error");
++  if (!cc_luma_bluetooth_pair (v->model, v->pairing, &error)) cc_luma_say_error (v->root, v->page, error);
+   else
+     {
+       v->near_count = v->near_count ? v->near_count - 1 : 0;
+@@ -163,7 +164,7 @@ static void pair_device (LumaDetailsItem *item, GtkWidget *root)
+       g_free (v->pairing);
+       v->pairing = g_strdup (g_object_get_data (G_OBJECT (item), "cf-device"));
+       if (!cc_luma_bluetooth_pair (v->model, v->pairing, &error))
+-        { luma_toast_show (root, error->message, "error"); g_clear_pointer (&v->pairing, g_free); }
++        { cc_luma_say_error (root, v->page, error); g_clear_pointer (&v->pairing, g_free); }
+       cc_luma_view_queue_refresh (v);
+       return;
+     }
+@@ -176,7 +177,7 @@ static void pair_answer (GtkButton *button, View *v, const char *command)
+ {
+   g_autoptr (JsonNode) id = json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (button), "cf-device"));
+   g_autoptr (GError) error = NULL;
+-  if (!cc_luma_fixture_write (v->model, command, id, &error)) luma_toast_show (v->root, error->message, "error");
++  if (!cc_luma_fixture_write (v->model, command, id, &error)) cc_luma_say_error (v->root, v->page, error);
+   cc_luma_view_queue_refresh (v);
+ }
+ static void pair_confirm (GtkButton *button, View *v) { pair_answer (button, v, "CFNEAR.confirm"); }
+@@ -193,7 +194,7 @@ static void device_undone (LumaToast *toast, GtkWidget *root)
+   if (!v || !undo) return;
+   if (cc_luma_bluetooth_undo (undo, &error))
+     { cc_luma_view_queue_refresh (v); luma_toast_show (root, "Device restored", "undone"); } /* i18n: ignore */
+-  else luma_toast_show (root, error->message, "error");
++  else cc_luma_say_error (root, v->page, error);
+ }
+ static void device_forgotten (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+ {
+@@ -201,7 +202,7 @@ static void device_forgotten (LumaDestructiveDialog *dialog, gboolean checked, G
+   if (!v) return;
+   g_autoptr (GError) error = NULL;
+   CcLumaBluetoothUndo *undo = cc_luma_bluetooth_forget (v->model, g_object_get_data (G_OBJECT (dialog), "cf-device"), &error);
+-  if (!undo) { luma_toast_show (root, error->message, "error"); return; }
++  if (!undo) { cc_luma_say_error (root, v->page, error); return; }
+   cc_luma_view_queue_refresh (v);
+   if (cc_luma_fixture_is_live (v->model))
+     { cc_luma_bluetooth_undo_free (undo); return; } /* actual owner readback removes the row */
+diff --git a/shell/cc-luma-view-discovery.c b/shell/cc-luma-view-discovery.c
+index 633c905..36ece23 100644
+--- a/shell/cc-luma-view-discovery.c
++++ b/shell/cc-luma-view-discovery.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
++#include "cc-luma-said.h"
+ #include "cc-luma-discovery.h"
+ #include "cc-luma-search-locations.h"
+ #include <glib/gi18n.h>
+@@ -251,7 +252,7 @@ static void provider_dropped (GSimpleAction *action, GVariant *parameter, GtkWid
+   g_variant_get (parameter, "(&su)", &id, &target);
+   g_autoptr (GError) error = NULL;
+   if (cc_luma_search_move_app (v->model, id, target, &error)) cc_luma_view_queue_refresh (v);
+-  else luma_toast_show (root, error->message, "error");
++  else cc_luma_say_error (root, v->page, error);
+ }
+ static GdkContentProvider *provider_dragged (GtkDragSource *source, double x, double y, gpointer unused)
+ {
+@@ -367,6 +368,13 @@ gboolean cc_luma_view_bind_search_locations (GtkWidget *root, GSettings *setting
+   cc_luma_view_queue_refresh (v);
+   return TRUE;
+ }
++/* The folder index belongs to the page "Folders to search" while it is shown. */
++void cc_luma_view_unbind_search_locations (View *v)
++{
++  if (v->search_signal && g_signal_handler_is_connected (v->search_locations, v->search_signal)) g_signal_handler_disconnect (v->search_locations, v->search_signal);
++  v->search_signal = 0;
++  g_clear_object (&v->search_locations);
++}
+ typedef struct { GWeakRef root; GFile *folder; GCancellable *cancel; } FolderWrite;
+ static void folder_written (GObject *source, GAsyncResult *result, gpointer data)
+ {
+@@ -470,7 +478,8 @@ static void place_toggled (GtkSwitch *button, GParamSpec *spec, GtkWidget *root)
+ }
+ void cc_luma_view_search_places_render (View *v)
+ {
+-  if (cc_luma_fixture_is_live (v->model) && !v->search_locations) {
++  /* Not for a search's results, which draw every page: its switches write through the model. */
++  if (cc_luma_fixture_is_live (v->model) && !v->search_locations && !(v->query && *v->query)) {
+     g_autoptr (GError) error = NULL;
+     g_autoptr (GSettings) settings = cc_luma_search_locations_new (&error);
+     g_autofree char *backup = g_build_filename (g_get_user_data_dir (), "luma", "settings", "backups", NULL);
+diff --git a/shell/cc-luma-view-image.c b/shell/cc-luma-view-image.c
+index 032a86b..fd8be51 100644
+--- a/shell/cc-luma-view-image.c
++++ b/shell/cc-luma-view-image.c
+@@ -155,7 +155,7 @@ static void image_decoded (GdkPixbuf *image, const GError *error, gpointer data)
+     {
+       if (picture && v->generation == job->generation &&
+           !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-        cc_luma_view_report_error (v, error);
++        cc_luma_view_note_error (v, error);
+       return;
+     }
+   g_autoptr (GdkTexture) texture = gdk_texture_new_for_pixbuf (image);
+@@ -195,7 +195,7 @@ GtkWidget *cc_luma_view_image (View *v, const char *asset, int width, int height
+   if (!job->path)
+     {
+       image_job_free (job);
+-      cc_luma_view_report_error (v, error);
++      cc_luma_view_note_error (v, error);
+       return picture;
+     }
+   job->application = g_str_has_suffix (job->path, ".svg");
+diff --git a/shell/cc-luma-view-live-lock.c b/shell/cc-luma-view-live-lock.c
+index 66e3964..44fa576 100644
+--- a/shell/cc-luma-view-live-lock.c
++++ b/shell/cc-luma-view-live-lock.c
+@@ -160,7 +160,7 @@ void cc_luma_live_lock_render (View *v)
+       !g_variant_lookup (notifications, "show-in-lock-screen", "b", &self->notifications)) {
+     g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+       "Native Screen lock preferences have missing or incompatible fields"); /* i18n: ignore */
+-    cc_luma_view_header (v, _("Screen lock"), error->message, NULL); cc_luma_view_report_error (v, error); return;
++    cc_luma_view_header (v, _("Screen lock"), _("Screen lock can’t be changed right now"), NULL); cc_luma_view_report_error (v, error); return;
+   }
+   self->ready = TRUE; g_free (self->blank); g_free (self->delay);
+   self->blank = self->idle_seconds % 60 ? g_strdup_printf ("native:%u", self->idle_seconds) : g_strdup_printf ("%u", self->idle_seconds / 60);
+diff --git a/shell/cc-luma-view-live-permission.c b/shell/cc-luma-view-live-permission.c
+index 83976a0..f795f8d 100644
+--- a/shell/cc-luma-view-live-permission.c
++++ b/shell/cc-luma-view-live-permission.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
++#include "cc-luma-said.h"
+ #include "cc-luma-permissions.h"
+ #include "cc-luma-applications.h"
+ #include <glib/gi18n.h>
+@@ -67,7 +68,7 @@ static void read_finished (GObject *source, GAsyncResult *result, gpointer data)
+     CcLumaLivePermission *self = v->live_permission; self->read_done = TRUE;
+     g_clear_pointer (&self->snapshot, g_variant_unref); g_clear_pointer (&self->read_error, g_free);
+     if (snapshot) self->snapshot = g_variant_ref (snapshot);
+-    else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) self->read_error = g_strdup (error->message);
++    else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) { cc_luma_note_error (v->page, error); self->read_error = g_strdup (_("The permission service isn’t available")); }
+     cc_luma_view_queue_refresh (v);
+   }
+   job_free (job);
+@@ -118,7 +119,7 @@ static void bus_finished (GObject *source, GAsyncResult *result, gpointer data)
+     CcLumaLivePermission *self = v->live_permission;
+     if (self->bus_timeout) { g_source_remove (self->bus_timeout); self->bus_timeout = 0; }
+     if (connection && !g_cancellable_is_cancelled (self->lifetime)) { self->connection = g_object_ref (connection); connected (v); }
+-    else { self->read_done = TRUE; self->read_error = g_strdup (error ? error->message : _("Permission bus connection timed out")); cc_luma_view_queue_refresh (v); }
++    else { self->read_done = TRUE; cc_luma_note_error (v->page, error); self->read_error = g_strdup (_("The permission service isn’t available")); cc_luma_view_queue_refresh (v); }
+   }
+   job_free (job);
+ }
+@@ -229,7 +230,7 @@ void cc_luma_live_permission_render (View *v)
+     if (!values) cc_luma_view_header (v, title, _("Loading…"), NULL);
+     else {
+       g_autoptr(GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Native permission preference has a missing or incompatible field"); /* i18n: ignore */
+-      cc_luma_view_header (v, title, error->message, NULL); cc_luma_view_report_error (v, error);
++      cc_luma_view_header (v, title, _("The permission service isn’t available"), NULL); cc_luma_view_report_error (v, error);
+     }
+     return;
+   }
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index 7fd729c..7c48c73 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -61,6 +61,7 @@ typedef struct {
+   GHashTable *drafts;
+   char *focus_key;
+   gboolean rendering;
++  gint64 page_since; /* when this page was opened: a later answer to an earlier change isn't for it */
+   /* The page last drawn and where it was scrolled, so a redraw of the same page keeps its place. */
+   char *drawn_page;
+   double keep_scroll;
+@@ -134,7 +135,11 @@ GtkWidget *cc_luma_view_wallpaper (View *v, int width, int height);
+ typedef void (*CcLumaDecoded) (GdkPixbuf *image, const GError *error, gpointer data);
+ void cc_luma_decode_image (const char *path, int width, int height, CcLumaDecoded done,
+                            gpointer data, GDestroyNotify destroy);
++/* Something the person did failed: said in a toast (cc-luma-said.h). */
+ void cc_luma_view_report_error (View *v, const GError *error);
++/* Anything else that failed: the journal only. */
++void cc_luma_view_note_error (View *v, const GError *error);
++void cc_luma_view_unbind_search_locations (View *v);
+ 
+ GtkWidget *cc_luma_view_toggle (View *v, const char *key, const char *name, const char *accessible);
+ gboolean cc_luma_view_windows_sync (View *v);
+diff --git a/shell/cc-luma-view-tv.c b/shell/cc-luma-view-tv.c
+index db16bd5..2e586cb 100644
+--- a/shell/cc-luma-view-tv.c
++++ b/shell/cc-luma-view-tv.c
+@@ -7,6 +7,7 @@
+ #include <gio/gdesktopappinfo.h>
+ #include <math.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ gboolean cc_luma_view_tv_page (const char *page)
+ {
+@@ -115,7 +116,7 @@ static void leave_tv_done (GObject *source, GAsyncResult *result, gpointer data)
+   if (!reply)
+     {
+       g_warning ("TV Mode: SetPosture: %s", error->message);
+-      luma_toast_show (root, "Couldn’t turn off TV Mode", "error");
++      luma_toast_show (root, _("Couldn’t turn off TV Mode. Try again."), "error");
+     }
+ }
+ 
+@@ -126,7 +127,7 @@ static void leave_tv (GtkButton *button, View *v)
+   g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+   if (!bus)
+     {
+-      luma_toast_show (v->root, "Couldn’t turn off TV Mode", "error");
++      luma_toast_show (v->root, _("Couldn’t turn off TV Mode. Try again."), "error");
+       return;
+     }
+   g_dbus_connection_call (bus, SHELL_STATE, "/org/project_luma/ShellState1", SHELL_STATE, "SetPosture",
+@@ -158,7 +159,7 @@ static void open_connect (GtkButton *button, View *v)
+   g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new ("org.projectluma.Connect.desktop");
+   g_autoptr (GError) error = NULL;
+   if (!app || !g_app_info_launch (G_APP_INFO (app), NULL, NULL, &error))
+-    luma_toast_show (v->root, "Luma Connect isn’t installed", "error");
++    luma_toast_show (v->root, _("Luma Connect isn’t installed"), "error");
+ }
+ 
+ /* Signing in from the TV itself, later: a QR code here that a phone (or another Luma device)
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 557a9eb..09420a8 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-view-private.h"
+ #include "cc-luma-rows.h"
++#include "cc-luma-said.h"
+ #include "cc-luma-bluetooth.h"
+ #include "cc-luma-desktop.h"
+ #include "cc-luma-discovery.h"
+@@ -108,39 +109,37 @@ static gboolean page_supported (const char *page)
+     if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
+   return FALSE;
+ }
+-static void go_to (GtkWidget *root, const char *target)
++/* A page this view can't draw is refused with an error for the journal, never a toast: whoever
++ * asked (the shell) shows the page another way. */
++static gboolean draw_page (View *v, const char *target)
+ {
+-  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+-  if (!v) return;
+-  if (v->router && v->router (v->root, target, v->router_data)) return;
+-  if (v->live_lock || v->live_permission) {
+-    if (!g_str_equal (target, v->page)) {
+-      g_autoptr(GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Live Settings backend is not connected for page: %s", target); /* i18n: ignore */
+-      cc_luma_view_report_error (v, error);
+-    }
+-    return;
+-  }
+-  if (v->search_locations && !g_str_equal (target, "search-places")) {
+-    g_autoptr(GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-      "Live Settings backend is not connected for page: %s", target); /* i18n: ignore */
+-    cc_luma_view_report_error (v, error);
+-    return;
+-  }
+-  if (!page_supported (target))
+-    {
+-      g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+-        "Settings page is not ported yet: %s", target); /* i18n: ignore */
+-      cc_luma_view_report_error (v, error);
+-      return;
+-    }
+-  if (!page_valid (v->model, target)) {
+-    g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", target); /* i18n: ignore */
+-    cc_luma_view_report_error (v, error); return;
+-  }
++  g_autoptr (GError) error = NULL;
++  if ((v->live_lock || v->live_permission) && !g_str_equal (target, v->page))
++    g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This view shows one page, not %s", target); /* i18n: ignore */
++  else if (v->live_lock || v->live_permission)
++    return TRUE;
++  else if (!page_supported (target))
++    g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Settings page is not ported yet: %s", target); /* i18n: ignore */
++  else if (!page_valid (v->model, target))
++    g_set_error (&error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid Settings data for page: %s", target); /* i18n: ignore */
++  if (error) { cc_luma_view_note_error (v, error); return FALSE; }
++  if (!g_str_equal (target, "search-places")) cc_luma_view_unbind_search_locations (v);
++  if (!g_str_equal (target, v->page)) v->page_since = g_get_monotonic_time ();
+   g_free (v->page);
+   v->page = g_strdup (target);
+   render (v);
+   if (v->page_handler) v->page_handler (v->root, v->page, v->page_data);
++  return TRUE;
++}
++/* Navigation has one owner. With a router (the shell) every request goes to it, and it decides what
++ * is shown; a view on its own draws the page itself. */
++static void go_to (GtkWidget *root, const char *target)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (!v || !target) return;
++  g_autofree char *page = g_strdup (target); /* the button that holds it goes with the page */
++  if (v->router && v->router (v->root, page, v->router_data)) return;
++  draw_page (v, page);
+ }
+ static void navigate (GtkButton *button, GtkWidget *root)
+ {
+@@ -470,7 +469,7 @@ static void forget_undone (LumaToast *toast, GtkWidget *root)
+   if (!v || !undo) return;
+   if (cc_luma_network_undo_restore (undo, &error))
+     { cc_luma_view_queue_refresh (v); luma_toast_show (root, _("Network restored"), "undone"); }
+-  else luma_toast_show (root, error->message, "error");
++  else cc_luma_say_error (root, v->page, error);
+ }
+ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
+ {
+@@ -482,7 +481,7 @@ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, G
+     {
+       /* The saved connection and its password are deleted: no undo. */
+       if (!cc_luma_fixture_forget_network (v->model, name, &error))
+-        { luma_toast_show (v->root, error->message, "error"); return; }
++        { cc_luma_say_error (v->root, v->page, error); return; }
+       if (g_str_equal (v->page, "wifi-net")) { g_free (v->page); v->page = g_strdup ("wifi"); }
+       cc_luma_view_queue_refresh (v);
+       /* The native owner publishes success only after Delete completes. */
+@@ -490,7 +489,7 @@ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, G
+     }
+   CcLumaNetworkUndo *undo = cc_luma_fixture_forget_with_undo (v->model, name, &error);
+   if (!undo)
+-    { luma_toast_show (v->root, error->message, "error"); return; }
++    { cc_luma_say_error (v->root, v->page, error); return; }
+   if (g_str_equal (v->page, "wifi-net"))
+     { g_free (v->page); v->page = g_strdup ("wifi"); }
+   cc_luma_view_queue_refresh (v);
+@@ -599,7 +598,7 @@ static gboolean live_join (View *v, const char *name, const char *password, gboo
+   json_builder_end_object (b);
+   g_autoptr (JsonNode) value = json_builder_get_root (b);
+   if (cc_luma_fixture_write (v->model, "CFNETS.join", value, &error)) return TRUE;
+-  luma_toast_show (v->root, error->message, "error");
++  cc_luma_say_error (v->root, v->page, error);
+   return FALSE;
+ }
+ static void hidden_joined (LumaBarItem *action, GtkWidget *root)
+@@ -652,7 +651,7 @@ static void share_clicked (GtkButton *button, View *v)
+     { luma_toast_show (v->root, _("This network’s password isn’t available to share"), "error"); return; }
+   g_autoptr (GInputStream) stream = g_memory_input_stream_new_from_data (svg, strlen (svg), NULL);
+   g_autoptr (GdkPixbuf) pixbuf = gdk_pixbuf_new_from_stream_at_scale (stream, 180, 180, TRUE, NULL, &error);
+-  if (!pixbuf) { luma_toast_show (v->root, error->message, "error"); return; }
++  if (!pixbuf) { cc_luma_say_error (v->root, v->page, error); return; }
+   g_autofree char *title = g_strdup_printf (_("Join %s"), name);
+   LumaActionEditor *editor = new_editor (v, title, "qr-code", _("Point a phone’s camera at the code."), NULL);
+   /* v70 .cflacb + .cfqrw.big: the code, 20 below it the words. */
+@@ -740,7 +739,7 @@ static gboolean connected (gpointer data)
+   g_autoptr (GError) error = NULL;
+   v->connection = 0;
+   if (cc_luma_view_flag (v, "wifi") && !cc_luma_fixture_connect_network (v->model, v->connecting, &error))
+-    luma_toast_show (v->root, error->message, "error");
++    cc_luma_say_error (v->root, v->page, error);
+   g_clear_pointer (&v->connecting, g_free);
+   cc_luma_view_queue_refresh (v);
+   return G_SOURCE_REMOVE;
+@@ -818,7 +817,7 @@ static void wifi_on (GtkButton *button, View *v)
+ {
+   g_autoptr (GError) error = NULL;
+   if (cc_luma_fixture_set_flag (v->model, "wifi", TRUE, &error)) cc_luma_view_queue_refresh (v);
+-  else luma_toast_show (v->root, error->message, "error");
++  else cc_luma_say_error (v->root, v->page, error);
+ }
+ static const char *const signal_names[] = { N_("Weak signal"), N_("Fair signal"), N_("Good signal"), N_("Excellent signal") };
+ /* v70 cfBars: four rising bars, the lit ones ink. */
+@@ -1009,7 +1008,7 @@ static void wifi_disconnected (GtkButton *button, View *v)
+   g_autoptr (GError) error = NULL;
+   g_autoptr (JsonNode) value = json_node_init_boolean (json_node_alloc (), TRUE);
+   if (!cc_luma_fixture_write (v->model, "CFNETS.disconnect", value, &error))
+-    luma_toast_show (v->root, error->message, "error");
++    cc_luma_say_error (v->root, v->page, error);
+ }
+ /* A join's outcome, once: refused reopens the row's password field with what was tried, selected;
+  * connected says so. In TV posture each is the shared toast (the TV has no notice row to read). */
+@@ -1960,7 +1959,11 @@ static void live_write_error (CcLumaFixture *model, const GError *error, GtkWidg
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v) return;
+-  cc_luma_view_report_error (v, error);
++  /* The answer to a change made here is said. A late one, for a page the person has left, or one
++   * nobody made is not. */
++  if (cc_luma_fixture_last_write (model) >= v->page_since && cc_luma_fixture_last_write (model) > 0)
++    cc_luma_view_report_error (v, error);
++  else cc_luma_note_error (v->page, error);
+   cc_luma_view_queue_refresh (v);
+ }
+ 
+@@ -2053,9 +2056,17 @@ const GError *cc_luma_view_get_error (GtkWidget *root)
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   return v->image_error;
+ }
++void cc_luma_view_note_error (View *v, const GError *error)
++{
++  cc_luma_note_error (v->page, error);
++  g_clear_error (&v->image_error);
++  v->image_error = g_error_copy (error);
++  if (v->error_handler && !v->live_lock && !v->live_permission) v->error_handler (v->root, v->image_error, v->error_data);
++}
+ void cc_luma_view_report_error (View *v, const GError *error)
+ {
+-  g_debug ("%s: %s", v->page, error ? error->message : "(no error)");
++  /* Found while drawing: nobody asked for anything. */
++  if (v->rendering) { cc_luma_view_note_error (v, error); return; }
+   if (error && error->domain == CC_LUMA_WRITE_DELEGATED)
+     {
+       cc_luma_view_queue_refresh (v); /* put the control back */
+@@ -2066,7 +2077,7 @@ void cc_luma_view_report_error (View *v, const GError *error)
+                          _("This change is not supported yet.")) : g_error_copy (error);
+   if (v->error_handler) v->error_handler (v->root, v->image_error, v->error_data);
+   else if ((cc_luma_fixture_is_live (v->model) || v->live_lock || v->live_permission) && gtk_widget_get_root (v->root))
+-    luma_toast_show (v->root, v->image_error->message, "error");
++    cc_luma_say_error (v->root, v->page, v->image_error);
+ }
+ 
+ void cc_luma_view_set_page_handler (GtkWidget *root, CcLumaViewPageFunc handler, gpointer data)
+@@ -2075,9 +2086,20 @@ void cc_luma_view_set_page_handler (GtkWidget *root, CcLumaViewPageFunc handler,
+   v->page_handler = handler;
+   v->page_data = data;
+ }
+-void cc_luma_view_go (GtkWidget *root, const char *page)
++gboolean cc_luma_view_go (GtkWidget *root, const char *page)
+ {
+-  go_to (root, page);
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  g_autofree char *target = g_strdup (page);
++  if (!v) return FALSE;
++  cc_luma_view_end_search (root);
++  return draw_page (v, target);
++}
++void cc_luma_view_end_search (GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (!v || !v->query) return;
++  g_clear_pointer (&v->query, g_free);
++  g_hash_table_remove_all (v->search_counts);
+ }
+ const char *cc_luma_view_get_page (GtkWidget *root)
+ {
+@@ -2192,8 +2214,12 @@ static void crumb_clicked (GtkButton *button, GtkWidget *root)
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   const char *target = g_object_get_data (G_OBJECT (button), "cf-target");
+   if (!v || !target) return;
+-  g_clear_pointer (&v->query, g_free);
+-  if (v->search_handler) v->search_handler (v->root, NULL, v->search_data);
++  /* The shell ends the search with the navigation, as from the sidebar. */
++  if (!v->router)
++    {
++      g_clear_pointer (&v->query, g_free);
++      if (v->search_handler) v->search_handler (v->root, NULL, v->search_data);
++    }
+   go_to (root, target);
+ }
+ static void search_render (View *v)
+diff --git a/shell/cc-luma-view.h b/shell/cc-luma-view.h
+index 11823b2..bec7929 100644
+--- a/shell/cc-luma-view.h
++++ b/shell/cc-luma-view.h
+@@ -19,7 +19,8 @@ const GError *cc_luma_view_get_error (GtkWidget *view);
+ /* The window's sidebar follows the page the view shows. */
+ typedef void (*CcLumaViewPageFunc) (GtkWidget *view, const char *page, gpointer data);
+ void cc_luma_view_set_page_handler (GtkWidget *view, CcLumaViewPageFunc handler, gpointer data);
+-void cc_luma_view_go (GtkWidget *view, const char *page);
++/* Draws the page and ends a search; FALSE when this view can't draw it. The shell's: rows ask the router. */
++gboolean cc_luma_view_go (GtkWidget *view, const char *page);
+ const char *cc_luma_view_get_page (GtkWidget *view);
+ /* Draw the page again (the posture changed under it). */
+ void cc_luma_view_refresh (GtkWidget *view);
+@@ -54,6 +55,8 @@ GtkWidget *cc_luma_view_new_native_permission (CcLumaPermission kind, GError **e
+  * top-level page's hit count (NULL when not searching) for the sidebar. */
+ typedef void (*CcLumaViewSearchFunc) (GtkWidget *view, GHashTable *counts, gpointer data);
+ void cc_luma_view_search (GtkWidget *view, const char *query);
++/* Forgets the query without drawing: something else is shown next. */
++void cc_luma_view_end_search (GtkWidget *view);
+ void cc_luma_view_set_search_handler (GtkWidget *view, CcLumaViewSearchFunc handler, gpointer data);
+ /* v71 phone: the page's title island. The handler hears of the island once it is made (island set,
+  * back FALSE: the frame floats it and lets it lead its list), and when its ‹ on a top-level page asks
+diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
+index 88e4500..636375c 100644
+--- a/shell/cc-luma-window.c
++++ b/shell/cc-luma-window.c
+@@ -73,6 +73,10 @@ typedef struct {
+   CcLumaFixture *model;
+   GtkWidget *shell;
+   GtkWidget *account;
++  char *query;            /* what the results are for ("" for none) */
++  gpointer clicked;       /* the row just opened by being selected, until... */
++  guint click;            /* ...the click's second signal has passed */
++  gboolean counted;       /* the destinations show a search's hits */
+   GtkWidget *foot;
+   GtkWidget *search_center;
+   LumaBarItem *search_item;
+@@ -96,11 +100,13 @@ typedef struct {
+ static void frame_free (Frame *f)
+ {
+   g_clear_handle_id (&f->fit_source, g_source_remove);
++  g_clear_handle_id (&f->click, g_source_remove);
+   g_clear_weak_pointer (&f->window);
+   g_clear_object (&f->model);
+   g_clear_object (&f->search_item);
+   g_free (f->shown);
+   g_free (f->hardware);
++  g_free (f->query);
+   g_hash_table_unref (f->rows);
+   g_clear_pointer (&f->groups, json_array_unref);
+   g_free (f);
+@@ -279,6 +285,20 @@ static void refresh_meta (GtkWidget *shell)
+   if (f && cc_luma_shell_get_page (CC_LUMA_SHELL (shell))) follow_page (CC_LUMA_SHELL (shell), cc_luma_shell_get_page (CC_LUMA_SHELL (shell)), f);
+ }
+ 
++static void list_showing (LumaListFirst *stack, const char *which, Frame *f);
++/* The search is over: its field is empty too, and what was still being typed starts no new one. */
++static void search_over (Frame *f)
++{
++  GtkWidget *entry = f->foot ? luma_sidebar_foot_get_entry (LUMA_SIDEBAR_FOOT (f->foot)) : NULL;
++  g_free (f->query); f->query = g_strdup ("");
++  if (entry && *gtk_editable_get_text (GTK_EDITABLE (entry))) gtk_editable_set_text (GTK_EDITABLE (entry), "");
++  if (f->search_item && *luma_bar_item_search_get_text (f->search_item))
++    {
++      luma_bar_item_search_set_text (f->search_item, "");
++      list_showing (LUMA_LIST_FIRST (f->stack), luma_list_first_get_showing (LUMA_LIST_FIRST (f->stack)), f);
++    }
++}
++
+ /* While searching, each destination shows its hit count and the rest dim (v70 cfSide). */
+ static void search_counts (GtkWidget *view, GHashTable *counts, gpointer data)
+ {
+@@ -287,6 +307,9 @@ static void search_counts (GtkWidget *view, GHashTable *counts, gpointer data)
+   gpointer id, row;
+   if (!counts)
+     {
++      search_over (f);
++      if (!f->counted) return;
++      f->counted = FALSE;
+       g_hash_table_iter_init (&iter, f->rows);
+       while (g_hash_table_iter_next (&iter, &id, &row))
+         {
+@@ -296,7 +319,7 @@ static void search_counts (GtkWidget *view, GHashTable *counts, gpointer data)
+       follow_page (CC_LUMA_SHELL (f->shell), cc_luma_shell_get_page (CC_LUMA_SHELL (f->shell)), f);
+       return;
+     }
+-  f->following = TRUE;
++  f->counted = f->following = TRUE;
+   gtk_list_box_unselect_all (f->list);
+   luma_account_card_set_selected (LUMA_ACCOUNT_CARD (f->account), FALSE);
+   g_hash_table_iter_init (&iter, f->rows);
+@@ -313,7 +336,10 @@ static void search_counts (GtkWidget *view, GHashTable *counts, gpointer data)
+ 
+ static void search_changed (GtkWidget *foot, const char *text, Frame *f)
+ {
+-  cc_luma_shell_search (CC_LUMA_SHELL (f->shell), text, search_counts, f);
++  /* Said again (the field emptied by a navigation, or by hand after one): nothing new to look for. */
++  if (g_strcmp0 (text ? text : "", f->query) == 0) return;
++  g_free (f->query); f->query = g_strdup (text ? text : "");
++  cc_luma_shell_search (CC_LUMA_SHELL (f->shell), text);
+   if (f->stack && f->search_item)
+     {
+       /* Each keystroke lands here; only a change of side moves the stack (and re-emits "showing"). */
+@@ -340,15 +366,31 @@ static void list_showing (LumaListFirst *stack, const char *which, Frame *f)
+   else luma_action_center_hide_bar (LUMA_ACTION_CENTER (f->search_center));
+ }
+ 
+-static void row_activated (GtkListBox *list, GtkListBoxRow *row, Frame *f)
++static void clicked_once (gpointer data)
++{
++  Frame *f = data;
++  f->click = 0;
++  f->clicked = NULL;
++}
++
++static void open_row (GtkListBoxRow *row, Frame *f)
+ {
+   const char *id = g_object_get_data (G_OBJECT (row), "cf-page");
+   if (!f->following && id) cc_luma_shell_go (CC_LUMA_SHELL (f->shell), id);
+ }
+ 
++/* A click selects its row and then activates it, a key only selects: either way one navigation. */
++static void row_activated (GtkListBox *list, GtkListBoxRow *row, Frame *f)
++{
++  if (row != f->clicked) open_row (row, f);
++}
++
+ static void row_selected (GtkListBox *list, GtkListBoxRow *row, Frame *f)
+ {
+-  if (!f->following && row) row_activated (list, row, f);
++  if (f->following || !row) return;
++  f->clicked = row; /* compared, never followed */
++  if (!f->click) f->click = g_idle_add_once (clicked_once, f);
++  open_row (row, f);
+ }
+ 
+ static void account_clicked (GtkButton *button, Frame *f)
+@@ -563,6 +605,7 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
+   f->model = model ? g_object_ref (model) : NULL;
+   f->shell = cc_luma_shell_new (model, view);
+   f->rows = g_hash_table_new (g_str_hash, g_str_equal);
++  f->query = g_strdup ("");
+   gtk_window_set_title (GTK_WINDOW (window), _("Settings"));
+   gtk_widget_set_name (window, "cf-window");
+   luma_application_window_set_identity (LUMA_APPLICATION_WINDOW (window), _("Settings"), NULL, "org.gnome.Settings");
+@@ -663,6 +706,7 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
+   if (model)
+     g_signal_connect_object (model, "changed", G_CALLBACK (refresh_meta), f->shell, G_CONNECT_SWAPPED);
+   cc_luma_shell_set_page_handler (CC_LUMA_SHELL (f->shell), follow_page, f);
++  cc_luma_shell_set_search_handler (CC_LUMA_SHELL (f->shell), search_counts, f);
+   if (cc_luma_shell_get_page (CC_LUMA_SHELL (f->shell)))
+     {
+       /* The page it opens on is the one behind the list; it is shown, not pushed. */
+diff --git a/shell/meson.build b/shell/meson.build
+index d235f1a..f43389f 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -77,6 +77,7 @@ common_sources = files(
+   'cc-luma-applications.c',
+   'cc-luma-search-locations.c',
+   'cc-luma-backup.c',
++  'cc-luma-said.c',
+   'cc-luma-audio.c',
+   'cc-luma-properties.c',
+   'cc-luma-services.c',
+@@ -417,7 +418,7 @@ applications_test = executable('test-luma-applications',
+ test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
+ 
+ fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-beam.c', 'cc-luma-view-nearby.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+-fixture_view_sources += ['cc-luma-view-vibration.c', 'cc-luma-vibration.c']
++fixture_view_sources += ['cc-luma-view-vibration.c', 'cc-luma-vibration.c', 'cc-luma-said.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
+ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'cc-luma-screen-touch.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index 5c65bc5..2763df4 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -1220,6 +1220,11 @@ static void live_search_folders (void)
+   const char *external[] = { "/tmp/keep", "/tmp/external.edit", NULL };
+   g_assert_true (g_settings_set_strv (settings, "index-recursive-directories", external)); drain ();
+   g_assert_nonnull (find_name (view, "cf-sl-file:///tmp/external.edit"));
++  /* The index is this page's, not the view's: another page opens, and coming back is allowed too. */
++  g_assert_true (cc_luma_view_go (view, "shelf")); drain ();
++  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "shelf");
++  g_assert_true (cc_luma_view_go (view, "search-places")); drain ();
++  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "search-places");
+   g_assert_null (cc_luma_view_get_error (view)); g_object_unref (view); wait_ms (100);
+   g_autoptr (GDir) backups = g_dir_open (dir, 0, NULL); const char *name; guint count = 0;
+   while ((name = g_dir_read_name (backups))) { g_autofree char *p = g_build_filename (dir, name, NULL); g_assert_cmpint (g_remove (p), ==, 0); count++; }
+diff --git a/shell/test-luma-window.c b/shell/test-luma-window.c
+index 41d41d5..42ac957 100644
+--- a/shell/test-luma-window.c
++++ b/shell/test-luma-window.c
+@@ -5,6 +5,7 @@
+ #include <adwaita.h>
+ #include <luma-ui.h>
+ #include "cc-luma-fixture.h"
++#include "cc-luma-said.h"
+ #include "cc-luma-shell.h"
+ #include "cc-luma-view.h"
+ #include "cc-luma-window.h"
+@@ -239,6 +240,138 @@ static void panel_deeper_stays (void)
+   g_object_unref (model);
+ }
+ 
++static GtkWidget *named (GtkWidget *root, const char *name)
++{
++  if (g_str_equal (gtk_widget_get_name (root), name)) return root;
++  for (GtkWidget *c = gtk_widget_get_first_child (root); c; c = gtk_widget_get_next_sibling (c))
++    {
++      GtkWidget *found = named (c, name);
++      if (found) return found;
++    }
++  return NULL;
++}
++
++static GtkWidget *live_view (GtkWidget *shell)
++{
++  return gtk_stack_get_child_by_name (GTK_STACK (adw_bin_get_child (ADW_BIN (shell))), "view");
++}
++
++static void type (GtkWidget *entry, const char *text)
++{
++  int at = -1;
++  gtk_editable_insert_text (GTK_EDITABLE (entry), text, -1, &at);
++}
++
++/* A search draws every page into its results, "Folders to search" among them, which took the one
++ * live view for its own: every page asked for afterwards was refused, in a toast for developers. */
++static void search_then_go (void)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  gboolean ready = TRUE;
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  cc_luma_fixture_set_page_ready_func (model, ready_when, &ready);
++  GtkWidget *window = cc_luma_window_new (app, model, NULL);
++  GtkWidget *shell = g_object_get_data (G_OBJECT (window), "cf-shell");
++  gtk_window_set_default_size (GTK_WINDOW (window), 1180, 844);
++  gtk_window_present (GTK_WINDOW (window));
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "wifi");
++  wait_ms (500);
++  GtkWidget *entry = named (window, "cf-search"), *view = live_view (shell);
++
++  type (entry, "a");
++  wait_ms (600);
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "a");
++
++  /* The page asked for is shown, and the search is over. */
++  const char * const asked[] = { "shelf", "sound", "wifi" };
++  for (guint i = 0; i < G_N_ELEMENTS (asked); i++)
++    {
++      pick (window, asked[i]);
++      g_assert_cmpstr (showing (shell), ==, "view");
++      g_assert_cmpstr (page_of (window), ==, asked[i]);
++      g_assert_cmpstr (cc_luma_view_get_page (view), ==, asked[i]);
++      g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "");
++      type (entry, "a");
++      if (i % 2) wait_ms (600); /* or gone before the typing pause is over */
++    }
++  pick (window, "power");
++  wait_ms (600);
++  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "power");
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "");
++
++  /* Emptied by hand: what was behind the results is back, also when that was a panel. */
++  ready = FALSE;
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "search");
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  type (entry, "a");
++  wait_ms (600);
++  g_assert_cmpstr (showing (shell), ==, "view");
++  gtk_editable_set_text (GTK_EDITABLE (entry), "");
++  wait_ms (600);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  g_assert_cmpstr (page_of (window), ==, "search");
++  gtk_window_destroy (GTK_WINDOW (window));
++  wait_ms (100);
++}
++
++/* Typed before anything has reported: the results come with the first page that can be drawn. */
++static void search_before_ready (void)
++{
++  CcLumaFixture *model;
++  GtkWidget *window;
++  gboolean ready = FALSE;
++  GtkWidget *shell = live_shell (&model, &ready, &window);
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "search");
++  cc_luma_shell_search (CC_LUMA_SHELL (shell), "a");
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  ready = TRUE;
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "view");
++  cc_luma_shell_search (CC_LUMA_SHELL (shell), NULL);
++  wait_ms (200);
++  g_assert_cmpstr (cc_luma_view_get_page (live_view (shell)), ==, "search");
++
++  /* No page and no panel: it says so, and Try again shows it once it is there. */
++  ready = FALSE;
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "nearby");
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "trouble");
++  g_assert_cmpstr (cc_luma_shell_get_page (CC_LUMA_SHELL (shell)), ==, "nearby");
++  ready = TRUE;
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "view");
++  gtk_window_destroy (GTK_WINDOW (window));
++  wait_ms (100);
++  g_object_unref (model);
++}
++
++static void assert_said (const char *page, GQuark domain, int code, const char *text, const char *said)
++{
++  g_autoptr (GError) error = g_error_new_literal (domain, code, text);
++  g_autofree char *is = cc_luma_error_said (page, error);
++  g_assert_cmpstr (is, ==, said);
++}
++
++/* A person reads Settings' own sentences; a service's or a developer's text never gets there. */
++static void errors_said (void)
++{
++  g_autoptr (GError) remote = g_dbus_error_new_for_dbus_error ("org.freedesktop.UPower.Error.Failed", "g-dbus: failed");
++  g_autoptr (GError) denied = g_dbus_error_new_for_dbus_error ("org.freedesktop.PolicyKit1.Error.NotAuthorized", "not authorized");
++  g_autofree char *failed = cc_luma_error_said ("sound", remote), *refused = cc_luma_error_said ("sound", denied);
++  g_assert_cmpstr (failed, ==, "Couldn’t change the sound. Try again.");
++  g_assert_cmpstr (refused, ==, "You don’t have permission to change this");
++  assert_said ("wifi", G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "That network is out of range", "That network is out of range");
++  assert_said ("shelf", G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Live Settings backend is not connected for page: shelf",
++               "Couldn’t change this setting. Try again.");
++  assert_said ("app:maps", G_IO_ERROR, G_IO_ERROR_FAILED, "GDBus.Error:org.example: no", "Couldn’t change this app. Try again.");
++  assert_said ("bluetooth", G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY, "Timeout was reached", "Couldn’t change Bluetooth. Try again.");
++  assert_said (NULL, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: wsN can’t take that value", "Couldn’t change this setting. Try again.");
++  assert_said ("wifi", G_IO_ERROR, G_IO_ERROR_CANCELLED, "Operation was cancelled", NULL);
++}
++
+ int main (int argc, char **argv)
+ {
+   g_test_init (&argc, &argv, NULL);
+@@ -251,6 +384,9 @@ int main (int argc, char **argv)
+   luma_init ();
+   g_test_add_func ("/settings/window/narrow-computer", narrow_computer);
+   g_test_add_func ("/settings/window/panel-deeper-stays", panel_deeper_stays);
++  g_test_add_func ("/settings/window/search-then-go", search_then_go);
++  g_test_add_func ("/settings/window/search-before-ready", search_before_ready);
++  g_test_add_func ("/settings/window/errors-said", errors_said);
+   int status = g_test_run ();
+   g_object_unref (app);
+   return status;
+-- 
+2.52.0
+

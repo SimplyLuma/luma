@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,227 @@
+@@ -28,14 +28,228 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -215,6 +215,7 @@
 +Patch1192:      0193-settings-nearby-one-choice-in-one-place.patch
 +Patch1193:      0194-lumaui-beam-translatable.patch
 +Patch1194:      0195-settings-beam-says-who-is-asked.patch
++Patch1195:      0196-settings-one-navigation-plain-toasts.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -229,7 +230,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +298,17 @@
+@@ -85,6 +299,17 @@
  %endif
  
  # Versioned library deps
@@ -247,7 +248,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +391,16 @@
+@@ -167,19 +392,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -272,7 +273,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +421,73 @@
+@@ -200,6 +422,73 @@
  
  %find_lang %{name} --all-name --with-gnome
  
