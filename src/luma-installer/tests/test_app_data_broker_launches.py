@@ -29,8 +29,10 @@ class ConcurrentLaunches(unittest.TestCase):
         self.release = threading.Event()
         self.started = threading.Event()
         self.runs = []
-        def migrate(app, cancelled):
+        self.instances, self.compared = 1, []
+        def migrate(app, cancelled, compare):
             self.runs.append(app)
+            self.compared.append(compare)
             self.started.set()
             self.release.wait(5)
             if cancelled(): raise app_data_broker.MigrationError('cancelled')
@@ -38,6 +40,7 @@ class ConcurrentLaunches(unittest.TestCase):
             mock.patch.object(app_data_broker, 'authenticate', side_effect=lambda _c, sender: APP),
             mock.patch.object(app_data_broker, '_native_owner', return_value=''),
             mock.patch.object(app_data_broker, 'migrate', side_effect=migrate),
+            mock.patch.object(app_data_broker, '_running_instances', side_effect=lambda _app: self.instances),
             mock.patch.object(app_data_broker.Gio, 'bus_watch_name_on_connection', return_value=0),
             mock.patch.object(app_data_broker.Gio, 'bus_unwatch_name'),
         ]
@@ -74,6 +77,25 @@ class ConcurrentLaunches(unittest.TestCase):
         self.settle(self.prepare(':1.10'))
         self.settle(self.prepare(':1.11'))
         self.assertEqual(self.runs, [APP, APP])
+
+    def test_nothing_is_added_to_the_library_of_a_running_application(self):
+        self.release.set()
+        self.settle(self.prepare(':1.1'))
+        self.instances = 2
+        self.settle(self.prepare(':1.2'))
+        self.assertEqual(self.compared, [True, False])
+
+    def test_a_choice_waits_until_the_application_is_closed(self):
+        self.release.set()
+        choose = lambda: self.broker._call(None, ':1.9', None, None, 'Resolve',
+                                           GLib.Variant('(ss)', (APP, 'keep-both')), invocation)
+        with mock.patch.object(app_data_broker, 'authorize_reviewer'):
+            invocation = Invocation(); choose()
+            self.assertIn('Close it', invocation.error[1])
+            self.instances, self.runs = 0, []
+            with mock.patch.object(app_data_broker, 'migrate') as migrate:
+                invocation = Invocation(); choose(); self.settle(invocation)
+            self.assertEqual((invocation.value, migrate.call_args.kwargs['decision']), (('ready',), 'keep-both'))
 
     def test_cancel_by_one_caller_leaves_the_other_waiting(self):
         first = self.prepare(':1.10')

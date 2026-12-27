@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import time
 
@@ -485,9 +486,13 @@ def _publish_ready(state, app_id, receipt, result, uid):
     # Host sync needs a bounded completion marker, not an attachment inventory.
     # The full transaction/recovery receipt remains immutable evidence here.
     ready = state / (app_id + '.ready.json')
-    if ready.exists() or ready.is_symlink(): _plain(ready, uid=uid)
     with receipt.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if ready.exists() or ready.is_symlink():
+        _plain(ready, uid=uid)
+        # Every start comes here: write (and wait for the disk) only once.
+        document = _document(ready)
+        if document is not None and document.get('receipt_sha256') == digest: return
     _atomic_json(ready, {'schema': 'org.projectluma.app-data-ready/v1',
                         'app_id': app_id, 'result': 'PASS',
                         'receipt_sha256': digest,
@@ -495,7 +500,123 @@ def _publish_ready(state, app_id, receipt, result, uid):
                         'collaboration_cache_migrated': bool(result.get('collaboration_cache_migrated'))})
 
 
-def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
+def _imported(app_id, relative, receipt, state, store, work):
+    """What the old storage held when the application took it over; None when unknown."""
+    item = next((item for item in receipt.get('items', []) if item.get('source') == relative), None)
+    if item is None or item.get('reason') == 'native-defaults': return {}
+    snapshot = state / 'recovery' / str(receipt.get('snapshot', '')) / item['destination']
+    if item.get('kept') or '/' in str(receipt.get('snapshot', '')) or not snapshot.is_dir(): return None
+    try: return store.inventory(snapshot, work)
+    except (OSError, ValueError, sqlite3.Error): return None
+
+
+def _touched(app_id, home, state):
+    """[(relative, store, signature)] of the old storages that changed since they were last compared."""
+    from luma_installer.app_data_leftovers import WATCHED, signature
+    if app_id not in WATCHED: return []
+    seen = (_document(state / (app_id + '.old-copy.json')) or {}).get('sources', {})
+    marks = [(relative, store, signature(home / relative, store)) for relative, store in WATCHED[app_id].items()]
+    return [(relative, store, mark) for relative, store, mark in marks if mark and seen.get(relative) != mark]
+
+
+def _left_behind(app_id, home, state, receipt, touched, work):
+    """(relative, store, native, sandbox, signature, plan) for each of them; read-only.
+
+    ``plan`` is None for a storage that cannot be read at all, and empty when
+    nothing in it is missing from the application.
+    """
+    from luma_installer.app_data_leftovers import Unreadable
+    uid, approved = os.getuid(), dict(PATHS[app_id])
+    known = _document(state / (app_id + '.old-copy-known.json')) or {}
+    for relative, store, mark in touched:
+        native, sandbox = home / relative, home / '.var/app' / app_id / approved[relative]
+        for path in (native, sandbox):
+            for ancestor in (path, *path.parents):
+                if ancestor == home: break
+                if ancestor.exists() or ancestor.is_symlink(): _plain(ancestor, directory=True, uid=uid)
+        base = known.get(relative)
+        if base is None: base = _imported(app_id, relative, receipt, state, store, work)
+        try:
+            if base is None and all(item[2] <= float(receipt.get('completed_unix') or 0) * 1e9 for item in mark):
+                base = store.inventory(native, work)    # not touched since the decision that was made then
+            plan = store.plan(native, sandbox, base, work)
+        except Unreadable as error:
+            print(f'{app_id}: {native} cannot be read and stays where it is: {error}', file=sys.stderr)
+            plan = None
+        yield relative, store, native, sandbox, mark, plan
+
+
+def _looked_at(app_id, state, relative, mark, held):
+    """Remember what the old storage held when it was read, so that only later additions count.
+
+    That is written before its signature: after a power cut in between, the
+    storage is compared once more, against what was already dealt with.
+    """
+    path = state / (app_id + '.old-copy-known.json')
+    _atomic_json(path, {**(_document(path) or {}), relative: held})
+    path = state / (app_id + '.old-copy.json')
+    seen = _document(path) or {'schema': 'org.projectluma.app-data-old-copy/v1', 'app_id': app_id, 'sources': {}}
+    seen['sources'][relative] = mark
+    _atomic_json(path, seen)
+
+
+def _bring_along(app_id, home, state, receipt, *, cancelled, decision=None):
+    """Add what the old copy got after the import, or raise ReviewRequired.
+
+    Without a person's decision a failure here (a full disk, a locked library)
+    never keeps the application from opening: its own data is as it was, and
+    the next start tries again.
+    """
+    question = ''
+    try:
+        for stale in state.glob(app_id + '.old-copy-work-*'): shutil.rmtree(stale)     # a power cut
+        touched = _touched(app_id, home, state)
+        if not touched: return
+        from luma_installer.app_data_leftovers import words
+        with tempfile.TemporaryDirectory(prefix=app_id + '.old-copy-work-', dir=state) as folder:
+            work = Path(folder)
+            for relative, store, native, sandbox, mark, plan in _left_behind(app_id, home, state, receipt, touched, work):
+                if cancelled(): raise MigrationError('Migration cancelled; native data is intact.')
+                if plan and decision != 'keep-sandbox':
+                    if plan.ask and decision is None:
+                        question = words(plan)[0]
+                        continue
+                    _parents(sandbox, home, os.getuid())
+                    store.combine(native, sandbox, plan, work)
+                    print(f'{app_id}: added {words(plan)[0]} from {native}', file=sys.stderr)
+                _looked_at(app_id, state, relative, mark, plan.known if plan is not None else {})
+    except (OSError, sqlite3.Error, ValueError) as error:
+        if isinstance(error, MigrationError) and cancelled(): raise
+        if decision is not None:
+            raise MigrationError('It could not be added. Both copies are as they were.') from error
+        print(f'{app_id}: the old copy was not compared: {type(error).__name__}: {error}', file=sys.stderr)
+        return
+    if question: raise ReviewRequired(f'The older version has {question} that this one does not have.')
+
+
+def _combinable(app_id, relative, native, sandbox):
+    """Whether "keep both" is possible for data on both sides."""
+    if _mergeable(app_id, relative, native, sandbox): return True
+    from luma_installer.app_data_leftovers import WATCHED, combinable
+    store = WATCHED.get(app_id, {}).get(relative)
+    try: return store is not None and combinable(native, store) and combinable(sandbox, store)
+    except (OSError, ValueError): return False
+
+
+def _combine(app_id, relative, native, sandbox, state):
+    """Add everything the application does not have. Repeating it changes nothing."""
+    from luma_installer.app_data_leftovers import WATCHED
+    store = WATCHED[app_id][relative]
+    try:
+        with tempfile.TemporaryDirectory(prefix=app_id + '.old-copy-work-', dir=state) as folder:
+            plan = store.plan(native, sandbox, None, Path(folder))
+            if plan: store.combine(native, sandbox, plan, Path(folder))
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise MigrationError('It could not be added. Both copies are as they were.') from error
+
+
+def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None, compare=True):
+    """Prepare the application's data. ``compare``: no other instance of it is running."""
     if decision is not None and decision not in CHOICES:
         raise MigrationError('Unknown review choice.')
     if app_id not in PATHS:
@@ -524,6 +645,7 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
                                                        home, uid, app_id)):
                     raise MigrationError('An earlier import needs collaboration-data review in Depot. Existing application data is preserved.')
                 _publish_ready(state, app_id, receipt, previous, uid)
+                if compare: _bring_along(app_id, home, state, previous, cancelled=cancelled, decision=decision)
                 return previous
         target = home / '.var/app' / app_id
         _parents(target, home, uid)
@@ -585,11 +707,20 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
                                 plan['items'].append({'source': relative, 'destination': destination,
                                                       'kept': 'sandbox', 'reason': 'person'})
                                 continue
+                            if relative.startswith('.cache/') and decision != 'import-native':
+                                plan['items'].append({'source': relative, 'destination': destination,
+                                                      'kept': 'sandbox', 'reason': 'cache'})
+                                continue
                             if decision == 'keep-both' and not (
-                                    not is_preferences and _mergeable(app_id, relative, source, out)):
+                                    not is_preferences and _combinable(app_id, relative, source, out)):
                                 raise MigrationError('This data cannot be combined. Keep one copy instead.')
                             if decision not in ('import-native', 'keep-both'):
                                 raise ReviewRequired('Existing sandbox data is preserved. Review migration in Depot before importing native data.')
+                            if decision == 'keep-both' and not _mergeable(app_id, relative, source, out):
+                                _combine(app_id, relative, source, out, state)
+                                plan['items'].append({'source': relative, 'destination': destination,
+                                                      'kept': 'sandbox', 'reason': 'combined'})
+                                continue
                             # The sandbox copy is retained beside the native snapshot, never deleted.
                             replaced = snapshot / 'replaced-sandbox' / destination
                     saved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -671,6 +802,28 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
         os.close(fd)
 
 
+def _left_behind_review(app_id, home, state, receipt):
+    """The question about later additions: ``left_behind`` has the words for it."""
+    from luma_installer.app_data_leftovers import WORDS, words
+    items, touched = [], _touched(app_id, home, state)
+    if not touched: return items
+    with tempfile.TemporaryDirectory(prefix='luma-app-data-') as folder:
+        for relative, store, native, sandbox, mark, plan in _left_behind(app_id, home, state, receipt, touched, Path(folder)):
+            if not plan: continue
+            text, number = words(plan)
+            kinds = [kind for part in (plan.new, plan.changed) for kind, rows in part.items() if rows and WORDS[kind]]
+            first = kinds[0] if kinds else None
+            rows = {**plan.new.get(first, {}), **plan.changed.get(first, {})}
+            items.append({'source': relative, 'destination': dict(PATHS[app_id])[relative], 'mergeable': True,
+                          'left_behind': {'words': text, 'count': number, 'ask': plan.ask},
+                          'native': {'files': 1, 'bytes': sum(item[1] for item in mark),
+                                     'modified_unix': max(item[2] for item in mark) / 1e9,
+                                     'entries': [label for label in rows.values() if label][:50],
+                                     'noun': WORDS[first][0] if first and WORDS[first][1] == WORDS[first][0] + 's' else None},
+                          'sandbox': _summary(app_id, relative, sandbox)})
+    return items
+
+
 def review(app_id, home=None):
     """Both sides of every path that needs a person's choice, read-only."""
     if app_id not in PATHS:
@@ -681,20 +834,23 @@ def review(app_id, home=None):
     receipt = state / (app_id + '.json')
     if receipt.exists():
         _plain(receipt, uid=uid)
-        if json.loads(receipt.read_text()).get('result') == 'PASS':
+        previous = json.loads(receipt.read_text())
+        if previous.get('result') == 'PASS':
+            items = _left_behind_review(app_id, home, state, previous)
             return {'schema': 'org.projectluma.app-data-review/v1', 'app_id': app_id,
-                    'state': 'complete', 'items': [], 'choices': []}
+                    'state': 'conflict' if items else 'complete', 'items': items,
+                    'choices': ['keep-sandbox', 'keep-both'] if items else []}
     items = []
     for relative, destination in PATHS[app_id]:
         source, out = home / relative, home / '.var/app' / app_id / destination
         if not (source.exists() and out.is_dir() and not out.is_symlink() and any(out.iterdir())):
             continue
-        if native_is_default(app_id, relative, source):
+        if relative.startswith('.cache/') or native_is_default(app_id, relative, source):
             continue
         items.append({'source': relative, 'destination': destination,
                       'native': _summary(app_id, relative, source),
                       'sandbox': _summary(app_id, relative, out),
-                      'mergeable': _mergeable(app_id, relative, source, out)})
+                      'mergeable': _combinable(app_id, relative, source, out)})
     choices = ['keep-sandbox', 'import-native'] if items else []
     if items and all(item['mergeable'] for item in items):
         choices.append('keep-both')
