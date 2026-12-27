@@ -129,7 +129,8 @@ class Broker:
 
     def updating(self, app_id):
         """The update of this app in the queue, whoever asked for it."""
-        return next((j for j in self.jobs.values() if j['operation'] == 'Update' and j['app_id'] == app_id), None)
+        jobs = list(self.jobs.values())  # List asks from a thread of its own
+        return next((j for j in jobs if j['operation'] == 'Update' and j['app_id'] == app_id), None)
 
     def submit(self, key, operation, values, run, reply):
         """Put a job into the queue; whether it waits there. `run(done, progress, cancel)` does the work and

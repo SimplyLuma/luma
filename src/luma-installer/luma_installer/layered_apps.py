@@ -65,6 +65,27 @@ def identity(desktop_id, expected=None, *, runner=None, applications=APPLICATION
     return package
 
 
+def added(desktop_ids, *, runner=None, applications=APPLICATIONS, base_db=BASE_DB):
+    """The launchers here that belong to a package added to the system image, in two questions to RPM.
+
+    For a menu: whether Uninstall stands there. identity() decides when it is used."""
+    runner = runner or subprocess.run
+    if not base_db.is_dir():
+        return frozenset()  # nothing was ever added to this deployment
+
+    def owned(paths, *database):
+        result = runner(['/usr/bin/rpm', *database, '-qf', '--qf', '[%{FILENAMES}\\n]', '--', *paths],
+                        check=False, capture_output=True, text=True, timeout=30)
+        return set(paths) & set(result.stdout.splitlines())
+    paths = {str(applications / name): name for name in desktop_ids
+             if DESKTOP_ID.fullmatch(name) and (applications / name).is_file()}
+    try:
+        rest = sorted(set(paths) - owned(sorted(paths), '--dbpath', str(base_db))) if paths else []
+        return frozenset(paths[path] for path in owned(rest)) if rest else frozenset()
+    except (OSError, subprocess.SubprocessError):
+        return frozenset()
+
+
 def receipt_id(desktop_id, package):
     return hashlib.sha256(('layered-rpm\0' + desktop_id + '\0' + package).encode()).hexdigest()
 

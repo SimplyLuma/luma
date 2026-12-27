@@ -198,12 +198,15 @@ class ApplicationUpdates:
         found = self.applications
         if found is None:
             from luma_depot.native import installed_flatpak_refs, installed_source, inventory
+            from . import layered_apps
             from .removal import is_essential
-            refs = installed_flatpak_refs()
+            refs, here = installed_flatpak_refs(), inventory()
+            system = layered_apps.added(app.desktop_id for app in here if not app.can_review_removal)
             found = self.applications = tuple(
                 {'id': app.desktop_id, 'source': installed_source(app, refs) or '',
-                 'removable': bool(app.can_review_removal and not is_essential(identity=app.desktop_id))}
-                for app in inventory())
+                 'removable': bool((app.can_review_removal or app.desktop_id in system)
+                                   and not is_essential(identity=app.desktop_id))}
+                for app in here)
         return found
 
     def state(self, row) -> tuple[str, float, str]:

@@ -47,6 +47,17 @@ class LayeredApps(unittest.TestCase):
                 self.package, self.desktop = package, desktop; self.write_launcher()
                 self.view = SystemView(Deployment(booted=True, layered=frozenset({package})))
                 self.assertEqual(self.resolve(package), package)
+    def test_the_menu_knows_the_launchers_of_added_packages(self):
+        for name in ('org.example.Base.desktop', 'made-here.desktop'):
+            (self.apps / name).write_text('[Desktop Entry]\n')
+        def rpm(argv, **_kwargs):
+            owned = ['org.example.Base.desktop'] + ([] if '--dbpath' in argv else [self.desktop])
+            named = argv[argv.index('--') + 1:]
+            return subprocess.CompletedProcess(argv, 1, ''.join(f'{self.apps / name}\n/usr/bin/{name}\n' for name in owned
+                                                                if str(self.apps / name) in named), 'error: not owned')
+        names = [self.desktop, 'org.example.Base.desktop', 'made-here.desktop', 'gone.desktop', '../x.desktop']
+        self.assertEqual(layered_apps.added(names, runner=rpm, applications=self.apps, base_db=self.base), {self.desktop})
+        self.assertEqual(layered_apps.added(names, runner=rpm, applications=self.apps, base_db=self.root / 'none'), frozenset())
     def test_base_unknown_staged_removed_transaction_and_essential_refuse(self):
         for view in [SystemView(None), SystemView(Deployment(booted=True)),
                      SystemView(Deployment(booted=True, layered=frozenset({'firefox'})), transaction=True),

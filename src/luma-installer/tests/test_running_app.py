@@ -78,11 +78,20 @@ class Closing(unittest.TestCase):
             app.close()
         self.assertEqual((quit.call_count, len(app.ended)), (3, 1))
 
-    def test_a_shell_that_does_not_answer_never_costs_the_app(self):
+    def test_without_a_shell_to_ask_the_person_is_told_and_the_app_is_left_alone(self):
+        # On a phone (phosh) nothing could close an app that runs in the background.
         app = App(knows=False)
-        with self.assertRaisesRegex(InstallerError, 'Notes is open, so it wasn’t uninstalled. Close it'):
-            app.close()
+        self.assertEqual(running_app.question(NOTES, 'Notes', shell=app, units=app.units),
+                         'Notes is running. Save your work and close it first.')
+        app.close()
         self.assertEqual((app.asked, app.ended, app.now), (0, [], 0.0))
+
+    def test_a_shell_that_goes_away_while_the_app_closes_stops_the_removal(self):
+        app = App(keeps_open=True)
+        app.sleep = lambda _seconds: setattr(app, 'knows', False)
+        with self.assertRaisesRegex(InstallerError, 'Notes is still open, so it wasn’t uninstalled. Close it'):
+            app.close()
+        self.assertEqual(app.ended, [])
 
     def test_cancel_stops_waiting(self):
         app = App(keeps_open=True)

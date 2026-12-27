@@ -174,7 +174,8 @@ def remove(application_id: str, delete_data: bool = False) -> str:
         command = ["flatpak", "uninstall", "--"+location, "--assumeyes"]  # polkit may ask for an administrator
         if delete_data:
             command.append("--delete-data")
-        command.append(str(record["flatpak_id"]))
+        # Two branches of one app can be installed; its id alone names both, and flatpak refuses.
+        command.append(str(record.get("flatpak_ref") or record["flatpak_id"]))
         _run(command)
     elif kind == "flatpakrepo":
         _run(["flatpak", "remote-delete", "--user", str(record["remote"])])
