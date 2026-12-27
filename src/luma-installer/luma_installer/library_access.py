@@ -106,14 +106,23 @@ def _named(app: str) -> tuple[set[str], set[str]]:
     return {item for item in folders if item.startswith("/")}, {item for item in files if item.startswith("/")}
 
 
+def _below(*places: str) -> tuple[str, ...]:
+    """For (path + "/").startswith: whether it is one of these places or in one. 5,000 books ask often."""
+    return tuple(place.rstrip("/") + "/" for place in places)
+
+
 class _Judge:
     """What may be given of the places one library names; everything it compares with is read once."""
 
     def __init__(self, app: str, declared: list[str], others: list[str], refused: list[str]) -> None:
         import pwd
         from .flatpak_permissions import _real, _standing
-        self.app, self.home, self.homes = app, flatpak_places.home(), _homes()
+        self.app, self.home = app, flatpak_places.home()
         self.protected = [os.path.realpath(os.path.join(self.home, name)) for name in PROTECTED]
+        self.around = {str(parent) for place in self.protected for parent in (Path(place), *Path(place).parents)}
+        self.shut = _below(*self.protected, f"{self.home}/.var")
+        self.ours = _below(self.home, *_homes())
+        self.system = _below(*flatpak_places._SYSTEM_FOLDERS, "/home", "/var/home")
         self.roots = [os.path.realpath(root) for root in flatpak_places.REMOVABLE]
         self.media = f"/run/media/{pwd.getpwuid(os.getuid()).pw_name}"
         self.away = [place for place in map(_real, refused) if place]
@@ -126,15 +135,12 @@ class _Judge:
 
     def outside(self, real: str) -> bool:
         """Not a place a person keeps files in: the system, another person's folder, a document."""
-        if self.inside(real) or any(flatpak_places.within(real, home) for home in self.homes) \
-                or any(flatpak_places.within(real, root) for root in self.roots):
-            return False
-        return any(flatpak_places.within(real, folder)
-                   for folder in (*flatpak_places._SYSTEM_FOLDERS, "/home", "/var/home"))
+        real += "/"
+        return real.startswith(self.system) and not real.startswith(self.ours) \
+            and not real.startswith(_below(*self.roots))
 
     def closed(self, real: str) -> bool:
-        return any(flatpak_places.within(real, place) for place in self.protected) or \
-            flatpak_places.within(real, f"{self.home}/.var") or \
+        return f"{real}/".startswith(self.shut) or \
             any(flatpak_places.within(real, point) and flatpak_places.within(real, place) for point, place in self.again)
 
     def folder(self, folder: str) -> bool:
@@ -144,8 +150,7 @@ class _Judge:
         if flatpak_places.within(self.home, real) or self.outside(real) or self.outside(os.path.normpath(folder)) \
                 or self.closed(real) or real in self.roots:
             return False
-        if self.inside(real) and (any(part.startswith(".") for part in os.path.relpath(real, self.home).split("/"))
-                                  or any(flatpak_places.within(place, real) for place in self.protected)):
+        if self.inside(real) and ("/." in real[len(self.home):] or real in self.around):
             return False
         return not any(flatpak_places.within(place, real) or flatpak_places.within(real, place) for place in self.away)
 
