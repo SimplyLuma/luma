@@ -126,6 +126,10 @@ gint64           luma_files_folder_get_size       (LumaFilesFolder *self);
 int              luma_files_folder_count_new      (LumaFilesFolder *self, gint64 since_usec);
 int              luma_files_folder_find           (LumaFilesFolder *self, const char *uri);
 int              luma_files_folder_find_name      (LumaFilesFolder *self, const char *typed, guint from);
+char           **luma_files_folder_dup_names      (LumaFilesFolder *self, guint from, guint n);
+char           **luma_files_folder_dup_uris       (LumaFilesFolder *self, guint from, guint n);
+GPtrArray       *luma_files_folder_get_newest     (LumaFilesFolder *self, guint n);
+gint64           luma_files_folder_get_size_of    (LumaFilesFolder *self, const char * const *uris);
 
 /* ── Pictures of files ───────────────────────────────────────────────────── */
 

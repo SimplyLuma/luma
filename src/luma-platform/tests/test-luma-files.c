@@ -155,6 +155,8 @@ test_folder (void)
   g_autoptr (GFile) file = g_file_new_for_path (path);
   g_autoptr (LumaFilesFolder) folder = luma_files_folder_new (file);
   g_autoptr (LumaFilesItem) download = NULL, directory = NULL;
+  g_autoptr (GPtrArray) newest = NULL;
+  g_auto (GStrv) names = NULL, uris = NULL;
   g_autoptr (GString) changes = g_string_new (NULL);
   g_autoptr (GFile) sub_file = g_file_new_for_path (sub);
   g_autofree char *text = NULL;
@@ -191,6 +193,19 @@ test_folder (void)
   g_assert_cmpint (luma_files_folder_find_name (folder, "FILE", 2), ==, 3);
   g_assert_cmpint (luma_files_folder_find_name (folder, "file", 4), ==, 1);
   g_assert_cmpint (luma_files_folder_find_name (folder, "x", 0), ==, -1);
+  /* All at once, for a view of thousands; and the newest, whatever the order. */
+  luma_files_folder_set_sort (folder, LUMA_FILES_SORT_NAME);
+  names = luma_files_folder_dup_names (folder, 0, G_MAXUINT);
+  uris = luma_files_folder_dup_uris (folder, 0, 3);
+  newest = luma_files_folder_get_newest (folder, 2);
+  g_assert_cmpuint (g_strv_length (names), ==, 4);
+  g_assert_cmpuint (g_strv_length (uris), ==, 3);
+  g_assert_cmpint (luma_files_folder_find (folder, uris[2]), ==, 2);
+  g_assert_cmpuint (newest->len, ==, 2);
+  g_assert_cmpstr (luma_files_item_get_name (newest->pdata[0]), ==, "disc.img.part");
+  g_assert_cmpstr (luma_files_item_get_name (newest->pdata[1]), ==, "file10.txt");
+  g_assert_cmpint (luma_files_folder_get_size_of (folder, (const char * const *) uris), ==, 10000);
+  luma_files_folder_set_sort (folder, LUMA_FILES_SORT_MODIFIED);
 
   directory = g_list_model_get_item (G_LIST_MODEL (folder), 2);
   luma_files_item_count (directory);
