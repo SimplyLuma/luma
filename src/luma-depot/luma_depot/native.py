@@ -4,6 +4,7 @@ import functools
 import hashlib
 from pathlib import Path
 import shutil
+import sys
 import threading
 import time
 
@@ -679,6 +680,7 @@ class NativeInstallation:
                 self._updates_checked = time.monotonic()
                 self.found_updates(dict(self._updates))
             except Exception as error:
+                print('depot: the check for app updates failed:', error, file=sys.stderr, flush=True)
                 if force:
                     raise ProviderError('Update permissions could not be refreshed.', hint='Retry before updating. Your installed applications are preserved.') from error
                 # A failed check keeps what was known and says nothing new.

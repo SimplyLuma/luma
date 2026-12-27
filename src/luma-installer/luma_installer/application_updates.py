@@ -11,6 +11,7 @@ the update into Depot's own queue.
     ``state``      s  'available', 'held', 'queued', 'updating' or 'failed'; absent without an update
     ``progress``   d  0 to 1, while updating
     ``message``    s  why it failed, in one sentence
+    ``depot``      s  Depot's own name for an app of its catalogue, with a ``state``
     ``removable``  b  Valet uninstalls it (absent: it is a part of Luma, or something else owns it)
 ``Update(s id, s token) -> s``  'started', 'queued', 'running', 'current' (nothing to update any
     more) or 'review': the update asks for more, so Depot opened to show that. It is never
@@ -181,6 +182,8 @@ class ApplicationUpdates:
             state, progress, message = self.state(known) if known else ('', 0, '')
             if state:
                 row['state'] = GLib.Variant('s', state)
+                if known['app_id'].startswith('catalog:'):
+                    row['depot'] = GLib.Variant('s', known['app_id'])
             if state == 'updating':
                 row['progress'] = GLib.Variant('d', progress)
             if message:
@@ -263,7 +266,8 @@ class ApplicationUpdates:
 
         def finished(result):
             if not result.ok:
-                self.failures[app_id] = (row['commit'], getattr(result.error, 'hint', '') or str(result.error))
+                why = getattr(result.error, 'hint', '') or str(result.error)
+                self.failures[app_id] = (row['commit'], why.replace(', or see details', ''))  # those are in Depot
         waits = self.broker.submit(('', uuid.uuid4().hex), 'Update', {'app_id': app_id}, run, finished)
         return 'queued' if waits else 'started'
 

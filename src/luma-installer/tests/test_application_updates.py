@@ -108,7 +108,7 @@ class Service(unittest.TestCase):
     def test_only_what_there_is_to_say(self):
         self.installer.known = {NOTES: row(NOTES)}
         self.assertEqual(self.call('List', '', ''), {
-            NOTES + '.desktop': {'state': 'available', 'removable': True},
+            NOTES + '.desktop': {'state': 'available', 'depot': 'catalog:notes', 'removable': True},
             MAPS + '.desktop': {'removable': True}, OWN + '.desktop': {'removable': True}})
 
     def test_an_update_made_elsewhere_ends_the_mark_without_a_check(self):
@@ -204,7 +204,7 @@ class Service(unittest.TestCase):
     def test_a_failure_says_why_until_the_next_try(self):
         self.installer.known, self.installer.offline = {NOTES: row(NOTES)}, True
         self.call('Update', NOTES + '.desktop', '')
-        self.assertEqual(self.shown(), {'state': 'failed', 'removable': True,
+        self.assertEqual(self.shown(), {'state': 'failed', 'depot': 'catalog:notes', 'removable': True,
                                         'message': 'This computer isn’t online. Connect and try again.'})
         self.assertEqual(self.changes(), 1)
         self.installer.offline = False
