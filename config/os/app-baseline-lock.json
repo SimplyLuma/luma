@@ -33,9 +33,9 @@
       "source_sha256": "76d6e5028e018459baae2da26dfee8dd05237b7acb486ef8c6104647104f52bc",
       "version": "50.2.2.80",
       "pending": {
-        "reason": "The folder count follows live changes (0164, 0165) and application files dropped on Applications (0166); the installed app works unchanged; rebuild and reseal with its next release",
+        "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "28cbaca3bbb0c6b309617c06b60a03bb598c0130da9230a5d383e70cb8897a93"
+        "source_sha256": "370b0c2b053a91f4068aa669204265e76a34b47be2c6ed84f08fbbe0dedc9007"
       }
     },
     "org.projectluma.Ari": {
@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Follows updates started from the Dock or Filer; the installed app works as before with this service; rebuild with its next release",
+        "reason": "Follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "a234006352401ab5b0a5e6b5a27dcd73ab3044af7ce8700454a5d8f6fd375f7d"
+        "source_sha256": "07ff040e9355656d504d09419e10a24718ead33a21b790360d3b13e3a9c4b94f"
       }
     },
     "org.projectluma.Imager": {
