@@ -98,9 +98,11 @@ install -m 0644 "$repo_root/patches/gtk4/0015-luma-preserve-generic-client-layou
 install -m 0644 "$repo_root/patches/gtk4/0016-luma-precompiled-native-menu-css.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gtk4/0017-luma-maximized-shadow-extents.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gtk4/0018-luma-stock-edge-states-off-luma.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/gtk4/0019-luma-vulkan-drivers-of-this-machine.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/generic-client.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/maximized-shadow.py" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/edge-window-states.py" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/toolkit-native/gpu-drivers.c" "$rpmbuild_dir/SOURCES/"
 
 (
   cd "$rpmbuild_dir/SPECS"
