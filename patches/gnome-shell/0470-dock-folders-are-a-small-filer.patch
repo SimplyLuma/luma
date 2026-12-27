@@ -22,7 +22,7 @@ index 74a1a99..0836dc9 100644
      <file>ui/lumaPresentation/launcherFolders.css</file>
      <file>ui/lumaPresentation/launcher.svg</file>
 diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
-index f2b7a02..001fbfb 100644
+index f2b7a02..5c40222 100644
 --- a/js/ui/lumaDockFolders.js
 +++ b/js/ui/lumaDockFolders.js
 @@ -12,11 +12,11 @@
@@ -52,7 +52,13 @@ index f2b7a02..001fbfb 100644
  import Meta from 'gi://Meta';
  import Pango from 'gi://Pango';
  import Shell from 'gi://Shell';
-@@ -41,10 +41,8 @@ import * as PopupMenu from './popupMenu.js';
+@@ -36,15 +36,14 @@ import St from 'gi://St';
+ 
+ import * as Signals from '../misc/signals.js';
+ import * as ParentalControlsManager from '../misc/parentalControlsManager.js';
++import * as BoxPointer from './boxpointer.js';
+ import * as Main from './main.js';
+ import * as PopupMenu from './popupMenu.js';
  import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
  import * as Placement from './lumaPopoverPlacement.js';
  import * as BadgeModel from './lumaDockBadgeModel.js';
@@ -65,7 +71,7 @@ index f2b7a02..001fbfb 100644
  import {DASH_TILE_SIZE, DASH_TILE_GAP, DIVIDER_WIDTH, SHELF_DIVIDER_LENGTH,
      SHELF_ISLAND_RADIUS} from './shelfMetrics.js';
  
-@@ -54,25 +52,9 @@ const MARK_SIZE = 36;
+@@ -54,25 +53,9 @@ const MARK_SIZE = 36;
  // The art: three chips fanned for a Stack, four laid down for a Grid. Capped,
  
  // The surface.
@@ -91,7 +97,7 @@ index f2b7a02..001fbfb 100644
  const APPLICATIONS_URI = 'applications:///';
  const ISLAND_PADDING = 8;        // the island's own padding around a tile
  const BAR_LENGTH = 18;           // the dock's own open indicator
-@@ -81,27 +63,7 @@ const DRAG_START = 8;            // before this, a press is still a click
+@@ -81,27 +64,7 @@ const DRAG_START = 8;            // before this, a press is still a click
  const BREAK_OUT_DISTANCE = 26;   // the drag that commits to breaking out
  const SHOW_TIME = 200;
  const FADE_TIME = 160;
@@ -120,7 +126,7 @@ index f2b7a02..001fbfb 100644
  
  function scaleFactor() {
      return St.ThemeContext.get_for_stage(global.stage).scale_factor;
-@@ -113,191 +75,89 @@ function clamp(value, low, high) {
+@@ -113,191 +76,89 @@ function clamp(value, low, high) {
  
  // ── What is in a folder ─────────────────────────────────────────────────────
  //
@@ -370,7 +376,7 @@ index f2b7a02..001fbfb 100644
      }
  
      destroy() {
-@@ -305,88 +165,14 @@ export class FolderModel extends Signals.EventEmitter {
+@@ -305,88 +166,14 @@ export class FolderModel extends Signals.EventEmitter {
          this._appsChanged = 0;
          if (this._filterChanged) this._parentalControls.disconnect(this._filterChanged);
          this._filterChanged = 0;
@@ -464,7 +470,7 @@ index f2b7a02..001fbfb 100644
  // ── The tile ────────────────────────────────────────────────────────────────
  
  // The mark: the folder's own icon, exactly as Filer draws it.
-@@ -525,7 +311,11 @@ class FolderTile extends St.Button {
+@@ -525,7 +312,11 @@ class FolderTile extends St.Button {
              }
              return Clutter.EVENT_PROPAGATE;
          });
@@ -472,12 +478,12 @@ index f2b7a02..001fbfb 100644
 +        this.connect('notify::hover', () => {
 +            this._syncLift();
 +            if (this.hover && !this.model.isApplications)
-+                this._controller._surfaceFor(this.model).warm();
++                this._controller._surfaceFor(this.model).warm(this.model, this._controller.viewFor(this.model) === 'grid');
 +        });
          this._changedId = this.model.connect('changed', () => this.sync());
          this.connect('destroy', () => this.model.disconnect(this._changedId));
          this.sync();
-@@ -536,6 +326,10 @@ class FolderTile extends St.Button {
+@@ -536,6 +327,10 @@ class FolderTile extends St.Button {
          return this.model.isApplications ? null : this.model.file ?? null;
      }
  
@@ -488,7 +494,7 @@ index f2b7a02..001fbfb 100644
      // Files dropped on Applications are installed, not stored.
      takesApplicationFiles() {
          return this.model.isApplications;
-@@ -600,7 +394,9 @@ class FolderTile extends St.Button {
+@@ -600,7 +395,9 @@ class FolderTile extends St.Button {
  
  });
  
@@ -499,7 +505,7 @@ index f2b7a02..001fbfb 100644
  
  const FolderSurface = GObject.registerClass(
  class FolderSurface extends St.Widget {
-@@ -646,32 +442,11 @@ class FolderSurface extends St.Widget {
+@@ -646,32 +443,11 @@ class FolderSurface extends St.Widget {
          copy.add_child(this._meta);
          this._header.add_child(copy);
  
@@ -532,7 +538,7 @@ index f2b7a02..001fbfb 100644
              ['close', 'window-close-symbolic', _('Close')]]) {
              const button = new St.Button({style_class: 'luma-dockf-act',
                  can_focus: true, accessible_name: label,
-@@ -710,8 +485,6 @@ class FolderSurface extends St.Widget {
+@@ -710,8 +486,6 @@ class FolderSurface extends St.Widget {
          this.add_child(this._breakout);
  
          global.focus_manager.add_group(this);
@@ -541,7 +547,7 @@ index f2b7a02..001fbfb 100644
          this.connect('key-press-event', (_a, event) => this._controller.onKey(event));
          this._header.connect('button-press-event', (actor, event) =>
              this._controller.onHeaderPress(actor, event));
-@@ -746,40 +519,13 @@ class FolderSurface extends St.Widget {
+@@ -746,40 +520,13 @@ class FolderSurface extends St.Widget {
          this._breakout.visible = lifting;
      }
  
@@ -587,7 +593,7 @@ index f2b7a02..001fbfb 100644
      }
  
      get body() {
-@@ -791,100 +537,33 @@ class FolderSurface extends St.Widget {
+@@ -791,100 +538,33 @@ class FolderSurface extends St.Widget {
      }
  });
  
@@ -706,7 +712,7 @@ index f2b7a02..001fbfb 100644
  // ── The controller ──────────────────────────────────────────────────────────
  
  export const DockFolders = GObject.registerClass(
-@@ -903,9 +582,6 @@ class DockFolders extends GObject.Object {
+@@ -903,9 +583,6 @@ class DockFolders extends GObject.Object {
          this._folderDrag = false;
          this._keyed = false;
          this._placeLater = 0;
@@ -716,7 +722,7 @@ index f2b7a02..001fbfb 100644
          this._fileDrag = null;
  
          // One rail, whichever island it is in. Married it is a part of the
-@@ -924,12 +600,12 @@ class DockFolders extends GObject.Object {
+@@ -924,12 +601,12 @@ class DockFolders extends GObject.Object {
          Shell.util_set_hidden_from_pick(this._placeholder, true);
          this.rail._delegate = this;
  
@@ -734,7 +740,7 @@ index f2b7a02..001fbfb 100644
              this._settings.connectObject(`changed::${key}`, () => this._sync(), this);
          // The separated rail needs somewhere to be, and it needs it whether
          // the switch was just used or the session has only started.
-@@ -941,8 +617,13 @@ class DockFolders extends GObject.Object {
+@@ -941,14 +618,21 @@ class DockFolders extends GObject.Object {
              return GLib.SOURCE_REMOVE;
          });
          SurfaceMaterials.connectTreatmentChanged(() => this._syncTiles());
@@ -750,7 +756,15 @@ index f2b7a02..001fbfb 100644
          // The surface repositions rather than being left behind.
          Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
          Main.xdndHandler?.connectObject(
-@@ -983,10 +664,6 @@ class DockFolders extends GObject.Object {
+             'file-drag-begin', (_handler, folders) => this.setFolderDragActive(folders),
+             'file-drag-end', () => this.setFolderDragActive(false), this);
+         global.display.connectObject('workareas-changed', () => this._place(), this);
++        // Files are nobody's business on a locked screen.
++        Main.sessionMode.connectObject('updated', () => this._syncLocked(), this);
+ 
+         this._sync();
+         this._desktopUI = new LauncherFolders(this);
+@@ -983,10 +667,6 @@ class DockFolders extends GObject.Object {
              height: Math.max(40, Math.min(560, area.height / scale - 160))};
      }
  
@@ -761,7 +775,7 @@ index f2b7a02..001fbfb 100644
      get separate() {
          if (this._settings.get_boolean('dock-folders-separate')) return true;
          const shelf = this._shelf;
-@@ -1110,7 +787,8 @@ class DockFolders extends GObject.Object {
+@@ -1110,7 +790,8 @@ class DockFolders extends GObject.Object {
              model.seen = Number(seen[uri] ?? 0);
              model.connect('changed', () => {
                  this._tiles.get(uri)?.sync();
@@ -771,7 +785,25 @@ index f2b7a02..001fbfb 100644
                      this._render();
              });
              this._models.set(uri, model);
-@@ -1177,22 +855,30 @@ class DockFolders extends GObject.Object {
+@@ -1167,6 +848,17 @@ class DockFolders extends GObject.Object {
+         this._desktopUI?.sync();
+     }
+ 
++    // The panel comes first; the Dock's own signs follow it by a frame.
++    _syncTilesSoon() {
++        this._tilesId ||= GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
++            this._tilesId = 0;
++            if (this._seenSince)
++                this._writeSeen();
++            this._syncTiles();
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
+     // ── Opening ─────────────────────────────────────────────────────────────
+ 
+     toggle(model) {
+@@ -1177,61 +869,111 @@ class DockFolders extends GObject.Object {
          this.open(model);
      }
  
@@ -813,7 +845,11 @@ index f2b7a02..001fbfb 100644
          this._place();
          this._animateIn(switching);
          this._markSeen(model);
-@@ -1203,24 +889,41 @@ class DockFolders extends GObject.Object {
+-        this._syncTiles();
++        this._syncTilesSoon();
+         this._pushGrab();
+         // Focus moves into the surface, not onto an item. An item wearing a
+         // focus ring at rest reads as a selection, and nothing is selected
          // until the person selects it. The first arrow key moves focus into
          // the list, which is when a ring is meant.
          this._keyed = false;
@@ -832,6 +868,28 @@ index f2b7a02..001fbfb 100644
 +        };
 +        return model.isApplications
 +            ? this._applications ??= make(FolderSurface) : this._panel ??= make(FolderPanel);
+     }
+ 
+-    close() {
+-        this._desktopUI?.willClose();
++    // A panel that hangs off the Dock is over when the screen locks; one that was
++    // put on the desktop is out of sight until it is unlocked.
++    _syncLocked() {
++        const locked = Main.sessionMode.isLocked;
++        if (locked === Boolean(this._locked))
++            return;
++        this._locked = locked;
++        if (locked) {
++            this._menu?.close(BoxPointer.PopupAnimation.NONE);
++            this._surface?.closeMenus?.();
++            if (this.detached)
++                this._surface.hide();
++            else
++                this.close({atOnce: true});
++        } else if (this.openFolder) {
++            this._surface.show();
++            this._place();
++        }
 +    }
 +
 +    // Something was opened from the panel. One that hangs off the Dock has done
@@ -839,10 +897,9 @@ index f2b7a02..001fbfb 100644
 +    leave() {
 +        if (!this.detached)
 +            this.close();
-     }
- 
-     close() {
--        this._desktopUI?.willClose();
++    }
++
++    close({atOnce = false} = {}) {
          if (!this.openFolder)
              return;
 -        this._cancelThumbnails();
@@ -850,6 +907,8 @@ index f2b7a02..001fbfb 100644
 -        this.clearSelection();
          const tile = this._tiles.get(this.openFolder.uri);
          this.openFolder = null;
++        if (this.detached)
++            this._clearDetached();
          this.detached = false;
          this._popGrab();
          const finish = () => {
@@ -860,14 +919,19 @@ index f2b7a02..001fbfb 100644
 +            this._surface.hide();
 +            this._surface.closed?.();
          };
-         if (St.Settings.get().enable_animations) {
+-        if (St.Settings.get().enable_animations) {
++        if (St.Settings.get().enable_animations && !atOnce) {
              this._surface.ease({opacity: 0, duration: FADE_TIME,
-@@ -1230,8 +933,10 @@ class DockFolders extends GObject.Object {
+                 mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: finish});
+         } else {
++            this._surface.remove_all_transitions();
+             this._surface.opacity = 0;
              finish();
          }
-         this._syncTiles();
+-        this._syncTiles();
 -        // Focus returns to the tile when it closes.
 -        tile?.grab_key_focus();
++        this._syncTilesSoon();
 +        // Focus returns to the tile when it closes, if it was in the folder.
 +        const focus = global.stage.get_key_focus();
 +        if (focus && this._surface.contains(focus))
@@ -875,8 +939,23 @@ index f2b7a02..001fbfb 100644
      }
  
      _animateIn(switching) {
-@@ -1267,210 +972,52 @@ class DockFolders extends GObject.Object {
-         model.seen = Number(seen[model.uri]);
+@@ -1261,216 +1003,64 @@ class DockFolders extends GObject.Object {
+     // The count clears when the folder is opened, not on a timer, because that
+     // is what it meant.
+     _markSeen(model) {
+-        const seen = this._seen();
+-        seen[model.uri] = GLib.DateTime.new_now_local().to_unix();
++        model.seen = GLib.DateTime.new_now_local().to_unix();
++        this._seenSince ??= {};
++        this._seenSince[model.uri] = model.seen;
++        this._syncTilesSoon();
++    }
++
++    _writeSeen() {
++        const seen = {...this._seen(), ...this._seenSince};
++        this._seenSince = null;
+         this._settings.set_value('dock-folders-seen', new GLib.Variant('a{sx}', seen));
+-        model.seen = Number(seen[model.uri]);
      }
  
 +    // The applications, one page of them.
@@ -1083,25 +1162,25 @@ index f2b7a02..001fbfb 100644
 -        }
 -        Gio.AppInfo.launch_default_for_uri_async(item.uri,
 -            global.create_app_launch_context(0, -1), null, null);
-+        item.app.activate();
-     }
- 
+-    }
+-
 -    // Reuse Filer policy and the existing thumbnail cache; lookup never decodes
 -    // an image or starts a thumbnail worker in Shell's input path.
 -    previewFor(item, size = 32) {
 -        if (!thumbnailAllowed(item, size)) return null;
 -        if (!this._thumbs.has(item.uri)) this._thumbs.set(item.uri, thumbnailFor(item.file, item));
 -        return this._thumbs.get(item.uri);
-+    rememberView(model, view) {
-+        this._setViewFor(model, view);
++        item.app.activate();
      }
  
 -    onScrolled() {
 -        this._desktopUI?.onScrolled();
 -        this._cancelThumbnails();
 -        this._queueThumbnails();
--    }
--
++    rememberView(model, view) {
++        this._setViewFor(model, view);
+     }
+ 
 -    setView(view) {
 -        if (!this.openFolder)
 -            return;
@@ -1111,7 +1190,7 @@ index f2b7a02..001fbfb 100644
          this._place();
          this._syncTiles();
      }
-@@ -1480,19 +1027,6 @@ class DockFolders extends GObject.Object {
+@@ -1480,28 +1070,15 @@ class DockFolders extends GObject.Object {
              this.redock();
          else if (id === 'close')
              this.close();
@@ -1131,7 +1210,18 @@ index f2b7a02..001fbfb 100644
      }
  
      // ── Breaking out of the dock ────────────────────────────────────────────
-@@ -1526,7 +1060,7 @@ class DockFolders extends GObject.Object {
+ 
+-    detach() {
++    detach(position = null) {
+         if (!this.openFolder || this.detached)
+             return;
+         const [x, y] = this._surface.surface.get_transformed_position();
+-        this._position = {x, y};
++        this._position = position ?? {x, y};
+         this.detached = true;
+         this._surface.setDetached(true);
+         this._place();
+@@ -1526,7 +1103,7 @@ class DockFolders extends GObject.Object {
              return;
          const scale = scaleFactor();
          const [width, height] = this._surface.surface.get_size();
@@ -1140,7 +1230,7 @@ index f2b7a02..001fbfb 100644
          if (this.detached) {
              const monitor = Main.layoutManager.findMonitorForActor(this._surface) ??
                  Main.layoutManager.primaryMonitor;
-@@ -1555,7 +1089,7 @@ class DockFolders extends GObject.Object {
+@@ -1555,7 +1132,7 @@ class DockFolders extends GObject.Object {
              Main.layoutManager.primaryMonitor;
          if (!monitor)
              return;
@@ -1149,7 +1239,7 @@ index f2b7a02..001fbfb 100644
              anchor: {x: tx, y: ty, width: tw, height: th},
              monitor,
              reserve: this._shelf.bandReserve?.(monitor) ?? null,
-@@ -1567,11 +1101,24 @@ class DockFolders extends GObject.Object {
+@@ -1567,11 +1144,24 @@ class DockFolders extends GObject.Object {
              inset: SURFACE_INSET * scale,
              edge: this.edge,
          });
@@ -1176,7 +1266,34 @@ index f2b7a02..001fbfb 100644
      // Is this press on one of the header's controls rather than on the grip?
      // The picked actor is whatever is under the pointer -- the icon inside a
      // button, not the button -- so the whole chain up to the header counts.
-@@ -1735,7 +1282,7 @@ class DockFolders extends GObject.Object {
+@@ -1602,7 +1192,7 @@ class DockFolders extends GObject.Object {
+     // events we are using does everything the grab did, and the worst a
+     // failure can do is end the drag.
+     onHeaderPress(actor, event) {
+-        if (event.get_button() !== Clutter.BUTTON_PRIMARY)
++        if (event.type() === Clutter.EventType.BUTTON_PRESS && event.get_button() !== Clutter.BUTTON_PRIMARY)
+             return Clutter.EVENT_PROPAGATE;
+         if (this._pressedControl(event.get_source()))
+             return Clutter.EVENT_PROPAGATE;
+@@ -1636,7 +1226,7 @@ class DockFolders extends GObject.Object {
+         // stage listening and the cursor stuck.
+         try {
+             const type = event.type();
+-            if (type === Clutter.EventType.MOTION) {
++            if (type === Clutter.EventType.MOTION || type === Clutter.EventType.TOUCH_UPDATE) {
+                 const [x, y] = event.get_coords();
+                 const dx = x - drag.startX, dy = y - drag.startY;
+                 if (drag.armed) {
+@@ -1666,7 +1256,7 @@ class DockFolders extends GObject.Object {
+                 return Clutter.EVENT_STOP;
+             }
+             if (type === Clutter.EventType.BUTTON_RELEASE ||
+-                type === Clutter.EventType.TOUCH_END ||
++                type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL ||
+                 type === Clutter.EventType.LEAVE && !drag.actor.get_stage()) {
+                 const armed = drag.armed, broke = drag.broke;
+                 this._endHeaderDrag();
+@@ -1735,7 +1325,7 @@ class DockFolders extends GObject.Object {
              // left on the desktop must not need finding before it can be put
              // away.
              if (type === Clutter.EventType.KEY_PRESS) {
@@ -1185,7 +1302,7 @@ index f2b7a02..001fbfb 100644
                      return Clutter.EVENT_PROPAGATE;
                  this.close();
                  return Clutter.EVENT_STOP;
-@@ -1760,10 +1307,9 @@ class DockFolders extends GObject.Object {
+@@ -1760,10 +1350,9 @@ class DockFolders extends GObject.Object {
                  const [x, y] = event.get_coords();
                  actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
              }
@@ -1199,7 +1316,7 @@ index f2b7a02..001fbfb 100644
              if (ours)
                  return Clutter.EVENT_PROPAGATE;
              this.close();
-@@ -1781,7 +1327,6 @@ class DockFolders extends GObject.Object {
+@@ -1781,7 +1370,6 @@ class DockFolders extends GObject.Object {
      // Arrow keys move through the items in both arrangements, Enter opens one,
      // Escape closes, attached or not.
      onKey(event) {
@@ -1207,7 +1324,7 @@ index f2b7a02..001fbfb 100644
          if (!this.openFolder)
              return Clutter.EVENT_PROPAGATE;
          const symbol = event.get_key_symbol();
-@@ -1790,10 +1335,9 @@ class DockFolders extends GObject.Object {
+@@ -1790,10 +1378,9 @@ class DockFolders extends GObject.Object {
              return Clutter.EVENT_STOP;
          }
          const focus = global.stage.get_key_focus();
@@ -1220,7 +1337,7 @@ index f2b7a02..001fbfb 100644
          // The first arrow key is what puts focus on an item.
          if (!this._keyed) {
              const first = this._itemActors()[0];
-@@ -1804,10 +1348,10 @@ class DockFolders extends GObject.Object {
+@@ -1804,10 +1391,10 @@ class DockFolders extends GObject.Object {
              }
          }
          const step = {
@@ -1235,7 +1352,7 @@ index f2b7a02..001fbfb 100644
          }[symbol];
          if (!step)
              return Clutter.EVENT_PROPAGATE;
-@@ -1819,14 +1363,8 @@ class DockFolders extends GObject.Object {
+@@ -1819,14 +1406,8 @@ class DockFolders extends GObject.Object {
      }
  
      _itemActors() {
@@ -1252,7 +1369,20 @@ index f2b7a02..001fbfb 100644
      }
  
      // ── A detached folder across a session ──────────────────────────────────
-@@ -1885,9 +1423,10 @@ class DockFolders extends GObject.Object {
+@@ -1865,9 +1446,9 @@ class DockFolders extends GObject.Object {
+             this._clearDetached();
+             return;
+         }
+-        this._position = {x: saved.x?.deep_unpack?.() ?? 0, y: saved.y?.deep_unpack?.() ?? 0};
+-        this.open(this._models.get(uri));
+-        this.detach();
++        const position = {x: saved.x?.deep_unpack?.() ?? 0, y: saved.y?.deep_unpack?.() ?? 0};
++        this.open(this._models.get(uri), {quietly: true});
++        this.detach(position);
+     }
+ 
+     // ── The tile's own menu ─────────────────────────────────────────────────
+@@ -1885,9 +1466,10 @@ class DockFolders extends GObject.Object {
          const view = this.viewFor(tile.model);
          for (const [id, label] of (tile.model.isApplications ? [] : [['stack', _('Stack')], ['grid', _('Grid')]])) {
              const item = menu.addAction(label, () => {
@@ -1265,7 +1395,7 @@ index f2b7a02..001fbfb 100644
                  this._syncTiles();
              });
              item.setOrnament(view === id
-@@ -1924,99 +1463,26 @@ class DockFolders extends GObject.Object {
+@@ -1924,99 +1506,26 @@ class DockFolders extends GObject.Object {
          menu.open();
      }
  
@@ -1306,11 +1436,7 @@ index f2b7a02..001fbfb 100644
 -        this.syncSelection();
 -        return true;
 -    }
-+    // Inside the panel a file can be dropped on a folder in it. Once the drag
-+    // leaves the panel it steps aside, out of sight and of the pointer's way,
-+    // so the drop lands on what is behind it. A drop outside closes a panel
-+    // that hangs off the Dock; a cancelled drag brings it back as it was.
- 
+-
 -    clearSelection() {
 -        if (!this._selected.size && !this._selectionAnchor)
 -            return;
@@ -1318,7 +1444,11 @@ index f2b7a02..001fbfb 100644
 -        this._selectionAnchor = null;
 -        this.syncSelection();
 -    }
--
++    // Inside the panel a file can be dropped on a folder in it. Once the drag
++    // leaves the panel it steps aside, out of sight and of the pointer's way,
++    // so the drop lands on what is behind it. A drop outside closes a panel
++    // that hangs off the Dock; a cancelled drag brings it back as it was.
+ 
 -    syncSelection(actors = this._itemActors()) {
 -        for (const actor of actors) {
 -            if (actor.item && this._selected.has(actor.item.uri))
@@ -1379,7 +1509,7 @@ index f2b7a02..001fbfb 100644
          Shell.util_set_hidden_from_pick(this._surface, true);
          this._surface.remove_all_transitions();
          this._surface.ease({opacity: 0,
-@@ -2024,18 +1490,16 @@ class DockFolders extends GObject.Object {
+@@ -2024,18 +1533,16 @@ class DockFolders extends GObject.Object {
              mode: Clutter.AnimationMode.EASE_OUT_QUAD});
      }
  
@@ -1405,7 +1535,7 @@ index f2b7a02..001fbfb 100644
              this.close();
              return;
          }
-@@ -2044,82 +1508,20 @@ class DockFolders extends GObject.Object {
+@@ -2044,82 +1551,20 @@ class DockFolders extends GObject.Object {
              mode: Clutter.AnimationMode.EASE_OUT_QUAD});
      }
  
@@ -1501,7 +1631,7 @@ index f2b7a02..001fbfb 100644
      }
  
      // ── Pinning ─────────────────────────────────────────────────────────────
-@@ -2157,6 +1559,13 @@ class DockFolders extends GObject.Object {
+@@ -2157,6 +1602,13 @@ class DockFolders extends GObject.Object {
      // While a folder is on its way, the rail is there to receive it even
      // with nothing pinned yet.
      setFolderDragActive(active) {
@@ -1515,14 +1645,42 @@ index f2b7a02..001fbfb 100644
          if (this._folderDrag === active)
              return;
          this._folderDrag = active;
-@@ -2204,17 +1613,17 @@ class DockFolders extends GObject.Object {
+@@ -2177,19 +1629,10 @@ class DockFolders extends GObject.Object {
+         this._shelf.syncDockFolders?.();
+     }
+ 
+-    // A folder dragged onto the dock is pinned; a tile dragged out of it is
+-    // unpinned. Called by the Dash's drop handling.
++    // The Dash asks for whatever is dragged over it. Folders from elsewhere come
++    // as files, by the drop target above.
+     canAcceptDrop(source) {
+-        const uri = source?.lumaFolderUri ?? source?.uri ?? null;
+-        if (!uri)
+-            return false;
+-        const file = Gio.File.new_for_uri(uri);
+-        try {
+-            return file.query_file_type(Gio.FileQueryInfoFlags.NONE, null) ===
+-                Gio.FileType.DIRECTORY;
+-        } catch (error) {
+-            return false;
+-        }
++        return this._models.has(source?.lumaFolderUri ?? source?.uri ?? null);
+     }
+ 
+     acceptDrop(source) {
+@@ -2203,18 +1646,22 @@ class DockFolders extends GObject.Object {
+         if (this._placeLater)
              GLib.source_remove(this._placeLater);
          this._placeLater = 0;
++        if (this._tilesId)
++            GLib.source_remove(this._tilesId);
++        this._tilesId = 0;
          this._shelf?.disconnectObject?.(this);
 -        this._cancelThumbnails();
 +        this.springOver(null);
          this._endHeaderDrag();
          Main.xdndHandler?.disconnectObject(this);
++        Main.sessionMode.disconnectObject(this);
          this._popGrab();
          this._menu?.destroy();
 -        this._itemMenu?.destroy();
@@ -1538,10 +1696,38 @@ index f2b7a02..001fbfb 100644
          this.divider?.destroy();
      }
 diff --git a/js/ui/lumaFileDrag.js b/js/ui/lumaFileDrag.js
-index ce7c11d..d02b77f 100644
+index ce7c11d..2ece7c7 100644
 --- a/js/ui/lumaFileDrag.js
 +++ b/js/ui/lumaFileDrag.js
-@@ -311,6 +311,7 @@ export class FileDrag {
+@@ -52,6 +52,17 @@ function bytes(text) {
+     return new GLib.Bytes(new TextEncoder().encode(text));
+ }
+ 
++const answers = path => new Promise((resolve, reject) => {
++    Gio.File.new_for_path(path).query_info_async('standard::type', Gio.FileQueryInfoFlags.NONE,
++        GLib.PRIORITY_DEFAULT, null, (file, result) => {
++            try {
++                resolve(file.query_info_finish(result));
++            } catch (error) {
++                reject(error);
++            }
++        });
++});
++
+ function scale() {
+     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+ }
+@@ -99,6 +110,9 @@ class PortalTransfer {
+             new GLib.Variant('(a{sv})', [options]));
+         const [key] = reply.deep_unpack();
+         try {
++            // Opening a path waits for its file system. One that doesn't
++            // answer keeps this waiting, and not the Shell.
++            await Promise.all(this._paths.map(answers));
+             for (let start = 0; start < this._paths.length; start += PORTAL_BATCH) {
+                 const batch = this._paths.slice(start, start + PORTAL_BATCH);
+                 const fds = Shell.util_open_paths(batch);
+@@ -311,6 +325,7 @@ export class FileDrag {
  
      _motion(x, y) {
          this._preview?.moveTo(x, y);
@@ -1549,7 +1735,7 @@ index ce7c11d..d02b77f 100644
          if (this._drag?.over_client) {
              this._preview?.setRefused(false);
              return Action.NONE;
-@@ -371,7 +372,9 @@ export class FileDrag {
+@@ -371,11 +386,17 @@ export class FileDrag {
  //   source.files(): Gio.File[] (the selection when the actor is in one)
  //   source.kinds?(): content types, same order
  //   source.preview?(): actors for the drag image, one per file shown
@@ -1560,7 +1746,24 @@ index ce7c11d..d02b77f 100644
  //
  // It watches the stage after a press rather than grabbing, so a press always
  // reaches what it landed on; nothing is taken until the gesture is a drag.
-@@ -406,6 +409,7 @@ export function attach(actor, source) {
+ 
++// Whether a finger holds a file: then its movement is not a scroll.
++let _held = null;
++export const holding = () => Boolean(_held || _current);
++
+ export function attach(actor, source) {
+     let armed = null;
+ 
+@@ -388,6 +409,8 @@ export function attach(actor, source) {
+             global.stage.disconnect(armed.watch);
+         if (armed.lifted && actor.get_stage())
+             actor.remove_style_pseudo_class('lifted');
++        if (_held === armed)
++            _held = null;
+         armed = null;
+     };
+ 
+@@ -406,6 +429,7 @@ export function attach(actor, source) {
          if (!drag.begin(event))
              return false;
          drag.onEnded = result => source.ended?.(result, drag);
@@ -1568,7 +1771,21 @@ index ce7c11d..d02b77f 100644
          source.began?.(drag);
          return true;
      };
-@@ -431,6 +435,8 @@ export function attach(actor, source) {
+@@ -421,16 +445,22 @@ export function attach(actor, source) {
+                 if (type === Clutter.EventType.TOUCH_UPDATE) {
+                     const [x, y] = event.get_coords();
+                     if (!armed.lifted) {
++                        [armed.lastX, armed.lastY] = [x, y];
+                         if (Model.travelled(x - armed.x, y - armed.y, TOUCH_SLOP * scale()))
+                             disarm();
+                         return Clutter.EVENT_PROPAGATE;
+                     }
++                    // A finger is never quite still: resting isn't dragging.
++                    if (!Model.travelled(x - armed.lastX, y - armed.lastY, DRAG_THRESHOLD * scale()))
++                        return Clutter.EVENT_STOP;
+                     return start(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+                 }
+                 if (type === Clutter.EventType.TOUCH_END ||
                      type === Clutter.EventType.TOUCH_CANCEL) {
                      const lifted = armed.lifted;
                      disarm();
@@ -1577,6 +1794,23 @@ index ce7c11d..d02b77f 100644
                      // A long press that never moved was not a tap either.
                      return lifted ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
                  }
+@@ -460,7 +490,7 @@ export function attach(actor, source) {
+         const [ax, ay] = actor.get_transformed_position();
+         const [aw, ah] = actor.get_transformed_size();
+         armed = {
+-            x, y, touch,
++            x, y, lastX: x, lastY: y, touch,
+             slot: event.get_event_sequence()?.get_slot(),
+             hotspot: Model.hotspot(x, y, ax, ay, aw, ah),
+             watch: global.stage.connect('captured-event', onCaptured),
+@@ -469,6 +499,7 @@ export function attach(actor, source) {
+             armed.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LONG_PRESS_MS, () => {
+                 armed.timer = 0;
+                 armed.lifted = true;
++                _held = armed;
+                 // Lifted: the tap is gone, the next movement drags.
+                 actor.fake_release?.();
+                 actor.add_style_pseudo_class('lifted');
 diff --git a/js/ui/lumaSurfaceMaterials.js b/js/ui/lumaSurfaceMaterials.js
 index b0a2c78..de3cc37 100644
 --- a/js/ui/lumaSurfaceMaterials.js
@@ -1630,7 +1864,7 @@ index 3795a95..d4df4bf 100644
          // arranged, it carries every group on the dock's edge to the new one,
          // keeping where along the edge each sits.
 diff --git a/js/ui/xdndHandler.js b/js/ui/xdndHandler.js
-index 35ba152..aecbfb3 100644
+index 35ba152..84a63e4 100644
 --- a/js/ui/xdndHandler.js
 +++ b/js/ui/xdndHandler.js
 @@ -166,17 +166,15 @@ export class XdndHandler extends Signals.EventEmitter {
@@ -1693,3 +1927,25 @@ index 35ba152..aecbfb3 100644
          }
          this.emit('file-drag-end');
          this.emit('drag-end');
+@@ -390,9 +396,20 @@ export class XdndHandler extends Signals.EventEmitter {
+                 move ? 'MoveURIs' : 'CopyURIs',
+                 new GLib.Variant('(assa{sv})', [uris, directory.get_uri(), {
+                     'timestamp': GLib.Variant.new_uint32(global.get_current_time()),
+-                }]), null, Gio.DBusCallFlags.NONE, -1, null);
++                }]), null, Gio.DBusCallFlags.NONE, GLib.MAXINT32, null);
+             return;
+         } catch (error) {
++            // Only where there is no Filer: one that is slow to start still
++            // does what it was asked.
++            const missing = ['org.freedesktop.DBus.Error.ServiceUnknown', 'org.freedesktop.DBus.Error.NameHasNoOwner',
++                'org.freedesktop.DBus.Error.UnknownMethod', 'org.freedesktop.DBus.Error.UnknownObject',
++                'org.freedesktop.DBus.Error.UnknownInterface'].includes(Gio.DBusError.get_remote_error(error)) ||
++                /\.DBus\.Error\.Spawn\./.test(Gio.DBusError.get_remote_error(error) ?? '');
++            if (!missing) {
++                Gio.DBusError.strip_remote_error(error);
++                Main.notifyError(_('Filer could not do this'), error.message);
++                return;
++            }
+             console.debug(`Luma file drop: Filer's file operations unavailable: ${error.message}`);
+         }
+         for (const uri of uris) {

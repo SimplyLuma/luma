@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A file as the Shell draws it. What it looks like (art, marks, caption, name,
 // sizes) is LumaFiles, the library Filer uses; here are only the actors.
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -314,7 +315,7 @@ class FileTile extends St.Button {
     _init() {
         const s = scaleFactor();
         super._init({style_class: 'lumaui-file-tile', can_focus: true, track_hover: true,
-            button_mask: St.ButtonMask.ONE});
+            button_mask: St.ButtonMask.ONE, accessible_role: Atk.Role.LIST_ITEM});
         this.child = new St.Widget({layout_manager: new Clutter.FixedLayout(),
             x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.FILL});
         this.art = new FileArt();

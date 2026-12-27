@@ -33,7 +33,10 @@ const FADE_END = 44, FADE_BOTTOM = 28;
 const POOL = 24;                 // tiles kept for the next scroll
 const FILL_USEC = 5000;          // of a frame, for new tiles
 const MEASURE = 300;             // names measured in one go
+const MEASURE_FIRST = 40;        // of them before the panel is there
 const TYPING_MSEC = 1000;
+const SLOW_MSEC = 600;           // a folder that takes longer says so
+const GLIDE_MSEC = 325;
 const SPRING_MSEC = 700;         // a drag resting on a folder opens it
 
 const animated = duration => St.Settings.get().enable_animations ? duration : 0;
@@ -52,7 +55,7 @@ class FileView {
         this._signals = [];
         this._dark = true;
         this.scroll = new St.ScrollView({style_class: 'lumaui-folder-scroll', overlay_scrollbars: true,
-            enable_mouse_scrolling: true, x_expand: true});
+            enable_mouse_scrolling: true, x_expand: true, reactive: true});
         this._body = new St.Viewport({layout_manager: new Clutter.FixedLayout(), accessible_role: Atk.Role.LIST});
         // The whole length, so that the scrollbar is right with few tiles.
         this._extent = new St.Widget();
@@ -62,10 +65,42 @@ class FileView {
             adjustment.connect('notify::value', () => this._scrolled());
             adjustment.connect('notify::page-size', () => this._scrolled());
         }
+        this._followFinger();
         this.scroll.connect('destroy', () => {
             this._gone = true;
             if (this._later)
                 this._unlater();
+        });
+    }
+
+    // A finger moves the files and lets them glide on; a mouse has a wheel.
+    _followFinger() {
+        const pan = new Clutter.PanGesture({min_n_points: 1, max_n_points: 1});
+        pan.set_begin_threshold(10);
+        let from = 0;
+        const along = point => this.grid ? point.get_y() : point.get_x() * (this.rtl ? -1 : 1);
+        pan.connect('may-recognize', () => pan.get_point_event(0)?.get_event_sequence() && !FileDrag.holding() &&
+            !this._panel.editing && this.adjustment.upper > this.adjustment.page_size);
+        pan.connect('recognize', () => {
+            from = this.adjustment.value;
+        });
+        pan.connect('pan-update', () => this.scrollTo(from - along(pan.get_accumulated_delta()), false));
+        pan.connect('end', () => {
+            const speed = -along(pan.get_velocity());      // pixels in a millisecond
+            if (Math.abs(speed) < .1 || !animated(1))
+                return;
+            const {adjustment} = this;
+            adjustment.ease(clamp(adjustment.value + speed * GLIDE_MSEC, 0, adjustment.upper - adjustment.page_size),
+                {duration: GLIDE_MSEC * 3, mode: Clutter.AnimationMode.EASE_OUT_EXPO});
+        });
+        this.scroll.add_action_full('luma-folder-touch-pan', Clutter.EventPhase.CAPTURE, pan);
+        // A finger on files that glide stops them, and does nothing else.
+        this.scroll.connect('captured-event', (_scroll, event) => {
+            if (event.type() !== Clutter.EventType.TOUCH_BEGIN)
+                return Clutter.EVENT_PROPAGATE;
+            this.stopped = Boolean(this.adjustment.get_transition('value'));
+            this.adjustment.remove_transition('value');
+            return Clutter.EVENT_PROPAGATE;
         });
     }
 
@@ -78,11 +113,10 @@ class FileView {
     }
 
     // Which part of the length is on screen. Right to left, a row begins at its
-    // right end.
+    // right end, and so does its adjustment.
     get _span() {
         const {value, page_size: page} = this.adjustment;
-        const from = !this.grid && this.rtl ? this._length() - value - page : value;
-        return [from, page || this._page];
+        return [value, page || this._page];
     }
 
     _length() {
@@ -140,10 +174,18 @@ class FileView {
         }
         if (value !== undefined) {
             this._start = undefined;
-            adjustment.value = value ?? (!this.grid && this.rtl ? length - this._page : 0);
+            adjustment.value = value ?? 0;
         }
+        this._realign();
         this._resizing = false;
         this.fill();
+    }
+
+    // Right to left, files stand where they do from the end of the length, and
+    // the viewport asks for that only when the value is another one.
+    _realign() {
+        if (!this.grid && this.rtl)
+            this.adjustment.notify('value');
     }
 
     naturalHeight() {
@@ -170,7 +212,7 @@ class FileView {
     // rest of a large folder a few in every frame.
     _measure() {
         const {folder} = this;
-        for (const name of folder.dup_names(this._measured, MEASURE))
+        for (const name of folder.dup_names(this._measured, this._measured ? MEASURE : MEASURE_FIRST))
             this._lines.push(nameLines(name));
         this._measured = this._lines.length;
         if (this._measureId || this._measured >= folder.get_n_items())
@@ -250,13 +292,17 @@ class FileView {
     }
 
     // The first tiles, made while the pointer is on its way.
-    warm() {
+    warm(ready) {
         if (this._warmed)
             return;
         this._warmed = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             nameLines('Luma');
-            if (this.folder || this._gone || this._pool.length >= 8)
+            if (this.folder || this._gone)
                 return GLib.SOURCE_REMOVE;
+            if (this._pool.length >= 8) {
+                ready();
+                return GLib.SOURCE_REMOVE;
+            }
             const tile = this._make();
             tile.hide();
             this._pool.push(tile);
@@ -345,15 +391,15 @@ class FileView {
             this._tiles.set(index, tile);
         }
         const length = this._length();
+        this._resizing = true;
         adjustment.upper = Math.max(length, this._page);
+        this._realign();
+        this._resizing = false;
         if (anchor >= 0) {
             const box = this._places.box(moved(anchor));
             const start = clamp((this.grid ? box.y : box.x) - before, 0, length - this._page);
-            const value = !this.grid && this.rtl ? length - this._page - start : start;
-            if (value !== adjustment.value)
-                adjustment.value = value;
-        } else if (!this.grid && this.rtl) {
-            adjustment.value = length - this._page;
+            if (start !== adjustment.value)
+                adjustment.value = start;
         }
         const shown = new Set(this._tiles.values());
         this._tiles.forEach(tile => this._placeTile(tile, true));
@@ -385,7 +431,7 @@ class FileView {
             to = start + size - page + room;
         to = clamp(to, 0, length - page);
         if (to !== from)
-            this.scrollTo(!this.grid && this.rtl ? length - page - to : to, smooth);
+            this.scrollTo(to, smooth);
         return this._tiles.get(index) ?? this._add(index);
     }
 
@@ -456,8 +502,7 @@ class FolderPanel extends St.Widget {
         this._arrows = [-1, 1].map(direction => {
             const arrow = new St.Button({style_class: 'lumaui-folder-arrow', visible: false,
                 accessible_name: direction < 0 ? _('Earlier files') : _('More files'),
-                child: new St.Icon({icon_size: 16, icon_name: direction < 0
-                    ? 'lumaui-chevron-left-symbolic' : 'lumaui-chevron-right-symbolic'})});
+                child: new St.Icon({icon_size: 16})});
             arrow.connect('clicked', () => this._view.scrollTo(this._view.adjustment.value +
                 direction * Math.max(1, Math.floor(this._view.adjustment.page_size / (TILE * scaleFactor())) - 1) * TILE * scaleFactor()));
             this.add_child(arrow);
@@ -479,6 +524,8 @@ class FolderPanel extends St.Widget {
             return Clutter.EVENT_PROPAGATE;
         });
         this.header.connect('button-press-event', (actor, event) => controller.onHeaderPress(actor, event));
+        this.header.connect('touch-event', (actor, event) => event.type() === Clutter.EventType.TOUCH_BEGIN
+            ? controller.onHeaderPress(actor, event) : Clutter.EVENT_PROPAGATE);
         this.connect('destroy', () => this._forget());
     }
 
@@ -500,7 +547,8 @@ class FolderPanel extends St.Widget {
             this.header.add_child(button);
             return button;
         };
-        this._back = tool('lumaui-chevron-left-symbolic', _('Back'), () => this.back());
+        this._back = tool(this.get_text_direction() === Clutter.TextDirection.RTL
+            ? 'lumaui-chevron-right-symbolic' : 'lumaui-chevron-left-symbolic', _('Back'), () => this.back());
         const copy = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true, ...middle});
         this._name = new St.Label({style_class: 'lumaui-folder-name'});
         this._name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
@@ -571,8 +619,15 @@ class FolderPanel extends St.Widget {
             this.grab_key_focus();
     }
 
-    warm() {
-        this._view.warm();
+    // The pointer is on its way: the first opening of a session is rehearsed out
+    // of sight, so that it costs a frame what every later one does.
+    warm(model, grid) {
+        this._view.warm(() => {
+            if (this._level || !model.folder)
+                return;
+            this.openRoot(model, {grid, since: 0, focus: false});
+            this._forget();
+        });
     }
 
     get _folder() {
@@ -590,6 +645,13 @@ class FolderPanel extends St.Widget {
         ];
         this.relayout();
         this._sync();
+        this._slow = false;
+        this._slowId ??= GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, SLOW_MSEC, () => {
+            this._slowId = null;
+            this._slow = true;
+            this._sync();
+            return GLib.SOURCE_REMOVE;
+        });
         if (arriving && animated(1)) {
             const scroll = this._view.scroll;
             scroll.remove_all_transitions();
@@ -601,9 +663,12 @@ class FolderPanel extends St.Widget {
     _forget() {
         this._endRename(false);
         this._cancelSpring();
+        if (this._slowId)
+            GLib.source_remove(this._slowId);
+        this._slowId = null;
         this._signals.forEach(([object, id]) => object.disconnect(id));
         this._signals = [];
-        this._sortMenu?.close();
+        this.closeMenus();
         this._view?.setFolder(null);
         for (const {folder} of [...this._levels, ...this._level ? [this._level] : []]) {
             if (folder !== this._root?.folder)
@@ -620,6 +685,11 @@ class FolderPanel extends St.Widget {
 
     closed() {
         this._forget();
+    }
+
+    closeMenus() {
+        this._itemMenu?.close(BoxPointer.PopupAnimation.NONE);
+        this._sortMenu?.close(BoxPointer.PopupAnimation.NONE);
     }
 
     // Folders open where they are, and back finds everything as it was left.
@@ -677,6 +747,9 @@ class FolderPanel extends St.Widget {
 
     _itemsChanged(at, removed, added) {
         const {_folder: folder} = this;
+        // A menu for files that are gone is over.
+        if (removed && this._itemMenu && !this._itemMenu.uris.some(uri => folder.find(uri) >= 0))
+            this._itemMenu.close();
         if (removed && this._selected.size) {
             for (const uri of this._selected) {
                 if (folder.find(uri) < 0)
@@ -720,11 +793,11 @@ class FolderPanel extends St.Widget {
             const size = folder.get_size_of([...this._selected]);
             this._meta.text = _('%d of %d selected').format(this._selected.size, count) +
                 (size ? ` · ${LumaFiles.format_size(size)}` : '');
+        } else if (!loaded && (this._slow || !this._levels.length)) {
+            this._meta.text = _('Reading folder…');
         } else if (this._levels.length) {
             this._meta.text = [this._root.name, ...this._levels.slice(1).map(level => level.folder.get_shown_name())]
                 .join(this._view.rtl ? ' ‹ ' : ' › ');
-        } else if (!loaded) {
-            this._meta.text = _('Reading folder…');
         } else {
             this._meta.text = count ? `${items} · ${LumaFiles.format_size(folder.get_size())}` : items;
             news = this._since ? Math.max(0, folder.count_new(this._since * GLib.USEC_PER_SEC)) : 0;
@@ -744,8 +817,11 @@ class FolderPanel extends St.Widget {
         }
         this._empty.visible = loaded && !count;
         if (this._empty.visible) {
-            this._emptyTitle.text = problem ? _('This folder can’t be read') : _('No files yet');
-            this._emptyText.text = problem ?? _('Files added to this folder will appear here.');
+            const missing = folder.is_missing();
+            this._emptyTitle.text = missing ? _('This folder isn’t there')
+                : problem ? _('This folder can’t be read') : _('No files yet');
+            this._emptyText.text = missing ? _('It was moved or deleted, or its drive isn’t connected.')
+                : problem ?? _('Files added to this folder will appear here.');
         }
         this.syncArrows();
     }
@@ -786,7 +862,7 @@ class FolderPanel extends St.Widget {
     _setSort(sort) {
         this._folder.set_sort(sort);
         Actions.writeOrder(this._folder.get_file(), sort);
-        this._view.scrollTo(!this._grid && this._view.rtl ? Infinity : 0, false);
+        this._view.scrollTo(0, false);
         this._sync();
     }
 
@@ -861,7 +937,9 @@ class FolderPanel extends St.Widget {
         this._arrows.forEach((arrow, i) => {
             arrow.visible = show[i];
             arrow.set_size(30 * s, 44 * s);
-            arrow.set_position(i ? this.surface.width - 22 * s : -8 * s, 98 * s);
+            const right = Boolean(i) !== this._view.rtl;
+            arrow.child.icon_name = right ? 'lumaui-chevron-right-symbolic' : 'lumaui-chevron-left-symbolic';
+            arrow.set_position(right ? this.surface.width - 22 * s : -8 * s, 98 * s);
         });
     }
 
@@ -921,8 +999,9 @@ class FolderPanel extends St.Widget {
 
     hookTile(tile) {
         tile.connect('clicked', (_tile, button) => {
-            if (button <= 1)
+            if (button <= 1 && !this._view.stopped)
                 this._clicked(tile);
+            this._view.stopped = false;
         });
         tile.connect('button-press-event', (_a, event) => {
             this._endRename(true);
@@ -1014,6 +1093,10 @@ class FolderPanel extends St.Widget {
             [Clutter.KEY_KP_Left]: 'left', [Clutter.KEY_KP_Right]: 'right', [Clutter.KEY_KP_Up]: 'up', [Clutter.KEY_KP_Down]: 'down',
             [Clutter.KEY_Page_Up]: 'pageup', [Clutter.KEY_Page_Down]: 'pagedown', [Clutter.KEY_Home]: 'home', [Clutter.KEY_End]: 'end',
         }[key];
+        if (key === Clutter.KEY_Tab || key === Clutter.KEY_ISO_Left_Tab) {
+            this._tab(key === Clutter.KEY_ISO_Left_Tab || shift ? -1 : 1);
+            return Clutter.EVENT_STOP;
+        }
         if ((alt && ['left', 'up'].includes(step)) || (key === Clutter.KEY_BackSpace && !this._typed)) {
             this.back();
             return Clutter.EVENT_STOP;
@@ -1038,6 +1121,7 @@ class FolderPanel extends St.Widget {
                 [Clutter.KEY_a]: () => this._select(this._folder.dup_uris(0, count), {cursor: this._cursor}),
                 [Clutter.KEY_c]: () => uris.length && Actions.toClipboard(uris, false),
                 [Clutter.KEY_x]: () => uris.length && Actions.toClipboard(uris, true),
+                [Clutter.KEY_v]: () => Actions.paste(this._folder.get_file().get_uri()),
                 [Clutter.KEY_z]: () => shift ? Actions.redo() : Actions.undo(),
                 [Clutter.KEY_space]: () => this._toggleCursor(),
             }[letter >= Clutter.KEY_A && letter <= Clutter.KEY_Z ? letter + 32 : letter];
@@ -1082,6 +1166,23 @@ class FolderPanel extends St.Widget {
             return Clutter.EVENT_PROPAGATE;
         this._type(typed);
         return Clutter.EVENT_STOP;
+    }
+
+    // Around the header's buttons and the files, which are one stop.
+    _tab(way) {
+        const stops = this.header.get_children().filter(child => child.visible && child.can_focus);
+        const at = stops.indexOf(global.stage.get_key_focus());
+        const next = ((at < 0 ? stops.length : at) + way + stops.length + 1) % (stops.length + 1);
+        if (next < stops.length) {
+            stops[next].grab_key_focus();
+            return;
+        }
+        const index = this._cursor ? Math.max(0, this._folder.find(this._cursor)) : 0;
+        this._keyboard = true;
+        if (this._folder.get_n_items())
+            this._goTo(index, false, true);
+        else
+            this.grab_key_focus();
     }
 
     // The first arrow goes to a file; from there they go on, as in Filer.
@@ -1228,6 +1329,7 @@ class FolderPanel extends St.Widget {
         this._itemMenu?.destroy();
         const menu = this._itemMenu = new PopupMenu.PopupMenu(Main.layoutManager.dummyCursor, 0, St.Side.TOP);
         menu.actor.add_style_class_name('lumaui-file-menu');
+        menu.uris = uris;
         LumaFiles.menu(items.length, Actions.available(items)).deepUnpack().forEach((group, i) => {
             if (i)
                 menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());

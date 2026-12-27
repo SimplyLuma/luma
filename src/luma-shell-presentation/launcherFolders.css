@@ -68,6 +68,7 @@
 .lumaui-file-tile { padding: 0; border: 0; border-radius: 10px; background-color: transparent; box-shadow: none; }
 .lumaui-file-tile:hover, .lumaui-file-tile:lifted { background-color: rgba(255,255,255,.07); }
 .lumaui-file-tile:selected { background-color: rgba(255,255,255,.14); }
+.lumaui-file-tile:focus { border: 0; outline: 0; box-shadow: none; }
 .lumaui-file-tile:cursor { box-shadow: inset 0 0 0 2px #80bfff; }
 .lumaui-file-tile:drop { background-color: rgba(128,191,255,.18); box-shadow: inset 0 0 0 2px #80bfff; }
 .lumaui-file-name { font-size: 13px; text-align: center; font-weight: 500; color: #e7e9e8; }
@@ -100,6 +101,7 @@
 .luma-surface-light .lumaui-folder-empty-text, .luma-surface-glass .lumaui-folder-empty-text { color: rgba(25,29,34,.60); }
 .luma-surface-light .lumaui-file-tile:hover, .luma-surface-glass .lumaui-file-tile:hover { background-color: rgba(25,29,34,.055); }
 .luma-surface-light .lumaui-file-tile:selected, .luma-surface-glass .lumaui-file-tile:selected { background-color: rgba(25,29,34,.11); }
+.luma-surface-light .lumaui-file-tile:focus, .luma-surface-glass .lumaui-file-tile:focus { box-shadow: none; }
 .luma-surface-light .lumaui-file-tile:cursor, .luma-surface-glass .lumaui-file-tile:cursor { box-shadow: inset 0 0 0 2px #2a6ebe; }
 .luma-surface-light .lumaui-file-tile:drop, .luma-surface-glass .lumaui-file-tile:drop { background-color: rgba(42,110,190,.12); box-shadow: inset 0 0 0 2px #2a6ebe; }
 .luma-surface-light .lumaui-file-name, .luma-surface-glass .lumaui-file-name { color: #191d22; }

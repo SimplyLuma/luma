@@ -80,15 +80,25 @@ export function available(items) {
 
 // ── Opening ─────────────────────────────────────────────────────────────────
 
-export function open(uris) {
-    for (const uri of uris)
-        Gio.AppInfo.launch_default_for_uri_async(uri, launchContext(), null, (_source, result) => {
+// Handing a file to an application opens it for a sandboxed one, and that waits
+// for its file system. A network folder that is gone must answer first, so that
+// nothing here waits for it.
+const answers = uri => new Promise(resolve => {
+    Gio.File.new_for_uri(uri).query_info_async('standard::type', Gio.FileQueryInfoFlags.NONE,
+        GLib.PRIORITY_DEFAULT, null, () => resolve());
+});
+
+export async function open(uris) {
+    const contexts = uris.map(() => launchContext());
+    await Promise.all(uris.map(answers));
+    uris.forEach((uri, i) =>
+        Gio.AppInfo.launch_default_for_uri_async(uri, contexts[i], null, (_source, result) => {
             try {
                 Gio.AppInfo.launch_default_for_uri_finish(result);
             } catch (error) {
                 Main.notifyError(_('Could not open the file'), error.message);
             }
-        });
+        }));
 }
 
 // The applications that open every one of these.
@@ -103,7 +113,17 @@ export function applicationsFor(items) {
         .filter(app => app.should_show() && also.every(ids => ids.has(app.get_id()))).slice(0, 8);
 }
 
-export const openWith = (app, uris) => app.launch_uris_async(uris, launchContext(), null, null);
+export async function openWith(app, uris) {
+    const context = launchContext();
+    await Promise.all(uris.map(answers));
+    app.launch_uris_async(uris, context, null, (_source, result) => {
+        try {
+            app.launch_uris_finish(result);
+        } catch (error) {
+            Main.notifyError(_('Could not open the file'), error.message);
+        }
+    });
+}
 
 function manager(method, uris) {
     call(MANAGER, '/org/freedesktop/FileManager1', MANAGER, method, new GLib.Variant('(ass)', [uris, '']))
@@ -176,14 +196,43 @@ export class QuickLook {
 
 // ── The clipboard ───────────────────────────────────────────────────────────
 
+const CUT_TYPE = 'x-special/gnome-copied-files';
+
 // The Shell's clipboard carries one form of a thing. Copied files go as a list
 // every application reads; cut ones as Filer's own, which says they are cut.
 export function toClipboard(uris, cut) {
     const [type, text] = cut
-        ? ['x-special/gnome-copied-files', ['cut', ...uris].join('\n')]
+        ? [CUT_TYPE, ['cut', ...uris].join('\n')]
         : ['text/uri-list', uris.map(uri => `${uri}\r\n`).join('')];
     global.display.get_selection().set_owner(Meta.SelectionType.SELECTION_CLIPBOARD,
         Meta.SelectionSourceMemory.new(type, new GLib.Bytes(new TextEncoder().encode(text))));
+}
+
+// What was copied or cut, here or in Filer, comes into this folder.
+export function paste(directory) {
+    const selection = global.display.get_selection(), clipboard = Meta.SelectionType.SELECTION_CLIPBOARD;
+    const types = selection.get_mimetypes(clipboard);
+    const type = [CUT_TYPE, 'text/uri-list'].find(known => types.includes(known));
+    if (!type)
+        return;
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    selection.transfer_async(clipboard, type, -1, stream, null, (_source, result) => {
+        try {
+            selection.transfer_finish(result);
+            stream.close(null);
+            const lines = new TextDecoder().decode(stream.steal_as_bytes().toArray()).split(/[\r\n\0]+/);
+            const cut = lines[0] === 'cut';
+            const uris = lines.filter(line => /^[a-z][a-z0-9+.-]*:\/\//i.test(line));
+            if (!uris.length)
+                return;
+            (cut ? move : copy)(uris, directory);
+            // Cut files are pasted one time.
+            if (cut)
+                selection.set_owner(clipboard, Meta.SelectionSourceMemory.new('text/plain', new GLib.Bytes(new Uint8Array())));
+        } catch (error) {
+            console.debug(`Luma files: nothing to paste: ${error.message}`);
+        }
+    });
 }
 
 // ── Move to and Copy to ─────────────────────────────────────────────────────
