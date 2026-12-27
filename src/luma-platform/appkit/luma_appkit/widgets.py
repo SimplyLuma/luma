@@ -257,7 +257,9 @@ def install_appkit() -> None:
             appearance_key = (token_sheet, dark, frost, glass, high_contrast, chosen)
             if appearance_key == loaded_appearance:
                 return
-            if token_sheet:
+            # Kit sheets import their tokens themselves and win over this
+            # provider; only a sheet named by the environment may lack them.
+            if token_sheet and override:
                 tokens.load_from_path(token_sheet)
             appearance["name"] = (
                 "high-contrast" if high_contrast else "frost" if frost else
@@ -279,7 +281,8 @@ def install_appkit() -> None:
                 )
                 path = _find_sheet("LUMA_APPKIT_STYLE_PATH", filename) or f"/usr/share/luma-appkit/{filename}"
             provider.load_from_path(path)
-            window_frame.reload_toolkit(display)
+            if loaded_appearance is not None:  # at start they were just parsed
+                window_frame.reload_toolkit(display)
             _reload_style_sheets()
             loaded_appearance = appearance_key
 
@@ -302,8 +305,7 @@ def install_appkit() -> None:
     # The window frame and the parts libadwaita used to draw for Luma (the
     # title row, identity, controls, gutter, islands, menus, materials and
     # palette) are LumaUI's own sheets now, above whatever libadwaita the
-    # system has (ADR-052). Loaded before the first token pass so that pass
-    # parses them against the chosen treatment.
+    # system has (ADR-052).
     window_frame.install_toolkit(display)
     # The component sheet joins before the first token pass creates the family
     # sheets' providers: at one priority GTK lets the provider added later win,
