@@ -171,7 +171,7 @@ def remove(application_id: str, delete_data: bool = False) -> str:
         location = record.get("installation", "user")
         if location not in {"user", "system"}:
             raise InstallerError("The Flatpak installation identity is invalid.")
-        command = ["flatpak", "uninstall", "--"+location, "--noninteractive", "--assumeyes"]
+        command = ["flatpak", "uninstall", "--"+location, "--assumeyes"]  # polkit may ask for an administrator
         if delete_data:
             command.append("--delete-data")
         command.append(str(record["flatpak_id"]))

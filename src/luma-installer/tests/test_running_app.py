@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """An open application is asked to close before it is removed, and is never killed."""
+import json
 import subprocess
 import unittest
 from unittest import mock
@@ -120,6 +121,57 @@ class Closing(unittest.TestCase):
         self.assertEqual(removal_view(NOTES, 'Notes', False, 'Notes is open and will close.').message,
                          'Notes is open and will close. Notes’s settings and data will be deleted and can’t be recovered.')
         self.assertEqual(removal_view(NOTES, 'Notes').message, '')
+
+
+class Said:
+    """What applications tell the session."""
+
+    def __init__(self, holds=(), system=(), messages=(), recorders=()):
+        self.holds, self.system_holds = lambda: list(holds), lambda: list(system)
+        self.messages, self.recorders = lambda: list(messages), lambda: list(recorders)
+
+
+class Busy(unittest.TestCase):
+    ID = 'org.projectluma.Notes'
+
+    def busy(self, record=NOTES, **said):
+        return running_app.busy(record, Said(**said), units=lambda _record: ['app-x-1.scope'], inside=lambda pid, _units: pid == 7)
+
+    def test_the_apps_own_words_are_shown_before_uninstall_is_pressed(self):
+        app = App(windows=0)
+        ask = lambda **said: running_app.question(NOTES, 'Notes', shell=app, units=app.units, session=Said(**said))
+        self.assertEqual(ask(holds=[(self.ID, 'Uploading 3 photos…')]),
+                         'Notes is still busy: “Uploading 3 photos”. Uninstalling stops that.')
+        self.assertEqual(ask(recorders=[(self.ID, 0)]), 'Notes is recording. Uninstalling stops the recording.')
+        self.assertEqual(ask(holds=[(self.ID, '')]), 'Notes is still busy. Uninstalling stops what it’s doing.')
+        self.assertEqual(ask(holds=[('org.example.Other', 'Uploading')]), 'Notes is running in the background and will close.')
+        app.units = lambda _record: []
+        self.assertEqual(ask(holds=[(self.ID, 'Uploading')]), '')
+
+    def test_every_way_an_app_says_so(self):
+        self.assertEqual(self.busy(), '')
+        self.assertEqual(self.busy(messages=[(self.ID, 'Syncing')]), 'Syncing')
+        self.assertEqual(self.busy(messages=[(self.ID, '')]), '')  # listed because it runs, not because it works
+        self.assertEqual(self.busy(system=[(7, 'Backing up'), (8, 'Other')]), 'Backing up')
+        self.assertEqual(self.busy(recorders=[('', 7)]), running_app.RECORDING)
+        self.assertEqual(self.busy(recorders=[('', 8), ('org.example.Other', 0)]), '')
+
+    def test_its_words_stay_one_short_line(self):
+        said = self.busy(messages=[(self.ID, 'One\n“two” ' + 'x' * 200)])
+        self.assertEqual(len(said), 60)
+        self.assertTrue(said.startswith('One two x'))
+
+    def test_streams_and_holds_as_the_services_describe_them(self):
+        dump = [{'id': 5, 'info': {'props': {'pipewire.access.portal.app_id': self.ID}}},
+                {'id': 6, 'info': {'props': {'application.process.id': '42'}}},
+                {'id': 9, 'info': {'state': 'running', 'props': {'media.class': 'Stream/Input/Audio', 'client.id': 5}}},
+                {'id': 10, 'info': {'state': 'running', 'props': {'media.class': 'Stream/Input/Audio', 'client.id': 6}}},
+                {'id': 11, 'info': {'state': 'idle', 'props': {'media.class': 'Stream/Input/Video', 'client.id': 5}}},
+                {'id': 12, 'info': {'state': 'running', 'props': {'media.class': 'Stream/Output/Audio', 'client.id': 5}}}]
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(dump), ''))
+        self.assertEqual(running_app.Session(runner).recorders(), [(self.ID, 0), ('', 42)])
+        runner.return_value.stdout = ''
+        self.assertEqual(running_app.Session(runner).recorders(), [])
 
 
 class Reasons(unittest.TestCase):

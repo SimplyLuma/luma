@@ -9,10 +9,14 @@ application's own quit action, or a close request to each of its windows. It can
 offer to save, and it can stay open; then nothing is removed.
 
 What stays without a window afterwards (an application that hides in the
-background) gets SIGTERM, as at sign-out. Nothing is ever killed.
+background) gets SIGTERM, as at sign-out. Nothing is ever killed. When such an
+application is busy (it asked the session to stay, says what it is doing, or
+records) the question says so before anything is pressed.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -96,6 +100,103 @@ class Shell:
         return bool(self.call('RequestMonitorQuit', ('(sau)', (identity, pids))))
 
 
+#: SessionManager's flags for work that must not be cut off: signing out (1), sleeping (4).
+HOLDS = 1 | 4
+RECORDING, WORKING = 'recording', 'working'
+
+
+class Session:
+    """What applications tell the session about their work. A part that does not answer says nothing."""
+
+    def __init__(self, runner=subprocess.run):
+        self.runner = runner
+
+    @staticmethod
+    def _call(kind, name, path, interface, method, arguments=None):
+        import gi
+        gi.require_version('Gio', '2.0')
+        from gi.repository import Gio, GLib
+        try:
+            return Gio.bus_get_sync(kind, None).call_sync(
+                name, path, interface, method, arguments and GLib.Variant(*arguments), None,
+                Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()
+        except GLib.Error:
+            return None
+
+    def holds(self) -> list[tuple[str, str]]:
+        """(application id, reason) of each request to stay signed in or awake; the Inhibit portal ends here too."""
+        from gi.repository import Gio
+        name = 'org.gnome.SessionManager'
+        found = []
+        for path in (self._call(Gio.BusType.SESSION, name, '/org/gnome/SessionManager', name, 'GetInhibitors') or [()])[0]:
+            flags, app, reason = ((self._call(Gio.BusType.SESSION, name, path, name + '.Inhibitor', method) or [''])[0]
+                                  for method in ('GetFlags', 'GetAppId', 'GetReason'))
+            if isinstance(flags, int) and flags & HOLDS:
+                found.append((app, reason))
+        return found
+
+    def system_holds(self) -> list[tuple[int, str]]:
+        """(process, reason) of each block on sleep or shutdown taken from the system directly."""
+        from gi.repository import Gio
+        rows = (self._call(Gio.BusType.SYSTEM, 'org.freedesktop.login1', '/org/freedesktop/login1',
+                           'org.freedesktop.login1.Manager', 'ListInhibitors') or [()])[0]
+        return [(pid, why) for what, _who, why, mode, _uid, pid in rows
+                if mode.startswith('block') and {'sleep', 'shutdown'} & set(what.split(':'))]
+
+    def messages(self) -> list[tuple[str, str]]:
+        """(application id, what it is doing) for the sandboxed applications without a window (Background portal)."""
+        from gi.repository import Gio
+        name = 'org.freedesktop.background.Monitor'
+        rows = (self._call(Gio.BusType.SESSION, name, '/org/freedesktop/background/monitor', 'org.freedesktop.DBus.Properties',
+                           'Get', ('(ss)', (name, 'BackgroundApps'))) or [()])[0]
+        return [(str(row.get('app_id') or ''), str(row.get('message') or '')) for row in rows]
+
+    def recorders(self) -> list[tuple[str, int]]:
+        """(application id, process) of each stream that is recording the microphone, the camera or the screen."""
+        try:
+            objects = json.loads(self.runner(['pw-dump', '-N'], capture_output=True, text=True, timeout=3).stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+        info = {item.get('id'): item.get('info') or {} for item in objects if isinstance(item, dict)}
+        found = []
+        for node in info.values():
+            props = node.get('props') or {}
+            if (not str(props.get('media.class', '')).startswith('Stream/Input/') or node.get('state') != 'running'
+                    or str(props.get('stream.monitor', '')).lower() == 'true'):  # a level meter
+                continue
+            client = (info.get(props.get('client.id')) or {}).get('props') or {}
+            both = {**props, **client}
+            pid = next((both[key] for key in ('application.process.id', 'pipewire.sec.pid') if str(both.get(key, '')).isdigit()), 0)
+            found.append((str(both.get('pipewire.access.portal.app_id') or both.get('application.id') or ''), int(pid)))
+        return found
+
+
+def _in_units(pid, units) -> bool:
+    try:
+        path = Path(f'/proc/{pid}/cgroup').read_text()
+    except (OSError, ValueError):
+        return False
+    return any(unit in path.strip().split('/') for unit in units)
+
+
+def busy(record, session=None, units=scopes, inside=_in_units) -> str:
+    """What a running application would leave unfinished: its own words, RECORDING, WORKING (it gives no words) or ''.
+
+    Only what it told the session counts; Valet guesses nothing from its traffic."""
+    session, running = session or Session(), units(record)
+    names = {desktop_id(record).removesuffix('.desktop'), str(record.get('flatpak_id') or ''),
+             str(record.get('application_id') or '')} - {''}
+    if any(app in names or (pid and inside(pid, running)) for app, pid in session.recorders()):
+        return RECORDING
+    said = ([reason for app, reason in session.holds() if app.removesuffix('.desktop') in names]
+            + [reason for pid, reason in session.system_holds() if inside(pid, running)]
+            + [message for app, message in session.messages() if app in names and message.strip()])
+    # The application's words, as one short line inside Valet's sentence.
+    lines = [' '.join(re.sub(r'[\x00-\x1f\x7f“”"]', ' ', line).split()).rstrip('.… ') for line in said]
+    line = next((line for line in lines if line), WORKING if said else '')
+    return line if len(line) <= 60 else line[:59].rstrip() + '…'
+
+
 def state(record, shell=None, units=scopes) -> str:
     """OPEN, BACKGROUND (it runs without a window), UNSEEN or '' for an application that is not running."""
     if not closes_first(record):
@@ -108,11 +209,24 @@ def state(record, shell=None, units=scopes) -> str:
     return UNSEEN if shown is None else BACKGROUND
 
 
-def notice(where, name) -> str:
-    """The line under the question, before anything is removed."""
+def notice(where, name, doing='') -> str:
+    """The line under the question, before anything is removed. ``doing`` is what ``busy`` found."""
+    if where == UNSEEN:
+        return f'{name} is open. Close it first.'
+    if where and doing == RECORDING:
+        return f'{name} is recording. Uninstalling stops the recording.'
+    if where and doing == WORKING:
+        return f'{name} is still busy. Uninstalling stops what it’s doing.'
+    if where and doing:
+        return f'{name} is still busy: “{doing}”. Uninstalling stops that.'
     return {OPEN: f'{name} is open and will close.',
-            BACKGROUND: f'{name} is running in the background and will close.',
-            UNSEEN: f'{name} is open. Close it first.'}.get(where, '')
+            BACKGROUND: f'{name} is running in the background and will close.'}.get(where, '')
+
+
+def question(record, name, *, shell=None, units=scopes, session=None) -> str:
+    """``notice`` for the application as it is now: what Valet and Depot show before Uninstall is pressed."""
+    where = state(record, shell, units)
+    return notice(where, name, busy(record, session, units) if where in (OPEN, BACKGROUND) else '')
 
 
 def end(units, runner=subprocess.run) -> None:

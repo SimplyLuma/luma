@@ -74,7 +74,7 @@ class InstallerWindow(AppWindow):
         self.record = None
         self.removing = remove_id is not None
         self.remove_id = remove_id
-        self.running = ''  # an application to uninstall that is open: running_app.state
+        self.running = ''  # what the question says about an application that runs: running_app.question
         self.closes_only = False
         self.busy = False
         self.inspecting = True
@@ -164,7 +164,7 @@ class InstallerWindow(AppWindow):
 
     def removal_view(self, reset_keep=False):
         keep = True if reset_keep else self.card.keep.get_active()
-        return removal_view(self.record, self.report.title, keep, running_app.notice(self.running, self.report.title))
+        return removal_view(self.record, self.report.title, keep, self.running)
 
     def keep_changed(self, *_args):
         if self.removing and self.report is not None and not (self.busy or self.inspecting or self.done):
@@ -250,7 +250,7 @@ class InstallerWindow(AppWindow):
                 return
             if remove_id:
                 report, record = workflow.installed_report(remove_id)
-                self.running = running_app.state(record)
+                self.running = running_app.question(record, report.title)
             else:
                 report, record = inspect_package(self.path), None
             GLib.idle_add(self.inspected, report, record, generation)

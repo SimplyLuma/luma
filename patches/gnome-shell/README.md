@@ -1499,5 +1499,5 @@ lost its pin. The list keeps it after the app it followed. Test:
 `tests/gnome-shell/missing-favorites.js` in %check.
 
 `0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
-`RequestMonitorQuit` answer Valet as well as Monitor, so an open app is asked to
-close before Valet removes it. Test: `tests/gnome-shell/monitor-introspection.js`.
+`RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
+an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.

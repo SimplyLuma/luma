@@ -11,47 +11,67 @@ from luma_depot.removal_data import backup_private_data, private_data_path, remo
 
 
 class RemovalDataTest(unittest.TestCase):
-    def test_provider_reports_partial_success_after_flatpak_removal(self):
+    def remove(self, keep_data, *, close=None, workflow=None, cleanup=None):
+        """Depot's Remove with everything around it recorded: the calls in order, and the result."""
         from luma_depot import native
-        from luma_depot.providers import Result
+        from luma_depot.providers import ProviderError, Result
 
         provider = native.NativeInstallation()
         entry = SimpleNamespace(source_id="org.example.App", name="Example")
         ref = Mock()
         ref.get_name.return_value = "org.example.App"
         ref.get_appdata_version.return_value = "1.0"
-        transaction = Mock()
-        backup = Path("/tmp/depot-test-backup")
-        results = []
-        order = []
+        ref.get_origin.return_value = "flathub"
+        installation = Mock()
+        installation.get_is_user.return_value = False
+        results, order = [], []
 
         def run_synchronously(work, callback, _cancellable=None):
-            callback(Result(value=work()))
+            try:
+                callback(Result(value=work()))
+            except ProviderError as error:
+                callback(Result(error=error))
 
-        def backed_up(*_args):
-            order.append("backup")
-            return backup
+        def step(name, effect=None):
+            def called(*args, **_kwargs):
+                order.append((name, args[0]["flatpak_id"]) if name in ("close", "remove") else name)
+                if effect is not None:
+                    raise effect
+                return Path("/tmp/depot-test-backup") if name == "backup" else None
+            return called
 
-        def removed_data(*_args):
-            order.append("data cleanup")
-            raise OSError("private data is busy")
-
-        transaction.run.side_effect = lambda _cancellable: order.append("flatpak removal")
         with (patch.object(provider, "_channel_entry", return_value=None),
               patch.object(provider, "_entry", return_value=entry),
               patch.object(provider, "_event") as event,
-              patch.object(native, "installed_flatpak_refs", return_value={entry.source_id: (Mock(), ref)}),
+              patch.object(native, "installed_flatpak_refs", return_value={entry.source_id: (installation, ref)}),
               patch.object(native, "run_async", side_effect=run_synchronously),
-              patch("luma_installer.depot_flatpak.removal_transaction", return_value=transaction),
-              patch("luma_depot.removal_data.backup_private_data", side_effect=backed_up),
-              patch("luma_depot.removal_data.remove_backed_up_data", side_effect=removed_data)):
-            provider.remove(entry.source_id, keep_data=False, callback=results.append)
+              patch("luma_installer.desktop.write_record"),
+              patch("luma_installer.depot_errors.journal"),
+              patch("luma_installer.running_app.close", side_effect=step("close", close)),
+              patch("luma_installer.workflow.remove", side_effect=step("remove", workflow)),
+              patch("luma_depot.removal_data.backup_private_data", side_effect=step("backup")),
+              patch("luma_depot.removal_data.remove_backed_up_data", side_effect=step("cleanup", cleanup))):
+            provider.remove(entry.source_id, keep_data=keep_data, callback=results.append)
+        return order, results[0], event
 
-        self.assertEqual(order, ["backup", "flatpak removal", "data cleanup"])
-        self.assertTrue(results[0].ok)
-        self.assertEqual(results[0].value["backup"], str(backup))
-        self.assertIn("private data is busy", results[0].value["data_removal_error"])
-        event.assert_called_once_with(entry, "remove", "1.0")
+    def test_provider_reports_partial_success_after_flatpak_removal(self):
+        order, result, event = self.remove(False, cleanup=OSError("private data is busy"))
+        self.assertEqual(order, [("close", "org.example.App"), "backup", ("remove", "org.example.App"), "cleanup"])
+        self.assertTrue(result.ok)
+        self.assertEqual(result.value["backup"], "/tmp/depot-test-backup")
+        self.assertIn("private data is busy", result.value["data_removal_error"])
+        self.assertEqual(event.call_args.args[1:], ("remove", "1.0"))
+
+    def test_an_app_that_stays_open_is_kept_and_depot_says_what_valet_says(self):
+        from luma_installer.errors import BackendError, InstallerError
+        order, result, event = self.remove(True, close=InstallerError("Example is still open, so it wasn’t uninstalled."))
+        self.assertEqual(order, [("close", "org.example.App")])
+        self.assertEqual(result.error.hint, "Example is still open, so it wasn’t uninstalled.")
+        event.assert_not_called()
+        _order, result, event = self.remove(True, workflow=BackendError("error: No space left on device"))
+        self.assertEqual(result.error.hint, "Example couldn’t be uninstalled because this computer is out of space. "
+                                            "Free some space and try again.")
+        event.assert_not_called()
 
     def test_backup_precedes_opt_in_removal(self):
         with tempfile.TemporaryDirectory() as directory:
