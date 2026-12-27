@@ -166,6 +166,16 @@
         "scripts/packages/build-luma-approvals.sh"
       ]
     },
+    "viola-host": {
+      "recipe": "scripts/packages/build-luma-viola-host.sh",
+      "paths": [
+        "src/luma-viola-host/",
+        "src/external/viola/chromium-linux/appkit-spike/",
+        "src/external/viola/chromium-linux/luma-package/",
+        "packaging/rpm/luma-viola-host.spec",
+        "scripts/packages/build-luma-viola-host.sh"
+      ]
+    },
     "nearby-hand": {
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [

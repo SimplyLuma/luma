@@ -610,7 +610,7 @@
       "producer": "viola",
       "source_tree": "src/external/viola/chromium-linux",
       "native_packages": [
-        "viola-browser-stable"
+        "luma-viola-host"
       ],
       "native_desktop_ids": [
         "com.rhyme.viola.desktop"
@@ -631,7 +631,7 @@
       "recipe": "packaging/flatpak/apps/com.rhyme.viola/com.rhyme.viola.yml",
       "minimum_host_packages": {
         "luma-application-installer": 61,
-        "viola-browser-stable": 35
+        "luma-viola-host": 35
       }
     },
     {

@@ -121,6 +121,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-viola-host.spec",
+      "package_names": [
+        "luma-viola-host"
+      ],
+      "license_expressions": [
+        "GPL-3.0-only AND Apache-2.0"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/viola-browser-stable.spec",
       "package_names": [
         "viola-browser-stable"

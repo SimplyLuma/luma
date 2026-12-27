@@ -178,7 +178,7 @@ class SeedExport(unittest.TestCase):
         viola = seed.find('viola')
         # Viola also ships in the image; where it does, Depot must not offer the Flatpak.
         self.assertEqual((viola.luma_system.package, viola.luma_system.desktop_id),
-                         ('viola-browser-stable', 'com.rhyme.viola.desktop'))
+                         ('luma-viola-host', 'com.rhyme.viola.desktop'))
         self.assertTrue(viola.permissions)
 
 

@@ -240,7 +240,7 @@ grep -Fxq 'Url=https://dl.simplyluma.com/repo/' /usr/share/flatpak/remotes.d/lum
 # The signed browser owns the canonical launcher/window identity on Luma OS.
 # Standalone native deployments retain their existing visible alias. Only
 # composed unlocked defaults change; personal favorites are never rewritten.
-if rpm -q viola-browser-stable >/dev/null 2>&1; then
+if rpm -q luma-viola-host >/dev/null 2>&1; then
   viola_desktops=$(python3 "$src/scripts/os/lib/viola_desktop_policy.py") ||
     fail 'Viola launcher ownership could not be composed'
   while IFS= read -r desktop; do

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Viola
+Comment=Opens a link while Viola is being set up
+Exec=/usr/bin/viola-browser %U
+Icon=com.rhyme.viola.browser
+NoDisplay=true
+StartupNotify=true
+X-Luma-Without-App=true

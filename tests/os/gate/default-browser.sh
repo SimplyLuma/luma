@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Release gate checks: Viola (the viola-browser-stable image RPM) is Luma's
+# Release gate checks: Viola (a signed Flatpak; luma-viola-host in the image) is Luma's
 # built-in default web browser. Run as root inside a disposable VM installed
 # from the candidate image or from a nightly medium. Needs no display and no
 # network. Prints one JSON line per check ({"check", "result":
@@ -22,10 +22,7 @@
 set -uo pipefail
 default_id=com.rhyme.viola.desktop
 launcher_id=viola-browser.desktop
-# Viola with the Luma native integration presents its windows as the native
-# host's application ID; the standalone engine window uses com.rhyme.viola.
-native_host=/usr/share/viola-browser/luma-host/integrated_window.py
-if [ -f "$native_host" ]; then wm_class=org.projectluma.Viola.NativeIntegration; else wm_class=com.rhyme.viola; fi
+wm_class=com.rhyme.viola
 # A malformed immutable role is a failure, never a native fallback.
 if ! browser_role=$(python3 -c "from luma_installer.native_app_roles import required; print('signed' if required('com.rhyme.viola') else 'native')"); then
   printf '%s\n' '{"check":"browser-ownership","result":"fail","detail":"invalid immutable browser role"}'
@@ -59,28 +56,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if ! rpm -q viola-browser-stable >/dev/null 2>&1; then
-  emit viola-installed fail 'viola-browser-stable is not installed'
+if ! rpm -q luma-viola-host >/dev/null 2>&1; then
+  emit viola-installed fail 'luma-viola-host is not installed'
   exit 1
 fi
-emit viola-installed pass "$(rpm -q viola-browser-stable)"
-
-# The signed Viola Flatpak (the browser a person opens) runs the same engine
-# as the image's package. An older Flatpak engine lacks the host-drawn
-# prompts, so the Web Store's Add and an extension's Remove wait on a dialog
-# nobody can see.
-flatpak_engine=$(flatpak info --system --show-location com.rhyme.viola 2>/dev/null)/files/lib/viola/browser/chrome
-if [ ! -f "$flatpak_engine" ]; then
-  emit viola-flatpak-engine skip 'no system Viola Flatpak'
+emit viola-installed pass "$(rpm -q luma-viola-host)"
+# One engine on the computer: the signed Flatpak's.
+if [ -e /opt/viola ] || [ -e /usr/bin/viola-browser-stable ]; then
+  emit viola-one-engine fail 'the image carries an engine of its own'
 else
-  rpm_sum=$(sha256sum /opt/viola/browser/chrome | cut -d' ' -f1)
-  flatpak_sum=$(sha256sum "$flatpak_engine" | cut -d' ' -f1)
-  if [ -n "$rpm_sum" ] && [ "$rpm_sum" = "$flatpak_sum" ]; then
-    emit viola-flatpak-engine pass "the Flatpak and the package run engine ${rpm_sum:0:16}"
-  else
-    emit viola-flatpak-engine fail "Flatpak engine ${flatpak_sum:0:16} is not the package's ${rpm_sum:0:16} ($(flatpak info --system com.rhyme.viola 2>/dev/null | awk '/Version:/ {print $2}'))"
-  fi
+  emit viola-one-engine pass 'no engine in the image'
 fi
+
+engine=$(flatpak info --system --show-location com.rhyme.viola 2>/dev/null)/files/lib/viola/browser/chrome
+if [ -f "$engine" ]; then emit viola-flatpak-engine pass "$(sha256sum "$engine" | cut -c1-16)"
+else emit viola-flatpak-engine fail 'no system Viola Flatpak'; exit 1; fi
 
 # session_env USER: the environment a GNOME session of USER starts apps with.
 session_env() {
@@ -189,7 +179,7 @@ else emit window-matches-dock-launcher fail "window class $wm_class belongs to $
 #    the renderer has parsed the document).
 profile="$home/viola-gate-profile"
 token="luma-gate-rendered-$$"
-as_session "$user" timeout 90 viola-browser-stable --headless=new --disable-gpu --no-first-run \
+as_session "$user" timeout 90 "$engine" --headless=new --disable-gpu --no-first-run \
   --user-data-dir="$profile" --remote-debugging-port=0 \
   "data:text/html,<title>$token</title><p>Luma</p>" >"$work/viola-headless.log" 2>&1 &
 viola_pid=$!
@@ -212,7 +202,7 @@ else emit viola-renders-headless fail "no rendered page within 60s: $(grep -v -e
 #    same engine, so the fresh stage proves it once.
 if [ ! -e /run/luma-gate-first-boot-setup ]; then
   install -m 0644 "$(dirname "$0")/viola-frame-input.py" "$work/viola-frame-input.py"
-  if ! as_session "$user" timeout 900 python3 "$work/viola-frame-input.py" --engine /opt/viola/browser/chrome; then
+  if ! as_session "$user" timeout 900 python3 "$work/viola-frame-input.py" --engine "$engine"; then
     failed=1
   fi
 fi
@@ -224,80 +214,7 @@ if [ "$browser_role" = signed ]; then
     failed=1
   fi
 else
-# 6. xdg-open of an https URL launches Viola. Headless-safe: the session's
-#    display sockets are a listener that accepts and never answers, so the
-#    launched browser blocks connecting to its display; the listener records
-#    the process that connected (kernel peer credentials) and it is killed.
-session_env "$user"
-runtime="$work/run-$user"
-cat >"$work/display-trap.py" <<'PY'
-import json, os, select, socket, struct, sys, time
-runtime, out, wait_s = sys.argv[1], sys.argv[2], float(sys.argv[3])
-listeners = {}
-w = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-w.bind(os.path.join(runtime, "wayland-luma-gate")); w.listen(16); listeners[w] = "wayland"
-x = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-x.bind("\0/tmp/.X11-unix/X77"); x.listen(16); listeners[x] = "x11"
-open(os.path.join(runtime, "trap-ready"), "w").close()
-held, deadline = [], time.monotonic() + wait_s
-while time.monotonic() < deadline:
-    ready, _, _ = select.select(list(listeners), [], [], 0.5)
-    for s in ready:
-        conn, _ = s.accept(); held.append(conn)
-        pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
-        rec = {"socket": listeners[s], "pid": pid, "exe": "", "argv": [], "launched_desktop_file": ""}
-        try: rec["exe"] = os.readlink("/proc/%d/exe" % pid)
-        except OSError as e: rec["exe"] = "unreadable: %s" % e
-        try: rec["argv"] = [a.decode(errors="replace") for a in open("/proc/%d/cmdline" % pid, "rb").read().split(b"\0") if a]
-        except OSError: pass
-        # Chromium rewrites its own process title, which overwrites the
-        # environment block /proc shows; its helper processes (zygote,
-        # crashpad) were started with the real environment.
-        family = [pid] + [int(d) for d in os.listdir("/proc") if d.isdigit() and
-                          open("/proc/%s/stat" % d).read().rsplit(")", 1)[-1].split()[1] == str(pid)]
-        for member in family:
-            try:
-                env = dict(v.split(b"=", 1) for v in open("/proc/%d/environ" % member, "rb").read().split(b"\0") if b"=" in v)
-            except OSError:
-                continue
-            if env.get(b"GIO_LAUNCHED_DESKTOP_FILE"):
-                rec["launched_desktop_file"] = env[b"GIO_LAUNCHED_DESKTOP_FILE"].decode(errors="replace")
-                break
-        with open(out, "a") as f: f.write(json.dumps(rec) + "\n")
-        sys.exit(0)
-sys.exit(1)
-PY
-chmod 0644 "$work/display-trap.py"
-url="https://gate.invalid/luma-gate-xdg-open-$$"
-(cd /tmp && runuser -u "$user" -- python3 "$work/display-trap.py" "$runtime" "$runtime/trap.jsonl" 60) &
-trap_pid=$!
-for _ in $(seq 50); do [ -e "$runtime/trap-ready" ] && break; sleep 0.1; done
-(cd /tmp && runuser -u "$user" -- env -i "${env_lines[@]}" WAYLAND_DISPLAY=wayland-luma-gate DISPLAY=:77 \
-  timeout 30 xdg-open "$url") >"$work/xdg-open.log" 2>&1
-open_code=$?
-wait "$trap_pid"
-record=$(cat "$runtime/trap.jsonl" 2>/dev/null)
-pkill -KILL -u "$user" >/dev/null 2>&1 || true
-verdict=$(python3 -c '
-import json, os, sys
-url, default_id, native_host = sys.argv[2], sys.argv[3], sys.argv[4]
-try:
-    rec = json.loads(sys.argv[1])
-except ValueError:
-    print("fail no process connected to the session display"); sys.exit()
-problems = []
-native = os.path.basename(rec["exe"]).startswith("python3") and rec["argv"][1:2] == [native_host]
-if not (rec["exe"].endswith("/viola/browser/chrome") or native):
-    problems.append("process is %s %s" % (rec["exe"], rec["argv"][:2]))
-if url not in " ".join(rec["argv"]).split():
-    problems.append("the URL is not in its arguments %s" % rec["argv"])
-if not rec["launched_desktop_file"].endswith("/" + default_id):
-    problems.append("launched from %r" % rec["launched_desktop_file"])
-print(("fail " + "; ".join(problems)) if problems else ("pass xdg-open started %s with the URL from %s" % (rec["exe"], rec["launched_desktop_file"])))
-' "$record" "$url" "$default_id" "$native_host")
-if [ "${verdict%% *}" = pass ] && [ "$open_code" = 0 ]; then emit xdg-open-https-launches-viola pass "${verdict#pass }"
-else emit xdg-open-https-launches-viola fail "xdg-open exit $open_code; ${verdict#* }; $(tail -n 3 "$work/xdg-open.log")"; fi
-
+  emit xdg-open-https-launches-viola skip 'a system without the signed role has no browser of its own'
 fi
 
 # 7. A person's own choice wins over the image default.

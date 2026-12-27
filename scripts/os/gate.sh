@@ -873,11 +873,11 @@ elif install_vm no-account "$candidate" first-boot-setup; then
   # too, in the first-boot session's machine); Charlie's launcher only
   # dispatches to charlie_luma.application or charlie_luma.mail_agent, so both
   # entry modules must import cleanly.
-  if guest "$na" 'rpm -q viola-browser-stable || rpm -q luma-charlie' >/dev/null 2>&1; then
+  if guest "$na" 'rpm -q luma-viola-host || rpm -q luma-charlie' >/dev/null 2>&1; then
     apps_since=$(guest "$na" 'date +%s' 2>/dev/null | tr -d '\r')
     guest "$na" 'id luma-gate-apps >/dev/null 2>&1 || useradd -m luma-gate-apps' >/dev/null 2>&1 || true
     : >"$gate_dir/no-account-apps.log"
-    if guest "$na" 'rpm -q viola-browser-stable' >/dev/null 2>&1; then
+    if guest "$na" 'rpm -q luma-viola-host' >/dev/null 2>&1; then
       # The first-boot machine has no user session, so the signed desktop
       # launch (a second headless Shell for a throwaway account beside the
       # setup greeter) is not reachable here; the fresh stage proves it with a

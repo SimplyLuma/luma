@@ -132,7 +132,7 @@ class DesktopApplicationInventoryTests(unittest.TestCase):
         self.assertEqual(mapping['org.gnome.Calculator'], 'luma-calculator')
         self.assertEqual(mapping['org.gnome.Ptyxis'], 'luma-terminal')
         self.assertEqual(mapping['org.gnome.DiskUtility'], 'luma-disks')
-        self.assertEqual(mapping['org.mozilla.firefox'], 'viola-browser-stable')
+        self.assertEqual(mapping['org.mozilla.firefox'], 'luma-viola-host')
         self.assertEqual(mapping['org.gnome.Extensions'], 'gnome-shell')
 
 class GateUsbIdentityTests(unittest.TestCase):
