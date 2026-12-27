@@ -1484,3 +1484,11 @@ retry, five seconds after it was lost, and the volume stayed gone until the
 next login. It happens when the server's address is given (`PULSE_SERVER`).
 Settings has the same fix (`gnome-control-center` 0168). Test:
 `tests/gnome-shell/sound-server-away`.
+
+`0480-only-the-allowed-over-the-lock-screen.patch`: while the session is locked,
+every child of `uiGroup` that isn't allowed over the lock screen stands under
+it (`js/ui/lumaShield.js`, held by LayoutManager), and goes back to its place
+afterwards. What belongs there says so with `allowOverShield()`: the panel,
+dialogs, the keyboard, on-screen displays, notifications, a phone's status bar.
+An open Dock folder closes when the screen locks. Test:
+`tests/gnome-shell/locked-screen.js` in %check.
