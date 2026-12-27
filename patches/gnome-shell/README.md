@@ -1492,6 +1492,15 @@ glyphs and columns follow larger text up to 1.3 along the bottom or top; a side
 edge has no room to grow. The Well caps indicators from extensions at 160 px
 and seven in the row; the others wait in its overflow with their own menus.
 
+`0462-quick-options-one-layout.patch`: with `optionsSurface.js`, the rules of
+the Quick Options panel. Tiles are one line of circles and one of names; a name
+has two lines and then an ellipsis, and the chevron of a tile with a page is
+part of its text. Four tiles to a row, three from text size 1.4, two from 1.9.
+A group with nothing to show takes no room. Tiles scroll when the panel would
+leave the work area. A switch that did nothing after eight seconds says "Not
+responding". A page closes with its radio; the panel closes when the monitors
+change. The phone and tablet sheets use the same tiles.
+
 `0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
 (`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
 and once more when the Shell ends. If PipeWire was not back by then (it tries

@@ -10,17 +10,17 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-main { spacing: 18px; background-color: transparent; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-header { padding: 0 2px 0 4px; spacing: 8px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-when { spacing: 8px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-time { font-size: 18px; font-weight: 680; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-date { font-size: 13px; color: rgba(238,240,244,.65); padding-top: 4px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-time { font-size: 13.5pt; font-weight: 680; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-date { font-size: 9.75pt; color: rgba(238,240,244,.65); padding-top: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-battery { spacing: 6px; background-color: transparent; padding: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-battery-icon { icon-size: 14px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-battery-label { font-size: 12px; color: rgba(238,240,244,.6); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-battery-label { font-size: 9pt; color: rgba(238,240,244,.6); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-levels { spacing: 10px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-slider { padding: 0; spacing: 6px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-level-track { height: 34px; border-radius: 12px; background-color: transparent; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-filled-level .slider-bin { padding: 0; min-height: 34px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-filled-level .slider { height: 34px; min-height: 34px; -barlevel-height: 34px; -barlevel-background-color: rgba(255,255,255,.055); -barlevel-active-background-color: rgba(255,255,255,.185); -barlevel-overdrive-color: rgba(255,255,255,.185); -barlevel-border-width: 0; -slider-handle-radius: 0; -slider-handle-border-width: 0; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-filled-level .luma-quick-level-value { font-size: 11.5px; color: rgba(238,240,244,.45); min-width: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-filled-level .luma-quick-level-value { font-size: 8.625pt; color: rgba(238,240,244,.45); min-width: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-filled-level .icon-button StIcon { icon-size: 16px; color: rgba(238,240,244,.65); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-level-key { width: 34px; height: 34px; min-width: 0; min-height: 0; padding: 0; background-color: transparent; box-shadow: none; border: 0; color: rgba(238,240,244,.55); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-level-key:checked { background-color: transparent; color: #61b3f2; }
@@ -29,8 +29,8 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio:checked { background-color: rgba(255,255,255,.1); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle { padding: 0 2px 0 10px; background-color: transparent; border: 0; box-shadow: none; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle > StBoxLayout { spacing: 10px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle-title { font-size: 13px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle-subtitle { font-size: 11.5px; color: rgba(238,240,244,.6); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle-title { font-size: 9.75pt; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle-subtitle { font-size: 8.625pt; color: rgba(238,240,244,.6); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-connection-light { icon-size: 17px; padding: 8.5px; border-radius: 99px; background-color: rgba(255,255,255,.09); color: rgba(238,240,244,.65); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio:checked .lumaui-connection-light { background-color: #318bd5; color: white; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio .quick-toggle-menu-button { width: 26px; padding: 0; background-color: transparent; box-shadow: none; border: 0; }
@@ -47,7 +47,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle:checked .quick-toggle-icon { background-color: #318bd5; color: white; box-shadow: 0 4px 12px -4px rgba(49,139,213,.7); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle > StBoxLayout,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle > StBoxLayout { spacing: 8px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle-title { font-size: 11px; font-weight: 550; text-align: center; color: rgba(238,240,244,.48); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle-title { font-size: 8.25pt; font-weight: 550; text-align: center; color: rgba(238,240,244,.48); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle:checked .quick-toggle-title { color: #eef0f4; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-system { padding: 12px 0 0; border-top: 1px solid rgba(255,255,255,.09); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-actions { spacing: 4px; }
@@ -55,7 +55,6 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-action StIcon { icon-size: 17px; }
 
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle-icon { min-width: 0; min-height: 0; width: 18px; height: 18px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle-title { max-width: 76px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-level-foreground { padding: 0; spacing: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-level-foreground .luma-quick-level-value { text-align: right; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-header { border: 0; box-shadow: none; padding-bottom: 0; }
@@ -73,8 +72,8 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker { min-height: 34px; height: 34px; margin: 0; padding: 0 8px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle { min-height: 34px; height: 34px; padding: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle-icon { width: 18px; height: 18px; icon-size: 16px; border: 0; background-color: transparent; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle-title { font-size: 13px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle-subtitle { font-size: 12px; padding-top: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle-title { font-size: 9.75pt; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-mode-picker .quick-toggle-subtitle { font-size: 9pt; padding-top: 0; }
 
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle { height: auto; min-height: 66px; }
@@ -215,7 +214,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-page { spacing: 4px; padding: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-page-header { padding: 0; margin: 0; spacing: 4px; min-height: 30px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-back { width: 28px; height: 28px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-page-title { font-size: 12.5px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-page-title { font-size: 9.375pt; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-page-scroll { padding: 0; background-color: transparent; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-pages,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-mode-detail .luma-options-detail { padding: 0; spacing: 0; }
@@ -234,7 +233,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle { min-height: 36px; height: 36px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle > StBoxLayout { spacing: 8px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-icon { width: 17px; height: 17px; icon-size: 17px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title { font-size: 13px; font-weight: 600; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title { font-size: 9.75pt; font-weight: 600; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-menu-button { width: 14px; min-width: 14px; margin: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .luma-quick-disclosure-disc,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .luma-quick-disclosure-icon { width: 14px; height: 14px; icon-size: 14px; }
@@ -350,7 +349,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.lumaui-plain-open { padding: 11px 17px 14px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-scroll { margin: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-meta { margin-right: 4px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page-meta { font-size: 12px; color: rgba(238,240,244,.5); margin-right: 4px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page-meta { font-size: 9pt; color: rgba(238,240,244,.5); margin-right: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .luma-options-page-meta,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .luma-options-page-meta { color: rgba(22,25,29,.5); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-page { spacing: 10px; }
@@ -358,7 +357,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-master .lumaui-sound-master-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-master .lumaui-sound-master-icon { color: rgba(22,25,29,.65); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-outputs { spacing-rows: 6px; spacing-columns: 6px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip { height: 30px; padding: 0 11px 0 9px; border-radius: 11px; font-size: 12px; font-weight: 600; color: rgba(238,240,244,.82); background-color: rgba(0,0,0,.2); border: 1px solid rgba(0,0,0,.28); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip { height: 30px; padding: 0 11px 0 9px; border-radius: 11px; font-size: 9pt; font-weight: 600; color: rgba(238,240,244,.82); background-color: rgba(0,0,0,.2); border: 1px solid rgba(0,0,0,.28); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-chip,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-chip { color: rgba(22,25,29,.78); background-color: rgba(22,25,29,.05); border-color: rgba(22,25,29,.075); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip:rtl { padding: 0 9px 0 11px; }
@@ -373,10 +372,10 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip-content { spacing: 7px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip-icon { icon-size: 15px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip.on .lumaui-sound-chip-icon { color: -st-accent-color; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-label { margin: 2px 4px 1px 6px; font-size: 12px; font-weight: 650; color: rgba(238,240,244,.82); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-label { margin: 2px 4px 1px 6px; font-size: 9pt; font-weight: 650; color: rgba(238,240,244,.82); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-label,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-label { color: rgba(22,25,29,.78); }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-nothing { margin: 2px 6px; font-size: 12px; color: rgba(238,240,244,.5); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-nothing { margin: 2px 6px; font-size: 9pt; color: rgba(238,240,244,.5); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-nothing,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-nothing { color: rgba(22,25,29,.5); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-well { padding: 5px; border-radius: 16px; background-color: rgba(0,0,0,.2); border: 1px solid rgba(0,0,0,.28); -st-vfade-offset: 18px; }
@@ -384,7 +383,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-well { background-color: rgba(22,25,29,.05); border-color: rgba(22,25,29,.075); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-list { spacing: 2px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-playing { spacing: 2px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link { height: 21px; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 600; color: -st-accent-color; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link { height: 21px; padding: 0 8px; border-radius: 8px; font-size: 9pt; font-weight: 600; color: -st-accent-color; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link:focus { background-color: rgba(255,255,255,.07); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-link:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link:focus,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-link:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-link:focus { background-color: rgba(20,22,26,.06); }
@@ -403,10 +402,10 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-badge-icon { icon-size: 17px; border-radius: 5px; }
 /* The line hangs 2 px into the title's box, as drawn (mediaRow.js lifts it 1 px more); the slider keeps its place. */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-words { spacing: 0; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-title { font-size: 12.5px; font-weight: 650; color: #eef0f4; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-title { font-size: 9.375pt; font-weight: 650; color: #eef0f4; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-title,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-title { color: #16191d; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-line { font-size: 11px; color: rgba(238,240,244,.57); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-line { font-size: 8.25pt; color: rgba(238,240,244,.57); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-line,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-line { color: rgba(22,25,29,.78); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-slider { height: 16px; min-height: 16px; margin: 2px 0 0 0; -barlevel-height: 4px; -barlevel-background-color: rgba(0,0,0,.32); -barlevel-active-background-color: -st-accent-color; -barlevel-overdrive-color: -st-accent-color; -barlevel-overdrive-separator-width: 0; -slider-handle-radius: 6px; -slider-handle-border-width: 1px; -slider-handle-border-color: rgba(0,0,0,.22); color: #fff; }
@@ -450,13 +449,39 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle > StBoxLayout,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle > StBoxLayout { min-height: 0; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure .quick-toggle-title { max-width: 67px; text-align: center; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu > StBoxLayout { spacing: 6px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure { padding: 2px 0; border-radius: 8px; background-color: transparent; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure { padding: 0 0 2px; border-radius: 8px; background-color: transparent; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure:focus { background-color: rgba(255,255,255,.07); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure:focus,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure:focus { background-color: rgba(20,22,26,.06); }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure-row { spacing: 2px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure-icon { icon-size: 10px; color: rgba(238,240,244,.48); }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle:checked .lumaui-round-disclosure-icon { color: #eef0f4; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure-icon, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure-icon { color: rgba(22,25,29,.65); }
+
+/* Tiles: one line of circles, one line of names under them, whatever a tile is
+   made of. A tile with a page holds its switch and its name as two buttons. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu { padding: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle .quick-toggle-title,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure .quick-toggle-title { max-height: 2.6em; text-align: center; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-toggle:checked .quick-toggle-title,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-toggle:checked .quick-toggle-title { color: #16191d; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-level-foreground StIcon,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-level-foreground StIcon { color: rgba(22,25,29,.65); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .luma-options-radio .quick-toggle .lumaui-connection-light,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .luma-options-radio .quick-toggle .lumaui-connection-light { color: rgba(22,25,29,.65); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .luma-options-radio .quick-toggle:checked .lumaui-connection-light,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .luma-options-radio .quick-toggle:checked .lumaui-connection-light { color: white; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-round-disclosure { padding: 0 0 4px; }
+/* Larger Text: what holds a line of text grows with it. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-quick-header,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-quick-when,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-quick-battery,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-radios,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-radio .quick-toggle,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-system,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-quick-footer,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .lumaui-footer-mode,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .lumaui-footer-mode .quick-toggle,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-page-header,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-list .popup-menu-item,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-sheet-row { height: auto; max-height: none; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-radio { height: auto; min-height: 52px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-options-radio .quick-toggle-icon { min-height: 32px; min-width: 32px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-larger-text .luma-quick-level-value { width: auto; }
