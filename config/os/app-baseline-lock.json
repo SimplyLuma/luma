@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Depot's bundle carries luma_installer: the repair window and the app list changed, not what Depot uses; rebuild with its next release",
+        "reason": "Closing an app before its removal, and Depot's Remove through it; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b8432dd32697aed276c77da4a9c0b5c0164565704c1f63da2b4c91ec5bf95051"
+        "source_sha256": "0458d5ed3ee5f7bef35d6db4d74b97ddf3e886b48cd4a491617f5531e308ceab"
       }
     },
     "org.projectluma.Imager": {
