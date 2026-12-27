@@ -12,6 +12,7 @@ from gi.repository import Gio, GLib
 from luma_depot.host_wire import BUS, OBJECT, TOKEN, MUTATIONS, TRANSACTIONS, request, dumps
 from luma_depot.providers import Progress, Result, ProviderError, run_async
 from .app_data_broker import authenticate
+from .application_updates import ApplicationUpdates
 
 XML = '''<node><interface name="org.projectluma.DepotHost1">
 <method name="Request"><arg type="s" name="request_id" direction="in"/>
@@ -41,6 +42,8 @@ class Broker:
         self.firmware = None
         self.firmware_watchers = set()
         self.last_request = time.monotonic()
+        # First, so that both names are there once this one is (the unit is started for either).
+        self.applications = ApplicationUpdates(self)
         self.owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS, Gio.BusNameOwnerFlags.NONE,
                                      self._acquired, None, lambda *_: self.loop.quit())
         self.idle = GLib.timeout_add_seconds(30, self._idle)
@@ -51,6 +54,9 @@ class Broker:
         if time.monotonic() - self.last_request < 60: return GLib.SOURCE_CONTINUE
         self.loop.quit()
         return GLib.SOURCE_REMOVE
+
+    def touch(self):
+        self.last_request = time.monotonic()
 
     def _acquired(self, connection, *_):
         self.bus = connection
@@ -91,7 +97,7 @@ class Broker:
             if transaction:
                 # Installs, updates and removals wait in order behind the one
                 # that is running instead of being refused as failures.
-                if sum(1 for j in self.jobs.values() if j.get('transaction')) >= MAX_WAITING:
+                if self.full():
                     raise ValueError('Too many Depot changes are waiting. Try again when some finish.')
             else:
                 started = [j for j in self.jobs.values() if not j.get('queued')]
@@ -105,19 +111,9 @@ class Broker:
                 seen.add(rid)
         except Exception as error:
             invocation.return_dbus_error(BUS+'.Refused', str(error)[:512]); return
-        self.last_request = time.monotonic()
         self._watch(sender)
-        cancel = Gio.Cancellable()
-        key = (sender,rid)
-        wait = transaction and bool(self.waiting or self._busy())
-        job = self.jobs[key] = {'cancel':cancel, 'mutation': operation in MUTATIONS, 'vanished':False,
-                          'progress':None, 'timer':0, 'transaction':transaction, 'queued':False}
-        def finish(result):
-            job = self.jobs.pop(key, None)
-            if job is None: return
-            if job['timer']: GLib.source_remove(job['timer'])
+        def reply(result):
             try:
-                if job['vanished']: return
                 if result.error:
                     payload={'ok':False,'error':str(result.error)[:512],
                         'hint':result.error.hint[:512], 'detail':result.error.detail[:4096]}
@@ -125,7 +121,38 @@ class Broker:
                 invocation.return_value(GLib.Variant('(s)', (dumps(payload),)))
             except Exception:
                 invocation.return_dbus_error(BUS+'.Refused', 'Depot could not produce a bounded result. Refresh to inspect the actual installed state.')
+        self.submit((sender,rid), operation, values,
+                    lambda done,progress,cancel: self._dispatch(sender, operation, values, done, progress, cancel), reply)
+
+    def full(self):
+        return sum(1 for j in self.jobs.values() if j.get('transaction')) >= MAX_WAITING
+
+    def updating(self, app_id):
+        """The update of this app in the queue, whoever asked for it."""
+        return next((j for j in self.jobs.values() if j['operation'] == 'Update' and j['app_id'] == app_id), None)
+
+    def submit(self, key, operation, values, run, reply):
+        """Put a job into the queue; whether it waits there. `run(done, progress, cancel)` does the work and
+        `reply(result)` hears how it ended. The key's sender ('' when nobody waits) gets Progress signals."""
+        sender, rid = key
+        transaction = operation in TRANSACTIONS
+        self.touch()
+        cancel = Gio.Cancellable()
+        wait = transaction and bool(self.waiting or self._busy())
+        job = self.jobs[key] = {'cancel':cancel, 'mutation': operation in MUTATIONS, 'vanished':False,
+                          'progress':None, 'timer':0, 'transaction':transaction, 'queued':False,
+                          'operation':operation, 'app_id':values.get('app_id', '')}
+        def tell(share):
+            if operation == 'Update': self.applications.job_changed(job['app_id'], share)
+        def finish(result):
+            job = self.jobs.pop(key, None)
+            if job is None: return
+            if job['timer']: GLib.source_remove(job['timer'])
+            self.touch()
+            try:
+                if not job['vanished']: reply(result)
             finally:
+                tell(None)
                 # The next waiting transaction starts only after this one's
                 # terminal reply, whatever that reply was.
                 if job['transaction']: self._pump()
@@ -136,10 +163,11 @@ class Broker:
             job = self.jobs.get(key)
             if not job or job['vanished']: return
             job['progress'] = value
+            tell(0.0 if job['queued'] else value.fraction)
             if job['timer']: return
             def flush():
                 job['timer']=0
-                if key in self.jobs and not job['vanished']:
+                if sender and key in self.jobs and not job['vanished']:
                     try: self.bus.emit_signal(sender,OBJECT,BUS,'Progress',GLib.Variant('(ss)',(rid,dumps(job['progress']))))
                     except Exception: pass
                 return GLib.SOURCE_REMOVE
@@ -148,7 +176,8 @@ class Broker:
             if job['queued'] and 'app_id' in values:
                 progress(Progress(values['app_id'], 0.0, 0, 0, 'Starting'))
             job['queued'] = False
-            try: self._dispatch(sender, operation, values, finish, progress, cancel)
+            tell(0.0)
+            try: run(finish, progress, cancel)
             except Exception as error: finish(Result(error=ProviderError(str(error))))
         job['start'], job['finish'] = start, finish
         if wait:
@@ -156,6 +185,7 @@ class Broker:
             self.waiting.append(key)
             if 'app_id' in values: progress(Progress(values['app_id'], 0.0, 0, 0, QUEUED))
         else: start()
+        return wait
 
     def _busy(self):
         if self.firmware and self.firmware.installing: return True
@@ -235,11 +265,13 @@ class Broker:
                 if cancel.is_cancelled(): done(Result(error=ProviderError('Cancelled'))); return
                 if not r.ok: done(r); return
                 record=next((x for x in r.value if x.app_id==v['app_id']),None)
+                if record is not None and record.commit==v['commit']:
+                    done(Result()); return  # the same update, asked for from the Dock or Filer, came first
                 if record is None or record.commit!=v['baseline'] or record.update_commit!=v['commit']:
                     done(Result(error=ProviderError('This update changed. Refresh and review it again.'))); return
                 from . import depot_autoupdate
                 pending=depot_autoupdate.Pending(record.app_id, record.app.name if record.app else record.app_id,
-                    record.update_version, any(p.change in ('added','widened') for p in record.permission_changes),
+                    record.update_version, depot_autoupdate.widens(record.permission_changes),
                     record.update_commit,record.commit)
                 if pending.widens:
                     if v['approve']: depot_autoupdate.approve(pending)
@@ -345,6 +377,7 @@ class Broker:
         finally:
             for job in self.jobs.values():job['cancel'].cancel()
             for watch in self.watches.values():Gio.bus_unwatch_name(watch)
+            self.applications.close()
             Gio.bus_unown_name(self.owner)
 
 if __name__=='__main__': Broker().run()

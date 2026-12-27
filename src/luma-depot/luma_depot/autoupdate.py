@@ -24,8 +24,7 @@ def pending_for(records) -> list:
         if not record.managed or not record.has_update:
             continue
         name = record.app.name if record.app else record.app_id
-        widens = any(change.change in ("added", "widened") and change.key != "files.portal"
-                     for change in record.permission_changes)
+        widens = depot_autoupdate.widens(record.permission_changes)
         pending.append(depot_autoupdate.Pending(record.app_id, name, record.update_version, widens,
                                                 getattr(record, "update_commit", ""), getattr(record, "commit", "")))
     return pending

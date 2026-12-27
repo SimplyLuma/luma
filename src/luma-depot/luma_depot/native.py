@@ -51,6 +51,8 @@ _SHELVES = {
 _TONES = ('blue', 'green', 'violet', 'amber')
 _SOURCE_TITLES = {'luma': 'Luma', 'flathub': 'Flathub'}
 UPDATE_CHECK_SECONDS = 10 * 60
+#: The identity of a Luma app that the catalogue does not list; the rest is its Flatpak id.
+OWN = 'luma:'
 #: Where a person on another distribution gets Luma (ADR-031).
 GET_LUMA_URL = 'https://simplyluma.com/download'
 HELPER = '/usr/libexec/luma-installer-system'
@@ -538,7 +540,10 @@ def remote_version(installation, ref) -> str:
 
 class NativeInstallation:
     def __init__(self):
-        self._updates = {}
+        #: What the last check found, by Flatpak id. It outlives this process (application_updates).
+        from luma_installer import application_updates
+        self._updates = application_updates.recall()
+        self.found_updates = application_updates.remember
         #: None until the first check: "never checked" is not "checked moments after boot".
         self._updates_checked = None
         self._lock = threading.Lock()
@@ -557,6 +562,8 @@ class NativeInstallation:
                 _system_identities.update(channel_state.identities())
             updates = (self._pending_updates(cancellable, force=True) if force
                        else self._pending_updates(cancellable))
+            # Luma's apps outside the catalogue are not Depot's to list.
+            updates = {name: row for name, row in updates.items() if not row.get('app_id', '').startswith(OWN)}
             refs = installed_flatpak_refs()
             from luma_installer.depot_flatpak import APPLICATION_SOURCES
             managed = {source for source in APPLICATION_SOURCES.values()}
@@ -670,6 +677,7 @@ class NativeInstallation:
             try:
                 self._updates = self._check_updates(cancellable)
                 self._updates_checked = time.monotonic()
+                self.found_updates(dict(self._updates))
             except Exception as error:
                 if force:
                     raise ProviderError('Update permissions could not be refreshed.', hint='Retry before updating. Your installed applications are preserved.') from error
@@ -677,9 +685,31 @@ class NativeInstallation:
                 pass
             return self._updates
 
+    def known_updates(self) -> dict:
+        """What the last check found, without a new one: for application_updates."""
+        return self._updates
+
+    def latest_update(self, source_id, cancellable=None):
+        """The newest build for an installed app, compared now; None when there is none (any more)."""
+        if not Gio.NetworkMonitor.get_default().get_network_available():
+            raise ProviderError('Offline', hint='This computer isn’t online. Connect and try again.')
+        try:
+            found = self._pending_updates(cancellable, force=True)
+        except ProviderError as error:
+            raise ProviderError(str(error), hint='Its update couldn’t be checked. Try again later.') from error
+        _installation, ref = installed_flatpak_refs().get(source_id, (None, None))
+        return self._compared_update(found.get(source_id), ref)
+
+    def _forget_update(self, source_id):
+        with self._lock:
+            if self._updates.pop(source_id, None) is not None:
+                self.found_updates(dict(self._updates))
+
     def _check_updates(self, cancellable=None):
         if not Gio.NetworkMonitor.get_default().get_network_available():
             raise ProviderError('There is no internet connection.')  # not the same as nothing new
+        from luma_installer import depot_flatpak
+        from luma_installer.app_host_compatibility import require_host_compatibility
         from luma_installer.depot_flatpak import pending_updates, metadata_text
         from luma_installer.depot_app_history import newer
         found = {}
@@ -713,6 +743,13 @@ class NativeInstallation:
             version = remote_version(installation, ref)
             if newer(installed_version, version):
                 continue  # an older version is never offered as an update
+            blocked = False  # it needs a newer Luma than this one (resolve refuses it)
+            if ref.get_origin() == 'luma':
+                try:
+                    require_host_compatibility(metadata_text(data))
+                except depot_flatpak.SourceUnavailable:
+                    blocked = True
+            listed = next((identity for identity, source in depot_flatpak.APPLICATION_SOURCES.items() if source == name), '')
             widened = [row.title for row in changes if row.change in ('added', 'widened')]
             summary = ('A new build of this version' if version and version == installed_version
                        else f'Version {version}' if version else 'A newer build is available')
@@ -721,7 +758,9 @@ class NativeInstallation:
             found[name] = {'version': version,
                            'commit': remote.get_commit() or '',
                            'bytes': remote.get_download_size(), 'summary': summary,
-                           'changes': changes, 'installed_commit': ref.get_commit() or ''}
+                           'changes': changes, 'installed_commit': ref.get_commit() or '',
+                           'app_id': 'catalog:' + listed if listed else OWN + name,
+                           'ref': ref.format_ref(), 'user': installation.get_is_user(), 'blocked': blocked}
         from gi.repository import Flatpak
         # libflatpak lists nothing for a remote it could not reach. An update known before, for the
         # build still installed, stands until its remote says otherwise.
@@ -887,12 +926,15 @@ class NativeInstallation:
                 return
             entry = self._entry(app_id)
             refs = installed_flatpak_refs()
-            if entry is None or entry.source_id not in refs:
+            # resolve() proves that an app outside the catalogue is Luma's own and installed by the system.
+            source_id = entry.source_id if entry is not None else app_id.removeprefix(OWN) if app_id.startswith(OWN) else ''
+            if source_id not in refs:
                 raise ProviderError('Updates unavailable',
                                     hint='Depot does not manage this application’s updates.')
-            installation, ref = refs[entry.source_id]
+            installation, ref = refs[source_id]
+            name = entry.name if entry is not None else ref.get_appdata_name() or source_id
             try:
-                source = resolve(installation, entry.source_id, ref.get_arch(), cancellable,
+                source = resolve(installation, source_id, ref.get_arch(), cancellable,
                                  ref.get_origin(), ref.get_branch())
                 require_reviewed_update(source, expected_commit)
                 tx = self._update_adding_related(installation, source, app_id, on_progress, cancellable,
@@ -901,11 +943,10 @@ class NativeInstallation:
                     installation.drop_caches(cancellable)
                     verify_installed(installation, source, cancellable)
             except (SourceUnavailable, GLib.Error) as error:
-                raise failure(error, app_id, entry.name, 'update') from error
-            if tx is not None:
+                raise failure(error, app_id, name, 'update') from error
+            if tx is not None and entry is not None:
                 self._event(entry, 'update')
-            with self._lock:
-                self._updates.pop(entry.source_id, None)
+            self._forget_update(source_id)
         run_async(work, callback, cancellable)
 
     def _update_adding_related(self, installation, source, app_id, on_progress, cancellable, baseline):
@@ -962,8 +1003,8 @@ class NativeInstallation:
                         if r.format_ref() == checked.old_ref), None)
             if actual is None or actual.get_commit() != checked.source.commit or old is not None:
                 raise ProviderError('Channel change incomplete', hint='Refresh My apps to review the installed channels.')
+            self._forget_update(entry.source_id)
             with self._lock:
-                self._updates.pop(entry.source_id, None)
                 self._updates_checked = 0.0
         run_async(work, callback, cancellable)
 
