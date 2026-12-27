@@ -333,6 +333,7 @@ GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests/dependencie
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth
 # Real widgets must retain scrolling while installation progress arrives.
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies LUMA_DEPOT_STYLE_PATH=%{buildroot}%{_datadir}/luma-depot/depot.css GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/native_depot_preview.py
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_seal_proof
 grep -qx 'NoDisplay=true' %{buildroot}%{_datadir}/applications/org.projectluma.SoftwareUpdate.desktop
 
 %post

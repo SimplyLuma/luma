@@ -95,7 +95,8 @@ def presentation(entry, *, installable: bool) -> dict:
         out['source_label'] = 'From Fedora'
         out['update_note'] = 'With Luma’s system updates'
     elif channel.kind == 'luma':
-        out['source_label'] = 'From Luma'
+        # Luma's own apps say "Luma"; a developer's app that Luma hosts says "Luma Depot".
+        out['source_label'] = 'From Luma' if entry.tier == 'luma' else 'From Luma Depot'
         out['source_verified'] = True
         out['source_verifier'] = VERIFIERS['luma']
     elif channel.kind == 'publisher':

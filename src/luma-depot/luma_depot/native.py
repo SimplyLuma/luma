@@ -116,6 +116,13 @@ def app_for_installed(record):
                availability=record.management)
 
 
+def tier_of(entry, catalog):
+    """The signed catalogue's tier. Only an app from Luma's own source is Luma's."""
+    if catalog.schema_version < 4:
+        return ''
+    return entry.tier if entry.tier != 'luma' or entry.repository == 'luma' else 'listed'
+
+
 def shelf(entry):
     for category in entry.categories:
         for name, members in _SHELVES.items():
@@ -356,6 +363,8 @@ class NativeCatalogue:
                            or (entry.summary if listing is not None else '') or entry.qualification_reason)
             homepage = '' if supported else entry.homepage or entry.reference_url
             source_title = _SOURCE_TITLES.get(entry.repository, '') if flatpak else ''
+            if source_title == 'Luma' and tier_of(entry, catalog) != 'luma':
+                source_title = 'Luma Depot'   # hosted there, made by somebody else
             shown = channel_apps.presentation(entry, installable=supported)
             if channel_kind and entry.channel is not None:
                 source_title = entry.channel.title
@@ -428,7 +437,7 @@ class NativeCatalogue:
                 homepage=homepage,
                 availability=(availability if system_owned or not base or channel_kind or flatpak
                               else base.availability),
-                slug=entry.id, flatpak_id=entry.identifier, tier=entry.tier if catalog.schema_version >= 4 else '',
+                slug=entry.id, flatpak_id=entry.identifier, tier=tier_of(entry, catalog),
                 developer_verified=entry.developer.verified if entry.developer else '',
                 sign_in=entry.sign_in,
                 icon_url=entry.icon.url if entry.icon else '',

@@ -55,6 +55,40 @@ class LayeredApps(unittest.TestCase):
             with self.assertRaises(ValueError): self.resolve()
         self.package = 'gnome-shell'
         with self.assertRaisesRegex(ValueError, 'needs'): self.resolve()
+    def test_only_the_images_own_launchers_are_from_the_image(self):
+        import os
+        usr = self.root / 'usr'; apps = usr / 'share/applications'; apps.mkdir(parents=True)
+        launcher = apps / 'notes.desktop'; launcher.write_text('[Desktop Entry]\n')
+        elsewhere = self.root / 'home.desktop'; elsewhere.write_text('[Desktop Entry]\n')
+        (apps / 'link.desktop').symlink_to(elsewhere)
+        (usr / 'local').mkdir(); local = usr / 'local/x.desktop'; local.write_text('')
+        def answers(owner, view):
+            self.view = view
+            def run(argv, **options):
+                if '-qf' in argv: return subprocess.CompletedProcess(argv, 0 if owner else 1, owner + '\n', '')
+                return self.runner(argv, **options)
+            return run
+        plain = SystemView(Deployment(booted=True))
+        added = SystemView(Deployment(booted=True, layered=frozenset({'firefox'})))
+        waiting = SystemView(Deployment(booted=True), Deployment(layered=frozenset({'firefox'})))
+        real = Path.stat
+        def owned(path, **options):
+            from types import SimpleNamespace
+            value = real(path, **options)
+            return SimpleNamespace(st_uid=0, st_mode=value.st_mode) if path.name.endswith('.desktop') else value
+        def ask(path, owner='luma-notes', view=added):
+            with patch.object(Path, 'stat', owned):
+                return layered_apps.from_image(path, runner=answers(owner, view), root=usr)
+        usr, apps, launcher = usr.resolve(), apps.resolve(), launcher.resolve()
+        for view in (plain, added, waiting):
+            self.assertTrue(ask(launcher, view=view))
+            self.assertTrue(ask(launcher, owner='', view=view))   # written while the image was made
+        for view in (added, waiting):
+            self.assertFalse(ask(launcher, owner='firefox', view=view))
+        self.assertFalse(ask(launcher, view=SystemView(None)))    # not an image
+        for path in (elsewhere, apps / 'link.desktop', usr / 'local/x.desktop', apps / 'gone.desktop', None, ''):
+            self.assertFalse(ask(path), path)
+        os.chmod(launcher, 0o666); self.assertFalse(ask(launcher))
     def test_live_same_base_deployment_can_own_added_running_package(self):
         self.view = SystemView(Deployment(booted=True, checksum='base'),
                                Deployment(checksum='layer', base_checksum='base',

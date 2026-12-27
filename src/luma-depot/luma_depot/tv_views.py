@@ -42,6 +42,7 @@ from luma_appkit.tv_toast import TvToast  # noqa: E402
 
 from . import tv_facts  # noqa: E402
 from .model import rules  # noqa: E402
+from .parts.facts_card import SEALS  # noqa: E402
 from .parts.work import follow  # noqa: E402
 
 TV = tokens.TV
@@ -1107,7 +1108,10 @@ class DepotTV:
         dev = _box(False, "depot-tv-dev")
         dev.append(_label(item.by))
         if item.seal in ("luma", "verified"):
-            dev.append(icons.image("badge-check"))
+            glyph, _word, spoken = SEALS[item.seal]
+            mark = icons.image(glyph)
+            mark.update_property([Gtk.AccessibleProperty.LABEL], [spoken])
+            dev.append(mark)
         info.append(dev)
         about_line = item.line if item.kind == "app" else (item.look.line if item.look else item.tweak.line)
         if about_line:

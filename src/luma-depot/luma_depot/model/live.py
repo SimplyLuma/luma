@@ -96,6 +96,9 @@ def _category(app: App) -> str:
     return ""
 
 
+#: Depot's own listing. It is here, whatever the installer lists it as.
+OWN_ID = "org.projectluma.Depot"
+
 #: How many apps need real install counts before a list may say "Popular" and number them (Today shows six).
 MEASURED = 6
 
@@ -221,7 +224,7 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
                       _story.get("art", ""), int(_story.get("hue", 0) or 0))
     return World(forms=FORMS, devices=(here,), here="here", categories=CATEGORIES, apps=tuple(apps),
                  looks=tuple(v1_looks), tweaks=tuple(v1_tweaks), media=media, story=story,
-                 popular=popular, popular_measured=measured, store=store, installed={"here": tuple(installed)}, pending=pending, done=tuple(rollback),
+                 popular=popular, popular_measured=measured, store=store, installed={"here": (*installed, OWN_ID)}, pending=pending, done=tuple(rollback),
                  auto={"apps": True, "luma": bool(getattr(system_state, "automatic_download", True)), "matched": False},
                  system=_system(system_state), kept=tuple(a.app_id for a in apps if a.app_id in installed))
 
