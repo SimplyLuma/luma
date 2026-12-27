@@ -286,3 +286,11 @@ on a system without it. The Shell is asked under
 `org.gnome.Mutter.ServiceChannel`, the name on its connection the Flatpak may
 talk to; as `org.gnome.Shell` a sandboxed Filer's drags never reached the dock.
 `test-filer-application-drop` runs against a stand-in installer.
+
+`0167-filer-application-updates.patch`: in Applications, an application with an
+update waiting carries a disc with an arrow, a ring while the update runs, and
+its menu gets Update; Uninstall moves to the end and stands only for what Valet
+removes. `org.projectluma.ApplicationUpdates1` is asked after the folder is
+shown; without it nothing is marked. The mark is one widget
+(`nautilus-update-mark.c`). A reload of Applications keeps the files that are
+still there. `test-filer-application-updates` runs against a stand-in service.
