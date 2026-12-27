@@ -93,6 +93,18 @@ class Home:
 
 
 class Folders(unittest.TestCase):
+    def test_home_folder_behind_a_link(self):
+        """/home is a link to /var/home here, and libraries hold either spelling."""
+        with Home() as h:
+            link = h.home.parents[1] / "h"
+            link.symlink_to(h.home.parent)
+            spelled = link / "u"
+            closed = (*flatpak_places._SYSTEM_FOLDERS, str(link))
+            with mock.patch.dict(os.environ, {"HOME": str(spelled)}), \
+                    mock.patch.object(flatpak_places, "_SYSTEM_FOLDERS", closed):
+                h.books(spelled / "Downloads/a.epub", h.home / "Novels/b.epub", spelled / "c.epub", missing=True)
+                self.assertEqual(["~/Books:ro", "~/Downloads:ro", "~/Novels:ro", "~/c.epub:ro"], h.guard())
+
     def test_exactly_where_the_books_are(self):
         with Home() as here:
             here.books(here.home / "Books/a.epub", here.home / "Books/sub/b.epub", here.home / "Downloads/c.epub",
@@ -127,6 +139,10 @@ class Folders(unittest.TestCase):
             self.assertTrue(library_access.choose(LEAF, "Downloads", True))
             self.assertIn("~/Downloads:ro", here.guard())
             self.assertFalse(library_access.choose(LEAF, "Pictures", False))
+            library_access.close(LEAF)
+            self.assertEqual((here.guard(), here.guard(), library_access.folders(LEAF)), ([], [], []))
+            self.assertTrue(library_access.choose(LEAF, "Books", True))
+            self.assertEqual((here.guard(), library_access.folders(LEAF)), (["~/Books:ro"], ["Books"]))
 
     def test_a_line_removed_with_another_tool_stays_away(self):
         with Home() as here:
@@ -258,12 +274,19 @@ class Libraries(unittest.TestCase):
                 database.execute("UPDATE copies SET artwork_uri=?", (art.as_uri(),))
                 database.execute("INSERT INTO offline_items VALUES(?,'complete',?,1,NULL,1,1)", (copy, str(offline)))
             app_data_migration.migrate(TIDE)
+            # As it was started without the folders: offline, and the songs gone.
+            with LibraryStore(here.home / f".var/app/{TIDE}/data/luma-tide/library.db").transaction() as database:
+                database.execute("UPDATE sources SET state='offline'")
+                database.execute("UPDATE copies SET availability='unavailable'")
+            here.guard(TIDE)
             library_access.prepared(TIDE)
             shutil.rmtree(here.home / ".cache"); shutil.rmtree(here.home / ".local/share/luma-tide")
             own = LibraryStore(here.home / f".var/app/{TIDE}/data/luma-tide/library.db")
             art, offline = own._connection.execute(
                 "SELECT artwork_uri, path FROM copies JOIN offline_items ON copy_id=copies.id").fetchone()
             self.assertTrue(Path(library_access._local(art)).is_file() and Path(offline).is_file())
+            self.assertEqual({("online", "available")}, {tuple(row) for row in own._connection.execute(
+                "SELECT state, availability FROM copies JOIN sources ON sources.id=source_id")})
             indexer = LibraryIndexer(own)
             self.assertEqual(indexer.scan_async(source.id).result().unchanged, 1); indexer.close()
             self.assertEqual(own._connection.execute("SELECT COUNT(*) FROM playlist_items").fetchone()[0], 1)
