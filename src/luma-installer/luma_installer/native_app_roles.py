@@ -211,6 +211,11 @@ def describe(error):
 
 def show_repair(app_id, code):
     """The repair window: what is wrong, and the one action that fixes it."""
+    if code == 'not-installed':
+        # The first minutes of a new computer: it is on its way (missing_app).
+        from .missing_app import being_set_up, open_app
+        if being_set_up() is not None:
+            return open_app(app_id, [])
     title, sentence, label, view = repair_text(app_id, code)
     def repair(app):
         if view is None:

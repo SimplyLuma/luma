@@ -52,6 +52,11 @@ cp %{SOURCE1} LICENSE.md
 install -d %{buildroot}%{python3_sitelib}/luma_leaf
 install -m 0644 luma_leaf/*.py %{buildroot}%{python3_sitelib}/luma_leaf/
 install -Dm 0755 data/org.projectluma.Leaf.in %{buildroot}%{_bindir}/org.projectluma.Leaf
+# luma-app-launch opens the signed application, or says that it is missing;
+# this program runs its agent, and its window on a system without signed ones.
+install -d %{buildroot}%{_libexecdir}/luma-app-launchers
+mv %{buildroot}%{_bindir}/org.projectluma.Leaf %{buildroot}%{_libexecdir}/luma-app-launchers/
+ln -s %{_libexecdir}/luma-app-launch %{buildroot}%{_bindir}/org.projectluma.Leaf
 install -Dm 0644 data/org.projectluma.Leaf.desktop %{buildroot}%{_datadir}/applications/org.projectluma.Leaf.desktop
 install -d %{buildroot}%{_datadir}/dbus-1/services
 sed 's|@bindir@|%{_bindir}|g' data/org.projectluma.Leaf.service.in \
@@ -90,6 +95,7 @@ timeout --kill-after=5s 45s dbus-run-session -- xvfb-run -a env GSK_RENDERER=cai
 %files
 %license LICENSE.md data/reader/vendor/foliate-js/LICENSE
 %{_bindir}/org.projectluma.Leaf
+%{_libexecdir}/luma-app-launchers/org.projectluma.Leaf
 %{python3_sitelib}/luma_leaf/
 %{_datadir}/applications/org.projectluma.Leaf.desktop
 %{_datadir}/dbus-1/services/org.projectluma.Leaf.service

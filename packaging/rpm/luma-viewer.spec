@@ -73,6 +73,11 @@ intact; new marks are stored as transparent annotation appearances.
 install -d %{buildroot}%{python3_sitelib}/luma_viewer
 install -m 0644 luma_viewer/*.py %{buildroot}%{python3_sitelib}/luma_viewer/
 install -D -m 0755 bin/luma-viewer %{buildroot}%{_bindir}/luma-viewer
+# luma-app-launch opens the signed application, or says that it is missing;
+# this program runs its agent, and its window on a system without signed ones.
+install -d %{buildroot}%{_libexecdir}/luma-app-launchers
+mv %{buildroot}%{_bindir}/luma-viewer %{buildroot}%{_libexecdir}/luma-app-launchers/
+ln -s %{_libexecdir}/luma-app-launch %{buildroot}%{_bindir}/luma-viewer
 install -D -m 0644 viewer.css %{buildroot}%{_datadir}/luma-viewer/viewer.css
 for glyph in data/icons/hicolor/scalable/actions/*.svg; do
   install -D -m 0644 "$glyph" \
@@ -117,6 +122,7 @@ gtk4-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1
 %files
 %{python3_sitelib}/luma_viewer/
 %{_bindir}/luma-viewer
+%{_libexecdir}/luma-app-launchers/luma-viewer
 %{_datadir}/luma-viewer/
 %{_datadir}/applications/org.projectluma.Viewer.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Viewer.svg

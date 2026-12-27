@@ -57,6 +57,11 @@ cp %{SOURCE1} LICENSE.md
 
 %install
 %meson_install
+# luma-app-launch opens the signed application, or says that it is missing;
+# this program runs its agent, and its window on a system without signed ones.
+install -d %{buildroot}%{_libexecdir}/luma-app-launchers
+mv %{buildroot}%{_bindir}/org.projectluma.Charlie %{buildroot}%{_libexecdir}/luma-app-launchers/
+ln -s %{_libexecdir}/luma-app-launch %{buildroot}%{_bindir}/org.projectluma.Charlie
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Charlie.desktop
 desktop-file-validate %{buildroot}%{_sysconfdir}/xdg/autostart/org.projectluma.Charlie.Agent.desktop
 
@@ -96,6 +101,7 @@ xvfb-run -a --server-args="-screen 0 800x600x24" dbus-run-session -- \
 %files
 %license LICENSE.md
 %{_bindir}/org.projectluma.Charlie
+%{_libexecdir}/luma-app-launchers/org.projectluma.Charlie
 %{python3_sitelib}/charlie_luma/
 %{_datadir}/applications/org.projectluma.Charlie.desktop
 %{_datadir}/metainfo/org.projectluma.Charlie.metainfo.xml

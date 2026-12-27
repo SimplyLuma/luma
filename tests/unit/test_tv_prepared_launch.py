@@ -16,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 import uuid
 from pathlib import Path
 
@@ -120,6 +121,22 @@ class TvApps(unittest.TestCase):
             self.assertEqual(prewarm.prepared("org.example.Notes"), 75)
         finally:
             prewarm.application_dirs = original
+
+    def test_a_phone_prepares_the_signed_filer(self):
+        entries = {entry["id"]: entry for entry in json.loads((PREWARM.parent / "native.json").read_text())}
+        self.assertEqual(entries["filer"], {"id": "filer", "application": "org.gnome.Nautilus", "bus": "org.gnome.Nautilus"})
+        exports = Path(self.temp.name) / "exports"
+        exports.mkdir()
+        with unittest.mock.patch.object(prewarm.subprocess, "run") as run, \
+                unittest.mock.patch.object(prewarm, "name_owned", side_effect=[False, True]):
+            self.assertFalse(prewarm.prepare_signed("org.gnome.Nautilus", "org.gnome.Nautilus", exports))
+            self.assertFalse(run.called)
+            (exports / "org.gnome.Nautilus").write_text("")
+            (exports / "org.gnome.Nautilus").chmod(0o755)
+            self.assertTrue(prewarm.prepare_signed("org.gnome.Nautilus", "org.gnome.Nautilus", exports))
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("flatpak"):][:3], ["flatpak", "run", "--system"])
+        self.assertEqual(command[-2:], ["org.gnome.Nautilus", "--gapplication-service"])
 
     def test_app_ids(self):
         self.assertTrue(prewarm.valid_app_id("org.projectluma.Tide"))

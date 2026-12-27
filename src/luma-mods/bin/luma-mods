@@ -6,6 +6,16 @@ if sys.argv[1:2] == ["session"]:
     from luma_mods.sessions import main as session_main
     raise SystemExit(session_main(sys.argv[2:]))
 
+# The window is the signed application's (luma-app-launch); here it opens only
+# on a system without one. This file stays the command: the system service
+# admits "session" by its path.
+import os
+
+if (os.environ.pop("LUMA_MODS_OPENED", "") != "1" and not os.path.exists("/.flatpak-info")
+        and os.access("/usr/libexec/luma-app-launch", os.X_OK)):
+    os.execve("/usr/libexec/luma-app-launch", ["luma-app-launch", os.path.abspath(sys.argv[0]), *sys.argv[1:]],
+              {**os.environ, "LUMA_MODS_OPENED": "1", "LUMA_APP_HOST": "0"})
+
 from luma_mods.gallery import main
 
 raise SystemExit(main())

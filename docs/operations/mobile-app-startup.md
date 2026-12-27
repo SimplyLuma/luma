@@ -25,6 +25,10 @@ runtime, an alternative app implementation or a browser container.
    starting another Python interpreter. Original Python launchers remain under
    `/usr/libexec/luma-app-launchers/`. Arguments, environment, working directory,
    standard streams, termination and exit status travel through the protocol.
+   For an app in `first-party-app-roles.json` it starts the signed Flatpak
+   instead, or `luma_installer.missing_app`, which says that the app is missing
+   or still being set up; the old program under `luma-app-launchers` then only
+   runs its `--agent`.
    Pending executor writes and exit handlers finish before the child exits.
    Windowless agents bypass the host. Native source launchers use `python3 -sP`,
    matching the accelerator's interpreter and preserving safe import paths.
@@ -49,6 +53,11 @@ Prepared Python modules are session state: restart the host after updating their
 source or manifests. An app already running continues to use its current code.
 
 ## Native Settings and Filer
+
+Filer runs from its signed Flatpak: `/usr/bin/nautilus` hands over to it before
+it opens anything, on phones too. `native.json` names the application, and the
+Flatpak is prepared as its own D-Bus service. The numbers below are of the
+native program and need to be measured again.
 
 The handheld-only `luma-native-app-prewarm.timer` runs a one-shot controller after
 session startup. The explicit native manifest names only the OS Settings and
