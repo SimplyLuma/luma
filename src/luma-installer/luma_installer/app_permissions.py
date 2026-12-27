@@ -1066,9 +1066,9 @@ def _variant_dict(values: dict[str, object]):
 
 def _with_own(app: str, shown: dict[str, object]) -> None:
     """Settings never shows a folder as off that the Flatpak still reads: its package's own count."""
-    from . import flatpak_permissions
+    from . import flatpak_permissions, library_access
     folders = list(shown.get("folders") or [])  # type: ignore[call-overload]
-    more = [name for name in flatpak_permissions.own_folders(app) if name not in folders]
+    more = [name for name in (*flatpak_permissions.own_folders(app), *library_access.folders(app)) if name not in folders]
     if more and shown.get("level") != "all":
         shown["level"], shown["folders"] = "folders", [*folders, *more]
 
@@ -1093,8 +1093,9 @@ class AppPermissionsService:
                     or record is None and not app.startswith(app_identity.PREFIX))
 
     def _state(self, app: str):
-        from . import flatpak_permissions
-        own = () if app.startswith(app_identity.PREFIX) else tuple(flatpak_permissions.own_folders(app))
+        from . import flatpak_permissions, library_access
+        own = () if app.startswith(app_identity.PREFIX) else \
+            (*flatpak_permissions.own_folders(app), *library_access.folders(app))
         return (self.model.level(app), (*self.model.named_folders(app), *own), self.model.network(app),
                 self.model.background(app), self.model.autostart(app))
 
@@ -1204,7 +1205,9 @@ class AppPermissionsService:
                 self._narrowable(app, arguments[1])
                 self.model.set_level(app, arguments[1])
             elif method == "SetFolder":
-                self.model.set_folder(app, arguments[1], bool(arguments[2]))
+                from . import library_access
+                if not library_access.choose(app, arguments[1], bool(arguments[2])):
+                    self.model.set_folder(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerOffer":
                 self.model.answer_offer(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerBlocked":
