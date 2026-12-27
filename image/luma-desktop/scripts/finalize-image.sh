@@ -121,6 +121,18 @@ grep -q 'usr/lib64/plymouth/script.so' /tmp/initramfs-listing.txt ||
 grep -q "usr/share/plymouth/themes/$theme/$theme.plymouth" /tmp/initramfs-listing.txt ||
   fail "the regenerated initramfs does not carry the selected Luma boot theme ($theme)"
 
+# The caches systemd would otherwise rebuild on the computer, before anything
+# else starts (/usr/libexec/luma-os/image-caches skips those units): the
+# linker's, after the Mods' libraries moved to their layers, and the hardware
+# database, in /usr and not in /etc, where an OS update could not replace it.
+ldconfig -X
+/usr/libexec/luma-os/image-caches ld-inputs >/usr/lib/luma-os/ld.so.inputs
+[ -s /etc/ld.so.cache ] && grep -q '^== /etc/ld.so.conf$' /usr/lib/luma-os/ld.so.inputs ||
+  fail 'the image has no linker cache or no record of its configuration'
+systemd-hwdb update --usr
+rm -f /etc/udev/hwdb.bin
+[ -s /usr/lib/udev/hwdb.bin ] || fail 'the image has no hardware database in /usr'
+
 # rpm-ostree treats /usr/lib/sysimage/rpm-ostree-base-db as the list of base
 # packages (what `rpm-ostree override remove/replace` can act on). The base
 # image's copy still describes Fedora's package set, so every package this

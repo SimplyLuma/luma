@@ -189,6 +189,13 @@ systemctl is-enabled --quiet greenboot-healthcheck.service ||
 if systemctl is-enabled --quiet flatpak-add-fedora-repos.service; then
   fail 'the Fedora OCI Flatpak remote would still be added at boot'
 fi
+# Fedora's units for the manual page index and the software catalogue cache ran
+# at every start; their timers start them once per release, after the login.
+for name in fedora-atomic-desktop-mandb-update fedora-atomic-desktop-appstream-cache-refresh; do
+  [ -f "/usr/lib/systemd/system/$name.service" ] || fail "the base image has no $name.service any more: drop its timer"
+  systemctl disable "$name.service"
+  systemctl enable "$name.timer"
+done
 # Luma's checks enforce only on trial boots through luma-update's helper, and
 # luma-update ships the luma-updated check itself.
 [ -r /usr/lib/luma-update/luma-greenboot-common.sh ] ||
