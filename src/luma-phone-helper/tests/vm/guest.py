@@ -115,7 +115,7 @@ def have():
     return int(state.split(":")[1]) if state.startswith("partial:") else state
 
 
-def install(name="image", kit=False, finish=True, stop_at=None, quiet=False):
+def install(name="image", kit=False, finish=True, stop_at=None, quiet=False, again=3):
     """What the computer side does, from wherever the phone is."""
     image = pieces(name)
     session()
@@ -147,6 +147,10 @@ def install(name="image", kit=False, finish=True, stop_at=None, quiet=False):
     if finish:
         t = time.time()
         good, text = oem("luma-finish", image["sha256"])
+        if not good and text.startswith("image:") and again:
+            # Cut off while the firmware was put in: those pieces come again.
+            say(f"reads back wrong: {var('luma-bad')}")
+            return install(name, kit, finish, stop_at, quiet, again - 1)
         check("luma-finish", good, text)
         say(f"finish took {time.time() - t:.1f} s")
         check("state is done", var("luma-state") == "done")
@@ -239,7 +243,8 @@ def answers():
     stop()
     for what, code, change, android in [
         ("an Android version that isn't on the list", "android", None, lambda v: v.update(fingerprint=v["fingerprint"].replace("CP41", "CP99"))),
-        ("a file with another digest", "firmware", None, lambda v: v["files"][0].update(sha256="0" * 64)),
+        # This phone's Android came with an update; so that may be the reason.
+        ("a file with another digest", "update", None, lambda v: v["files"][0].update(sha256="0" * 64)),
         ("other modem software", "firmware", None, lambda v: v.update(modem="g5400c-1")),
         ("a partition of another size", "phone", lambda p: p["partitions"].update(efs=4096), None),
         ("a partition that shouldn't be there", "phone", lambda p: p["absent"].append("klog"), None),
@@ -329,6 +334,9 @@ def again():
     image = pieces("image")
     good, text = oem("luma-begin", image["sha256"], str(image["bytes"]))
     check("begin again after done", good, text)
+    check("stays done", have() == "done", have())
+    good, text = oem("luma-begin", image["sha256"], str(image["bytes"]), "new")
+    check("begin afresh after done", good, text)
     check("starts from 0", have() == 0, have())
     good, text = send("image", image["chunks"][0])
     check("a piece", good and have() == 32 << 20, text)
@@ -341,8 +349,8 @@ def again():
     installed()
 
 
-def slots():
-    """The installed Luma's slot step, with a stand-in for its system."""
+def stand_in():
+    """What the slot step needs of the installed system."""
     d = node("userdata")
     table = json.loads(subprocess.run(["sfdisk", "--sector-size", "4096", "-J", d], capture_output=True, check=True).stdout)
     root = [p for p in table["partitiontable"]["partitions"] if p["name"] == "LumaRoot"][0]
@@ -350,12 +358,6 @@ def slots():
     subprocess.run(["mount", "-o", f"loop,offset={root['start'] * 4096},sizelimit={root['size'] * 4096}", d, "/mnt"], check=True)
     os.makedirs("/var/lib", exist_ok=True)
     os.symlink("/mnt/ostree/deploy/luma/var/lib/luma-phone", "/var/lib/luma-phone")
-    # The request itself, on attributes this storage lets one change.
-    tool = lambda *a: subprocess.run([f"{PROGRAMS}/ufsattribute", *a], capture_output=True, text=True)
-    check("attribute 0, the boot unit, is read", tool("0").stdout == "0\n", tool("0").stderr)
-    before = tool("3").stdout.strip()
-    check("an attribute is written and read back", tool("3", "5").stdout == "5\n", tool("3", "5").stderr)
-    tool("3", before)
     os.makedirs("/dev/disk/by-partlabel", exist_ok=True)
     os.symlink(node("devinfo"), "/dev/disk/by-partlabel/devinfo")
     os.makedirs("/run/bin", exist_ok=True)
@@ -370,6 +372,17 @@ esac
     os.chmod("/run/bin/systemctl", 0o755)
     os.environ["PATH"] = "/run/bin:" + os.environ["PATH"]
     shutil.copy("/usr/bin/sleep", "/run/bin/gnome-shell")
+
+
+def slots():
+    """The installed Luma's slot step, with a stand-in for its system."""
+    stand_in()
+    # The request itself, on attributes this storage lets one change.
+    tool = lambda *a: subprocess.run([f"{PROGRAMS}/ufsattribute", *a], capture_output=True, text=True)
+    check("attribute 0, the boot unit, is read", tool("0").stdout == "0\n", tool("0").stderr)
+    before = tool("3").stdout.strip()
+    check("an attribute is written and read back", tool("3", "5").stdout == "5\n", tool("3", "5").stderr)
+    tool("3", before)
     p = subprocess.Popen([f"{PROGRAMS}/luma-phone-first-start"])
     wait_usb()
     check("reports over the cable", var("luma-first-start") == "starting", var("luma-first-start"))
@@ -432,13 +445,19 @@ def first():
     check("restarts", False)
 
 
-battery(81)
-os.makedirs("/sys/class/power_supply", exist_ok=True)
-subprocess.run(["mount", "--bind", "/run/ps", "/sys/class/power_supply"], check=True)
-config()
-kmsg(CHIP)
-for name in sys.argv[1:]:
-    say(f"scenario {name}")
-    globals()[name]()
-subprocess.run(["sync"])
-say("END")
+def surroundings():
+    """The battery, the helper's settings and the Wi-Fi driver's line."""
+    battery(81)
+    os.makedirs("/sys/class/power_supply", exist_ok=True)
+    subprocess.run(["mount", "--bind", "/run/ps", "/sys/class/power_supply"], check=True)
+    config()
+    kmsg(CHIP)
+
+
+if __name__ == "__main__":
+    surroundings()
+    for name in sys.argv[1:]:
+        say(f"scenario {name}")
+        globals()[name]()
+    subprocess.run(["sync"])
+    say("END")

@@ -2,9 +2,10 @@
 [Unit]
 Description=Let Luma start by itself on this phone
 Documentation=https://github.com/SimplyLuma/luma/tree/main/src/luma-phone-helper
-# Written by the installer; gone again once both boot slots are done.
+# Written by the installer. Over once the boot slots are done and the computer
+# has heard it.
 ConditionPathExists=/var/lib/luma-phone/receipt.json
-ConditionPathExists=!/var/lib/luma-phone/boot-slots.json
+ConditionPathExists=!/var/lib/luma-phone/reported
 RequiresMountsFor=/var
 After=systemd-udevd.service dbus.service
 # The step itself waits until Luma's screen has started.

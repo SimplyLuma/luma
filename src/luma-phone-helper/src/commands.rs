@@ -183,7 +183,7 @@ impl Helper {
 
     fn begin(&mut self, digest: &str, bytes: u64, fresh: bool, info: &mut dyn FnMut(&str)) -> Outcome<()> {
         install::acceptable(digest, bytes, self.guard()?.target_size())?;
-        let again = !fresh && matches!(self.state(), State::Partial(_)) && self.image() == digest;
+        let again = !fresh && self.state() != State::New && self.image() == digest;
         self.check(if again { FLOOR_AGAIN } else { battery::FLOOR }, info)?;
         if self.install.is_none() {
             // The first moment at which anything on this phone can be written.
@@ -194,6 +194,10 @@ impl Helper {
         self.screen.show(|v| *v = working("Getting the storage ready", None));
         let installing = self.install.as_mut().ok_or_else(|| storage("open", "gone"))?;
         installing.begin(digest, bytes, fresh, run, &mut |done, all| info(&format!("progress:{done}:{all}")))?;
+        if installing.state() == State::Done {
+            // Finished before: only its last step is done again.
+            place::slot_step_again(&installing.disk, &self.phone)?;
+        }
         self.show_written();
         Ok(())
     }
@@ -211,11 +215,14 @@ impl Helper {
     }
 
     fn finish(&mut self, digest: &str, info: &mut dyn FnMut(&str)) -> Outcome<()> {
-        if self.state() == State::Done {
+        if self.state() == State::Done && self.image() == digest {
             return Ok(());
         }
         let Some(android) = &self.android else { return Err(Refusal::new("image", "Nothing was begun.")) };
         let install = self.install.as_mut().ok_or_else(|| Refusal::new("image", "Nothing was begun."))?;
+        if install.image() != Some(digest) {
+            return Err(Refusal::new("image", "Another image was begun."));
+        }
         if install.has(Extra::Boot).is_none() {
             return Err(Refusal::new("boot", "Luma's boot image is not complete."));
         }
@@ -295,7 +302,7 @@ impl Helper {
             }
             "check" => {
                 self.screen.show(|v| *v = working("Checking your phone", None));
-                let again = matches!(self.state(), State::Partial(_));
+                let again = self.state() != State::New;
                 self.check(if again { FLOOR_AGAIN } else { battery::FLOOR }, info)?;
                 self.screen.show(|v| *v = working("Ready. Go on at your computer.", None));
                 Ok(())

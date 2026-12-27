@@ -148,11 +148,14 @@ impl<D: Disk> Install<D> {
     }
 
     /// The first step that erases anything. The same image again goes on where
-    /// it stopped; any other image, a finished installation, or `fresh` starts
-    /// over.
+    /// it stopped, and stays as it is when it's finished: a computer that lost
+    /// the last answer asks again. Any other image, or `fresh`, starts over.
     pub fn begin(&mut self, digest: &str, bytes: u64, fresh: bool, run: [u8; 16], progress: Progress) -> Outcome<()> {
         acceptable(digest, bytes, self.disk.size())?;
-        if !fresh && !self.journal.done && self.journal.begin.as_ref().is_some_and(|b| b.0 == digest && b.1 == bytes) {
+        if !fresh && self.journal.begin.as_ref().is_some_and(|b| b.0 == digest && b.1 == bytes) {
+            // Whether the image is right was seen before the last start, and
+            // since then a system may have run from it. It is read again.
+            self.journal.verified = false;
             log::line(&format!("begin: going on at {}", self.journal.without_gap()));
             return Ok(());
         }
@@ -470,7 +473,11 @@ mod tests {
     fn run(disk: &Rc<Sim>, image: &Image, number: u8) -> Outcome<()> {
         let mut i = Install::open(disk.clone())?;
         i.begin(&image.sha, image.data.len() as u64, false, [number; 16], &mut |_, _| ())?;
-        let State::Partial(have) = i.state() else { panic!() };
+        let have = match i.state() {
+            State::Partial(have) => have,
+            State::Done => return Ok(()),
+            State::New => panic!(),
+        };
         for (offset, sha, packed) in &image.pieces {
             let length = (image.data.len() as u64 - offset).min(3 * B as u64);
             if offset + length > have {
@@ -553,6 +560,39 @@ mod tests {
         i.begin(&image.sha, image.data.len() as u64, true, [2; 16], &mut |_, _| ()).unwrap();
         assert_eq!((i.state(), i.image()), (State::Partial(0), Some(image.sha.as_str())));
         assert_eq!(Install::open(disk).unwrap().state(), State::Partial(0));
+    }
+
+    #[test]
+    fn a_finished_image_stays_until_asked_afresh() {
+        let image = image_of(6, 3, 0);
+        let disk = Sim::new();
+        run(&disk, &image, 1).unwrap();
+        let steps = disk.steps.get();
+        let mut i = Install::open(disk.clone()).unwrap();
+        i.begin(&image.sha, image.data.len() as u64, false, [2; 16], &mut |_, _| ()).unwrap();
+        assert_eq!((i.state(), disk.steps.get()), (State::Done, steps), "something was written");
+        i.begin(&image.sha, image.data.len() as u64, true, [2; 16], &mut |_, _| ()).unwrap();
+        assert_eq!(i.state(), State::Partial(0));
+    }
+
+    #[test]
+    fn an_image_that_ran_without_being_finished_is_read_again() {
+        let image = image_of(6, 3, 0);
+        let disk = Sim::new();
+        let mut i = Install::open(disk.clone()).unwrap();
+        i.begin(&image.sha, image.data.len() as u64, false, [1; 16], &mut |_, _| ()).unwrap();
+        for (offset, sha, packed) in &image.pieces {
+            i.write(*offset, 3 * B as u64, sha, packed).unwrap();
+        }
+        let mut fail = |_: &Rc<Sim>, _, _| Err(Refusal::new("storage", "x"));
+        assert!(i.finish(&image.sha, "t", &mut |_, _| (), &mut fail).is_err());
+        // The image was right, the record says so, and then something changed it.
+        disk.safe.borrow_mut().get_mut(&(4 * B as u64)).unwrap()[9] ^= 1;
+        let mut i = Install::open(disk.clone()).unwrap();
+        i.begin(&image.sha, image.data.len() as u64, false, [2; 16], &mut |_, _| ()).unwrap();
+        assert_eq!(i.finish(&image.sha, "t", &mut |_, _| (), &mut |_, _, _| Ok(())).unwrap_err().code, "image");
+        run(&disk, &image, 3).unwrap();
+        assert_eq!(content(&disk, image.data.len()), image.data);
     }
 
     #[test]

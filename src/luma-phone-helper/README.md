@@ -21,13 +21,15 @@ The installed Luma's slot step has its own short list: `boot_a`, `boot_b`, and t
 
 ## Interruptions
 
-A piece counts once it is on the storage and a record of it is too. Records are at the end of `userdata`; each has a checksum, and a torn one ends the list. After a pulled cable or a restart the computer asks `getvar luma-state` and goes on. `luma-finish` reads the whole image back, and the record that says "done" is the last thing written.
+A piece counts once it is on the storage and a record of it is too. Records are at the end of `userdata`; each has a checksum, and a torn one ends the list. After a pulled cable or a restart the computer asks `getvar luma-state` and goes on. `luma-finish` reads the whole image back, and the record that says "done" is the last thing written. A finished image stays as it is when it's begun once more: only the last step, the boot slots, is done again. `luma-begin … new` erases it.
 
 The slot step decides from what is on the phone, not from memory: write the slot that isn't active, give it one try, let the system that starts be the proof, then write the other one. The slot in use is never half-written, unless the phone has only one usable slot; then `boot-slots.json` says `"fallback": false` and `boot.img` beside it is the way back.
 
 ## Android versions
 
-`phones/<phone>/android/*.json` has one file per known version: the vendor build's fingerprint, the modem software, and the files with size and SHA-256. Another version is another file and no new code. An unknown version is refused before anything is erased.
+`phones/<phone>/android/*.json` has one file per known version: the vendor build's fingerprint, its bootloader and modem software, and the files with size and SHA-256. Another version is another file and no new code, and an entry with the same bootloader and radio in the installer's recipe. An unknown version is refused before anything is erased.
+
+An Android that came as an update keeps the marks of that update in `super` for good. They say nothing about whether the update is finished; the digests do.
 
 ## Tests
 
@@ -38,5 +40,13 @@ The slot step decides from what is on the phone, not from memory: write the slot
     tests/vm/mkphone.py STOCK WORK/phone
     tests/vm/mkimage.py small WORK/small
     tests/vm/run.py WORK answers whole cable power slots slotpower
+
+`tests/joined` puts the real installer on the other end: its program and its page in Chromium in one virtual machine, the phone in another, a USB 2 cable between them. Only the phone's bootloader is pretended (`luma-pretend-usb`).
+
+    tests/joined/run.py WORK list
+    tests/joined/run.py WORK contract plain-native plain-page 'cable-.*'
+    ARM=1 RELEASE=real tests/joined/run.py WORK plain-native
+
+`contract` asks this helper the same list of questions that the installer's pretend phone has to answer (`src/luma-phone-install/pretend/src/contract.rs`). A change to one of them starts there.
 
 STOCK is a folder with files of a factory image you already have. They stay on your machine: never commit them or put them into a log.

@@ -6,12 +6,12 @@
 
 STOCK holds files of a factory image that is on this machine already: the
 bootloader package (its partition tables), vendor.img, vendor_dlkm.img,
-modem.img, boot.img, init_boot.img, vendor_boot.img, dtbo.img, vbmeta.img and,
+modem.img, android-info.txt, boot.img, init_boot.img, vendor_boot.img, dtbo.img, vbmeta.img and,
 in fw/, the loose bootloader stages. OUT gets lun0.img to lun3.img, sparse,
 with 4096-byte blocks. The partitions that hold a phone's identity are filled
 with made-up bytes that depend on their name only.
 """
-import glob, hashlib, json, os, struct, subprocess, sys
+import glob, hashlib, json, os, re, struct, subprocess, sys
 
 stock, out = sys.argv[1], sys.argv[2]
 SECTOR = 4096
@@ -90,6 +90,31 @@ for slot in "ab":
             command += ["--image", f"{name}_{slot}={file}"]
 subprocess.run(command, check=True, stderr=subprocess.DEVNULL)
 
+
+
+def updated(path):
+    """Mark every partition as Android's own updates do. The marks stay for good,
+    so this is what most phones look like."""
+    with open(path, "r+b") as f:
+        for copy in range(2):
+            for slot in range(3):
+                at = 12288 + (copy * 3 + slot) * 65536
+                f.seek(at)
+                block = bytearray(f.read(65536))
+                head, size = struct.unpack_from("<I", block, 8)[0], struct.unpack_from("<I", block, 44)[0]
+                first, count, entry = struct.unpack_from("<III", block, 80)
+                for i in range(count):
+                    e = head + first + i * entry
+                    if struct.unpack_from("<I", block, e + 44)[0]:
+                        struct.pack_into("<I", block, e + 36, struct.unpack_from("<I", block, e + 36)[0] | 4)
+                block[48:80] = hashlib.sha256(block[head:head + size]).digest()
+                block[12:44] = bytes(32)
+                block[12:44] = hashlib.sha256(block[:head]).digest()
+                f.seek(at)
+                f.write(block)
+
+
+updated(f"{out}/super.img")
 files = [open(f"{out}/lun{i}.img", "r+b") for i in range(4)]
 for name, p in layout.items():
     f = files[p["lun"]]
@@ -117,5 +142,8 @@ for name, p in layout.items():
 for f in files:
     f.close()
 os.remove(f"{out}/super.img")
+# What this phone's bootloader says about itself.
+versions = dict(re.findall(r"require version-(\w+)=(.+)", open(f"{stock}/android-info.txt").read()))
+json.dump({"bootloader": versions["bootloader"], "radio": versions["baseband"]}, open(f"{out}/versions.json", "w"))
 json.dump(layout, open(f"{out}/layout.json", "w"), indent=1)
 print(len(layout), "partitions, userdata", layout["userdata"]["size"])

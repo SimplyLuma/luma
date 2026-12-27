@@ -21,6 +21,10 @@ use std::sync::Arc;
 pub struct Version {
     /// `ro.vendor.build.fingerprint`.
     pub fingerprint: String,
+    /// The bootloader this build comes with. The computer asks for it, and for
+    /// the modem software, before the unlock: the recipe in
+    /// `src/luma-phone-install` names the same ones (compared in tests/joined).
+    pub bootloader: String,
     /// The modem software this build comes with.
     pub modem: String,
     pub files: Vec<Copy>,
@@ -58,7 +62,12 @@ impl Version {
                 return Err(format!("size or digest of {}", f.from));
             }
         }
-        if self.fingerprint.is_empty() || self.files.is_empty() || self.wifi.is_empty() {
+        if self.fingerprint.is_empty()
+            || self.bootloader.is_empty()
+            || self.modem.is_empty()
+            || self.files.is_empty()
+            || self.wifi.is_empty()
+        {
             return Err("empty".into());
         }
         Ok(())
@@ -117,29 +126,36 @@ fn property(text: &str, key: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(|v| v.trim().to_string())
 }
 
-fn open_vendor(guard: &Guard, slot: Slot) -> Outcome<Option<Ext4>> {
+/// Android's `vendor`, and whether it came with an update.
+struct Vendor {
+    fs: Ext4,
+    updated: bool,
+}
+
+fn unfinished() -> Refusal {
+    Refusal::new(
+        "update",
+        "An Android update isn't finished on this phone. Start Android, leave it on for a few minutes, then try again.",
+    )
+}
+
+fn open_vendor(guard: &Guard, slot: Slot) -> Outcome<Option<Vendor>> {
     let device = guard.read("super").map_err(|e| storage("super", e))?;
     let size = crate::sys::device_size(&device).map_err(|e| storage("super", e))?;
     let name = format!("vendor{}", slot.suffix());
-    let pieces = match lp::find(&device, slot, &name, size) {
-        Ok(Found::Pieces(p)) => p,
+    let (pieces, updated) = match lp::find(&device, slot, &name, size) {
+        Ok(Found::Pieces { pieces, updated }) => (pieces, updated),
         Ok(Found::Nothing) => return Ok(None),
-        Ok(Found::Unfinished) => {
-            return Err(Refusal::new(
-                "update",
-                "An Android update isn't finished on this phone. Start Android, leave it on for a few minutes, then try again.",
-            ));
-        }
         Err(e) => {
             log::line(&format!("android: {name}: {e}"));
             return Ok(None);
         }
     };
     match Ext4::load(Box::new(Joined { device: Arc::new(device), pieces })) {
-        Ok(fs) => Ok(Some(fs)),
+        Ok(fs) => Ok(Some(Vendor { fs, updated })),
         Err(e) => {
             log::line(&format!("android: {name}: {e}"));
-            Ok(None)
+            if updated { Err(unfinished()) } else { Ok(None) }
         }
     }
 }
@@ -147,7 +163,7 @@ fn open_vendor(guard: &Guard, slot: Slot) -> Outcome<Option<Ext4>> {
 /// The version string of the Android on the phone, known or not.
 pub fn describe(guard: &Guard) -> Option<String> {
     Slot::BOTH.into_iter().find_map(|slot| {
-        let fs = open_vendor(guard, slot).ok()??;
+        let Vendor { fs, .. } = open_vendor(guard, slot).ok()??;
         let properties = fs.read_to_string("/build.prop").ok()?;
         property(&properties, "ro.vendor.build.fingerprint").map(|f| short(&f))
     })
@@ -159,13 +175,13 @@ pub fn describe(guard: &Guard) -> Option<String> {
 pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Option<&str>) -> Outcome<Android> {
     let first = first.unwrap_or(Slot::A);
     let mut seen = None;
-    let mut unfinished = None;
+    let mut halfway = None;
     for slot in [first, first.other()] {
-        let fs = match open_vendor(guard, slot) {
-            Ok(Some(fs)) => fs,
+        let Vendor { fs, updated } = match open_vendor(guard, slot) {
+            Ok(Some(vendor)) => vendor,
             Ok(None) => continue,
             Err(e) => {
-                unfinished = Some(e);
+                halfway = Some(e);
                 continue;
             }
         };
@@ -185,11 +201,13 @@ pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Opti
         let wifi = wifi.ok_or_else(|| Refusal::new("chip", "This phone has a Wi-Fi chip that Luma doesn't support yet."))?;
         let mut firmware = Vec::new();
         for file in version.files.iter().chain(&wifi.files) {
-            firmware.push(take(&fs, file)?);
+            // The content of an update that isn't finished is not what the table
+            // says; the digests notice.
+            firmware.push(take(&fs, file).map_err(|e| if updated { unfinished() } else { e })?);
         }
         return Ok(Android { slot, version: version.clone(), firmware });
     }
-    if let Some(e) = unfinished {
+    if let Some(e) = halfway {
         return Err(e);
     }
     let known = versions.iter().map(Version::short).collect::<Vec<_>>().join(", ");

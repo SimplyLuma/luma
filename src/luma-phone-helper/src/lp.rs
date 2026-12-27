@@ -2,9 +2,13 @@
 //! Android's `super` partition: which pieces of it make up `vendor`.
 //!
 //! The table has a copy per slot, each with checksums. Only plain (linear)
-//! pieces of `super` itself are accepted. A partition that an unfinished
-//! Android update still keeps in a snapshot is reported as such: its content
-//! can't be read from the table alone.
+//! pieces of `super` itself are accepted.
+//!
+//! An Android update leaves its marks in the table: the attribute "updated" and
+//! partitions named `-cow`. Android never takes them away again, so they say
+//! that there was an update, not whether it is finished. While it isn't, the
+//! content read through this table is not the new one; whoever reads it
+//! compares it with known digests anyway.
 
 use crate::guard::Slot;
 use sha2::{Digest, Sha256};
@@ -17,7 +21,7 @@ const GEOMETRY: u64 = 4096;
 const GEOMETRY_MAGIC: u32 = 0x616c_4467;
 const HEADER_MAGIC: u32 = 0x414c_5030;
 const SECTOR: u64 = 512;
-/// Partition attribute: belongs to an update that hasn't been merged.
+/// Partition attribute: came with an update, not from a factory image.
 const UPDATED: u32 = 1 << 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,9 +34,11 @@ pub struct Piece {
 pub enum Found {
     /// The name isn't in the table or has no content.
     Nothing,
-    /// An Android update is not finished.
-    Unfinished,
-    Pieces(Vec<Piece>),
+    Pieces {
+        pieces: Vec<Piece>,
+        /// It came with an update, which may not be finished.
+        updated: bool,
+    },
 }
 
 pub trait ReadAt {
@@ -137,14 +143,10 @@ pub fn find(device: &dyn ReadAt, slot: Slot, name: &str, super_size: u64) -> io:
         &raw[..raw.iter().position(|b| *b == 0).unwrap_or(36)]
     };
     let snapshot = format!("{name}-cow");
-    if (0..part_count).any(|i| name_at(i) == snapshot.as_bytes()) {
-        return Ok(Found::Unfinished);
-    }
+    let snapshot = (0..part_count).any(|i| name_at(i) == snapshot.as_bytes());
     let Some(i) = (0..part_count).find(|i| name_at(*i) == name.as_bytes()) else { return Ok(Found::Nothing) };
     let at = parts + i * part_size;
-    if u32_at(&tables, at + 36)? & UPDATED != 0 {
-        return Ok(Found::Unfinished);
-    }
+    let updated = snapshot || u32_at(&tables, at + 36)? & UPDATED != 0;
     let (first, count) = (u32_at(&tables, at + 40)? as usize, u32_at(&tables, at + 44)? as usize);
     if first.checked_add(count).is_none_or(|end| end > extent_count) {
         return Err(bad("piece list"));
@@ -165,7 +167,7 @@ pub fn find(device: &dyn ReadAt, slot: Slot, name: &str, super_size: u64) -> io:
         }
         pieces.push(Piece { offset, length });
     }
-    Ok(if pieces.is_empty() { Found::Nothing } else { Found::Pieces(pieces) })
+    Ok(if pieces.is_empty() { Found::Nothing } else { Found::Pieces { pieces, updated } })
 }
 
 /// The pieces, read as one device.
@@ -272,25 +274,28 @@ pub mod tests {
             ("vendor_a", 1, vec![(16, 2048, 0), (8, 4096, 0)]),
             ("vendor_b", 1, vec![]),
         ]);
-        let Found::Pieces(p) = find(&d, Slot::A, "vendor_a", SIZE).unwrap() else { panic!() };
+        let Found::Pieces { pieces: p, updated: false } = find(&d, Slot::A, "vendor_a", SIZE).unwrap() else { panic!() };
         assert_eq!(p, [Piece { offset: 2048 * 512, length: 8192 }, Piece { offset: 4096 * 512, length: 4096 }]);
         assert_eq!(find(&d, Slot::A, "vendor_b", SIZE).unwrap(), Found::Nothing);
         assert_eq!(find(&d, Slot::B, "vendor", SIZE).unwrap(), Found::Nothing);
     }
 
     #[test]
-    fn an_unfinished_update_is_recognised() {
-        let d = build(&[("vendor_b", 1 | UPDATED, vec![(8, 100, 0)])]);
-        assert_eq!(find(&d, Slot::B, "vendor_b", SIZE).unwrap(), Found::Unfinished);
-        let d = build(&[("vendor_b", 1, vec![(8, 100, 0)]), ("vendor_b-cow", 0, vec![(8, 200, 0)])]);
-        assert_eq!(find(&d, Slot::B, "vendor_b", SIZE).unwrap(), Found::Unfinished);
+    fn an_update_leaves_its_marks() {
+        for parts in [
+            vec![("vendor_b", 1 | UPDATED, vec![(8, 100, 0)])],
+            vec![("vendor_b", 1, vec![(8, 100, 0)]), ("vendor_b-cow", 0, vec![(8, 200, 0)])],
+        ] {
+            let found = find(&build(&parts), Slot::B, "vendor_b", SIZE).unwrap();
+            assert_eq!(found, Found::Pieces { pieces: vec![Piece { offset: 51200, length: 4096 }], updated: true });
+        }
     }
 
     #[test]
     fn a_damaged_copy_falls_back_to_the_other() {
         let mut d = build(&[("vendor_a", 1, vec![(8, 100, 0)])]);
         d[12288 + 200] ^= 1;
-        assert!(matches!(find(&d, Slot::A, "vendor_a", SIZE).unwrap(), Found::Pieces(_)));
+        assert!(matches!(find(&d, Slot::A, "vendor_a", SIZE).unwrap(), Found::Pieces { .. }));
         d[12288 + 2 * 65536 + 200] ^= 1;
         assert!(find(&d, Slot::A, "vendor_a", SIZE).is_err());
         let mut d = build(&[]);

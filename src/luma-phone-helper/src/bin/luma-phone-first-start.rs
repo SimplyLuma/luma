@@ -15,6 +15,18 @@ use std::time::{Duration, Instant};
 /// How long the last word stays on the cable.
 const AFTER: Duration = Duration::from_secs(300);
 
+/// Written once the computer has heard the end, or nobody asked for a while.
+/// Until then every start reports again: the power may have gone between the
+/// last step and the last word, and the computer still waits for it.
+const REPORTED: &str = "/var/lib/luma-phone/reported";
+
+fn reported() {
+    let written = std::fs::write(REPORTED, "").and_then(|()| std::fs::File::open(REPORTED)?.sync_all());
+    if let Err(e) = written {
+        log::line(&format!("first start: {REPORTED}: {e}"));
+    }
+}
+
 struct Report {
     state: Arc<Mutex<String>>,
     product: String,
@@ -29,7 +41,13 @@ impl Handler for Report {
             "getvar:version" => "0.4".into(),
             "getvar:product" => self.product.clone(),
             "getvar:serialno" => self.serial.clone().unwrap_or_default(),
-            "getvar:luma-first-start" => self.state.lock().map(|s| s.clone()).unwrap_or_default(),
+            "getvar:luma-first-start" => {
+                let state = self.state.lock().map(|s| s.clone()).unwrap_or_default();
+                if state.starts_with("done") {
+                    reported();
+                }
+                state
+            }
             _ => return Err(Refusal::new("command", "Luma is installed. It only answers questions now.")),
         };
         Ok(Answer::Okay(text))
@@ -117,6 +135,9 @@ fn main() {
         }
     }
     std::thread::sleep(AFTER);
+    if result.is_ok() {
+        reported();
+    }
     luma_phone_helper::usb::stop();
     std::process::exit(result.is_err().into());
 }

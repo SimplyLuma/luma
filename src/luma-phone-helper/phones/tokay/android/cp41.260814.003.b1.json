@@ -1,5 +1,6 @@
 {
   "fingerprint": "google/tokay_beta/tokay:17/CP41.260814.003.B1/16166531:user/release-keys",
+  "bootloader": "ripcurrentpro-17.0-15739203",
   "modem": "g5400c-260728-260806-B-16025591",
   "files": [
     {

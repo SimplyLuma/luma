@@ -13,7 +13,7 @@ import glob, hashlib, json, os, random, re, shutil, signal, socket, subprocess, 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.abspath(sys.argv[1])
-KERNEL = os.uname().release
+KERNEL = os.environ.get("KVER") or os.uname().release
 # ARM=1: the phone's own kernel source, the programs as they go onto the
 # phone, and the helper as the first process. Emulated, so slow.
 ARM = os.environ.get("ARM") == "1"
@@ -424,17 +424,18 @@ def scenario(name):
         shutil.rmtree(d)
 
 
-os.makedirs(SHARE, exist_ok=True)
-shutil.copy(f"{HERE}/guest.py", SHARE)
-shutil.rmtree(f"{SHARE}/config", ignore_errors=True)
-shutil.copytree(f"{HERE}/../../phones/tokay", f"{SHARE}/config")
-for name in ("image", "boot", "kit"):
-    folder = "real" if name == "image" and "real" in sys.argv[2:] else "small"
-    shutil.rmtree(f"{SHARE}/{name}", ignore_errors=True)
-    subprocess.run(["cp", "-r", "--reflink=auto", f"{WORK}/{folder}/{name}", f"{SHARE}/{name}"], check=True)
-boot_image = json.load(open(f"{SHARE}/boot/list.json"))["sha256"]
-initrd()
-base = digest(f"{WORK}/phone")
-for s in sys.argv[2:]:
-    scenario(s)
-print("ALL OK")
+if __name__ == "__main__":
+    os.makedirs(SHARE, exist_ok=True)
+    shutil.copy(f"{HERE}/guest.py", SHARE)
+    shutil.rmtree(f"{SHARE}/config", ignore_errors=True)
+    shutil.copytree(f"{HERE}/../../phones/tokay", f"{SHARE}/config")
+    for name in ("image", "boot", "kit"):
+        folder = "real" if name == "image" and "real" in sys.argv[2:] else "small"
+        shutil.rmtree(f"{SHARE}/{name}", ignore_errors=True)
+        subprocess.run(["cp", "-r", "--reflink=auto", f"{WORK}/{folder}/{name}", f"{SHARE}/{name}"], check=True)
+    boot_image = json.load(open(f"{SHARE}/boot/list.json"))["sha256"]
+    initrd()
+    base = digest(f"{WORK}/phone")
+    for s in sys.argv[2:]:
+        scenario(s)
+    print("ALL OK")

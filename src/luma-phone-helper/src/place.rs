@@ -15,6 +15,9 @@ const MOUNT: &str = "/run/luma-phone/root";
 /// Inside the installed Luma's `/var`.
 pub const RECEIPT: &str = "lib/luma-phone/receipt.json";
 pub const BOOT: &str = "lib/luma-phone/boot.img";
+/// Written by the slot step (`boot.rs`) and by the program that reports it. The
+/// last one is the start unit's condition.
+const SLOT_STEP: [&str; 3] = ["lib/luma-phone/boot-slots.json", "lib/luma-phone/slot-tries", "lib/luma-phone/reported"];
 const LABEL: &str = "system_u:object_r:var_lib_t:s0";
 
 struct Mounted {
@@ -75,6 +78,23 @@ fn write_file(base: &Path, to: &str, data: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     sys::set_label(&new, LABEL)?;
     fs::rename(new, path)
+}
+
+/// The installed Luma does its slot step again at the next start: the computer
+/// starts it from memory and waits for its report. The step looks at the slots
+/// first, and writes nothing where all is well.
+pub fn slot_step_again(target: &Target, phone: &Phone) -> Outcome<()> {
+    use crate::guard::Disk;
+    let failed = |e| storage("last step", e);
+    // The whole partition: the installed Luma has grown.
+    let root = Mounted::new(target, target.size(), false).map_err(failed)?;
+    for name in SLOT_STEP {
+        match fs::remove_file(root.path.join(&phone.var).join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(e)),
+            _ => {}
+        }
+    }
+    sys::sync_filesystem(&File::open(&root.path).map_err(failed)?).map_err(failed)
 }
 
 /// `boot` is Luma's own boot image, for the slot step of the installed Luma.
