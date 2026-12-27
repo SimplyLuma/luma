@@ -1125,6 +1125,7 @@ def flatpak_record(installation, ref, name, *, keep=True):
     """Valet's record of an installed Flatpak (workflow.resolve_record), found by its ref, not by a launcher."""
     from luma_installer.desktop import safe_id, write_record
     record = {'application_id': safe_id('flatpak-' + ref.get_name()), 'format': 'flatpak', 'flatpak_id': ref.get_name(),
+              'flatpak_ref': ref.format_ref(),
               'installation': 'user' if installation.get_is_user() else 'system', 'name': name,
               'desktop_id': ref.get_name() + '.desktop'}
     if keep:

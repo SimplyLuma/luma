@@ -22,6 +22,7 @@ class RemovalDataTest(unittest.TestCase):
         ref.get_name.return_value = "org.example.App"
         ref.get_appdata_version.return_value = "1.0"
         ref.get_origin.return_value = "flathub"
+        ref.format_ref.return_value = "app/org.example.App/x86_64/beta"
         installation = Mock()
         installation.get_is_user.return_value = False
         results, order = [], []
@@ -35,6 +36,8 @@ class RemovalDataTest(unittest.TestCase):
         def step(name, effect=None):
             def called(*args, **_kwargs):
                 order.append((name, args[0]["flatpak_id"]) if name in ("close", "remove") else name)
+                if name == "remove":  # this branch, when another is installed too
+                    self.assertEqual(args[0]["flatpak_ref"], "app/org.example.App/x86_64/beta")
                 if effect is not None:
                     raise effect
                 return Path("/tmp/depot-test-backup") if name == "backup" else None

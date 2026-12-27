@@ -35,7 +35,7 @@
       "pending": {
         "reason": "The folder count (0164, 0165), application files dropped on Applications (0166), Update and Uninstall in Applications (0167); the installed app works as before; rebuild and reseal with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "370b0c2b053a91f4068aa669204265e76a34b47be2c6ed84f08fbbe0dedc9007"
+        "source_sha256": "56045853bcb29348aaa75967c63f6dcfe1bea70ab325459cb32996b3468d4def"
       }
     },
     "org.projectluma.Ari": {
@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "07ff040e9355656d504d09419e10a24718ead33a21b790360d3b13e3a9c4b94f"
+        "source_sha256": "ed83d72d15d5d940c0f906b3131260d3806ac9b4a6b522f7d21a34c4e0660d99"
       }
     },
     "org.projectluma.Imager": {

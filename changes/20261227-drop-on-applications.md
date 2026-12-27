@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Applications
-packages: [gnome-shell, gnome-shell-common, nautilus, luma-application-installer]
+packages: [gnome-shell, gnome-shell-common, luma-application-installer]
 ---
-Summary: Drop app files on Applications to install them
-Details: Drag one app file or several onto Applications, in the Dock, in Filer’s sidebar or in the open Applications page, and Valet asks about them one after the other. Until now only the open page took a file, and only one.
+Summary: Drop app files on the Dock to install them
+Details: Drag one app file or several from a folder on the Dock, such as Downloads, onto Applications. Valet asks about them one after the other, and nothing is installed without your yes.

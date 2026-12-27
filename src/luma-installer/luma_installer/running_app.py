@@ -34,7 +34,8 @@ STEP = 0.25
 #: Requests the Shell may turn down (the processes behind an application change).
 TRIES = 3
 
-#: UNSEEN: it runs, and no Shell here says whether it has a window or passes a request on.
+#: UNSEEN: it runs, and no Shell here says whether it has a window or passes a request on
+#: (phosh, another desktop). The person is told; removal goes on as it did before there was a question.
 OPEN, BACKGROUND, UNSEEN = 'open', 'background', 'unseen'
 
 
@@ -212,7 +213,7 @@ def state(record, shell=None, units=scopes) -> str:
 def notice(where, name, doing='') -> str:
     """The line under the question, before anything is removed. ``doing`` is what ``busy`` found."""
     if where == UNSEEN:
-        return f'{name} is open. Close it first.'
+        return f'{name} is running. Save your work and close it first.'
     if where and doing == RECORDING:
         return f'{name} is recording. Uninstalling stops the recording.'
     if where and doing == WORKING:
@@ -241,7 +242,7 @@ def close(record, name, *, shell=None, units=scopes, end=end, clock=time.monoton
     """Return once the application has closed; InstallerError when it stays open."""
     shell = shell or Shell()
     where = state(record, shell, units)
-    if not where:
+    if where in ('', UNSEEN):
         return
     transaction, title = current.get(), None
     if transaction is not None:
@@ -251,7 +252,7 @@ def close(record, name, *, shell=None, units=scopes, end=end, clock=time.monoton
         refused, again = 0, 0.0
         while where:
             if where == UNSEEN:
-                raise InstallerError(f'{name} is open, so it wasn’t uninstalled. Close it, then try again.')
+                raise InstallerError(f'{name} is still open, so it wasn’t uninstalled. Close it, then try again.')
             phase('Close the application', 0, cancellable=True)  # Cancel is noticed here
             now = clock()
             if where == OPEN and not asked and now >= again and refused < TRIES:
