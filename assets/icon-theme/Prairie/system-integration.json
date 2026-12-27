@@ -16,6 +16,11 @@
       "destination": "scalable/mimetypes/application-vnd.android.package-archive.svg",
       "source_name": "package-x-generic",
       "reason": "Android package files (application/vnd.android.package-archive) in Filer and Open With; same approved package artwork as the installer."
+    },
+    {
+      "destination": "scalable/mimetypes/inode-directory.svg",
+      "source_name": "folder",
+      "reason": "GIO names a plain folder inode-directory before folder, so a lookup by content type found the inherited theme's folder; identical to approved Places artwork."
     }
   ],
   "snapshot_metadata_sha256": {
