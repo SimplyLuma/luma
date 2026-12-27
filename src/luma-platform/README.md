@@ -42,6 +42,18 @@ the three hand-kept sheets by hand, as the ADR-043 `controls` roles were.
 `tests/filled_controls.py` in `%check` reads the sheets themselves, so a
 missing token fails the build there.
 
+## Files
+
+`files/` is `libluma-files-1` (GI: `LumaFiles-1`), GIO only. Filer and the
+folders of the Dock draw with different toolkits; what they draw is decided
+here: the drawing and its marks, the caption, the shown name, the order, the
+menu's words, and where a picture of a file comes from. Sizes and colours are
+the `files` block of `config/shared/design-tokens.json`. The words are Filer's
+own strings, translated by its catalogue (`patches/nautilus/po` for new ones).
+A name takes two lines of Pango's word-char wrapping with the ellipsis in the
+middle, so the ending stays. `LumaFilesFolder` is a `GListModel` that reads,
+sorts and looks at changes in threads; a file that changes stays the same item.
+
 ## TV posture
 
 LumaUI reports the shell's TV posture (`lumaui.tv_posture()`,
