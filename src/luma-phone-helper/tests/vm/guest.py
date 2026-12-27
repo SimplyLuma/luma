@@ -171,15 +171,20 @@ def node(name):
             return "/dev/" + path.split("/")[-2]
 
 
-def installed():
-    """Look into the installed Luma: the firmware, its labels and the receipt."""
-    stop()
+def installed_root():
+    """Mount the installed Luma; returns its /var."""
     d = node("userdata")
     table = json.loads(subprocess.run(["sfdisk", "--sector-size", "4096", "-J", d], capture_output=True, check=True).stdout)
     root = [p for p in table["partitiontable"]["partitions"] if p["name"] == "LumaRoot"][0]
     os.makedirs("/mnt", exist_ok=True)
     subprocess.run(["mount", "-o", f"loop,ro,offset={root['start'] * 4096},sizelimit={root['size'] * 4096}", d, "/mnt"], check=True)
-    var_ = "/mnt/ostree/deploy/luma/var"
+    return "/mnt/ostree/deploy/luma/var"
+
+
+def installed():
+    """Look into the installed Luma: the firmware, its labels and the receipt."""
+    stop()
+    var_ = installed_root()
     receipt = json.load(open(f"{var_}/lib/luma-phone/receipt.json"))
     lists = [json.load(open(p)) for p in glob.glob(f"{W}/config/android/*.json")]
     v = [x for x in lists if x["fingerprint"] == receipt["android"]][0]
@@ -261,6 +266,92 @@ def answers():
         stop()
     kmsg(CHIP)
     config()
+
+
+def unlisted():
+    """The phone has an Android the helper has no file for. Signed by its maker
+    and close to a listed one: taken. Anything else about it: refused, with
+    nothing changed on the phone."""
+    here = json.load(open(f"{W}/versions.json"))["android"]
+
+    def without(change=None):
+        def go():
+            for path in glob.glob("/etc/luma-phone/android/*.json"):
+                if json.load(open(path))["fingerprint"] == here:
+                    os.remove(path)
+            other = json.load(open(glob.glob("/etc/luma-phone/android/*.json")[0]))
+            r = json.load(open("/etc/luma-phone/rule.json"))
+            r["like"] = other["fingerprint"]
+            if change:
+                change(r)
+            json.dump(r, open("/etc/luma-phone/rule.json", "w"))
+        return go
+
+    image = pieces("image")
+    begin = ("luma-begin", image["sha256"], str(image["bytes"]))
+    aoc = "firmware/aoc.bin"
+    for what, code, change in [
+        ("no rule at all", "android", lambda: (without()(), os.remove("/etc/luma-phone/rule.json"))),
+        ("a build that is too new", "android", without(lambda r: r.update(until=r["from"], **{"from": 260101}))),
+        ("a build known to be bad", "android", without(lambda r: r["bad"].append(here))),
+        ("another maker's key", "android", without(lambda r: r.update(key="0" * 64))),
+        ("a file that may not differ", "android", without(lambda r: r["may_change"].pop(aoc))),
+        ("a memory map that differs", "android", without(lambda r: r["may_change"][aoc]["same"][1].update(sha256="0" * 64))),
+        ("a service that is missing", "android", without(lambda r: r["may_change"][aoc]["contains"].append("no such service"))),
+        ("a modem that is too new", "firmware", without(lambda r: r["modem"].update(until=r["modem"]["from"], **{"from": 1}))),
+        ("a modem with other sections", "firmware", without(lambda r: r["modem"]["sections"].pop())),
+    ]:
+        config()
+        change()
+        start()
+        session()
+        refused(f"{what}: check", code, "luma-check")
+        refused(f"{what}: begin", code, *begin)
+        check("state is new", var("luma-state") == "new")
+        stop()
+    config()
+    without()()
+    start()
+    session()
+    good, text = oem("luma-check")
+    check("signed and close enough", good and "not on the list" in text, text)
+    say(text.replace("\n", " | "))
+    stop()
+    # One bit of a file changes on the storage: the signature no longer fits.
+    at = json.load(open(f"{W}/versions.json"))["aoc_at"]
+    d = node("super")
+    subprocess.run(["blockdev", "--setrw", d], check=True)
+    with open(d, "r+b") as f:
+        f.seek(at)
+        old = f.read(1)
+        f.seek(at)
+        f.write(bytes([old[0] ^ 1]))
+    config()
+    without()()
+    start()
+    session()
+    refused("a changed bit", "update", "luma-check")
+    log = fb("oem", "luma-log")[0] and fb("get_staged", "/run/log")[0]
+    check("the log says why", log and "hash tree" in open("/run/log").read(), open("/run/log").read()[-600:])
+    stop()
+    subprocess.run(["blockdev", "--setrw", d], check=True)
+    with open(d, "r+b") as f:
+        f.seek(at)
+        f.write(old)
+    start()
+    install()
+    stop()
+    root = installed_root()
+    receipt = json.load(open(f"{root}/lib/luma-phone/receipt.json"))
+    check("the receipt names this Android", receipt["android"] == here, receipt["android"])
+    import hashlib
+    wrong = [n for n, h in receipt["firmware"].items()
+             if hashlib.sha256(open(f"{root}/lib/luma-fold/firmware/{n}", "rb").read()).hexdigest() != h]
+    check(f"{len(receipt['firmware'])} files as in the receipt", len(receipt["firmware"]) == 20 and not wrong, wrong)
+    own = {f["to"]: f["sha256"] for p in glob.glob(f"{W}/config/android/*.json") for v in [json.load(open(p))] if v["fingerprint"] == here
+           for f in v["files"] + v["wifi"][0]["files"]}
+    check("and they are this version's", receipt["firmware"] == own)
+    subprocess.run(["umount", "/mnt"], check=True)
 
 
 def whole():

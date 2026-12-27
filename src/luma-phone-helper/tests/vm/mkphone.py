@@ -6,7 +6,7 @@
 
 STOCK holds files of a factory image that is on this machine already: the
 bootloader package (its partition tables), vendor.img, vendor_dlkm.img,
-modem.img, android-info.txt, boot.img, init_boot.img, vendor_boot.img, dtbo.img, vbmeta.img and,
+modem.img, android-info.txt, boot.img, init_boot.img, vendor_boot.img, dtbo.img, vbmeta.img, vbmeta_vendor.img and,
 in fw/, the loose bootloader stages. OUT gets lun0.img to lun3.img, sparse,
 with 4096-byte blocks. The partitions that hold a phone's identity are filled
 with made-up bytes that depend on their name only.
@@ -45,7 +45,7 @@ def made_up(name, size):
 
 def image(name):
     base = name[:-2] if name[-2:] in ("_a", "_b") else name
-    if base in ("boot", "init_boot", "vendor_boot", "vendor_kernel_boot", "dtbo", "vbmeta"):
+    if base in ("boot", "init_boot", "vendor_boot", "vendor_kernel_boot", "dtbo", "vbmeta", "vbmeta_vendor", "vbmeta_system") and os.path.exists(f"{stock}/{base}.img"):
         return open(f"{stock}/{base}.img", "rb").read()
     path = f"{stock}/fw/{base}.img"
     if os.path.exists(path):
@@ -141,9 +141,17 @@ for name, p in layout.items():
         f.write(data)
 for f in files:
     f.close()
+start = open(f"{stock}/vendor.img", "rb").read(8192)
+with open(f"{out}/super.img", "rb") as f:
+    vendor = next(at for at in range(0, 64 << 20, SECTOR) if f.seek(at) == at and f.read(8192) == start)
 os.remove(f"{out}/super.img")
 # What this phone's bootloader says about itself.
 versions = dict(re.findall(r"require version-(\w+)=(.+)", open(f"{stock}/android-info.txt").read()))
-json.dump({"bootloader": versions["bootloader"], "radio": versions["baseband"]}, open(f"{out}/versions.json", "w"))
+build = subprocess.run(["debugfs", "-R", "cat /build.prop", f"{stock}/vendor.img"], capture_output=True, text=True, check=True).stdout
+blocks = subprocess.run(["debugfs", "-R", "blocks /firmware/aoc.bin", f"{stock}/vendor.img"], capture_output=True, text=True, check=True).stdout.split()
+json.dump({"bootloader": versions["bootloader"], "radio": versions["baseband"],
+           "android": re.search(r"^ro\.vendor\.build\.fingerprint=(.+)$", build, re.M)[1],
+           # A byte in the middle of aoc.bin, counted from the start of super.
+           "aoc_at": vendor + int(blocks[1000]) * SECTOR + 99}, open(f"{out}/versions.json", "w"))
 json.dump(layout, open(f"{out}/layout.json", "w"), indent=1)
 print(len(layout), "partitions, userdata", layout["userdata"]["size"])

@@ -7,6 +7,7 @@ use crate::guard::{Disk, Guard, Slot, TARGET, Target};
 use crate::install::{Extra, Install, PACKED, State};
 use crate::journal;
 use crate::phone::{self, Phone};
+use crate::rule::Rule;
 use crate::screen::{Screen, View};
 use crate::{Outcome, Refusal, battery, install, log, place, storage, sys};
 use std::fs::File;
@@ -53,6 +54,8 @@ pub struct Helper {
     phone: Phone,
     guard: Outcome<Guard>,
     versions: Vec<Version>,
+    /// For Android versions that aren't on the list.
+    rule: Option<Rule>,
     session: Option<String>,
     serial: Option<String>,
     install: Option<Install<Target>>,
@@ -77,6 +80,10 @@ impl Helper {
     pub fn new(config: &Path, screen: Screen) -> Outcome<Helper> {
         let phone = Phone::load(config)?;
         let versions = android::versions(config)?;
+        let rule = Rule::load(config).unwrap_or_else(|e| {
+            log::line(&format!("android: no rule for other versions: {e}"));
+            None
+        });
         let guard = if phone::is_running_on(&phone) {
             wait_for_storage();
             Guard::new(&phone)
@@ -91,6 +98,7 @@ impl Helper {
             phone,
             guard,
             versions,
+            rule,
             session: None,
             serial,
             install: None,
@@ -175,8 +183,9 @@ impl Helper {
             }
         };
         let first = phone::from_bootloader("slot_suffix").and_then(|s| Slot::from_suffix(&s));
-        let android = android::read(guard, &self.versions, first, chip.as_deref())?;
-        info(&format!("Android {}, {} files", android.version.short(), android.firmware.len()));
+        let android = android::read(guard, &self.versions, self.rule.as_ref(), first, chip.as_deref())?;
+        let how = if android.unlisted { ", not on the list, signed and close enough" } else { "" };
+        info(&format!("Android {}, {} files{how}", android.version.short(), android.firmware.len()));
         self.android = Some(android);
         Ok(())
     }

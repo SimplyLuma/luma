@@ -76,6 +76,7 @@ mkdir -p /run/vm/w; mount -t virtiofs share /run/vm/w
 echo "## Luma is up: $(sed -n 's/^PRETTY_NAME=//p' /usr/lib/os-release), kernel $(uname -r)"
 f=/var/lib/luma-fold/firmware
 for x in brcm/brcmfmac4390b1-pcie.bin google/zumapro/aoc.bin cs40l26.bin; do echo "## $(stat -c '%s %C %n' $f/$x)"; done
+echo "## storage: $(df -h --output=size,avail,target /var | tail -1)"
 echo "## firmware path $(cat /sys/module/firmware_class/parameters/path)"
 i=0
 while [ $i -lt 900 ]; do
@@ -88,9 +89,18 @@ dmesg | grep 'luma-phone:' | sed 's/^/## /'
 systemctl status luma-phone-first-start --no-pager -n 0 | head -4 | sed 's/^/## /'
 echo "## screen: $(ps -eo comm | grep -E 'gnome-shell|phosh' | sort | uniq -c | tr '\\n' ' ')"
 echo "## failed units: $(systemctl --failed --no-legend --plain | cut -d' ' -f1 | tr '\\n' ' ')"
+# Without a modem nothing asks for it: does it run at all, and as what?
+systemctl start sit-proxy 2>&1 | sed 's/^/## sit-proxy: /'
+echo "## SELinux: $(getenforce), $(ps -eZ | grep -c ':init_t:') processes in init_t"
+ps -eZ | grep -E 'phone-first|iio-sensor|ModemManager|sit-proxy|exynos-modem|ims-bridge|mobile-mode|watchdog' | awk '{print "## runs as " $1 " " $NF}'
+journalctl -o cat --no-pager | grep -o 'avc: *denied.*' | sed -E 's/audit\\([0-9.:]*\\)//; s/ (pid|ino|dev)=[^ ]*//g' | sort | uniq -c | sort -rn | head -60 | sed 's/^/## AVC /'
+find /etc /run /var/lib/luma-fold /var/lib/luma-tokay /var/lib/luma-phone -context '*:unlabeled_t:*' 2>/dev/null | head | sed 's/^/## no label: /'
 echo "## modules: $(lsmod | grep -E '^(brcmfmac|cs40l50|aoc|s5xxx)' | cut -d' ' -f1 | tr '\\n' ' ')"
 journalctl -b -o cat -u luma-fold-aoc-load --no-pager | tail -12 | sed 's/^/## /'
 [ -e /var/lib/luma-phone/boot-slots.json ] && { echo "## record $(tr -d '\\n' < /var/lib/luma-phone/boot-slots.json)"; echo "## END"; }
+[ ! -e /run/vm/w/look.sh ] || sh /run/vm/w/look.sh 2>&1 | sed 's/^/## look: /'
+# LINGER=SECONDS: leave the screen on for that long, for the pictures.
+sleep $(cat /run/vm/w/linger)
 sync; umount /run/vm/w; systemctl poweroff
 S
 printf '[Unit]\\nAfter=basic.target\\n[Service]\\nExecStart=/bin/sh /run/vm/watch.sh\\n' > /run/systemd/system/vm-watch.service
@@ -110,7 +120,7 @@ def luma_initrd():
     shutil.rmtree(d)
 
 
-def boot(disks, scenario, until=None, kill_after=None, kill_at=None, timeout=600, screenshot=None):
+def boot(disks, scenario, until=None, kill_after=None, kill_at=None, timeout=600, screenshot=None, film=None):
     """Run the VM. Returns its output; kills it the hard way when asked."""
     open(f"{SHARE}/scenario", "w").write(scenario)
     sockets, servers = [], []
@@ -146,8 +156,9 @@ def boot(disks, scenario, until=None, kill_after=None, kill_at=None, timeout=600
              "-nic", "none", "-display", "none", "-no-reboot", "-serial", "stdio", "-monitor", f"unix:{WORK}/mon.sock,server,nowait"]
     if scenario == "luma":
         q[q.index("-initrd") + 1] = f"{WORK}/luma-initrd.img"
-        q[q.index("-append") + 1] = open(f"{WORK}/arm/luma-cmdline").read().strip().replace("luma.fold_gpu=1", "luma.fold_gpu=0") \
-            + " console=ttyAMA0 systemd.mask=serial-getty@ttyAMA0.service luma.phone=test androidboot.serialno=TESTPHONE0001"
+        # The serial port first: the screen stays the console, as on the phone.
+        q[q.index("-append") + 1] = "console=ttyAMA0 " + open(f"{WORK}/arm/luma-cmdline").read().strip().replace("luma.fold_gpu=1", "luma.fold_gpu=0") \
+            + " systemd.mask=serial-getty@ttyAMA0.service luma.phone=test androidboot.serialno=TESTPHONE0001"
     vm = subprocess.Popen(q, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     console = open(f"{WORK}/console.log", "w")
     lines, started = [], time.time()
@@ -155,6 +166,7 @@ def boot(disks, scenario, until=None, kill_after=None, kill_at=None, timeout=600
     buffer = ""
     killed = False
     first = None
+    shots = 0
     while True:
         try:
             data = vm.stdout.read()
@@ -180,6 +192,15 @@ def boot(disks, scenario, until=None, kill_after=None, kill_at=None, timeout=600
                         time.sleep(1)
         elif vm.poll() is not None:
             break
+        if film and time.time() - started > 5 * shots:
+            try:
+                with socket.socket(socket.AF_UNIX) as monitor:
+                    monitor.connect(f"{WORK}/mon.sock")
+                    monitor.sendall(f"screendump {film}/{shots:04}.ppm\n".encode())
+                    time.sleep(0.2)
+            except OSError:
+                pass
+            shots += 1
         if kill_after is not None and first and time.time() - first > kill_after:
             os.kill(vm.pid, signal.SIGKILL)
             vm.wait()
@@ -314,7 +335,7 @@ def scenario(name):
             if not same:
                 raise SystemExit(1)
         shutil.rmtree(d)
-    elif name in ("whole", "cable"):
+    elif name in ("whole", "cable", "unlisted"):
         d = fresh(name)
         boot(d, name)
         compare(d)
@@ -408,14 +429,21 @@ def scenario(name):
         subprocess.run(["rm", "-rf", d])
         subprocess.run(["cp", "-r", "--reflink=always", f"{WORK}/disks/luma", d], check=True)
         unit = 1
-        for _ in range(3):
+        for boots in range(3):
             open(f"{SHARE}/unit", "w").write(str(unit))
-            text = boot(d, "luma", timeout=300)
+            film = f"{WORK}/film/{boots}"
+            shutil.rmtree(film, ignore_errors=True)
+            os.makedirs(film)
+            text = boot(d, "luma", timeout=300, film=film)
             unit, content = bootloader(d, int(open(f"{SHARE}/unit").read()))
             print(f"    the bootloader starts slot {'ab'[unit - 1]}: {content}", flush=True)
+            size = re.search(r"storage: *([0-9.]+)G", text)
+            assert size and float(size[1]) > 100, f"Luma doesn't use the whole storage: {size and size[1]} GB"
             if "## record" in text:
                 break
         assert '"fallback": true' in text and content == "Luma"
+        assert "SELinux: Enforcing" in text, "SELinux isn't enforcing"
+        assert "no label: " not in text, "files without an SELinux label"
         compare(d, but=("boot_a", "boot_b", "devinfo"), what="everything but the boot slots and devinfo")
         flags_only(d)
     elif name == "screen":
@@ -426,6 +454,8 @@ def scenario(name):
 
 if __name__ == "__main__":
     os.makedirs(SHARE, exist_ok=True)
+    shutil.copy(f"{WORK}/phone/versions.json", SHARE)
+    open(f"{SHARE}/linger", "w").write(os.environ.get("LINGER", "0"))
     shutil.copy(f"{HERE}/guest.py", SHARE)
     shutil.rmtree(f"{SHARE}/config", ignore_errors=True)
     shutil.copytree(f"{HERE}/../../phones/tokay", f"{SHARE}/config")

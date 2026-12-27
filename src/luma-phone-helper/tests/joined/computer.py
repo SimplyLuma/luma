@@ -35,6 +35,10 @@ def contract(name, release):
     going["program"] = subprocess.Popen([f"{BIN}/luma-phone-install", "--contract", release if release == "first-start" else f"{SITE}/{release}"], stdout=log(name), stderr=subprocess.STDOUT)
 
 
+def look(name, release):
+    going["program"] = subprocess.Popen([f"{BIN}/luma-phone-check", f"{SITE}/{release}"], stdin=subprocess.PIPE, stdout=log(name), stderr=subprocess.STDOUT)
+
+
 def answer(word):
     going["program"].stdin.write(f"{word}\n".encode())
     going["program"].stdin.flush()

@@ -1,0 +1,18 @@
+# What the Pixel's boot image keeps in /var. The policy only knows var_lib_t
+# there: a program with that label stays in systemd's own domain or doesn't run.
+# bin_t starts it as any other service, modules_object_t lets insmod load it.
+/var/lib/luma-fold(/.*)?	system_u:object_r:var_lib_t:s0
+/var/lib/luma-fold/modules(/.*)?	system_u:object_r:modules_object_t:s0
+/var/lib/luma-fold/modem/.*\.ko	--	system_u:object_r:modules_object_t:s0
+/var/lib/luma-fold/mesa/lib64(/.*)?	system_u:object_r:lib_t:s0
+/var/lib/luma-fold/mesa/share(/.*)?	system_u:object_r:usr_t:s0
+/var/lib/luma-fold/audio(/.*)?	system_u:object_r:usr_t:s0
+/var/lib/luma-fold/ucm2(/.*)?	system_u:object_r:usr_t:s0
+/var/lib/luma-fold/session(/.*)?	system_u:object_r:usr_t:s0
+/var/lib/luma-fold/modem/.*\.(sh|py)	--	system_u:object_r:bin_t:s0
+/var/lib/luma-fold/modem-stack/usr/bin(/.*)?	system_u:object_r:bin_t:s0
+/var/lib/luma-fold/modem-stack/usr/libexec(/.*)?	system_u:object_r:bin_t:s0
+/var/lib/luma-fold/modem-stack/usr/lib64(/.*)?	system_u:object_r:lib_t:s0
+/var/lib/luma-fold/.*\.py	--	system_u:object_r:bin_t:s0
+/var/lib/luma-tokay(/.*)?	system_u:object_r:var_lib_t:s0
+/var/lib/luma-tokay/.*\.sh	--	system_u:object_r:bin_t:s0

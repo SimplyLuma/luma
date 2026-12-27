@@ -708,6 +708,46 @@ def contract_first_start():
     assert ", 0 wrong answers, end Ok" in text, "the installed Luma doesn't keep the contract"
 
 
+def first_look():
+    """luma-phone-check, the program for the first real phone, with the real
+    helper: on a phone with Android, on one with Luma, and on a locked one. Until
+    the restart at its end not one bit of the storage changes, userdata included."""
+    phones = [("a phone with Android", None, False), ("a locked phone", None, True)]
+    if os.path.exists(f"{WORK}/disks/installed"):
+        phones.append(("a phone with Luma", f"{WORK}/disks/installed", False))
+    for n, (what, disks, locked) in enumerate(phones):
+        print(f"== look at {what}", flush=True)
+        phone = Phone("look", disks, locked)
+        before = vm.digest(phone.disks, skip=())
+        phone.start("bootloader")
+        name = f"look.{n}"
+        computer.order("look", name, RELEASE)
+        end, text, last = time.time() + 180, "", "Nothing was done." if locked else "press Return"
+        while last not in text:
+            assert time.time() < end, f"no end:\n{text}"
+            list(phone.tick())
+            text = open(f"{CTL}/{name}").read() if os.path.exists(f"{CTL}/{name}") else ""
+            time.sleep(0.1)
+        assert vm.digest(phone.disks, skip=()) == before, "the storage changed"
+        print(f"    same: everything, userdata included ({len(before)} areas)", flush=True)
+        if not locked:
+            computer.order("answer", "")
+            while "First look" not in text or phone.mode in ("bootloader", "helper"):
+                assert time.time() < end, f"no end:\n{text}"
+                list(phone.tick())
+                text = open(f"{CTL}/{name}").read()
+                time.sleep(0.1)
+            assert "everything is there" in text and "same serial number    yes" in text, text
+            assert phone.starts[:2] == ["bootloader", "helper"], phone.starts
+        else:
+            assert phone.starts == ["bootloader"], phone.starts
+        phone.stop()
+        computer.order("end_program")
+        assert SERIAL not in text, "the report shows the serial number"
+        print("    " + text.strip().replace("\n", "\n    "), flush=True)
+        print(f"    started: {' '.join(phone.starts)}", flush=True)
+
+
 def same_versions():
     """The computer asks for bootloader and radio before the unlock, the helper
     for Android after it: both have to speak of the same releases."""
@@ -719,7 +759,11 @@ def same_versions():
         release, build = re.split("[:/]", v["fingerprint"])[3:5]
         known.add((f"{release} {build}", v["bootloader"], v["modem"]))
     assert asked == known, f"the recipe has {asked}, the helper {known}"
-    print(f"the recipe and the helper know the same {len(known)} releases", flush=True)
+    later, rule = recipe["install"]["needs"]["later"], json.load(open(f"{HERE}/../../phones/tokay/rule.json"))
+    build = rule["product"].rstrip("/").rsplit(":", 1)[1] + " " + rule["branch"]
+    assert later["android"] == {"starts": build, "from": rule["from"], "until": rule["until"]}, f"later ones: {later['android']}, the helper {rule}"
+    assert later["radio"] == {"starts": rule["modem"]["name"], "from": rule["modem"]["from"], "until": rule["modem"]["until"]}, later["radio"]
+    print(f"the recipe and the helper know the same {len(known)} releases, and the same later ones", flush=True)
 
 
 def prepare():
@@ -760,7 +804,7 @@ def stop_phones():
 
 def main():
     global computer
-    TESTS["contract"] = TESTS["contract-first-start"] = None
+    TESTS["contract"] = TESTS["contract-first-start"] = TESTS["look"] = None
     names = [n for a in sys.argv[2:] for n in ([a] if a in TESTS else [t for t in TESTS if re.fullmatch(a, t)])]
     if not names:
         return print("\n".join(TESTS))
@@ -771,8 +815,8 @@ def main():
     for job in names:
         name, test = job[0], None
         try:
-            if name.startswith("contract"):
-                {"contract": contract, "contract-first-start": contract_first_start}[name]()
+            if TESTS[name] is None:
+                {"contract": contract, "contract-first-start": contract_first_start, "look": first_look}[name]()
                 continue
             test = Test(name, **TESTS[name])
             test.run()

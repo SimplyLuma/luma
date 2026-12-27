@@ -1,0 +1,170 @@
+{
+ "key": "acb5a4dd184e2c44cfa6a53d2d5c5e8674c9498a59f8ae8019942ac1fceb1e6c",
+ "product": "google/tokay/tokay:17/",
+ "branch": "CP4A.",
+ "from": 261205,
+ "until": 270305,
+ "like": "google/tokay/tokay:17/CP4A.261205.008.B2/16937301:user/release-keys",
+ "bad": [],
+ "may_change": {
+  "firmware/aoc.bin": {
+   "same_size": true,
+   "same": [
+    {
+     "at": 512,
+     "length": 544,
+     "sha256": "668cf0dc8168191528f82c83eae9da20925eb46fb3bbf9e88b857ca0e4315bec"
+    },
+    {
+     "at": 1120,
+     "length": 2992,
+     "sha256": "c5afe090e1a36d1a5a2e4c5889b887869c92f413a2ee9ab0b528125e83f3c037"
+    }
+   ],
+   "contains": [
+    "audio_capture0",
+    "audio_input_control",
+    "audio_output_control",
+    "audio_playback0",
+    "audio_playback1",
+    "audio_playback4",
+    "chre_bt_offload_ctl",
+    "chre_bt_offload_data_rx",
+    "chre_bt_offload_data_tx",
+    "com.google.usf",
+    "com.google.usf.non_wake_up",
+    "Accelerometer",
+    "Gyroscope",
+    "Magnetometer",
+    "Ambient Light",
+    "Barometer",
+    "Pressure Sensor",
+    "Proximity",
+    "TMD3733 Proximity",
+    "Touch Single Tap Sensor",
+    "lift_to_wake",
+    "long_press",
+    "MLX90632 FIR Temperature",
+    "MLX90632 FIR Extended Temperature"
+   ]
+  },
+  "firmware/brcm/BCM_200.hcd": {
+   "same": [
+    {
+     "at": 0,
+     "length": 64,
+     "sha256": "7e90c697b051813b33e554305418470d6a3bd5c0f119871734c65196b2dcf07e"
+    }
+   ],
+   "contains": [
+    "BCM4390B1_1455_002.002.008."
+   ]
+  },
+  "firmware/fw_bcmdhd.bin_4390_b1": {
+   "contains": [
+    "4390b1-roml/config_pcie_release24 Version=27.10.1121."
+   ]
+  },
+  "etc/sensors/registry/tokay_common.reg": {
+   "shape": "7552690d9bf05f6dadec380450fbeb98293c6f9adcc817f8ae20e5f882761627"
+  },
+  "etc/sensors/registry/tokay_proto.reg": {
+   "shape": "1e97458ed3f895854447385fc92e8ae39733ea4b4cf7bcb4a87656b07ec967a4"
+  },
+  "etc/sensors/registry/tokay_evt_1_0.reg": {
+   "shape": "bf116bd5f69d4535adb9df1a61e92fa3d49cb6d240251edb9d28bb1c063d07aa"
+  },
+  "etc/sensors/registry/tokay_evt_1_1.reg": {
+   "shape": "1cee93617e8e501996c4816bb659e0bbe008292f0e3d06c82e12e48bbd68445c"
+  },
+  "etc/sensors/registry/tokay_dvt.reg": {
+   "shape": "7fd37c5e9d82d44a584e6adec42bc769b43d98e5980e50dc89fcbd5b820664f0"
+  },
+  "etc/sensors/registry/append/motion_state.reg": {
+   "shape": "91d48735d10257135b6a966c34cb9b0d6eab1c9f6eb720a46794737bed92343c"
+  },
+  "etc/sensors/registry/append/power.reg": {
+   "shape": "6ebea4d5cedaba42230f06157779d87cda69b2416f2ecdee5be543fb4da8769f"
+  }
+ },
+ "modem": {
+  "name": "g5400c-",
+  "from": 16536938,
+  "until": 17000000,
+  "hardware_config": "ea7f04bb3b575478a07dd31461b3ed16c75a9058e72bb92276ec5cbecee2dd8e",
+  "sections": [
+   [
+    "TOC",
+    0,
+    0,
+    1040
+   ],
+   [
+    "BOOT",
+    1040,
+    0,
+    138240
+   ],
+   [
+    "PSP",
+    139280,
+    314048512,
+    250384
+   ],
+   [
+    "MAIN",
+    389664,
+    1073807360,
+    86304404
+   ],
+   [
+    "APM",
+    86694068,
+    33751040,
+    47280
+   ],
+   [
+    "VSS",
+    86741348,
+    1334837248,
+    5374484
+   ],
+   [
+    "DBGCORE",
+    92115832,
+    296747008,
+    5520
+   ],
+   [
+    "RF_CFG",
+    0,
+    1302331392,
+    3309444
+   ],
+   [
+    "NV_NORM",
+    0,
+    1293942784,
+    524288
+   ],
+   [
+    "NV_PROT",
+    0,
+    1294467072,
+    524288
+   ],
+   [
+    "REPLAY",
+    0,
+    1558183936,
+    524288
+   ],
+   [
+    "INFO",
+    92121352,
+    1073778688,
+    208
+   ]
+  ]
+ }
+}

@@ -10,6 +10,7 @@
 //! [`guard`] is the only module that opens a partition for writing.
 
 pub mod android;
+pub mod avb;
 pub mod battery;
 pub mod boot;
 
@@ -23,6 +24,7 @@ pub mod log;
 pub mod lp;
 pub mod phone;
 pub mod place;
+pub mod rule;
 pub mod screen;
 pub mod sys;
 pub mod usb;

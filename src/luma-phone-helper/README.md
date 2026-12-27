@@ -29,6 +29,18 @@ The slot step decides from what is on the phone, not from memory: write the slot
 
 `phones/<phone>/android/*.json` has one file per known version: the vendor build's fingerprint, its bootloader and modem software, and the files with size and SHA-256. Another version is another file and no new code, and an entry with the same bootloader and radio in the installer's recipe. An unknown version is refused before anything is erased.
 
+A later stable version without a file is taken when both of these hold (`src/avb.rs`, `src/rule.rs`, `phones/<phone>/rule.json`):
+
+1. **It is the maker's, unchanged.** `vbmeta` has to be signed with the maker's key for this phone, `vbmeta_vendor` with the key named in it, and every block of `vendor` is compared with the signed hash tree while it is read.
+2. **It differs little from a listed one.** The same line of monthly releases, a date before the next large release, the same files, and only those on a short list may differ: the audio processor's firmware with the same memory map and the same service names, Wi-Fi and Bluetooth firmware of the same branch for the same chip, numbers in the sensor tables. The modem's sections, load addresses and hardware table are the same.
+
+That is a guess made with care, not a test: it can't promise that sound, calls or mobile data work with a firmware nobody has tried. `"bad"` in the recipe stops a version that turned out not to. Betas and large releases always need a file.
+
+The key for the Pixel 9 has the SHA-256 `acb5a4dd184e2c44cfa6a53d2d5c5e8674c9498a59f8ae8019942ac1fceb1e6c`. It was read from Google's factory images of August and December 2026 (`avbtool info_image`), stands in the bootloader of both (`abl`, which checks `vbmeta` with it), and is the one GrapheneOS's Auditor lists as "Pixel 9, stock system". Every Pixel model has another one.
+
+    phones/new-android-version.py KNOWN.json STOCK > phones/tokay/android/NEW.json
+    phones/new-android-rule.py phones/tokay/android/NEW.json STOCK 270305 KEY > phones/tokay/rule.json
+
 An Android that came as an update keeps the marks of that update in `super` for good. They say nothing about whether the update is finished; the digests do.
 
 ## Tests
@@ -40,13 +52,14 @@ An Android that came as an update keeps the marks of that update in `super` for 
     tests/vm/mkphone.py STOCK WORK/phone
     tests/vm/mkimage.py small WORK/small
     tests/vm/run.py WORK answers whole cable power slots slotpower
+    tests/vm/run.py WORK unlisted        with a phone/ made of the newest listed version
 
 `tests/joined` puts the real installer on the other end: its program and its page in Chromium in one virtual machine, the phone in another, a USB 2 cable between them. Only the phone's bootloader is pretended (`luma-pretend-usb`).
 
     tests/joined/run.py WORK list
-    tests/joined/run.py WORK contract plain-native plain-page 'cable-.*'
+    tests/joined/run.py WORK contract plain-native plain-page look 'cable-.*'
     ARM=1 RELEASE=real tests/joined/run.py WORK plain-native
 
-`contract` asks this helper the same list of questions that the installer's pretend phone has to answer (`src/luma-phone-install/pretend/src/contract.rs`). A change to one of them starts there.
+`look` runs `luma-phone-check`, the program for the first real phone, and compares every bit of the storage, `userdata` included. `contract` asks this helper the same list of questions that the installer's pretend phone has to answer (`src/luma-phone-install/pretend/src/contract.rs`). A change to one of them starts there.
 
 STOCK is a folder with files of a factory image you already have. They stay on your machine: never commit them or put them into a log.

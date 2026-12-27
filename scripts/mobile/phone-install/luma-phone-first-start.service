@@ -12,4 +12,5 @@ After=systemd-udevd.service dbus.service
 
 [Service]
 Type=exec
-ExecStart=/run/luma-phone/luma-phone-first-start /run/luma-phone/config
+# By a shell: started from /run directly it would stay in systemd's SELinux domain.
+ExecStart=/bin/sh -c "exec /run/luma-phone/luma-phone-first-start /run/luma-phone/config"

@@ -4,14 +4,18 @@
 //!
 //! A version is a file in `/etc/luma-phone/android`: the build's fingerprint
 //! and the files with their digests. Another Android version is one more file
-//! there and no new code. Everything is read through read-only descriptors by
+//! there and no new code. A stable version without a file is taken when the
+//! maker's signature vouches for it and it differs little enough from a listed
+//! one ([`crate::rule`]). Everything is read through read-only descriptors by
 //! an ext4 reader in this program; no Android partition is ever mounted, so
 //! nothing can be replayed or repaired by accident.
 
+use crate::avb::{self, Checked};
 use crate::guard::{Guard, Slot};
-use crate::lp::{self, Found, Joined};
+use crate::lp::{self, Found, Joined, ReadAt};
+use crate::rule::Rule;
 use crate::{Outcome, Refusal, log, sha256, storage};
-use ext4_view::Ext4;
+use ext4_view::{Ext4, Ext4Read};
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::Arc;
@@ -119,6 +123,8 @@ pub struct Firmware {
 pub struct Android {
     pub slot: Slot,
     pub version: Version,
+    /// It has no file of its own: signed by the maker, and close enough.
+    pub unlisted: bool,
     pub firmware: Vec<Firmware>,
 }
 
@@ -129,7 +135,14 @@ fn property(text: &str, key: &str) -> Option<String> {
 /// Android's `vendor`, and whether it came with an update.
 struct Vendor {
     fs: Ext4,
+    device: Joined,
     updated: bool,
+}
+
+impl Ext4Read for Checked<Joined> {
+    fn read(&mut self, start: u64, data: &mut [u8]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.read_at(start, data).map_err(Into::into)
+    }
 }
 
 fn unfinished() -> Refusal {
@@ -151,8 +164,9 @@ fn open_vendor(guard: &Guard, slot: Slot) -> Outcome<Option<Vendor>> {
             return Ok(None);
         }
     };
-    match Ext4::load(Box::new(Joined { device: Arc::new(device), pieces })) {
-        Ok(fs) => Ok(Some(Vendor { fs, updated })),
+    let device = Joined { device: Arc::new(device), pieces };
+    match Ext4::load(Box::new(device.clone())) {
+        Ok(fs) => Ok(Some(Vendor { fs, device, updated })),
         Err(e) => {
             log::line(&format!("android: {name}: {e}"));
             if updated { Err(unfinished()) } else { Ok(None) }
@@ -172,12 +186,18 @@ pub fn describe(guard: &Guard) -> Option<String> {
 /// Find Android, recognise its version and read every file Luma needs.
 /// `first` is the slot the bootloader named; `wifi` is the driver's name for
 /// the Wi-Fi chip, when it has recognised one.
-pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Option<&str>) -> Outcome<Android> {
+pub fn read(
+    guard: &Guard,
+    versions: &[Version],
+    rule: Option<&Rule>,
+    first: Option<Slot>,
+    wifi: Option<&str>,
+) -> Outcome<Android> {
     let first = first.unwrap_or(Slot::A);
     let mut seen = None;
     let mut halfway = None;
     for slot in [first, first.other()] {
-        let Vendor { fs, updated } = match open_vendor(guard, slot) {
+        let Vendor { fs, device, updated } = match open_vendor(guard, slot) {
             Ok(Some(vendor)) => vendor,
             Ok(None) => continue,
             Err(e) => {
@@ -187,13 +207,26 @@ pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Opti
         };
         let fingerprint =
             fs.read_to_string("/build.prop").ok().and_then(|t| property(&t, "ro.vendor.build.fingerprint")).unwrap_or_default();
-        let Some(version) = versions.iter().find(|v| v.fingerprint == fingerprint) else {
-            log::line(&format!("android: slot {} has {fingerprint}, not on the list", slot.suffix()));
-            seen.get_or_insert(short(&fingerprint));
-            continue;
-        };
-        log::line(&format!("android: slot {} has {}", slot.suffix(), version.short()));
-        modem(guard, slot, version)?;
+        let listed = versions.iter().find(|v| v.fingerprint == fingerprint);
+        log::line(&format!(
+            "android: slot {} has {fingerprint}{}",
+            slot.suffix(),
+            if listed.is_some() { "" } else { ", not on the list" }
+        ));
+        let (version, fs) =
+            match (listed, rule.filter(|r| r.covers(&fingerprint))) {
+                (Some(version), _) => {
+                    modem(guard, slot, |name, _| {
+                        if name == version.modem { Ok(()) } else { Err(format!("{name}, not {}", version.modem)) }
+                    })?;
+                    (version.clone(), fs)
+                }
+                (None, Some(rule)) => unlisted(guard, slot, rule, versions, &fingerprint, device, updated)?,
+                (None, None) => {
+                    seen.get_or_insert(short(&fingerprint));
+                    continue;
+                }
+            };
         let wifi = match wifi {
             None => version.wifi.first(),
             Some(name) => version.wifi.iter().find(|w| w.driver == name),
@@ -205,7 +238,7 @@ pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Opti
             // says; the digests notice.
             firmware.push(take(&fs, file).map_err(|e| if updated { unfinished() } else { e })?);
         }
-        return Ok(Android { slot, version: version.clone(), firmware });
+        return Ok(Android { slot, version, unlisted: listed.is_none(), firmware });
     }
     if let Some(e) = halfway {
         return Err(e);
@@ -218,6 +251,83 @@ pub fn read(guard: &Guard, versions: &[Version], first: Option<Slot>, wifi: Opti
             None => format!("No complete Android was found on this phone. Luma needs one of: {known}."),
         },
     ))
+}
+
+/// An Android without a file of its own: is it the maker's, and does it differ
+/// from a listed one only as far as the rule allows? From here on its `vendor`
+/// is read through the signed hash tree.
+fn unlisted(
+    guard: &Guard,
+    slot: Slot,
+    rule: &Rule,
+    versions: &[Version],
+    fingerprint: &str,
+    device: Joined,
+    updated: bool,
+) -> Outcome<(Version, Ext4)> {
+    let refuse = |why: String| {
+        log::line(&format!("android: {why}"));
+        // A block that isn't what was signed is what an update looks like while
+        // it isn't finished.
+        if updated && why.contains("hash tree") {
+            return unfinished();
+        }
+        let version = short(fingerprint);
+        Refusal::new(
+            "android",
+            format!("Luma doesn't know the Android version on this phone ({version}) and can't tell that it would work."),
+        )
+    };
+    let known = versions
+        .iter()
+        .find(|v| v.fingerprint == rule.like)
+        .ok_or_else(|| refuse("the rule's version isn't on the list".into()))?;
+    let image = |name: &str| -> Result<Vec<u8>, String> {
+        let name = format!("{name}{}", slot.suffix());
+        let read = || {
+            let device = guard.read(&name)?;
+            let mut data = vec![0; crate::sys::device_size(&device)?.min(1 << 20) as usize];
+            device.read_at(0, &mut data)?;
+            Ok::<_, std::io::Error>(data)
+        };
+        read().map_err(|e| format!("{name}: {e}"))
+    };
+    let vouched =
+        image("vbmeta").and_then(|v| avb::vouched(&v, &image("vbmeta_vendor")?, "vendor", &rule.key)).map_err(refuse)?;
+    if vouched.fingerprint != fingerprint {
+        return Err(refuse(format!("the signature is for {}", vouched.fingerprint)));
+    }
+    let checked = Checked::new(device, vouched.tree).map_err(|e| refuse(e.to_string()))?;
+    let fs = Ext4::load(Box::new(checked)).map_err(|e| refuse(format!("{e}, by the hash tree")))?;
+    let own = fs.read_to_string("/build.prop").map_err(|e| refuse(format!("build.prop: {e}, by the hash tree")))?;
+    if property(&own, "ro.vendor.build.fingerprint").as_deref() != Some(fingerprint) {
+        return Err(refuse("build.prop names another build".into()));
+    }
+    let version = rule.compare(fingerprint, known, &fs).map_err(refuse)?;
+    modem(guard, slot, |name, files| {
+        rule.modem(
+            name,
+            &files.read("/images/default/hardware_config.json").map_err(|e| e.to_string())?,
+            &start_of(files, "/images/default/modem.bin")?,
+        )
+    })?;
+    log::line(&format!("android: signed by the maker, and close enough to {}", known.short()));
+    Ok((version, fs))
+}
+
+/// The first kilobyte of a large file.
+fn start_of(fs: &Ext4, path: &str) -> Result<Vec<u8>, String> {
+    let mut file = fs.open(path).map_err(|e| e.to_string())?;
+    let mut data = vec![0; 1024];
+    let mut have = 0;
+    while have < data.len() {
+        match file.read_bytes(&mut data[have..]).map_err(|e| e.to_string())? {
+            0 => break,
+            n => have += n,
+        }
+    }
+    data.truncate(have);
+    Ok(data)
 }
 
 fn take(fs: &Ext4, file: &Copy) -> Outcome<Firmware> {
@@ -237,9 +347,9 @@ fn take(fs: &Ext4, file: &Copy) -> Outcome<Firmware> {
     Ok(Firmware { to: file.to.clone(), sha256: file.sha256.clone(), data })
 }
 
-/// The modem software stays where it is; Luma reads it there at each start. It
-/// must be the one that belongs to this Android version.
-fn modem(guard: &Guard, slot: Slot, version: &Version) -> Outcome<()> {
+/// The modem software stays where it is; Luma reads it there at each start.
+/// `fits` gets its name and its files.
+fn modem(guard: &Guard, slot: Slot, fits: impl FnOnce(&str, &Ext4) -> Result<(), String>) -> Outcome<()> {
     let wrong = |why: String| {
         log::line(&format!("android: modem{}: {why}", slot.suffix()));
         Refusal::new("firmware", "The modem software on this phone doesn't belong to its Android version.")
@@ -251,16 +361,13 @@ fn modem(guard: &Guard, slot: Slot, version: &Version) -> Outcome<()> {
     let link = fs.read_link("/images/default").map_err(|e| wrong(e.to_string()))?;
     let name = String::from_utf8_lossy(link.as_ref()).into_owned();
     let name = name.rsplit('/').next().unwrap_or_default();
-    if name != version.modem {
-        return Err(wrong(format!("{name}, not {}", version.modem)));
-    }
     for file in ["modem.bin", "hardware_config.json"] {
         let path = format!("/images/default/{file}");
         if !fs.exists(path.as_str()).unwrap_or(false) {
             return Err(wrong(format!("no {file}")));
         }
     }
-    Ok(())
+    fits(name, &fs).map_err(wrong)
 }
 
 /// What the Wi-Fi driver said about the chip while it started.
