@@ -159,8 +159,8 @@ def _trusted_rpm_key(wanted: set[str], work: Path, directory: Path) -> tuple[Pat
     DIRECTORY, and the keys an administrator imported into rpm."""
     imported = work / "imported.asc"
     imported.write_text(_tool(["rpm", "-q", "gpg-pubkey", "--qf", "%{DESCRIPTION}\\n"]), encoding="utf-8")
-    try:
-        stored = sorted(directory.iterdir())
+    try:  # Fedora has three names for each key
+        stored = sorted({path.resolve() for path in directory.iterdir()})
     except OSError:
         stored = []
     for path in [*stored, imported]:
@@ -192,6 +192,8 @@ def check_rpm(package: Path, keys: Path = RPM_KEYS) -> Signature:
         for folder in (database, work / "gpg"):
             folder.mkdir(mode=0o700)
         signatures, digests = _rpm_check(database, package)
+        if not signatures and not digests:
+            return Signature()  # rpmkeys is missing, hangs or can't read it: nothing was checked
         damaged = any(result == "BAD" for _what, result in digests)
         if not signatures:
             return Signature(State.DAMAGED if damaged else State.UNSIGNED)

@@ -115,6 +115,17 @@ class Rpm(unittest.TestCase):
                 self.assertEqual((report.version, report.access, report.placement), ("1", {}, {}))
                 self.assertTrue(report.signature.broken)
 
+    def test_without_an_answer_from_rpm_nothing_is_said(self):
+        for reason in (FileNotFoundError("rpmkeys"), subprocess.TimeoutExpired("rpmkeys", 60)):
+            with mock.patch("luma_installer.package_signature.subprocess.run", side_effect=reason) as run:
+                signature = check_rpm(self.root / "known.rpm", self.root / "keys")
+            self.assertEqual((signature.state, signature.words, run.call_count), (State.UNCHECKED, "Not checked", 1))
+
+    def test_no_keys_on_this_computer(self):
+        for keys in (self.root / "nowhere", self.root / "gpg"):  # not there; nothing in it is a key
+            self.assertEqual(check_rpm(self.root / "known.rpm", keys).state, State.UNKNOWN_KEY)
+        self.assertEqual(check_rpm(self.root / "unsigned.rpm", self.root / "nowhere").state, State.UNSIGNED)
+
     def test_the_file_name_is_not_evidence(self):
         folder = self.root / "Header V4 RSA signature, key ID 0123456789abcdef: OK"
         folder.mkdir(exist_ok=True)
