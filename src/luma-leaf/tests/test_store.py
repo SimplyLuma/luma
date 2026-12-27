@@ -35,6 +35,42 @@ class Library(unittest.TestCase):
         # Never hidden, never deleted: the record and its highlights stay.
         self.assertTrue(book.missing)
 
+    def test_a_book_elsewhere_comes_back_with_its_drive(self):
+        elsewhere = pathlib.Path(self.directory.name) / "Drive"
+        elsewhere.mkdir()
+        write_epub(elsewhere / "manners.epub")
+        book_id = self.importer.import_file(self.library, elsewhere / "manners.epub")
+        (self.books / "manners.epub").unlink()
+        elsewhere.rename(elsewhere.with_name("away"))
+        self.importer.scan(self.library, self.books)
+        self.assertFalse(self.library.book(book_id).on_device)
+        elsewhere.with_name("away").rename(elsewhere)
+        self.importer.scan(self.library, self.books)
+        self.assertTrue(self.library.book(book_id).on_device)
+
+    def test_find_takes_only_the_same_book_and_keeps_its_place(self):
+        self.importer.scan(self.library, self.books)
+        [book] = self.library.books()
+        self.library.set_position(book.id, "epubcfi(/6/2)", device="d")
+        moved = pathlib.Path(self.directory.name) / "Desktop" / "renamed.epub"
+        moved.parent.mkdir()
+        (self.books / "manners.epub").rename(moved)
+        self.importer.scan(self.library, self.books)
+        other = moved.with_name("other.epub")
+        other.write_text("not a book")
+        self.assertFalse(self.importer.find(self.library, book.id, other))
+        self.assertTrue(self.importer.find(self.library, book.id, moved))
+        found = self.library.book(book.id)
+        self.assertEqual((found.on_device, found.path, found.position), (True, str(moved), "epubcfi(/6/2)"))
+
+    def test_a_kept_book_stays_in_leafs_own_folder_as_a_flatpak(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": self.directory.name + "/data"}), \
+                mock.patch.object(self.importer, "keep_folder", lambda: pathlib.Path(self.directory.name) / "data/leaf/Books"):
+            (kept := self.importer.keep_folder() / "Server").mkdir(parents=True)
+            (self.books / "manners.epub").rename(kept / "manners.epub")
+            self.assertEqual(self.importer.scan(self.library, self.books), (1, 0))
+
     def test_opening_moves_new_to_reading_but_never_finishes(self):
         self.importer.scan(self.library, self.books)
         [book] = self.library.books()
