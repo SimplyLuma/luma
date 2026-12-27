@@ -13,7 +13,12 @@ window.su-window { background: #0b0d14; }
   --su-pop: #303235; --su-card: #26282b; --well: #17191c;
   --chip: #47494d; --key-top: #e7e8ea; --key-bottom: #cecfd2; --key-ink: #151619;
   --av-a: #5aa3ec; --av-b: #6365c1;
-  font-family: Figtree, sans-serif; letter-spacing: -0.078px; color: var(--ink);   /* the design's -.006em at 13 px, inherited */
+  /* The text's own pixel: one at the normal size, larger with the text setting (GTK scales pt, never
+   * px). Every text size, line height and letter spacing is in it; only what is a picture (the logo,
+   * the initial on the photo) is in px. --half grows half as fast: the height of what holds a line
+   * of text, and a phone's titles, whose words then stay in one piece. textsize.py fits the pages. */
+  --px: .75pt; --half: calc(.5px + .375pt); --title: var(--px);
+  font-family: Figtree, sans-serif; letter-spacing: calc(-0.078 * var(--px)); color: var(--ink);   /* the design's -.006em at 13 px, inherited */
 }
 /* buttons and fields set their own letter-spacing back to normal (the browser's form controls) */
 .su button, .su .su-field text { letter-spacing: 0; }
@@ -38,7 +43,7 @@ window.su-window { background: #0b0d14; }
   box-shadow: 0 0 0 .5px rgba(255,255,255,.1), 0 12px 32px -8px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.25), inset 0 1px 0 var(--hi), 0 0 0 1px var(--hair);
 }
 .su-light .su-sheet { box-shadow: 0 0 0 .5px rgba(0,0,0,.1), 0 12px 32px -8px rgba(0,0,0,.2), 0 2px 6px rgba(0,0,0,.06), inset 0 1px 0 var(--hi), 0 0 0 1px var(--hair); }
-.su-head { min-height: 59px; padding: 0 28px; border-bottom: 1px solid var(--hair); font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.su-head { min-height: 59px; padding: 0 28px; border-bottom: 1px solid var(--hair); font-size: calc(12.5 * var(--px)); font-weight: 600; color: var(--ink-3); }
 .su-wordmark { font-size: 17px; font-weight: 700; letter-spacing: -0.5px; color: var(--ink); }
 .su-head .su-sep { min-width: 1px; min-height: 12px; background: var(--hair); box-shadow: 0 0 0 .5px var(--hair); }
 .su-dots > .su-dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: var(--fill-3); transition: min-width 350ms cubic-bezier(.3, 1.3, .5, 1), background 200ms; }
@@ -50,18 +55,18 @@ window.su-window { background: #0b0d14; }
 .su-foot { padding: 16px 20px 16px 28px; border-top: 1px solid var(--hair); }
 
 /* every page opens the same way: a centred title and one short line */
-.su-title { font-size: 28px; line-height: 32px; font-weight: 700; letter-spacing: -0.78px; }
-.su-greet .su-title { font-size: 40px; line-height: 46px; letter-spacing: -1.4px; }
-.su-lede { margin-top: 8px; font-size: 15px; line-height: 22px; color: var(--ink-2); }
+.su-title { font-size: calc(28 * var(--title)); line-height: calc(32 * var(--title)); font-weight: 700; letter-spacing: calc(-0.78 * var(--title)); }
+.su-greet .su-title { font-size: calc(40 * var(--title)); line-height: calc(46 * var(--title)); letter-spacing: calc(-1.4 * var(--title)); }
+.su-lede { margin-top: 8px; font-size: calc(15 * var(--px)); line-height: calc(22 * var(--px)); color: var(--ink-2); }
 .su-main { margin-top: 26px; }
 
 /* the foot's buttons: the way back and the key on the right */
-button.su-bt { min-height: 38px; padding: 0 16px; border-radius: 12px; font-size: 13.5px; font-weight: 500; color: var(--ink); background: none; box-shadow: none; border: none; }
+button.su-bt { min-height: calc(38 * var(--half)); padding: 0 16px; border-radius: 12px; font-size: calc(13.5 * var(--px)); font-weight: 500; color: var(--ink); background: none; box-shadow: none; border: none; }
 button.su-bt.su-fill { background: var(--fill-1); }
 button.su-bt.su-fill:hover { background: var(--fill-2); }
 button.su-bt.su-quiet { padding: 0 12px; color: var(--ink-2); }
 button.su-bt.su-quiet:hover { background: var(--fill-1); color: var(--ink); }
-button.su-bt.su-key { padding: 0 16px 0 18px; font-weight: 600; letter-spacing: -0.135px; color: var(--key-ink);
+button.su-bt.su-key { padding: 0 16px 0 18px; font-weight: 600; letter-spacing: calc(-0.135 * var(--px)); color: var(--key-ink);
   background-image: linear-gradient(180deg, var(--key-top), var(--key-bottom));
   box-shadow: inset 0 1px 0 rgba(255,255,255,.75), 0 0 0 1px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.4); }
 .su-light button.su-bt.su-key { box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 0 0 1px rgba(0,0,0,.7), 0 1px 3px rgba(0,0,0,.25); }
@@ -70,16 +75,16 @@ button.su-bt:focus-visible, button.su-li:focus-visible, button.su-nh:focus-visib
 button.su-avb:focus-visible, .su-a11y > button:focus-visible, row.su-li:focus-visible { outline: 2px solid rgba(103,170,237,.6); outline-offset: 2px; }
 
 /* fields: a recessed well, the accent ring with the focus */
-.su-field { min-height: 42px; padding: 0 13px; border-radius: 12px; background: var(--well);
+.su-field { min-height: calc(42 * var(--half)); padding: 0 13px; border-radius: 12px; background: var(--well);
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.42), inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.05); }
 .su-light .su-field, .su-light .su-list, .su-light .su-nets { box-shadow: inset 0 0 0 1px rgba(0,0,0,.075), inset 0 1px 2px rgba(0,0,0,.06), 0 1px 0 rgba(255,255,255,.9); }
 .su-field:focus-within { box-shadow: inset 0 0 0 1px rgba(0,0,0,.42), inset 0 1px 2px rgba(0,0,0,.35), 0 0 0 2px var(--acc-ring); }
 .su-field.su-bad { box-shadow: inset 0 0 0 1px rgba(0,0,0,.42), inset 0 1px 2px rgba(0,0,0,.35), 0 0 0 1.5px rgba(233,80,77,.7); }
-.su-field text { margin: 0 2px; font-size: 14px; font-weight: 500; color: var(--ink); background: none; caret-color: var(--ink); }   /* an input's own 2 px */
+.su-field text { margin: 0 2px; font-size: calc(14 * var(--px)); font-weight: 500; color: var(--ink); background: none; caret-color: var(--ink); }   /* an input's own 2 px */
 .su-field text placeholder { color: var(--ink-4); font-weight: 450; }
-.su-field .su-pre { font-size: 14px; font-weight: 600; color: var(--ink-3); }
+.su-field .su-pre { font-size: calc(14 * var(--px)); font-weight: 600; color: var(--ink-3); }
 .su-field .su-ok { color: var(--good); }
-.su-note { margin: 6px 4px 0; font-size: 11.5px; line-height: 17px; color: var(--ink-3); }
+.su-note { margin: 6px 4px 0; font-size: calc(11.5 * var(--px)); line-height: calc(17 * var(--px)); color: var(--ink-3); }
 .su-k-wifi .su-note { margin-top: 14px; }
 .su-spin { color: var(--ink-2); min-width: 12px; min-height: 12px; }
 
@@ -87,17 +92,17 @@ button.su-avb:focus-visible, .su-a11y > button:focus-visible, row.su-li:focus-vi
 .su-list { padding: 4px; border-radius: 16px; background: var(--well);
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.42), inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.05); }
 .su-list > row, .su-list > list > row { padding: 0; background: none; }
-.su-li { min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 500; color: var(--ink); background: none; }
+.su-li { min-height: calc(40 * var(--half)); padding: 0 12px; border-radius: 12px; font-size: calc(14 * var(--px)); font-weight: 500; color: var(--ink); background: none; }
 .su-li:hover { background: var(--fill-1); }
 .su-div { min-height: 1px; margin: 4px 12px; background: var(--hair); }
 .su-li .su-lead { color: var(--ink-3); }
 .su-li .su-tick { color: var(--acc-ink); opacity: 0; }
-.su-li .su-sub { font-size: 12px; color: var(--ink-3); }
+.su-li .su-sub { font-size: calc(12 * var(--px)); color: var(--ink-3); }
 .su-li.su-on { background: var(--chip); font-weight: 600;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(0,0,0,.32), 0 1px 2px rgba(0,0,0,.35); }
 .su-light .su-li.su-on { box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.12); }
 .su-li.su-on .su-tick { opacity: 1; }
-.su-lab { margin: 2px 4px 8px; font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--ink-3); }
+.su-lab { margin: 2px 4px 8px; font-size: calc(12.5 * var(--px)); line-height: calc(18 * var(--px)); font-weight: 600; color: var(--ink-3); }
 .su-try { margin-top: 12px; }
 
 /* Get online: the networks as one list; a secured one opens in place for its password */
@@ -106,16 +111,16 @@ button.su-avb:focus-visible, .su-a11y > button:focus-visible, row.su-li:focus-vi
 .su-net { border-radius: 14px; }
 .su-net.su-open, .su-net.su-on { background: var(--chip); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(0,0,0,.32), 0 1px 2px rgba(0,0,0,.35); }
 .su-light .su-net.su-open, .su-light .su-net.su-on { box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.12); }
-button.su-nh { min-height: 44px; padding: 0 14px; border-radius: 14px; font-size: 14px; font-weight: 500; color: var(--ink); background: none; }
+button.su-nh { min-height: calc(44 * var(--half)); padding: 0 14px; border-radius: 14px; font-size: calc(14 * var(--px)); font-weight: 500; color: var(--ink); background: none; }
 .su-net:not(.su-open):not(.su-on) button.su-nh:hover { background: var(--fill-1); }
 .su-nh .su-lock { color: var(--ink-3); }
 .su-other { color: var(--ink-2); }
-.su-con { font-size: 12px; font-weight: 600; color: var(--good); }
+.su-con { font-size: calc(12 * var(--px)); font-weight: 600; color: var(--good); }
 .su-sig > .su-bar { min-width: 3px; border-radius: 1px; background: var(--fill-3); }
 .su-sig > .su-bar.su-lit { background: var(--ink-2); }
 .su-nf { padding: 2px 8px 8px; }
-.su-nf button.su-bt { min-height: 42px; min-width: 38px; }   /* 72 with the key's padding */
-.su-why { margin: 0 12px 8px; font-size: 12px; color: #fb794a; }
+.su-nf button.su-bt { min-height: calc(42 * var(--half)); min-width: 38px; }   /* 72 with the key's padding */
+.su-why { margin: 0 12px 8px; font-size: calc(12 * var(--px)); color: #fb794a; }
 .su-light .su-why { color: #c83122; }
 
 /* About you: the photo beside four fields, the strength line under them */
@@ -133,51 +138,62 @@ popover.su-faces-pop > contents { padding: 0; border-radius: 16px; background: v
 .su-faces { padding: 8px; }
 .su-faces button { padding: 0; border-radius: 11px; background: none; }
 .su-faces button.su-on .su-av { box-shadow: 0 0 0 2px var(--su-pop), 0 0 0 4px #60aaf3; }
-.su-un .su-pre { font-size: 12.5px; }
+.su-un .su-pre { font-size: calc(12.5 * var(--px)); }
 .su-un text { color: var(--ink-2); }
 .su-un .su-pen { color: var(--ink-4); }
-.su-str { margin: 2px 4px 0; font-size: 12px; line-height: 17px; color: var(--ink-3); }
+.su-str { margin: 2px 4px 0; font-size: calc(12 * var(--px)); line-height: calc(17 * var(--px)); color: var(--ink-3); }
 .su-str .su-bar { min-width: 18px; min-height: 4px; border-radius: 2px; background: var(--fill-2); }
 .su-str.s1 .su-bar.su-lit { background: var(--bad); }
 .su-str.s2 .su-bar.su-lit { background: var(--fair); }
 .su-str.s3 .su-bar.su-lit, .su-str.s4 .su-bar.su-lit { background: var(--good); }
-.su-owner { margin-top: 22px; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
+.su-owner { margin-top: 22px; font-size: calc(12.5 * var(--px)); line-height: calc(18 * var(--px)); color: var(--ink-3); }
 
 /* Name this Luma: its name, then the time zone, set for them when online and picked when not */
-.su-narrow > .su-field text { font-size: 16px; font-weight: 600; }
+.su-narrow > .su-field text { font-size: calc(16 * var(--px)); font-weight: 600; }
 .su-tz { margin-top: 22px; padding: 12px 12px 12px 14px; border-radius: 16px; background: var(--su-card); box-shadow: inset 0 0 0 1px var(--hair); }
-.su-tz .su-tzt { font-size: 13.5px; line-height: 20px; font-weight: 600; }
-.su-tz .su-tzs { font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
+.su-tz .su-tzt { font-size: calc(13.5 * var(--px)); line-height: calc(20 * var(--px)); font-weight: 600; }
+.su-tz .su-tzs { font-size: calc(12.5 * var(--px)); line-height: calc(18 * var(--px)); color: var(--ink-3); }
 .su-tzi { min-width: 34px; min-height: 34px; border-radius: 10px; background: var(--fill-1); color: var(--ink-2); }
-button.su-all { min-height: 28px; padding: 0 11px; border-radius: 14px; background: var(--fill-1); color: var(--ink-2); font-size: 12px; font-weight: 600; box-shadow: none; }
+button.su-all { min-height: calc(28 * var(--half)); padding: 0 11px; border-radius: 14px; background: var(--fill-1); color: var(--ink-2); font-size: calc(12 * var(--px)); font-weight: 600; box-shadow: none; }
 button.su-all:hover { background: var(--fill-2); color: var(--ink); }
 .su-tzpick { margin-top: 16px; }
 .su-search .su-lead { color: var(--ink-3); }
 
 /* Finish: their face over the steps, which tick off in turn */
-.su-steps > .su-step { min-height: 44px; padding: 0 14px; border-radius: 14px; background: var(--fill-1); font-size: 14px; color: var(--ink-3); }
+.su-steps > .su-step { min-height: calc(44 * var(--half)); padding: 0 14px; border-radius: 14px; background: var(--fill-1); font-size: calc(14 * var(--px)); color: var(--ink-3); }
 .su-steps > .su-step.su-past { color: var(--ink); }
 .su-steps .su-done { color: var(--good); }
-.su-steps .su-sub { font-size: 12.5px; color: var(--ink-3); }
+.su-steps .su-sub { font-size: calc(12.5 * var(--px)); color: var(--ink-3); }
 
 /* accessibility, from the head */
 popover.su-pop > contents { padding: 8px; border-radius: 16px; background: var(--su-pop); color: var(--ink); }
-.su-pop .su-row { min-height: 40px; padding: 0 6px 0 10px; font-size: 14px; font-weight: 500; }
+.su-pop .su-row { min-height: calc(40 * var(--half)); padding: 0 6px 0 10px; font-size: calc(14 * var(--px)); font-weight: 500; }
 
 /* ══ phone: a LumaUI drawer from the bottom edge, full width, 28 px top corners, a grabber ══ */
 .su-ph .su-sheet { border-radius: 28px 28px 0 0; }
 .su-ph .su-grab { min-width: 36px; min-height: 5px; border-radius: 3px; background: var(--fill-3); margin: 8px 0 -13px; }   /* over the head, as the design's ::before */
 .su-ph .su-head { min-height: 47px; padding: 10px 22px 0; }
 .su-ph .su-body { padding: 26px 20px 22px; }
-.su-ph .su-title { font-size: 26px; line-height: 30px; }
-.su-ph .su-greet .su-title { font-size: 34px; line-height: 39px; }
+.su-ph .su-title { font-size: calc(26 * var(--title)); line-height: calc(30 * var(--title)); }
+.su-ph .su-greet .su-title { font-size: calc(34 * var(--title)); line-height: calc(39 * var(--title)); }
 .su-ph .su-foot { padding: 12px 20px 28px; }
-.su-ph .su-foot button.su-bt { min-height: 50px; border-radius: 16px; font-size: 15px; }
+.su-ph .su-foot button.su-bt { min-height: 50px; border-radius: 16px; font-size: calc(15 * var(--px)); }
 .su-ph .su-foot button.su-bt:not(.su-key) { min-height: 40px; background: none; color: var(--ink-2); }
+
+.su-ph { --title: var(--half); }
+
+/* ══ larger text (textsize.py): what may now take two lines keeps clear of its edges ══ */
+.su-large .su-li, .su-large button.su-nh, .su-large .su-steps > .su-step, .su-large button.su-bt, .su-large button.su-out,
+.su-large button.su-all, .su-large button.su-opt, .su-large button.su-leave, .su-large button.su-link { padding-top: 3px; padding-bottom: 3px; }
+.su-large .su-head { padding-top: 4px; padding-bottom: 4px; }
+.su-ph.su-large .su-foot button.su-bt:not(.su-key) { padding-left: 4px; padding-right: 4px; }
+.su-ph.su-large .su-head { min-height: 40px; padding-top: 14px; }
+.su-cap { margin: 8px 2px 0; font-size: calc(12 * var(--px)); font-weight: 600; color: var(--ink-3); }
+.su-field.su-capped text { margin-bottom: 8px; }
 
 /* ══ After the first sign-in (welcome.py): the same sheet over their desktop ══ */
 window.su-window.su-over { background: none; }
-button.su-leave { min-height: 32px; padding: 0 2px; border-radius: 8px; font-size: 12.5px; color: var(--ink-3); background: none; box-shadow: none; }
+button.su-leave { min-height: 32px; padding: 0 2px; border-radius: 8px; font-size: calc(12.5 * var(--px)); color: var(--ink-3); background: none; box-shadow: none; }
 button.su-leave:hover { color: var(--ink-2); }
 .su-app { margin-bottom: 16px; }
 .su-mini { border-radius: 14px; background: #1a2040; box-shadow: 0 0 0 1px rgba(0,0,0,.3), 0 12px 30px -12px rgba(0,0,0,.6); }
@@ -191,14 +207,14 @@ button.su-leave:hover { color: var(--ink-2); }
 .su-d-cupertino, .su-d-redmond { border-radius: 10px; background: rgba(37,38,41,.88); }
 .su-d-redmond { border-radius: 0; }
 .su-d-cupertino .su-isl, .su-d-redmond .su-isl { background: none; box-shadow: none; }
-.su-rowb { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.su-rowb { font-size: calc(13 * var(--px)); font-weight: 600; color: var(--ink-3); }
 .su-seg { padding: 3px; border-radius: 15px; background: var(--well);
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.42), inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.05); }
-button.su-opt { min-height: 50px; padding: 0 12px 0 8px; border-radius: 12px; background: none; box-shadow: none; color: var(--ink); }
+button.su-opt { min-height: calc(50 * var(--half)); padding: 0 12px 0 8px; border-radius: 12px; background: none; box-shadow: none; color: var(--ink); }
 button.su-opt:hover { background: var(--fill-1); }
 button.su-opt.su-on { background: var(--chip); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px rgba(0,0,0,.32), 0 1px 2px rgba(0,0,0,.35); }
-.su-optn { font-size: 13.5px; font-weight: 600; }
-.su-optl { font-size: 12px; color: var(--ink-3); }
+.su-optn { font-size: calc(13.5 * var(--px)); font-weight: 600; }
+.su-optl { font-size: calc(12 * var(--px)); color: var(--ink-3); }
 .su-gl { min-width: 44px; min-height: 32px; border-radius: 8px; background: #212326; box-shadow: inset 0 0 0 1px var(--hair); }
 .su-light .su-gl { background: #eff0f3; }
 .su-gl > box { border-radius: 2.5px; background: alpha(var(--ink-4), .55); }
@@ -213,20 +229,20 @@ button.su-opt.su-on { background: var(--chip); box-shadow: inset 0 1px 0 rgba(25
 .su-gl.g-redmond > box { min-width: 44px; min-height: 6px; margin: 26px 0 0; border-radius: 0; }
 .su-opt.su-on .su-gl > box { background: alpha(var(--ink-2), .85); }
 .su-card { padding: 16px; border-radius: 20px; background: var(--su-card); box-shadow: inset 0 0 0 1px var(--hair); }
-button.su-link { margin-top: 8px; min-height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; font-weight: 500; color: var(--acc-ink); background: none; box-shadow: none; }
-.su-meb { margin-top: 12px; font-size: 15px; font-weight: 650; } .su-mee { font-size: 12.5px; color: var(--ink-3); }
+button.su-link { margin-top: 8px; min-height: 28px; padding: 0 8px; border-radius: 8px; font-size: calc(12.5 * var(--px)); font-weight: 500; color: var(--acc-ink); background: none; box-shadow: none; }
+.su-meb { margin-top: 12px; font-size: calc(15 * var(--px)); font-weight: 650; } .su-mee { font-size: calc(12.5 * var(--px)); color: var(--ink-3); }
 .su-group { border-radius: 20px; background: var(--su-card); box-shadow: inset 0 0 0 1px var(--hair); }
 .su-ghead { padding: 12px 12px 2px 16px; }
-.su-gn { font-size: 15px; font-weight: 650; } .su-ge { font-size: 12px; color: var(--ink-3); }
+.su-gn { font-size: calc(15 * var(--px)); font-weight: 650; } .su-ge { font-size: calc(12 * var(--px)); color: var(--ink-3); }
 .su-tiles { padding: 8px; }
 button.su-tile { padding: 12px 4px 10px; border-radius: 14px; background: none; box-shadow: none; color: var(--ink); }
 button.su-tile:hover { background: var(--fill-1); }
 button.su-tile.su-on { background: rgba(103,170,237,.1); box-shadow: inset 0 0 0 1.5px rgba(103,170,237,.55); }
-.su-tn { font-size: 12.5px; font-weight: 600; }
-.su-sum { margin: 14px 2px 0; font-size: 12.5px; color: var(--ink-3); }
+.su-tn { font-size: calc(12.5 * var(--px)); font-weight: 600; }
+.su-sum { margin: 14px 2px 0; font-size: calc(12.5 * var(--px)); color: var(--ink-3); }
 
 /* Luma Connect's sign-in code: a monospace face (slashed zero, plain I and 1), groups of four */
-.su-code { font-family: "Adwaita Mono", "IBM Plex Mono", monospace; font-size: 30px; font-weight: 600; letter-spacing: 4px; margin: 6px 0 10px; font-feature-settings: "zero" 1; }
+.su-code { font-family: "Adwaita Mono", "IBM Plex Mono", monospace; font-size: calc(30 * var(--px)); font-weight: 600; letter-spacing: calc(4 * var(--px)); margin: 6px 0 10px; font-feature-settings: "zero" 1; }
 .su-qr { border-radius: 10px; margin: 8px 0 6px; }
 
 /* All set: the one card, in Discord's colour and the same in dark and light: its logo, the
@@ -234,15 +250,15 @@ button.su-tile.su-on { background: rgba(103,170,237,.1); box-shadow: inset 0 0 0
  * and the button gets darker under the pointer, never lighter. */
 .su-join { margin-top: 2px; padding: 26px 26px 26px 32px; border-radius: 22px; background: #5865f2; color: #fff; }
 .su-join .su-qr { margin: 0; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
-.su-jt { font-size: 20px; line-height: 26px; font-weight: 700; letter-spacing: -0.45px; }
-.su-jl { margin-top: 6px; font-size: 14px; line-height: 21px; }
-.su-ja { margin-top: 12px; font-size: 12px; line-height: 17px; font-weight: 600; }
+.su-jt { font-size: calc(20 * var(--px)); line-height: calc(26 * var(--px)); font-weight: 700; letter-spacing: calc(-0.45 * var(--px)); }
+.su-jl { margin-top: 6px; font-size: calc(14 * var(--px)); line-height: calc(21 * var(--px)); }
+.su-ja { margin-top: 12px; font-size: calc(12 * var(--px)); line-height: calc(17 * var(--px)); font-weight: 600; }
 .su-ja:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 4px; }
 .su-ja > selection { background: #fff; color: #5865f2; }
-button.su-out { min-height: 44px; margin-top: 14px; padding: 0 18px; border: none; border-radius: 14px; font-size: 14px; font-weight: 600;
+button.su-out { min-height: 44px; margin-top: 14px; padding: 0 18px; border: none; border-radius: 14px; font-size: calc(14 * var(--px)); font-weight: 600;
   color: #fff; background: none; box-shadow: inset 0 0 0 1.5px #fff; }
 button.su-out:hover { background: rgba(0,0,0,.16); }
 button.su-out:active { background: rgba(0,0,0,.32); }
 button.su-out:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .su-ph .su-join { margin-top: -4px; padding: 28px 22px 22px; }
-.su-ph button.su-out { min-height: 46px; margin-top: 16px; font-size: 15px; }
+.su-ph button.su-out { min-height: 46px; margin-top: 16px; font-size: calc(15 * var(--px)); }

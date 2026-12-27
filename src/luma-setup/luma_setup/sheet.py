@@ -36,6 +36,7 @@ from . import catalog, system  # noqa: E402
 from .connect import ConnectFlow  # noqa: E402
 from .model import Setup, mismatch, strength, username_problem  # noqa: E402
 from .session import COMMUNITY  # noqa: E402
+from .textsize import SIDE_BY_SIDE, Picture, Room, TextSize, Tiles, needs, stack, whole_words, wide  # noqa: E402
 from . import i18n  # noqa: E402
 from .i18n import N_, _, ngettext  # noqa: E402
 
@@ -142,7 +143,11 @@ def button(text: str, *classes: str, on_click: Callable[[], None] | None = None,
 
 
 class Field(Gtk.Box):
-    """The design's field: a recessed well with an optional lead, the text, and a trailing glyph."""
+    """The design's field: a recessed well with an optional lead, the text, and a trailing glyph.
+
+    Larger text leaves a narrow field no room for what it asks beside what is typed: there the
+    hint (or the prefix) is a line of its own over the text, and stays while they type.
+    """
 
     __gtype_name__ = "LumaSetupField"
 
@@ -154,15 +159,20 @@ class Field(Gtk.Box):
         self.add_css_class("su-field")
         if lead:
             self.append(icon(lead, 15, "su-lead"))
-        if prefix:
-            self.append(label(prefix, "su-pre"))
+        self.prefix = whole_words(label(prefix, "su-pre")) if prefix else None
+        if self.prefix is not None:
+            self.append(self.prefix)
         self.text = Gtk.Text(text=value, placeholder_text=placeholder, hexpand=True, visibility=not password,
                              input_purpose=Gtk.InputPurpose.PASSWORD if password else purpose,
                              accessible_role=Gtk.AccessibleRole.TEXT_BOX)
         self.text.update_property([Gtk.AccessibleProperty.LABEL], [accessible or placeholder or prefix])
         if name:
             self.text.set_name(name)
-        self.append(self.text)
+        self.placeholder = placeholder
+        self.hint_room = SIDE_BY_SIDE   # what the hint needs to be beside or in place of what is typed
+        self.caption = label(prefix or accessible or placeholder, "su-cap", visible=False)
+        self.text.set_vexpand(True)
+        self.append(box(self.caption, self.text, vertical=True))
         self.trail = icon(trail, 16 if trail == "check" else 13, "su-ok" if trail == "check" else "su-pen") if trail else None
         if self.trail is not None:
             self.trail.set_visible(trail != "check")
@@ -194,6 +204,15 @@ class Field(Gtk.Box):
         (self.add_css_class if bad else self.remove_css_class)("su-bad")
         if self.trail is not None and self.trail.has_css_class("su-ok"):
             self.trail.set_visible(good)
+
+    def suit(self, room: Room) -> None:
+        capped = room.large and room.width < self.hint_room and bool(self.caption.get_label())
+        self.caption.set_visible(capped)
+        (self.add_css_class if capped else self.remove_css_class)("su-capped")
+        if self.prefix is not None:
+            self.prefix.set_visible(not capped)
+        else:
+            self.text.set_placeholder_text("" if capped else self.placeholder)
 
     def do_grab_focus(self) -> bool:
         return self.text.grab_focus_without_selecting()
@@ -231,6 +250,7 @@ class ChoiceList(Gtk.Box):
         if sub:
             sub_label = label(sub, "su-sub", xalign=1.0, hexpand=True)
             words.append(sub_label)
+            stack(words, 300)
         inner.append(words)
         inner.append(icon("check", 16, "su-tick"))
         row = Gtk.Button(child=inner)
@@ -802,7 +822,7 @@ class StepGate:
 REPEAT_GUARDED = (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter, Gdk.KEY_space, Gdk.KEY_KP_Space)
 
 
-class SetupWindow(Gtk.ApplicationWindow):
+class SetupWindow(TextSize, Gtk.ApplicationWindow):
     """The room and the sheet (desktop and phone); sheet_tv.SetupTV is the TV's."""
 
     __gtype_name__ = "LumaSetupWindow"
@@ -911,6 +931,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.connect("notify::default-height", lambda *_a: self._fit())
         self._page_size = 0.0
         self.body.get_vadjustment().connect("changed", self._body_resized)
+        self.follow_text_size()
         # Each page has its own footer: fit again once the new page's is in place.
         self.stack.connect("notify::visible-child", lambda *_a: GLib.idle_add(lambda: (self._fit(), False)[1]))
         self.connect("realize", lambda *_a: GLib.idle_add(lambda: (self._fit(), False)[1]))
@@ -930,8 +951,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         head = Gtk.Box(spacing=10)
         head.add_css_class("su-head")
         head.set_name("su-head")
-        logo = _logo(self.light)
-        sep = Gtk.Box(valign=Gtk.Align.CENTER)
+        logo = needs(_logo(self.light), 280)   # the words beside it say Luma too
+        sep = needs(Gtk.Box(valign=Gtk.Align.CENTER), 280)
         sep.add_css_class("su-sep")
         self.head_label = label(_(HEAD), "su-hl")
         spacer = Gtk.Box(hexpand=True)
@@ -978,27 +999,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.dots.update_property([Gtk.AccessibleProperty.LABEL],
                                   [_("Step {number} of {count}").format(number=self.index + 1, count=len(self.pages) + self.later)])
 
-    # -- size --------------------------------------------------------------------------
-    def _fit(self) -> None:
-        """The sheet is never taller than the screen less 40 (phone: 48); the page scrolls inside."""
-        factor = getattr(self, "scaler", None).factor if getattr(self, "scaler", None) else 1.0
-        height = (self.get_height() or self.get_default_size()[1]) / factor
-        if height <= 0:
-            return
-        # What the sheet needs besides the body (grab, header, footer), measured: the footer's height
-        # differs per page and on a phone it is about 160, so fixed guesses overflowed a short window.
-        others = 0
-        child = self.sheet.get_first_child()
-        while child is not None:
-            if child is not self.body and child.get_visible():
-                others += child.measure(Gtk.Orientation.VERTICAL, -1)[0]
-            child = child.get_next_sibling()
-        room = height - (48 if self.phone else 40) - others
-        self.body.set_max_content_height(max(200, room))
-        if not self.phone:
-            width = self.get_width() / factor
-            self.sheet.set_size_request(min(720, max(320, width - 32)) if width else 720, -1)
-
+    # -- size (textsize.TextSize._fit) ---------------------------------------------------
     def _body_resized(self, adjustment: Gtk.Adjustment) -> None:
         """The body got taller or shorter (keyboard up, window resized): GTK scrolls only on a focus
         change, so the focused field could be left outside the visible part."""
@@ -1014,7 +1015,10 @@ class SetupWindow(Gtk.ApplicationWindow):
         if not ok:
             return
         adjustment = self.body.get_vadjustment()
-        top, bottom = bounds.get_y() - 12, bounds.get_y() + bounds.get_height() + 12
+        # 12 clear of the edges, less where the page is hardly taller than the field: with more than
+        # fits, each edge undid the other and the field stayed cut off.
+        clear = max(0, min(12, (adjustment.get_page_size() - bounds.get_height()) / 2))
+        top, bottom = bounds.get_y() - clear, bounds.get_y() + bounds.get_height() + clear
         if top < adjustment.get_value():
             adjustment.set_value(top)
         elif bottom > adjustment.get_value() + adjustment.get_page_size():
@@ -1035,6 +1039,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         old = self.stack.get_visible_child()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.add_child(pane)
+        self.suit()
         self.stack.set_visible_child(pane)
         if old is not None:
             GLib.timeout_add(self.stack.get_transition_duration() + 40, lambda: (self._drop(old), False)[1])
@@ -1072,6 +1077,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         old = self.stack.get_visible_child()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.add_child(pane)
+        self.suit()
         self.stack.set_visible_child(pane)
         if old is not None:
             self.stack.remove(old)
@@ -1216,11 +1222,9 @@ class SetupWindow(Gtk.ApplicationWindow):
         if self.phone:
             body = box(languages, column, vertical=True, spacing=16)
         else:
-            languages.set_size_request(334, -1)
-            languages.set_hexpand(False)
             languages.set_valign(Gtk.Align.START)
             column.set_valign(Gtk.Align.START)
-            body = box(languages, column, spacing=16)
+            body = stack(box(wide(languages, 334), column, spacing=16))
         body.add_css_class("su-lk")
         self.page_parts.update(languages=languages, keyboards=keyboards,
                                focus=languages.buttons.get(s.locale))
@@ -1248,9 +1252,7 @@ class SetupWindow(Gtk.ApplicationWindow):
         nets = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=Gtk.Align.CENTER)
         nets.add_css_class("su-nets")
         nets.set_name("su-nets")
-        if not self.phone:
-            nets.set_size_request(440, -1)
-        else:
+        if self.phone:
             nets.set_halign(Gtk.Align.FILL)
         first = None
         for net in self.network.networks():
@@ -1261,7 +1263,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         note = label(_("You can do this later in Settings. The time zone is set for you once you’re online."),
                      "su-note", xalign=0.5, wrap=True)
         self.page_parts["focus"] = self.page_parts.get("open-field") or (first and first.get_first_child())
-        return _("Get online"), _("No cable found. Pick a Wi-Fi network."), box(nets, note, vertical=True), ""
+        return _("Get online"), _("No cable found. Pick a Wi-Fi network."), \
+            box(nets if self.phone else wide(nets, 440), note, vertical=True), ""
 
     def _net_row(self, ssid: str, bars: int, secured: bool, connected: bool) -> Gtk.Widget:
         is_open = self.open_network == ssid and not connected
@@ -1288,10 +1291,11 @@ class SetupWindow(Gtk.ApplicationWindow):
             join = lambda: self._join(ssid)  # noqa: E731
             field = Field(_("Password for {network}").format(network=ssid), password=True, on_activate=join, name="su-wpw")
             field.set_hexpand(True)
+            field.hint_room = 1000   # a network's name can be long
             self.page_parts["wpw"] = field
             self.page_parts["open-field"] = field
             key = self._join_button(join)
-            row.append(box(field, key, spacing=8, css=("su-nf",)))
+            row.append(stack(box(field, key, spacing=8, css=("su-nf",)), 240))
             if self.join_problem:
                 row.append(label(self.join_problem, "su-why", wrap=True))
         return row
@@ -1447,14 +1451,14 @@ class SetupWindow(Gtk.ApplicationWindow):
         else:
             face_column.set_size_request(112, -1)
             you = box(face_column, form, spacing=24, halign=Gtk.Align.CENTER)
-            you.set_size_request(520, -1)
         you.add_css_class("su-you")
         owner = box(icon("key-round", 14), label(_(OWNER), wrap=True, hexpand=self.phone), spacing=8,
                     css=("su-owner",), halign=Gtk.Align.FILL if self.phone else Gtk.Align.CENTER)
         self.page_parts.update(name=name, user=user, password=password, again=again, meter=meter, bars=bars,
                                hint=hint, face=face, focus=name if not s.name else password)
         self._update_you()
-        return _("About you"), _("You’ll sign in to this Luma with these."), box(you, owner, vertical=True), ""
+        return _("About you"), _("You’ll sign in to this Luma with these."), \
+            box(you if self.phone else wide(you, 520), owner, vertical=True), ""
 
     def _faces(self) -> Gtk.Widget:
         grid = Gtk.FlowBox(max_children_per_line=3, min_children_per_line=3, selection_mode=Gtk.SelectionMode.NONE,
@@ -1537,8 +1541,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         zone = catalog.zone(s.timezone)
         automatic = s.online and s.timezone_automatic and not self.zone_open
         line = f"{zone.name} · {zone.city}" + (_(" · set automatically") if automatic else "")
-        card = box(spacing=12, css=("su-tz",))
-        glyph = Gtk.Box(valign=Gtk.Align.CENTER)
+        card = stack(box(spacing=12, css=("su-tz",)), 240)
+        glyph = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
         glyph.add_css_class("su-tzi")
         globe = icon("globe", 16)
         globe.set_hexpand(True)
@@ -1553,14 +1557,13 @@ class SetupWindow(Gtk.ApplicationWindow):
                             valign=Gtk.Align.CENTER)
             card.append(change)
         column = box(name, host, card, vertical=True, css=("su-narrow",), halign=Gtk.Align.CENTER)
-        if not self.phone:
-            column.set_size_request(400, -1)
-        else:
+        if self.phone:
             column.set_halign(Gtk.Align.FILL)
         if picking:
             column.append(self._zone_picker())
         self.page_parts.update(dev=name, host=host, focus=name)
-        return _("Name this Luma"), _("Your other devices and your network will see it by this name."), column, ""
+        return _("Name this Luma"), _("Your other devices and your network will see it by this name."), \
+            column if self.phone else wide(column, 400), ""
 
     def _zone_picker(self) -> Gtk.Widget:
         search = Field(_("Search for a city"), value=self.zone_query, lead="search", name="su-tzq",
@@ -1583,6 +1586,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             note = label(_("No city by that name."), "su-note", xalign=0.5)
             listing.rows.append(note)
             self.page_parts["zones-empty"] = note
+        self.suit()
 
     def _typed_zone(self, value: str) -> None:
         self.zone_query = value
@@ -1659,9 +1663,8 @@ class SetupWindow(Gtk.ApplicationWindow):
             seg.add_css_class("su-seg")
             for key, name, line, on in options:
                 seg.append(self._option(group, key, name, line, on))
-            heading = label(title, "su-rowb")
-            heading.set_size_request(76, -1)
-            rows.append(box(heading, seg, spacing=12, css=("su-row",)))
+            heading = whole_words(label(title, "su-rowb"))
+            rows.append(stack(box(wide(heading, 76), seg, spacing=12, css=("su-row",))))
         return _("Make it yours."), _("How should Luma feel?"), box(preview, rows, vertical=True), ""
 
     # Luma Connect ---------------------------------------------------------------------
@@ -1669,8 +1672,6 @@ class SetupWindow(Gtk.ApplicationWindow):
         flow = self.connect_flow
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER)
         card.add_css_class("su-card")
-        if not self.phone:
-            card.set_size_request(360, -1)
         if flow.done:
             card.append(label(f"@{flow.account}" if flow.account else _("Signed in"), "su-meb", xalign=0.5))
             card.append(label(_("Your Luma Connect account"), "su-mee", xalign=0.5))
@@ -1680,7 +1681,8 @@ class SetupWindow(Gtk.ApplicationWindow):
             qr = qr_picture(flow.url, _("QR code to sign in to Luma Connect"))
             if qr is not None:
                 card.append(label(_("Scan with your phone's camera"), "su-note", "su-c", xalign=0.5, wrap=True))
-                card.append(qr)
+                # With larger text the card grows; a code as large as that would only push the words off the page.
+                card.append(Picture(qr, 200))
                 card.append(label(_("or open {address} and enter").format(address=flow.url_short), "su-note", "su-c", xalign=0.5, wrap=True))
             else:
                 card.append(label(_("On your phone or another device, open"), "su-note", "su-c", xalign=0.5, wrap=True))
@@ -1700,8 +1702,8 @@ class SetupWindow(Gtk.ApplicationWindow):
                 card.append(button(_("Sign in with a code"), "su-link", on_click=flow.start, halign=Gtk.Align.CENTER))
         if not flow.started and flow.available and self.setup.online and not flow.why:
             GLib.idle_add(lambda: (flow.start(), False)[1])
-        return ("Luma Connect", _("Your files, photos and messages, on every device."), card,
-                "icon:org.projectluma.Connect")
+        return ("Luma Connect", _("Your files, photos and messages, on every device."),
+                card if self.phone else wide(card, 360), "icon:org.projectluma.Connect")
 
     def _skip_connect(self) -> None:
         if not self._gate.open():
@@ -1716,30 +1718,29 @@ class SetupWindow(Gtk.ApplicationWindow):
 
     # Add apps ------------------------------------------------------------------------
     def _apps(self):
-        groups = Gtk.Box(spacing=12)
-        if self.phone:
-            groups.set_orientation(Gtk.Orientation.VERTICAL)
+        groups = Gtk.Box(spacing=12, orientation=Gtk.Orientation.VERTICAL) if self.phone else stack(Gtk.Box(spacing=12), 640)
         groups.add_css_class("su-groups")
         for group in self.groups:
             ids = [a["id"] for a in group["apps"]]
             every = all(i in self.chosen for i in ids)
-            head = box(box(label(group["name"], "su-gn"),
+            head = stack(box(box(label(group["name"], "su-gn"),
                            label(ngettext("{count} app", "{count} apps", len(ids)).format(count=len(ids)), "su-ge"),
                            vertical=True, hexpand=True),
                        button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all_apps(ids, every)),
-                       spacing=10, css=("su-ghead",))
-            tiles = Gtk.Box(spacing=4, homogeneous=True)
-            tiles.add_css_class("su-tiles")
+                       spacing=10, css=("su-ghead",)), 240)
+            tiles = []
             for app in group["apps"]:
                 tile = Gtk.Button(child=box(Gtk.Image(icon_name=app["icon"], pixel_size=48),
-                                            label(app["name"], "su-tn", xalign=0.5), vertical=True, spacing=3))
+                                            whole_words(label(app["name"], "su-tn", xalign=0.5)), vertical=True, spacing=3))
                 tile.add_css_class("su-tile")
                 if app["id"] in self.chosen:
                     tile.add_css_class("su-on")
                 tile.update_property([Gtk.AccessibleProperty.LABEL], [app["name"]])
                 tile.connect("clicked", lambda _b, i=app["id"]: self._toggle_app(i))
                 tiles.append(tile)
+            tiles = Tiles(tiles)
+            tiles.add_css_class("su-tiles")
             groups.append(box(head, tiles, vertical=True, css=("su-group",), hexpand=True))
         count = len(self.chosen)
         summary = label(ngettext("{count} app, installed once Luma starts", "{count} apps, installed once Luma starts",
@@ -1811,6 +1812,7 @@ class SetupWindow(Gtk.ApplicationWindow):
             for part in (back, skip, key):
                 if part is not None:
                     self.foot.append(part)
+        self.suit()
 
     def _press_key(self) -> None:
         if not self.key.get_sensitive() or not self._gate.open():
@@ -1898,13 +1900,13 @@ class SetupWindow(Gtk.ApplicationWindow):
         steps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.CENTER)
         steps.add_css_class("su-steps")
         steps.set_name("su-steps")
-        steps.set_size_request(300, -1)
         self._step_rows: dict[str, Gtk.Box] = {}
         for key, text, detail in rows:
             mark = Gtk.Box(valign=Gtk.Align.CENTER)
             mark.set_size_request(20, 20)
-            row = box(mark, label(text), label(detail, "su-sub", xalign=1.0, hexpand=True, ellipsize=Pango.EllipsizeMode.END),
-                      spacing=12, css=("su-step",))
+            words = stack(box(label(text), label(detail, "su-sub", xalign=1.0, hexpand=True, ellipsize=Pango.EllipsizeMode.END),
+                              spacing=12), 300)
+            row = box(mark, words, spacing=12, css=("su-step",))
             row.mark = mark
             steps.append(row)
             self._step_rows[key] = row
@@ -1922,11 +1924,13 @@ class SetupWindow(Gtk.ApplicationWindow):
                       label(_("Getting Luma ready for you."), "su-lede", xalign=0.5),
                       vertical=True, css=("su-hg",))
         heading.get_first_child().set_margin_bottom(14)
-        steps.set_margin_top(22)
         pane.append(heading)
+        steps = wide(steps, 300)
+        steps.set_margin_top(22)
         pane.append(steps)
         old = self.stack.get_visible_child()
         self.stack.add_child(pane)
+        self.suit()
         self.stack.set_visible_child(pane)
         if old is not None:
             GLib.timeout_add(300, lambda: (self._drop(old), False)[1])

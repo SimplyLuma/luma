@@ -41,9 +41,11 @@ log = logging.getLogger("luma-setup")
 
 from .session import (  # noqa: E402,F401 - the first session's helpers, without GTK
     SYSTEM_WELCOME, LEAVE, TILING_UUID, SHELL_STATE, DASH_PRESETS, _state_dir, pending, mark_done, carry_accessibility, _shell_settings, current_dash, apply_dash, tiling_on, set_tiling, collections, start_installs, open_connect, open_community, connect_account, page_names, first_session, _set_tiling_setting, _notify)
-from .i18n import _, ngettext
+from .textsize import TextSize, Tiles, stack, whole_words, wide  # noqa: E402
+from .i18n import _, ngettext  # noqa: E402
 
-class WelcomeWindow(Gtk.ApplicationWindow):
+
+class WelcomeWindow(TextSize, Gtk.ApplicationWindow):
     """The post-login sheet over their desktop."""
 
     __gtype_name__ = "LumaSetupWelcomeWindow"
@@ -111,6 +113,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
+        self.follow_text_size()
         self.draw()
 
     def _lift(self) -> bool:
@@ -120,10 +123,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         animation.play()
         return False
 
-    def _fit(self) -> None:
-        height = self.get_height() / self.scaler.factor
-        if height > 0:
-            self.body.set_max_content_height(max(200, round(height) - (48 if self.phone else 40) - 60 - 72))
+    def _besides_body(self) -> int:
+        return super()._besides_body() if self._suited is not None and self._suited.large else 60 + 72
 
     # -- the frame ----------------------------------------------------------------
     def _head(self) -> Gtk.Widget:
@@ -176,6 +177,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         pane.append(Settle(main, 300) if done else main)
         old = self.stack.get_visible_child()
         self.stack.add_child(pane)
+        self.suit()
         self.stack.set_visible_child(pane)
         if old is not None:
             GLib.timeout_add(300, lambda: (old.get_parent() is self.stack and self.stack.remove(old), False)[1])
@@ -216,6 +218,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             for part in (leave, Gtk.Box(hexpand=True), back, skip, key):
                 if part is not None:
                     self.foot.append(part)
+        self.suit()
 
     def go(self, step: int) -> None:
         if not self._gate.open():
@@ -296,9 +299,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             seg.add_css_class("su-seg")
             for key, name, line, on in options:
                 seg.append(self._option(group, key, name, line, on))
-            heading = label(title, "su-rowb")
-            heading.set_size_request(76, -1)
-            rows.append(box(heading, seg, spacing=12, css=("su-row",)))
+            heading = whole_words(label(title, "su-rowb"))
+            rows.append(stack(box(wide(heading, 76), seg, spacing=12, css=("su-row",))))
         return _("Make it yours."), _("How should Luma feel?"), box(preview, rows, vertical=True), ""
 
     # -- Luma Connect ---------------------------------------------------------------
@@ -306,7 +308,6 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         account = connect_account()
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER)
         card.add_css_class("su-card")
-        card.set_size_request(360 if not self.phone else -1, -1)
         if account:
             av = label(account[:1].upper(), "su-av", "su-mid", xalign=0.5)
             av.set_halign(Gtk.Align.CENTER)
@@ -317,35 +318,34 @@ class WelcomeWindow(Gtk.ApplicationWindow):
             card.append(label(_("Sign in with your Luma Connect account, or make one. It opens in your browser."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
             card.append(button(_("Create an account"), "su-link", on_click=open_connect, halign=Gtk.Align.CENTER))
-        return ("Luma Connect", _("Your files, photos and messages, on every device."), card,
-                "org.projectluma.Connect")
+        return ("Luma Connect", _("Your files, photos and messages, on every device."),
+                card if self.phone else wide(card, 360), "org.projectluma.Connect")
 
     # -- Add apps ------------------------------------------------------------------------
     def _apps(self):
-        groups = Gtk.Box(spacing=12, homogeneous=False)
-        if self.phone:
-            groups.set_orientation(Gtk.Orientation.VERTICAL)
+        groups = Gtk.Box(spacing=12, orientation=Gtk.Orientation.VERTICAL) if self.phone else stack(Gtk.Box(spacing=12), 640)
         groups.add_css_class("su-groups")
         for group in self.groups:
             ids = [a["id"] for a in group["apps"]]
             every = all(i in self.chosen for i in ids)
-            head = box(box(label(group["name"], "su-gn"),
+            head = stack(box(box(label(group["name"], "su-gn"),
                            label(ngettext("{count} app", "{count} apps", len(ids)).format(count=len(ids)), "su-ge"),
                            vertical=True, hexpand=True),
                        button(_("Clear") if every else _("Add all"), "su-all", valign=Gtk.Align.CENTER,
                               on_click=lambda ids=ids, every=every: self._all(ids, every)),
-                       spacing=10, css=("su-ghead",))
-            tiles = Gtk.Box(spacing=4, homogeneous=True)
-            tiles.add_css_class("su-tiles")
+                       spacing=10, css=("su-ghead",)), 240)
+            tiles = []
             for app in group["apps"]:
                 tile = Gtk.Button(child=box(Gtk.Image(icon_name=app["icon"], pixel_size=48),
-                                            label(app["name"], "su-tn", xalign=0.5), vertical=True, spacing=3))
+                                            whole_words(label(app["name"], "su-tn", xalign=0.5)), vertical=True, spacing=3))
                 tile.add_css_class("su-tile")
                 if app["id"] in self.chosen:
                     tile.add_css_class("su-on")
                 tile.update_property([Gtk.AccessibleProperty.LABEL], [app["name"]])
                 tile.connect("clicked", lambda _b, i=app["id"]: self._toggle(i))
                 tiles.append(tile)
+            tiles = Tiles(tiles)
+            tiles.add_css_class("su-tiles")
             card = box(head, tiles, vertical=True, css=("su-group",), hexpand=True)
             groups.append(card)
         count = len(self.chosen)
