@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Closing an app before its removal, and Depot's Remove through it; the installed app works as before; rebuild with its next release",
+        "reason": "Follows updates started from the Dock or Filer; the installed app works as before with this service; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "0458d5ed3ee5f7bef35d6db4d74b97ddf3e886b48cd4a491617f5531e308ceab"
+        "source_sha256": "a234006352401ab5b0a5e6b5a27dcd73ab3044af7ce8700454a5d8f6fd375f7d"
       }
     },
     "org.projectluma.Imager": {
