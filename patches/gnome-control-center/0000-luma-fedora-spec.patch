@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,221 @@
+@@ -28,14 +28,225 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -16,6 +16,8 @@
 +Source1002:     0019-input-Adjustable-scroll-speed-for-mice-and-touchpads.patch
 +Source1003:     extract-scroll-schema.py
 +Source1004:     settings-v70.json
++# Settings › Nearby against the real luma-nearby-hand (0193).
++Source1006:     luma-nearby-hand.tar.gz
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source1005:     luma-po-pl.po
 +Patch1000:      0001-luma-preferred-choice-order.patch
@@ -210,6 +212,7 @@
 +Patch1189:      0190-settings-about-shows-all-of-it.patch
 +Patch1190:      0191-lumaui-nearby-translatable.patch
 +Patch1191:      0192-settings-nearby-says-who-can-send.patch
++Patch1192:      0193-settings-nearby-one-choice-in-one-place.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -218,16 +221,19 @@
 +BuildRequires:  dbus-daemon
 +BuildRequires:  python3-dbus
 +BuildRequires:  python3-gobject
++BuildRequires:  python3dist(cryptography)
 +BuildRequires:  xorg-x11-server-Xvfb
 +BuildRequires:  xorg-x11-xauth
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +292,15 @@
+@@ -85,6 +296,17 @@
  %endif
  
  # Versioned library deps
 +Requires:       luma-shell-state >= 0.2.0-1.luma.34
++# Who can send is chosen there for Beam too (0193).
++Requires:       (luma-nearby-hand(one-choice) if luma-nearby-hand)
 +Requires:       gnome-shell >= 50.3-1.luma.119.creator20261021.1
 +# 0109 draws Prairie's lumaui-layers-2 and lumaui-panel-top; 0111 its Connect Sync glyphs (cloud-off, loader-circle, …).
 +Requires:       luma-developer-platform >= 0.1.0-1.luma.158
@@ -239,7 +245,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +383,16 @@
+@@ -167,19 +389,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -264,7 +270,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +413,67 @@
+@@ -200,6 +419,71 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -314,6 +320,10 @@
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/nearby-in-place
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/tv-leave
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-window --tap
++# Luma: what Settings › Nearby shows and sets is what the service that receives files does: real sends (0193).
++tar -xf %{SOURCE1006}
++timeout -k 10 300 xvfb-run -a --server-args="-screen 0 1600x1200x24" env GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory \
++  python3 luma-nearby-hand/tests/who_can_send.py -- %{_vpath_builddir}/shell/test-luma-live-nearby
 +# Luma: the pointing stick page is called TrackPoint and says what it is (0021).
 +grep -Fq '>TrackPoint<' %{_vpath_builddir}/panels/mouse/cc-mouse-panel.ui
 +grep -Fq 'translatable="yes">The small pointer control in the middle of your keyboard.<' \

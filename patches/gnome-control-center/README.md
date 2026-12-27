@@ -562,6 +562,10 @@ and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
 schema. Conform: `settings-nearby`.
 Since `0192` the page is about `org.projectluma.Nearby1.Hand` (luma-nearby-hand, which
 receives the files, as Quick Options is); of luma-nearbyd it uses only what Beam needs.
+Since `0193` the choice is made at Nearby1.Hand alone, which passes it on to Beam and says
+whether Beam is still open to more (`BeamOpen`). `%check` runs the page against the real
+service with three made-up devices that try to send, and holds its words, and Quick
+Options', to `src/luma-nearby-hand/data/who-can-send.json` (`tests/who_can_send.py` there).
 
 `0123-lumaui-panel-deeper-stays.patch`: a page shown as its GNOME panel while
 its owners report still becomes the LumaUI page (`model_changed`), except when

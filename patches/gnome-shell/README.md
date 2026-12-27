@@ -1207,7 +1207,7 @@ working name Hand): the Shell's part of sending to and receiving from devices
 nearby (luma-nearbyd, `org.projectluma.Nearby1.Hand`). Quick Options gains a
 Nearby control labelled with the current reach; its page holds the one choice
 (Nobody, My devices, Contacts, Everyone for 10 minutes with its countdown), Ask
-before receiving, Use a code and the Settings link. An incoming offer is Connect
+before receiving and the Settings link. An incoming offer is Connect
 Sync's approval card (sender, what and how much, verified or not, preview,
 Decline/Accept, Block): top centre on a desktop, a bottom sheet on a phone, x1.5
 at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
@@ -1228,6 +1228,17 @@ Tiling's page header switch turns tiling on and off. Tested by
 `tests/gnome-shell/presentation/options-menu-toggles.js`.
 Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
 runs every surface in a headless Shell against a stand-in for the service.
+
+`0450-nearby-quick-options-says-who-can-send.patch`: what Quick Options ›
+Nearby says and sets is `src/luma-shell-presentation/nearbyModel.js`: the state of
+`org.projectluma.Nearby1.Hand` (luma-nearby-hand, which receives the files and
+passes the choice on to Beam) and the words of Settings › Nearby. Only saved
+devices count as My devices and Contacts; Beam still open to more, and no saved
+device, are said under the choices. Use a code is left out until a code can be
+typed somewhere. `%check` runs the model against the real service, with three
+made-up devices that try to send: `src/luma-nearby-hand/tests/who_can_send.py`
+with `tests/gnome-shell/nearby-who-can-send.js`. The words are held to
+`src/luma-nearby-hand/data/who-can-send.json`, as Settings' are.
 
 `0417-beam-page-island-approval-card-and-room-code.patch`: the Beam UI
 (ADR-060 §4, §6) on `org.projectluma.Beam1` (luma-nearbyd). Quick Options'
