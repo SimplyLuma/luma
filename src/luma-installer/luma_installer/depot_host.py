@@ -215,6 +215,7 @@ class Broker:
                 elif cancel.is_cancelled(): done(Result(error=ProviderError('Cancelled')))
                 else: self.catalogue.permissions(r.value,done,cancel)
             run_async(lambda:self._app(v['app_id']),guarded(permissions))
+        elif operation == 'RemovalQuestion': run_async(lambda:self.installer.removal_question(v['app_id']),done)
         elif operation == 'FreeBytes': run_async(self.installer.free_bytes,done)
         elif operation in ('Launch','ReviewRemoval','Install','SystemChange'):
             def resolved(r):

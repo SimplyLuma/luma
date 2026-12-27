@@ -11,6 +11,7 @@ from gi.repository import Gio, GLib
 
 from luma_installer.depot_inventory import visible_applications, removal_arguments
 from luma_installer.desktop import iter_records
+from luma_installer.errors import InstallerError
 from luma_installer import depot_permissions
 from .providers import (App, Catalogue, Collection, InstalledApp, Permission, ProviderError,
                         Progress, Screenshot, run_async)
@@ -1014,9 +1015,25 @@ class NativeInstallation:
         ref = installed_flatpak_refs().get(entry.source_id)
         return bool(ref and ref[1].get_origin() in _SOURCE_TITLES)
 
+    def removal_question(self, app_id):
+        """What Valet's uninstall question would say about the app as it runs now ('' when it does not run)."""
+        from luma_installer import running_app
+        channel, entry = self._channel_entry(app_id), None
+        if channel is not None:
+            if channel_apps.kind(channel) != 'deb':
+                return ''
+            from luma_installer.depot_deb_repository import installed_records
+            records = installed_records(channel.deb_repository.package)
+            return next(filter(None, (running_app.question(record, channel.name) for record in records)), '')
+        entry = self._entry(app_id)
+        pair = installed_flatpak_refs().get(entry.source_id) if entry is not None else None
+        return running_app.question(flatpak_record(*pair, entry.name, keep=False), entry.name) if pair else ''
+
     def remove(self, app_id, *, keep_data, callback, cancellable=None):
+        """Valet's own removal (running_app.close, then workflow.remove), for an app Depot manages."""
         def work():
-            from luma_installer.depot_flatpak import SourceUnavailable, removal_transaction
+            from luma_installer import running_app, workflow
+            from luma_installer.errors import plain
             from .removal_data import backup_private_data, remove_backed_up_data
             channel = self._channel_entry(app_id)
             if channel is not None:
@@ -1034,16 +1051,24 @@ class NativeInstallation:
                 raise ProviderError('Removal requires review',
                                     hint='Use Review removal to see the package provider’s plan in Valet.')
             installation, ref = refs[entry.source_id]
+            if ref.get_origin() not in _SOURCE_TITLES:
+                raise ProviderError('Depot does not manage this application.')
             version = ref.get_appdata_version() or ''
+            record = flatpak_record(installation, ref, entry.name)
+            try:
+                running_app.close(record, entry.name)  # as Valet does: asked, never killed
+            except InstallerError as error:
+                raise ProviderError(str(error), hint=str(error)) from error
             try:
                 backup = backup_private_data(ref.get_name(), Path.home()) if not keep_data else None
             except (OSError, ValueError) as error:
                 raise ProviderError('Could not back up this app’s data', detail=str(error)) from error
             try:
-                tx = removal_transaction(installation, ref, cancellable)
-                tx.run(cancellable)
-            except (SourceUnavailable, GLib.Error) as error:
-                raise failure(error, app_id, entry.name, 'remove') from error
+                workflow.remove(record, keep_data=True)
+            except Exception as error:
+                failure(error, app_id, entry.name, 'remove')  # for the journal
+                words = plain(error, entry.name, 'remove')
+                raise ProviderError(words, hint=words) from error
             try:
                 remove_backed_up_data(ref.get_name(), Path.home(), backup)
             except (OSError, ValueError) as error:
@@ -1051,6 +1076,17 @@ class NativeInstallation:
                 return {'data_removal_error': str(error), 'backup': str(backup)}
             self._event(entry, 'remove', version)
         run_async(work, callback, cancellable)
+
+
+def flatpak_record(installation, ref, name, *, keep=True):
+    """Valet's record of an installed Flatpak (workflow.resolve_record), found by its ref, not by a launcher."""
+    from luma_installer.desktop import safe_id, write_record
+    record = {'application_id': safe_id('flatpak-' + ref.get_name()), 'format': 'flatpak', 'flatpak_id': ref.get_name(),
+              'installation': 'user' if installation.get_is_user() else 'system', 'name': name,
+              'desktop_id': ref.get_name() + '.desktop'}
+    if keep:
+        write_record(record['application_id'], record)
+    return record
 
 
 def failure(error, app_id, name, action):

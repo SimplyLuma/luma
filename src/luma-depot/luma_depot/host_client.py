@@ -199,6 +199,10 @@ class Installation:
         self.client.call('Revert',{'app_id':app_id,'commit':commit},callback,on_progress,cancellable)
     def remove(self,app_id,*,keep_data,callback,cancellable=None):
         self.client.call('Remove',{'app_id':app_id,'keep_data':keep_data},callback,cancellable=cancellable)
+    def removal_question(self,app_id,callback):
+        # An older host service does not know this question: nothing is said then.
+        self.client.call('RemovalQuestion',{'app_id':app_id},
+            lambda r:callback(r.value if r.ok and type(r.value) is str else ''))
     def system_change(self,app,action,on_progress,callback,cancellable=None):
         self.client.call('SystemChange',{'app_id':app.app_id,'action':action},callback,on_progress,cancellable)
     def launch(self,app_id,_context):self._intent('Launch',app_id)

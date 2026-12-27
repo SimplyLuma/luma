@@ -463,6 +463,13 @@ class LiveStore(Store):
         except Exception:  # noqa: BLE001 - gone, or its launcher is broken: say so
             failed(words)
 
+    def removal_question(self, item: Item, said: Callable[[str], None]) -> None:
+        ask = getattr(self.installer, "removal_question", None)
+        if ask is not None and item.kind == "app":
+            ask(item.id, said)
+        else:
+            said("")
+
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         if item.id in self.busy:
             return

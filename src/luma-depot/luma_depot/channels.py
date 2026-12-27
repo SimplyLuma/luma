@@ -330,7 +330,7 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
     """
     import os
     from dataclasses import replace
-    from luma_installer import depot_deb_repository as apt, workflow
+    from luma_installer import depot_deb_repository as apt, running_app, workflow
     from luma_installer.depot_errors import explain, journal
     from luma_installer.errors import InstallerError
     from luma_installer.inspectors import inspect_package
@@ -346,6 +346,7 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
         if action == 'remove':
             say(0.1, 'Removing')
             for record in existing:
+                running_app.close(record, entry.name)
                 workflow.remove(record, keep_data=True)
             return 'removed' if existing else 'unchanged'
         say(0.02, 'Checking the publisher’s repository')
