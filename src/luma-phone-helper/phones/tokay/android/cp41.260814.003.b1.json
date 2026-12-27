@@ -1,0 +1,133 @@
+{
+  "fingerprint": "google/tokay_beta/tokay:17/CP41.260814.003.B1/16166531:user/release-keys",
+  "modem": "g5400c-260728-260806-B-16025591",
+  "files": [
+    {
+      "from": "firmware/aoc.bin",
+      "to": "google/zumapro/aoc.bin",
+      "size": 29076224,
+      "sha256": "59d17497d7e68847e7b133911139d0f13ba174dbc24558af2c1a252a997892fe"
+    },
+    {
+      "from": "firmware/brcm/BCM_200.hcd",
+      "to": "brcm/BCM.hcd",
+      "size": 818018,
+      "sha256": "88458f8c522d18daa36e034e09a0025ab58054ffecb9fa06f213ea3de194da65"
+    },
+    {
+      "from": "firmware/cs35l41-dsp1-spk-prot.wmfw",
+      "to": "cirrus/cs35l41-dsp1-spk-prot-tokay.wmfw",
+      "size": 34200,
+      "sha256": "e56c28f6ca94f35d2162d707dabfec8480d0c9ca6d95a6322524aadff7c0c397"
+    },
+    {
+      "from": "firmware/cs35l41-dsp1-spk-prot.bin",
+      "to": "cirrus/cs35l41-dsp1-spk-prot-tokay.bin",
+      "size": 5076,
+      "sha256": "c633080dcadd876a24ef6d802baf9e6a263943d777b1b65addd55956ab157189"
+    },
+    {
+      "from": "firmware/R-cs35l41-dsp1-spk-prot.bin",
+      "to": "cirrus/cs35l41-dsp1-spk-prot-tokay-r.bin",
+      "size": 5032,
+      "sha256": "063306c7de998d5903bd9e6009e41e20a1edb09a0a7a9ba2068941ead8058fff"
+    },
+    {
+      "from": "firmware/cs40l26.wmfw",
+      "to": "cs40l26.wmfw",
+      "size": 57716,
+      "sha256": "73eb7b0f95dbd826e759d525e1ad37744b560b2e9665e586db44b694dd615d5b"
+    },
+    {
+      "from": "firmware/cs40l26.bin",
+      "to": "cs40l26.bin",
+      "size": 1344,
+      "sha256": "c00be6e0568755a4482b55379c9d31b9bf938c925ebfdcdbabbed1da39bbf3a6"
+    },
+    {
+      "from": "firmware/cs40l26-svc.bin",
+      "to": "cs40l26-svc.bin",
+      "size": 1308,
+      "sha256": "febbbd212ee91c8dea639994cbe930763edae1c70a1e29631715026ddb555945"
+    },
+    {
+      "from": "firmware/cs40l26-dvl.bin",
+      "to": "cs40l26-dvl.bin",
+      "size": 216,
+      "sha256": "52ddd5b701a234ffea6b50a41d9e2e26871228752c8848c5ea81e23e5c8a01b7"
+    },
+    {
+      "from": "etc/sensors/registry/tokay_common.reg",
+      "to": "google/usf/tokay/tokay_common.reg",
+      "size": 12753,
+      "sha256": "3ef6b19ba345f0171c8deb806ea55b3f2c3fb8a4a549d3e3f017ac837030babc"
+    },
+    {
+      "from": "etc/sensors/registry/tokay_proto.reg",
+      "to": "google/usf/tokay/tokay_proto.reg",
+      "size": 2435,
+      "sha256": "6fc902fcb4279b8be6d73e326d62d6fbe198885c603d602ab718b4fa8a086766"
+    },
+    {
+      "from": "etc/sensors/registry/tokay_evt_1_0.reg",
+      "to": "google/usf/tokay/tokay_evt_1_0.reg",
+      "size": 2586,
+      "sha256": "2945dc6065c3a341f02a410c6625b8517591f4f88596572a8b0967b4c775995a"
+    },
+    {
+      "from": "etc/sensors/registry/tokay_evt_1_1.reg",
+      "to": "google/usf/tokay/tokay_evt_1_1.reg",
+      "size": 2587,
+      "sha256": "0b7b85d476118519f1d42bf65d2d598403b66a249d02057df5df7507ca646dd1"
+    },
+    {
+      "from": "etc/sensors/registry/tokay_dvt.reg",
+      "to": "google/usf/tokay/tokay_dvt.reg",
+      "size": 3111,
+      "sha256": "400932f32114a1261afcbdce241016d2722c5fe3db29ae00971943434abb8e6a"
+    },
+    {
+      "from": "etc/sensors/registry/append/motion_state.reg",
+      "to": "google/usf/tokay/append/motion_state.reg",
+      "size": 54,
+      "sha256": "91d48735d10257135b6a966c34cb9b0d6eab1c9f6eb720a46794737bed92343c"
+    },
+    {
+      "from": "etc/sensors/registry/append/power.reg",
+      "to": "google/usf/tokay/append/power.reg",
+      "size": 143,
+      "sha256": "e8a0e225eebbe1a6a6358ccff8501470d79b4891f94ebfc31f73e9d3e85c636c"
+    }
+  ],
+  "wifi": [
+    {
+      "driver": "brcm/brcmfmac4390b1-pcie",
+      "files": [
+        {
+          "from": "firmware/fw_bcmdhd.bin_4390_b1",
+          "to": "brcm/brcmfmac4390b1-pcie.bin",
+          "size": 2525342,
+          "sha256": "fdce62c6792e07d6f837d9b39ebf3ff1e159165d878e21cbc32a690437b635b9"
+        },
+        {
+          "from": "firmware/bcmdhd_clm.blob_4390_b1",
+          "to": "brcm/brcmfmac4390b1-pcie.clm_blob",
+          "size": 25984,
+          "sha256": "5b8fd8c622f2a9b45caea5c22054d5cebf94c6c60a60a6b301a6c547403799d4"
+        },
+        {
+          "from": "firmware/bcmdhd_txcap.blob_4390_b1",
+          "to": "brcm/brcmfmac4390b1-pcie.txcap_blob",
+          "size": 1793,
+          "sha256": "5c0aa30c7979db24f4d8dce44ecc63de58bb4cae3333004fcb982185c78801ed"
+        },
+        {
+          "from": "firmware/bcmdhd.cal_USI_G6BB_6327_V27",
+          "to": "brcm/brcmfmac4390b1-pcie.txt",
+          "size": 22564,
+          "sha256": "8e98af36fd6755662907627c9eeca2d26f81997702eab6f053c666dda67e8530"
+        }
+      ]
+    }
+  ]
+}
