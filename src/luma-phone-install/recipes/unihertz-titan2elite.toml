@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Titan 2 Elite, DRAFT: written to check that the format holds, never tried.
+#
+# Luma runs from the microSD card and starts from slot a; Android stays on
+# slot b. The bootloader has no `fastboot boot`, so the helper goes to boot_a
+# first and Luma's own boot image replaces it at the end. There are no buttons
+# for the Fastboot screen: with the helper in boot_a, a restart leads back to
+# the helper, and after failed starts the bootloader falls back to Android.
+# Open: the product name the bootloader reports; whether it stays on the
+# Fastboot screen after the unlock; its signed-footer check of boot_a, which
+# the helper image must pass like Luma's own.
+
+[phone]
+id = "unihertz-titan2elite"
+name = "Titan 2 Elite"
+never_write = [
+  "nvram", "nvdata", "nvcfg", "protect1", "protect2", "proinfo", "md_sec",
+  "sec1", "seccfg", "otp", "frp", "modem_a", "modem_b", "connsys_wifi_a",
+  "connsys_wifi_b", "connsys_bt_a", "connsys_bt_b", "connsys_gnss_a",
+  "connsys_gnss_b", "dtbo_a", "dtbo_b", "vbmeta_a", "vbmeta_b",
+  "vendor_boot_a", "vendor_boot_b", "lk_a", "lk_b", "super", "gpt", "boot_b",
+]
+
+[install]
+version = 1
+state = "draft"
+family = "unihertz-titan2"
+product = "titan2elite"
+unlock = ["flashing"]
+target = "sdcard"
+activate = "a"
+first_start = "restart"
+write = [{ partition = "boot_a", file = "boot" }]
+
+[install.needs]
+android = ["16"]
+battery = 40
+
+[install.helper]
+start = "partition"
+partition = "boot_a"
+file = "helper"
+
+[install.image]
+id = "luma-aarch64"
+list = "{base}luma-aarch64.chunks.json"
+
+[install.kit]
+id = "kit-unihertz-titan2elite"
+list = "{base}kit-unihertz-titan2elite.chunks.json"
+
+[install.words]
+fastboot = "Put a memory card of 16 GB or more in the phone. Start Android, open Settings, System, Developer options, turn on USB debugging, connect the cable and choose Restart to bootloader when the installer offers it."
+allow_unlock = "Start Android and open Settings, About phone. Tap Build number seven times. Then open Developer options and turn on OEM unlocking."
+confirm_unlock = "Press Volume Up as soon as the phone asks. It asks only for a few seconds."
+back_to_android = "https://www.unihertz.com/pages/support"
+
+[files]
+helper = "luma-helper-unihertz-titan2elite.bin"
+boot = "luma-boot-unihertz-titan2elite.bin"

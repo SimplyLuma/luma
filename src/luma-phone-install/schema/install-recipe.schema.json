@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SimplyLuma/luma/imager/install-recipe.schema.json",
+  "title": "Luma phone install recipe (phones[].install in the Imager catalogue, version 1)",
+  "description": "What the installer does on one phone. It can only narrow the fixed list in src/luma-phone-install/core/src/family.rs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "state", "family", "product", "needs", "unlock", "helper", "target", "image", "first_start", "files", "words"],
+  "properties": {
+    "version": {"const": 1},
+    "state": {"enum": ["draft", "ready"], "description": "The installer refuses a draft."},
+    "family": {"enum": ["google-pixel", "unihertz-titan2", "fairphone-6"]},
+    "product": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "description": "The bootloader's answer to getvar product."},
+    "needs": {
+      "type": "object", "additionalProperties": false, "required": ["android", "battery"],
+      "properties": {
+        "bootloader": {"type": "array", "items": {"$ref": "#/$defs/text"}, "description": "How version-bootloader may start; checked before the unlock. Empty: anything."},
+        "android": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}, "description": "How the helper's luma-android may start."},
+        "battery": {"type": "integer", "minimum": 40, "maximum": 100}
+      }
+    },
+    "unlock": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["flashing", "critical"]}},
+    "helper": {
+      "type": "object", "additionalProperties": false, "required": ["start", "file"],
+      "properties": {
+        "start": {"enum": ["memory", "partition"]},
+        "file": {"$ref": "#/$defs/role"},
+        "partition": {"$ref": "#/$defs/partition"}
+      },
+      "if": {"properties": {"start": {"const": "partition"}}}, "then": {"required": ["partition"]}
+    },
+    "target": {"enum": ["userdata", "sdcard"], "description": "Where the helper writes Luma."},
+    "image": {"$ref": "#/$defs/image"},
+    "kit": {"$ref": "#/$defs/image", "description": "This phone's own packages."},
+    "boot": {"$ref": "#/$defs/image", "description": "Luma's boot image in pieces, for phones where Luma writes the boot slots itself. The same image as first_start_file."},
+    "save": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/partition"}, "description": "What the helper holds in memory before the erase and puts back."},
+    "write": {
+      "type": "array", "description": "What the computer writes once the helper is done, in order.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["partition", "file"],
+        "properties": {"partition": {"$ref": "#/$defs/partition"}, "file": {"$ref": "#/$defs/role"}}
+      }
+    },
+    "activate": {"enum": ["a", "b"]},
+    "first_start": {"enum": ["restart", "memory"]},
+    "first_start_file": {"$ref": "#/$defs/role"},
+    "files": {
+      "type": "object", "propertyNames": {"$ref": "#/$defs/role"},
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["url", "sha256", "bytes"],
+        "properties": {
+          "url": {"$ref": "#/$defs/url"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "bytes": {"type": "integer", "minimum": 1, "maximum": 268435456}
+        }
+      }
+    },
+    "words": {
+      "type": "object", "additionalProperties": false, "required": ["fastboot", "allow_unlock", "confirm_unlock", "back_to_android"],
+      "properties": {
+        "fastboot": {"$ref": "#/$defs/text"}, "allow_unlock": {"$ref": "#/$defs/text"}, "confirm_unlock": {"$ref": "#/$defs/text"},
+        "back_to_android": {"$ref": "#/$defs/url"}
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"first_start": {"const": "memory"}}}, "then": {"required": ["first_start_file"]}, "else": {"not": {"required": ["first_start_file"]}}}
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "partition": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "url": {"type": "string", "pattern": "^https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/%-]*$"},
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["id", "list"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+        "list": {"$ref": "#/$defs/url"},
+        "min_build": {"type": "string", "minLength": 1, "maxLength": 40}
+      }
+    }
+  }
+}

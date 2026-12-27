@@ -1,0 +1,10 @@
+[package]
+name = "luma-pretend-usb"
+description = "The pretend phone as a real USB device, through Linux's gadget layer. For test VMs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+luma-pretend-phone.workspace = true

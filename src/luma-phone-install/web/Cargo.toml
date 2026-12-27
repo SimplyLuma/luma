@@ -1,0 +1,22 @@
+[package]
+name = "luma-phone-install-web"
+description = "The phone installer for a web page, over WebUSB"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Test keys, drafts and a pretend phone inside the page.
+testing = ["luma-phone-install/testing", "dep:luma-pretend-phone"]
+
+[dependencies]
+luma-phone-install.workspace = true
+luma-pretend-phone = { workspace = true, optional = true }
+js-sys = "0.3"
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"

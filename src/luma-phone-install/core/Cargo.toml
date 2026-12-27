@@ -1,0 +1,17 @@
+[package]
+name = "luma-phone-install"
+description = "Installs Luma on a phone over fastboot: one engine for the browser and for Luma Imager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Trust a test key, and run recipes that are switched off. Never enabled in a
+# build that ships.
+testing = []
+
+[dependencies]
+minisign-verify = "0.2"
+serde.workspace = true
+serde_json.workspace = true

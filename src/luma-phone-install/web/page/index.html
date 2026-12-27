@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Bare test page for the engine. Not the page people get. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Phone installer test</title>
+<style>body{font:16px/1.5 system-ui;max-width:42em;margin:2em auto;padding:0 1em}progress{width:100%}pre{white-space:pre-wrap;font-size:12px}[hidden]{display:none}</style>
+<h1>Phone installer test</h1>
+<form id="setup">
+  <p><label>Phone <select name="phone">
+    <option value="pixel-9">pretend Pixel 9</option><option value="titan-2-elite">pretend Titan 2 Elite</option>
+    <option value="fairphone-6">pretend Fairphone 6</option><option value="pixel-9-pro">pretend Pixel 9 Pro (unknown)</option>
+    <option value="usb">over USB</option></select></label>
+  <p><label>Trouble <input name="trouble" size="40" placeholder="power@oem luma-write#3, cable@boot"></label>
+  <p><label>Catalogue <input name="catalogue" size="40" value="release/catalog.json"></label>
+  <p><label>Test key <input name="key" size="60"></label>
+  <p><label><input type="checkbox" name="drafts" checked> also drafts</label>
+  <p><button>Start</button>
+</form>
+<section id="run" hidden>
+  <h2 id="title"></h2><p id="now"></p><p><strong id="onphone"></strong></p>
+  <progress id="bar" max="1" hidden></progress><p id="amount"></p>
+  <button id="choose" hidden>Choose the phone</button> <button id="stop">Stop</button>
+</section>
+<section id="question" hidden><h2 id="qtitle"></h2><p id="qtext"></p><button id="yes"></button> <button id="no"></button></section>
+<section id="end" hidden><h2 id="what"></h2><p id="todo"></p><p id="is"></p></section>
+<pre id="log"></pre>
+<script type="module">
+import init, { install, PretendPhone } from './pkg/luma_phone_install_web.js';
+import { WebUsb, BrowserNet, PretendUsb, newSession } from './host.js';
+
+const $ = id => document.getElementById(id);
+const auto = new URLSearchParams(location.search);
+let stopped = false, step = '';
+const log = line => { $('log').append(line + '\n'); console.log(line); };
+
+const person = {
+  show(json) {
+    const s = JSON.parse(json);
+    $('title').textContent = s.title; $('now').textContent = s.now; $('onphone').textContent = s.on_phone ?? '';
+    $('choose').hidden = setup.phone.value !== 'usb' || !['connect', 'plug_back_in', 'phone_restarts'].includes(s.step);
+    $('bar').hidden = !s.progress;
+    $('amount').textContent = '';
+    if (s.progress) {
+      const { done, total, seconds_left: left } = s.progress, mb = n => (n / 1e6).toFixed(0);
+      $('bar').value = done / total;
+      $('amount').textContent = `${mb(done)} of ${mb(total)} MB` + (left == null ? '' : `, ${left} s left`);
+    }
+    if (s.step !== step) log(`step: ${step = s.step} (stop: ${s.stop})`);
+  },
+  ask(json) {
+    const q = JSON.parse(json);
+    log(`question: ${q.key}`);
+    if (auto.has('yes')) return Promise.resolve(true);
+    $('qtitle').textContent = q.title; $('qtext').textContent = q.text; $('yes').textContent = q.yes; $('no').textContent = q.no;
+    $('question').hidden = false;
+    return new Promise(done => {
+      $('yes').onclick = () => done(true); $('no').onclick = () => done(false);
+    }).finally(() => { $('question').hidden = true; });
+  },
+  wantsToStop: () => stopped,
+  log,
+};
+$('stop').onclick = () => { stopped = true; };
+$('choose').onclick = () => WebUsb.choose();
+
+const setup = $('setup');
+setup.onsubmit = async e => {
+  e?.preventDefault();
+  setup.hidden = true; $('run').hidden = false;
+  await init();
+  const f = new FormData(setup), pretend = f.get('phone') !== 'usb';
+  // Survives a reload, so that the installation can go on afterwards.
+  const session = localStorage.session ??= newSession();
+  const phone = pretend ? new PretendPhone(f.get('phone'), f.get('trouble'), Number(auto.get('storage') ?? 256)) : null;
+  const t = performance.now();
+  const out = JSON.parse(await install(pretend ? new PretendUsb(phone) : new WebUsb(), new BrowserNet(), person, {
+    catalogue: new URL(f.get('catalogue'), location).href, session, testKey: f.get('key'), drafts: f.has('drafts'),
+    newestCatalogue: localStorage.newestCatalogue,
+  }));
+  if (out.catalogue_date) localStorage.newestCatalogue = out.catalogue_date;
+  if (out.result === 'installed') delete localStorage.session;
+  $('run').hidden = true; $('end').hidden = false;
+  $('what').textContent = out.title ?? out.what; $('todo').textContent = out.text ?? out.todo; $('is').textContent = out.phone ?? '';
+  if (phone) log(phone.report());
+  log(`outcome: ${JSON.stringify(out)}`);
+  log(`done in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+  document.title = `done: ${out.result}`;
+};
+for (const [k, v] of auto) if (setup.elements[k]) setup.elements[k].value = v;
+if (!setup.key.value) setup.key.value = await fetch('release/test-key.pub').then(r => r.ok ? r.text() : '', () => '');
+if (auto.has('run')) setup.onsubmit();
+</script>

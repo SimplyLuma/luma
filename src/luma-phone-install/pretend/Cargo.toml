@@ -1,0 +1,24 @@
+[package]
+name = "luma-pretend-phone"
+description = "A phone that exists only in memory: a maker's bootloader, then Luma's helper, and everything that can go wrong"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The bench needs the publishing tools, which don't build for the browser.
+bench = ["dep:luma-phone-publish", "dep:luma-phone-install"]
+
+[dependencies]
+luma-phone-install = { workspace = true, features = ["testing"], optional = true }
+luma-phone-publish = { workspace = true, optional = true }
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+sha2.workspace = true
+
+[[test]]
+name = "install"
+required-features = ["bench"]
+[[test]]
+name = "every_step"
+required-features = ["bench"]
