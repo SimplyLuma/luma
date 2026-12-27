@@ -12,7 +12,7 @@ for (const count of [0,1,2,3,4,5,6,7,8,9,12,100]) {
         const cells=grid.cells.filter(cell=>cell.row===row);
         if(!cells.length) continue;
         // Equal clearance on each side, even when a row is shorter.
-        assert.equal(cells[0].column,grid.columns-1-cells.at(-1).column);
+        assert.equal(cells[0].column,0);
         for(let i=1;i<cells.length;i++) assert.equal(cells[i].column-cells[i-1].column,1);
     }
 }
@@ -55,7 +55,7 @@ for (const max of [4, 2]) {
                     assert.equal(cell.column, column);
                     column += cell.span;
                 }
-                assert.equal(cells[0].column, grid.columns - column);
+                assert.equal(cells[0].column, 0);
             }
         }
     }

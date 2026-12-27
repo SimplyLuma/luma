@@ -1482,6 +1482,16 @@ follows level and charging, as on the phone (`statusGlyph`), and is left out
 without a battery. While the Dock shows the number, Quick Options' header says
 the time left instead of repeating it. Test: `tests/shell-surfaces/status-grid.mjs`.
 
+`0461-dock-status-glyphs-say-what-is-happening.patch`: a glyph is in the Dock
+only for what the person should know right now: what connects them, or that
+something is cut off, watching, listening or shared. Night light, orientation
+lock and torch stay in the panel. Each glyph draws the state its indicator
+reports, through `statusGlyph` as on the phone. Every row starts at the first
+column. "+N" names what is hidden, on hover and to a screen reader. Text,
+glyphs and columns follow larger text up to 1.3 along the bottom or top; a side
+edge has no room to grow. The Well caps indicators from extensions at 160 px
+and seven in the row; the others wait in its overflow with their own menus.
+
 `0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
 (`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
 and once more when the Shell ends. If PipeWire was not back by then (it tries

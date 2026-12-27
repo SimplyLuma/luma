@@ -1,0 +1,570 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 27 Dec 2026 22:00:00 +0000
+Subject: [PATCH] Dock: status glyphs follow their state, and the island its limits
+
+Every glyph draws the state its indicator reports: Wi-Fi strength, volume,
+mobile data, no connection. Airplane mode, a shared connection and location
+in use get one too. "+N" names what it stands for. Camera and microphone keep
+their contrast on a light Dock. The island follows larger text up to 1.3.
+In the Well an indicator from an extension is at most 160 px wide, more than
+seven wait in the overflow, and one with nothing to draw takes no room.
+Nothing is measured while the island is off the stage.
+---
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -83,6 +83,13 @@
+ const STATUS_ROW_GAP = 6;
+ // The status slots: equal cells, and the space between a glyph and its text.
+ const STATUS_CELL = 26;
++const STATUS_ROW = 25;
++// Larger text (Settings) enlarges the island's text, glyphs and columns as far
++// as two rows still fit the Dock; on a side edge the width is the Dock's.
++const STATUS_TEXT_MAX = 1.3;
++const textInterface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
++const statusTextScale = vertical => vertical ? 1
++    : Math.clamp(textInterface.get_double('text-scaling-factor'), 1, STATUS_TEXT_MAX);
+ const STATUS_TEXT_GAP = 2;
+ // Ink, secondary ink and rules of the status island, per surface treatment.
+ // The status cluster keeps no ink table of its own: it reads the one ledger
+@@ -1234,6 +1241,10 @@
+         return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+     }
+ 
++    _cell() {
++        return Math.round(STATUS_CELL * statusTextScale(this._vertical)) * this._scale();
++    }
++
+     // The overlay cell (lumaLayerShellIndicator.js): the first column of the
+     // slots, spanning both rows, so the rest stays a neat grid.
+     _overlayCell(container) {
+@@ -1258,7 +1269,7 @@
+     vfunc_get_preferred_width(container, forHeight) {
+         if (container.has_style_class_name('luma-status-slots')) {
+             const extra = this._overlayCell(container) ? 1 : 0;
+-            const size = (this.slotGrid(container).columns + extra) * STATUS_CELL * this._scale();
++            const size = (this.slotGrid(container).columns + extra) * this._cell();
+             // Down a side edge two cells are wider than the content box: no
+             // minimum, so they centre on it.
+             return [this._vertical ? 0 : size, size];
+@@ -1287,7 +1298,7 @@
+ 
+     vfunc_get_preferred_height(container, forWidth) {
+         if (container.has_style_class_name('luma-status-slots')) {
+-            const size = (this._vertical ? Math.max(50, this.slotGrid(container).rows * 25) : 50) * this._scale();
++            const size = (this._vertical ? Math.max(50, this.slotGrid(container).rows * STATUS_ROW) : 50) * this._scale();
+             // Along a horizontal shelf two rows are taller than the island's
+             // content box: no minimum, so they centre on the box instead of
+             // running past its bottom.
+@@ -1315,10 +1326,11 @@
+             const scale = this._scale();
+             const grid = this.slotGrid(container);
+             const overlay = this._overlayCell(container);
+-            const lead = overlay ? 26 * scale : 0;
++            const cellWidth = this._cell();
++            const lead = overlay ? cellWidth : 0;
+             const rtl = container.get_text_direction() === Clutter.TextDirection.RTL;
+-            let x = (box.get_width() - grid.columns * 26 * scale - lead) / 2;
+-            const y = Math.floor((box.get_height() - grid.rows * 25 * scale) / 2);
++            let x = (box.get_width() - grid.columns * cellWidth - lead) / 2;
++            const y = Math.floor((box.get_height() - grid.rows * STATUS_ROW * scale) / 2);
+             for (const actor of container.get_children()) {
+                 if (!grid.actors.includes(actor) && actor !== overlay && actor.visible) actor.set_clip(0, 0, 0, 0);
+             }
+@@ -1326,9 +1338,9 @@
+                 overlay.remove_clip();
+                 const rows = Math.max(2, grid.rows);
+                 const cellBox = new Clutter.ActorBox();
+-                cellBox.set_origin(rtl ? x + grid.columns * 26 * scale : x,
+-                    Math.floor((box.get_height() - rows * 25 * scale) / 2));
+-                cellBox.set_size(26 * scale, rows * 25 * scale);
++                cellBox.set_origin(rtl ? x + grid.columns * cellWidth : x,
++                    Math.floor((box.get_height() - rows * STATUS_ROW * scale) / 2));
++                cellBox.set_size(cellWidth, rows * STATUS_ROW * scale);
+                 overlay.allocate(cellBox);
+                 if (!rtl)
+                     x += lead;
+@@ -1338,8 +1350,8 @@
+                 const cell = grid.cells[index];
+                 const column = rtl ? grid.columns - cell.span - cell.column : cell.column;
+                 const rect = new Clutter.ActorBox();
+-                rect.set_origin(x + column * STATUS_CELL * scale, y + cell.row * 25 * scale);
+-                rect.set_size(cell.span * STATUS_CELL * scale, 25 * scale);
++                rect.set_origin(x + column * cellWidth, y + cell.row * STATUS_ROW * scale);
++                rect.set_size(cell.span * cellWidth, STATUS_ROW * scale);
+                 child.allocate(rect);
+             });
+             return;
+@@ -1563,8 +1575,8 @@
+         this._statusSlots = new St.Widget({style_class: 'panel-status-indicators-box luma-status-slots',
+             layout_manager: layout});
+         this._slots = {};
+-        for (const name of ['wifi', 'mobile', 'vpn', 'bluetooth', 'camera', 'mic', 'dnd', 'volume', 'power', 'battery']) {
+-            const slot = new St.BoxLayout({style_class: 'luma-status-slot',
++        for (const name of ['airplane', 'wifi', 'mobile', 'vpn', 'bluetooth', 'camera', 'mic', 'location', 'dnd', 'volume', 'power', 'battery']) {
++            const slot = new St.BoxLayout({style_class: `luma-status-slot luma-status-${name}`,
+                 y_align: Clutter.ActorAlign.CENTER});
+             slot.icon = new St.Icon({style_class: 'system-status-icon', icon_size: STATUS_GLYPH,
+                 x_expand: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+@@ -1598,7 +1610,19 @@
+             this._statusSlots.add_child(slot);
+         }
+         this._statusMore = new St.Label({style_class: 'luma-status-more', visible: false,
++            reactive: true, track_hover: true,
+             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
++        this._statusMore.connectObject('notify::hover', () => this._syncStatusTip(),
++            'notify::mapped', () => this._syncStatusTip(),
++            'destroy', () => this._statusTip?.destroy(), this);
++        // Off the stage (the lock screen) nothing is measured; the values
++        // that changed there are measured on the way back.
++        this._statusSlots.connectObject('notify::mapped', () => this._syncStatusSlots(), this);
++        textInterface.connectObject('changed::text-scaling-factor', () => {
++            if (this._statusActive)
++                this._styleStatusCluster();
++            this._statusSlots.queue_relayout();
++        }, this);
+         this._statusMore._lumaMore = true;
+         this._statusSlots._lumaMore = this._statusMore;
+         this._statusSlots.add_child(this._statusMore);
+@@ -1611,7 +1635,8 @@
+         this._slotSourcesWatched = true;
+         const sync = () => this._syncStatusSlots();
+         const actors = [this._network?._primaryIndicator, this._bluetooth?._indicator, this._volumeOutput?._indicator,
+-            this._volumeInput?._indicator, this._powerProfiles?._indicator, this._system?._indicator, this._camera?._indicator, this._network?._vpnIndicator];
++            this._volumeInput?._indicator, this._powerProfiles?._indicator, this._system?._indicator, this._camera?._indicator, this._network?._vpnIndicator,
++            this._rfkill?._indicator, this._location?._indicator];
+         for (const actor of actors.filter(Boolean))
+             actor.connectObject('notify::icon-name', sync, 'notify::gicon', sync, 'notify::visible', sync, this);
+         const percentage = this._system?._percentageLabel;
+@@ -1619,7 +1644,9 @@
+         this._system?._systemItem?.powerToggle?.connectObject('notify::visible', sync,
+             'notify::gicon', sync, this);
+         this._doNotDisturb?.quickSettingsItems[0]?.connectObject('notify::checked', sync, this);
+-        this._network?._modemToggle?.connectObject('notify::checked', sync, this);
++        for (const item of this._network?.quickSettingsItems ?? [])
++            item.connectObject('notify::visible', sync, this);
++        this._network?._modemToggle?.connectObject('notify::checked', sync, 'notify::icon-name', sync, this);
+         this._volumeInput?._input?.connectObject('stream-updated', sync, this);
+         this._volumeInput?._control?.connectObject('stream-added', sync, 'stream-removed', sync, this);
+     }
+@@ -1644,54 +1671,96 @@
+         if (!this._slots)
+             return;
+         this._watchSlotSources();
+-        const set = (name, iconName, on) => {
+-            const slot = this._slots[name];
+-            slot.icon.icon_name = iconName;
+-            slot.opacity = on ? 255 : 89;
++        // A glyph is here only for what the person should know right now: what
++        // connects them, or that something is cut off, watching, listening or
++        // shared (the screen's own sharing sits in the Well). Night light,
++        // orientation lock and torch stay in the panel. Each glyph draws the
++        // state its indicator reports, in the LumaUI set.
++        const set = (name, indicator, fallback) => {
++            this._slots[name].icon.icon_name = statusGlyph(indicator?.icon_name) ?? fallback;
+         };
+-        // Show real device capabilities and active privacy states only.
++        const airplane = this._rfkill?._indicator;
++        this._slots.airplane.visible = Boolean(airplane?.visible);
++        set('airplane', airplane, 'lumaui-plane-symbolic');
++        const location = this._location?._indicator;
++        this._slots.location.visible = Boolean(location?.visible);
++        set('location', location, 'lumaui-map-pin-symbolic');
+         this._slots.bluetooth.visible = Boolean(this._bluetooth?._indicator?.visible);
+         const camera = this._camera?._indicator;
+         this._slots.camera.visible = Boolean(camera?.visible);
+-        set('camera', 'lumaui-camera-active-symbolic', true);
+-        this._slots.camera.icon.set_style('color: #53ce80;');
++        set('camera', null, 'lumaui-camera-active-symbolic');
+         const vpn = this._network?._vpnIndicator;
+         this._slots.vpn.visible = Boolean(vpn?.visible);
+-        set('vpn', 'lumaui-shield-symbolic', true);
++        set('vpn', vpn, 'lumaui-shield-symbolic');
+         const modem = this._network?._modemToggle;
+         this._slots.mobile.visible = Boolean(modem?.visible && modem?.checked);
+-        set('mobile', modem?.iconName || 'network-cellular-offline-symbolic', true);
++        set('mobile', modem, modem?.icon_name?.startsWith('luma') ? modem.icon_name : 'luma-cellular-no-service-symbolic');
+         const dnd = this._doNotDisturb?.quickSettingsItems[0];
+         this._slots.dnd.visible = Boolean(dnd?.checked);
+-        set('dnd', 'luma-moon-symbolic', true);
++        set('dnd', null, 'luma-moon-symbolic');
+         const wifi = this._network?._primaryIndicator;
+-        this._slots.wifi.visible = Boolean(wifi?.visible);
+-        set('wifi', (wifi?.icon_name ?? '').includes('wired') ? 'lumaui-globe-symbolic' : 'luma-wifi-symbolic', true);
+-        set('bluetooth', 'luma-bluetooth-symbolic', Boolean(this._bluetooth?._indicator?.visible));
++        // The plane stands in for a Wi-Fi it switched off.
++        this._slots.wifi.visible = Boolean(wifi?.visible) &&
++            this._network.quickSettingsItems.some(item => item.visible) &&
++            !(airplane?.visible && !/wired|signal|connected|hotspot/.test(wifi.icon_name ?? ''));
++        set('wifi', (wifi?.icon_name ?? '').includes('wired') ? null : wifi, 'lumaui-globe-symbolic');
++        set('bluetooth', null, 'luma-bluetooth-symbolic');
+         this._slots.volume.visible = Boolean(this._volumeOutput?._indicator?.visible);
+-        const volume = this._volumeOutput?._indicator?.icon_name ?? 'audio-volume-high-symbolic';
+-        set('volume', 'luma-volume-2-symbolic', !volume.includes('muted'));
+-        set('power', 'luma-power-symbolic', true);
++        set('volume', this._volumeOutput?._indicator, 'lumaui-volume-2-symbolic');
++        set('power', null, 'luma-power-symbolic');
+         const stream = this._volumeInput?._input?.stream;
+         const muted = Boolean(stream?.is_muted);
+-        set('mic', muted ? 'luma-mic-off-symbolic' : 'luma-mic-symbolic', !muted);
++        set('mic', null, muted ? 'luma-mic-off-symbolic' : 'luma-mic-symbolic');
+         const recording = Boolean(this._volumeInput?._indicator?.visible) && !muted;
+         this._slots.mic.visible = recording;
+         if (recording && this._statusWell) this._statusWell.setRecordingApps(this._recordingApplications());
+         this._slots.mic.dot.hide();
+-        this._slots.mic.icon.set_style('color: #efbc67;');
+         for (const slot of this._statusSlots.get_children())
+-            if (slot.icon) slot.icon.icon_size = this._statusVertical ? 16 : STATUS_GLYPH;
++            if (slot.icon) slot.icon.icon_size = this._statusGlyphSize();
+         this._syncStatusBattery();
+         // A computer without a battery, a network or sound still needs
+         // something to press.
+         this._slots.power.visible = !Object.values(this._slots).some(slot =>
+             slot !== this._slots.power && slot.visible);
+-        const more = this._statusSlots.layout_manager.slotGrid(this._statusSlots).overflow;
+-        this._statusMore.visible = more > 0;
+-        this._statusMore.text = more > 0 ? `+${more}` : '';
+-        this._statusMore.accessible_name = more > 0 ? _('%d more indicators').format(more) : '';
++        // "+2" says which two, to a screen reader and on hover.
++        const {hidden} = this._statusSlots.layout_manager.slotGrid(this._statusSlots);
++        const names = {airplane: _('Airplane mode'), wifi: _('Network'), mobile: _('Mobile Data'), vpn: _('VPN'),
++            bluetooth: _('Bluetooth'), location: _('Location in use'), dnd: _('Do Not Disturb'), volume: _('Volume')};
++        const slotNames = new Map(Object.entries(this._slots).map(([name, slot]) => [slot, names[name]]));
++        this._statusMore.visible = hidden.length > 0;
++        this._statusMore.text = hidden.length > 0 ? `+${hidden.length}` : '';
++        this._statusMore.accessible_name = hidden.map(slot => slotNames.get(slot) ?? slot.accessible_name)
++            .filter(Boolean).join(', ');
++        this._syncStatusTip();
+         this._syncStatusControlWidth();
++    }
++
++    _statusGlyphSize() {
++        return this._statusVertical ? 16 : Math.round(STATUS_GLYPH * statusTextScale(false));
++    }
++
++    _syncStatusTip() {
++        const more = this._statusMore;
++        if (!more.hover || !more.mapped || !more.accessible_name) {
++            this._statusTip?.hide();
++            return;
++        }
++        if (!this._statusTip) {
++            this._statusTip = new St.Label({style_class: 'dash-label'});
++            Main.layoutManager.addTopChrome(this._statusTip);
++        }
++        const tip = this._statusTip;
++        tip.text = more.accessible_name;
++        tip.show();
++        const at = more.get_transformed_extents();
++        const area = Main.layoutManager.findMonitorForActor(more) ?? Main.layoutManager.primaryMonitor;
++        const [, width] = tip.get_preferred_width(-1);
++        const [, height] = tip.get_preferred_height(width);
++        const island = this.get_transformed_extents();
++        const above = island.get_y() - height - 8;
++        tip.set_position(
++            Math.round(Math.clamp(at.get_center().x - width / 2, area.x + 8, area.x + area.width - width - 8)),
++            Math.round(above > area.y ? above : island.get_y() + island.get_height() + 8));
+     }
+ 
+     _syncStatusBattery() {
+@@ -1699,6 +1768,8 @@
+         const toggle = this._system?._systemItem?.powerToggle;
+         if (!slot?.percentage || !toggle)
+             return;
++        const text = statusTextScale(this._statusVertical);
++        slot.percentage.set_style(`font-size: ${11 * text}px;`);
+         slot.visible = toggle.visible;
+         slot.icon.icon_name = statusGlyph(toggle.gicon?.get_names()[0]) ?? 'lumaui-battery-medium-symbolic';
+         if (toggle.low)
+@@ -1710,14 +1781,16 @@
+         label.visible = slot.visible && typeof toggle.percentage === 'number' &&
+             Boolean(this._system._percentageLabel.visible);
+         this.menu.setLumaBatteryElsewhere(Boolean(this._statusActive) && label.visible);
+-        const size = this._statusVertical ? 16 : STATUS_GLYPH;
+-        const side = (STATUS_CELL - size) / 2;
++        const size = this._statusGlyphSize();
++        const cell = Math.round(STATUS_CELL * text);
++        const side = (cell - size) / 2;
+         const after = label.visible ? STATUS_TEXT_GAP : side;
+         const rtl = this.text_direction === Clutter.TextDirection.RTL;
+         slot.glyph.set_style(`width: ${size}px; padding: 0 ${rtl ? side : after}px 0 ${rtl ? after : side}px;`);
+-        let cells = 1;
+-        if (label.visible) {
++        let cells = label.visible ? Math.max(2, slot._lumaCells ?? 2) : 1;
++        if (label.visible)
+             label.clutter_text.set_markup(SystemStatus.lumaBatteryText(toggle.percentage).markup);
++        if (label.visible && label.get_stage()) {
+             // Room for the widest value, whole cells of it: 9, 10, 99 and 100
+             // all take the same, and no neighbour moves as the battery drains.
+             const layout = label.clutter_text.create_pango_layout(null);
+@@ -1726,7 +1799,7 @@
+                 layout.set_markup(SystemStatus.lumaBatteryText(value).markup, -1);
+                 return layout.get_pixel_size()[0];
+             })) / St.ThemeContext.get_for_stage(global.stage).scale_factor;
+-            cells = Math.max(1, Math.ceil((side + size + after + widest) / STATUS_CELL));
++            cells = Math.max(1, Math.ceil((side + size + after + widest) / cell));
+         }
+         if (slot._lumaCells !== cells) {
+             slot._lumaCells = cells;
+@@ -1736,7 +1809,7 @@
+     }
+ 
+     _syncStatusControlWidth() {
+-        if (!this._statusActive || !this._statusControls || !this._statusSlots)
++        if (!this._statusActive || !this._statusControls || !this._statusSlots?.get_stage())
+             return;
+         if (this._statusVertical) {
+             this._statusControls.set_width(-1);
+@@ -1814,15 +1887,6 @@
+         }, this);
+         this._syncStatusControlWidth();
+         return true;
+-    }
+-
+-    _pressIsIn(actor) {
+-        if (!actor?.visible || !this.contains(actor))
+-            return false;
+-        const {x, y} = this._clickGesture.get_coords_abs();
+-        const extents = actor.get_transformed_extents();
+-        return x >= extents.get_x() && y >= extents.get_y() &&
+-            x < extents.get_x() + extents.get_width() && y < extents.get_y() + extents.get_height();
+     }
+ 
+     _pressIsInWell() {
+@@ -1922,7 +1986,7 @@
+     }
+ 
+     _statusIndicatorsChanged() {
+-        if (this._statusActive) this._styleStatusCluster();
++        if (this._statusActive && this.get_stage()) this._styleStatusCluster();
+         this._updateStatusName();
+     }
+ 
+@@ -2093,9 +2157,10 @@
+         // Studio Desktop: time 21/600, date 11.5/500 and AM/PM 11/600, both
+         // in the secondary ink.
+         const clockSmall = this._statusClockVertical ?? this._statusVertical;
+-        this._statusTime.set_style(`font-size: ${clockSmall ? 13.5 : 15.5}px; font-weight: 600; letter-spacing: -0.3px; color: ${ink.ink};`);
+-        this._statusDateLabel.set_style(`font-size: ${clockSmall ? 10.5 : 11.5}px; font-weight: 500; color: ${ink.ink2};`);
+-        this._statusAmPm?.set_style(`font-size: ${clockSmall ? 8.5 : 9.5}px; font-weight: 700; margin: 0; padding-left: ${clockSmall ? 1 : 3.5}px; letter-spacing: ${clockSmall ? 0 : 0.57}px; color: ${ink.ink2};`);
++        const text = statusTextScale(clockSmall);
++        this._statusTime.set_style(`font-size: ${clockSmall ? 13.5 : 15.5 * text}px; font-weight: 600; letter-spacing: -0.3px; color: ${ink.ink};`);
++        this._statusDateLabel.set_style(`font-size: ${clockSmall ? 10.5 : 11.5 * text}px; font-weight: 500; color: ${ink.ink2};`);
++        this._statusAmPm?.set_style(`font-size: ${clockSmall ? 8.5 : 9.5 * text}px; font-weight: 700; margin: 0; padding-left: ${clockSmall ? 1 : 3.5}px; letter-spacing: ${clockSmall ? 0 : 0.57}px; color: ${ink.ink2};`);
+         if (this._statusAmPm)
+             this._statusAmPm.visible = Boolean(this._statusAmPm.text);
+         this._statusDateShort?.set_style(this._statusDateLabel.get_style());
+@@ -2104,7 +2169,7 @@
+             this._statusDateShort.visible = clockVertical;
+         // Time 13/16 over date 11/14, 2 apart: the lines carry their own
+         // leading, so the gap between them is the spec's two pixels.
+-        this._statusClockBox.set_style(`width: ${clockVertical ? 55 : 78}px; padding: 0; spacing: 3px;`);
++        this._statusClockBox.set_style(`width: ${clockVertical ? 55 : Math.round(78 * text)}px; padding: 0; spacing: ${text > 1 ? 1 : 3}px;`);
+         for (const label of [this._statusTime, this._statusDateLabel]) {
+             this._setStatusLineHeight(label);
+             label.set_width(-1);
+diff --git a/js/ui/lumaWell.js b/js/ui/lumaWell.js
+--- a/js/ui/lumaWell.js
++++ b/js/ui/lumaWell.js
+@@ -12,6 +12,7 @@
+ import Cogl from 'gi://Cogl';
+ import GdkPixbuf from 'gi://GdkPixbuf';
+ import Gio from 'gi://Gio';
++import Pango from 'gi://Pango';
+ import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import Shell from 'gi://Shell';
+@@ -29,6 +30,10 @@
+ export {ATTENTION_LIMIT, ATTENTION_LINGER_MS, PIN_LIMIT, arrange};
+ export const READOUT_MAX_CHARS = 6;
+ // The overflow shows the faces of the first few apps it holds.
++// Extensions and the Shell's own signs in the row; past this many the later
++// ones wait in the overflow too, with their clicks and menus.
++const EXTENSION_LIMIT = 6;
++const EXTENSION_WIDTH = 160;
+ const STACK_FACES = 3;
+ const STACK_GLYPH = 14;
+ // The optical size of every glyph in the Well row, Luma's own and an
+@@ -474,7 +479,10 @@
+         return container.get_children().filter(child => child.visible).map(child => {
+             const [min, nat] = vertical
+                 ? child.get_preferred_height(forSize) : child.get_preferred_width(forSize);
+-            return {child, min, nat};
++            // Somebody else's indicator is as wide as a readout, never the Dock.
++            const most = !vertical && child.has_style_class_name?.('luma-well-extension')
++                ? EXTENSION_WIDTH * St.ThemeContext.get_for_stage(global.stage).scale_factor : Infinity;
++            return {child, min: Math.min(min, most), nat: Math.min(nat, most)};
+         });
+     }
+ 
+@@ -631,6 +639,7 @@
+             this._extensions.set(indicator, container);
+             container.add_style_class_name('luma-well-extension');
+             container.y_align = Clutter.ActorAlign.CENTER;
++            container.clip_to_allocation = true;
+             this._normaliseExtensionIcons(container, indicator);
+             indicator.connectObject(
+                 'notify::visible', () => this._rebuild(),
+@@ -754,12 +763,41 @@
+         console.warn(`Luma Well: ${name} sends a status icon with no transparency, so its glyph is a filled block of ink`);
+     }
+ 
++    // An indicator whose only picture is a file that isn't there would leave
++    // a hole in the row.
++    _drawsNothing(container) {
++        const icons = [];
++        let other = false;
++        const walk = actor => {
++            if (actor instanceof St.Icon) {
++                icons.push(actor);
++                return;
++            }
++            other ||= Boolean(actor.content) || actor instanceof Clutter.Clone ||
++                actor instanceof Clutter.Text && actor.text !== '' || actor instanceof St.DrawingArea;
++            actor.get_children().forEach(walk);
++        };
++        walk(container);
++        return !other && icons.length > 0 && icons.every(icon => icon.gicon instanceof Gio.FileIcon &&
++            !icon.gicon.get_file().query_exists(null));
++    }
++
+     _normaliseExtensionIcons(container, indicator) {
+         const name = indicator?._indicator?.id || indicator?._indicator?.title ||
+             indicator?.constructor?.name || 'an extension';
+         const actors = [];
+         const walk = actor => {
+-            if (actor instanceof St.Icon || actor instanceof Clutter.Clone || actor.content)
++            // One line, as wide as a readout may be; the rest is an ellipsis.
++            if (actor instanceof St.Label) {
++                actor.clutter_text.single_line_mode = true;
++                actor.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++            }
++            // An icon draws through an actor of its own, replaced with its picture.
++            if (actor instanceof St.Icon) {
++                actors.push(actor);
++                return;
++            }
++            if (actor instanceof Clutter.Clone || actor.content)
+                 actors.push(actor);
+             actor.get_children?.().forEach(walk);
+         };
+@@ -861,9 +899,10 @@
+         return monitor ? capacityFor(formOf(monitor.width, monitor.height)) : capacityFor(null);
+     }
+ 
+-    _syncStack(rest) {
+-        const keys = rest.map(source => source.key).join('\n');
+-        this._stackCount.text = `${rest.length}`;
++    _syncStack(rest, waiting) {
++        const count = rest.length + waiting.length;
++        const keys = [count, ...rest.map(source => source.key)].join('\n');
++        this._stackCount.text = `${count}`;
+         if (keys === this._stackKeys)
+             return;
+         this._stackKeys = keys;
+@@ -877,10 +916,10 @@
+             face.set_position(index * step, 0);
+             this._stackFaces.insert_child_at_index(face, 0);
+         });
+-        const names = rest.map(source => source.name);
+-        this._chip.accessible_name = rest.length === 1
++        const names = [...rest.map(source => source.name), ...waiting.map(([indicator]) => indicator.accessible_name)].filter(Boolean);
++        this._chip.accessible_name = [count === 1
+             ? _('1 more app in the background')
+-            : _('%d more apps in the background').format(rest.length);
++            : _('%d more apps in the background').format(count), ...names].join(', ');
+         this._chip.set_tooltip_text?.(names.join(', '));
+     }
+ 
+@@ -922,8 +961,14 @@
+         }
+         // Extension indicators follow the items and come before the count.
+         let index = shown.length;
++        const visible = extensions.filter(([indicator, container]) => indicator.visible && !this._drawsNothing(container));
++        const waiting = visible.length > EXTENSION_LIMIT + 1 ? visible.slice(EXTENSION_LIMIT) : [];
+         for (const [indicator, container] of extensions) {
+-            container.visible = indicator.visible;
++            if (waiting.some(([other]) => other === indicator)) {
++                if (container.get_parent() === this)
++                    this.remove_child(container);
++                continue;
++            }
+             if (container.get_parent() !== this) {
+                 container.get_parent()?.remove_child(container);
+                 this.insert_child_at_index(container, index);
+@@ -931,10 +976,14 @@
+                 this.set_child_at_index(container, index);
+             }
+             index++;
++            // Again: an actor added to a parent shows itself.
++            container.visible = visible.some(([other]) => other === indicator);
+         }
+         this._rest = rest;
+-        if (rest.length > 0) {
+-            this._syncStack(rest);
++        this._waiting = waiting;
++        const more = rest.length + waiting.length;
++        if (more > 0) {
++            this._syncStack(rest, waiting);
+             this.add_child(this._chip);
+         }
+         this.add_child(this._insertion);
+@@ -951,7 +1000,7 @@
+         };
+         this.visible = sources.length > 0 || rest.length > 0 ||
+             extensions.some(([, container]) => draws(container));
+-        if (this._pulse && rest.length > 0) {
++        if (this._pulse && more > 0) {
+             this._pulse = false;
+             this._chip.add_style_pseudo_class('pulse');
+             GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+@@ -959,7 +1008,7 @@
+                 return GLib.SOURCE_REMOVE;
+             });
+         }
+-        if (this._popover?.isOpen && rest.length === 0)
++        if (this._popover?.isOpen && more === 0)
+             this._popover.close();
+         else if (this._popover?.isOpen)
+             this._fillPopover();
+@@ -1003,6 +1052,12 @@
+ 
+     _fillPopover() {
+         const box = this._popover.box;
++        // The waiting indicators are their owners' actors: never destroyed here.
++        const waiting = this._waiting.map(([, container]) => container);
++        for (const container of (this._extensions ?? new Map()).values()) {
++            if (container.get_parent()?.has_style_class_name?.('luma-well-grid'))
++                container.get_parent().remove_child(container);
++        }
+         box.destroy_all_children();
+         const head = new St.BoxLayout({style_class: 'luma-well-popover-head'});
+         head.add_child(new St.Label({text: _('Background apps'), x_expand: true,
+@@ -1012,6 +1067,11 @@
+         const grid = new St.Widget({style_class: 'luma-well-grid', layout_manager: layout});
+         this._rest.forEach((source, index) =>
+             layout.attach(new WellTile(this, source), index % 4, Math.floor(index / 4), 1, 1));
++        waiting.forEach((container, index) => {
++            container.get_parent()?.remove_child(container);
++            const at = this._rest.length + index;
++            layout.attach(container, at % 4, Math.floor(at / 4), 1, 1);
++        });
+         box.add_child(grid);
+         box.add_child(new St.Widget({style_class: 'luma-well-popover-rule'}));
+         box.add_child(new St.Label({text: _('Drag an app to the bar to keep it visible'),
+diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
+--- a/data/theme/luma-shelf.css
++++ b/data/theme/luma-shelf.css
+@@ -285,6 +285,11 @@
+ .luma-status-cluster .luma-status-percentage, .luma-status-cluster .luma-status-more { color: rgba(231,233,232,0.72); }
+ .luma-status-cluster.luma-surface-light .luma-status-percentage, .luma-status-cluster.luma-surface-light .luma-status-more { color: rgba(22,25,29,0.76); }
+ .luma-status-cluster .luma-status-low .luma-status-percentage, .luma-status-cluster .luma-status-slot.luma-status-low .system-status-icon { color: #efbc67; }
++/* Watching and listening: green and amber, deeper where the Dock is light. */
++.luma-status-cluster .luma-status-slot.luma-status-camera .system-status-icon { color: #53ce80; }
++.luma-status-cluster .luma-status-slot.luma-status-mic .system-status-icon { color: #efbc67; }
++.luma-status-cluster.luma-status-light .luma-status-slot.luma-status-camera .system-status-icon { color: #15803d; }
++.luma-status-cluster.luma-status-light .luma-status-slot.luma-status-mic .system-status-icon { color: #a8660c; }
+ .luma-status-cluster.luma-status-light .luma-status-low .luma-status-percentage, .luma-status-cluster.luma-status-light .luma-status-slot.luma-status-low .system-status-icon { color: #a8660c; }
+ /* _setStatusLineHeight pins each label's line box to exactly its font size, so
+  * neither line carries any leading and the two sit flush without a spacing. */

@@ -64,7 +64,9 @@ export function statusGrid(items, maxColumns = 4) {
     const columns = Math.max(1, ...rows.map(row => row.reduce((a, b) => a + b, 0)));
     const cells = [];
     rows.forEach((row, rowIndex) => {
-        let column = (columns - row.reduce((a, b) => a + b, 0)) / 2;
+        // Every row starts at the first column: no half cells, so what stands
+        // above what never depends on how many there are.
+        let column = 0;
         for (const span of row) {
             const {index} = shown[cells.length];
             cells.push({row: rowIndex, column, span, index, more: index < 0});
