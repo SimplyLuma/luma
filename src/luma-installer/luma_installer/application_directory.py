@@ -621,6 +621,7 @@ class Broker:
         self.loop = GLib.MainLoop()
         self.bus = None
         self.active = {}
+        self.showing = {}  # who shows every application, and hears of changes: sender -> watch
         self.changed_source = 0
         self.last = time.monotonic()
         self.monitor = Gio.AppInfoMonitor.get()
@@ -630,10 +631,17 @@ class Broker:
         self.idle = GLib.timeout_add_seconds(30, self._idle)
 
     def _idle(self):
-        if self.active or time.monotonic() - self.last < 60:
+        if self.active or self.showing or time.monotonic() - self.last < 60:
             return GLib.SOURCE_CONTINUE
         self.loop.quit()
         return GLib.SOURCE_REMOVE
+
+    def _show(self, sender):
+        """Stay for the folder of all applications while its caller lives: nobody else tells it of changes."""
+        if sender in self.showing:
+            return
+        self.showing[sender] = Gio.bus_watch_name_on_connection(self.bus, sender, Gio.BusNameWatcherFlags.NONE,
+            None, lambda *_: Gio.bus_unwatch_name(self.showing.pop(sender)))
 
     def _changed(self, *_):
         if self.changed_source:
@@ -690,6 +698,8 @@ class Broker:
                 if error:
                     invocation.return_dbus_error(BUS + '.Refused', error)
                 else:
+                    if method == 'List' and not values[0]:
+                        self._show(sender)
                     invocation.return_value(GLib.Variant('(a(sssbbb))' if method == 'List' else '(b)', (result,)))
             return GLib.SOURCE_REMOVE
         self.executor.submit(work)
