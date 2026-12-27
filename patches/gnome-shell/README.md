@@ -1484,3 +1484,20 @@ retry, five seconds after it was lost, and the volume stayed gone until the
 next login. It happens when the server's address is given (`PULSE_SERVER`).
 Settings has the same fix (`gnome-control-center` 0168). Test:
 `tests/gnome-shell/sound-server-away`.
+
+`0451-application-files-onto-applications.patch`: application files dropped on
+the dock's Applications (on the desktop the All apps button) go to
+`RequestInstallFiles` on `org.projectluma.ApplicationInstaller2`, and Valet
+asks about each. Taken only when every file is a regular file with a name
+Valet installs; anything else ends there without an effect. Folders are still
+pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
+`tests/unit/test_application_file_types.py` for the type list.
+
+`0452-missing-favorites-keep-their-place.patch`: pinning, unpinning and moving
+an app wrote back only the pins on show, so an app that was missing just then
+lost its pin. The list keeps it after the app it followed. Test:
+`tests/gnome-shell/missing-favorites.js` in %check.
+
+`0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
+`RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
+an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.

@@ -283,6 +283,7 @@ install -D -m 0644 data/luma-system-app-related.service %{buildroot}%{_unitdir}/
 install -D -m 0644 data/49-luma-system-app-related.rules \
   %{buildroot}%{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 install -D -m 0644 data/org.projectluma.AppData1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+install -D -m 0644 data/org.projectluma.ApplicationUpdates1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 install -D -m 0644 data/org.projectluma.DepotHost1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 install -D -m 0644 data/app-org.projectluma.Depot@host.service %{buildroot}%{_userunitdir}/app-org.projectluma.Depot@host.service
 install -D -m 0644 data/org.projectluma.ApplicationDirectory1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
@@ -329,7 +330,7 @@ python3 -m py_compile %{buildroot}%{python3_sitelib}/luma_installer/*.py
 PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies python3 tests/smoke.py
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 30s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/valet_android_preview.py
 # The discovery above has no display and skips what needs one.
-GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth
+GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=.:tests:tests/dependencies GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 -m unittest -v test_work_state test_updates_layout test_mods_page test_channel_and_update_truth test_valet_install_queue
 # Real widgets must retain scrolling while installation progress arrives.
 GSETTINGS_SCHEMA_DIR=$PWD/tests/appearance-schema PYTHONPATH=%{buildroot}%{python3_sitelib}:$PWD/tests/dependencies LUMA_DEPOT_STYLE_PATH=%{buildroot}%{_datadir}/luma-depot/depot.css GSK_RENDERER=cairo timeout --kill-after=5s 60s xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- python3 tests/native_depot_preview.py
 grep -qx 'NoDisplay=true' %{buildroot}%{_datadir}/applications/org.projectluma.SoftwareUpdate.desktop
@@ -447,6 +448,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 %{_tmpfilesdir}/luma-app-baseline.conf
 %{_datadir}/dbus-1/services/org.projectluma.AppData1.service
+%{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 %{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
 %{_userunitdir}/app-org.projectluma.Depot@host.service
 %{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service

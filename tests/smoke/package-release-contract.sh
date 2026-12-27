@@ -304,7 +304,7 @@ for path in (root / "config/desktop/packages.txt", root / "config/desktop/reposi
     for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9+._-]*-[^-\s=]+-[^-\s=]+\.(?:x86_64|noarch|aarch64)", path.read_text()):
         pinned.add(re.match(r"^(.+)-[^-]+-[^-]+\.[a-z0-9_]+$", token).group(1))
 problems = []
-for fragment in sorted((root / "changes").glob("*.md")):
+for fragment in sorted((root / "changes").glob("*.md")) + sorted((root / "changes/held").glob("*.md")):
     match = re.search(r"^packages:\s*\[(.*)\]\s*$", fragment.read_text(), re.M)
     for name in [p.strip() for p in (match.group(1).split(",") if match else []) if p.strip()]:
         if name not in pinned and name != "luma-messages-bridges":

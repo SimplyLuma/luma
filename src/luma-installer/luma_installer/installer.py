@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import asdict, replace
 from pathlib import Path
 import subprocess
@@ -17,11 +18,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 from luma_appkit import (AppWindow, Command, CommandGroup, CommandRegistry,
                         Menu, Toast, apply_type, icons)
 from luma_appkit.lumaui import mobile_form_factor
-from .errors import InstallerError
+from .errors import InstallerError, plain
 from .inspectors import architecture_is_compatible, architecture_mismatch_message, inspect_package
 from .progress import Transaction, Progress, Cancelled, current
 from .safety import cleanup_abandoned_user_transactions
-from . import workflow
+from . import running_app, workflow
 from .removal import apply_view, display_name, removal_view, unavailable_view
 from .valet_permissions import network_declared
 from .valet_access import Access
@@ -54,8 +55,16 @@ def valet_menu(window, extra=()):
 
 
 class InstallerWindow(AppWindow):
-    def __init__(self, application, path=None, remove_id=None, error=None, review_key=None):
-        self.path = path
+    #: A second click meant for the file before must not answer for the one that has just appeared.
+    NEW_FILE_SECONDS = .7
+
+    def __init__(self, application, path=None, remove_id=None, error=None, review_key=None, install=()):
+        #: Files dropped on Applications: asked about one after the other in this window,
+        #: and installed only, never started. Empty for a file that was opened.
+        self.install = tuple(install)
+        self.install_at = 0
+        self.appeared = 0.0
+        self.path = path = self.install[0] if self.install else path
         #: A command-line install's review (valet_review): the sheet after the fact.
         self.review_key = review_key
         self.review_plan = None
@@ -65,6 +74,7 @@ class InstallerWindow(AppWindow):
         self.record = None
         self.removing = remove_id is not None
         self.remove_id = remove_id
+        self.running = ''  # what the question says about an application that runs: running_app.question
         self.closes_only = False
         self.busy = False
         self.inspecting = True
@@ -112,7 +122,7 @@ class InstallerWindow(AppWindow):
         phase = self.card.phase_label
         phase.set_single_line_mode(False); phase.set_ellipsize(Pango.EllipsizeMode.NONE)
         phase.set_wrap(True); phase.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        phase.set_justify(Gtk.Justification.CENTER); phase.set_max_width_chars(44)
+        phase.set_justify(Gtk.Justification.LEFT); phase.set_max_width_chars(44)
         phase.set_size_request(-1, -1)
         self.drawer_contents = self.card.advanced_contents
         self.set_body(self.card)
@@ -126,11 +136,7 @@ class InstallerWindow(AppWindow):
         self.add_controller(keys)
         self.card.name.set_label('Reading application…')
         if remove_id: self.show_identity(remove_id)
-        self.card.file_label.set_label(path.name if path else '')
-        self.card.set_phase('ready', 'Uninstall' if self.removing else 'Done' if review_key else 'Install',
-                            'Reading application…')
-        self.card.primary.set_sensitive(False)
-        self.card.advanced.set_sensitive(False)
+        self.show_reading()
         if error:
             self.failed(error)
         else:
@@ -158,7 +164,7 @@ class InstallerWindow(AppWindow):
 
     def removal_view(self, reset_keep=False):
         keep = True if reset_keep else self.card.keep.get_active()
-        return removal_view(self.record, self.report.title, keep)
+        return removal_view(self.record, self.report.title, keep, self.running)
 
     def keep_changed(self, *_args):
         if self.removing and self.report is not None and not (self.busy or self.inspecting or self.done):
@@ -173,10 +179,64 @@ class InstallerWindow(AppWindow):
         return False
 
     def close_requested(self, *_args):
+        self.install = self.install[:self.install_at + 1]  # closing ends it: nothing further is asked
         if self.busy:
             self.secondary_clicked(None)
             return True
         return False
+
+    @property
+    def more_to_install(self):
+        return self.install_at + 1 < len(self.install)
+
+    def place_in_line(self, text=''):
+        """`text`, after which of the dropped files this is ("2 of 5")."""
+        if len(self.install) < 2: return text
+        return ' · '.join(filter(None, (f'{self.install_at + 1} of {len(self.install)}', text)))
+
+    def just_appeared(self):
+        return self.install_at > 0 and time.monotonic() - self.appeared < self.NEW_FILE_SECONDS
+
+    def next_install(self):
+        """Read the next dropped file into this window, or close it after the last."""
+        if not self.more_to_install:
+            self.close()
+            return
+        self.install_at += 1
+        self.appeared = time.monotonic()
+        self.path = self.install[self.install_at]
+        self.report = self.record = None
+        self.eligible = self.done = False
+        self.inspecting = True
+        self.card.advanced.set_active(False)
+        self.card.phase_label.remove_css_class('error')
+        self.card.set_stamp(None)
+        self.card.set_access(None)
+        self.card.set_permissions([])
+        self.card.set_facts([])
+        self.card.set_subtitle(self.place_in_line())
+        self.card.name.set_label('Reading application…')
+        self.card.name.set_tooltip_text(None)
+        self.card.set_icon('application-x-executable')
+        self.show_reading()
+        self._start_inspection(None)
+
+    def show_reading(self):
+        self.card.file_label.set_label(self.path.name if self.path else '')
+        self.card.set_phase('ready', 'Uninstall' if self.removing else 'Done' if self.review_key else 'Install',
+                            'Reading application…')
+        self.card.primary.set_sensitive(False)
+        self.card.advanced.set_sensitive(False)
+        self.offer_next()
+
+    def offer_next(self):
+        """With more files waiting, the buttons lead to the next one instead of out of the window."""
+        if self.busy or not self.more_to_install: return
+        if self.done:
+            self.card.set_primary('Next')
+            self.card.secondary.set_visible(False)
+        else:
+            self.card.secondary.set_label('Skip')
 
     def inspect_worker(self, remove_id, generation):
         try:
@@ -190,11 +250,13 @@ class InstallerWindow(AppWindow):
                 return
             if remove_id:
                 report, record = workflow.installed_report(remove_id)
+                self.running = running_app.question(record, report.title)
             else:
                 report, record = inspect_package(self.path), None
             GLib.idle_add(self.inspected, report, record, generation)
         except Exception as error:
-            GLib.idle_add(self.failed_inspection, str(error), generation)
+            message = plain(error, display_name(remove_id), 'remove') if remove_id else str(error)
+            GLib.idle_add(self.failed_inspection, message, generation)
 
     def failed_inspection(self, message, generation):
         if generation == self._inspect_generation:
@@ -205,12 +267,13 @@ class InstallerWindow(AppWindow):
         if generation is not None and generation != self._inspect_generation:
             return False
         self.inspecting = False
+        self.appeared = time.monotonic()
         self.report, self.record = report, record
         self.eligible = architecture_is_compatible(report) or self.removing
         self.card.name.set_label(report.title)
         self.card.name.set_tooltip_text(report.title)
         # Missing metadata is not replaced with invented publisher/version facts.
-        self.card.set_subtitle(report.summary, report.publisher if report.publisher != 'Not declared' else '',
+        self.card.set_subtitle(self.place_in_line(report.summary), report.publisher if report.publisher != 'Not declared' else '',
                                verified=report.verified)
         self.card.set_icon(report.icon)
         self.card.set_lit_name(report.title)
@@ -255,8 +318,8 @@ class InstallerWindow(AppWindow):
             self.card.keep.set_tooltip_text('snapd retains an automatic snapshot according to system policy.')
         else: self.card.keep.set_tooltip_text(None)
         protected = self.removing and record is not None and not record.get('removable', True)
-        verb = 'Uninstall' if self.removing else 'Review' if self.review_key else 'Open' if report.kind == 'appimage' else 'Install'
-        self.set_title(report.title if protected else verb + ' · ' + report.title)
+        verb = 'Uninstall' if self.removing else 'Review' if self.review_key else self.install_verb()
+        self.set_title(self.place_in_line(report.title if protected else verb + ' · ' + report.title))
         self.populate_facts()
         if not self.eligible:
             return self.failed(architecture_mismatch_message(report))
@@ -266,9 +329,13 @@ class InstallerWindow(AppWindow):
             self.eligible = False
             return self.failed(report.title + ' can’t be installed yet. ' + unavailable)
         self.ready()
-        if not self.removing and not self.review_key and report.kind == 'appimage':
+        if not self.removing and not self.review_key and not self.install and report.kind == 'appimage':
             self.run_appimage()
         return False
+
+    def install_verb(self):
+        # An AppImage that was opened runs; one dropped on Applications is asked about and added.
+        return 'Open' if self.report.kind == 'appimage' and not self.install else 'Install'
 
     def run_appimage(self):
         """Double-clicking an AppImage runs it, executable bit or not.
@@ -325,12 +392,13 @@ class InstallerWindow(AppWindow):
             self.card.primary.set_sensitive(True)
         else:
             advice = '\n'.join(self.report.warnings) if self.report and self.report.kind == 'android' else ''
-            verb = 'Open' if self.report and self.report.kind == 'appimage' else 'Install'
+            verb = self.install_verb() if self.report else 'Install'
             if advice:
                 self.card.set_phase('ready', verb, message or advice, warning=True)
             else:
                 self.card.set_phase('ready', verb, message)
             self.card.primary.set_sensitive(self.report is not None and self.eligible)
+        self.offer_next()
         self.update_foot()
 
     def update_foot(self):
@@ -463,12 +531,14 @@ class InstallerWindow(AppWindow):
 
     def primary_clicked(self, *_args):
         if self.busy or self.inspecting: return
+        if not self.done and self.just_appeared(): return
         if self.review_key:
             self.finish_review(); return
         if self.closes_only:
             self.close(); return
         if self.done:
-            if (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
+            if self.more_to_install: self.next_install()
+            elif (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
                     or (self.record or {}).get('command_only')): self.return_home()
             elif self.record:
                 self.open_record()
@@ -496,6 +566,8 @@ class InstallerWindow(AppWindow):
         token = current.set(self.transaction)
         try:
             if self.removing:
+                running_app.close(self.record, self.report.title)
+                self.running = ''
                 result = workflow.remove(self.record, keep)
             else:
                 if self.card.access is not None:
@@ -504,10 +576,16 @@ class InstallerWindow(AppWindow):
                 result = workflow.install(self.report)
             GLib.idle_add(self.completed, result)
         except Cancelled:
-            GLib.idle_add(self.ready, 'Cancelled')
+            GLib.idle_add(self.cancelled)
         except Exception as error:
-            GLib.idle_add(self.failed, str(error))
+            print('valet:', error, file=sys.stderr)  # the tool's own words, for the journal
+            GLib.idle_add(self.failed, plain(error, self.report.title, 'remove' if self.removing else 'install'))
         finally: current.reset(token)
+
+    def cancelled(self):
+        self.ready('Cancelled')
+        if self.more_to_install: self.next_install()
+        return False
 
     def progress(self, event):
         # Only measured work fills the line; a stage marker does not pretend to.
@@ -547,6 +625,7 @@ class InstallerWindow(AppWindow):
             line = 'Restart to finish this system change.'
             self.card.name.set_label(self.report.title)
         self.card.set_phase('done', label, line, 1, removing=self.removing)
+        self.offer_next()
         self.update_foot()
         if not self.removing:
             self.card.set_stamp('Installed today, ' + datetime.now().strftime('%H:%M'))
@@ -680,9 +759,12 @@ class InstallerWindow(AppWindow):
             if self.transaction and self.transaction.cancel():
                 self.card.phase_label.set_label('Cancelling…')
                 self.card.secondary.set_sensitive(False)
-        elif not self.busy: self.return_home()
+        elif self.done or not self.just_appeared(): self.return_home()
 
     def return_home(self):
+        if len(self.install) > 1:
+            self.next_install()
+            return
         ChooserWindow(self.get_application()).present()
         self.close()
 
@@ -708,7 +790,7 @@ class InstallerWindow(AppWindow):
         self.inspecting = False
         if self.report is None:
             self.card.name.set_label('Cannot read application')
-            self.card.set_subtitle('Choose a valid application package', '', verified=False)
+            self.card.set_subtitle(self.place_in_line('Choose a valid application package'), '', verified=False)
             self.card.set_permissions([])
         self.ready(message)
         self.card.phase_label.add_css_class('error')
@@ -1114,6 +1196,8 @@ class InstallerApplication(Adw.Application):
             InstallerWindow(self, remove_id=args[1]).present()
         elif len(args) == 2 and args[0] == "--review":
             InstallerWindow(self, review_key=args[1]).present()
+        elif len(args) >= 2 and args[0] == "--install":
+            InstallerWindow(self, install=[Path(value) for value in args[1:]]).present()
         elif len(args) == 1:
             file = command.create_file_for_arg(args[0])
             self.do_open([file], 1, "")
@@ -1186,6 +1270,8 @@ def main(argv=None):
         return InstallerApplication().run([sys.argv[0]])
     if len(values) == 2 and values[0] == '--inspect-json': return inspect_json(Path(values[1]))
     if len(values) == 2 and values[0] in ('--remove', '--review'): return InstallerApplication().run([sys.argv[0], *values])
+    if len(values) >= 2 and values[0] == '--install':
+        return InstallerApplication().run([sys.argv[0], '--install', *(str(Path(v).expanduser().absolute()) for v in values[1:])])
     if values[:1] == ['--restore'] and len(values) <= 2: return InstallerApplication().run([sys.argv[0], *values])
     if values == ['--gapplication-service']:
         # D-Bus activation for a notification's action: no window until an action asks for one.
@@ -1194,5 +1280,5 @@ def main(argv=None):
         return app.run([sys.argv[0], *values])
     if values in ([], ['--choose']): return InstallerApplication().run([sys.argv[0]])
     if len(values) != 1 or values[0].startswith('-'):
-        print('usage: luma-install [FILE | FOLDER] | --remove APP_ID | --review APP | --restore [APP_ID]', file=sys.stderr); return 2
+        print('usage: luma-install [FILE | FOLDER] | --install FILE… | --remove APP_ID | --review APP | --restore [APP_ID]', file=sys.stderr); return 2
     return InstallerApplication().run([sys.argv[0], str(Path(values[0]).expanduser().absolute())])

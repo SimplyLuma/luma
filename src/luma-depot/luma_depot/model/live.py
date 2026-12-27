@@ -261,6 +261,9 @@ class LiveStore(Store):
         from .catalogue_v1 import MediaCache
         self.media = MediaCache(on_ready=self.rebuild)
         self._load_listings()
+        self._elsewhere: set[str] = set()
+        if self.host_client is not None:
+            self.host_client.elsewhere = self._updating_elsewhere
         try:
             from ..system_updates import SystemUpdates
             self._system_seen = None
@@ -385,6 +388,15 @@ class LiveStore(Store):
         for follower in tuple(self._followers.get(app_id, ())):
             follower(work)
 
+    def _updating_elsewhere(self, running: dict[str, tuple[str, float]]) -> None:
+        """Updates started from the Dock or Filer: shown here as they run, and gone when they end."""
+        before, self._elsewhere = self._elsewhere, set(running) - set(self._cancellables)
+        for app_id in self._elsewhere:
+            state, fraction = running[app_id]
+            self.outside(app_id, Work("update", fraction, "Queued" if state == "queued" else "Updating"))
+        for app_id in before - self._elsewhere:
+            self.outside_ended(app_id)
+
     def outside_ended(self, app_id: str) -> None:
         if app_id in self._cancellables:
             return
@@ -462,6 +474,13 @@ class LiveStore(Store):
             self.installer.launch(item.id, Gio.AppLaunchContext())
         except Exception:  # noqa: BLE001 - gone, or its launcher is broken: say so
             failed(words)
+
+    def removal_question(self, item: Item, said: Callable[[str], None]) -> None:
+        ask = getattr(self.installer, "removal_question", None)
+        if ask is not None and item.kind == "app":
+            ask(item.id, said)
+        else:
+            said("")
 
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         if item.id in self.busy:

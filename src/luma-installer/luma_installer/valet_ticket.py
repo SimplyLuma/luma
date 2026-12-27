@@ -779,8 +779,7 @@ class ValetTicket(Gtk.Overlay):
         self.access_clamp.set_sensitive(not self.access_locked())
         self._phone_text = phone_text
         self._phone_action = phone_action
-        self.primary_label.set_label(action)
-        self.primary.update_property([Gtk.AccessibleProperty.LABEL], [action])
+        self.set_primary(action)
         self.primary.set_sensitive(phase != "working")
         self.primary.set_visible(phase != "working")
         self.primary.remove_css_class("danger")
@@ -821,6 +820,10 @@ class ValetTicket(Gtk.Overlay):
         self.set_fraction(fraction)
         self._update_layout()
         self._queue_phone()
+
+    def set_primary(self, action: str) -> None:
+        self.primary_label.set_label(action)
+        self.primary.update_property([Gtk.AccessibleProperty.LABEL], [action])
 
     def set_fraction(self, fraction: float | None) -> None:
         self.progress.set_fraction(0 if fraction is None else fraction)

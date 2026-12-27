@@ -1245,5 +1245,6 @@ class DepotTV:
         else:
             title, body, word = (f"Turn off {item.name}?", "Things go back exactly as they were.", "Turn off") \
                 if item.kind == "tweak" else (f"Stop using {item.name}?", "This TV goes back to its look before.", "Stop using")
-        TvMenu.confirm(self.focus, anchor, title, body, word,
-                       lambda: self.store.uninstall(item, self.world.here, self.done))
+        self.store.removal_question(item, lambda line: TvMenu.confirm(
+            self.focus, anchor, title, f"{line} {body}" if line else body, word,
+            lambda: self.store.uninstall(item, self.world.here, self.done)))

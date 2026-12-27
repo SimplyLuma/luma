@@ -275,3 +275,22 @@ result count and the initial folder load still updates on completion.
 `0165-filer-folder-count-in-place.patch` collects the changes of 200 ms and
 sets only the number, which the view's model knows without a walk; hidden
 files count only while they are shown.
+
+`0166-filer-application-drops.patch` lets the sidebar's Applications row take
+application files as the open Applications page does, and both take several
+(up to 64) when every file is one the installer knows. The type list stands
+once, in `nautilus-dnd.c`; `tests/unit/test_application_file_types.py` holds it
+to Valet's. Several files go to `RequestInstallFiles` on
+`org.projectluma.ApplicationInstaller2`, or to `RequestInstall` one at a time
+on a system without it. The Shell is asked under
+`org.gnome.Mutter.ServiceChannel`, the name on its connection the Flatpak may
+talk to; as `org.gnome.Shell` a sandboxed Filer's drags never reached the dock.
+`test-filer-application-drop` runs against a stand-in installer.
+
+`0167-filer-application-updates.patch`: in Applications, an application with an
+update waiting carries a disc with an arrow, a ring while the update runs, and
+its menu gets Update; Uninstall moves to the end and stands only for what Valet
+removes. `org.projectluma.ApplicationUpdates1` is asked after the folder is
+shown; without it nothing is marked. The mark is one widget
+(`nautilus-update-mark.c`). A reload of Applications keeps the files that are
+still there. `test-filer-application-updates` runs against a stand-in service.

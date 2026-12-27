@@ -249,6 +249,15 @@ if rpm -q viola-browser-stable >/dev/null 2>&1; then
   dconf update
 fi
 
+# A first-party app that is not installed has no launcher: the one in /usr
+# exists only while the app's Flatpak does.
+first_party_desktops=$(python3 "$src/scripts/os/lib/first_party_launchers.py") ||
+  fail 'the launchers of the first-party apps could not be composed'
+[ -n "$first_party_desktops" ] || fail 'no launcher of a first-party app was found'
+while IFS= read -r desktop; do
+  desktop-file-validate "$desktop" || fail "the launcher does not validate: $desktop"
+done <<<"$first_party_desktops"
+
 # Fedora never replaces Luma. Every package installed from the Luma pin list
 # (config/desktop/packages.txt) is recorded in /usr/share/luma/luma-owned-packages.txt
 # and excluded (excludepkgs) from every repository the image defines, so a
