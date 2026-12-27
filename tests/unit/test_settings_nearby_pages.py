@@ -27,9 +27,14 @@ class SettingsNearbyPages(unittest.TestCase):
 
     def test_polish_has_every_text(self):
         polish = dict(re.findall(r'^msgid "(.+)"\n(?:msgid_plural ".+"\n)?msgstr(?:\[0\])? "(.*)"$', self.polish, re.M))
-        patch = (PATCHES / "0191-lumaui-nearby-translatable.patch").read_text(encoding="utf-8")
-        added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
-        texts = {text for _first, _last, text, marked in check.c_strings(added) if marked}
+        template = (PATCHES / "po/luma-gnome-control-center.pot").read_text(encoding="utf-8")
+        texts = set()
+        for name in ("0191-lumaui-nearby-translatable.patch", "0192-settings-nearby-says-who-can-send.patch"):
+            patch = (PATCHES / name).read_text(encoding="utf-8")
+            added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
+            texts |= {text for _first, _last, text, marked in check.c_strings(added) if marked}
+        # What 0192 says in other words is gone from the template.
+        texts = {text for text in texts if f'msgid "{text}"' in template or text in GNOME}
         self.assertGreater(len(texts), 40)
         for text in texts - GNOME - {"%u devices"}:  # the plural of "%u device"
             with self.subTest(text=text):
@@ -37,11 +42,11 @@ class SettingsNearbyPages(unittest.TestCase):
 
     def test_the_device_is_named_in_whole_sentences(self):
         texts = {text for text, _marked in self.texts}
-        for sentence in ("Who can see this {}", "This {} can’t be seen",
-                         "They can find this {} when it’s set to Contacts or Everyone"):
-            for device in ("phone", "computer", "%s"):
+        for sentence in ("Who can see {}", "{} can’t be seen", "They can find {} when it’s set to Everyone"):
+            for device in ("this phone", "this computer", "%s"):
                 with self.subTest(sentence=sentence, device=device):
-                    self.assertIn(sentence.format(device), texts)
+                    text = sentence.format(device)
+                    self.assertIn(text[0].upper() + text[1:], texts)
 
 
 if __name__ == "__main__":

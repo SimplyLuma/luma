@@ -5536,10 +5536,6 @@ msgctxt "Computer"
 msgid "Type a name"
 msgstr "Wpisz nazwę"
 
-#: shell/cc-luma-live-nearby.c:53
-msgid "Downloads"
-msgstr "Pobrane"
-
 #: shell/cc-luma-live-nearby.c:224
 msgid "Couldn’t save the folder"
 msgstr "Nie udało się zapisać wyboru folderu"
@@ -5558,16 +5554,16 @@ msgid "Save received files to"
 msgstr "Folder na odebrane pliki"
 
 #: shell/cc-luma-view-nearby.c:112
-msgid "Send and receive files, links and text with devices around you."
+msgid "Share files, links and text nearby"
 msgstr "Wymiana plików, linków i tekstu w pobliżu"
 
 #: shell/cc-luma-view-nearby.c:115
 msgid "Who can see this phone"
 msgstr "Kto widzi ten telefon"
 
-#: shell/cc-luma-view-nearby.c:116
+#: shell/cc-luma-view-nearby.c:124
 #, c-format
-msgid "Who can see this %s"
+msgid "Who can see %s"
 msgstr "Kto widzi urządzenie %s"
 
 #: shell/cc-luma-view-nearby.c:117
@@ -5578,10 +5574,18 @@ msgstr "Kto widzi ten komputer"
 msgid "This phone can’t be seen"
 msgstr "Ten telefon jest niewidoczny"
 
-#: shell/cc-luma-view-nearby.c:119
+#: shell/cc-luma-view-nearby.c:127
 #, c-format
-msgid "This %s can’t be seen"
+msgid "%s can’t be seen"
 msgstr "Urządzenie %s jest niewidoczne"
+
+#: shell/cc-luma-view-nearby.c:126
+msgid "Nobody can send you anything"
+msgstr "Nikt nie może Ci nic wysłać"
+
+#: shell/cc-luma-view-nearby.c:130
+msgid "It can still be found with Beam. Change that in Displays, under Beam."
+msgstr "Nadal można je znaleźć przez Beam. Zmienisz to w sekcji Ekrany, na stronie Beam."
 
 #: shell/cc-luma-view-nearby.c:120
 msgid "This computer can’t be seen"
@@ -5600,17 +5604,17 @@ msgstr "Nikt"
 msgid "My devices"
 msgstr "Moje urządzenia"
 
-#: shell/cc-luma-view-nearby.c:125
-msgid "Only devices signed in to your Luma account"
-msgstr "Tylko urządzenia zalogowane na Twoje konto Luma"
+#: shell/cc-luma-view-nearby.c:133
+msgid "Only devices you saved as yours"
+msgstr "Tylko urządzenia zapisane jako Twoje"
 
 #: shell/cc-luma-view-nearby.c:126
 msgid "Contacts"
 msgstr "Kontakty"
 
-#: shell/cc-luma-view-nearby.c:126
-msgid "People in your contacts, and your devices"
-msgstr "Osoby z Twoich kontaktów i Twoje urządzenia"
+#: shell/cc-luma-view-nearby.c:134
+msgid "Only devices you saved, yours and other people’s"
+msgstr "Tylko zapisane urządzenia, Twoje i innych osób"
 
 #: shell/cc-luma-view-nearby.c:127
 msgid "Anyone nearby can ask to send you something, then it goes back"
@@ -5628,26 +5632,22 @@ msgstr "Odbieranie"
 msgid "Ask before receiving"
 msgstr "Pytaj przed odebraniem"
 
-#: shell/cc-luma-view-nearby.c:144
-msgid "From contacts. From everyone, it always asks."
-msgstr "Dotyczy kontaktów. Przy opcji „Wszyscy” pytanie pojawia się zawsze."
-
-#: shell/cc-luma-view-nearby.c:147
-msgid "Photos go to Photos, everything else here"
-msgstr "Zdjęcia trafiają do programu Zdjęcia, reszta tutaj"
-
 #: shell/cc-luma-view-nearby.c:152
-msgid "They can find this phone when it’s set to Contacts or Everyone"
-msgstr "Znajdą ten telefon, gdy wybierzesz „Kontakty” lub „Wszyscy”"
+msgid "From contacts. Your own devices never ask, strangers always do."
+msgstr "Dotyczy kontaktów. Twoje urządzenia nigdy nie pytają, obce zawsze."
 
-#: shell/cc-luma-view-nearby.c:153
+#: shell/cc-luma-view-nearby.c:162
+msgid "They can find this phone when it’s set to Everyone"
+msgstr "Znajdą ten telefon, gdy wybierzesz „Wszyscy”"
+
+#: shell/cc-luma-view-nearby.c:163
 #, c-format
-msgid "They can find this %s when it’s set to Contacts or Everyone"
-msgstr "Znajdą urządzenie %s, gdy wybierzesz „Kontakty” lub „Wszyscy”"
+msgid "They can find %s when it’s set to Everyone"
+msgstr "Znajdą urządzenie %s, gdy wybierzesz „Wszyscy”"
 
-#: shell/cc-luma-view-nearby.c:154
-msgid "They can find this computer when it’s set to Contacts or Everyone"
-msgstr "Znajdą ten komputer, gdy wybierzesz „Kontakty” lub „Wszyscy”"
+#: shell/cc-luma-view-nearby.c:164
+msgid "They can find this computer when it’s set to Everyone"
+msgstr "Znajdą ten komputer, gdy wybierzesz „Wszyscy”"
 
 #: shell/cc-luma-view-nearby.c:156
 msgid "Phones and computers that aren’t Luma"
@@ -5665,9 +5665,25 @@ msgstr "Działa z niektórymi kartami Wi‑Fi i tylko przy opcji „Wszyscy”"
 msgid "Devices you saved"
 msgstr "Zapisane urządzenia"
 
+#: shell/cc-luma-view-nearby.c:177
+msgid "Yours. What it sends comes in without asking."
+msgstr "Twoje. To, co wyśle, odbierasz bez pytania."
+
+#: shell/cc-luma-view-nearby.c:178
+msgid "Another person’s"
+msgstr "Innej osoby"
+
 #: shell/cc-luma-view-nearby.c:167
 msgid "Saved with a code"
 msgstr "Zapisano za pomocą kodu"
+
+#: shell/cc-luma-view-nearby.c:184
+msgid "No saved devices"
+msgstr "Brak zapisanych urządzeń"
+
+#: shell/cc-luma-view-nearby.c:184
+msgid "For now, others can send you something only with Everyone"
+msgstr "Na razie inni mogą Ci coś wysłać tylko przy opcji „Wszyscy”"
 
 #: shell/cc-luma-view-nearby.c:185
 msgid "On the other device, open Nearby and type this code."
@@ -5693,9 +5709,13 @@ msgstr[2] "%u urządzeń"
 msgid "Blocked"
 msgstr "Zablokowane"
 
-#: shell/cc-luma-view-nearby.c:199
-msgid "They can’t see this device or send it anything."
-msgstr "Nie widzą Cię i nie mogą Ci nic wysłać."
+#: shell/cc-luma-view-nearby.c:216
+msgid "They can’t send anything to this device."
+msgstr "Nie mogą nic wysłać na to urządzenie."
+
+#: shell/cc-luma-view-nearby.c:32
+msgid "Unnamed device"
+msgstr "Urządzenie bez nazwy"
 
 #: shell/cc-luma-view-nearby.c:207
 msgid "Unblock"

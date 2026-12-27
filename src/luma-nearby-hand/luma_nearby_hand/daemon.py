@@ -407,9 +407,10 @@ class Host:
         self.state = State(state_dir, form_factor or detect_form_factor())
         if form_factor or fresh:
             self.state.d["kind"] = self.state.form_factor
-        if fresh:
-            self.state.d["name"] = os.environ.get("LUMA_NEARBY_NAME") or pretty_name()
-            self.state.save()
+        # Others see the computer's name of today, not the one it had when Nearby first started.
+        self.state.d["name"] = os.environ.get("LUMA_NEARBY_NAME") or pretty_name()
+        self.state.save()
+        self.state.on_trust = lambda: GLib.idle_add(self._trusted_changed)
         self.ident = Identity(state_dir)
         self.transport = TlsTransport(self.ident, port)
         self.receiver = Receiver(self.state, self.transport, self._ask, notify=lambda t, b: None, dest=dest,
@@ -663,6 +664,22 @@ class Host:
             self.state.d["ask_first"] = bool(on)
             self.state.save()
         self.sync_props()
+
+    def _trusted_changed(self):
+        self.emit("TrustedChanged", GLib.Variant.new_tuple())
+        self._recompute()
+        return False
+
+    def m_GetTrusted(self, sender):
+        return GLib.Variant("(aa{sv})", ([{k: _s(v) for k, v in d.items()} for d in self.state.trusted()],))
+
+    def m_Forget(self, sender, peer_id):
+        if not self.state.forget(peer_id):
+            raise LookupError(f"no saved device {peer_id!r}")
+
+    def m_Unblock(self, sender, peer_id):
+        if not self.state.unblock(peer_id):
+            raise LookupError(f"no blocked device {peer_id!r}")
 
     def m_StartDiscovery(self, sender):
         self.holds[sender] = self.holds.get(sender, 0) + 1

@@ -28,6 +28,9 @@ SHELL = {
                 "GetPeers": ("", "aa{sv}"), "Send": ("saa{sv}", "s"), "EnterCode": ("sss", "")},
     "signals": {"PeersChanged": "aa{sv}", "OfferReceived": "a{sv}", "Progress": "stt", "Finished": "ssa{sv}"},
 }
+# What Settings › Nearby (gnome-control-center, cc-luma-live-nearby.c) calls besides.
+SHELL["methods"].update({"GetTrusted": ("", "aa{sv}"), "Forget": ("s", ""), "Unblock": ("s", "")})
+SHELL["signals"]["TrustedChanged"] = ""
 
 FAKE_BRIDGE = r'''#!/usr/bin/env python3
 import json, sys, os
@@ -167,6 +170,36 @@ def test_reach_ask_first_and_code(pair):
     assert len(code) == 6 and code.isdigit()
     with pytest.raises(GLib.Error, match="InvalidArgs"):
         a.call("SetReach", GLib.Variant("(s)", ("planet",)))
+
+
+def test_saved_and_blocked_devices(pair):
+    a, b = pair
+    code = a.call("ShowCode")[0]
+    b.call("StartDiscovery")
+    alpha = b.wait("PeersChanged", lambda args: any(p["name"] == "alpha" for p in args[0]))[0]
+    alpha = next(p for p in alpha if p["name"] == "alpha")
+    b.call("EnterCode", GLib.Variant("(sss)", (alpha["id"], code, "device")))
+    a.wait("TrustedChanged")
+    [bravo] = a.call("GetTrusted")[0]
+    assert (bravo["name"], bravo["kind"], bravo["trust"]) == ("bravo", "computer", "my-device")
+    a.call("Forget", GLib.Variant("(s)", (bravo["id"],)))
+    a.wait("TrustedChanged")
+    assert a.call("GetTrusted")[0] == []
+    for method in ("Forget", "Unblock"):
+        with pytest.raises(GLib.Error, match="NotFound"):
+            a.call(method, GLib.Variant("(s)", (bravo["id"],)))
+
+    # Block on the receive card: listed by name, and taken off the list again.
+    a.call("SetReach", GLib.Variant("(s)", ("everyone",)))
+    tid = b.call("Send", GLib.Variant("(saa{sv})", (alpha["id"], [{"text": GLib.Variant("s", "hello")}])))[0]
+    offer = a.wait("OfferReceived", lambda args: args[0]["peer"]["name"] == "bravo")[0]
+    a.call("Answer", GLib.Variant("(ss)", (offer["id"], "block")))
+    assert b.wait("Finished", lambda args: args[0] == tid)[1] == "declined"
+    a.wait("TrustedChanged")
+    assert [(d["name"], d["trust"]) for d in a.call("GetTrusted")[0]] == [("bravo", "blocked")]
+    a.call("Unblock", GLib.Variant("(s)", (bravo["id"],)))
+    assert a.call("GetTrusted")[0] == []
+    b.call("StopDiscovery")
 
 
 def test_send_accept_decline_and_bridges(pair, tmp_path):
