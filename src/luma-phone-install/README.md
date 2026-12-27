@@ -4,8 +4,11 @@ Installs Luma on a phone that is connected with a USB cable: plug in, click, don
 
 | Folder | What |
 |---|---|
-| `core` | The engine: safety list, fastboot, recipe, signatures, states, sentences. No I/O. |
-| `native` | `luma-phone-install`: USB through nusb, downloads through ureq. `--json` for Imager. |
+| `wire` | Fastboot's packets on one USB connection. Knows no command that changes a phone. |
+| `usb` | That connection through the operating system (nusb). |
+| `check` | `luma-phone-check`: a first look at a real phone. Starts the helper from memory, asks it, restarts. Can't write. |
+| `core` | The engine: safety list, commands, recipe, signatures, states, sentences. No I/O. |
+| `native` | `luma-phone-install`: downloads through ureq. `--json` for Imager. |
 | `web` | The same engine as WebAssembly; `page/host.js` does WebUSB and downloads. `page/index.html` is a bare test page, `page/demo` shows every state by name. |
 | `publish` | `luma-phone-publish`: cuts an image into signed pieces, turns recipes into catalogue entries. |
 | `recipes` | One per phone. |
@@ -18,6 +21,18 @@ The computer speaks fastboot to the maker's bootloader, unlocks it, and starts L
 
 The engine keeps no script. Each turn asks the phone what it is and what it already has, and does the next thing, so a pulled cable, a restart or a closed page need no path of their own.
 
+## A first look
+
+    luma-phone-check FOLDER
+
+FOLDER holds the helper image, and no release, server or key is needed. The phone's bootloader has to be unlocked already: the program doesn't unlock one, because that erases the phone. A phone that runs Luma or anything else keeps it; the last step is an ordinary restart. The report (screen, and `report.txt` with the helper's log) has no serial number, IMEI or address in it.
+
+It can't write or unlock by construction: its whole list of commands is `check/src/ask.rs`, it isn't built with `core`, where the commands that write are, and it starts only the image whose digest stands in `check/helpers.txt`. `check/tests/writes_nothing.rs` looks at the list, at what it's built from, at the finished program, and at a pretend phone while something goes wrong at each of its moments. A new helper image needs a new line in `helpers.txt`.
+
+## macOS
+
+Builds with Rust for the Mac's own processor (`cargo build --release -p luma-phone-check -p luma-phone-install-native`); on an Apple silicon Mac the toolchain has to be the `aarch64` one. One file each, nothing to install, no administrator. macOS has no driver for a fastboot interface, so claiming it needs no permission; a laptop asks once whether the accessory may connect. Keep the Mac awake for an installation: `caffeinate -i luma-phone-install`. The programs and the pretend phone are tested on macOS 27; USB with a real phone isn't.
+
 ## Safety
 
 - `core/src/family.rs` is the only place that says what may be written. A `flash` command takes a `Writable`, and only that file makes one. There is no `erase`, no partition table and no lock command to send.
@@ -29,11 +44,24 @@ The engine keeps no script. Each turn asks the phone what it is and what it alre
 
 On the Pixel 9 the computer writes no partition at all. The helper writes `userdata`; the installed Luma writes the boot slots during its first start and reports over the cable.
 
+### Who could do what
+
+| Who | Can | Can't |
+|---|---|---|
+| Another web page | ask the browser for the phone, like this one. If the person picks it, that page can do what fastboot can; an unlock still has to be confirmed on the phone. While the helper runs it could send its own image, because the helper checks digests, not signatures | reach the phone without the person choosing it, or while this page has it open |
+| Somebody who controls the download server | keep an installation from working, or offer an older signed catalogue to a computer that never saw a newer one, down to the date built into the installer | change a byte that gets installed; go below `min_build` of a catalogue |
+| A malicious phone or USB device | end the installation, or claim to be another phone and get public files | fill the memory (packets, lines and logs are limited), write into the terminal or the page (its text is reduced to printable ASCII; a page has to set it as text, not as HTML) |
+| Somebody with the phone in their hand, afterwards | what an unlocked bootloader allows: start their own system, read what isn't encrypted | |
+
+The page people get needs, from its server: `frame-ancestors 'none'` (nobody else may put it under their buttons), `script-src 'self' 'wasm-unsafe-eval'`, `connect-src` with the catalogue's host, `Permissions-Policy: usb=(self)`, and no address parameter that starts or confirms anything. `page/index.html` here has such parameters for the tests; it only runs with a test build, which sees no real phone.
+
 ## Recipe
 
 `phones[].install` in Imager's catalogue, version 1: `schema/install-recipe.schema.json`. The sources are `recipes/*.toml`; `luma-phone-publish recipes` adds digests, sizes and addresses from the release's files. Only `state = "ready"` runs, and only while the catalogue calls the phone `available`. `draft` is written down and never runs. `testing` is complete, but no real phone has been installed with it yet: only the native program runs it, with `--developer`. The web page has no such switch; it isn't compiled in.
 
 `needs.releases` lists the Android versions the helper knows, each with the bootloader and the radio of the same release (`android-info.txt` in the maker's factory image). A new version is an entry here and a file in the helper; tests/joined compares them.
+
+`needs.later` lets in later monthly releases without an entry: by the date in Android's build number, and before the unlock by the numbers of the bootloader and the radio. The helper then decides by the maker's signature and by the files themselves, before anything is erased. On a locked phone the unlock comes first and erases it, so the question says that this version hasn't been tried. `needs.bad` names releases that turned out not to work, and counts more than anything else. Without `later` only the listed ones run.
 
 An old image is signed just as well as a new one. `luma-phone-publish recipes` therefore writes the build of every list it finds in DIR into the recipe as `min_build`, and installers take nothing older.
 
@@ -96,7 +124,7 @@ A phone at USB 2 takes about 40 MB/s, so either language is fast enough. Rust gi
 - Two Android versions can share bootloader and radio. Then only Android itself knows which one it is; the last question names the build number to look for. The helper would find out after the unlock.
 - Whether a Pixel 9 answers `battery-soc-ok`, `battery-voltage` and `version-baseband` isn't proven. Without the last one the installation stops before the unlock.
 - WebUSB shows a page only the phones it was allowed to use, so a second phone is noticed there only if it was allowed too.
-- Not tried: a real phone, Windows and its USB driver, macOS, ARM Linux.
+- Not tried: a real phone, Windows and its USB driver, real USB on macOS, ARM Linux.
 
 ## Third-party code
 

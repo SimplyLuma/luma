@@ -302,9 +302,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "luma-phone-check"
+version = "0.1.0"
+dependencies = [
+ "luma-phone-usb",
+ "luma-phone-wire",
+ "luma-pretend-phone",
+ "pollster",
+ "sha2",
+]
+
+[[package]]
 name = "luma-phone-install"
 version = "0.1.0"
 dependencies = [
+ "luma-phone-wire",
  "minisign-verify",
  "serde",
  "serde_json",
@@ -315,8 +327,8 @@ name = "luma-phone-install-native"
 version = "0.1.0"
 dependencies = [
  "luma-phone-install",
+ "luma-phone-usb",
  "luma-pretend-phone",
- "nusb",
  "pollster",
  "rustls",
  "serde",
@@ -351,11 +363,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "luma-phone-usb"
+version = "0.1.0"
+dependencies = [
+ "luma-phone-wire",
+ "nusb",
+]
+
+[[package]]
+name = "luma-phone-wire"
+version = "0.1.0"
+
+[[package]]
 name = "luma-pretend-phone"
 version = "0.1.0"
 dependencies = [
  "luma-phone-install",
  "luma-phone-publish",
+ "luma-phone-wire",
  "ruzstd",
  "serde_json",
  "sha2",

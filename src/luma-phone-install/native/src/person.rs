@@ -87,6 +87,8 @@ impl Person for Terminal {
             return true;
         }
         let answers = self.answers.lock().expect("answers");
+        // Whatever was typed before the question isn't its answer.
+        while answers.try_recv().is_ok() {}
         loop {
             match answers.recv_timeout(Duration::from_millis(200)) {
                 Ok(a) => return a,

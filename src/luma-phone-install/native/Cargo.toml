@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 # Test keys, drafts and the pretend phone. In such a build the USB side only
 # sees phones whose serial number starts with PRETEND.
-testing = ["luma-phone-install/testing", "dep:luma-pretend-phone", "luma-pretend-phone/contract"]
+testing = ["luma-phone-install/testing", "luma-phone-usb/testing", "dep:luma-pretend-phone", "luma-pretend-phone/contract", "luma-pretend-phone/cable"]
 
 [[bin]]
 name = "luma-phone-install"
@@ -17,8 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 luma-phone-install = { workspace = true, features = ["developer"] }
+luma-phone-usb.workspace = true
 luma-pretend-phone = { workspace = true, optional = true }
-nusb = "0.2"
 pollster = "0.4"
 serde.workspace = true
 serde_json.workspace = true

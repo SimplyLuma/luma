@@ -217,6 +217,48 @@ fn bootloader_and_radio_belong_together() {
     ends(&r, &Bench::new(&r, p), Expect { problem: Problem::AndroidVersion { has: String::new() }, phone: Condition::Untouched });
 }
 
+/// A monthly Android after the listed ones: taken when the bootloader's numbers
+/// lie in the recipe's range, with a word about it before the unlock. Outside of
+/// it, or known to be bad: refused before the unlock.
+#[test]
+fn a_later_android_version() {
+    let r = release();
+    let phone = |android: &str, bootloader: &'static str, radio: &'static str| {
+        let mut p = pixel();
+        (p.make.android, p.make.bootloader, p.make.radio) = (android.into(), bootloader, radio);
+        p
+    };
+    let (boot, radio) = ("ripcurrentpro-17.0-16600000", "g5400c-261010-261111-B-16700000");
+    let later = "17 CP4A.270105.003.A1";
+    let b = Bench::new(&r, phone(later, boot, radio));
+    installs(&r, &b);
+    let untouched = |p: Phone, problem: Problem| ends(&r, &Bench::new(&r, p), Expect { problem, phone: Condition::Untouched });
+    let pair = || Problem::BootloaderVersion { has: String::new() };
+    for (boot, radio) in [
+        ("ripcurrentpro-17.0-16433846", radio),
+        ("ripcurrentpro-17.0-17000000", radio),
+        ("ripcurrentpro-17.1-16600000", radio),
+        ("ripcurrentpro-17.0-+16600000", radio),
+        (boot, "g5400c-270301-270302-B-17000001"),
+        (boot, "g5400d-261010-261111-B-16700000"),
+        (boot, ""),
+    ] {
+        untouched(phone(later, boot, radio), pair());
+    }
+    // The bootloader fits and Android doesn't: said before the erase at least.
+    let android = || Problem::AndroidVersion { has: String::new() };
+    for other in ["17 CP5A.270401.001", "17 CP4A.270305.001", "17 CP4A.261204.001", "17 CP4A.27010.001"] {
+        untouched(phone(other, boot, radio).unlocked(), android());
+    }
+    let r = Release::new(IMAGE, PIECE, |r| {
+        let mut bad = r.needs.releases[0].clone();
+        (bad.android, bad.bootloader, bad.radio) = ("17 CP4A.270105.003.A1".into(), Some("ripcurrentpro-17.0-16600000".into()), Some("g5400c-261010-261111-B-16700000".into()));
+        r.needs.bad.push(bad);
+    });
+    ends(&r, &Bench::new(&r, phone(later, boot, radio)), Expect { problem: pair(), phone: Condition::Untouched });
+    ends(&r, &Bench::new(&r, phone(later, "ripcurrentpro-17.0-16600001", radio).unlocked()), Expect { problem: android(), phone: Condition::Untouched });
+}
+
 /// Where the bootloader keeps quiet about the battery, the person is asked, and
 /// only where the unlock would erase something.
 #[test]
@@ -575,6 +617,9 @@ fn a_changed_server() {
     let mut o = r.options();
     o.newest_catalogue = Some("2026-12-27T00:00:00Z".into());
     let Outcome::Ended { problem: Problem::CatalogueOld, phone_is: PhoneIs::Untouched, .. } = b.run(o) else { panic!() };
+    // The same on a computer that never saw a newer one.
+    let old = Release::with(IMAGE, PIECE, "available", "2026-12-25T23:59:59Z", |_| ());
+    ends(&old, &Bench::new(&old, pixel()), Expect { problem: Problem::CatalogueOld, phone: Condition::Untouched });
 }
 
 #[test]
@@ -627,6 +672,8 @@ fn a_recipe_cannot_widen_the_list() {
         ("no digest", |r| r.files.get_mut("boot").unwrap().sha256 = "00".into()),
         ("missing file", |r| r.first_start_file = Some("nothing".into())),
         ("no Android version", |r| r.needs.releases.clear()),
+        ("a range without an end", |r| r.needs.later.as_mut().expect("later").radio.until = 0),
+        ("a range of everything", |r| r.needs.later.as_mut().expect("later").bootloader.starts = String::new()),
         ("a version without its radio", |r| r.needs.releases[0].radio = None),
     ];
     for (name, change) in changes {

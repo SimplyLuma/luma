@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "publish", "pretend", "native", "gadget", "web"]
+members = ["wire", "usb", "check", "core", "publish", "pretend", "native", "gadget", "web"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,8 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+luma-phone-wire = { path = "wire" }
+luma-phone-usb = { path = "usb" }
 luma-phone-install = { path = "core" }
 luma-pretend-phone = { path = "pretend" }
 luma-phone-publish = { path = "publish" }

@@ -3,6 +3,8 @@
 //! (contract version 1), and misbehaves on request.
 
 pub mod auto;
+#[cfg(feature = "cable")]
+pub mod cable;
 #[cfg(feature = "bench")]
 pub mod bench;
 #[cfg(feature = "contract")]

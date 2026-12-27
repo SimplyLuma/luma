@@ -137,7 +137,9 @@ impl Question {
         }
     }
 
-    pub fn erase(plan: &Plan, locked: bool) -> Question {
+    /// `unlisted`: the phone's bootloader is of a later version than the ones
+    /// Luma was tried with. Whether that one fits shows only after the unlock.
+    pub fn erase(plan: &Plan, locked: bool, unlisted: bool) -> Question {
         let what = match (plan.recipe.target, locked) {
             (Target::Userdata, _) => "This erases everything on the phone: photos, messages, apps and accounts.",
             (Target::Sdcard, true) => "This erases the memory card in the phone. Unlocking also erases the phone itself: photos, messages, apps and accounts.",
@@ -146,11 +148,15 @@ impl Question {
         Question {
             key: "erase",
             title: format!("Install Luma on {}?", plan.name),
-            text: format!("{what} It can't be undone.{} Keep the phone plugged in until it's finished.{}", if locked {
+            text: format!("{what} It can't be undone.{}{} Keep the phone plugged in until it's finished.{}", if locked {
                 // The bootloader's version fits; only Android knows its own.
                 builds(plan).map(|b| format!(" Before you go on, check Settings, About phone: the build number must be {b}.")).unwrap_or_default()
             } else {
                 String::new()
+            }, if locked && unlisted {
+                " Luma hasn't been tried with this phone's version yet. If it turns out not to fit, the phone is erased and starts Android as if new."
+            } else {
+                ""
             }, if plan.family.first_start_reports {
                 " If it ever asks for a factory reset, don't tap it. Plug it back in."
             } else {
@@ -293,8 +299,10 @@ fn builds(plan: &Plan) -> Option<String> {
     if plan.recipe.needs.no_pairs() {
         return None;
     }
-    let b: Vec<&str> = plan.recipe.needs.releases.iter().map(|r| r.android.split_once(' ').map_or(r.android.as_str(), |(_, b)| b)).collect();
-    Some(b.join(" or "))
+    let build = |android: &str| android.split_once(' ').map_or(android, |(_, b)| b).trim_end_matches('.').to_string();
+    let mut all: Vec<String> = plan.recipe.needs.releases.iter().map(|r| build(&r.android)).collect();
+    all.extend(plan.recipe.needs.later.as_ref().map(|l| format!("a later one that starts with {}", build(&l.android.starts))));
+    Some(all.join(" or "))
 }
 
 fn update(plan: Option<&Plan>) -> String {

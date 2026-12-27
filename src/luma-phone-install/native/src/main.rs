@@ -4,9 +4,6 @@
 mod contract;
 mod net;
 mod person;
-#[cfg(feature = "testing")]
-mod pretend;
-mod usb;
 
 use luma_phone_install::engine::{Engine, Options};
 use luma_phone_install::host::Usb;
@@ -24,7 +21,6 @@ Installs Luma on a phone that is connected with a USB cable.
   luma-phone-install [options]
 
   --json             talk to another program: one JSON object per line
-  --yes              don't ask before erasing
   --verbose          technical log on standard error
   --state FILE       where to remember the session and the newest catalogue
   --catalogue URL    another signed catalogue
@@ -35,6 +31,7 @@ Installs Luma on a phone that is connected with a USB cable.
 const HELP_TESTING: &str = "
 This is a TEST build. It sees no real phone.
 
+  --yes              don't ask before erasing
   --test-key KEY     trust this key instead of Luma's
   --drafts           also run recipes that are switched off
   --pretend PHONE    pixel-9, titan-2-elite or fairphone-6, without any USB
@@ -76,6 +73,7 @@ fn args() -> Result<Option<Args>, String> {
         let mut value = || it.next().ok_or(format!("{o} needs a value"));
         match o.as_str() {
             "--json" => a.json = true,
+            #[cfg(feature = "testing")]
             "--yes" => a.yes = true,
             "--verbose" => a.verbose = true,
             "--developer" => a.developer = true,
@@ -140,11 +138,11 @@ fn main() -> ExitCode {
     };
     #[cfg(feature = "testing")]
     if let Some(dir) = &a.contract {
-        return contract::ask(dir, &usb::NativeUsb::default());
+        return contract::ask(dir, &luma_phone_usb::NativeUsb::default());
     }
     #[cfg(feature = "testing")]
     if let Some(kind) = &a.pretend {
-        return match pretend::PretendUsb::new(kind, &a.trouble, a.pretend_size << 20) {
+        return match luma_pretend_phone::cable::PretendUsb::new(kind, &a.trouble, a.pretend_size << 20) {
             Ok(p) => install(&a, &p),
             Err(e) => {
                 eprintln!("{e}");
@@ -152,7 +150,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    install(&a, &usb::NativeUsb::default())
+    install(&a, &luma_phone_usb::NativeUsb::default())
 }
 
 fn install<U: Usb<Bytes = Vec<u8>>>(a: &Args, usb: &U) -> ExitCode {

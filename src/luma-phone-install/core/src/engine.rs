@@ -31,6 +31,10 @@ pub struct Options {
     pub allow: Allow,
 }
 
+/// Where nothing is remembered, on a first installation, an old signed
+/// catalogue would pass for the current one. None before this has a recipe.
+/// Raise it when a release turns out to be harmful.
+const OLDEST_CATALOGUE: &str = "2026-12-26T00:00:00Z";
 const SECOND: Duration = Duration::from_secs(1);
 /// How long a phone may take to come back before the installation ends.
 const COME_BACK: Duration = Duration::from_secs(30 * 60);
@@ -105,6 +109,8 @@ pub struct Engine<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> {
     unlock_asks: Cell<u32>,
     battery_seen: Cell<bool>,
     unknown_version: Cell<bool>,
+    /// The bootloader and radio fit, but no listed release has them.
+    unlisted: Cell<bool>,
     critical_sent: Cell<bool>,
     helper_starts: Cell<u32>,
     helper_done: Cell<bool>,
@@ -135,6 +141,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             unlock_asks: Cell::default(),
             battery_seen: Cell::default(),
             unknown_version: Cell::default(),
+            unlisted: Cell::default(),
             critical_sent: Cell::default(),
             helper_starts: Cell::default(),
             helper_done: Cell::default(),
@@ -278,8 +285,9 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         }
     }
 
+    /// The log may end up in a terminal: a phone must not steer it.
     fn log(&self, line: &str) {
-        self.person.log(&self.hide(line));
+        self.person.log(&self.hide(line).chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>());
     }
 
     /// Text from the phone, made safe to show.
@@ -340,7 +348,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             p => p,
         })?;
         let c = Catalogue::read(&doc).map_err(Problem::CatalogueNotSigned)?;
-        if self.options.newest_catalogue.as_ref().is_some_and(|n| c.generated_utc < *n) {
+        if c.generated_utc.as_str() < OLDEST_CATALOGUE || self.options.newest_catalogue.as_ref().is_some_and(|n| c.generated_utc < *n) {
             return Err(Problem::CatalogueOld);
         }
         Ok(c)
@@ -539,7 +547,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         self.check_stop()?;
         if !self.agreed.get() {
             self.show(Step::AskErase, None);
-            if !self.person.ask(&Question::erase(plan, locked)).await {
+            if !self.person.ask(&Question::erase(plan, locked, self.unlisted.get())).await {
                 return Err(Problem::SaidNo);
             }
             self.agreed.set(true);
@@ -627,6 +635,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 return Err(Problem::BootloaderVersion { has }.into());
             }
             self.unknown_version.set(false);
+            self.unlisted.set(!needs.lists_pair(&bootloader, &radio));
         }
         // Once the helper sits in the boot partition the slot has been changed by us.
         if let Some(slot) = plan.family.android_slot.filter(|_| self.helper_starts.get() == 0 && !self.helper_done.get()) {
@@ -803,7 +812,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
 
     async fn helper_refused(&self, wire: &Wire<'_, U>, why: &str) -> Trip {
         self.log(&format!("helper: {why}"));
-        if let Ok(log) = wire.helper_log().await {
+        if let Ok(log) = wire.text(Command::Log).await {
             for l in log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev() {
                 self.log(&format!("phone: {l}"));
             }
@@ -1100,9 +1109,10 @@ fn millivolts(s: Option<&str>) -> Option<u64> {
     (2500..=4700).contains(&n).then_some(n)
 }
 
-/// Text from the phone, made safe to show.
+/// Text from the phone, made safe to show: one line, and nothing that turns the
+/// direction of the text around it or can't be seen.
 fn short(s: &str) -> String {
-    s.trim().chars().filter(|c| !c.is_control()).take(80).collect()
+    s.trim().chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect()
 }
 
 /// `20261226.2` is older than `20261226.10`.
@@ -1187,6 +1197,12 @@ mod tests {
     fn builds_are_numbers() {
         assert!(older("20261226.2", "20261226.10") && older("20261225.9", "20261226.1") && older("nonsense", "20261226.1"));
         assert!(!older("20261226.10", "20261226.2") && !older("20261226.1", "20261226.1"));
+    }
+
+    #[test]
+    fn text_from_a_phone_is_plain() {
+        assert_eq!(short(" 17 CP41\n\u{1b}[2J\u{202e}abc\u{200b} "), "17 CP41[2Jabc");
+        assert_eq!(short(&"x".repeat(500)).len(), 80);
     }
 
     #[test]

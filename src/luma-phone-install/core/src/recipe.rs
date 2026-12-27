@@ -109,6 +109,13 @@ pub struct Recipe {
 pub struct Needs {
     /// The Android versions the helper knows.
     pub releases: Vec<Release>,
+    /// Later stable ones, which the helper takes when the maker's signature
+    /// vouches for them and they differ little enough from a known one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<Later>,
+    /// Releases found not to work, whatever else is said about them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bad: Vec<Release>,
     pub battery: u8,
 }
 
@@ -126,14 +133,78 @@ pub struct Release {
     pub radio: Option<String>,
 }
 
+/// The versions after the newest listed one, as far as they can be recognised:
+/// by the date in Android's build number, and before the unlock by the numbers
+/// at the end of the bootloader's and the radio's. The helper has the same rule
+/// (`rule.json`) and looks at the files themselves.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Later {
+    /// `17 CP4A.`: the line of monthly releases; the date follows.
+    pub android: Range,
+    /// `ripcurrentpro-17.0-`
+    pub bootloader: Range,
+    /// `g5400c-`
+    pub radio: Range,
+}
+
+/// Names that start the same way and carry a number from `from` up to, not
+/// including, `until`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Range {
+    pub starts: String,
+    pub from: u64,
+    pub until: u64,
+}
+
+impl Range {
+    fn has(&self, number: Option<&str>) -> bool {
+        number
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|n| n.parse().ok())
+            .is_some_and(|n: u64| (self.from..self.until).contains(&n))
+    }
+
+    fn sound(&self) -> bool {
+        self.starts.trim().len() > 3 && self.from < self.until
+    }
+}
+
+impl Later {
+    fn android(&self, has: &str) -> bool {
+        self.android.has(has.strip_prefix(&self.android.starts).and_then(|r| r.split('.').next()))
+    }
+
+    fn pair(&self, bootloader: &str, radio: &str) -> bool {
+        let last = |r: &Range, name: &str| r.has(name.strip_prefix(&r.starts).and_then(|n| n.rsplit('-').next()));
+        last(&self.bootloader, bootloader) && last(&self.radio, radio)
+    }
+}
+
 impl Needs {
     pub fn knows_android(&self, has: &str) -> bool {
+        if self.bad.iter().any(|r| r.android == has) {
+            return false;
+        }
+        if self.later.as_ref().is_some_and(|l| l.android(has)) {
+            return true;
+        }
         // A draft without the pair names only how the version starts.
         self.releases.iter().any(|r| r.android == has || (r.bootloader.is_none() && has.starts_with(&r.android)))
     }
 
-    /// The bootloader and the radio of one and the same release.
+    /// The bootloader and the radio of one and the same release, or of a later one.
     pub fn knows_pair(&self, bootloader: &str, radio: &str) -> bool {
+        self.lists_pair(bootloader, radio) || self.later.as_ref().is_some_and(|l| l.pair(bootloader, radio)) && !self.is_bad(bootloader, radio)
+    }
+
+    fn is_bad(&self, bootloader: &str, radio: &str) -> bool {
+        self.bad.iter().any(|r| r.bootloader.as_deref() == Some(bootloader) && r.radio.as_deref() == Some(radio))
+    }
+
+    /// Of a release that is listed by name.
+    pub fn lists_pair(&self, bootloader: &str, radio: &str) -> bool {
         self.releases.iter().any(|r| {
             r.bootloader.as_ref().is_none_or(|b| b == bootloader) && r.radio.as_ref().is_none_or(|b| b == radio)
         })
@@ -326,6 +397,9 @@ impl Recipe {
         }
         if r.state != State::Draft && r.needs.no_pairs() {
             return no("an Android version without its bootloader and radio".into());
+        }
+        if r.needs.later.as_ref().is_some_and(|l| ![&l.android, &l.bootloader, &l.radio].into_iter().all(Range::sound)) {
+            return no("the range of later Android versions".into());
         }
         let w = &r.words;
         if [&w.fastboot, &w.allow_unlock, &w.confirm_unlock].iter().any(|t| t.trim().is_empty()) || !is_url(&w.back_to_android) {

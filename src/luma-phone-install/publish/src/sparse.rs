@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn sparse_and_raw_give_the_same_image() {
-        let data: Vec<u8> = (0..8192u32).map(|i| (i * 7 >> 3) as u8).collect();
+        let data: Vec<u8> = (0..8192u32).map(|i| ((i * 7) >> 3) as u8).collect();
         let s = image(7, &[chunk(0xcac1, 2, &data), chunk(0xcac3, 1, &[]), chunk(0xcac2, 1, &[1, 2, 3, 4]), chunk(0xcac4, 0, &[0; 4])]);
         let mut want = data.clone();
         want.extend([0; 4096]);

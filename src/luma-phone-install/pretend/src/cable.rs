@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The pretend phone on a cable that isn't there.
 
-use luma_phone_install::host::{Seen, Usb, UsbError};
-use luma_pretend_phone::auto::{Helpful, phone, troubles};
-use luma_pretend_phone::phone::{Gone, Phone};
+use crate::auto::{Helpful, phone, troubles};
+use crate::phone::{Gone, Phone};
+use luma_phone_wire::{Seen, Usb, UsbError};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,11 @@ impl PretendUsb {
         let mut p = phone(kind, storage)?;
         troubles(&mut p, trouble)?;
         Ok(PretendUsb { inner: RefCell::new((p, Helpful::default())), start: Instant::now() })
+    }
+
+    /// The phone as it is now.
+    pub fn look<T>(&self, f: impl FnOnce(&mut Phone) -> T) -> T {
+        f(&mut self.inner.borrow_mut().0)
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Phone) -> Result<T, Gone>) -> Result<T, UsbError> {

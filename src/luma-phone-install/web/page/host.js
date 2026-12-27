@@ -111,6 +111,28 @@ export class WebUsb {
   }
 }
 
+// A server that doesn't say how much it sends is stopped at the limit.
+async function body(r, max) {
+  if (r.headers.has('Content-Length') || !r.body) {
+    const data = new Uint8Array(await r.arrayBuffer());
+    if (data.length > max) throw fault('never', 'larger than announced');
+    return data;
+  }
+  const parts = [];
+  let size = 0;
+  for (const reader = r.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { reader.cancel().catch(() => {}); throw fault('never', 'larger than announced'); }
+    parts.push(value);
+  }
+  const data = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { data.set(p, at); at += p.length; }
+  return data;
+}
+
 export class BrowserNet {
   async fetch(url, from, length, max) {
     const range = from >= 0;
@@ -125,8 +147,7 @@ export class BrowserNet {
       if (r.status !== (range ? 206 : 200))
         throw fault([408, 425, 429].includes(r.status) || r.status >= 500 ? 'later' : 'never', `status ${r.status}`);
       if (Number(r.headers.get('Content-Length')) > max) throw fault('never', 'larger than announced');
-      const data = new Uint8Array(await r.arrayBuffer());
-      if (data.length > max) throw fault('never', 'larger than announced');
+      const data = await body(r, max);
       if (range && data.length !== length) throw fault('later', 'cut short');
       return data;
     } catch (e) {

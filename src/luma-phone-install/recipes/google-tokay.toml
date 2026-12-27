@@ -45,6 +45,16 @@ android = "17 CP4A.261205.008.B2"
 bootloader = "ripcurrentpro-17.0-16433847"
 radio = "g5400c-260818-261007-B-16536938"
 
+# Later monthly releases, without a list of their files. Before the unlock only
+# the numbers of the bootloader and the radio can be asked. The upper ends are
+# guesses on the safe side: whoever looks at a new release may raise them here.
+# After the unlock and before the erase the helper has the last word: the
+# maker's signature, and every file (phones/tokay/rule.json in the helper).
+[install.needs.later]
+android = { starts = "17 CP4A.", from = 261205, until = 270305 }
+bootloader = { starts = "ripcurrentpro-17.0-", from = 16433847, until = 17000000 }
+radio = { starts = "g5400c-", from = 16536938, until = 17000000 }
+
 [install.helper]
 start = "memory"
 file = "helper"

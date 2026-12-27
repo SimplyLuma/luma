@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USB through the operating system.
+//!
+//! macOS needs nothing else: no driver of the system claims a fastboot
+//! interface, so an ordinary program may, without a password or a profile.
+//! A Mac may ask once whether the accessory is allowed to connect. Its "reset"
+//! makes the phone leave the bus for a moment and come back as a new device.
 
-use luma_phone_install::host::{Seen, Usb, UsbError};
+use luma_phone_wire::{Seen, Usb, UsbError};
 use nusb::transfer::{Buffer, Bulk, Direction, In, Out, TransferError};
 use nusb::{DeviceInfo, Endpoint, MaybeFuture};
 use std::cell::RefCell;
@@ -73,8 +78,15 @@ impl Usb for NativeUsb {
             // Not possible everywhere; opening anew then has to do.
             let _ = device.reset().wait();
             drop(device);
-            std::thread::sleep(Duration::from_millis(500));
-            let info = fastboot_devices()?.into_iter().find(|d| d.serial_number() == info.serial_number()).ok_or(UsbError::Gone)?;
+            let end = Instant::now() + Duration::from_secs(5);
+            let info = loop {
+                std::thread::sleep(Duration::from_millis(500));
+                match fastboot_devices()?.into_iter().find(|d| d.serial_number() == info.serial_number()) {
+                    Some(info) => break info,
+                    None if Instant::now() > end => return Err(UsbError::Gone),
+                    None => (),
+                }
+            };
             device = info.open().wait().map_err(from_nusb)?;
         }
         let interface = device.detach_and_claim_interface(number).wait().map_err(from_nusb)?;

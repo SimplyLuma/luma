@@ -7,12 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# The phone as a USB connection for the native programs.
+cable = ["dep:luma-phone-wire"]
 # The bench needs the publishing tools, which don't build for the browser.
 bench = ["contract", "dep:luma-phone-publish", "dep:serde_json"]
 # The list of questions both helpers have to answer the same way.
 contract = ["dep:luma-phone-install"]
 
 [dependencies]
+luma-phone-wire = { workspace = true, optional = true }
 luma-phone-install = { workspace = true, features = ["testing"], optional = true }
 luma-phone-publish = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

@@ -12,8 +12,10 @@ pub fn phone(kind: &str, storage: usize) -> Result<Phone, String> {
         "pixel-9-pro" => Make { product: "caiman", ..Make::pixel_9() },
         _ => return Err(format!("{kind}: pixel-9, titan-2-elite, fairphone-6 or pixel-9-pro")),
     };
+    // The boot slots as large as the real ones: Luma's boot image must fill them.
+    let boot = if make.reports { 64 << 20 } else { 96 << 20 };
     let mut p = Phone::new(make, "PRETEND0001");
-    let real = |n: &str| if n.starts_with("boot_") { 96 << 20 } else { 32 << 20 };
+    let real = |n: &str| if n.starts_with("boot_") { boot } else { 32 << 20 };
     for n in ["boot_a", "boot_b", "dtbo_a", "dtbo_b"] {
         if let Some(d) = p.parts.get_mut(n) {
             d.resize(real(n), 0);

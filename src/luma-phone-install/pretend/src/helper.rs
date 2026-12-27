@@ -155,9 +155,13 @@ impl Phone {
         if let Some(why) = self.objects {
             return Err(why.into());
         }
-        let known = ["17 CP41.260814.003.B1", "17 CP4A.261205.008.B2"].contains(&self.make.android.as_str()) || !self.make.reports;
+        let known = ["17 CP41.260814.003.B1", "17 CP4A.261205.008.B2"].contains(&self.make.android.as_str())
+            // The real one also wants the maker's signature and looks at the files.
+            || self.make.android.starts_with("17 CP4A.27")
+            || !self.make.reports;
         for (wrong, why) in [
-            (self.battery < 10, "battery: too low"),
+            // Going on after an interruption needs less than starting.
+            (self.battery < if self.helper.disk.is_none() { 40 } else { 10 }, "battery: too low"),
             (!known, "android: a version this helper doesn't know"),
             (!self.has_firmware, "firmware: not found in this phone's Android"),
             (self.make.target == "sdcard" && !self.parts.contains_key("sdcard"), "card: none"),

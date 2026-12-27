@@ -25,6 +25,12 @@
             }
           }
         },
+        "later": {
+          "type": "object", "additionalProperties": false, "required": ["android", "bootloader", "radio"],
+          "description": "Later stable versions the helper may take without a list of their files: by the date in Android's build number, and before the unlock by the numbers at the end of the bootloader's and the radio's.",
+          "properties": {"android": {"$ref": "#/$defs/range"}, "bootloader": {"$ref": "#/$defs/range"}, "radio": {"$ref": "#/$defs/range"}}
+        },
+        "bad": {"type": "array", "description": "Releases found not to work.", "items": {"$ref": "#/properties/needs/properties/releases/items"}},
         "battery": {"type": "integer", "minimum": 40, "maximum": 100}
       }
     },
@@ -80,6 +86,11 @@
     {"if": {"properties": {"first_start": {"const": "memory"}}}, "then": {"required": ["first_start_file"]}, "else": {"not": {"required": ["first_start_file"]}}}
   ],
   "$defs": {
+    "range": {
+      "type": "object", "additionalProperties": false, "required": ["starts", "from", "until"],
+      "description": "Names that start the same way and carry a number from from up to, not including, until.",
+      "properties": {"starts": {"$ref": "#/$defs/text"}, "from": {"type": "integer", "minimum": 0}, "until": {"type": "integer", "minimum": 1}}
+    },
     "text": {"type": "string", "minLength": 1, "maxLength": 2000},
     "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
     "partition": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},

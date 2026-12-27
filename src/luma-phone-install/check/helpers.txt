@@ -1,0 +1,3 @@
+# The helper images this program starts, by digest: product, bytes, SHA-256.
+# Nothing else is ever handed to a phone, whatever lies in the folder.
+tokay 67108864 ecf0cfb5e779b7b3bb6798ca5d12ee2a2eef0fba48d68badf5f1f0b02d603be6
