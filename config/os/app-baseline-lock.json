@@ -231,7 +231,12 @@
         "x86_64": "da0ac27c1806238a0fc331cfff6c27eec9695d18d49b9c16c3d0d84e18bb419d"
       },
       "source_sha256": "af013f2d4e5244227467c07a713e86033b58fcf7503c0508816392ac943a041a",
-      "version": "0.1.4"
+      "version": "0.1.4",
+      "pending": {
+        "reason": "Gets its audio player ready after the window is there; the installed app works as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "922c80421ccce2a0454e40c7410794e9656e1fa2aa6d94c7ada9acabeb820a8d"
+      }
     },
     "org.projectluma.Viewer": {
       "commits": {

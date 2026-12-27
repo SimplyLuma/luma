@@ -179,6 +179,7 @@ class TideApplication(Adw.Application):
         self.controller: PlaybackController
         self.window: TideWindow | None = None
         self.mpris: MprisService | None = None
+        self._player_prepared = False
         self.monitors: dict[str, SourceMonitor] = {}
         self._actions: dict[str, Gio.SimpleAction] = {}
         self.remote: RemoteSources
@@ -279,6 +280,14 @@ class TideApplication(Adw.Application):
                 quit_application=self._quit,
             )
         self.window.present()
+        if not self._player_prepared:
+            self._player_prepared = True
+            GLib.timeout_add(500, self._prepare_player, priority=GLib.PRIORITY_LOW)
+
+    def _prepare_player(self) -> bool:
+        """After the window's first pictures, before anybody can press Play."""
+        self.controller.engine.prepare()
+        return GLib.SOURCE_REMOVE
 
     def do_open(self, files: list[Gio.File], _n_files: int, _hint: str) -> None:
         self.activate()
