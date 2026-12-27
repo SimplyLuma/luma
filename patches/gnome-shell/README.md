@@ -1497,3 +1497,7 @@ pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
 an app wrote back only the pins on show, so an app that was missing just then
 lost its pin. The list keeps it after the app it followed. Test:
 `tests/gnome-shell/missing-favorites.js` in %check.
+
+`0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
+`RequestMonitorQuit` answer Valet as well as Monitor, so an open app is asked to
+close before Valet removes it. Test: `tests/gnome-shell/monitor-introspection.js`.

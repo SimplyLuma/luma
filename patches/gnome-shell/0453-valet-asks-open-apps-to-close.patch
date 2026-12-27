@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 27 Dec 2026 13:45:00 -0600
+Subject: [PATCH] introspect: Valet may ask an open app to close
+
+Valet removes an application's files, so the application has to close first.
+GetMonitorApplications and RequestMonitorQuit are what that takes: which apps
+are open, and a quit request with the app's own save question. They now answer
+the owner of io.luma.Valet as well as Monitor.
+---
+ js/misc/introspect.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/js/misc/introspect.js b/js/misc/introspect.js
+--- a/js/misc/introspect.js
++++ b/js/misc/introspect.js
+@@ -62,7 +62,8 @@
+ 
+         this._senderChecker = new DBusSenderChecker(APP_ALLOWLIST);
+         // Monitor receives only app IDs and PIDs, never the portal window data.
+-        this._monitorSenderChecker = new DBusSenderChecker(['io.luma.Monitor']);
++        // Valet asks an open app to close, the same way, before removing it.
++        this._monitorSenderChecker = new DBusSenderChecker(['io.luma.Monitor', 'io.luma.Valet']);
+         this._androidOwner = {owner: null, generation: 0};
+         Gio.DBus.watch_name(Gio.BusType.SESSION, 'org.projectluma.Android1',
+             Gio.BusNameWatcherFlags.NONE,
