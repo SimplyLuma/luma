@@ -49,6 +49,7 @@ static guint signals[N_SIGNALS];
 static void list_model_init (GListModelInterface *iface);
 static void read_folder (LumaFilesFolder *self);
 static void look_soon (LumaFilesFolder *self, guint ms);
+static void on_monitor (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data);
 
 G_DEFINE_FINAL_TYPE_WITH_CODE (LumaFilesFolder, luma_files_folder, G_TYPE_OBJECT,
                                G_IMPLEMENT_INTERFACE (G_TYPE_LIST_MODEL, list_model_init))
@@ -205,7 +206,16 @@ typedef struct
   GError *problem;
   LumaFilesSort sort;
   gboolean last;
+  GWeakRef *watcher; /* for the monitor: the folder, when there is none yet */
+  GFileMonitor *monitor;
 } Batch;
+
+static void
+watcher_free (GWeakRef *watcher)
+{
+  g_weak_ref_clear (watcher);
+  g_free (watcher);
+}
 
 static void
 batch_free (Batch *batch)
@@ -215,6 +225,8 @@ batch_free (Batch *batch)
   g_clear_pointer (&batch->items, g_ptr_array_unref);
   g_clear_object (&batch->about);
   g_clear_error (&batch->problem);
+  g_clear_pointer (&batch->watcher, watcher_free);
+  g_clear_object (&batch->monitor);
   g_free (batch);
 }
 
@@ -274,6 +286,39 @@ batch_arrived (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static gboolean
+watch_arrived (gpointer data)
+{
+  Batch *batch = data;
+
+  if (g_cancellable_is_cancelled (batch->cancellable))
+    g_file_monitor_cancel (batch->monitor);
+  else
+    g_set_object (&batch->folder->monitor, batch->monitor);
+  return G_SOURCE_REMOVE;
+}
+
+/* A folder on a network that is gone answers nothing, not even this: so it is
+ * asked here, after something else of it was answered. The changes arrive on
+ * the main loop, those of now included. */
+static void
+watch (Batch *from)
+{
+  GFileMonitor *monitor = g_file_monitor_directory (from->file, G_FILE_MONITOR_WATCH_MOVES,
+                                                    from->cancellable, NULL);
+  Batch *batch;
+
+  if (monitor == NULL)
+    return;
+  g_signal_connect_data (monitor, "changed", G_CALLBACK (on_monitor), g_steal_pointer (&from->watcher),
+                         (GClosureNotify) (GCallback) watcher_free, 0);
+  batch = g_new0 (Batch, 1);
+  batch->folder = from->folder;
+  batch->cancellable = g_object_ref (from->cancellable);
+  batch->monitor = monitor;
+  g_idle_add_full (G_PRIORITY_DEFAULT, watch_arrived, batch, (GDestroyNotify) batch_free);
+}
+
 static void
 batch_send (Batch *from, gboolean last)
 {
@@ -300,6 +345,8 @@ read_thread (gpointer data)
 
   batch->about = g_file_query_info (file, "standard::display-name,standard::icon", G_FILE_QUERY_INFO_NONE,
                                     batch->cancellable, NULL);
+  if (batch->watcher != NULL)
+    watch (batch);
   children = g_file_enumerate_children (file, LUMA_FILES_ATTRIBUTES, G_FILE_QUERY_INFO_NONE,
                                         batch->cancellable, &batch->problem);
   while (children != NULL)
@@ -344,6 +391,11 @@ read_folder (LumaFilesFolder *self)
   batch->items = new_items (64);
   batch->sort = self->sort;
   batch->last = self->loaded;
+  if (self->monitor == NULL)
+    {
+      batch->watcher = g_new0 (GWeakRef, 1);
+      g_weak_ref_init (batch->watcher, self);
+    }
   g_thread_unref (g_thread_new ("luma-files-read", read_thread, batch));
 }
 
@@ -505,9 +557,11 @@ look_soon (LumaFilesFolder *self, guint ms)
 static void
 on_monitor (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data)
 {
-  LumaFilesFolder *self = data;
+  g_autoptr (LumaFilesFolder) self = g_weak_ref_get (data);
   guint wait = NEWS_MS;
 
+  if (self == NULL || !self->started)
+    return;
   if (g_file_equal (file, self->file))
     {
       /* The folder itself went, or came back. */
@@ -542,9 +596,6 @@ luma_files_folder_start (LumaFilesFolder *self)
   if (self->started)
     return;
   self->started = TRUE;
-  self->monitor = g_file_monitor_directory (self->file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-  if (self->monitor != NULL)
-    g_signal_connect (self->monitor, "changed", G_CALLBACK (on_monitor), self);
   read_folder (self);
 }
 
@@ -561,7 +612,6 @@ luma_files_folder_stop (LumaFilesFolder *self)
   self->started = FALSE;
   if (self->monitor != NULL)
     {
-      g_signal_handlers_disconnect_by_data (self->monitor, self);
       g_file_monitor_cancel (self->monitor);
       g_clear_object (&self->monitor);
     }

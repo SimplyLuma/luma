@@ -199,6 +199,29 @@ static guint on_the_way;
 
 static void ask_next (void);
 
+/* Kinds of files nothing on this computer makes pictures of. Asked again now
+ * and then: an application that can may have been installed. */
+#define NO_PICTURES_USEC (5 * 60 * G_USEC_PER_SEC)
+static GHashTable *no_pictures; /* content type -> gint64, when it was said; main loop only */
+
+static gboolean
+kind_has_no_pictures (const char *content_type)
+{
+  gint64 *said = no_pictures != NULL ? g_hash_table_lookup (no_pictures, content_type) : NULL;
+
+  return said != NULL && g_get_monotonic_time () - *said < NO_PICTURES_USEC;
+}
+
+static void
+note_no_pictures (const char *content_type)
+{
+  gint64 now = g_get_monotonic_time ();
+
+  if (no_pictures == NULL)
+    no_pictures = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  g_hash_table_replace (no_pictures, g_strdup (content_type), g_memdup2 (&now, sizeof now));
+}
+
 static void
 looked_again (GObject *source, GAsyncResult *result, gpointer user_data)
 {
@@ -246,7 +269,10 @@ answered (GObject *source, GAsyncResult *result, gpointer user_data)
       if (g_strcmp0 (name, SERVICE ".Error.Busy") == 0)
         code = G_IO_ERROR_BUSY;
       else if (g_strcmp0 (name, SERVICE ".Error.NotSupported") == 0)
-        code = G_IO_ERROR_NOT_SUPPORTED;
+        {
+          code = G_IO_ERROR_NOT_SUPPORTED;
+          note_no_pictures (((Wish *) g_task_get_task_data (task))->content_type);
+        }
       g_dbus_error_strip_remote_error (error);
       g_task_return_new_error (task, G_IO_ERROR, code, "%s", error->message);
       return;
@@ -293,6 +319,8 @@ looked_up (GObject *source, GAsyncResult *result, gpointer user_data)
 
   if (picture != NULL)
     g_task_return_pointer (task, picture, (GDestroyNotify) luma_files_picture_free);
+  else if (kind_has_no_pictures (((Wish *) g_task_get_task_data (task))->content_type))
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Nothing makes pictures of this kind of file");
   else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
     {
       g_queue_push_head (&waiting, g_steal_pointer (&task));
