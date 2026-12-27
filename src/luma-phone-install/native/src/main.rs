@@ -8,6 +8,7 @@ mod usb;
 
 use luma_phone_install::engine::{Engine, Options};
 use luma_phone_install::host::Usb;
+use luma_phone_install::recipe::Allow;
 use luma_phone_install::signed::Trust;
 use luma_phone_install::words::Outcome;
 use std::path::PathBuf;
@@ -25,6 +26,8 @@ Installs Luma on a phone that is connected with a USB cable.
   --verbose          technical log on standard error
   --state FILE       where to remember the session and the newest catalogue
   --catalogue URL    another signed catalogue
+  --developer        also phones that are still being tested: the recipe is
+                     complete, but no real phone has been installed with it
 ";
 #[cfg(feature = "testing")]
 const HELP_TESTING: &str = "
@@ -42,6 +45,7 @@ struct Args {
     json: bool,
     yes: bool,
     verbose: bool,
+    developer: bool,
     state: Option<PathBuf>,
     catalogue: Option<String>,
     #[cfg(feature = "testing")]
@@ -65,6 +69,7 @@ fn args() -> Result<Option<Args>, String> {
             "--json" => a.json = true,
             "--yes" => a.yes = true,
             "--verbose" => a.verbose = true,
+            "--developer" => a.developer = true,
             "--state" => a.state = Some(value()?.into()),
             "--catalogue" => a.catalogue = Some(value()?),
             #[cfg(feature = "testing")]
@@ -160,13 +165,16 @@ fn install<U: Usb<Bytes = Vec<u8>>>(a: &Args, usb: &U) -> ExitCode {
     #[cfg(not(feature = "testing"))]
     let trust = Trust::luma();
 
+    let allow = if a.developer { Allow::Testing } else { Allow::Ready };
+    #[cfg(feature = "testing")]
+    let allow = if a.drafts { Allow::Drafts } else { allow };
+
     let options = Options {
         trust,
         catalogue: a.catalogue.clone().unwrap_or(CATALOGUE.into()),
         newest_catalogue: state.newest_catalogue.clone(),
         session,
-        #[cfg(feature = "testing")]
-        drafts: a.drafts,
+        allow,
     };
     let net = net::NativeNet::default();
     let person = person::Terminal::new(a.json, a.yes, a.verbose);

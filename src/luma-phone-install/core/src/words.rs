@@ -13,6 +13,7 @@ pub enum Step {
     Catalogue,
     Connect,
     CheckPhone,
+    AskBattery,
     GetReady,
     AskErase,
     Unlock,
@@ -61,6 +62,18 @@ pub struct Status {
     pub on_phone: Option<String>,
     pub progress: Option<Progress>,
     pub stop: StopMeans,
+    /// The same as a sentence, for next to the Stop button.
+    pub stop_text: &'static str,
+}
+
+impl StopMeans {
+    pub fn sentence(self) -> &'static str {
+        match self {
+            StopMeans::NothingChanged => "You can stop now. Nothing on the phone was changed.",
+            StopMeans::AndroidAsNew => "You can stop now. The phone is empty and starts Android as if it were new.",
+            StopMeans::GoOnLater => "You can stop now and go on later. Until then the phone can't be used.",
+        }
+    }
 }
 
 impl Status {
@@ -78,6 +91,7 @@ impl Status {
             Step::Connect => ("Connect your phone", "Waiting for a phone on its Fastboot screen.".into(), Some(fastboot())),
             Step::CheckPhone => ("Checking the phone", format!("Reading what {phone} says about itself. Nothing is changed."), None),
             Step::GetReady => ("Getting ready", "Downloading the parts that start the installation and checking them. Nothing on the phone is changed.".into(), None),
+            Step::AskBattery => ("Checking the battery", "Waiting for your answer. Nothing is changed.".into(), None),
             Step::AskErase => ("Ready to install", "Waiting for your answer.".into(), None),
             Step::Unlock => ("Confirm on the phone", "The phone asks whether it may be unlocked. Unlocking erases everything on it.".into(), words.map(|w| w.confirm_unlock.clone())),
             Step::StartHelper => ("Starting the installer on the phone", format!("Sending a small system to {phone}. It does the installing."), None),
@@ -98,7 +112,7 @@ impl Status {
             Step::OtherPhone => ("That's a different phone", "The installation began with another phone. Unplug this one and connect that one again.".into(), None),
             Step::WaitForNetwork => ("Waiting for the internet", "The download stopped. It goes on by itself as soon as the connection is back.".into(), None),
         };
-        Status { step, title: title.into(), now, on_phone, progress: None, stop }
+        Status { step, title: title.into(), now, on_phone, progress: None, stop, stop_text: stop.sentence() }
     }
 }
 
@@ -112,6 +126,17 @@ pub struct Question {
 }
 
 impl Question {
+    pub fn battery(plan: &Plan) -> Question {
+        let n = plan.battery;
+        Question {
+            key: "battery",
+            title: format!("Is the battery at least {n} % full?"),
+            text: format!("{} doesn't tell the computer. Look at its display. If it shows no battery level there, start Android, look there, and open the Fastboot screen again.", plan.name),
+            yes: format!("Yes, at least {n} %"),
+            no: "No".into(),
+        }
+    }
+
     pub fn erase(plan: &Plan, locked: bool) -> Question {
         let what = match (plan.recipe.target, locked) {
             (Target::Userdata, _) => "This erases everything on the phone: photos, messages, apps and accounts.",
@@ -121,7 +146,12 @@ impl Question {
         Question {
             key: "erase",
             title: format!("Install Luma on {}?", plan.name),
-            text: format!("{what} It can't be undone. The battery needs at least {} %. Keep the phone plugged in until it's finished.{}", plan.battery, if plan.family.first_start_reports {
+            text: format!("{what} It can't be undone.{} Keep the phone plugged in until it's finished.{}", if locked {
+                // The bootloader's version fits; only Android knows its own.
+                builds(plan).map(|b| format!(" Before you go on, check Settings, About phone: the build number must be {b}.")).unwrap_or_default()
+            } else {
+                String::new()
+            }, if plan.family.first_start_reports {
                 " If it ever asks for a factory reset, don't tap it. Plug it back in."
             } else {
                 ""
@@ -224,8 +254,8 @@ impl Problem {
             Problem::UsbDenied(_) => ("The computer doesn't let the installer use the phone.".into(), "Close other programs that use the phone, plug it in again and allow the connection. On Windows, install Google's USB driver.".into()),
             Problem::AndroidFastboot => ("The phone shows the wrong screen (fastbootd).".into(), words.map_or("Open the phone's Fastboot screen.".into(), |w| w.fastboot.clone())),
             Problem::BatteryLow { needs } => (format!("The battery is too low. It needs at least {needs} %."), "Charge the phone, then start again.".into()),
-            Problem::BootloaderVersion { .. } => (format!("The Android on {phone} is a version Luma doesn't know."), "Install the newest Android update on the phone, then start again.".into()),
-            Problem::AndroidVersion { has } => (format!("The Android on {phone} ({has}) doesn't have the firmware Luma needs."), "Install the newest Android update on the phone, then start again.".into()),
+            Problem::BootloaderVersion { .. } => (format!("The Android on {phone} isn't a version Luma knows, so the installation doesn't start."), update(plan)),
+            Problem::AndroidVersion { has } => (format!("The Android on {phone} ({has}) isn't a version Luma knows."), update(plan)),
             Problem::WrongSlot => ("Android on this phone runs from the part Luma would use.".into(), "If Luma is already on this phone, start Android from it first. If an installation was interrupted, restart the phone and start again. Otherwise install one more Android update on the phone, which moves it, and start again.".into()),
             Problem::TooSmall(_) => (format!("{phone} has less room than Luma needs."), "Please report this phone.".into()),
             Problem::CantUnlock => (
@@ -243,19 +273,33 @@ impl Problem {
                 "phone" => (format!("The storage of this {phone} isn't laid out as Luma expects."), "Please report this phone.".into()),
                 "update" => ("An Android update on the phone isn't finished.".into(), "Start Android once, wait a few minutes until the update is done, then start again.".into()),
                 "card" => ("There is no memory card in the phone, or it is too small.".into(), "Put in a memory card of 16 GB or more, then start again.".into()),
-                _ => (format!("The phone reports a problem: {text}"), again.into()),
+                _ => (format!("The phone reports a problem: {}.", text.trim_end_matches('.')), again.into()),
             },
-            Problem::NotSaved(_) => ("The phone couldn't put its modem settings in a safe place, so nothing was erased.".into(), "Restart the phone and start again.".into()),
+            Problem::NotSaved(_) => ("The phone couldn't put its modem settings in a safe place, so Luma wasn't installed.".into(), "Restart the phone and start again.".into()),
             Problem::WriteFailed(_) => ("The phone can't write to its storage.".into(), format!("{again} If it happens again, the storage may be worn out.")),
             Problem::ImageDiffers => ("What the phone read back isn't what was sent.".into(), format!("{again} The phone copies everything once more.")),
             Problem::PhoneSilent => ("The phone doesn't answer.".into(), "Hold its power button until it restarts, open the Fastboot screen and start again.".into()),
             Problem::PhoneMakesNoSense(_) => ("The phone's answers don't arrive complete.".into(), "Use another cable or another USB port, without a hub, then start again.".into()),
-            Problem::FirstStartFailed(why) => (format!("Luma started, but can't start on its own yet: {why}"), "Leave the phone on, plug it in and start again. If it asks for a factory reset, don't tap it.".into()),
+            Problem::FirstStartFailed(why) => (format!("Luma started, but can't start on its own yet: {}.", why.trim_end_matches('.')), "Leave the phone on, plug it in and start again. If it asks for a factory reset, don't tap it.".into()),
             Problem::LumaDoesntReport => ("Luma doesn't start.".into(), "Open the phone's Fastboot screen and start again. If it asks for a factory reset, don't tap it.".into()),
             Problem::PhoneGone => ("The phone didn't come back.".into(), "Plug it in, open its Fastboot screen and start again.".into()),
         };
         (what, todo.trim().to_string())
     }
+}
+
+/// `CP41.260814.003.B1`, or several with "or". A draft may not know them.
+fn builds(plan: &Plan) -> Option<String> {
+    if plan.recipe.needs.no_pairs() {
+        return None;
+    }
+    let b: Vec<&str> = plan.recipe.needs.releases.iter().map(|r| r.android.split_once(' ').map_or(r.android.as_str(), |(_, b)| b)).collect();
+    Some(b.join(" or "))
+}
+
+fn update(plan: Option<&Plan>) -> String {
+    let known = plan.and_then(builds).map(|b| format!(" Luma knows build {b}.")).unwrap_or_default();
+    format!("Update Android on the phone first, then start again.{known} If the phone already has a newer one, wait for a new version of Luma.")
 }
 
 /// How an installation ended.

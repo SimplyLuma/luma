@@ -20,7 +20,8 @@ never_write = [
 
 [install]
 version = 1
-state = "ready"
+# No real phone has been installed with it yet. "ready" once one has.
+state = "testing"
 family = "google-pixel"
 product = "tokay"
 unlock = ["flashing"]
@@ -29,12 +30,15 @@ first_start = "memory"
 first_start_file = "boot"
 
 [install.needs]
-# Alpha 1 was tested with ripcurrentpro-17.0-15739203.
-bootloader = ["ripcurrentpro-17."]
-# As the helper says it: "17 CP41.260814.003.B1". Which builds are known file by
-# file is in the helper itself.
-android = ["17 "]
 battery = 40
+
+# One for each Android version the helper knows file by file. Bootloader and
+# radio stand in android-info.txt of Google's factory image. They can be asked
+# before the unlock; Android's own version only afterwards.
+[[install.needs.releases]]
+android = "17 CP41.260814.003.B1"
+bootloader = "ripcurrentpro-17.0-15739203"
+radio = "g5400c-260728-260806-B-16025591"
 
 [install.helper]
 start = "memory"

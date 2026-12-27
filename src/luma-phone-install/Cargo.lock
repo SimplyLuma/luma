@@ -357,6 +357,7 @@ dependencies = [
  "luma-phone-install",
  "luma-phone-publish",
  "ruzstd",
+ "serde_json",
  "sha2",
 ]
 

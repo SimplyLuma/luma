@@ -65,6 +65,8 @@ if [ "$which" = native ] || [ "$which" = all ]; then
   try "terminal, silent once"                  native pixel-9 "silent@getvar:unlocked" installed
   try "terminal, damaged piece"                native pixel-9 "damage@data:100000000" installed
   try "terminal, carrier-locked"               native pixel-9 "locked-by-carrier" cant_unlock
+  try "terminal, asks about the battery" native pixel-9 "says-no-battery" installed
+  try "terminal, unknown bootloader"           native pixel-9 "old-bootloader" bootloader_version
   try "terminal, unknown phone"                native pixel-9-pro "" unknown_phone
   try "terminal, Titan 2 Elite (draft)"        native titan-2-elite "" installed
   try "terminal, Fairphone 6 (draft)"          native fairphone-6 "" installed
@@ -76,6 +78,7 @@ if [ "$which" = browser ] || [ "$which" = all ]; then
   try "browser over USB, restart in the first start" usb pixel-9 "restart@getvar:luma-first-start#2" installed
   try "browser over USB, silent once"          usb pixel-9 "silent@getvar:unlocked" installed
   try "browser over USB, damaged piece"        usb pixel-9 "damage@data:100000000" installed
+  try "browser over USB, unknown bootloader" usb pixel-9 "old-bootloader" bootloader_version
   try "browser over USB, wrong Android"        usb pixel-9 "unlocked,old-android" android_version
   try "browser, phone inside the page"         page pixel-9 "" installed
   try "browser, inside the page, low battery"  page pixel-9 "unlocked,low-battery" battery_low

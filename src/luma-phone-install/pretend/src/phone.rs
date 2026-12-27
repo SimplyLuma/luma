@@ -12,6 +12,10 @@ pub const LUMA_BOOT: &[u8] = b"ANDROID!pretend-luma";
 pub struct Make {
     pub product: &'static str,
     pub bootloader: &'static str,
+    pub radio: &'static str,
+    /// Answers `battery-soc-ok` and `battery-voltage`. Whether a real Pixel 9
+    /// does isn't proven, so both ways are tested.
+    pub tells_battery: bool,
     pub android: String,
     pub max_download: u64,
     /// The bootloader can start an image from memory.
@@ -34,7 +38,9 @@ impl Make {
         Make {
             product: "tokay",
             bootloader: "ripcurrentpro-17.0-15739203",
-            android: "17 CP4A.261105.040".into(),
+            radio: "g5400c-260728-260806-B-16025591",
+            tells_battery: true,
+            android: "17 CP41.260814.003.B1".into(),
             max_download: 256 << 20,
             boots_from_memory: true,
             has_buttons: true,
@@ -57,6 +63,8 @@ impl Make {
         Make {
             product: "titan2elite",
             bootloader: "mt6878-pretend",
+            radio: "",
+            tells_battery: false,
             android: "16 pretend".into(),
             max_download: 128 << 20,
             boots_from_memory: false,
@@ -78,6 +86,8 @@ impl Make {
         Make {
             product: "FP6",
             bootloader: "BOOT.MXF.pretend",
+            radio: "",
+            tells_battery: false,
             android: "15 FP6.QREL1695".into(),
             max_download: 256 << 20,
             boots_from_memory: true,
@@ -180,6 +190,15 @@ pub struct Phone {
     pub has_firmware: bool,
     /// The helper starts at all.
     pub helper_works: bool,
+    /// What the helper objects to, whatever else is right.
+    pub objects: Option<&'static str>,
+    /// The helper can't read what it should save.
+    pub saves_nothing: bool,
+    pub helper_version: &'static str,
+    /// Android's own fastbootd instead of the bootloader's screen.
+    pub fastbootd: bool,
+    /// Luma starts but never shows up on the cable.
+    pub luma_silent: bool,
     /// Storage that takes nothing.
     pub storage_broken: bool,
     /// Storage that takes it and gives back something else.
@@ -234,6 +253,11 @@ impl Phone {
             battery: 85,
             has_firmware: true,
             helper_works: true,
+            objects: None,
+            saves_nothing: false,
+            helper_version: "1",
+            fastbootd: false,
+            luma_silent: false,
             storage_broken: false,
             storage_lies: 0,
             slots_broken: false,
@@ -272,7 +296,7 @@ impl Phone {
     /// Visible to the computer.
     pub fn on_bus(&self) -> bool {
         // Luma's first start stays on the cable for some minutes.
-        let first_start = self.mode == Mode::Luma && self.make.reports && self.now - self.luma_since < 300_000;
+        let first_start = self.mode == Mode::Luma && self.make.reports && !self.luma_silent && self.now - self.luma_since < 300_000;
         self.cable && (matches!(self.mode, Mode::Bootloader | Mode::Helper) || first_start)
     }
 
@@ -310,7 +334,7 @@ impl Phone {
     /// Luma puts itself into the slot that isn't active, restarts from there,
     /// then writes the other one.
     fn first_start(&mut self) {
-        if self.mode != Mode::Luma || !self.make.reports || self.slots_broken || self.now < self.luma_since + 6000 {
+        if self.mode != Mode::Luma || !self.make.reports || self.slots_broken || self.luma_silent || self.now < self.luma_since + 6000 {
             return;
         }
         let other = if self.slot == 'a' { 'b' } else { 'a' };
@@ -609,7 +633,10 @@ impl Phone {
                 "unlocked" => okay(if self.locked { "no" } else { "yes" }),
                 "current-slot" => okay(&self.slot.to_string()),
                 "version-bootloader" => okay(self.make.bootloader),
-                "battery-soc-ok" => okay(if self.battery < 15 { "no" } else { "yes" }),
+                "is-userspace" if self.fastbootd => okay("yes"),
+                "version-baseband" => okay(self.make.radio),
+                "battery-soc-ok" if self.make.tells_battery => okay(if self.battery < 15 { "no" } else { "yes" }),
+                "battery-voltage" if self.make.tells_battery => okay(&format!("{}", 3500 + self.battery as u32 * 17 / 2)),
                 "max-download-size" => okay(&format!("{:#x}", self.make.max_download)),
                 _ => match v.strip_prefix("partition-size:").and_then(|p| self.parts.get(p)) {
                     Some(p) => okay(&format!("{:#x}", p.len())),

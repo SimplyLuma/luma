@@ -29,7 +29,9 @@ const CASES: &[Case] = &[
 ];
 
 fn phone(c: &Case) -> Phone {
-    let p = Phone::new((c.make)(), "PRETEND0001");
+    let mut p = Phone::new((c.make)(), "PRETEND0001");
+    // The locked Pixel keeps quiet, so that the question is part of it.
+    p.make.tells_battery &= !c.locked;
     if c.locked { p } else { p.unlocked() }
 }
 

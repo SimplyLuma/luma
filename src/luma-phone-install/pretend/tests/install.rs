@@ -2,7 +2,9 @@
 //! Each failure once, by name: what the person reads, and what the phone's
 //! memory looks like afterwards.
 
+use luma_phone_install::engine::Options;
 use luma_phone_install::family::{Slot, Target};
+use luma_phone_install::recipe::{Allow, State};
 use luma_phone_install::words::{Outcome, PhoneIs, Problem, Step};
 use luma_phone_publish::sha256;
 use luma_pretend_phone::bench::{BASE, Bench, Condition, NetTrouble, Release, check_commands, condition, limits};
@@ -81,11 +83,11 @@ fn a_locked_pixel_9_gets_luma() {
     assert_eq!(*b.asked.borrow(), ["erase"]);
     use Step::*;
     let want = [
-        Catalogue, CheckPhone, GetReady, AskErase, Unlock, StartHelper, PhoneRestarts, CheckAndroid, Erase, Copy, WriteStart, Compare,
+        Catalogue, CheckPhone, GetReady, AskErase, Unlock, PhoneRestarts, StartHelper, PhoneRestarts, CheckAndroid, Erase, Copy, WriteStart, Compare,
         WriteStart, PhoneRestarts, WriteStart, StartLuma, FirstStart, StartLuma, FirstStart,
     ];
-    let seen: Vec<Step> = b.steps().into_iter().filter(|s| *s != PlugBackIn).collect();
-    assert_eq!(seen, want);
+    // Nobody is told to plug in a cable that never came out.
+    assert_eq!(b.steps(), want);
     // Everything asked for before the erase was still possible to stop for free.
     // The computer writes no partition and never sends a plain restart.
     assert!(!p.commands.iter().any(|c| c.starts_with("flash:") || c.starts_with("set_active") || c == "reboot"));
@@ -124,18 +126,27 @@ fn the_drafts_hold_on_the_other_two_phones() {
 #[test]
 fn drafts_are_switched_off() {
     let r = release();
-    for make in [Make::titan_2_elite(), Make::fairphone_6()] {
-        let b = Bench::new(&r, Phone::new(make, "PRETEND0002"));
-        let mut o = r.options();
-        o.drafts = false;
-        let Outcome::Ended { problem: Problem::NotYet(_), phone_is: PhoneIs::Untouched, .. } = b.run(o) else { panic!() };
+    let run = |r: &Release, make: Make, allow: Allow| {
+        let b = Bench::new(r, Phone::new(make, "PRETEND0002"));
+        let out = b.run(Options { allow, ..r.options() });
+        assert!(b.phones.borrow()[0].commands.iter().all(|c| c.starts_with("getvar:")) || matches!(out, Outcome::Installed { .. }));
+        out
+    };
+    let refused = |o: Outcome| matches!(o, Outcome::Ended { problem: Problem::NotYet(_), phone_is: PhoneIs::Untouched, .. });
+    // Not even a developer's switch runs a draft.
+    for allow in [Allow::Ready, Allow::Testing] {
+        assert!(refused(run(&r, Make::titan_2_elite(), allow)));
+        assert!(refused(run(&r, Make::fairphone_6(), allow)));
     }
-    // Ready, but the catalogue still says "coming soon".
-    let r = Release::with(IMAGE, PIECE, "coming_soon", luma_pretend_phone::bench::DATE, |_| ());
-    let b = Bench::new(&r, pixel());
-    let mut o = r.options();
-    o.drafts = false;
-    let Outcome::Ended { problem: Problem::NotYet(_), .. } = b.run(o) else { panic!() };
+    // The Pixel 9 is still being tested: only with the switch, whatever the
+    // catalogue calls it.
+    assert!(refused(run(&r, Make::pixel_9(), Allow::default())));
+    let soon = |change: fn(&mut luma_phone_install::recipe::Recipe)| Release::with(IMAGE, PIECE, "coming_soon", luma_pretend_phone::bench::DATE, change);
+    assert!(matches!(run(&soon(|_| ()), Make::pixel_9(), Allow::Testing), Outcome::Installed { .. }));
+    // Ready, but the catalogue still says "coming soon"; then neither.
+    assert!(refused(run(&soon(|r| r.state = State::Ready), Make::pixel_9(), Allow::Ready)));
+    let r = Release::new(IMAGE, PIECE, |r| r.state = State::Ready);
+    assert!(matches!(run(&r, Make::pixel_9(), Allow::Ready), Outcome::Installed { .. }));
 }
 
 #[test]
@@ -148,6 +159,10 @@ fn refuses_before_anything_changes() {
         ("carrier-locked, unlock ability 0", Box::new(|p| p.unlock_ability = false), Problem::CantUnlock),
         ("unlock refused by the bootloader", Box::new(|p| p.unlock_style = UnlockStyle::Fails), Problem::UnlockRefused),
         ("battery nearly empty", Box::new(|p| p.battery = 9), Problem::BatteryLow { needs: 40 }),
+        ("voltage of a low battery", Box::new(|p| p.battery = 20), Problem::BatteryLow { needs: 40 }),
+        ("radio of another release", Box::new(|p| p.make.radio = "g5400c-251201-260127-B-14784805"), Problem::BootloaderVersion { has: none("") }),
+        ("radio not told", Box::new(|p| p.make.radio = ""), Problem::BootloaderVersion { has: none("") }),
+        ("bootloader version not told", Box::new(|p| p.make.bootloader = ""), Problem::BootloaderVersion { has: none("") }),
         ("bootloader of an old Android", Box::new(|p| p.make.bootloader = "ripcurrentpro-16.4-13291550"), Problem::BootloaderVersion { has: none("") }),
         ("small download limit", Box::new(|p| p.make.max_download = 2000), Problem::TooSmall(none(""))),
     ];
@@ -155,8 +170,76 @@ fn refuses_before_anything_changes() {
         println!("-- {name}");
         let mut p = pixel();
         change(&mut p);
-        ends(&r, &Bench::new(&r, p), Expect { problem, phone: Condition::Untouched });
+        let b = Bench::new(&r, p);
+        let sent = !matches!(problem, Problem::UnlockRefused);
+        ends(&r, &b, Expect { problem, phone: Condition::Untouched });
+        if sent {
+            assert!(!b.steps().contains(&Step::Unlock) && b.asked.borrow().is_empty(), "{name}: known before the unlock, said before the unlock");
+        }
     }
+}
+
+/// Two releases in a recipe: the bootloader of one with the radio of the other
+/// is neither of them.
+#[test]
+fn bootloader_and_radio_belong_together() {
+    let r = Release::new(IMAGE, PIECE, |r| {
+        if r.product == "tokay" {
+            let mut n = r.needs.releases[0].clone();
+            (n.android, n.bootloader, n.radio) = ("17 NEXT".into(), Some("next-boot".into()), Some("next-radio".into()));
+            r.needs.releases.push(n);
+        }
+    });
+    installs(&r, &Bench::new(&r, pixel()));
+    let mut p = pixel();
+    p.make.radio = "next-radio";
+    ends(&r, &Bench::new(&r, p), Expect { problem: Problem::BootloaderVersion { has: String::new() }, phone: Condition::Untouched });
+    // Two versions can share a bootloader: the helper looks again.
+    let mut p = pixel().unlocked();
+    p.make.android = "17 CP3A.261005.005".into();
+    ends(&r, &Bench::new(&r, p), Expect { problem: Problem::AndroidVersion { has: String::new() }, phone: Condition::Untouched });
+}
+
+/// Where the bootloader keeps quiet about the battery, the person is asked, and
+/// only where the unlock would erase something.
+#[test]
+fn a_battery_nobody_tells_about() {
+    let r = release();
+    let quiet = |locked: bool, battery: u8| {
+        let mut p = pixel();
+        p.make.tells_battery = false;
+        p.locked = locked;
+        p.battery = battery;
+        Bench::new(&r, p)
+    };
+    let b = quiet(true, 85);
+    installs(&r, &b);
+    assert_eq!(*b.asked.borrow(), ["battery", "erase"]);
+
+    let mut b = quiet(true, 20);
+    b.battery_is_full = false;
+    ends(&r, &b, Expect { problem: Problem::BatteryLow { needs: 40 }, phone: Condition::Untouched });
+    assert_eq!(*b.asked.borrow(), ["battery"]);
+
+    // Between "surely low" and "surely enough" the voltage settles nothing.
+    let mut p = pixel();
+    p.battery = 45;
+    let b = Bench::new(&r, p);
+    installs(&r, &b);
+    assert_eq!(*b.asked.borrow(), ["battery", "erase"]);
+
+    let b = quiet(false, 85);
+    installs(&r, &b);
+    assert_eq!(*b.asked.borrow(), ["erase"]);
+    let b = quiet(false, 39);
+    ends(&r, &b, Expect { problem: Problem::BatteryLow { needs: 40 }, phone: Condition::Untouched });
+    assert!(b.asked.borrow().is_empty());
+
+    // Asked once, although the phone goes away while the person looks.
+    let b = quiet(true, 85);
+    b.phones.borrow_mut()[0].troubles.push(Trouble { at: Point::Command("flashing unlock", 1), what: What::CableOut });
+    installs(&r, &b);
+    assert_eq!(*b.asked.borrow(), ["battery", "erase"]);
 }
 
 #[test]
@@ -164,6 +247,7 @@ fn the_helper_refuses_before_the_erase() {
     let r = release();
     let cases: Vec<(&str, Box<dyn Fn(&mut Phone)>, Problem)> = vec![
         ("battery under 40 %", Box::new(|p| p.battery = 39), Problem::BatteryLow { needs: 40 }),
+        ("another build of the same Android", Box::new(|p| p.make.android = "17 CP3A.261005.005".into()), Problem::AndroidVersion { has: String::new() }),
         ("wrong Android", Box::new(|p| p.make.android = "16 BP4A".into()), Problem::AndroidVersion { has: String::new() }),
         ("no Android", Box::new(|p| p.make.android = String::new()), Problem::AndroidVersion { has: String::new() }),
         ("no firmware on the phone", Box::new(|p| p.has_firmware = false), Problem::HelperSaysNo { code: String::new(), text: String::new() }),
@@ -521,7 +605,8 @@ fn a_recipe_cannot_widen_the_list() {
         ("plain http", |r| r.files.get_mut("boot").unwrap().url = "http://test.invalid/x".into()),
         ("no digest", |r| r.files.get_mut("boot").unwrap().sha256 = "00".into()),
         ("missing file", |r| r.first_start_file = Some("nothing".into())),
-        ("no Android version", |r| r.needs.android.clear()),
+        ("no Android version", |r| r.needs.releases.clear()),
+        ("a version without its radio", |r| r.needs.releases[0].radio = None),
     ];
     for (name, change) in changes {
         println!("-- {name}");

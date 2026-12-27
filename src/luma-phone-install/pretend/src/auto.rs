@@ -24,7 +24,7 @@ pub fn phone(kind: &str, storage: usize) -> Result<Phone, String> {
 
 /// `what@when`, separated by commas. What: `cable`, `power`, `restart`,
 /// `silent`, `hang`, `short`, `garbage`, `damage`, `fail`, and without a time
-/// `locked-by-carrier`, `low-battery`, `old-android`, `no-firmware`,
+/// `locked-by-carrier`, `low-battery`, `says-no-battery`, `old-bootloader`, `old-android`, `no-firmware`,
 /// `unlocked`. When: `event:N`, `data:BYTES`, or the start of a command and
 /// optionally `#N`, as in `power@oem luma-write#4`.
 pub fn troubles(p: &mut Phone, list: &str) -> Result<(), String> {
@@ -32,6 +32,8 @@ pub fn troubles(p: &mut Phone, list: &str) -> Result<(), String> {
         match t {
             "locked-by-carrier" => p.unlock_ability = false,
             "low-battery" => p.battery = 20,
+            "says-no-battery" => p.make.tells_battery = false,
+            "old-bootloader" => p.make.bootloader = "ripcurrentpro-16.4-13291550",
             "old-android" => p.make.android = "16 pretend".into(),
             "no-firmware" => p.has_firmware = false,
             "unlocked" => p.locked = false,

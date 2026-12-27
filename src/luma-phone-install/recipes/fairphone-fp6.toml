@@ -5,7 +5,7 @@
 # modemst1 and modemst2, where the IMEI lives. The helper therefore holds the
 # modem settings in memory before anything is erased, and Luma's first start
 # comes from memory (`first_start = "memory"`), never from a restart.
-# Open: whether `reboot-bootloader` from the helper is as harmless as
+# Open: the bootloader and radio of each Android version; whether `reboot-bootloader` from the helper is as harmless as
 # `fastboot boot`; whether dtbo needs the critical unlock.
 
 [phone]
@@ -31,8 +31,8 @@ write = [
 ]
 
 [install.needs]
-android = ["15", "16"]
 battery = 50
+releases = [{ android = "15" }, { android = "16" }]
 
 [install.helper]
 start = "memory"

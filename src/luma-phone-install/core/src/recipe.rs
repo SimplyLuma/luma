@@ -37,7 +37,34 @@ pub struct Phone {
 pub enum State {
     /// Written down, not tried. The installer refuses it.
     Draft,
+    /// Complete, but no real phone has been installed with it yet. Refused
+    /// unless a developer asks for it, in the native program only.
+    Testing,
     Ready,
+}
+
+/// Which recipes run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Allow {
+    /// Only finished ones, on phones the catalogue calls available.
+    #[default]
+    Ready,
+    #[cfg(feature = "developer")]
+    Testing,
+    #[cfg(feature = "testing")]
+    Drafts,
+}
+
+impl Allow {
+    fn runs(self, state: State, status: &str) -> bool {
+        match self {
+            Allow::Ready => state == State::Ready && status == "available",
+            #[cfg(feature = "developer")]
+            Allow::Testing => state != State::Draft,
+            #[cfg(feature = "testing")]
+            Allow::Drafts => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -80,13 +107,42 @@ pub struct Recipe {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Needs {
-    /// How `version-bootloader` may start. Checked before the unlock, when
-    /// Android's own version can't be read yet. Empty: anything.
-    #[serde(default)]
-    pub bootloader: Vec<String>,
-    /// How the helper's `luma-android` may start.
-    pub android: Vec<String>,
+    /// The Android versions the helper knows.
+    pub releases: Vec<Release>,
     pub battery: u8,
+}
+
+/// One of the maker's releases. Each brings its own bootloader and radio, and
+/// those two can be asked before the unlock erases anything.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    /// As the helper says it: version and build, `17 CP41.260814.003.B1`.
+    pub android: String,
+    /// `version-bootloader` and `version-baseband`. Only a draft may lack them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootloader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<String>,
+}
+
+impl Needs {
+    pub fn knows_android(&self, has: &str) -> bool {
+        // A draft without the pair names only how the version starts.
+        self.releases.iter().any(|r| r.android == has || (r.bootloader.is_none() && has.starts_with(&r.android)))
+    }
+
+    /// The bootloader and the radio of one and the same release.
+    pub fn knows_pair(&self, bootloader: &str, radio: &str) -> bool {
+        self.releases.iter().any(|r| {
+            r.bootloader.as_ref().is_none_or(|b| b == bootloader) && r.radio.as_ref().is_none_or(|b| b == radio)
+        })
+    }
+
+    /// Nothing to compare: a draft.
+    pub fn no_pairs(&self) -> bool {
+        self.releases.iter().any(|r| r.bootloader.is_none() || r.radio.is_none())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,7 +231,7 @@ impl Catalogue {
     }
 
     /// The plan for a phone whose bootloader calls itself `product`.
-    pub fn plan(&self, product: &str, drafts: bool) -> Result<Plan, NoPlan> {
+    pub fn plan(&self, product: &str, allow: Allow) -> Result<Plan, NoPlan> {
         let family = Family::of(product).ok_or(NoPlan::Unknown)?;
         let named = |v: &serde_json::Value| v.get("product").and_then(|p| p.as_str()) == Some(product);
         let mut found = self.phones.iter().filter(|p| p.install.as_ref().is_some_and(named));
@@ -188,7 +244,7 @@ impl Catalogue {
             return Err(NoPlan::TooNew(phone.name.clone()));
         }
         let recipe: Recipe = serde_json::from_value(raw).map_err(|e| NoPlan::Unsafe(format!("recipe: {e}")))?;
-        if !drafts && (recipe.state != State::Ready || phone.status != "available") {
+        if !allow.runs(recipe.state, &phone.status) {
             return Err(NoPlan::NotYet(phone.name.clone()));
         }
         recipe.admit(family, phone).map_err(NoPlan::Unsafe)
@@ -264,8 +320,12 @@ impl Recipe {
                 return no("image list address".into());
             }
         }
-        if r.needs.android.is_empty() || r.needs.android.iter().chain(&r.needs.bootloader).any(|v| v.is_empty()) {
+        let empty = |r: &Release| [Some(&r.android), r.bootloader.as_ref(), r.radio.as_ref()].into_iter().flatten().any(|v| v.trim().is_empty());
+        if r.needs.releases.is_empty() || r.needs.releases.iter().any(empty) {
             return no("no Android version".into());
+        }
+        if r.state != State::Draft && r.needs.no_pairs() {
+            return no("an Android version without its bootloader and radio".into());
         }
         let w = &r.words;
         if [&w.fastboot, &w.allow_unlock, &w.confirm_unlock].iter().any(|t| t.trim().is_empty()) || !is_url(&w.back_to_android) {

@@ -6,7 +6,7 @@ Installs Luma on a phone that is connected with a USB cable: plug in, click, don
 |---|---|
 | `core` | The engine: safety list, fastboot, recipe, signatures, states, sentences. No I/O. |
 | `native` | `luma-phone-install`: USB through nusb, downloads through ureq. `--json` for Imager. |
-| `web` | The same engine as WebAssembly; `page/host.js` does WebUSB and downloads. `page/index.html` is a bare test page. |
+| `web` | The same engine as WebAssembly; `page/host.js` does WebUSB and downloads. `page/index.html` is a bare test page, `page/demo` shows every state by name. |
 | `publish` | `luma-phone-publish`: cuts an image into signed pieces, turns recipes into catalogue entries. |
 | `recipes` | One per phone. |
 | `pretend` | A phone that exists only in memory, with everything that can go wrong, and the tests. |
@@ -24,13 +24,16 @@ The engine keeps no script. Each turn asks the phone what it is and what it alre
 - A recipe narrows that list. One that names anything else is refused, signed or not.
 - The catalogue, every chunk list and, through them, every byte are signed (minisign, the update-graph key). The signed comment says what a document is, so one can't stand in for another.
 - Exactly one phone, held to its serial number, checked again before each erase or write.
+- Whatever can be known before the unlock is asked before it, because the unlock erases: product, unlock ability, bootloader and radio version (they must belong to one release in the recipe), slot, partition sizes, battery. Where the bootloader doesn't tell the battery, or gives only a voltage that settles nothing, the person is asked to look. The helper checks all of it again before the erase.
 - Everything small is downloaded and checked, and the server proven to do range requests, before the phone is changed.
 
 On the Pixel 9 the computer writes no partition at all. The helper writes `userdata`; the installed Luma writes the boot slots during its first start and reports over the cable.
 
 ## Recipe
 
-`phones[].install` in Imager's catalogue, version 1: `schema/install-recipe.schema.json`. The sources are `recipes/*.toml`; `luma-phone-publish recipes` adds digests, sizes and addresses from the release's files. `state = "draft"` switches a recipe off, and so does a catalogue `status` other than `available`.
+`phones[].install` in Imager's catalogue, version 1: `schema/install-recipe.schema.json`. The sources are `recipes/*.toml`; `luma-phone-publish recipes` adds digests, sizes and addresses from the release's files. Only `state = "ready"` runs, and only while the catalogue calls the phone `available`. `draft` is written down and never runs. `testing` is complete, but no real phone has been installed with it yet: only the native program runs it, with `--developer`. The web page has no such switch; it isn't compiled in.
+
+`needs.releases` lists the Android versions the helper knows, each with the bootloader and the radio of the same release (`android-info.txt` in the maker's factory image). A new version is an entry here and a file in the helper.
 
 To add it to the catalogue: `imager/catalog.schema.json` gets `"install": {"$ref": "install-recipe.schema.json"}` as an optional property of `phone`, and `tools/build-imager-catalog.py` merges the output of `luma-phone-publish recipes` by `id`. Installers refuse a `version` they don't know, so a later version can use the same catalogue.
 
@@ -41,6 +44,14 @@ To add it to the catalogue: `imager/catalog.schema.json` gets `"install": {"$ref
     luma-phone-publish cut luma-aarch64-disk.sparse --image luma-aarch64 --build 20261226.1 --out release/
 
 The server must answer range requests and, for the web page, allow the page's origin and the `Range` header (CORS).
+
+## Demo
+
+`web/page/demo/index.html` opens by double click and shows every step, question and end by name, for whoever draws the real page. It is recorded from the engine with the pretend phone:
+
+    cargo run -p luma-pretend-phone --features bench --bin states -- web/page/demo
+
+That also writes `states.md`, the same as a list. A test fails when the recording is old, and the code doesn't compile when a state is missing from it.
 
 ## Tests
 
@@ -61,7 +72,7 @@ Over emulated USB, in a VM (KVM, virtiofsd, the host's kernel modules; nothing i
 
 SHARE holds this folder's `tests`, the binaries and `site`, and appears as /w in the VM. ROOTFS is a directory with Chromium, busybox, kmod and udev. Without a VM, `luma-phone-publish serve site 8000` shows the page with a pretend phone inside it, and `luma-phone-install --pretend pixel-9` does the same in a terminal.
 
-`--features testing` trusts a test key, runs drafts, and sees only USB devices whose serial number starts with `PRETEND`. Never ship it.
+`--features testing` trusts a test key, runs every recipe, and sees only USB devices whose serial number starts with `PRETEND`. Never ship it.
 
 ## Why Rust
 
@@ -78,7 +89,8 @@ A phone at USB 2 takes about 40 MB/s, so either language is fast enough. Rust gi
 
 ## Open
 
-- A bootloader only says whether its battery is nearly empty. The 40 % limit is checked by the helper, on a locked phone after the unlock has erased it; the page says it beforehand.
+- Two Android versions can share bootloader and radio. Then only Android itself knows which one it is; the last question names the build number to look for. The helper would find out after the unlock.
+- Whether a Pixel 9 answers `battery-soc-ok`, `battery-voltage` and `version-baseband` isn't proven. Without the last one the installation stops before the unlock.
 - WebUSB shows a page only the phones it was allowed to use, so a second phone is noticed there only if it was allowed too.
 - Not tried: a real phone, Windows and its USB driver, macOS, ARM Linux.
 

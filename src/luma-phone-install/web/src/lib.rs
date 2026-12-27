@@ -5,6 +5,7 @@
 use js_sys::{Function, Promise, Reflect, Uint8Array};
 use luma_phone_install::engine::{Engine, Options};
 use luma_phone_install::host::{Net, NetError, Person, Seen, Usb, UsbError};
+use luma_phone_install::recipe::Allow;
 use luma_phone_install::signed::Trust;
 use luma_phone_install::words::{Question, Status};
 use std::time::Duration;
@@ -77,6 +78,8 @@ impl Usb for JsUsb {
                 let get = |k: &str| Reflect::get(&p, &k.into()).ok().and_then(|v| v.as_string());
                 Some(Seen { id: get("id")?, serial: get("serial") })
             })
+            // A test build never talks to a real phone.
+            .filter(|p| !cfg!(feature = "testing") || p.serial.as_ref().is_some_and(|s| s.starts_with("PRETEND")))
             .collect())
     }
     async fn open(&self, id: &str, reset: bool) -> Result<(), UsbError> {
@@ -157,8 +160,8 @@ impl Person for JsPerson {
 
 /// Installs Luma and gives back the outcome as JSON.
 ///
-/// `options`: `{ catalogue, session, newestCatalogue?, testKey?, drafts? }`,
-/// where the last two only mean something in a test build. The result also
+/// `options`: `{ catalogue, session, newestCatalogue?, testKey? }`,
+/// where the last one only means something in a test build. The result also
 /// carries `catalogue_date`, to pass as `newestCatalogue` the next time.
 #[wasm_bindgen]
 pub async fn install(usb: JsUsb, net: JsNet, person: JsPerson, options: JsValue) -> Result<String, JsValue> {
@@ -176,8 +179,12 @@ pub async fn install(usb: JsUsb, net: JsNet, person: JsPerson, options: JsValue)
         catalogue: need("catalogue")?,
         newest_catalogue: get("newestCatalogue"),
         session: need("session")?,
+        // The page has no switch for unfinished recipes. A test build, which only
+        // sees pretend phones, runs them all.
+        #[cfg(not(feature = "testing"))]
+        allow: Allow::Ready,
         #[cfg(feature = "testing")]
-        drafts: Reflect::get(&options, &"drafts".into()).is_ok_and(|v| v.is_truthy()),
+        allow: Allow::Drafts,
     };
     let engine = Engine::new(&usb, &net, &person, options);
     let out = engine.run().await;

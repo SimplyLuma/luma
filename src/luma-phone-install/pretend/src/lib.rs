@@ -5,6 +5,8 @@
 pub mod auto;
 #[cfg(feature = "bench")]
 pub mod bench;
+#[cfg(feature = "bench")]
+pub mod states;
 mod helper;
 pub mod phone;
 

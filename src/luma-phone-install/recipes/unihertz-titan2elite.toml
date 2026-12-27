@@ -6,7 +6,7 @@
 # first and Luma's own boot image replaces it at the end. There are no buttons
 # for the Fastboot screen: with the helper in boot_a, a restart leads back to
 # the helper, and after failed starts the bootloader falls back to Android.
-# Open: the product name the bootloader reports; whether it stays on the
+# Open: the bootloader and radio of each Android version; the product name the bootloader reports; whether it stays on the
 # Fastboot screen after the unlock; its signed-footer check of boot_a, which
 # the helper image must pass like Luma's own.
 
@@ -33,8 +33,8 @@ first_start = "restart"
 write = [{ partition = "boot_a", file = "boot" }]
 
 [install.needs]
-android = ["16"]
 battery = 40
+releases = [{ android = "16" }]
 
 [install.helper]
 start = "partition"

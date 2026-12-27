@@ -13,7 +13,6 @@
   <p><label>Trouble <input name="trouble" size="40" placeholder="power@oem luma-write#3, cable@boot"></label>
   <p><label>Catalogue <input name="catalogue" size="40" value="release/catalog.json"></label>
   <p><label>Test key <input name="key" size="60"></label>
-  <p><label><input type="checkbox" name="drafts" checked> also drafts</label>
   <p><button>Start</button>
 </form>
 <section id="run" hidden>
@@ -74,7 +73,7 @@ setup.onsubmit = async e => {
   const phone = pretend ? new PretendPhone(f.get('phone'), f.get('trouble'), Number(auto.get('storage') ?? 256)) : null;
   const t = performance.now();
   const out = JSON.parse(await install(pretend ? new PretendUsb(phone) : new WebUsb(), new BrowserNet(), person, {
-    catalogue: new URL(f.get('catalogue'), location).href, session, testKey: f.get('key'), drafts: f.has('drafts'),
+    catalogue: new URL(f.get('catalogue'), location).href, session, testKey: f.get('key'),
     newestCatalogue: localStorage.newestCatalogue,
   }));
   if (out.catalogue_date) localStorage.newestCatalogue = out.catalogue_date;

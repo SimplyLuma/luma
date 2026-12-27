@@ -6,10 +6,10 @@
 //! or a closed page therefore need no special path: the next turn looks again.
 
 use crate::chunks::{ChunkList, hex};
-use crate::family::{FirstStart, HelperStart, Slot};
+use crate::family::{FirstStart, HelperStart, Slot, VOLTAGE_ENOUGH, VOLTAGE_LOW};
 use crate::fastboot::{Command, Var, Wire, WireError};
 use crate::host::{Net, NetError, Person, Seen, Usb, UsbError};
-use crate::recipe::{Catalogue, File, Image, NoPlan, Plan};
+use crate::recipe::{Allow, Catalogue, File, Image, NoPlan, Plan};
 use crate::signed::{Kind, Signed, Trust};
 use crate::words::{Outcome, PhoneIs, Problem, Progress, Question, Status, Step, StopMeans};
 use std::cell::{Cell, RefCell};
@@ -27,17 +27,8 @@ pub struct Options {
     pub newest_catalogue: Option<String>,
     /// 16 hex digits, new for each installation. Keep it to go on after a reload.
     pub session: String,
-    #[cfg(feature = "testing")]
-    pub drafts: bool,
-}
-
-impl Options {
-    fn drafts(&self) -> bool {
-        #[cfg(feature = "testing")]
-        return self.drafts;
-        #[cfg(not(feature = "testing"))]
-        false
-    }
+    /// Which recipes run besides the finished ones.
+    pub allow: Allow,
 }
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -112,6 +103,8 @@ pub struct Engine<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> {
     afresh: Cell<bool>,
     unlock_sent: Cell<Option<Duration>>,
     unlock_asks: Cell<u32>,
+    battery_seen: Cell<bool>,
+    unknown_version: Cell<bool>,
     critical_sent: Cell<bool>,
     helper_starts: Cell<u32>,
     helper_done: Cell<bool>,
@@ -140,6 +133,8 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             afresh: Cell::default(),
             unlock_sent: Cell::default(),
             unlock_asks: Cell::default(),
+            battery_seen: Cell::default(),
+            unknown_version: Cell::default(),
             critical_sent: Cell::default(),
             helper_starts: Cell::default(),
             helper_done: Cell::default(),
@@ -410,6 +405,8 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
     // ---- the phone ----
 
     async fn wait_for_phone(&self, expected: Expected) -> Result<Seen, Problem> {
+        // A phone restarts once its owner has confirmed the unlock.
+        let expected = expected.or((self.unlock_asks.get() > 0).then_some((Step::PhoneRestarts, RESTART)));
         let start = self.person.now();
         let mut shown = None;
         loop {
@@ -493,7 +490,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             }
             Some(_) => return Err(self.other_phone()),
             None => {
-                let p = self.catalogue.borrow().as_ref().expect("loaded").plan(&product, self.options.drafts());
+                let p = self.catalogue.borrow().as_ref().expect("loaded").plan(&product, self.options.allow);
                 let p = Rc::new(p.map_err(|n| match n {
                     NoPlan::Unknown => Problem::UnknownPhone(short(&product)),
                     NoPlan::NotYet(name) => Problem::NotYet(name),
@@ -552,8 +549,9 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             self.odd.set(0);
         }
         let waiting = self.unlock_sent.get();
+        let mut charge = Charge::Enough;
         if waiting.is_none() || !locked {
-            self.check_bootloader(wire, &plan).await?;
+            charge = self.check_bootloader(wire, &plan).await?;
         }
         if locked && waiting.is_none() {
             let ability = wire.command(Command::UnlockAbility).await;
@@ -565,6 +563,17 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             };
             if !ability {
                 return Err(Problem::CantUnlock.into());
+            }
+            // An unlocked phone hears it from the helper before the erase. Here
+            // the unlock is the erase, and only the person can know.
+            if charge == Charge::Unknown && !self.battery_seen.get() {
+                self.check_stop()?;
+                self.show(Step::AskBattery, None);
+                if !self.person.ask(&Question::battery(&plan)).await {
+                    self.check_stop()?;
+                    return Err(Problem::BatteryLow { needs: plan.battery }.into());
+                }
+                self.battery_seen.set(true);
             }
         }
         let kept = self.get_ready(plan.clone()).await?;
@@ -580,16 +589,26 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         self.start_helper(wire, &kept).await
     }
 
-    async fn check_bootloader(&self, wire: &Wire<'_, U>, plan: &Plan) -> Result<(), Trip> {
-        if wire.get(Var::BatteryOk).await?.as_deref() == Some("no") {
+    /// Everything the bootloader can tell, before it's unlocked.
+    async fn check_bootloader(&self, wire: &Wire<'_, U>, plan: &Plan) -> Result<Charge, Trip> {
+        let ok = wire.get(Var::BatteryOk).await?;
+        let charge = Charge::read(ok.as_deref(), millivolts(wire.get(Var::BatteryVoltage).await?.as_deref()));
+        if charge == Charge::Low {
             return Err(Problem::BatteryLow { needs: plan.battery }.into());
         }
-        let versions = &plan.recipe.needs.bootloader;
-        if !versions.is_empty() {
-            let has = wire.get(Var::BootloaderVersion).await?.unwrap_or_default();
-            if !versions.iter().any(|v| has.starts_with(v)) {
-                return Err(Problem::BootloaderVersion { has: short(&has) }.into());
+        let needs = &plan.recipe.needs;
+        if !needs.no_pairs() {
+            let bootloader = wire.get(Var::BootloaderVersion).await?.unwrap_or_default();
+            let radio = wire.get(Var::RadioVersion).await?.unwrap_or_default();
+            if !needs.knows_pair(&bootloader, &radio) {
+                let has = format!("{} / {}", short(&bootloader), short(&radio));
+                // An answer can arrive garbled, so it's asked again before it's believed.
+                if !self.unknown_version.replace(true) {
+                    return Err(WireError::Nonsense(format!("unknown versions {has}")).into());
+                }
+                return Err(Problem::BootloaderVersion { has }.into());
             }
+            self.unknown_version.set(false);
         }
         // Once the helper sits in the boot partition the slot has been changed by us.
         if let Some(slot) = plan.family.android_slot.filter(|_| self.helper_starts.get() == 0 && !self.helper_done.get()) {
@@ -609,7 +628,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 return Err(Problem::TooSmall(format!("{} holds {size:?}, needs {bytes}", p.name())).into());
             }
         }
-        Ok(())
+        Ok(charge)
     }
 
     async fn unlock(&self, wire: &Wire<'_, U>) -> Result<Next, Trip> {
@@ -726,7 +745,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             }
         }
         let android = wire.get(Var::HelperAndroid).await?.unwrap_or_default();
-        if !plan.recipe.needs.android.iter().any(|a| android.starts_with(a)) {
+        if !plan.recipe.needs.knows_android(&android) {
             return Err(Problem::AndroidVersion { has: short(&android) }.into());
         }
         let kept = self.get_ready(plan.clone()).await?;
@@ -1028,6 +1047,41 @@ fn number(s: Option<String>) -> Option<u64> {
     }
 }
 
+/// The battery, as far as a bootloader tells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Charge {
+    Low,
+    Enough,
+    Unknown,
+}
+
+impl Charge {
+    /// `battery-soc-ok: yes` means "not nearly empty", which isn't enough here.
+    fn read(ok: Option<&str>, millivolts: Option<u64>) -> Charge {
+        match (ok, millivolts) {
+            (Some("no"), _) => Charge::Low,
+            (_, Some(v)) if v < VOLTAGE_LOW => Charge::Low,
+            (_, Some(v)) if v >= VOLTAGE_ENOUGH => Charge::Enough,
+            _ => Charge::Unknown,
+        }
+    }
+}
+
+/// `4012`, `4012mV`, `4012000` (microvolts) or `4.012V`. Anything a phone's
+/// battery can't have is no answer.
+fn millivolts(s: Option<&str>) -> Option<u64> {
+    let s = s?.trim().to_ascii_lowercase();
+    let n = match s.strip_suffix("mv").or(s.strip_suffix("uv")) {
+        Some(n) => n.trim().parse().ok()?,
+        None => match s.strip_suffix('v') {
+            Some(v) => (v.trim().parse::<f64>().ok()? * 1000.0).round() as u64,
+            None => s.parse().ok()?,
+        },
+    };
+    let n = if n > 1_000_000 { n / 1000 } else { n };
+    (2500..=4700).contains(&n).then_some(n)
+}
+
 /// Text from the phone, made safe to show.
 fn short(s: &str) -> String {
     s.trim().chars().filter(|c| !c.is_control()).take(80).collect()
@@ -1087,6 +1141,22 @@ mod tests {
         // Going on after a break counts only what was sent since.
         let m = Meter::new(SECOND * 100, 500, 1000);
         assert_eq!(m.at(SECOND * 120, 600).seconds_left, Some(80));
+    }
+
+    #[test]
+    fn a_battery_counts_only_when_it_is_sure() {
+        for s in ["4012", "4012mV", " 4012 mv", "4012000", "4012000uV", "4.012V"] {
+            assert_eq!(millivolts(Some(s)), Some(4012), "{s}");
+        }
+        for s in ["", "85", "85%", "ok", "0", "12000", "-4012", "99999999999999999999"] {
+            assert_eq!(millivolts(Some(s)), None, "{s}");
+        }
+        assert_eq!(Charge::read(Some("no"), Some(4200)), Charge::Low);
+        assert_eq!(Charge::read(Some("yes"), Some(3600)), Charge::Low);
+        assert_eq!(Charge::read(None, Some(4100)), Charge::Enough);
+        for (ok, v) in [(Some("yes"), None), (None, None), (Some("yes"), Some(3800))] {
+            assert_eq!(Charge::read(ok, v), Charge::Unknown);
+        }
     }
 
     #[test]

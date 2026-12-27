@@ -16,7 +16,7 @@ name = "luma-phone-install"
 path = "src/main.rs"
 
 [dependencies]
-luma-phone-install.workspace = true
+luma-phone-install = { workspace = true, features = ["developer"] }
 luma-pretend-phone = { workspace = true, optional = true }
 nusb = "0.2"
 pollster = "0.4"

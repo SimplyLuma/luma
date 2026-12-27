@@ -5,7 +5,7 @@
 use crate::phone::{HELPER_BOOT, LUMA_BOOT, Mode, Phone};
 use luma_phone_install::engine::{Engine, Options};
 use luma_phone_install::host::{Net, NetError, Person, Seen, Usb, UsbError};
-use luma_phone_install::recipe::Recipe;
+use luma_phone_install::recipe::{Allow, Recipe};
 use luma_phone_install::signed::Trust;
 use luma_phone_install::words::{Outcome, Question, Status, Step};
 use luma_phone_publish::catalogue::{Source, catalogue};
@@ -122,7 +122,7 @@ impl Release {
             catalogue: format!("{BASE}catalog.json"),
             newest_catalogue: None,
             session: "00112233aabbccdd".into(),
-            drafts: true,
+            allow: Allow::Drafts,
         }
     }
 }
@@ -135,6 +135,12 @@ pub enum NetTrouble {
     Damaged,
     NotFound,
     Fine,
+}
+
+#[derive(Clone, Debug)]
+pub enum Shot {
+    Status(Status),
+    Question(Question),
 }
 
 pub struct Bench {
@@ -150,6 +156,8 @@ pub struct Bench {
     // The person.
     pub agrees: bool,
     pub again: bool,
+    /// What they read on the phone's display.
+    pub battery_is_full: bool,
     /// What they answer on the phone; `None`: they walked away.
     pub unlocks: Option<bool>,
     pub plugs_back: bool,
@@ -163,6 +171,14 @@ pub struct Bench {
     pub shown: RefCell<Vec<Status>>,
     pub asked: RefCell<Vec<&'static str>>,
     pub log: RefCell<Vec<String>>,
+    /// Everything shown, asked and ended, with the time.
+    pub tape: RefCell<Vec<(u64, Shot)>>,
+    /// The computer keeps the phone to itself.
+    pub usb_denied: bool,
+    /// Bytes per second on the cable.
+    pub rate: u64,
+    /// How long the phone takes for each part of the comparison.
+    pub compare: Duration,
     since: Cell<u64>,
     open: RefCell<Option<String>>,
     /// How much of a download crosses the cable at a time.
@@ -181,6 +197,7 @@ impl Bench {
             fetched: RefCell::default(),
             agrees: true,
             again: true,
+            battery_is_full: true,
             unlocks: Some(true),
             plugs_back: true,
             stops_at: None,
@@ -190,6 +207,11 @@ impl Bench {
             shown: RefCell::default(),
             asked: RefCell::default(),
             log: RefCell::default(),
+            tape: RefCell::default(),
+            usb_denied: false,
+            // A phone at USB 2 speed.
+            rate: 40_000_000,
+            compare: Duration::ZERO,
             since: Cell::new(0),
             open: RefCell::default(),
             part: 16 << 10,
@@ -265,6 +287,9 @@ impl Usb for Bench {
     }
 
     async fn open(&self, id: &str, reset: bool) -> Result<(), UsbError> {
+        if self.usb_denied {
+            return Err(UsbError::Denied("pretended".into()));
+        }
         *self.open.borrow_mut() = Some(id.into());
         self.with(|p| {
             if !p.on_bus() {
@@ -288,8 +313,7 @@ impl Usb for Bench {
 
     async fn send_bytes(&self, data: &Vec<u8>, _: Duration) -> Result<(), UsbError> {
         for part in data.chunks(self.part) {
-            // 40 MB/s, as a phone at USB 2 speed.
-            self.pass(Duration::from_micros(part.len() as u64 / 40));
+            self.pass(Duration::from_micros(part.len() as u64 * 1_000_000 / self.rate));
             self.with(|p| p.send(part).map_err(|_| UsbError::Gone))?;
         }
         Ok(())
@@ -299,6 +323,9 @@ impl Usb for Bench {
         let end = self.now.get() + limit.as_millis() as u64;
         loop {
             if let Some(a) = self.with(|p| p.receive().map_err(|_| UsbError::Gone))? {
+                if a.starts_with(b"INFOprogress") {
+                    self.pass(self.compare);
+                }
                 return Ok(a);
             }
             if self.now.get() >= end {
@@ -364,13 +391,19 @@ impl Person for Bench {
                 self.phones.borrow_mut().push(p);
             }
         }
+        self.tape.borrow_mut().push((self.now.get(), Shot::Status(status.clone())));
         self.shown.borrow_mut().push(status.clone());
     }
 
     async fn ask(&self, q: &Question) -> bool {
         self.asked.borrow_mut().push(q.key);
+        self.tape.borrow_mut().push((self.now.get(), Shot::Question(q.clone())));
         self.pass(Duration::from_secs(3));
-        if q.key == "again" { self.again } else { self.agrees }
+        match q.key {
+            "again" => self.again,
+            "battery" => self.battery_is_full,
+            _ => self.agrees,
+        }
     }
 
     fn wants_to_stop(&self) -> bool {

@@ -146,6 +146,12 @@ pub const FAMILIES: &[Family] = &[
 /// The lowest battery level at which an installation starts, in percent.
 pub const BATTERY_FLOOR: u8 = 40;
 
+/// Where a bootloader gives only a voltage, in mV. Under the first a lithium
+/// battery is well below 40 %, over the second well above it, whatever the
+/// phone. In between, and without an answer, the person is asked.
+pub const VOLTAGE_LOW: u64 = 3700;
+pub const VOLTAGE_ENOUGH: u64 = 3950;
+
 /// Parts of partition names that no family may ever list.
 pub const NEVER: &[&str] = &[
     "modem", "efs", "fsg", "fsc", "persist", "nvram", "nvdata", "nvcfg", "protect", "proinfo", "md_sec", "sec",

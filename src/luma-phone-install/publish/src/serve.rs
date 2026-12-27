@@ -36,8 +36,14 @@ fn connection(c: TcpStream, dir: &Path) -> io::Result<()> {
             }
         }
         let path = first.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("/");
-        let path = if path == "/" { "/index.html" } else { path };
-        let file = dir.join(&path[1..]).canonicalize().ok().filter(|p| p.starts_with(dir));
+        let mut file = dir.join(path.trim_start_matches('/')).canonicalize().ok().filter(|p| p.starts_with(dir));
+        if file.as_ref().is_some_and(|p| p.is_dir()) {
+            if !path.ends_with('/') {
+                write!(out, "HTTP/1.1 301 Moved Permanently\r\nLocation: {path}/\r\nContent-Length: 0\r\n\r\n")?;
+                continue;
+            }
+            file = file.map(|p| p.join("index.html"));
+        }
         let Some(mut f) = file.as_ref().and_then(|p| File::open(p).ok()).filter(|f| f.metadata().is_ok_and(|m| m.is_file())) else {
             write!(out, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?;
             continue;

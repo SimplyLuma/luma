@@ -133,7 +133,10 @@ impl Phone {
 
     /// Everything that must be right before an erase, checked at both chances.
     fn objections(&self) -> Result<(), String> {
-        let known = self.make.android.starts_with("17 ") || !self.make.reports;
+        if let Some(why) = self.objects {
+            return Err(why.into());
+        }
+        let known = self.make.android == "17 CP41.260814.003.B1" || !self.make.reports;
         for (wrong, why) in [
             (self.battery < 10, "battery: too low"),
             (!known, "android: a version this helper doesn't know"),
@@ -155,7 +158,7 @@ impl Phone {
                 "serialno" => self.serial.clone(),
                 "is-userspace" => "yes".into(),
                 "max-download-size" => MAX_DOWNLOAD.to_string(),
-                "luma-helper" => format!("1:{}", self.helper.session),
+                "luma-helper" => format!("{}:{}", self.helper_version, self.helper.session),
                 "luma-battery" => self.battery.to_string(),
                 "luma-android" => self.make.android.clone(),
                 "luma-target" => target.into(),
@@ -191,7 +194,7 @@ impl Phone {
             ["oem", "luma-check"] => {
                 self.objections()?;
                 for p in ["modemst1", "modemst2", "fsg", "fsc", "study"] {
-                    if let Some(d) = self.parts.get(p) {
+                    if let Some(d) = self.parts.get(p).filter(|_| !self.saves_nothing) {
                         self.helper.saved.insert(p.into(), d.clone());
                     }
                 }
