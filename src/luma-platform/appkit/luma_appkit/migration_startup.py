@@ -17,6 +17,11 @@ removed or restored profile and another computer ask again.
 The app then runs in this interpreter. Starting a second one would load
 Python, GObject introspection and the kit twice.
 """
+from . import read_ahead
+
+if __name__ == '__main__':
+    read_ahead.start()  # before the toolkit's bindings, the first thing that reads much
+
 import os
 from pathlib import Path
 import re
