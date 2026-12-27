@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Valet asks about several dropped files; Depot carries the shared luma_installer folder and does the same as before; rebuild with its next release",
+        "reason": "Depot's bundle carries luma_installer: the repair window and the app list changed, not what Depot uses; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "513ec3ae710d5e1ce79efceb8f207e83045751b11e5596aabcdeeac7097257fe"
+        "source_sha256": "b8432dd32697aed276c77da4a9c0b5c0164565704c1f63da2b4c91ec5bf95051"
       }
     },
     "org.projectluma.Imager": {
