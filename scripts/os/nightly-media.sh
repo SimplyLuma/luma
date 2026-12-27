@@ -38,7 +38,8 @@
 #        own checks (release, remote, key, image contract);
 #      an x86_64 install beside another system, on one partition without a
 #        /boot of its own, in a BIOS VM (scripts/os/verify-beside-system.sh):
-#        Luma, its next update and the other system start;
+#        Luma, its next update and the other system start, and an update that
+#        cannot start is rolled back;
 #      the previous verified medium, installed fresh, picks Nightly, receives
 #        this build as a delta from the real origin, boots it, rolls back and
 #        returns to Official;

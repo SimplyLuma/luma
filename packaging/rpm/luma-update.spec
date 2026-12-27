@@ -122,6 +122,8 @@ install -D -m 0755 data/greenboot/luma-greenboot-counter %{buildroot}%{_prefix}/
 for unit in luma-greenboot-arm.service luma-greenboot-fallback.service; do
   install -D -m 0644 data/systemd/$unit %{buildroot}%{_unitdir}/$unit
 done
+# greenboot's own trigger is stopped at shutdown without a separate /boot, too.
+install -D -m 0644 data/systemd/greenboot-set-rollback-trigger.service.d/50-luma-stop-at-shutdown.conf %{buildroot}%{_unitdir}/greenboot-set-rollback-trigger.service.d/50-luma-stop-at-shutdown.conf
 for unit in grub-boot-success.service grub-boot-success.timer; do
   install -D -m 0644 data/systemd-user/$unit.d/50-luma-greenboot.conf %{buildroot}%{_userunitdir}/$unit.d/50-luma-greenboot.conf
 done
@@ -217,6 +219,8 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/luma-greenboot-counter
 %{_unitdir}/luma-greenboot-arm.service
 %{_unitdir}/luma-greenboot-fallback.service
+%dir %attr(0755,root,root) %{_unitdir}/greenboot-set-rollback-trigger.service.d
+%{_unitdir}/greenboot-set-rollback-trigger.service.d/50-luma-stop-at-shutdown.conf
 %{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
 %{_prefix}/lib/luma-update/luma-var-found
 %{_unitdir}/luma-var-found.service
@@ -247,6 +251,12 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Sat Dec 26 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-@RELEASE@
+- luma-greenboot-arm.service and greenboot's own trigger are stopped at
+  shutdown by final.target, so the boot counter is armed and a failed update
+  rolls back where /boot is part of the root file system.
+- When the power goes after the counter was armed but before the deployment
+  was finalized, the running deployment stays the default.
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.39
 - Cancel and the metered/battery policy stop a running download again: the
   cancellable callback takes no argument, so rpm-ostree was never asked.
