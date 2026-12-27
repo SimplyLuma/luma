@@ -96,3 +96,8 @@ own distro-wide window material at its canonical toolkit source.
   a driver that is missing. Without a GPU, GTK's order initialized lavapipe,
   then llvmpipe, and drew with lavapipe; it now draws with llvmpipe alone.
   `tests/toolkit-native/gpu-drivers.c` checks made-up machines.
+- `0020-gsk-blur-at-the-size-it-is-drawn.patch` blurs at the size a node is
+  drawn at, where cairo draws it. GTK turns SVG icon files into pictures with
+  cairo and blurred in the drawing's own pixels, so each filter of a 22 px
+  application icon cost a megapixel. GTK's main branch has this; drop the
+  patch with 4.24. `tests/toolkit-native/small-blur.py` checks picture and cost.
