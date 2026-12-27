@@ -696,3 +696,101 @@ luma_files_folder_find_name (LumaFilesFolder *self, const char *typed, guint fro
     }
   return -1;
 }
+
+static char **
+dup_each (LumaFilesFolder *self, guint from, guint n, const char *(*get) (LumaFilesItem *))
+{
+  GStrvBuilder *all = g_strv_builder_new ();
+
+  from = MIN (from, self->items->len);
+  n = MIN (n, self->items->len - from);
+  for (guint i = from; i < from + n; i++)
+    g_strv_builder_add (all, get (self->items->pdata[i]));
+  return g_strv_builder_unref_to_strv (all);
+}
+
+/**
+ * luma_files_folder_dup_names:
+ * @from: the first one
+ * @n: how many, at most
+ *
+ * The shown names in order, in one call: a view that has to know how tall
+ * its rows are asks for thousands.
+ *
+ * Returns: (transfer full): the names
+ */
+char **
+luma_files_folder_dup_names (LumaFilesFolder *self, guint from, guint n)
+{
+  g_return_val_if_fail (LUMA_FILES_IS_FOLDER (self), NULL);
+  return dup_each (self, from, n, luma_files_item_get_shown_name);
+}
+
+/**
+ * luma_files_folder_dup_uris:
+ * @from: the first one
+ * @n: how many, at most
+ *
+ * Returns: (transfer full): the addresses in order
+ */
+char **
+luma_files_folder_dup_uris (LumaFilesFolder *self, guint from, guint n)
+{
+  g_return_val_if_fail (LUMA_FILES_IS_FOLDER (self), NULL);
+  return dup_each (self, from, n, luma_files_item_get_uri);
+}
+
+/**
+ * luma_files_folder_get_newest:
+ * @n: how many
+ *
+ * The files last modified, newest first, in whatever order the folder is.
+ * Folders are left out.
+ *
+ * Returns: (transfer container) (element-type LumaFilesItem): the files
+ */
+GPtrArray *
+luma_files_folder_get_newest (LumaFilesFolder *self, guint n)
+{
+  GPtrArray *newest = g_ptr_array_new_with_free_func (g_object_unref);
+
+  g_return_val_if_fail (LUMA_FILES_IS_FOLDER (self), newest);
+  for (guint i = 0; i < self->items->len; i++)
+    {
+      LumaFilesItem *item = self->items->pdata[i];
+      guint at = newest->len;
+
+      if (luma_files_item_is_folder (item))
+        continue;
+      while (at > 0 && luma_files_item_compare (item, newest->pdata[at - 1], LUMA_FILES_SORT_MODIFIED) < 0)
+        at--;
+      if (at >= n)
+        continue;
+      g_ptr_array_insert (newest, at, g_object_ref (item));
+      if (newest->len > n)
+        g_ptr_array_remove_index (newest, n);
+    }
+  return newest;
+}
+
+/**
+ * luma_files_folder_get_size_of:
+ * @uris: (array zero-terminated=1): some of its files
+ *
+ * Returns: the bytes of these files; folders count nothing
+ */
+gint64
+luma_files_folder_get_size_of (LumaFilesFolder *self, const char * const *uris)
+{
+  gint64 size = 0;
+
+  g_return_val_if_fail (LUMA_FILES_IS_FOLDER (self) && uris != NULL, 0);
+  for (; *uris != NULL; uris++)
+    {
+      LumaFilesItem *item = g_hash_table_lookup (self->by_uri, *uris);
+
+      if (item != NULL && !luma_files_item_is_folder (item))
+        size += MAX (luma_files_item_get_size (item), 0);
+    }
+  return size;
+}

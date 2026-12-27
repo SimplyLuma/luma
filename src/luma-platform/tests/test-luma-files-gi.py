@@ -28,6 +28,11 @@ with tempfile.TemporaryDirectory() as path:
         GLib.MainContext.default().iteration(True)
     names = [item.get_shown_name() for item in folder]
     assert names == ["b", "a.md"], names
+    assert folder.dup_names(0, 99) == ["b", "a.md"]
+    assert folder.dup_names(1, 1) == ["a.md"]
+    assert folder.dup_uris(1, 9) == [folder[1].get_uri()]
+    assert [item.get_shown_name() for item in folder.get_newest(3)] == ["a.md"]
+    assert folder.get_size_of(folder.dup_uris(0, 9)) == 0
     assert folder[1].get_app_mark() == "org.projectluma.Notes"
     assert folder[1].get_picture_size() == (0, 0)
     assert folder[1].get_icon() is not None
