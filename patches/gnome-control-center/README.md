@@ -550,7 +550,7 @@ the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
 `org.projectluma.Beam1` and `Beam1.Receiver`. Displays shows a Beam row while
 Beam1 is on the bus and a Cast row (the 0016 page) otherwise; `display beam`
 and `display cast` follow the same rule. Conform: `settings-beam`.
-Since `0194` the open page looks for screens (key `beamLook`, StartDiscovery) and asks each what
+Since `0195` the open page looks for screens (key `beamLook`, StartDiscovery) and asks each what
 it can do (ProbeScreen); `beamLeft` and `beamSaved` come from `org.projectluma.Nearby1`, `beamHere` (who beams
 here, with a button that stops it) from the running sessions. Room mode
 doesn't admit anyone in luma-nearbyd, so its row is only on a TV, or where it's already on.
@@ -566,6 +566,10 @@ and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
 schema. Conform: `settings-nearby`.
 Since `0192` the page is about `org.projectluma.Nearby1.Hand` (luma-nearby-hand, which
 receives the files, as Quick Options is); of luma-nearbyd it uses only what Beam needs.
+Since `0193` the choice is made at Nearby1.Hand alone, which passes it on to Beam and says
+whether Beam is still open to more (`BeamOpen`). `%check` runs the page against the real
+service with three made-up devices that try to send, and holds its words, and Quick
+Options', to `src/luma-nearby-hand/data/who-can-send.json` (`tests/who_can_send.py` there).
 
 `0123-lumaui-panel-deeper-stays.patch`: a page shown as its GNOME panel while
 its owners report still becomes the LumaUI page (`model_changed`), except when

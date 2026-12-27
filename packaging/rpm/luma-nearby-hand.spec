@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-nearby-hand
 Version:        0.2.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Hand/1 nearby sharing for Luma Nearby
 License:        Apache-2.0
 URL:            https://projectluma.org
 BuildArch:      noarch
 Source0:        %{name}.tar.gz
 Source1:        LICENSE.md
+# Quick Options › Nearby (gnome-shell), held to this service in %%check.
+Source2:        nearbyModel.js
+Source3:        nearby-who-can-send.js
+BuildRequires:  gettext
+BuildRequires:  gjs
+# gdbus, for the stand-in of luma-nearbyd's command in the tests.
+BuildRequires:  glib2
 BuildRequires:  python3
 BuildRequires:  python3-pytest
 BuildRequires:  python3dist(cryptography)
@@ -22,6 +29,8 @@ Requires:       systemd
 Requires:       firewalld-filesystem
 Recommends:     luma-nearby-bridge-localsend
 Recommends:     luma-nearby-bridge-quickshare
+# SetReach holds for Beam too, and BeamOpen and Saved say what is left to say: Settings and Quick Options need it.
+Provides:       luma-nearby-hand(one-choice)
 
 %description
 Reference implementation of Hand/1, Luma's open nearby sharing protocol:
@@ -47,8 +56,17 @@ install -D -m 0644 data/85-luma-nearby-hand.preset %{buildroot}%{_userpresetdir}
 install -D -m 0644 data/org.projectluma.Nearby1.Hand.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Nearby1.Hand.service
 install -D -m 0644 data/firewalld/luma-nearby.xml %{buildroot}%{_prefix}/lib/firewalld/services/luma-nearby.xml
 
+for catalog in po/*.po; do
+  language=$(basename "$catalog" .po)
+  install -d -m 0755 %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES
+  msgfmt --check -o %{buildroot}%{_datadir}/locale/$language/LC_MESSAGES/luma-nearby-hand.mo "$catalog"
+done
+%find_lang luma-nearby-hand
+
 %check
 %{__python3} -m pytest -q -p no:cacheprovider tests
+# Settings' page needs its own build for this: gnome-control-center's %%check does the same.
+timeout -k 10 300 %{__python3} tests/who_can_send.py -- gjs -m %{SOURCE3} %{SOURCE2}
 
 %post
 systemctl --no-reload --global preset luma-nearby-hand.service >/dev/null 2>&1 || :
@@ -59,7 +77,7 @@ if [ "$1" -eq 1 ] && command -v firewall-offline-cmd >/dev/null 2>&1; then
   %{?firewalld_reload}
 fi
 
-%files
+%files -f luma-nearby-hand.lang
 %license LICENSE.md
 %doc README.md
 %{_bindir}/luma-nearby-hand

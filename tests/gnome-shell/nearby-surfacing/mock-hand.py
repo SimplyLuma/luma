@@ -4,7 +4,8 @@
 
 The interface as the Shell uses it, plus Mock* methods the test driver uses to
 play the other device: MockOffer(json), MockProgress(id, done, total),
-MockFinished(id, outcome, receipt json), MockRelease() (the service goes away).
+MockFinished(id, outcome, receipt json), MockSet(json) (properties change by
+themselves), MockRelease() (the service goes away).
 Every call is appended to $NEARBY_MOCK_LOG as one JSON line.
 """
 import json, os, time
@@ -20,11 +21,13 @@ XML = f"""<node><interface name="{IFACE}">
 <property name="ReachRevertsAt" type="x" access="read"/>
 <property name="AskFirst" type="b" access="read"/>
 <property name="DeviceName" type="s" access="read"/>
+<property name="BeamOpen" type="b" access="read"/>
+<property name="Saved" type="u" access="read"/>
 <method name="SetReach"><arg type="s" direction="in"/></method>
 <method name="SetAskFirst"><arg type="b" direction="in"/></method>
 <method name="Cancel"><arg type="s" direction="in"/></method>
 <method name="Answer"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
-<method name="ShowCode"><arg type="s" direction="out"/></method>
+<method name="MockSet"><arg type="s" direction="in"/></method>
 <method name="MockOffer"><arg type="s" direction="in"/></method>
 <method name="MockProgress"><arg type="s" direction="in"/><arg type="t" direction="in"/><arg type="t" direction="in"/></method>
 <method name="MockFinished"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
@@ -36,8 +39,10 @@ XML = f"""<node><interface name="{IFACE}">
 </interface></node>"""
 
 TYPES = {"total": "t", "size": "t", "count": "u"}
-state = {"Version": 1, "Reach": "contacts", "ReachRevertsAt": 0, "AskFirst": True, "DeviceName": "Dell XPS 14"}
-SIG = {"Version": "u", "Reach": "s", "ReachRevertsAt": "x", "AskFirst": "b", "DeviceName": "s"}
+state = {"Version": 1, "Reach": "contacts", "ReachRevertsAt": 0, "AskFirst": True, "DeviceName": "Dell XPS 14",
+         "BeamOpen": False, "Saved": 2}
+SIG = {"Version": "u", "Reach": "s", "ReachRevertsAt": "x", "AskFirst": "b", "DeviceName": "s", "BeamOpen": "b", "Saved": "u"}
+ask = True
 
 
 def log(**entry):
@@ -78,19 +83,22 @@ def emit(signal, sig, args):
 
 
 def on_call(_c, sender, _path, _iface, method, params, inv):
+    global ask
     args = params.unpack()
     log(method=method, args=list(args))
     if method == "SetReach":
         state["Reach"] = args[0]
         # Everyone for 10 minutes; the test sees it at 9:41.
         state["ReachRevertsAt"] = int(time.time()) + 581 if args[0] == "everyone" else 0
-        changed("Reach", "ReachRevertsAt")
+        state["AskFirst"] = ask or args[0] == "everyone"  # the service says what holds
+        changed("Reach", "ReachRevertsAt", "AskFirst")
     elif method == "SetAskFirst":
-        state["AskFirst"] = args[0]
+        ask = args[0]
+        state["AskFirst"] = ask or state["Reach"] == "everyone"
         changed("AskFirst")
-    elif method == "ShowCode":
-        inv.return_value(GLib.Variant("(s)", ("482913",)))
-        return
+    elif method == "MockSet":
+        state.update(json.loads(args[0]))
+        changed(*json.loads(args[0]))
     elif method == "MockOffer":
         emit("OfferReceived", "(a{sv})", (dict_v(json.loads(args[0])),))
     elif method == "MockProgress":

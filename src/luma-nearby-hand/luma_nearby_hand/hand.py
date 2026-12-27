@@ -17,9 +17,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .settle import REACHES
 from .transport import Stream, Transport
 
-REACHES = ("nobody", "my-devices", "contacts", "everyone")
 EVERYONE_SECONDS = 600
 RESUME_SECONDS = 24 * 3600
 CHUNK = 256 * 1024
@@ -75,13 +75,18 @@ class State:
         self.d = {"reach": "my-devices", "previous": "my-devices", "reverts_at": 0, "ask_first": True,
                   "name": os.uname().nodename, "kind": form_factor, "devices": {}, "blocked": [], "blocked_as": {}, "accepted": {}}
         self.on_trust = lambda: None  # a device was saved, forgotten, blocked or unblocked
-        if self.path.exists():
-            self.d.update(json.loads(self.path.read_text()))
+        self.used = self.path.exists()  # there was a choice of an earlier start to go by
+        if self.used:
+            text = self.path.read_text()
+            self.d.update(json.loads(text))
+            # Versions before settle.py keep the keys they don't know, but end the file without a newline.
+            if self.d.get("settled") and not text.endswith("\n"):
+                self.d["settled"] = {}  # to be done again (settle.py)
 
     def save(self):
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d, indent=1))
+        tmp.write_text(json.dumps(self.d, indent=1) + "\n")  # the newline: see __init__
         os.replace(tmp, self.path)
 
     @property
@@ -91,6 +96,11 @@ class State:
                 self.d["reach"], self.d["reverts_at"] = self.d["previous"], 0
                 self.save()
             return self.d["reach"]
+
+    @property
+    def ask_first(self) -> bool:
+        """What holds, and what every switch shows: always on while everyone can send (ADR-059 §2.5)."""
+        return bool(self.d["ask_first"]) or self.reach == "everyone"
 
     def set_reach(self, reach: str):
         if reach not in REACHES:
@@ -164,8 +174,7 @@ class State:
 
     def must_ask(self, peer_id: str) -> bool:
         trust = self.trust(peer_id)
-        # Ask first is always on while everyone can send (ADR-059 §2.5).
-        return trust == "everyone" or (trust == "contact" and (self.d["ask_first"] or self.reach == "everyone"))
+        return trust == "everyone" or (trust == "contact" and self.ask_first)
 
     def was_accepted(self, peer_id: str, offer: str) -> bool:
         rec = self.d["accepted"].get(offer)

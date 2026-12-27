@@ -31,7 +31,15 @@
 #     default, and greenboot, seeing another ID than the booted one, would
 #     take it for a fallback and make an even older deployment the default.
 #
-# Both do nothing where greenboot does not judge boots (its health check is
+#   luma-greenboot-counter charger
+#     luma-greenboot-charger.service, in a boot the phone's bootloader made
+#     because a charger was plugged in (luma-charger.target). greenboot does
+#     not run there, but the initramfs resolver counted the boot: plugging in
+#     three times with the phone off would roll back an update that is fine.
+#     This gives the try back. It is done here and not in the initramfs, which
+#     is part of each phone's boot image and does not come with an OS update.
+#
+# All do nothing where greenboot does not judge boots (its health check is
 # not enabled, or masked on the kernel command line): an armed counter that
 # nothing clears would fall back from a healthy deployment. Neither applies to
 # the native FP6 A/B backend, which permits no GRUB fallback.
@@ -169,8 +177,28 @@ luma_counter_fallback() {
   luma_counter_log "rolled back to the booted deployment"
 }
 
+luma_counter_charger() {
+  local environment counter
+  luma_counter_applies || return 0
+  if ! environment=$(luma_counter_editenv list 2>&1); then
+    luma_greenboot_error "cannot read $(luma_greenboot_grubenv): $environment"
+    return 1
+  fi
+  printf '%s\n' "$environment" | grep -q '^boot_success=1$' && return 0
+  counter=$(printf '%s\n' "$environment" | sed -n 's/^boot_counter=\([0-9][0-9]*\)$/\1/p' | tail -n 1)
+  # -1, no longer a number here: the tries are used up and the previous
+  # deployment runs; the next full boot makes that permanent.
+  [ -n "$counter" ] && [ "$counter" -lt "$(luma_counter_max_attempts)" ] || return 0
+  if ! luma_counter_boot_rw luma_counter_editenv set "boot_counter=$((counter + 1))"; then
+    luma_greenboot_error "cannot give back the try this charger boot used"
+    return 1
+  fi
+  luma_counter_log "charger boot: not a try, $((counter + 1)) left"
+}
+
 case "${1:-}" in
   arm) luma_counter_arm ;;
   fallback) luma_counter_fallback ;;
-  *) echo "usage: luma-greenboot-counter arm|fallback" >&2; exit 2 ;;
+  charger) luma_counter_charger ;;
+  *) echo "usage: luma-greenboot-counter arm|fallback|charger" >&2; exit 2 ;;
 esac

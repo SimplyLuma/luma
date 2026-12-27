@@ -2,7 +2,7 @@
 
 Name:           luma-update
 Version:        1.0.0
-Release:        1.luma.41%{?dist}
+Release:        1.luma.42%{?dist}
 Summary:        Luma system update agent: signed channels, staged rollouts, rollback
 License:        Apache-2.0
 URL:            https://github.com/ProjectLuma/Luma
@@ -119,7 +119,7 @@ install -D -m 0755 data/greenboot/red.d/50-luma-update-record.sh %{buildroot}%{_
 # permanent (data/greenboot/luma-greenboot-counter); enabled by the preset.
 # grub2-tools' boot-success timer would mark boots greenboot failed.
 install -D -m 0755 data/greenboot/luma-greenboot-counter %{buildroot}%{_prefix}/lib/luma-update/luma-greenboot-counter
-for unit in luma-greenboot-arm.service luma-greenboot-fallback.service; do
+for unit in luma-greenboot-arm.service luma-greenboot-fallback.service luma-greenboot-charger.service; do
   install -D -m 0644 data/systemd/$unit %{buildroot}%{_unitdir}/$unit
 done
 # greenboot's own trigger is stopped at shutdown without a separate /boot, too.
@@ -164,11 +164,11 @@ python3 -c "import gi, shutil; gi.require_version('OSTree', '1.0'); from gi.repo
 python3 -m unittest discover -v -s tests -p 'test_*.py'
 
 %post
-%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
+%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-greenboot-charger.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_post luma-update-notifier.path luma-update-notifier.timer
 
 %preun
-%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
+%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-greenboot-charger.service luma-var-found.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_preun luma-update-notifier.path luma-update-notifier.timer
 
 %postun
@@ -219,6 +219,7 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/luma-greenboot-counter
 %{_unitdir}/luma-greenboot-arm.service
 %{_unitdir}/luma-greenboot-fallback.service
+%{_unitdir}/luma-greenboot-charger.service
 %dir %attr(0755,root,root) %{_unitdir}/greenboot-set-rollback-trigger.service.d
 %{_unitdir}/greenboot-set-rollback-trigger.service.d/50-luma-stop-at-shutdown.conf
 %{_prefix}/lib/systemd/system-generators/luma-var-mount-generator
@@ -251,6 +252,9 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.42
+- A phone that starts only to charge no longer uses up a try of an update:
+  three of them rolled back an update that was fine.
 * Sat Dec 26 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.41
 - luma-greenboot-arm.service and greenboot's own trigger are stopped at
   shutdown by final.target, so the boot counter is armed and a failed update

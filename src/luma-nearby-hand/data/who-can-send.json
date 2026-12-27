@@ -1,0 +1,17 @@
+{
+  "about": "What every switch about who can send to this device says: Settings › Nearby (gnome-control-center) and Quick Options › Nearby (gnome-shell). Each has the texts in its own translation catalog; tests/who_can_send.py holds both to this list, and to the service, when the packages are built. %s in a title or line is this device's name, in counting the time left.",
+  "heading": {"computer": "Who can see this computer", "named": "Who can see %s", "phone": "Who can see this phone"},
+  "choices": {
+    "nobody": {"title": "Nobody", "computer": "This computer can’t be seen", "named": "%s can’t be seen",
+               "phone": "This phone can’t be seen", "beam": "Nobody can send you anything"},
+    "my-devices": {"title": "My devices", "line": "Only devices you saved as yours"},
+    "contacts": {"title": "Contacts", "line": "Only devices you saved, yours and other people’s"},
+    "everyone": {"title": "Everyone for 10 minutes",
+                 "line": "Anyone nearby can ask to send you something, then it goes back",
+                 "counting": "%s left · then it goes back"}
+  },
+  "ask": {"title": "Ask before receiving", "line": "From contacts. Your own devices never ask, strangers always do."},
+  "notes": {"beam": "It can still be found with Beam. Change that in Displays, under Beam.",
+            "none saved": "For now, others can send you something only with Everyone"},
+  "nowhere": ["Use a code"]
+}

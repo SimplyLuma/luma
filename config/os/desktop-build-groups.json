@@ -170,6 +170,8 @@
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [
         "src/luma-nearby-hand/",
+        "src/luma-shell-presentation/nearbyModel.js",
+        "tests/gnome-shell/nearby-who-can-send.js",
         "packaging/rpm/luma-nearby-hand.spec"
       ]
     },
