@@ -17,7 +17,9 @@ the live previews come from; see ADR-041.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import signal
 import sys
 
@@ -219,6 +221,29 @@ class AppChooserPortal:
 _toolkit_ready = False
 
 
+@contextlib.contextmanager
+def without_portals():
+    """GTK and Adwaita read their settings straight from GSettings meanwhile.
+
+    This process answers part of org.freedesktop.portal.Settings itself. Asked
+    from here, the portal waits for our answer while we wait for the portal: no
+    chooser appeared, and the application that asked waited for ever. Put back
+    afterwards, for what is started from here.
+    """
+
+    kept = {name: os.environ.get(name) for name in ("GDK_DEBUG", "ADW_DISABLE_PORTAL")}
+    os.environ["GDK_DEBUG"] = ",".join(filter(None, (kept["GDK_DEBUG"], "no-portals")))
+    os.environ["ADW_DISABLE_PORTAL"] = "1"
+    try:
+        yield
+    finally:
+        for name, value in kept.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def ensure_toolkit() -> None:
     """Initialise GTK, but only once a dialog is actually needed.
 
@@ -242,8 +267,10 @@ def ensure_toolkit() -> None:
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw as adw, Gtk as gtk
-    from luma_appkit import add_style_sheet, install_appkit
+    with without_portals():  # (importing Gtk opens the display already)
+        from gi.repository import Adw as adw, Gtk as gtk
+        adw.init()
+    from luma_appkit import install_appkit
 
     Adw, Gtk = adw, gtk
     from .chooser import (
@@ -253,7 +280,6 @@ def ensure_toolkit() -> None:
     RESPONSE_ALWAYS, RESPONSE_CANCEL, RESPONSE_ONCE = always, cancel, once
     OpenWithDialog = dialog
 
-    Adw.init()
     install_appkit()
     _install_style()
     _toolkit_ready = True
