@@ -1,0 +1,252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 27 Dec 2026 22:10:00 +0000
+Subject: [PATCH] Quick Options: pages that go away, services that go silent
+
+A page closes when its radio disappears. Without a sound server the volume
+and microphone rows go, instead of keeping their last level. A Wi-Fi network
+the adapter can't join gets no nameless row, an empty list says so, and the
+permission to share a network is asked for without blocking the Shell. Names
+given by people and devices are shortened in the middle. The panel's text is
+in points, so it follows larger text.
+---
+diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
+--- a/js/ui/quickSettings.js
++++ b/js/ui/quickSettings.js
+@@ -206,14 +206,14 @@
+         this.bind_property_full('subtitle',
+             this._subtitle, 'visible',
+             GObject.BindingFlags.SYNC_CREATE,
+-            (bind, source) => [true, source !== null && !this._pill],
++            (bind, source) => [true, Boolean(source) && !this._pill],
+             null);
+     }
+ 
+     // A utility pill is an icon and one word: it shows no status line.
+     setPill(pill) {
+         this._pill = pill;
+-        this._subtitle.visible = !pill && this.subtitle !== null;
++        this._subtitle.visible = !pill && Boolean(this.subtitle);
+     }
+ 
+     get label() {
+@@ -612,7 +612,8 @@
+         });
+         this._titleLabel = new St.Label({style_class: 'luma-sheet-row-title'});
+         this._stateLabel = new St.Label({style_class: 'luma-sheet-row-state', visible: false});
+-        this._titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        // Names people and devices gave: the ends tell them apart.
++        this._titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+         this._stateLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+         copy.add_child(this._titleLabel);
+         copy.add_child(this._stateLabel);
+@@ -1568,7 +1569,8 @@
+         const input = indicators._volumeInput.quickSettingsItems[0];
+         const mic = row('luma-options-mic'); this._mainPage.add_child(mic);
+         const micIcon = new St.Icon({icon_name: 'luma-mic-symbolic', icon_size: 16}); mic.add_child(micIcon);
+-        const micCopy = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
++        const micCopy = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
++            y_align: Clutter.ActorAlign.CENTER});
+         const micTitle = new St.Label({style_class: 'luma-options-mic-title'});
+         const micApp = new St.Label({style_class: 'luma-options-mic-app'});
+         micCopy.add_child(micTitle); micCopy.add_child(micApp); mic.add_child(micCopy);
+@@ -1629,6 +1631,11 @@
+         if (open) {
+             if (this._activeMenu !== menu) this._activeMenu?.close(PopupAnimation.NONE);
+             this._activeMenu = menu;
++            // What the page is about can go away: a radio unplugged, a service
++            // that stopped. The page steps back then.
++            item.connectObject('notify::visible', () => {
++                if (!item.visible && this._activeMenu === menu) menu.close();
++            }, menu);
+             if (item === this._surfaceLayout?._modePicker)
+                 this.box.add_style_class_name('lumaui-mode-detail');
+             else
+@@ -1685,6 +1692,7 @@
+             this._back.grab_key_focus();
+         } else if (this._activeMenu === menu) {
+             this._activeMenu = null;
++            item.disconnectObject(menu);
+             this._pinPageLink(null);
+             this._pageMeta.hide();
+             this._pageScroll.remove_style_class_name('lumaui-plain-page');
+diff --git a/js/ui/status/network.js b/js/ui/status/network.js
+--- a/js/ui/status/network.js
++++ b/js/ui/status/network.js
+@@ -871,7 +871,7 @@
+             this._ssid = ap.get_ssid();
+             this._mode = ap.mode;
+             this._securityType = this._getApSecurityType(ap);
+-            this._name = NM.utils_ssid_to_utf8(this._ssid.get_data()) || '<unknown>';
++            this._name = NM.utils_ssid_to_utf8(this._ssid.get_data())?.trim() || '<unknown>';
+ 
+             this.notify('name');
+             this.notify('secure');
+@@ -957,7 +957,7 @@
+         return canAutoconnect;
+     }
+ 
+-    activate() {
++    async activate() {
+         const [ap] = this._accessPoints;
+         let [conn] = this._connections;
+         if (conn) {
+@@ -967,10 +967,15 @@
+                 this._getDeviceDBusPath(), ap.get_path());
+         } else {
+             conn = new NM.SimpleConnection();
+-            const permission = Polkit.Permission.new_sync('org.freedesktop.NetworkManager.settings.modify.system', null, null);
+-            let allowedToShare = false;
+-            if (permission)
+-                allowedToShare = permission.get_allowed();
++            const allowedToShare = await new Promise(resolve => {
++                Polkit.Permission.new('org.freedesktop.NetworkManager.settings.modify.system', null, null, (_o, result) => {
++                    try {
++                        resolve(Polkit.Permission.new_finish(result).get_allowed());
++                    } catch {
++                        resolve(false);
++                    }
++                });
++            });
+             if (!allowedToShare) {
+                 const setting = new NM.SettingConnection();
+                 setting.add_permission('user', GLib.get_user_name(), null);
+@@ -1248,6 +1253,10 @@
+ 
+         if (!network) {
+             network = new WirelessNetwork(this._device);
++            // This adapter can't join it (WPA3 on an older card): a row
++            // would have no name and do nothing.
++            if (!network.addAccessPoint(ap))
++                return;
+ 
+             const item = new NMWirelessNetworkItem(network);
+             item.connect('activate', () => network.activate());
+@@ -1844,7 +1853,9 @@
+             this._hotspotSyncing = false;
+         }
+         this._hotspot.reactive = this.checked && !this._hotspotBusy;
+-        this._wifiOff.visible = !this.checked;
++        const found = [...this._items.values()].some(i => i.nVisibleNetworks > 0);
++        this._wifiOff.label.text = !this.checked ? _('Wi-Fi is off') : _('No networks found');
++        this._wifiOff.visible = !this.checked || !found && !hotspot;
+         // The radio switch remains reachable while hotspot mode is active.
+         this.menuEnabled = this.visible;
+     }
+diff --git a/js/ui/status/volume.js b/js/ui/status/volume.js
+--- a/js/ui/status/volume.js
++++ b/js/ui/status/volume.js
+@@ -1470,8 +1470,11 @@
+     _onControlStateChanged() {
+         if (this._control.get_state() === Gvc.MixerControlState.READY)
+             this._readOutput();
+-        else
++        else {
++            // No sound server: a level nobody holds isn't shown.
++            this._output.stream = null;
+             this._indicator.hide();
++        }
+     }
+ 
+     _readOutput() {
+@@ -1526,6 +1529,8 @@
+     _onControlStateChanged() {
+         if (this._control.get_state() === Gvc.MixerControlState.READY)
+             this._readInput();
++        else
++            this._input.stream = null;
+     }
+ 
+     _readInput() {
+diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
+--- a/data/theme/luma-shelf.css
++++ b/data/theme/luma-shelf.css
+@@ -2840,7 +2840,7 @@
+   height: 24px; -slider-height: 5px; -slider-handle-radius: 7px;
+   -barlevel-height: 5px; -barlevel-background-color: rgba(0,0,0,.22);
+   -barlevel-active-background-color: -st-accent-color; }
+-.quick-settings.luma-studio-options .luma-options-slider .luma-quick-level-value { width: 34px; font-size: 11.5px; font-feature-settings: "tnum"; color: rgba(242,243,245,.5); }
++.quick-settings.luma-studio-options .luma-options-slider .luma-quick-level-value { width: 34px; font-size: 8.625pt; font-feature-settings: "tnum"; color: rgba(242,243,245,.5); }
+ .quick-settings.luma-studio-options .luma-options-slider .luma-quick-disclosure-slot { width: 36px; height: 36px; }
+ .quick-settings.luma-studio-options .luma-options-level-key, .quick-settings.luma-studio-options .luma-options-slider .luma-options-level-key {
+   width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; border-radius: 11px;
+@@ -2855,8 +2855,8 @@
+ .quick-settings.luma-studio-options .luma-options-radio .quick-toggle StBoxLayout { spacing: 10px; }
+ .quick-settings.luma-studio-options .luma-options-radio .quick-toggle .quick-toggle-icon { icon-size: 16px; width: 32px; height: 32px; padding: 0; border-radius: 10px; }
+ .quick-settings.luma-studio-options .luma-options-radio:checked .quick-toggle-icon { background-color: -st-accent-color; color: #f2f3f5; }
+-.quick-settings.luma-studio-options .luma-options-radio .quick-toggle-title { font-size: 12.5px; font-weight: 650; }
+-.quick-settings.luma-studio-options .luma-options-radio .quick-toggle-subtitle { font-size: 11px; }
++.quick-settings.luma-studio-options .luma-options-radio .quick-toggle-title { font-size: 9.375pt; font-weight: 650; }
++.quick-settings.luma-studio-options .luma-options-radio .quick-toggle-subtitle { font-size: 8.25pt; }
+ .quick-settings.luma-studio-options .luma-options-radio .quick-toggle-menu-button { width: 30px; min-width: 0; padding: 0; border: none; background-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-radio .quick-toggle-separator { width: 0; background-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-toggles { spacing: 2px; }
+@@ -2869,26 +2869,26 @@
+ .quick-settings.luma-studio-options .luma-options-utility:checked .quick-toggle-icon { background-color: -st-accent-color; color: #f2f3f5; }
+ .quick-settings.luma-studio-options .luma-options-utility:checked, .quick-settings.luma-studio-options .luma-options-utility .quick-toggle:checked { background-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-mic { padding: 8px 10px 8px 8px; spacing: 10px; border-radius: 15px; background-color: rgba(232,150,55,.16); }
+-.quick-settings.luma-studio-options .luma-options-mic-title { font-size: 12.5px; font-weight: 650; }
+-.quick-settings.luma-studio-options .luma-options-mic-app { font-size: 11px; color: rgba(242,243,245,.7); }
+-.quick-settings.luma-studio-options .luma-options-mute { height: 28px; padding: 0 11px; border-radius: 9px; font-size: 12px; font-weight: 600; background-color: rgba(255,255,255,.14); }
++.quick-settings.luma-studio-options .luma-options-mic-title { font-size: 9.375pt; font-weight: 650; }
++.quick-settings.luma-studio-options .luma-options-mic-app { font-size: 8.25pt; color: rgba(242,243,245,.7); }
++.quick-settings.luma-studio-options .luma-options-mute { height: 28px; padding: 0 11px; border-radius: 9px; font-size: 9pt; font-weight: 600; background-color: rgba(255,255,255,.14); }
+ .quick-settings.luma-studio-options .luma-options-system { padding-top: 10px; border-top: 1px solid rgba(255,255,255,.1); background-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-system .luma-quick-footer { padding: 0; spacing: 2px; }
+ .quick-settings.luma-studio-options .luma-options-system .luma-quick-action { width: 28px; height: 30px; padding: 0; min-width: 0; min-height: 0; border-radius: 9px; background-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-system .luma-quick-action StIcon { icon-size: 16px; }
+ .quick-settings.luma-studio-options .luma-options-battery { spacing: 8px; padding: 0 8px 0 6px; height: 30px; }
+-.quick-settings.luma-studio-options .luma-options-battery-text { font-size: 12px; }
++.quick-settings.luma-studio-options .luma-options-battery-text { font-size: 9pt; }
+ .quick-settings.luma-studio-options .luma-options-page-header { spacing: 6px; }
+-.quick-settings.luma-studio-options .luma-options-page-title { font-size: 14.5px; font-weight: 650; }
++.quick-settings.luma-studio-options .luma-options-page-title { font-size: 10.875pt; font-weight: 650; }
+ .quick-settings.luma-studio-options .luma-options-back { width: 28px; height: 28px; border-radius: 9px; }
+ .quick-settings.luma-studio-options .luma-options-page-switch { padding: 4px; border-radius: 9px; }
+ .quick-settings.luma-studio-options .quick-toggle-menu.luma-options-detail { margin: 0; padding: 0; border: none; border-radius: 0; background-color: transparent; box-shadow: none; spacing: 1px; }
+ .quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row { min-height: 40px; padding: 8px 10px 8px 8px; border-radius: 12px; spacing: 10px; }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-title { font-size: 12.5px; font-weight: 650; }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-state { font-size: 11px; }
++.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-title { font-size: 9.375pt; font-weight: 650; }
++.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-state { font-size: 8.25pt; }
+ .quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-icon { width: 32px; icon-size: 16px; }
+ .quick-settings.luma-studio-options .luma-options-detail .luma-sheet-row-dot { icon-size: 15px; color: -st-accent-color; }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-link { font-size: 12px; font-weight: 600; color: -st-accent-color; padding: 0 8px; height: 28px; }
++.quick-settings.luma-studio-options .luma-options-detail .luma-sheet-link { font-size: 9pt; font-weight: 600; color: -st-accent-color; padding: 0 8px; height: 28px; }
+ .quick-settings.luma-studio-options .luma-options-switch-row { padding: 6px 10px; border-radius: 12px; }
+ .luma-studio-options.luma-surface-light .luma-options-radio,
+ .luma-studio-options.luma-surface-light .luma-options-level-key,
+@@ -2897,9 +2897,9 @@
+ 
+ .luma-notification-lip .luma-lip-call-ring { width: 34px; height: 34px; border: 2px solid #65b58c; border-radius: 17px; }
+ .quick-settings.luma-studio-options .luma-options-pair-code { spacing: 8px; padding: 8px 0; }
+-.quick-settings.luma-studio-options .luma-options-pair-instruction { font-size: 12px; }
++.quick-settings.luma-studio-options .luma-options-pair-instruction { font-size: 9pt; }
+ .quick-settings.luma-studio-options .luma-options-passkey { spacing: 6px; }
+-.quick-settings.luma-studio-options .luma-options-passkey-digit { width: 28px; padding: 7px 0; text-align: center; border-radius: 8px; background-color: rgba(255,255,255,.1); font-size: 20px; font-weight: 650; }
++.quick-settings.luma-studio-options .luma-options-passkey-digit { width: 28px; padding: 7px 0; text-align: center; border-radius: 8px; background-color: rgba(255,255,255,.1); font-size: 15pt; font-weight: 650; }
+ .quick-settings.luma-studio-options .luma-options-passkey-digit.entered { color: #65b58c; }
+ .quick-settings.luma-studio-options .luma-options-pair-actions { spacing: 8px; }
+ .quick-settings.luma-studio-options .luma-options-pair-actions StButton { padding: 6px 12px; border-radius: 8px; background-color: rgba(255,255,255,.12); }
+@@ -2918,7 +2918,7 @@
+ .quick-settings.luma-studio-options .luma-options-slider .slider { color: #f2f3f5; -barlevel-active-background-color: #e8eaed; -slider-handle-border-width: 0; -slider-handle-border-color: transparent; }
+ .quick-settings.luma-studio-options .luma-options-slider .luma-quick-disclosure-disc { background-color: transparent; border: none; box-shadow: none; }
+ .quick-settings.luma-studio-options .luma-options-slider .luma-quick-disclosure-icon { icon-size: 14px; }
+-.quick-settings.luma-studio-options .luma-options-utility .quick-toggle-title { font-size: 12.5px; font-weight: 600; }
++.quick-settings.luma-studio-options .luma-options-utility .quick-toggle-title { font-size: 9.375pt; font-weight: 600; }
+ 
+ .quick-settings.luma-studio-options .quick-slider.luma-options-slider { border: none; }
+ .quick-settings.luma-studio-options .luma-options-system { min-height: 0; height: auto; margin: 2px 0 0; border-radius: 0; }
+@@ -3010,9 +3010,9 @@
+ .quick-settings.luma-studio-options.luma-surface-light .luma-options-page .toggle-switch:checked { background-color: #3a84ca; }
+ .quick-settings.luma-studio-options.luma-surface-light .luma-options-page .toggle-switch .handle { background-color: #fff; }
+ .quick-settings.luma-studio-options .luma-options-fixture-groups { spacing: 12px; }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-options-nearby { min-height: 0; padding: 2px 4px 0 6px; margin: 0; font-size: 12px; font-weight: 650; color: rgba(231,233,232,.62); }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-options-nearby StButton { padding: 0; min-height: 0; font-size: 12px; font-weight: 600; background-color: transparent; color: #71b5f4; }
+-.quick-settings.luma-studio-options .luma-options-detail .luma-options-off { padding: 2px 6px; margin: 0; font-size: 12.5px; color: rgba(231,233,232,.42); }
++.quick-settings.luma-studio-options .luma-options-detail .luma-options-nearby { min-height: 0; padding: 2px 4px 0 6px; margin: 0; font-size: 9pt; font-weight: 650; color: rgba(231,233,232,.62); }
++.quick-settings.luma-studio-options .luma-options-detail .luma-options-nearby StButton { padding: 0; min-height: 0; font-size: 9pt; font-weight: 600; background-color: transparent; color: #71b5f4; }
++.quick-settings.luma-studio-options .luma-options-detail .luma-options-off { padding: 2px 6px; margin: 0; font-size: 9.375pt; color: rgba(231,233,232,.42); }
+ .quick-settings.luma-studio-options .luma-options-detail > .popup-menu-section.luma-options-near-empty { padding: 0; background-color: transparent; box-shadow: none; }
+ .quick-settings.luma-studio-options.luma-surface-light .luma-options-detail .luma-options-nearby { color: rgba(22,25,29,.76); }
+ .quick-settings.luma-studio-options.luma-surface-light .luma-options-detail .luma-options-off { color: rgba(22,25,29,.56); }

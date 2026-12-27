@@ -343,7 +343,7 @@ export const SoundPage = GObject.registerClass({
                 icon_name: output ? Model.outputGlyph(output) : 'lumaui-ellipsis-symbolic'}));
             const label = new St.Label({y_align: Clutter.ActorAlign.CENTER, x_expand: true,
                 text: output ? Model.outputLabel(output) : _('More…')});
-            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
             content.add_child(label);
             const chip = new St.Button({style_class: 'lumaui-sound-chip', child: content, can_focus: true,
                 x_expand: true, accessible_name: label.text});

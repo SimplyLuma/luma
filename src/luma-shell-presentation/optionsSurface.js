@@ -2,17 +2,84 @@
 // LumaUI presentation of the native Quick Options controls. No device models,
 // settings proxies, audio mixers or notification stores are created here.
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {gettext as _} from 'gettext';
+import {statusGlyph} from './layout.js';
 import {shellMaterial} from './materialTokens.js';
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
     parent.add_child(actor);
 }
+
+// Four tiles to a row, fewer where larger text needs the room.
+const columnsFor = text => text < 1.4 ? 4 : text < 1.9 ? 3 : 2;
+const PANEL_WIDTH = 338;
+const PANEL_MARGIN = 28;
+// How long a service may take to do what a switch asked for.
+const ANSWER_SECONDS = 8;
+
+// A name takes the width of its tile and two lines at most: a word too long
+// for one is broken, what still doesn't fit ends in an ellipsis.
+function tileName(label) {
+    label.clutter_text.line_wrap = true;
+    label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+    label.clutter_text.line_alignment = Pango.Alignment.CENTER;
+    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+}
+
+// A group with nothing to show takes no room, and no gap either.
+function followChildren(box) {
+    const sync = () => { box.visible = box.get_children().some(child => child.visible); };
+    const watch = child => child.connectObject('notify::visible', sync, box);
+    box.get_children().forEach(watch);
+    box.connect('child-added', (_box, child) => { watch(child); sync(); });
+    box.connect('child-removed', (_box, child) => { child.disconnectObject(box); sync(); });
+    sync();
+}
+
+// A switch whose service doesn't do what it was asked says so under its name.
+function watchAnswer(item) {
+    const label = item?._contents?._subtitle;
+    if (!label) return;
+    let timer = 0;
+    const settle = () => {
+        if (timer) GLib.source_remove(timer);
+        timer = 0;
+        label.text = item.subtitle ?? '';
+        label.visible = Boolean(item.subtitle);
+    };
+    item.connect('clicked', () => {
+        const before = item.checked;
+        settle();
+        timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, ANSWER_SECONDS, () => {
+            timer = 0;
+            if (item.checked === before) {
+                label.text = _('Not responding');
+                label.show();
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+    item.connectObject('notify::checked', settle, 'notify::subtitle', settle, 'destroy', () => {
+        if (timer) GLib.source_remove(timer);
+        timer = 0;
+    }, label);
+}
+
+// Scrolled, the tiles keep their full height: a scroll view hands its child the
+// least it asks for, which for a name of two lines is one.
+const TilesPage = GObject.registerClass(class LumaTilesPage extends St.BoxLayout {
+    vfunc_get_preferred_height(forWidth) {
+        const [, natural] = super.vfunc_get_preferred_height(forWidth);
+        return [natural, natural];
+    }
+});
 
 function roundControl(item) {
     if (!item) return;
@@ -28,8 +95,11 @@ function roundControl(item) {
     button._title.x_align = Clutter.ActorAlign.CENTER;
     button._title.get_parent().x_align = Clutter.ActorAlign.CENTER;
     button._title.get_parent().x_expand = false;
-    button._title.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    button._title.clutter_text.line_wrap = true;
+    tileName(button._title);
+    // A tile must show something to press.
+    button._icon.fallback_icon_name = 'lumaui-blocks-symbolic';
+    if (!button._icon.gicon && !button._icon.icon_name)
+        button._icon.icon_name = 'lumaui-blocks-symbolic';
     if (item._menuButton) {
         item._menuButton.hide();
         addDisclosure(item);
@@ -45,13 +115,9 @@ function addDisclosure(item) {
     const button = item._contents;
     if (!item.menu || !item._box || !button?._title || item._lumaDisclosure) return;
     const label = new St.Label({style_class: 'quick-toggle-title', y_align: Clutter.ActorAlign.CENTER});
-    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    label.clutter_text.line_wrap = true;
-    const row = new St.BoxLayout({style_class: 'lumaui-round-disclosure-row', x_align: Clutter.ActorAlign.CENTER});
-    row.add_child(label);
-    row.add_child(new St.Icon({style_class: 'lumaui-round-disclosure-icon',
-        icon_name: 'lumaui-chevron-right-symbolic', y_align: Clutter.ActorAlign.CENTER}));
-    const disclosure = new St.Button({style_class: 'lumaui-round-disclosure', child: row,
+    tileName(label);
+    label.x_align = Clutter.ActorAlign.CENTER;
+    const disclosure = new St.Button({style_class: 'lumaui-round-disclosure', child: label,
         can_focus: true, x_expand: true, x_align: Clutter.ActorAlign.FILL});
     disclosure.connect('clicked', () => {
         if (item.menu.isOpen) item.menu.close();
@@ -59,8 +125,10 @@ function addDisclosure(item) {
     });
     const copy = button._title.get_parent();
     const sync = () => {
-        label.text = item.title ?? '';
-        disclosure.accessible_name = item.menuButtonAccessibleName || label.text;
+        // The chevron is part of the text: it follows the last word on either
+        // line and points the other way where text runs right to left.
+        label.text = item.title ? `${item.title}\u00a0\u203a` : '';
+        disclosure.accessible_name = item.menuButtonAccessibleName || item.title || '';
         disclosure.visible = item.menuEnabled !== false;
         copy.visible = !disclosure.visible;
     };
@@ -127,6 +195,9 @@ export class OptionsSurface {
         const levels = [indicators._volumeOutput.quickSettingsItems[0], indicators._brightness.quickSettingsItems[0]];
         for (const item of levels) this._fillLevel(item);
         const utilities = menu._studioUtilities;
+        this._scrollTiles(utilities);
+        for (const group of [levels[0].get_parent(), indicators._bluetooth?.quickSettingsItems[0]?.get_parent()].filter(Boolean))
+            followChildren(group);
         const oldRows = utilities.get_children();
         const row = () => {
             const result = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
@@ -187,6 +258,17 @@ export class OptionsSurface {
             // are transparent. A legacy offscreen mask clips the lower rim.
             item?.remove_effect_by_name('luma-control-clip');
             item?._contents?._icon.add_style_class_name('lumaui-connection-light');
+            if (item) item._contents._icon.y_align = Clutter.ActorAlign.CENTER;
+            // The same glyphs as in the Dock.
+            const glyph = () => {
+                const name = statusGlyph(item.icon_name);
+                if (name) item._contents._icon.icon_name = name;
+            };
+            if (item && item === indicators._network?._wirelessToggle) {
+                item.connectObject('notify::icon-name', glyph, item._contents);
+                glyph();
+            }
+            watchAnswer(item);
         }
         system._identitySlot.hide();
         system._actions.x_align = Clutter.ActorAlign.END;
@@ -220,21 +302,92 @@ export class OptionsSurface {
         if (!this._utilityRows || this._packingUtilities) return;
         this._packingUtilities = true;
         const visible = this._utilitySlots.filter(slot => slot.get_child()?.visible);
+        const columns = columnsFor(this._text ?? 1);
         for (const slot of this._utilitySlots) slot.get_parent()?.remove_child(slot);
         for (const row of this._utilityRows) row.destroy_all_children();
+        while (this._utilityRows.length * columns < visible.length)
+            this._addRow();
         // Slots sit at the top of their row: the discs line up when a name
         // runs to two lines.
         for (const [index, slot] of visible.entries()) {
             slot.y_align = Clutter.ActorAlign.START;
-            this._utilityRows[Math.floor(index / 4)].add_child(slot);
+            this._utilityRows[Math.floor(index / columns)].add_child(slot);
         }
         for (const slot of this._utilitySlots.filter(slot => !visible.includes(slot))) this._utilityParking.add_child(slot);
         for (const [index, row] of this._utilityRows.entries()) {
-            row.visible = visible.length > index * 4;
-            while (row.visible && row.get_n_children() < 4)
+            row.visible = visible.length > index * columns;
+            while (row.visible && row.get_n_children() < columns)
                 row.add_child(new St.Widget({x_expand: true}));
         }
+        this._tiles.visible = visible.length > 0;
         this._packingUtilities = false;
+        this._fit();
+    }
+
+    _addRow() {
+        const row = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
+        row.layout_manager.homogeneous = true;
+        this.menu._studioUtilities.insert_child_below(row, this._utilityParking);
+        this._utilityRows.push(row);
+    }
+
+    // The tiles scroll where they'd push the panel past the screen.
+    _scrollTiles(utilities) {
+        const {menu} = this;
+        const parent = utilities.get_parent();
+        const index = parent.get_children().indexOf(utilities);
+        parent.remove_child(utilities);
+        const page = new TilesPage({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        page.add_child(utilities);
+        utilities.x_expand = true;
+        const view = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        view.add_child(page);
+        this._tiles = new St.ScrollView({style_class: 'lumaui-tiles', child: view, x_expand: true,
+            overlay_scrollbars: true, hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC});
+        parent.insert_child_at_index(this._tiles, index);
+        menu.connect('open-state-changed', (_menu, open) => { if (open) this._fit(); });
+        const text = menu._lumaClockSettings;
+        const follow = () => {
+            this._text = Math.max(1, text.get_double('text-scaling-factor'));
+            this._packUtilities();
+            this._fit();
+        };
+        text.connectObject('changed::text-scaling-factor', follow, menu);
+        Main.layoutManager.connectObject('monitors-changed', () => {
+            // Another screen, or another size: the Dock moves, so does the place to open from.
+            menu.close();
+            this._fit();
+        }, menu.actor);
+        global.display.connectObject('workareas-changed', () => this._fit(), menu.actor);
+        this._text = Math.max(1, text.get_double('text-scaling-factor'));
+    }
+
+    _fit() {
+        const {menu} = this;
+        const compact = menu.box.has_style_class_name('lumaui-compact-options');
+        const monitor = Main.layoutManager.findMonitorForActor(menu.sourceActor) ?? Main.layoutManager.primaryMonitor;
+        if (!monitor || !this._tiles || !menu.box.get_stage())
+            return;
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+        if (compact) {
+            this._tiles.set_style(null);
+            return;
+        }
+        if (this._text > 1) menu.box.add_style_class_name('lumaui-larger-text');
+        else menu.box.remove_style_class_name('lumaui-larger-text');
+        menu._lumaDate.visible = this._text < 1.4;
+        // The panel widens with larger text; touch and phone sheets set their own.
+        if (!menu.box.has_style_class_name('lumaui-touch-options'))
+            menu.box.set_style(this._text > 1 ? `width: ${Math.min(Math.round(PANEL_WIDTH * Math.min(this._text, 1.5)), Math.floor(area.width / scale) - 40)}px;` : null);
+        this._tiles.set_style(null);
+        const main = menu._mainPage;
+        const [, natural] = main.get_preferred_height(-1);
+        const [, tiles] = this._tiles.get_preferred_height(-1);
+        const room = area.height - PANEL_MARGIN * scale - (menu.box.get_theme_node().get_vertical_padding()) - (natural - tiles);
+        if (tiles > room)
+            this._tiles.set_style(`max-height: ${Math.max(80, Math.floor(room / scale))}px;`);
     }
 
     _fillLevel(item) {
@@ -302,12 +455,6 @@ export class OptionsSurface {
         slot.set_child(item);
         roundControl(item);
         this._utilitySlots.push(slot);
-        if (this._utilitySlots.length > this._utilityRows.length * 4) {
-            const row = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
-            row.layout_manager.homogeneous = true;
-            this.menu._studioUtilities.insert_child_below(row, this._utilityParking);
-            this._utilityRows.push(row);
-        }
         this._utilityParking.add_child(slot);
         slot.connectObject('notify::child', () => this._watchUtility(slot), this.menu.box);
         this._watchUtility(slot);
@@ -326,12 +473,6 @@ export class OptionsSurface {
             item._lumaSurfaceSlot = slot;
             slot.set_child(wrapped ? wrapper : item);
             this._utilitySlots.push(slot);
-            if (this._utilitySlots.length > this._utilityRows.length * 4) {
-                const row = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
-                row.layout_manager.homogeneous = true;
-                this.menu._studioUtilities.insert_child_below(row, this._utilityParking);
-                this._utilityRows.push(row);
-            }
             this._utilityParking.add_child(slot);
             slot.connectObject('notify::child', () => this._watchUtility(slot), this.menu.box);
             this._watchUtility(slot);
