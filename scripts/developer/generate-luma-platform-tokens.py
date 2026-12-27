@@ -861,6 +861,22 @@ def render_frame_tokens() -> str:
     return "\n".join(lines) + "\n"
 
 
+FILES_OUTPUT = ROOT / "src/luma-platform/files/luma-files-tokens.h"
+
+
+def render_files_tokens() -> str:
+    """The numbers and colours of a file's tile, for C and (through the GIR) for scripts."""
+    lines = ["/* SPDX-License-Identifier: Apache-2.0 */",
+             "/* Generated from config/shared/design-tokens.json. */", "#pragma once"]
+    for part, values in load_document()["files"].items():
+        if part.startswith("_"):
+            continue
+        for name, value in values.items():
+            value = f'"{value}"' if isinstance(value, str) else value
+            lines.append(f"#define LUMA_FILES_{part.upper()}_{name.upper()} {value}")
+    return "\n".join(lines) + "\n"
+
+
 def render_empty_states() -> str:
     t = load_document()["empty_state"]
     c = t["compact"]
@@ -1267,6 +1283,7 @@ def main() -> int:
     expected_media_row_js = render_media_row_js()
     expected_material_js = render_material_js()
     expected_icons = render_icon_tokens()
+    expected_files = render_files_tokens()
     expected = render("light")
     expected_dark = render("dark")
     expected_appkit = render_appkit("light")
@@ -1289,6 +1306,7 @@ def main() -> int:
                     (MEDIA_ROW_JS_OUTPUT, expected_media_row_js),
                     (MATERIAL_JS_OUTPUT, expected_material_js),
                     (ICON_OUTPUT, expected_icons),
+                    (FILES_OUTPUT, expected_files),
                     (OUTPUT, expected),
                     (DARK_OUTPUT, expected_dark),
                     (APPKIT_OUTPUT, expected_appkit),
@@ -1321,6 +1339,8 @@ def main() -> int:
     MEDIA_ROW_JS_OUTPUT.write_text(expected_media_row_js, encoding="utf-8")
     MATERIAL_JS_OUTPUT.write_text(expected_material_js, encoding="utf-8")
     ICON_OUTPUT.write_text(expected_icons, encoding="utf-8")
+    FILES_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    FILES_OUTPUT.write_text(expected_files, encoding="utf-8")
     OUTPUT.write_text(expected, encoding="utf-8")
     DARK_OUTPUT.write_text(expected_dark, encoding="utf-8")
     APPKIT_OUTPUT.write_text(expected_appkit, encoding="utf-8")
