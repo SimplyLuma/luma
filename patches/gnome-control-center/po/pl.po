@@ -5800,7 +5800,7 @@ msgstr "Ten telefon jako ekran"
 
 #: shell/cc-luma-view-beam.c:115
 #, c-format
-msgid "This %s as a screen"
+msgid "%s as a screen"
 msgstr "%s jako ekran"
 
 #: shell/cc-luma-view-beam.c:116
@@ -5816,8 +5816,8 @@ msgid "Who can beam"
 msgstr "Kto może przesyłać"
 
 #: shell/cc-luma-view-beam.c:119
-msgid "Your own devices never ask"
-msgstr "Twoje urządzenia nie muszą pytać o zgodę"
+msgid "Your own devices never ask. All others wait for your OK."
+msgstr "Twoje urządzenia nie pytają o zgodę. Pozostałe na nią czekają."
 
 #: shell/cc-luma-view-beam.c:121
 msgid "Everyone"
@@ -5832,12 +5832,54 @@ msgid "Everyone nearby can beam without asking"
 msgstr "Każdy w pobliżu może przesyłać bez pytania"
 
 #: shell/cc-luma-view-beam.c:128
+msgid "Your own devices only need the code. All others also wait for your OK."
+msgstr "Twoim urządzeniom wystarczy kod. Pozostałe czekają też na twoją zgodę."
+
+msgid "Put your screen on another screen"
+msgstr "Pokaż swój ekran na innym ekranie"
+
+msgid "Only their devices you saved, and your own"
+msgstr "Tylko ich zapisane urządzenia i twoje własne"
+
+msgid "You haven’t saved any of their devices, so only your own can"
+msgstr "Nie masz zapisanych ich urządzeń, więc mogą tylko twoje"
+
+msgid "Anyone nearby can ask, until you choose something else"
+msgstr "Każdy w pobliżu może zapytać, dopóki nie wybierzesz innej opcji"
+
+msgid "Anyone nearby can ask, saved or not"
+msgstr "Każdy w pobliżu może zapytać, nawet niezapisany"
+
+msgid "Nobody was chosen in Nearby. Choose who can beam first."
+msgstr "W Nearby wybrano „Nikt”. Najpierw wybierz, kto może przesyłać."
+
+msgid "%s is beaming here"
+msgstr "%s przesyła tu obraz"
+
+msgid "It goes on until you stop it"
+msgstr "Trwa, dopóki tego nie zatrzymasz"
+
+msgid "Shows the room code on this TV while nobody beams"
+msgstr "Pokazuje kod dostępu na tym telewizorze, gdy nikt nie przesyła"
+
+msgid "Only of use on a TV. Others still wait for your OK."
+msgstr "Przydaje się tylko na telewizorze. Inni nadal czekają na twoją zgodę."
+
+msgid "No screens nearby yet"
+msgstr "Nie ma jeszcze ekranów w pobliżu"
+
+msgid "Turn the screen on and connect it to the same network"
+msgstr "Włącz ekran i połącz go z tą samą siecią"
+
+msgid "That screen isn’t nearby any more"
+msgstr "Tego ekranu nie ma już w pobliżu"
+
 msgid "Room mode"
 msgstr "Tryb wspólnego ekranu"
 
 #: shell/cc-luma-view-beam.c:129
-msgid "Ask for a 4-digit code"
-msgstr "Wymagaj 4-cyfrowego kodu"
+msgid "Every device needs a 4-digit code, your own too"
+msgstr "Każde urządzenie musi podać 4-cyfrowy kod, twoje też"
 
 #: shell/cc-luma-view-beam.c:129
 msgid "Room code"

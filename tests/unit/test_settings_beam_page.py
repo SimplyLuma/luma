@@ -27,9 +27,7 @@ class SettingsBeamPage(unittest.TestCase):
 
     def test_polish_has_every_text(self):
         polish = dict(re.findall(r'^msgid "(.+)"\n(?:msgid_plural ".+"\n)?msgstr(?:\[0\])? "(.*)"$', self.polish, re.M))
-        patch = (PATCHES / "0193-lumaui-beam-translatable.patch").read_text(encoding="utf-8")
-        added = "\n".join(line[1:] for line in patch.splitlines() if re.match(r"\+(?!\+\+)", line))
-        texts = {text for _first, _last, text, marked in check.c_strings(added) if marked}
+        texts = {text for text, marked in self.texts if marked}
         self.assertGreater(len(texts), 30)
         for text in texts - CONTEXTS:
             with self.subTest(text=text):
@@ -37,9 +35,9 @@ class SettingsBeamPage(unittest.TestCase):
 
     def test_the_device_is_named_in_whole_sentences(self):
         texts = {text for text, _marked in self.texts}
-        for device in ("phone", "computer", "%s"):
-            with self.subTest(device=device):
-                self.assertIn(f"This {device} as a screen", texts)
+        for heading in ("This phone as a screen", "This computer as a screen", "%s as a screen"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, texts)
 
 
 if __name__ == "__main__":
