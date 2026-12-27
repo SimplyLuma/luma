@@ -19,10 +19,15 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 FIRST, MORE = 40, 30
+BEHIND = 10     # rows made at a time while nothing else is to do
 
 
 class ScrollFill:
-    def __init__(self, scroll: Gtk.ScrolledWindow) -> None:
+    """`whole` says whether the rest is also made behind the first picture, a few
+    rows at a time: for a list something beside it reads, as a phone's A to Z."""
+
+    def __init__(self, scroll: Gtk.ScrolledWindow, whole: Callable[[], bool] = lambda: False) -> None:
+        self._whole = whole
         self._makers: list[Callable[[], object]] = []
         self._source = 0
         self._keep = 0
@@ -66,10 +71,12 @@ class ScrollFill:
         content = self._scroll.get_child()
         height = content.measure(Gtk.Orientation.VERTICAL, content.get_width()).natural
         if height - self._adjustment.get_value() - page < 2 * page:
-            self._source = GLib.idle_add(self._more)
+            self._source = GLib.idle_add(self._more, MORE)
+        elif self._whole():
+            self._source = GLib.idle_add(self._more, BEHIND, priority=GLib.PRIORITY_LOW)
 
-    def _more(self) -> bool:
+    def _more(self, count: int) -> bool:
         self._source = 0
-        self._make(MORE)
+        self._make(count)
         self._look()
         return GLib.SOURCE_REMOVE

@@ -56,7 +56,7 @@
       "pending": {
         "reason": "Wording for one event; the shared prairie_apps folder makes long lists as they scroll; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "577682ebab38aea577d88f173c840ecf301be8aaea54dcb91acebcb5a065ca1e"
+        "source_sha256": "a027162c0d85b97f38cec0c56740aa86aa30670d5324e01e578ed0c50aaa69b2"
       }
     },
     "org.projectluma.Camera": {
@@ -69,7 +69,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "6121dc808114f86bb54c6e54d42e79a7238257720480c9797262f9a38a00b97d"
+        "source_sha256": "1451b13d279db717ed94504c993a5e0469ccc4e571758af8d0b4933804e5cd1a"
       }
     },
     "org.projectluma.Charlie": {
@@ -90,7 +90,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "9436dc812232d374bb14183af6f5def12adbeadfa62e80bba1bfab0f79688f0c"
+        "source_sha256": "967da542cba262f95e408adc8d26844aba691373843b18ee1da3158a93e42973"
       }
     },
     "org.projectluma.Connect": {
@@ -114,9 +114,9 @@
       "source_sha256": "48ee23c22c7274b18f51c684537465280411d87c650a621668ace7a00b651492",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
+        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; shows a long address book sooner; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "987e00869b6241a77eb96fb633dee417cea64805e8ed4375249d5b840ddaa72f"
+        "source_sha256": "3335f167c3fc52002ac0daeb1e12053aab39a30a18324433539f9f218b8a80aa"
       }
     },
     "org.projectluma.Depot": {
@@ -157,7 +157,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "71b7a6b7a725ea8789346a1d5879a4772ca09acca850e8fb75902e40bcdd4a20"
+        "source_sha256": "d0242e84a7e261f4256f0bf678863fbbe1602cc9ca9f569e08e9dbc5f3335f7a"
       }
     },
     "org.projectluma.Mods": {
@@ -183,7 +183,7 @@
       "pending": {
         "reason": "Character codes, Esc and list keys while composing, and Ctrl+F; opens a large library sooner; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b7e62173d7046142ea42415c2aec3067c73fadb5f450305089c67b5cd40290ff"
+        "source_sha256": "000f8d4cf99cd04157e792212da88f6f842d19dfba16a34cacd2f7158c5a37cd"
       }
     },
     "org.projectluma.Phone": {
@@ -196,7 +196,7 @@
       "pending": {
         "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus; the shared prairie_apps folder makes long lists as they scroll; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "140e629b05cd3fe53bf75c78ed727b0ab34bcaf62baadc851b9c68529f72cbcd"
+        "source_sha256": "45f0da9ab93aef3fa24fc073e1787548fbefe41d8c923acd0d6f2ddd0be4444b"
       }
     },
     "org.projectluma.Photos": {
@@ -209,7 +209,7 @@
       "pending": {
         "reason": "Plays videos, with sound; the shared prairie_apps folder makes long lists as they scroll; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "69a41a5410498820faf31ddc45864f5a934e6056348c1528aa672f5e99772bb2"
+        "source_sha256": "006f3762e6c4a3ca8a105d5f66c5dd532446bd9df8c6bb03bf444b471ce465ee"
       }
     },
     "org.projectluma.Tasks": {
@@ -222,7 +222,7 @@
       "pending": {
         "reason": "An empty list stays above the phone bar, and wording for one task; the shared prairie_apps folder makes long lists as they scroll; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "1eee6e85ba426ccb55045b665509e37c73dd9df1e055829de36b9529ed386629"
+        "source_sha256": "cd28836547529b196baa1b3c03673862174c5cfff4b57d00f639c88727ea105d"
       }
     },
     "org.projectluma.Tide": {
@@ -251,7 +251,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "27bbe2643fc8482084d5fe70603789b3c84c0ed08aeaa7d188710408f1eb7a4b"
+        "source_sha256": "e68240e1568e7bb6853e17faae44f6667e9b84bd5eee334696cfc866a808bf16"
       }
     },
     "org.projectluma.Weather": {
@@ -264,7 +264,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder, which also makes long lists as they scroll now; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "2e6be19fb4ae4f62eb7d36319227460d3412ec2d4d6b2dee61f7aacdb57b588f"
+        "source_sha256": "920c5fc41320997dfd79e58426f5d6d755728dd9a21d7684b4d5f6eadfe16020"
       }
     }
   }
