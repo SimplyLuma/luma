@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Two `luma-nearby-hand daemon`s on private session buses, driven the way the Shell (gnome-shell 0418) and the
 share sheet (luma_appkit.bar_nearby) drive org.projectluma.Nearby1.Hand, plus a fake bridge on the bridge/1 pipe."""
+import json
 import os
 import shutil
 import subprocess
@@ -22,7 +23,8 @@ NAME, PATH, IFACE = "org.projectluma.Nearby1.Hand", "/org/projectluma/Nearby1", 
 
 # What gnome-shell 0418 (js/ui/lumaNearby.js HandIface) and bar_nearby.py call.
 SHELL = {
-    "properties": {"Version": "u", "Reach": "s", "ReachRevertsAt": "x", "AskFirst": "b", "DeviceName": "s"},
+    "properties": {"Version": "u", "Reach": "s", "ReachRevertsAt": "x", "AskFirst": "b", "DeviceName": "s",
+                   "BeamOpen": "b", "Saved": "u"},
     "methods": {"SetReach": ("s", ""), "SetAskFirst": ("b", ""), "Cancel": ("s", ""), "Answer": ("ss", ""),
                 "ShowCode": ("", "s"), "StartDiscovery": ("", ""), "StopDiscovery": ("", ""),
                 "GetPeers": ("", "aa{sv}"), "Send": ("saa{sv}", "s"), "EnterCode": ("sss", "")},
@@ -60,17 +62,18 @@ for line in sys.stdin:
 
 
 class Node:
-    def __init__(self, tmp: Path, name: str, disc: Path, bridges: Path):
+    def __init__(self, tmp: Path, name: str, disc: Path, bridges: Path, env: dict | None = None):
         self.dir = tmp / name
-        self.dir.mkdir()
+        self.dir.mkdir(exist_ok=True)
         self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
                                     stdout=subprocess.PIPE, text=True)
         self.addr = self.bus.stdout.readline().strip()
         env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": self.addr, "LUMA_NEARBY_HAND_DISCOVERY": f"dir:{disc}",
                "LUMA_NEARBY_BRIDGE_DIR": str(bridges), "LUMA_NEARBY_BRIDGE_SANDBOX": "0",
                "LUMA_NEARBY_NAME": name, "XDG_RUNTIME_DIR": str(self.dir / "run"),
-               "XDG_CACHE_HOME": str(self.dir / "cache"), "PYTHONPATH": str(ROOT)}
-        (self.dir / "run").mkdir(mode=0o700)
+               "XDG_CACHE_HOME": str(self.dir / "cache"), "PYTHONPATH": str(ROOT),
+               "XDG_STATE_HOME": str(self.dir / "xdg-state"), "LUMA_NEARBY_COMMAND": "/nonexistent", **(env or {})}
+        (self.dir / "run").mkdir(mode=0o700, exist_ok=True)
         self.proc = subprocess.Popen([sys.executable, "-m", "luma_nearby_hand.cli", "daemon", "--state",
                                       str(self.dir / "state"), "--port", "0", "--dest", str(self.dir / "Downloads"),
                                       "--form-factor", "computer"], env=env, cwd=ROOT)
@@ -111,6 +114,8 @@ class Node:
         raise AssertionError(f"no {sig} matching; saw {[s for s, _ in self.signals]}")
 
     def close(self):
+        if self.proc.poll() is not None:
+            return
         self.proc.terminate()
         self.proc.wait(10)
         self.bus.terminate()
@@ -165,6 +170,8 @@ def test_reach_ask_first_and_code(pair):
     changed = a.wait("PropertiesChanged", lambda args: "Reach" in args[1])
     assert changed[1]["Reach"] == "everyone" and changed[1]["ReachRevertsAt"] > time.time()
     a.call("SetAskFirst", GLib.Variant("(b)", (False,)))
+    assert a.prop("AskFirst") is True  # while everyone can send it always asks, and that is what is shown
+    a.call("SetReach", GLib.Variant("(s)", ("contacts",)))
     assert a.prop("AskFirst") is False
     code = a.call("ShowCode")[0]
     assert len(code) == 6 and code.isdigit()
@@ -182,9 +189,10 @@ def test_saved_and_blocked_devices(pair):
     a.wait("TrustedChanged")
     [bravo] = a.call("GetTrusted")[0]
     assert (bravo["name"], bravo["kind"], bravo["trust"]) == ("bravo", "computer", "my-device")
+    assert a.prop("Saved") == 1
     a.call("Forget", GLib.Variant("(s)", (bravo["id"],)))
     a.wait("TrustedChanged")
-    assert a.call("GetTrusted")[0] == []
+    assert a.call("GetTrusted")[0] == [] and a.prop("Saved") == 0
     for method in ("Forget", "Unblock"):
         with pytest.raises(GLib.Error, match="NotFound"):
             a.call(method, GLib.Variant("(s)", (bravo["id"],)))
@@ -254,3 +262,159 @@ def test_send_accept_decline_and_bridges(pair, tmp_path):
         b.call("Send", GLib.Variant("(saa{sv})", ("nope", [{"text": GLib.Variant("s", "x")}])))
     b.call("StopDiscovery")
     peers = b.wait("PeersChanged", lambda args: not args[0])
+
+
+# ── one choice, for Beam too, and the step at the first start ───────────────
+
+COMMAND = """#!/bin/sh
+exec gdbus call --session -d org.projectluma.Nearby1 -o /org/projectluma/Nearby1 -m org.projectluma.Nearby1.SetReach "$2"
+"""
+
+
+class Around:
+    """luma-nearbyd and the Shell's notifications, played on a node's bus."""
+
+    def __init__(self, conn, reach="contacts"):
+        self.conn, self.reach, self.told, self.said = conn, reach, [], []
+
+    def own(self, name, path, xml, call):
+        self.conn.register_object(path, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], call,
+                                  lambda *_a: GLib.Variant("s", self.reach), None)
+        self.conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                            GLib.Variant("(su)", (name, 4)), None, 0, 5000, None)
+
+    def beam(self):
+        def call(_c, _s, _p, _i, _method, params, invocation):
+            self.told.append(params.unpack()[0])
+            self.set(self.told[-1])
+            invocation.return_value(None)
+        self.own("org.projectluma.Nearby1", PATH, "<node><interface name='org.projectluma.Nearby1'><property name='Reach' "
+                 "type='s' access='read'/><method name='SetReach'><arg type='s' direction='in'/></method></interface></node>",
+                 call)
+
+    def set(self, reach):
+        self.reach = reach
+        self.conn.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                              GLib.Variant("(sa{sv}as)", ("org.projectluma.Nearby1", {"Reach": GLib.Variant("s", reach)}, [])))
+
+    def notifications(self):
+        def call(_c, _s, _p, _i, _method, params, invocation):
+            self.said.append(params.unpack()[3:5])
+            invocation.return_value(GLib.Variant("(u)", (1,)))
+        self.own("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                 "<node><interface name='org.freedesktop.Notifications'><method name='Notify'>"
+                 "<arg type='s' direction='in'/><arg type='u' direction='in'/><arg type='s' direction='in'/>"
+                 "<arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='as' direction='in'/>"
+                 "<arg type='a{sv}' direction='in'/><arg type='i' direction='in'/><arg type='u' direction='out'/>"
+                 "</method></interface></node>", call)
+
+
+def until(test, seconds=15):
+    end = time.time() + seconds
+    while not test():
+        assert time.time() < end, "never happened"
+        spin(0.05)
+
+
+@pytest.fixture
+def start(tmp_path):
+    """start(reach, beam): a node that had these two choices before; again() starts it once more."""
+    nodes, bridges, disc = [], tmp_path / "bridges", tmp_path / "disc"
+    bridges.mkdir()
+    disc.mkdir()
+    command = tmp_path / "luma-nearby"
+    command.write_text(COMMAND)
+    command.chmod(0o755)
+
+    def one(name="alpha", hand=None, beam=None):
+        home = tmp_path / name
+        (home / "state").mkdir(parents=True, exist_ok=True)
+        if hand:
+            (home / "state/hand.json").write_text(json.dumps({"previous": "my-devices", "ask_first": True, **hand}, indent=1))
+        if beam:
+            (home / "xdg-state/luma-nearbyd").mkdir(parents=True, exist_ok=True)
+            (home / "xdg-state/luma-nearbyd/settings.json").write_text(json.dumps(
+                {"previous_reach": "contacts", "reach_reverts_at": 0, "ask_first": True, "room_mode": False, **beam}))
+        nodes.append(Node(tmp_path, name, disc, bridges, {"LUMA_NEARBY_COMMAND": str(command)}))
+        return nodes[-1]
+    yield one
+    for n in nodes:
+        n.close()
+
+
+def saved(node):
+    return json.loads((node.dir / "state/hand.json").read_text())
+
+
+def test_nobody_in_settings_before_the_update(start):
+    a = start(hand={"reach": "contacts"}, beam={"reach": "nobody"})
+    assert a.prop("Reach") == "nobody" and saved(a)["settled"]["files"] == "contacts"
+    # It is said once, when there is somewhere to say it.
+    around = Around(a.conn, "nobody")
+    around.beam()
+    around.notifications()
+    until(lambda: around.said)
+    assert around.said[0][0] == "Nobody can send you anything"
+    until(lambda: "tell" not in saved(a))
+    assert a.prop("BeamOpen") is False and around.told == []
+    # Chosen anew, and it stays so at the next start.
+    a.call("SetReach", GLib.Variant("(s)", ("contacts",)))
+    until(lambda: around.told == ["contacts"])
+    a.close()
+    a = start(beam={"reach": "nobody"})
+    assert a.prop("Reach") == "contacts"
+
+
+def test_nobody_in_quick_options_before_the_update(start):
+    a = start(hand={"reach": "nobody"}, beam={"reach": "contacts"})
+    assert a.prop("Reach") == "nobody" and saved(a)["beam"] == "nobody"  # luma-nearbyd isn't there yet
+    around = Around(a.conn)
+    around.beam()
+    until(lambda: around.told == ["nobody"] and "beam" not in saved(a))
+    assert a.prop("BeamOpen") is False
+
+
+def test_nothing_is_said_when_nothing_changes(start):
+    a = start(hand={"reach": "my-devices"}, beam={"reach": "contacts"})
+    around = Around(a.conn)
+    around.beam()
+    around.notifications()
+    spin(1.5)
+    assert (a.prop("Reach"), around.told, around.said) == ("my-devices", [], []) and saved(a)["settled"]
+
+
+def test_beam_follows_and_everyone_stays_here(start):
+    a = start()
+    around = Around(a.conn)
+    around.beam()
+    for reach in ("nobody", "everyone", "my-devices"):
+        a.call("SetReach", GLib.Variant("(s)", (reach,)))
+        if reach != "everyone":
+            until(lambda: around.reach == reach)
+    assert around.told == ["nobody", "my-devices"]
+    # Beam's own page: told to whoever says "can't be seen", and nothing here changes.
+    a.call("SetReach", GLib.Variant("(s)", ("nobody",)))
+    until(lambda: around.reach == "nobody" and "beam" not in saved(a))
+    around.set("contacts")
+    until(lambda: a.prop("BeamOpen") is True)
+    assert a.prop("Reach") == "nobody"
+
+
+def test_the_command_line_reaches_the_running_service(start):
+    a = start()
+    env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": a.addr, "PYTHONPATH": str(ROOT), "XDG_DATA_HOME": str(a.dir / "data")}
+    out = subprocess.run([sys.executable, "-m", "luma_nearby_hand.cli", "reach", "nobody"], env=env, cwd=ROOT,
+                         capture_output=True, text=True, timeout=30)
+    assert json.loads(out.stdout)["reach"] == "nobody" and a.prop("Reach") == "nobody", out.stderr
+
+
+def test_at_nobody_there_is_no_handshake(start, tmp_path):
+    from luma_nearby_hand.transport import Identity, TlsTransport
+    a, disc = start(), tmp_path / "disc"
+    until(lambda: list(disc.glob("*.json")))
+    port = json.loads(next(disc.glob("*.json")).read_text())["port"]
+    other = TlsTransport(Identity(tmp_path / "other"), 0)
+    other.open(("127.0.0.1", port), None, "C").close()
+    a.call("SetReach", GLib.Variant("(s)", ("nobody",)))
+    with pytest.raises(OSError):  # closed before this device's certificate is shown
+        other.open(("127.0.0.1", port), None, "C")

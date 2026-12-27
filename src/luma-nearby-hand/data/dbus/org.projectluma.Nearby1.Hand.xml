@@ -24,9 +24,16 @@
     <!-- nobody | my-devices | contacts | everyone -->
     <property name="Reach" type="s" access="read"/>
     <property name="ReachRevertsAt" type="x" access="read"/>
+    <!-- What holds: always true while Reach is everyone. -->
     <property name="AskFirst" type="b" access="read"/>
     <property name="DeviceName" type="s" access="read"/>
+    <!-- Beam (luma-nearbyd) is still seen by more than Reach says: don't say this device can't be seen. -->
+    <property name="BeamOpen" type="b" access="read"/>
+    <!-- Devices saved and not blocked. With none, only everyone lets anything in. -->
+    <property name="Saved" type="u" access="read"/>
 
+    <!-- The one place to choose who can see this device: it holds for Beam too, except everyone, which Beam's
+         own page has. -->
     <method name="SetReach"><arg name="reach" type="s" direction="in"/></method>
     <method name="SetAskFirst"><arg name="ask_first" type="b" direction="in"/></method>
 

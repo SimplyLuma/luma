@@ -118,7 +118,7 @@ The receiver's reach (who may see and send to this device):
 
 | Reach | Admits |
 |---|---|
-| `nobody` | no one; the device does not advertise and refuses sessions |
+| `nobody` | no one; the device does not advertise and closes connections before the handshake |
 | `my-devices` | `trust = my-device` |
 | `contacts` | `my-device` and `contact` |
 | `everyone` | anyone; reverts to the previous reach after 10 minutes on phones, tablets and laptops |

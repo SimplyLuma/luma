@@ -1,0 +1,395 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 18:00:00 +0000
+Subject: [PATCH] Nearby: Quick Options says who can really send
+
+The page said "Only devices signed in to your Luma account" and "People in
+your contacts": for files only a device that was saved counts. It said "This
+device can't be seen" while Beam could be open, "then back to Contacts"
+whatever it goes back to, and offered a code that can't be typed anywhere.
+
+- What it says and sets is lumaPresentation/nearbyModel.js (from
+  src/luma-shell-presentation): the state of org.projectluma.Nearby1.Hand and
+  Settings' words, the same as Settings › Nearby. %check runs it against the
+  real service (luma-nearby-hand's tests/who_can_send.py).
+- Beam still open to more, and no device saved, are said under the choices.
+- Use a code is left out until there is a place to type one.
+- A line that needs two rows gets them.
+- The receive card calls a saved device of another person's that, not
+  "In your contacts".
+---
+ data/theme/luma-nearby.css    |  11 +-
+ js/js-resources.gresource.xml |   1 +
+ js/ui/lumaNearby.js           | 178 ++++++++++-----------------------
+ 3 files changed, 62 insertions(+), 128 deletions(-)
+
+diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
+index 043fbba..bb059f1 100644
+--- a/data/theme/luma-nearby.css
++++ b/data/theme/luma-nearby.css
+@@ -22,8 +22,8 @@
+ .lumaui-compact-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row { min-height: 36px; }
+ 
+ /* The page is the kit's Quick Options page (desktop/shell.css .k-qs .q2): the header 30 tall
+- * hangs 6 px left of the page's parts and 4 px above, the reach list has no well (40 px rows,
+- * 2 apart), Ask and Use a code sit in their own wells (4 px in, 44 px rows), 18 px between groups.
++ * hangs 6 px left of the page's parts and 4 px above, the reach list has no well (40 px rows, taller for a second line,
++ * 2 apart), Ask sits in its own well (4 px in, 44 px), 18 px between groups.
+  * St drops negative margins, so the surface's padding carries the hang. */
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open { padding: 13px 13px 11px 9px; width: 348px; min-width: 348px; max-width: 348px; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page { spacing: 0; padding: 0; }
+@@ -34,14 +34,17 @@
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail.luma-nearby-page { padding: 0; spacing: 0; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-options-nearby { min-height: 0; padding: 20px 0 0 6px; margin: 0; font-size: 12px; font-weight: 650; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail > .popup-menu-section.luma-nearby-choices { margin-top: 11px; padding: 0; spacing: 2px; border: 0; border-radius: 0; background-color: transparent; box-shadow: none; }
+-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-nearby-reach.luma-sheet-row { height: 30px; min-height: 0; padding: 5px 10px 5px 5px; margin: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-nearby-reach.luma-sheet-row { min-height: 30px; padding: 5px 10px 5px 5px; margin: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-nearby-notes { min-height: 0; padding: 8px 10px 0 5px; margin: 0; font-size: 11.5px; font-weight: 400; color: rgba(231,233,232,.62); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-light .luma-options-detail .luma-nearby-notes,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-glass .luma-options-detail .luma-nearby-notes { color: rgba(22,25,29,.76); }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-copy { spacing: 0; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-title { font-size: 13px; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-state { font-size: 11.5px; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail > .popup-menu-section.luma-nearby-well { margin-top: 18px; padding: 3px; spacing: 0; border: 1px solid rgba(255,255,255,.035); border-radius: 16px; background-color: rgba(0,0,0,.2); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-light .luma-options-detail > .popup-menu-section.luma-nearby-well,
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-glass .luma-options-detail > .popup-menu-section.luma-nearby-well { border-color: rgba(25,27,31,.04); background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
+-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-nearby-well .luma-sheet-row { height: 34px; min-height: 0; padding: 5px 10px 5px 5px; margin: 0; spacing: 10px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-nearby-well .luma-sheet-row { min-height: 34px; padding: 5px 10px 5px 5px; margin: 0; spacing: 10px; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-nearby-well .luma-sheet-row .luma-sheet-row-icon { width: 34px; height: 34px; icon-size: 17px; padding: 0; margin: 0; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-foot { margin-top: 14px; padding: 0 0 0 4px; }
+ .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-foot .luma-sheet-link { height: 28px; padding: 0 8px; margin: 0; font-size: 12px; font-weight: 600; }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index c0cd0d9..74a1a99 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -220,6 +220,7 @@
+     <file>ui/lumaPresentation/cellularStatus.js</file>
+     <file>ui/lumaPresentation/mediaRow.js</file>
+     <file>ui/lumaPresentation/mediaRowTokens.js</file>
++    <file>ui/lumaPresentation/nearbyModel.js</file>
+     <file>ui/lumaPresentation/materialTokens.js</file>
+     <file>ui/lumaPresentation/soundPage.js</file>
+     <file>ui/lumaPresentation/soundPageModel.js</file>
+diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
+index f630b49..74c820c 100644
+--- a/js/ui/lumaNearby.js
++++ b/js/ui/lumaNearby.js
+@@ -4,7 +4,8 @@
+ // receiving from devices around this one. Design Center mockups/nearby/.
+ //
+ //   Quick Options › Nearby   who can see this device (the tile says it), Ask
+-//                            before receiving, Use a code, Nearby settings
++//                            before receiving, Nearby settings; what it says
++//                            and sets is lumaPresentation/nearbyModel.js
+ //   The receive card         Connect Sync's approval card (luma-sync-appr):
+ //                            top centre on a desktop, a bottom sheet on a
+ //                            phone, x1.5 at the right on a TV
+@@ -24,6 +25,7 @@ import Pango from 'gi://Pango';
+ import St from 'gi://St';
+ 
+ import * as Main from './main.js';
++import * as Model from './lumaPresentation/nearbyModel.js';
+ import * as MessageTray from './messageTray.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as Signals from '../misc/signals.js';
+@@ -32,8 +34,6 @@ import {QuickMenuToggle, QuickSheetRow, SystemIndicator, decorateStudioSwitchRow
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-nearby.css';
+-const BUS_NAME = 'org.projectluma.Nearby1.Hand';
+-const OBJECT_PATH = '/org/projectluma/Nearby1';
+ const SETTINGS_DESKTOP = 'gnome-nearby-panel.desktop';
+ // The phone's lip card rests as a tab after this long, as Glide's does.
+ const PHONE_CARD_MS = 4000;
+@@ -54,43 +54,12 @@ function posture() {
+     return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
+ }
+ 
+-const HandIface = `<node><interface name="org.projectluma.Nearby1.Hand">
+-<property name="Version" type="u" access="read"/>
+-<property name="Reach" type="s" access="read"/>
+-<property name="ReachRevertsAt" type="x" access="read"/>
+-<property name="AskFirst" type="b" access="read"/>
+-<property name="DeviceName" type="s" access="read"/>
+-<method name="SetReach"><arg name="reach" type="s" direction="in"/></method>
+-<method name="SetAskFirst"><arg name="ask_first" type="b" direction="in"/></method>
+-<method name="Cancel"><arg name="id" type="s" direction="in"/></method>
+-<method name="Answer"><arg name="offer_id" type="s" direction="in"/><arg name="decision" type="s" direction="in"/></method>
+-<method name="ShowCode"><arg name="code" type="s" direction="out"/></method>
+-<signal name="PeersChanged"><arg name="peers" type="aa{sv}"/></signal>
+-<signal name="OfferReceived"><arg name="offer" type="a{sv}"/></signal>
+-<signal name="Progress"><arg name="id" type="s"/><arg name="done" type="t"/><arg name="total" type="t"/></signal>
+-<signal name="Finished"><arg name="id" type="s"/><arg name="outcome" type="s"/><arg name="receipt" type="a{sv}"/></signal>
+-</interface></node>`;
+-const HandProxy = Gio.DBusProxy.makeProxyWrapper(HandIface);
++const HandProxy = Gio.DBusProxy.makeProxyWrapper(Model.HandIface);
+ 
+ const GLYPH = {
+     nearby: 'lumaui-radio-tower-symbolic', check: 'lumaui-shield-check-symbolic',
+     alert: 'luma-nearby-shield-alert-symbolic', ban: 'luma-nearby-ban-symbolic',
+-    user: 'luma-nearby-user-round-symbolic', hash: 'lumaui-hash-symbolic', x: 'lumaui-x-symbolic',
+-};
+-const REACH = ['nobody', 'my-devices', 'contacts', 'everyone'];
+-const REACH_TITLE = {
+-    nobody: () => _('Nobody'), 'my-devices': () => _('My devices'), contacts: () => _('Contacts'),
+-    everyone: () => _('Everyone for 10 minutes'),
+-};
+-const REACH_LINE = {
+-    nobody: () => _('This device can’t be seen'),
+-    'my-devices': () => _('Only devices signed in to your Luma account'),
+-    contacts: () => _('People in your contacts, and your devices'),
+-    everyone: () => _('Anyone nearby can ask to send you something'),
+-};
+-const REACH_TILE = {
+-    nobody: () => _('Nobody'), 'my-devices': () => _('My devices'), contacts: () => _('Contacts'),
+-    everyone: () => _('Everyone'),
++    user: 'luma-nearby-user-round-symbolic', x: 'lumaui-x-symbolic',
+ };
+ // A contact's initials sit on LumaUI's avatar face, oklch(0.62 0.12 h), in
+ // the hue LumaUI gives the name (luma_appkit.lumaui.person_hue: CRC-32 of the
+@@ -191,12 +160,12 @@ function avatarColor(name) {
+     return oklch(AVATAR_FACE.lightness, AVATAR_FACE.chroma, personHue(name));
+ }
+ 
+-// The verified line: in your contacts (with the device), one of yours, or not verified.
++// The verified line: a saved device of another person's, one of yours, or not verified.
+ export function trustLine(peer) {
+     if (!peer?.verified)
+         return {ok: false, text: _('Not verified · the name is the one it gives itself')};
+     if (peer.trust === 'contact')
+-        return {ok: true, text: peer.device ? _('In your contacts · %s').format(peer.device) : _('In your contacts')};
++        return {ok: true, text: peer.device ? _('A device you saved · %s').format(peer.device) : _('A device you saved')};
+     if (peer.trust === 'my-device')
+         return {ok: true, text: _('One of your devices')};
+     return {ok: true, text: _('Verified')};
+@@ -220,12 +189,6 @@ export function timeLeft(seconds) {
+     return _('%d h %d min').format(Math.floor(minutes / 60), minutes % 60);
+ }
+ 
+-// "9:41 left · then back to Contacts".
+-export function countdown(revertsAt, now = GLib.get_real_time() / 1e6) {
+-    const left = Math.max(0, Math.round(revertsAt - now));
+-    return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+-}
+-
+ // Where the files went, as the banner says it.
+ const LANDED = {
+     photos: () => _('Saved in Photos › Received.'),
+@@ -294,7 +257,7 @@ export class Nearby extends Signals.EventEmitter {
+         this._indicator = new NearbyIndicator(this);
+         // Quick Options lays the tile out as one of its round controls.
+         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+-        new HandProxy(Gio.DBus.session, BUS_NAME, OBJECT_PATH, (proxy, error) => {
++        new HandProxy(Gio.DBus.session, Model.BUS_NAME, Model.OBJECT_PATH, (proxy, error) => {
+             if (error) {
+                 log(`proxy: ${error.message}`);
+                 return;
+@@ -311,16 +274,13 @@ export class Nearby extends Signals.EventEmitter {
+         }, null, Gio.DBusProxyFlags.DO_NOT_AUTO_START);
+     }
+ 
+-    get reach() {
+-        return this._proxy?.Reach ?? 'nobody';
++    get state() {
++        return Model.stateOf(this._proxy);
+     }
+ 
+-    get revertsAt() {
+-        return Number(this._proxy?.ReachRevertsAt ?? 0);
+-    }
+-
+-    get askFirst() {
+-        return !!this._proxy?.AskFirst;
++    // What Quick Options says, as Settings › Nearby does.
++    get page() {
++        return Model.page(this.state, {phone: posture() === 'phone', now: GLib.get_real_time() / 1e6});
+     }
+ 
+     _syncOwner() {
+@@ -340,7 +300,7 @@ export class Nearby extends Signals.EventEmitter {
+     }
+ 
+     _changed() {
+-        const counting = this.available && this.reach === 'everyone' && this.revertsAt > 0;
++        const counting = this.available && this.state.reach === 'everyone' && this.state.revertsAt > 0;
+         if (counting && !this._tickId) {
+             this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                 this.emit('changed');
+@@ -362,17 +322,14 @@ export class Nearby extends Signals.EventEmitter {
+         }
+     }
+ 
+-    setReach(reach) {
+-        return this._call('SetReach', reach);
++    chooseReach(reach) {
++        const call = Model.chooseReach(this.state, reach);
++        return call && this._call(...call);
+     }
+ 
+-    setAskFirst(on) {
+-        return this._call('SetAskFirst', on);
+-    }
+-
+-    async showCode() {
+-        const reply = await this._call('ShowCode');
+-        return reply?.[0] ?? null;
++    chooseAsk(on) {
++        const call = Model.chooseAsk(this.state, on);
++        return call && this._call(...call);
+     }
+ 
+     // ── Receiving ──
+@@ -859,8 +816,9 @@ class ReachItem extends QuickSheetRow {
+         this._radio = new St.Bin({style_class: 'luma-nearby-radio', y_align: Clutter.ActorAlign.CENTER,
+             child: new St.Widget({style_class: 'luma-nearby-radio-dot'}), opacity: 0});
+         this.add_child(this._radio);
+-        this.setTitle(REACH_TITLE[reach]());
+-        this.setState(REACH_LINE[reach]());
++        this.setTitle(Model.reachTitle(reach));
++        // The whole line can be read: some languages need two for it.
++        this._stateLabel.clutter_text.set({ellipsize: Pango.EllipsizeMode.NONE, line_wrap: true});
+         this.accessible_role = Atk.Role.RADIO_MENU_ITEM;
+         this._choose = choose;
+     }
+@@ -897,60 +855,49 @@ class NearbyToggle extends QuickMenuToggle {
+         this.menu._lumaPageClosed = () => this._markSurface(false);
+ 
+         const heading = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'luma-options-nearby'});
+-        heading.add_child(new St.Label({text: _('Who can see this device'), x_expand: true}));
++        this._heading = new St.Label({x_expand: true});
++        this._heading.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        heading.add_child(this._heading);
+         this.menu.addMenuItem(heading);
+         this._choices = new PopupMenu.PopupMenuSection();
+         this._choices.actor.add_style_class_name('luma-nearby-choices');
+-        this._reachItems = REACH.map(reach => {
+-            const item = new ReachItem(reach, r => this._choose(r));
++        this._reachItems = Model.REACH.map(reach => {
++            const item = new ReachItem(reach, r => this._nearby.chooseReach(r));
+             this._choices.addMenuItem(item);
+             return item;
+         });
+         this.menu.addMenuItem(this._choices);
++        // What the choice doesn't cover: Beam still open to more, no saved device.
++        this._notes = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'luma-nearby-notes'});
++        this._note = new St.Label({x_expand: true});
++        this._note.clutter_text.set({ellipsize: Pango.EllipsizeMode.NONE, line_wrap: true});
++        this._notes.add_child(this._note);
++        this.menu.addMenuItem(this._notes);
+ 
+         const ask = new PopupMenu.PopupMenuSection();
+         ask.actor.add_style_class_name('luma-nearby-well');
+         this._ask = new PopupMenu.PopupSwitchMenuItem(_('Ask before receiving'), false);
+         this._askNote = decorateStudioSwitchRow(this._ask, GLYPH.user, '');
++        this._askNote.clutter_text.set({ellipsize: Pango.EllipsizeMode.NONE, line_wrap: true});
+         this._ask.connect('toggled', (_item, on) => {
+             if (this._syncing)
+                 return;
+-            // For everyone it is always on: the switch stays where it is.
+-            if (this._nearby.reach === 'everyone')
++            // While everyone can send it is always on: the switch stays where it is.
++            if (this._nearby.page.ask.fixed)
+                 this._sync();
+             else
+-                this._nearby.setAskFirst(on);
++                this._nearby.chooseAsk(on);
+         });
+         ask.addMenuItem(this._ask);
+         this.menu.addMenuItem(ask);
+ 
+-        const code = new PopupMenu.PopupMenuSection();
+-        code.actor.add_style_class_name('luma-nearby-well');
+-        this._code = new QuickSheetRow({style_class: 'luma-nearby-code'});
+-        this._code.setIcon(GLYPH.hash);
+-        this._code.setTitle(_('Use a code'));
+-        this._code.setState(_('For a device that can’t see this one'));
+-        // The code shows in place; the page stays open.
+-        this._code.activate = () => this._showCode();
+-        code.addMenuItem(this._code);
+-        this.menu.addMenuItem(code);
+-
+         this.menu.addSettingsAction(_('Nearby settings'), SETTINGS_DESKTOP);
+         this.connect('clicked', () => this.menu.isOpen ? this.menu.close() : this.menu.open());
+-        this.menu.connect('open-state-changed', (_m, open) => {
+-            if (!open)
+-                this._shownCode = null;
+-            this._sync();
+-        });
++        this.menu.connect('open-state-changed', () => this._sync());
+         nearby.connectObject('changed', () => this._sync(), this);
+         this._sync();
+     }
+ 
+-    _choose(reach) {
+-        if (reach !== this._nearby.reach)
+-            this._nearby.setReach(reach);
+-    }
+-
+     _markSurface(open) {
+         let surface = this.menu.box.get_parent();
+         while (surface && !surface.has_style_class_name?.('luma-studio-options'))
+@@ -961,47 +908,30 @@ class NearbyToggle extends QuickMenuToggle {
+             surface?.remove_style_class_name('luma-nearby-open');
+     }
+ 
+-    async _showCode() {
+-        const code = await this._nearby.showCode();
+-        if (!code)
+-            return;
+-        this._shownCode = code;
+-        this._shownUntil = GLib.get_monotonic_time() / 1e6 + 120;
+-        this._sync();
+-    }
+-
+     _sync() {
+-        const n = this._nearby;
+-        this.visible = n.available;
+-        if (!n.available)
++        this.visible = this._nearby.available;
++        if (!this.visible)
+             return;
+-        const reach = REACH.includes(n.reach) ? n.reach : 'nobody';
+-        const everyone = reach === 'everyone';
+-        const left = everyone && n.revertsAt ? countdown(n.revertsAt) : '';
+-        this.checked = reach !== 'nobody';
+-        // Everyone counts down after its name.
++        const page = this._nearby.page;
++        this.checked = page.tile.lit;
+         this.title = _('Nearby');
+-        this.subtitle = left ? `${REACH_TILE[reach]()} · ${left}` : REACH_TILE[reach]();
+-        this.accessible_name = left ? _('Nearby: everyone, %s left').format(left)
+-            : _('Nearby: %s').format(REACH_TILE[reach]());
+-        for (const item of this._reachItems) {
+-            item.setCurrent(item.reach === reach);
+-            item.setState(item.reach === 'everyone' && left
+-                ? _('%s left · then back to Contacts').format(left) : REACH_LINE[item.reach]());
+-        }
++        this.subtitle = page.tile.subtitle;
++        this.accessible_name = page.tile.accessible;
++        this._heading.text = page.heading;
++        page.rows.forEach((row, i) => {
++            this._reachItems[i].setCurrent(row.current);
++            this._reachItems[i].setState(row.line);
++        });
++        this._note.text = page.notes.join('\n');
++        this._notes.visible = page.notes.length > 0;
+         this._syncing = true;
+         try {
+-            this._ask.setToggleState(everyone || n.askFirst);
++            this._ask.setToggleState(page.ask.on);
+         } finally {
+             this._syncing = false;
+         }
+-        // For everyone it is always on, and says so.
+-        this._askNote.text = everyone ? _('Always on for everyone') : _('From contacts');
++        this._askNote.text = page.ask.line;
+         this._askNote.show();
+-        const codeLive = this._shownCode && GLib.get_monotonic_time() / 1e6 < this._shownUntil;
+-        this._code.setState(codeLive
+-            ? _('%s · type it on the other device').format(this._shownCode.replace(/^(\d{3})(\d{3})$/, '$1 $2'))
+-            : _('For a device that can’t see this one'));
+     }
+ });
+ 
+-- 
+luma

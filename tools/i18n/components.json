@@ -63,6 +63,13 @@
       "catalogs": ["src/luma-installer-atlas/po/*.po"],
       "baseline": "src/luma-installer-atlas/po/unmarked.txt"
     },
+    "luma-nearby-hand": {
+      "domain": "luma-nearby-hand",
+      "sources": ["src/luma-nearby-hand/luma_nearby_hand/daemon.py"],
+      "potfiles": "src/luma-nearby-hand/po/POTFILES.in",
+      "catalogs": ["src/luma-nearby-hand/po/*.po"],
+      "baseline": "src/luma-nearby-hand/po/unmarked.txt"
+    },
     "luma-setup": {
       "domain": "luma-setup",
       "sources": ["src/luma-setup/luma_setup/*.py"],
