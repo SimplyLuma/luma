@@ -9,6 +9,7 @@ from . import backends, manager
 from .desktop import iter_records, write_record, safe_id
 from .errors import InstallerError
 from .model import PackageReport
+from .package_signature import safe_name
 from .progress import current, phase
 from .removal import display_name, is_essential, refuse_protected
 from .safety import fingerprint, transaction_lock
@@ -268,7 +269,8 @@ def installed_report(application_id):
         details['Data retention'] = 'Personal settings and files are retained'
     elif kind != "system":
         details["Application data"] = str(Path.home() / ".local/share/luma/installer/data" / str(record.get("sha256", "")))
-    return PackageReport(Path(str(record.get("source", ""))), kind, str(record.get("name", application_id)),
+    return PackageReport(Path(str(record.get("source", ""))), kind,
+                         safe_name(record.get("name"), 120) or application_id,
                          "Installed application", int(record.get("source_bytes", 0)), str(record.get("sha256", "")),
                          details=details, requires_restart=bool(record.get("restart_required")),
                          version=str(record.get("version", "")), publisher=str(record.get("publisher", "")),

@@ -883,6 +883,8 @@ def _record_permissions(report: PackageReport, review: bool) -> None:
 
 def _install(report: PackageReport) -> str:
     phase("Check the file", 0, True)
+    if report.signature.broken:
+        raise InstallerError(report.signature.advice)
     with transaction_lock(report.sha256):
         if fingerprint(report.path)[1] != report.sha256:
             raise InstallerError("The package changed after review. Reopen it and review the new fingerprint.")
