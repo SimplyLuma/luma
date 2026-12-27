@@ -1,6 +1,6 @@
 Name:           luma-boot-theme
 Version:        0.1.0
-Release:        1.luma.22%{?dist}
+Release:        1.luma.23%{?dist}
 Summary:        Project Luma quiet Plymouth boot surface
 # The Luma wordmark and loader artwork are brand identifiers, governed by the
 # Luma Trademark Policy rather than by these copyright licenses.
@@ -244,7 +244,7 @@ fi
 %{_datadir}/luma/boot/
 
 %changelog
-* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
 - luma-boot-hidden-menu: kernel paths that needed a change and could not get it
   are a failure, and it says so.
 * Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
