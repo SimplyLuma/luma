@@ -53,6 +53,7 @@ static const char *const commands[][2] = {
     {"luma-connect", "org.projectluma.Connect"},
     {"luma-mods", "org.projectluma.Mods"},
     {"luma-viewer", "org.projectluma.Viewer"},
+    {"viola-browser", "com.rhyme.viola"},
     {"io.luma.Monitor", "io.luma.Monitor"},
     {"org.projectluma.Charlie", "org.projectluma.Charlie"},
     {"org.projectluma.Leaf", "org.projectluma.Leaf"},

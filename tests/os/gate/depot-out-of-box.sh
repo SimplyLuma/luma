@@ -166,7 +166,7 @@ if entry.luma_system is None:
         row = next(a for a in json.load(stream)['applications'] if a['id'] == 'viola')
     if row.get('sources', {}).get('luma_system'):
         raise SystemExit('the installed luma-application-installer predates e29fb914: it ignores '
-                         "Viola's sources.luma_system (viola-browser-stable) and would offer the Flatpak")
+                         "Viola's sources.luma_system (luma-viola-host) and would offer the Flatpak")
     raise SystemExit('the Viola listing names no image package')
 apps = [a for a in NativeCatalogue().snapshot().apps if a.slug == 'viola']
 if len(apps) != 1:

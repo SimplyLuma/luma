@@ -1,0 +1,20 @@
+#!/usr/bin/python3 -sP
+# SPDX-License-Identifier: Apache-2.0
+"""viola-browser on a system without the role contract (a development image).
+
+Everywhere else luma-app-launch opens the signed browser before it gets here.
+There is no other browser in the image: this starts whatever Viola Flatpak is
+installed, for this person or for everyone, or says that there is none.
+"""
+import subprocess
+import sys
+
+from luma_installer.missing_app import command
+from luma_installer.native_app_roles import show_repair
+
+APP = 'com.rhyme.viola'
+if subprocess.run(['flatpak', 'info', APP], capture_output=True, check=False).returncode:
+    show_repair(APP, 'not-installed')
+    raise SystemExit(1)
+words = [word for word in command(APP, sys.argv[1:]) if word != '--system']
+raise SystemExit(subprocess.run(words, check=False).returncode)

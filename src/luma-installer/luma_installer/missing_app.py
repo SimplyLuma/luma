@@ -16,6 +16,7 @@ from .native_app_roles import APPS, RoleProblem, _resolve_installed, app_name, d
 
 EXPORTS = Path('/var/lib/flatpak/exports/bin')
 FLATPAK = '/usr/bin/flatpak'
+BROWSER = 'com.rhyme.viola'
 
 
 def installed(app_id):
@@ -106,9 +107,26 @@ def run_setup(app_id):
     return result.get('window', {'outcome': 'closed'})['outcome']
 
 
+def other_browser(app_id, arguments):
+    """Open a link in another browser of this person's when Viola is removed."""
+    links = [word for word in arguments if word.split(':', 1)[0].lower() in ('http', 'https', 'file')]
+    if app_id != BROWSER or not links or len(links) != len(arguments):
+        return False
+    from gi.repository import Gio, GLib
+    for app in Gio.AppInfo.get_all_for_type('x-scheme-handler/https'):
+        if app.should_show() and Path(app.get_executable() or '').name != 'viola-browser':
+            try:
+                return app.launch_uris(links, None)
+            except GLib.Error as error:
+                print(f'{app.get_id()}: {error.message}', file=sys.stderr)
+    return False
+
+
 def open_app(app_id, arguments):
     """A person started it: open it, or say why not. Never silent."""
     if not installed(app_id) and being_set_up() is not None and run_setup(app_id) == 'closed':
+        return 0
+    if not installed(app_id) and other_browser(app_id, arguments):
         return 0
     code = None if installed(app_id) else problem(app_id)
     if code is None:

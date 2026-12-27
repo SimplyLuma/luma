@@ -16,7 +16,7 @@ HOST_PACKAGES = {
     'core': 'prairie-core-apps', 'continuity': 'luma-continuity',
     'background': 'luma-background', 'monitor': 'luma-monitor',
     'ari': 'luma-ari', 'mods': 'luma-mods', 'charlie': 'luma-charlie',
-    'viola': 'viola-browser-stable', 'terminal': 'luma-terminal',
+    'viola': 'luma-viola-host', 'terminal': 'luma-terminal',
 }
 
 
@@ -35,8 +35,6 @@ def installed_host_release(component, runner=subprocess.run):
     found = re.search(r'\.luma\.([1-9][0-9]{0,5})\.', lines[0])
     if component == 'continuity' and found is None:
         found = re.fullmatch(r'[^\s]+-0\.([1-9][0-9]{0,5})\.experiment(?:\.[A-Za-z0-9_.]+)?', lines[0])
-    if component == 'viola':
-        found = re.fullmatch(r'[^\s]+-[1-9][0-9]*\.viola[0-9]+\.native([1-9][0-9]{0,5})(?:\.[A-Za-z0-9_.]+)?', lines[0])
     return int(found.group(1)) if found else 0
 
 

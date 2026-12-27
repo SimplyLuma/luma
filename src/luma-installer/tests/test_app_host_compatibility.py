@@ -52,14 +52,14 @@ class HostCompatibility(unittest.TestCase):
         calls=[]
         def run(args, **kwargs):
             calls.append(args)
-            return SimpleNamespace(returncode=0,stdout='151.0.7922.72-8.viola8210.native31.toolbar20261007.1\n')
-        self.assertEqual(installed_host_release('viola',run),31)
-        self.assertEqual(calls[0][-1],'viola-browser-stable')
+            return SimpleNamespace(returncode=0,stdout='0.2.10-1.luma.59.fc44\n')
+        self.assertEqual(installed_host_release('viola',run),59)
+        self.assertEqual(calls[0][-1],'luma-viola-host')
         require_host_compatibility('[X-Luma]\nmin-host-installer=61\nmin-host-viola=31\n',host_release=lambda component:31)
         with self.assertRaises(SourceUnavailable):
             require_host_compatibility('[X-Luma]\nmin-host-installer=61\nmin-host-viola=31\n',host_release=lambda component:30)
-        for value in ('garbage','151.0.7922.72-8.viola8210.native31\n151.0.7922.72-8.viola8210.native32\n',
-                      '151.0.7922.72-8.viola8210.native0\n','151.0.7922.72-8.viola8210.native31\nextra'):
+        for value in ('garbage','0.2.10-1.luma.31.fc44\n0.2.10-1.luma.32.fc44\n',
+                      '0.2.10-1.luma.0.fc44\n','0.2.10-1.luma.31.fc44\nextra'):
             self.assertEqual(installed_host_release('viola',lambda *_a,**_k:SimpleNamespace(returncode=0,stdout=value)),0)
 
     def test_fixed_rpm_query_and_missing_ambiguous_host_fail_closed(self):

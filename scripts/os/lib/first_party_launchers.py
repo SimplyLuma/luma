@@ -61,7 +61,9 @@ def compose(root):
     changed = []
     for path, (keys, end) in entries.items():
         app = path.stem if path.stem in contract['roles'] else programs.get(program(keys))
-        if app is None:
+        # The entry that a link falls back to while the app is missing says so
+        # itself (missing_app); it is never shown.
+        if app is None or keys.get('X-Luma-Without-App') == 'true':
             continue
         if 'TryExec' in keys:
             raise ValueError(f'{path.name} already has a TryExec')

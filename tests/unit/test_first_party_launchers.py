@@ -97,5 +97,33 @@ class Launchers(unittest.TestCase):
             launchers.compose(self.root)
 
 
+
+class LinkFallback(unittest.TestCase):
+    """Without Viola a link still has somebody to say so; nothing extra is shown."""
+    def test_the_hidden_entry_takes_links_only_while_viola_is_missing(self):
+        import subprocess, sys, tempfile
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder); apps = root / 'share/applications'; apps.mkdir(parents=True)
+            program, export = root / 'viola-browser', root / 'export'
+            program.write_text('#!/bin/sh\n'); program.chmod(0o755)
+            entry = (repo / 'src/luma-viola-host/data/luma-web-links.desktop').read_text()
+            self.assertIn('X-Luma-Without-App=true', entry.splitlines())
+            (apps / 'luma-web-links.desktop').write_text(entry.replace('/usr/bin/viola-browser', str(program)))
+            (apps / 'com.rhyme.viola.desktop').write_text(
+                f'[Desktop Entry]\nType=Application\nName=Viola\nExec={program} %U\nMimeType=x-scheme-handler/https;\nTryExec={export}\n')
+            (apps / 'mimeapps.list').write_text((repo / 'src/luma-desktop-launcher-policy/mimeapps.list').read_text())
+            def ask():
+                return subprocess.run([sys.executable, '-c', 'from gi.repository import Gio\n'
+                    'd=Gio.AppInfo.get_default_for_type("x-scheme-handler/https",True)\n'
+                    'print(d and d.get_id(), [a.get_id() for a in Gio.AppInfo.get_all() if a.should_show()])'],
+                    env={'PATH': '/usr/bin', 'HOME': folder, 'XDG_DATA_HOME': str(root / 'none'), 'XDG_DATA_DIRS': str(root / 'share'),
+                         'XDG_CONFIG_HOME': str(root / 'none'), 'XDG_CONFIG_DIRS': str(root / 'none')},
+                    capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(ask(), 'luma-web-links.desktop []')
+            export.write_text('#!/bin/sh\n'); export.chmod(0o755)
+            self.assertEqual(ask(), "com.rhyme.viola.desktop ['com.rhyme.viola.desktop']")
+
+
 if __name__ == '__main__':
     unittest.main()

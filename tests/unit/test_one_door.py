@@ -21,7 +21,7 @@ from luma_installer import missing_app, native_app_roles
 
 COMMANDS = dict(re.findall(r'\{"([^"]+)", "([^"]+)"\}', SOURCE.read_text()))
 # These have a hand-over of their own, or no window in the image.
-OTHERS = {'com.rhyme.viola', 'org.gnome.Nautilus', 'org.projectluma.Depot', 'org.projectluma.Ari', 'org.projectluma.Imager'}
+OTHERS = {'org.gnome.Nautilus', 'org.projectluma.Depot', 'org.projectluma.Ari', 'org.projectluma.Imager'}
 
 
 class Commands(unittest.TestCase):
@@ -136,7 +136,8 @@ class Missing(unittest.TestCase):
     APP = 'org.projectluma.Leaf'
 
     def opened(self, installed, setup=None, outcome='closed', code='not-installed'):
-        state = iter(installed)
+        # What each look at the disk finds; the last one stays.
+        state = iter([*installed, *installed[-1:] * 5])
         with mock.patch.object(missing_app, 'installed', side_effect=lambda _app: next(state)), \
              mock.patch.object(missing_app, 'being_set_up', return_value=setup), \
              mock.patch.object(missing_app, 'run_setup', return_value=outcome) as window, \
@@ -155,6 +156,15 @@ class Missing(unittest.TestCase):
         self.assertEqual(self.opened([False, False], (3, 23), 'stopped'), (True, 'not-installed', None))
         self.assertEqual(self.opened([False, False], code='unsigned'), (False, 'unsigned', None))
         self.assertEqual(self.opened([False, False], code=None), (False, None, started))
+
+    def test_a_link_waits_for_the_browser_or_takes_another(self):
+        with mock.patch.object(missing_app, 'other_browser', return_value=True) as other:
+            self.APP = 'com.rhyme.viola'
+            self.assertEqual(self.opened([False, False]), (False, None, None))
+            self.assertTrue(other.called)
+        self.assertFalse(missing_app.other_browser('org.projectluma.Leaf', ['https://example.org/']))
+        self.assertFalse(missing_app.other_browser('com.rhyme.viola', ['--new-window', 'https://example.org/']))
+        self.assertEqual(missing_app.command('com.rhyme.viola', ['https://example.org/'])[-1], 'https://example.org/')
 
     def test_words(self):
         self.assertEqual(missing_app.setup_text('Leaf', (7, 23)),

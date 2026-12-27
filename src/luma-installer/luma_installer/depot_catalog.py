@@ -12,7 +12,7 @@ source independently (a known remote address, signature verification, a
 pinned commit) before anything is installed. Reference URLs, media and links
 are display, never package acquisition endpoints.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 import json
 import os
@@ -98,6 +98,8 @@ _REPOSITORIES = {'flatpak': {'flathub'},
 #: leaves such an entry out, as it does any source it does not know.
 _REPOSITORIES_V4 = {**_REPOSITORIES, 'flatpak': {'flathub', 'luma'},
                     'rpm': _REPOSITORIES['rpm'] | {'luma'}}
+#: A signed catalogue keeps the name an image package had when it was sealed.
+RENAMED_PACKAGES = {'viola-browser-stable': 'luma-viola-host'}
 TIERS = ('luma', 'verified', 'listed')
 SIGN_IN = ('none', 'luma', 'third-party', 'required-third-party')
 VERIFICATION = ('organization', 'individual')
@@ -539,6 +541,8 @@ def _v4_entry(row, ids, sources):
     if not _check_source(row, _REPOSITORIES_V4, 4):
         raise _Skip()
     luma_system, listed_flatpak = _sources(row)
+    if luma_system is not None and luma_system.package in RENAMED_PACKAGES:
+        luma_system = replace(luma_system, package=RENAMED_PACKAGES[luma_system.package])
     snap, rpm_repository = _channel_sources(row)
     deb_repository = _deb_source(row)
     if (row['backend'], row['repository']) == ('rpm', 'luma'):

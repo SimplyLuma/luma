@@ -10,4 +10,3 @@
 # or spec release here (system_apps_current.py pr).
 #
 # PACKAGE  DISPLAY-NAME (underscores for spaces)  [RELEASE-DIR...]
-viola-browser-stable  Viola  /srv/viola-linux/release-staging

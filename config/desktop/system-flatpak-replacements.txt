@@ -16,4 +16,4 @@ org.gnome.DiskUtility luma-disks
 org.gnome.Ptyxis luma-terminal
 org.gnome.Console luma-terminal
 org.gnome.Terminal luma-terminal
-org.mozilla.firefox viola-browser-stable
+org.mozilla.firefox luma-viola-host

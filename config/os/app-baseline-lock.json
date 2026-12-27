@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Follows updates started from the Dock or Filer, the question about an older copy's data in plain words, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "9a6f48f176a99988eeca79c215d9bc9bd50d44afef7e54aef690e9c70d9b6bcb"
+        "source_sha256": "3a66eab7cdc94c8002c1a623da5a1dfc53af88f655a53bdacc691c265dd822b8"
       }
     },
     "org.projectluma.Imager": {

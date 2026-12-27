@@ -269,7 +269,7 @@ expect_args=()
 release_packages="$releases_root/$version/packages.tsv"
 [ -z "$candidate" ] || release_packages="$LUMA_OS_ROOT/builds/$build_id/packages-installed.tsv"
 [ "$interim" -eq 1 ] && LUMA_MEDIA_EXPECT_PACKAGES=' '
-for package in ${LUMA_MEDIA_EXPECT_PACKAGES:-viola-browser-stable luma-charlie}; do
+for package in ${LUMA_MEDIA_EXPECT_PACKAGES:-luma-viola-host luma-charlie}; do
   grep -q "^$package[[:space:]]" "$release_packages" 2>/dev/null ||
     fail "release $version does not carry $package, which its media must"
   expect_args+=(--expect-package "$package")
