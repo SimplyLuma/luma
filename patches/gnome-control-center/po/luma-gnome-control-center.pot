@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 18:34-0600\n"
+"POT-Creation-Date: 2026-12-26 18:59-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5054,7 +5054,7 @@ msgid "Set date and time"
 msgstr ""
 
 #: shell/cc-luma-view-system.c:415 shell/cc-luma-view-system.c:1070
-#: shell/cc-luma-view-system.c:1161
+#: shell/cc-luma-view-system.c:1164
 msgid "Date"
 msgstr ""
 
@@ -5583,19 +5583,19 @@ msgstr ""
 msgid "Time format"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1160
+#: shell/cc-luma-view-system.c:1163
 msgid "Weekday"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1162
+#: shell/cc-luma-view-system.c:1166
 msgid "Seconds"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1163
+#: shell/cc-luma-view-system.c:1167
 msgid "Calendar"
 msgstr ""
 
-#: shell/cc-luma-view-system.c:1164
+#: shell/cc-luma-view-system.c:1168
 msgid "Week numbers"
 msgstr ""
 
