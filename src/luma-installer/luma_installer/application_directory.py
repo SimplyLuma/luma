@@ -297,7 +297,12 @@ def system_info(identity, owned=_root_owned):
     if not identity.startswith('org.projectluma.'):
         return None
     path = os.path.join('/usr/share/applications', identity)
-    return Gio.DesktopAppInfo.new_from_filename(path) if owned(path) else None
+    if not owned(path):
+        return None
+    try:
+        return Gio.DesktopAppInfo.new_from_filename(path)
+    except TypeError:  # its TryExec is missing: the app was removed
+        return None
 
 
 def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_default, sole_handler,

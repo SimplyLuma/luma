@@ -1492,3 +1492,8 @@ asks about each. Taken only when every file is a regular file with a name
 Valet installs; anything else ends there without an effect. Folders are still
 pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
 `tests/unit/test_application_file_types.py` for the type list.
+
+`0452-missing-favorites-keep-their-place.patch`: pinning, unpinning and moving
+an app wrote back only the pins on show, so an app that was missing just then
+lost its pin. The list keeps it after the app it followed. Test:
+`tests/gnome-shell/missing-favorites.js` in %check.
