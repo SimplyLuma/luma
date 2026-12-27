@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.ApplicationUpdates1
+Exec=/usr/bin/python3 -P -m luma_installer.depot_host
+SystemdService=app-org.projectluma.Depot@host.service

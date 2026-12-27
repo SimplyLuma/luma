@@ -18,11 +18,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 from luma_appkit import (AppWindow, Command, CommandGroup, CommandRegistry,
                         Menu, Toast, apply_type, icons)
 from luma_appkit.lumaui import mobile_form_factor
-from .errors import InstallerError
+from .errors import InstallerError, plain
 from .inspectors import architecture_is_compatible, architecture_mismatch_message, inspect_package
 from .progress import Transaction, Progress, Cancelled, current
 from .safety import cleanup_abandoned_user_transactions
-from . import workflow
+from . import running_app, workflow
 from .removal import apply_view, display_name, removal_view, unavailable_view
 from .valet_permissions import network_declared
 from .valet_access import Access
@@ -74,6 +74,7 @@ class InstallerWindow(AppWindow):
         self.record = None
         self.removing = remove_id is not None
         self.remove_id = remove_id
+        self.running = ''  # what the question says about an application that runs: running_app.question
         self.closes_only = False
         self.busy = False
         self.inspecting = True
@@ -121,7 +122,7 @@ class InstallerWindow(AppWindow):
         phase = self.card.phase_label
         phase.set_single_line_mode(False); phase.set_ellipsize(Pango.EllipsizeMode.NONE)
         phase.set_wrap(True); phase.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        phase.set_justify(Gtk.Justification.CENTER); phase.set_max_width_chars(44)
+        phase.set_justify(Gtk.Justification.LEFT); phase.set_max_width_chars(44)
         phase.set_size_request(-1, -1)
         self.drawer_contents = self.card.advanced_contents
         self.set_body(self.card)
@@ -163,7 +164,7 @@ class InstallerWindow(AppWindow):
 
     def removal_view(self, reset_keep=False):
         keep = True if reset_keep else self.card.keep.get_active()
-        return removal_view(self.record, self.report.title, keep)
+        return removal_view(self.record, self.report.title, keep, self.running)
 
     def keep_changed(self, *_args):
         if self.removing and self.report is not None and not (self.busy or self.inspecting or self.done):
@@ -249,11 +250,13 @@ class InstallerWindow(AppWindow):
                 return
             if remove_id:
                 report, record = workflow.installed_report(remove_id)
+                self.running = running_app.question(record, report.title)
             else:
                 report, record = inspect_package(self.path), None
             GLib.idle_add(self.inspected, report, record, generation)
         except Exception as error:
-            GLib.idle_add(self.failed_inspection, str(error), generation)
+            message = plain(error, display_name(remove_id), 'remove') if remove_id else str(error)
+            GLib.idle_add(self.failed_inspection, message, generation)
 
     def failed_inspection(self, message, generation):
         if generation == self._inspect_generation:
@@ -563,6 +566,8 @@ class InstallerWindow(AppWindow):
         token = current.set(self.transaction)
         try:
             if self.removing:
+                running_app.close(self.record, self.report.title)
+                self.running = ''
                 result = workflow.remove(self.record, keep)
             else:
                 if self.card.access is not None:
@@ -573,7 +578,8 @@ class InstallerWindow(AppWindow):
         except Cancelled:
             GLib.idle_add(self.cancelled)
         except Exception as error:
-            GLib.idle_add(self.failed, str(error))
+            print('valet:', error, file=sys.stderr)  # the tool's own words, for the journal
+            GLib.idle_add(self.failed, plain(error, self.report.title, 'remove' if self.removing else 'install'))
         finally: current.reset(token)
 
     def cancelled(self):

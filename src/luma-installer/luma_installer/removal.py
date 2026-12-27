@@ -94,11 +94,12 @@ class RemovalView:
 KEEP_WARNING = "{name}’s settings and data will be deleted and can’t be recovered."
 
 
-def removal_view(record, name, keep=True) -> RemovalView:
+def removal_view(record, name, keep=True, notice="") -> RemovalView:
     """Decide the uninstall window's state for ``record``.
 
     ``keep`` is the checkbox as the person left it; a fresh window starts at
-    True, so deleting data always takes an explicit uncheck.
+    True, so deleting data always takes an explicit uncheck. ``notice`` says
+    that the application is open and will close (running_app).
     """
     if not is_removable(record):
         return RemovalView("Close", f"{name} is part of Luma and can’t be uninstalled.",
@@ -110,8 +111,8 @@ def removal_view(record, name, keep=True) -> RemovalView:
         # snapd keeps its own snapshot; the choice is not Valet's to offer.
         return RemovalView("Uninstall", "", True, True, True, False)
     if keep:
-        return RemovalView("Uninstall", "", True, True, True, False)
-    return RemovalView("Uninstall and Delete Data", KEEP_WARNING.format(name=name),
+        return RemovalView("Uninstall", notice, True, True, True, False)
+    return RemovalView("Uninstall and Delete Data", " ".join(filter(None, (notice, KEEP_WARNING.format(name=name)))),
                        True, False, True, False)
 
 

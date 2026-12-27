@@ -169,7 +169,14 @@ luma_counter_fallback() {
     return 1
   fi
   luma_counter_log "boot counter ran out: the previous deployment booted; making it the default"
+  # The rollback swaps the boot entries, and -1 means "start the second one": a
+  # restart between it and the clearing below would start the failed deployment,
+  # forever. One try left is right for either order: it starts the default,
+  # which is this deployment once swapped, or fails once and leads back here.
+  luma_counter_boot_rw luma_counter_editenv set boot_counter=1 boot_success=0 ||
+    luma_greenboot_error "cannot prepare the boot counter; a restart during the rollback would undo it"
   if ! rpm-ostree rollback; then
+    luma_counter_boot_rw luma_counter_editenv set boot_counter=-1 || :
     luma_greenboot_error "rpm-ostree rollback failed; the failed deployment stays the default"
     return 1
   fi

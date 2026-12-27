@@ -1493,6 +1493,15 @@ Valet installs; anything else ends there without an effect. Folders are still
 pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
 `tests/unit/test_application_file_types.py` for the type list.
 
+`0452-missing-favorites-keep-their-place.patch`: pinning, unpinning and moving
+an app wrote back only the pins on show, so an app that was missing just then
+lost its pin. The list keeps it after the app it followed. Test:
+`tests/gnome-shell/missing-favorites.js` in %check.
+
+`0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
+`RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
+an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.
+
 `0470-dock-folders-are-a-small-filer.patch`: a folder on the dock opens in
 `src/luma-shell-presentation/folderPanel.js`, a Stack (one row) and a Grid of
 one tile, `fileFaces.js`. Files, order, words and sizes come from LumaFiles-1

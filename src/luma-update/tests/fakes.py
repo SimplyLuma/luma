@@ -79,6 +79,9 @@ class FakeRpmOstree:
         self.kargs_fail_with: Exception | None = None
         self.boot_menu_fail_with: Exception | None = None
         self.boot_menu_calls = []
+        self.boot_unprepared = False
+        self.boot_prepare_works = True
+        self.boot_prepare_calls = 0
         self.active = None
         self.calls = []
         self.fail_with: Exception | None = None
@@ -158,6 +161,15 @@ class FakeRpmOstree:
         if self.boot_menu_fail_with:
             raise self.boot_menu_fail_with
         return "luma-boot-hidden-menu: added the hidden-menu piece to /boot/grub2/grub.cfg"
+
+    def boot_entries_unprepared(self):
+        return self.boot_unprepared
+
+    def prepare_boot_entries(self):
+        self.boot_prepare_calls += 1
+        if not self.boot_prepare_works:
+            raise RuntimeError("luma-boot-hidden-menu exited 1")
+        self.boot_unprepared = False
 
     def boot_config(self, *, pending=True):
         if pending:

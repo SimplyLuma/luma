@@ -971,7 +971,7 @@ class RealImage(unittest.TestCase):
             self.assertEqual(tier(owner, name)[0], 1, name)
             self.assertTrue(tier(owner, name)[1][0].startswith(flatpak_guard.TIER1_PREFIX), name)
         for name, owner in (("org.projectluma.ClockHost1", "org.projectluma.Clock"), ("org.projectluma.MailHost1", "org.projectluma.Charlie"),
-                            ("org.projectluma.ViolaHost1", "com.rhyme.viola")):
+                            ("org.projectluma.ViolaHost1", "com.rhyme.viola"), ("org.projectluma.ApplicationUpdates1", "org.gnome.Nautilus")):
             self.assertEqual(tier("org.example.Other", name), (0, []), name)
             self.assertEqual(tier(owner, name), (0, []), name)
         # A name no service binds stays full control, and Terminal is tier 1 for anyone.

@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,501 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,504 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -415,6 +415,8 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1449:      0449-gvc-keep-trying-while-the-server-is-away.patch
 +Patch1450:      0450-nearby-quick-options-says-who-can-send.patch
 +Patch1451:      0451-application-files-onto-applications.patch
++Patch1452:      0452-missing-favorites-keep-their-place.patch
++Patch1453:      0453-valet-asks-open-apps-to-close.patch
 +Patch1470:      0470-dock-folders-are-a-small-filer.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
@@ -506,17 +508,18 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9105:     luma-nearby-hand.tar.gz
 +Source9106:     nearby-who-can-send.js
 +Source9107:     nearbyModel.js
-+Source9108:     fileFacesModel.js
-+Source9109:     fileActions.js
-+Source9110:     folderPanel.js
-+Source9111:     file-faces.js
++Source9108:     missing-favorites.js
++Source9120:     fileFacesModel.js
++Source9121:     fileActions.js
++Source9122:     folderPanel.js
++Source9123:     file-faces.js
 +# Luma strings missing from upstream catalogs, merged into po/ below.
 +Source9103:     luma-po-pt_BR.po
 +Source9104:     luma-po-pl.po
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,9 +566,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+@@ -71,9 +569,16 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -533,7 +536,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  # for barriers
  BuildRequires:  libXfixes-devel >= 5.0
  # used in unused BigThemeImage
-@@ -90,6 +592,23 @@ Conflicts: %{name} < 48~rc-5
+@@ -90,6 +595,23 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -557,7 +560,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +708,82 @@ BuildArch: noarch
+@@ -189,8 +711,82 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -585,9 +588,9 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9022} js/ui/lumaPresentation/appDrawer.js
 +cp %{SOURCE9023} js/ui/lumaPresentation/launcherFolders.js
 +cp %{SOURCE9024} js/ui/lumaPresentation/fileFaces.js
-+cp %{SOURCE9108} js/ui/lumaPresentation/fileFacesModel.js
-+cp %{SOURCE9109} js/ui/lumaPresentation/fileActions.js
-+cp %{SOURCE9110} js/ui/lumaPresentation/folderPanel.js
++cp %{SOURCE9120} js/ui/lumaPresentation/fileFacesModel.js
++cp %{SOURCE9121} js/ui/lumaPresentation/fileActions.js
++cp %{SOURCE9122} js/ui/lumaPresentation/folderPanel.js
 +cp %{SOURCE9025} js/ui/lumaPresentation/launcherModel.js
 +cp %{SOURCE9026} js/ui/lumaPresentation/launcherFolders.css
 +cp %{SOURCE9027} js/ui/lumaPresentation/launcher.svg
@@ -640,7 +643,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +801,57 @@ BuildArch: noarch
+@@ -208,9 +804,58 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -675,7 +678,8 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9059} js/ui/dateMenu.js js/ui/calendar.js src/calendar-server/gnome-shell-calendar-server.c
 +gjs -m %{SOURCE9061} js/ui/lumaSearch.js
 +gjs -m %{SOURCE9062} js/ui/lumaFileDragModel.js js/ui/lumaFileDrag.js js/ui/lumaDockFolders.js js/ui/lumaPresentation/launcherFolders.js js/ui/xdndHandler.js
-+gjs -m %{SOURCE9111} js/ui/lumaPresentation/fileFacesModel.js
++gjs -m %{SOURCE9108} js/ui/appFavorites.js
++gjs -m %{SOURCE9123} js/ui/lumaPresentation/fileFacesModel.js
 +gjs -m %{SOURCE9063} js/ui/lumaWellModel.js js/ui/lumaWell.js js/ui/notificationDaemon.js
 +gjs -m %{SOURCE9064} js/ui/status/volume.js js/ui/quickSettings.js js/ui/panel.js js/ui/lumaPresentation/fillSlider.js
 +gjs -m %{SOURCE9069} js/ui/lumaPresentation/soundPageModel.js js/ui/lumaPresentation/mediaRowTokens.js js/ui/lumaPresentation/soundPage.js js/ui/lumaPresentation/mediaRow.js js/ui/lumaPresentation/tvQuickPanel.js js/ui/status/volume.js js/ui/quickSettings.js
@@ -698,7 +702,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +859,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -218,7 +863,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -707,7 +711,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +891,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -250,6 +895,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -719,7 +723,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +918,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +922,36 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog

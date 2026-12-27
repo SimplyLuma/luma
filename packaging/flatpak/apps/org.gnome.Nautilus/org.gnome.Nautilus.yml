@@ -29,6 +29,7 @@
     "--talk-name=org.gtk.MountOperationHandler",
     "--talk-name=org.gnome.Mutter.ServiceChannel",
     "--talk-name=org.projectluma.ApplicationInstaller2",
+    "--talk-name=org.projectluma.ApplicationUpdates1",
     "--talk-name=org.project_luma.shell",
     "--talk-name=org.projectluma.Terminal",
     "--talk-name=org.gnome.NautilusPreviewer",
