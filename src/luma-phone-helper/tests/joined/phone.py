@@ -130,7 +130,11 @@ if __name__ == "__main__":
         while True:
             for path in glob.glob("/proc/[0-9]*/comm"):
                 pid = int(path.split("/")[2])
-                if pid > 1 and open(path).read().strip() in ("exe", "luma-phone-help"):
+                try:
+                    name = open(path).read().strip()
+                except OSError:
+                    continue  # it ended meanwhile
+                if pid > 1 and name in ("exe", "luma-phone-help"):
                     most_memory(pid, lambda: True)
             time.sleep(1)
     {"phone.bootloader": bootloader, "phone.helper": helper, "phone.luma": luma}[[w for w in WORDS if w in ("phone.bootloader", "phone.helper", "phone.luma")][0]]()
