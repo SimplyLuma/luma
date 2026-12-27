@@ -125,7 +125,12 @@
         "x86_64": "bbb6c89f8cd155bed4219e54b082c2972b745c33f60da4ea7fcc3167606436e4"
       },
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
-      "version": "0.1.25"
+      "version": "0.1.25",
+      "pending": {
+        "reason": "Valet\u2019s \"Signed by\" follows a signature check: the installer code in Depot\u2019s bundle changes with it",
+        "expires": "2027-01-05",
+        "source_sha256": "a4f5a948921c26f9db592b1728d1fd8cb310d618f53e0a485117ebcc1e72ff8d"
+      }
     },
     "org.projectluma.Imager": {
       "commits": {
