@@ -16,12 +16,13 @@ for name in ("luma-leaf", "luma-tide"):
     sys.path.insert(0, str(SRC / name))
 
 from luma_installer import app_data_migration, flatpak_guard, flatpak_permissions, flatpak_places, library_access
-from luma_installer.library_access import LEAF, PHOTOS, TIDE
+from luma_installer.library_access import DARKROOM, LEAF, PHOTOS, TIDE
 from luma_leaf.store import Library
 from luma_tide.indexer import LibraryIndexer
 from luma_tide.model import LibraryStore
 
-METADATA = {LEAF: "filesystems=xdg-run/speech-dispatcher;", TIDE: "", PHOTOS: "filesystems=xdg-pictures:create;xdg-data/luma-photos:create;"}
+METADATA = {LEAF: "filesystems=xdg-run/speech-dispatcher;", TIDE: "", PHOTOS: "filesystems=xdg-pictures:create;xdg-data/luma-photos:create;",
+            DARKROOM: ""}
 
 
 class Home:
@@ -212,6 +213,14 @@ class Folders(unittest.TestCase):
                 database.executemany("INSERT INTO sources VALUES(?,?)", [
                     (n, folder.as_uri()) for n, folder in enumerate((here.home / "Pictures", here.home / "Pictures/In", here.home / "Scans"))])
             self.assertEqual(here.guard(PHOTOS), ["~/Scans:ro"])
+
+    def test_darkroom_lists_pictures(self):
+        with Home() as here:
+            self.assertEqual(here.guard(DARKROOM), ["xdg-pictures:ro"])
+            library_access.prepared(DARKROOM)
+            library_access.refresh(DARKROOM)
+            self.assertTrue(library_access.choose(DARKROOM, "Pictures", False))
+            self.assertEqual(here.guard(DARKROOM), [])
 
 
 class Libraries(unittest.TestCase):

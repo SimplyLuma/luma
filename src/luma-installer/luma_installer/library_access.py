@@ -38,14 +38,17 @@ from . import flatpak_places
 from .permission_views import PROTECTED
 
 LEAF, TIDE, PHOTOS = "org.projectluma.Leaf", "org.projectluma.Tide", "org.projectluma.Photos"
+DARKROOM = "org.projectluma.Darkroom"
 #: application -> (the library in its own profile, the old copy's, both below the home folder)
 LIBRARIES = {
     LEAF: (f".var/app/{LEAF}/data/leaf/library.sqlite3", ".local/share/leaf/library.sqlite3"),
     TIDE: (f".var/app/{TIDE}/data/luma-tide/library.db", ".local/share/luma-tide/library.db"),
     PHOTOS: (".local/share/luma-photos/library.sqlite3", None),
+    # Lists the Pictures folder; its own data only says what was done to a picture.
+    DARKROOM: (f".var/app/{DARKROOM}/data/luma-photos/library.sqlite3", None),
 }
 #: What an application reads before anything is in its library.
-ALWAYS = {LEAF: ("~/Books:ro",), TIDE: ("xdg-music:ro",), PHOTOS: ()}
+ALWAYS = {LEAF: ("~/Books:ro",), TIDE: ("xdg-music:ro",), PHOTOS: (), DARKROOM: ("xdg-pictures:ro",)}
 FOLDERS = 24   # more than this and neighbours are given as the folder they share
 FILES = 64
 REUSE, PERSISTENT, DIRECTORY = 1, 2, 8  # org.freedesktop.portal.Documents.AddFull
@@ -407,7 +410,7 @@ def repair(app: str, *, starting: bool = False) -> bool:
     from .flatpak_permissions import _items, _override_path, _read, deployed_filesystems
     path = Path.home() / LIBRARIES[app][0]
     state, imports = _state(app), _imports(app)
-    if app == PHOTOS or not path.is_file() or path.is_symlink():
+    if app in (PHOTOS, DARKROOM) or not path.is_file() or path.is_symlink():
         return False
     first = state.get("imports") != imports
     if app == TIDE and not first or app == LEAF and not starting and running(app):
