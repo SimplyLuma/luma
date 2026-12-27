@@ -21,7 +21,7 @@ import { durationClause, durationSentence, finishedLede, installingText, network
 import { layoutLine } from "../../src/model/layout.js";
 import { batteryAdvice } from "../../src/model/power.js";
 import {
-    applyCategory, applyProgress, applySteps, applySucceeded, initialProgress, percent, PHASES, phaseStates, remember,
+    applyApps, applyCategory, applyProgress, applySteps, applySucceeded, initialProgress, percent, PHASES, phaseStates, remember,
 } from "../../src/model/progress.js";
 import { primaryLabel, reviewWarning } from "../../src/model/review.js";
 
@@ -222,28 +222,40 @@ test("progress phases light in Anaconda's real order and never regress", () => {
     assert.equal(PHASES.at(-1), "Finishing up", "finishing is the final stage only");
     let state = applySteps(initialProgress(), 40);
     state = applyCategory(state, "ENVIRONMENT_CONFIGURATION");
-    assert.deepEqual(phaseStates(state), ["doing", "todo", "todo", "todo"]);
+    assert.deepEqual(phaseStates(state), ["doing", "todo", "todo", "todo", "todo"]);
     state = applyCategory(state, "STORAGE_CONFIGURATION");
     state = applyProgress(state, 4, "Creating btrfs on /dev/mapper/luks");
     state = applyCategory(state, "SOFTWARE_INSTALLATION");
     assert.equal(state.phase, 1);
     state = applyProgress(state, 8, "Receiving objects: 50% (1000/2000) 400 MB");
-    assert.equal(percent(state), 47, "the payload fills most of the meter from its own percentage");
+    assert.equal(percent(state), 44, "the payload fills most of the meter from its own percentage");
     state = remember(state);
     state = applyCategory(state, "STORAGE_CONFIGURATION");
     assert.equal(state.phase, 1, "late storage does not move the meter back");
-    assert.ok(percent(state) >= 47, "the percentage never goes down");
+    assert.ok(percent(state) >= 44, "the percentage never goes down");
     state = applyCategory(state, "BOOTLOADER_INSTALLATION");
     assert.equal(state.phase, 2);
     state = applyCategory(state, "SYSTEM_CONFIGURATION");
     assert.equal(state.phase, 2);
     state = applyCategory(state, "BOOTLOADER_INSTALLATION");
-    assert.equal(state.phase, 3, "initramfs after system configuration is finishing off");
-    state = applyProgress(state, 40, "");
+    assert.equal(state.phase, 2, "the initramfs belongs to the system");
+    state = remember(applyProgress(applyCategory(state, "SYSTEM_CONFIGURATION"), 40, "Running post-installation scripts"));
+    assert.equal(percent(state), 88);
+    state = remember(applyApps(state, { done: 0, state: "installing", total: 0 }));
+    assert.deepEqual(phaseStates(state), ["done", "done", "done", "doing", "todo"]);
+    state = remember(applyApps(state, { done: 400, state: "installing", total: 800 }));
+    assert.equal(percent(state), 93, "the apps move the meter while Anaconda is silent");
+    state = remember(applyApps(state, { done: 100, state: "installing", total: 800 }));
+    assert.equal(percent(state), 93);
+    assert.equal(applyApps(state, {}).phase, 3);
+    assert.equal(applyApps(state, null).phase, 3);
+    state = remember(applyApps(state, { done: 0, state: "finished", total: 0 }));
+    assert.deepEqual(phaseStates(state), ["done", "done", "done", "done", "doing"]);
     assert.equal(percent(state), 99, "never 100 before Succeeded");
+    assert.equal(applyApps(applySucceeded(state), { state: "installing" }).phase, PHASES.length);
     state = applySucceeded(state);
     assert.equal(percent(state), 100);
-    assert.deepEqual(phaseStates(state), ["done", "done", "done", "done"]);
+    assert.deepEqual(phaseStates(state), ["done", "done", "done", "done", "done"]);
 });
 
 test("clock line is computed from the zone", () => {
@@ -317,9 +329,9 @@ test("offline OSTree activity without a percentage is indeterminate", () => {
     assert.equal(percent(state), null, "old source falsely displayed fixed 5% here");
     assert.equal(state.best, 0);
     state = remember(applyProgress(state, 8, "Receiving objects: 25% (50/200) 1 MB"));
-    assert.equal(percent(state), 26);
+    assert.equal(percent(state), 24);
     state = remember(applyProgress(state, 8, "Writing objects"));
     assert.equal(percent(state), null, "numeric fetch progress does not invent write progress");
-    assert.equal(state.best, 26, "last real measurement stays available to later phases");
+    assert.equal(state.best, 24, "last real measurement stays available to later phases");
     assert.equal(percent(applySucceeded(state)), 100);
 });

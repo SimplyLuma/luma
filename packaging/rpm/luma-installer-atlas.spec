@@ -113,6 +113,10 @@ install -D -m 0644 %{SOURCE9} %{buildroot}%{_datadir}/%{name}/app-collections.js
 %{_datadir}/%{name}/app-collections.json
 
 %changelog
+* Sun Dec 27 2026 Project Luma contributors - 0.1.0-@RELEASE@
+- The apps are installed with the system: a step of its own, "Setting up your
+  apps", moves with what the kickstart reports in /run/luma-atlas/apps.json.
+
 * Tue Nov 17 2026 Project Luma contributors - 0.1.0-1.luma.22
 - atlas-probe reports firmwareHiddenStorage (rst-raid, vmd) when Intel RST
   NVMe remapping or an Intel VMD controller with nothing behind it hides the

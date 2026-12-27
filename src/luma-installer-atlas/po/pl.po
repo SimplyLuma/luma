@@ -481,6 +481,10 @@ msgstr "Instalacja Lumy"
 msgid "Setting up your system"
 msgstr "Konfiguracja systemu"
 
+#: src/model/progress.js
+msgid "Setting up your apps"
+msgstr "Konfiguracja aplikacji"
+
 #: src/model/progress.js:30
 msgid "Finishing up"
 msgstr "Kończenie"

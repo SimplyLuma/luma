@@ -40,7 +40,10 @@ class Handoff(unittest.TestCase):
     def inventory(self):self.inventories+=1;return self.installed
     def install(self,path,key,row):self.calls.append(row['ref']);self.installed[row['ref']]=Ref(row['commit']);return self.installed[row['ref']]
     def verify(self,ref,expected):self.assertIn(expected,self.installed)
-    def run_handoff(self,install=None):return baseline.handoff(self.root,self.state,'x86_64',self.inventory,self.verify,install or self.install)
+    def run_handoff(self,install=None):
+        one=install or self.install
+        return baseline.handoff(self.root,self.state,'x86_64',self.inventory,self.verify,
+                                lambda root,rows:{row['ref']:one(root/row['file'],root/'luma-depot.gpg',row) for row in rows})
     def test_retirement_runs_before_completed_baseline_shortcut_and_retries(self):
         from luma_installer import retired_apps
         from unittest import mock
@@ -56,6 +59,27 @@ class Handoff(unittest.TestCase):
              mock.patch.object(retired_apps,'reconcile_current',side_effect=RuntimeError('retry')):
             with self.assertRaises(RuntimeError):baseline.main()
             handoff.assert_not_called()
+
+    def test_the_fallback_yields_once_the_login_screen_is_up(self):
+        from luma_installer import retired_apps
+        from luma_installer.app_baseline_progress import Progress,read
+        from unittest import mock
+        test,seen=self,[];status=self.home/'status.json';progress=Progress(status,wait=baseline.LOGIN_WAIT,notify=lambda _:None)
+        class Flatpaks:
+            def __init__(self,key,jobs,unpacked,prefix):self.jobs,self.unpacked,self.prefix=jobs,unpacked,prefix
+            def installed(self):return {}
+            def verify(self,ref,name):pass
+            def install(self,root,rows):
+                seen.append((self.jobs()>=1,self.prefix()));progress.release(background=False);seen.append((self.jobs(),self.prefix()))
+                for row in rows:self.unpacked(row)
+                doc=read(status);test.assertEqual((doc['apps_ready'],doc['apps_total']),(len(test.apps),len(test.apps)))
+                return {row['ref']:Ref(row['commit']) for row in rows}
+        with mock.patch.multiple(baseline,STATE=self.state,BASELINE=self.root,Flatpaks=Flatpaks,release_bundles=lambda:None), \
+             mock.patch.object(baseline.platform,'machine',lambda:'x86_64'), \
+             mock.patch.object(retired_apps,'reconcile_current',lambda **_:None):
+            self.assertEqual(baseline.run(progress),'completed')
+        self.assertEqual(seen,[(True,[]),(1,['ionice','-c3'])])
+        self.assertLessEqual(baseline.LOGIN_WAIT,15)
 
     def test_changed_bundle_refused_before_any_install(self):
         (self.root/self.rows[0]['file']).write_bytes(b'changed')
@@ -148,6 +172,87 @@ class Handoff(unittest.TestCase):
     def test_os_input_refuses_unexpected_extra_input(self):
         (self.root/'unexpected').write_text('not part of the baseline')
         with self.assertRaises(ValueError):baseline_input.admit(self.root,REPO/'config/os/first-party-app-baseline.json')
+
+class Together(unittest.TestCase):
+    """Several imports at a time, none after a failure, none left behind."""
+    def setUp(self):self.running=set();self.most=0;self.started=[];self.fail=set()
+    def popen(self,command):
+        name=command[0];self.started.append(name);self.running.add(name);self.most=max(self.most,len(self.running));test=self
+        class Process:
+            left=len(test.started)%3+1
+            def poll(self):
+                self.left-=1
+                if self.left>0:return None
+                test.running.discard(name);return int(name in test.fail)
+        return Process()
+    def run_all(self,jobs,count=9):
+        done=[];baseline.run_together([(str(n),[str(n)]) for n in range(count)],jobs,done.append,popen=self.popen,sleep=lambda _:None);return done
+    def test_at_most_so_many_and_every_one(self):
+        self.assertEqual(sorted(self.run_all(lambda:4)),sorted(map(str,range(9))));self.assertEqual(self.most,4)
+        self.setUp();self.run_all(lambda:0);self.assertEqual(self.most,1)
+        self.assertEqual(self.run_all(lambda:4,0),[])
+    def test_fewer_once_the_login_screen_is_up(self):
+        import itertools
+        turns=itertools.count();self.run_all(lambda:4 if next(turns)<3 else 1);self.assertLessEqual(self.most,4)
+        self.assertEqual(len(self.started),9)
+    def test_a_failure_waits_for_the_rest_and_starts_no_more(self):
+        import subprocess
+        self.fail={'1'}
+        with self.assertRaises(subprocess.CalledProcessError):self.run_all(lambda:3)
+        self.assertEqual(self.running,set());self.assertLess(len(self.started),9)
+
+@unittest.skipUnless(__import__('shutil').which('flatpak') and __import__('shutil').which('gpg'),'needs flatpak and gpg')
+class RealFlatpaks(unittest.TestCase):
+    """Flatpaks with the real flatpak: a runtime and two applications signed by
+    a key of this test, into an empty system installation without a network."""
+    def test_one_transaction_each_for_runtimes_and_applications(self):
+        import subprocess,shutil
+        tmp=Path(tempfile.mkdtemp(prefix='real-flatpaks-',dir=sys.argv[1]));self.addCleanup(shutil.rmtree,tmp,ignore_errors=True)
+        keys=Path(tempfile.mkdtemp(prefix='lk-',dir='/run'));self.addCleanup(shutil.rmtree,keys,ignore_errors=True)
+        def run(*args):
+            result=subprocess.run(list(map(str,args)),capture_output=True,text=True);self.assertEqual(result.returncode,0,(args,result.stderr));return result.stdout
+        run('gpg','--homedir',keys,'--batch','--passphrase','','--quick-gen-key','Test apps','rsa2048','sign','1d')
+        finger=next(l.split(':')[9] for l in run('gpg','--homedir',keys,'--with-colons','--list-keys').splitlines() if l.startswith('fpr:'))
+        (tmp/'key.gpg').write_bytes(subprocess.run(['gpg','--homedir',str(keys),'--export'],check=True,capture_output=True).stdout)
+        arch=os.uname().machine;repo=tmp/'repo';rows=[];folder=tmp/'bundles';folder.mkdir()
+        for name in ('org.test.Platform','org.test.One','org.test.Two'):
+            tree=tmp/name;runtime=name.endswith('Platform');kind,branch=('runtime','44') if runtime else ('app','beta')
+            for sub in ('usr','files'):(tree/sub).mkdir(parents=True)
+            (tree/('usr' if runtime else 'files')/'data').write_text(name*50)
+            if not runtime:(tree/'export/share/applications').mkdir(parents=True);(tree/f'export/share/applications/{name}.desktop').write_text('[Desktop Entry]\nType=Application\nName=x\nExec=x\n')
+            head='[Runtime]' if runtime else '[Application]'
+            (tree/'metadata').write_text(f'{head}\nname={name}\nruntime=org.test.Platform/{arch}/44\nsdk=org.test.Platform/{arch}/44\n'+('' if runtime else 'command=x\n'))
+            run('flatpak','build-export','--disable-sandbox',f'--gpg-sign={finger}',f'--gpg-homedir={keys}',*(['--runtime'] if runtime else []),repo,tree,branch)
+            run('flatpak','build-bundle',*(['--runtime'] if runtime else []),repo,folder/name,name,branch)
+            ref=f'{kind}/{name}/{arch}/{branch}'
+            rows.append({'ref':ref,'commit':run('ostree',f'--repo={repo}','rev-parse',ref).strip(),'file':name,'bytes':(folder/name).stat().st_size})
+        (tmp/'system').mkdir()
+        # In a process of its own: libflatpak reads FLATPAK_SYSTEM_DIR once.
+        script='''
+import importlib.machinery,importlib.util,json,os,sys
+from pathlib import Path
+os.unshare(os.CLONE_NEWNET)
+from luma_installer import native_app_roles
+loader=importlib.machinery.SourceFileLoader('b',sys.argv[1]);b=importlib.util.module_from_spec(importlib.util.spec_from_loader('b',loader));loader.exec_module(b)
+native_app_roles.SIGNING_FINGERPRINTS=frozenset(sys.argv[4:])
+folder,rows,seen,ran=Path(sys.argv[2]),json.loads(sys.argv[3]),[],[]
+real=b.subprocess.run
+b.subprocess.run=lambda command,*a,**k:(ran.append(command[1:3]),real(command,*a,**k))[1]
+f=b.Flatpaks(folder.parent/'key.gpg',lambda:2,lambda row:seen.append(row['ref']))
+found=f.install(folder,rows)
+for row in rows:assert found[row['ref']].get_commit()==row['commit'];f.verify(found[row['ref']],row['ref'])
+assert sorted(seen)==sorted(row['ref'] for row in rows),seen
+assert ran.count(['install','--system'])==2,ran
+assert all(f.imported(row) for row in rows)
+native_app_roles.SIGNING_FINGERPRINTS=frozenset({'0'*40})
+try:f.install(folder,rows)
+except native_app_roles.RoleProblem:print('refused')
+'''
+        home=tmp/'home';home.mkdir()
+        env=dict(os.environ,FLATPAK_SYSTEM_DIR=str(tmp/'system'),HOME=str(home),PYTHONPATH=str(REPO/'src/luma-installer'))
+        result=subprocess.run([sys.executable,'-c',script,str(REPO/'image/luma-desktop/rootfs/usr/libexec/luma-app-baseline'),str(folder),json.dumps(rows),finger],env=env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr);self.assertIn('refused',result.stdout)
+        self.assertTrue((tmp/'system/exports/share/applications/org.test.One.desktop').exists())
 
 class RemoteTrust(unittest.TestCase):
     """A reset during the first handoff leaves the remote without its keyring."""
