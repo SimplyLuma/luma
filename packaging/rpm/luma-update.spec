@@ -2,7 +2,7 @@
 
 Name:           luma-update
 Version:        1.0.0
-Release:        1.luma.40%{?dist}
+Release:        1.luma.41%{?dist}
 Summary:        Luma system update agent: signed channels, staged rollouts, rollback
 License:        Apache-2.0
 URL:            https://github.com/ProjectLuma/Luma
@@ -251,7 +251,7 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
-* Sat Dec 26 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-@RELEASE@
+* Sat Dec 26 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.41
 - luma-greenboot-arm.service and greenboot's own trigger are stopped at
   shutdown by final.target, so the boot counter is armed and a failed update
   rolls back where /boot is part of the root file system.
