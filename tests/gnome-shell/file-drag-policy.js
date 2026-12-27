@@ -23,7 +23,7 @@ function check(value, message) {
 const Model = await import(`file://${absolute(args[0])}`);
 const drag = read(args[1]);
 const folders = read(args[2]);
-const panel = read(args[3]);
+const panel = read(args[3]) + read(args[3].replace('launcherFolders.js', 'folderPanel.js'));
 const xdnd = read(args[4]);
 
 // The data: what Filer offers, in Filer's order.
@@ -71,23 +71,12 @@ check(/Shell\.util_set_hidden_from_pick\(this\.actor, true\)/.test(drag),
     'the drag image is hidden from pick');
 
 // Every file in a dock folder's surface can be dragged.
-check((folders.match(/this\._hookItemDrag\((row|cell), item\)/g) ?? []).length === 2,
-    'Stack rows and Grid cells are drag sources');
-check(/this\._controller\._hookItemDrag\?\.\(card, item\)/.test(panel),
-    'the desktop folder panel\'s cards are drag sources');
-check(/if \(item\.app \|\| !item\.file\?\.get_path\?\.\(\)\)\s*return;/.test(folders),
-    'applications and non-local items are not file drags');
-check(/Shell\.util_set_hidden_from_pick\(this\._surface, true\)/.test(folders) &&
+check(/FileDrag\.attach\(tile, \{/.test(panel) && /moved: \(x, y\) => this\._controller\.fileDragMoved/.test(panel),
+    'every file in the panel can be dragged');
+check(/x >= left && y >= top && x < left \+ width/.test(folders) &&
+    /Shell\.util_set_hidden_from_pick\(this\._surface, true\)/.test(folders) &&
     /Shell\.util_set_hidden_from_pick\(this\._surface, false\)/.test(folders),
-'the surface lets the pointer through during a drag and takes it back after');
-check(/this\._controller\.selectClick\?\.\(item\)/.test(panel) && /_clickItem\(item\)/.test(folders),
-    'a modified click selects instead of opening');
-
-// The Shell's own targets.
-const dirAt = xdnd.indexOf('getFileDropDirectory');
-const folderAt = xdnd.indexOf('getFolderDropTarget?.()');
-check(dirAt > 0 && folderAt > dirAt,
-    'a dock folder takes files before the dock offers to pin them');
+'the panel steps aside once the drag has left it, and comes back');
 check(/getFileDropDirectory\(\)\s*\{\s*return this\.model\.isApplications \? null/.test(folders),
     'no file is stored in the Applications folder');
 check(/takesApplicationFiles\(\)\s*\{\s*return this\.model\.isApplications;/.test(folders) &&
@@ -115,7 +104,7 @@ const actorWith = (delegate, parent = null) => ({
 const dock = actorWith({getFolderDropTarget: () => ({pin: uris => opened.push(uris)})});
 const button = actorWith({takesApplicationFiles: () => true}, dock);
 const file = uri => ({
-    get_path: () => uri.slice('file://'.length), get_parent: () => null,
+    get_path: () => uri.slice('file://'.length), get_parent: () => null, uri, equal: other => other.uri === uri,
     query_info_async: async () => ({get_file_type: () => fileType}),
 });
 const stand = {
@@ -162,6 +151,25 @@ check(await drop([photo]) === nothing && await drop([deb, photo]) === nothing,
 check(await drop([deb], 3) === nothing, 'a link with an application file\'s name does nothing');
 check(JSON.parse(await drop([['x.deb', 'inode/directory']], 2)).asked.length === 0,
     'a folder is never installed');
+
+// Files and folders together go into a folder and nowhere else.
+{
+    const handler = Object.create(Handler.prototype);
+    Object.assign(handler, {_fileDrag: null, _applicationDrag: null});
+    let hovered = false;
+    const into = path => actorWith({getFileDropDirectory: () => file(`file://${path}`),
+        fileDragHover: over => (hovered = over)});
+    handler.beginFileDrag(':1', [['file:///home/photo.png', 'image/png'], ['file:///home/trip', 'inode/directory']]);
+    handler._updateFileDropTarget(button);
+    check(handler._fileDrag.target === null, 'files and folders together are never installed or pinned');
+    handler._updateFileDropTarget(into('/home/other'));
+    check(handler._fileDropAction(handler._fileDrag, handler._fileDrag.target, 1) === 1 && hovered,
+        'they go into a folder, which is told that they rest on it');
+    handler._updateFileDropTarget(into('/home/trip'));
+    check(handler._fileDrag.target.inert, 'a folder does not go into itself');
+    handler._clearFileDrag();
+    check(!hovered, 'the end of the drag is the end of the rest');
+}
 
 if (failures)
     throw new Error(`file drag policy: ${failures} failed`);

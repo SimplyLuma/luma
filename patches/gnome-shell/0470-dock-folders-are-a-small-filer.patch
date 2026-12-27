@@ -1,0 +1,1695 @@
+Dock folders on LumaFiles: one panel with Filer's tile
+
+lumaDockFolders.js keeps the tiles and the panel's place; the panel itself is
+lumaPresentation/folderPanel.js. File drags may carry files and folders
+together (into a folder), tell a target when they rest on it, and open a folder
+they rest on. A light surface can float as well. What a dock folder remembers
+no longer lays the whole shelf out again.
+
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 74a1a99..0836dc9 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -194,6 +194,9 @@
+     <file>ui/lumaPresentation/appDrawer.js</file>
+     <file>ui/lumaPresentation/launcherFolders.js</file>
+     <file>ui/lumaPresentation/fileFaces.js</file>
++    <file>ui/lumaPresentation/fileFacesModel.js</file>
++    <file>ui/lumaPresentation/fileActions.js</file>
++    <file>ui/lumaPresentation/folderPanel.js</file>
+     <file>ui/lumaPresentation/launcherModel.js</file>
+     <file>ui/lumaPresentation/launcherFolders.css</file>
+     <file>ui/lumaPresentation/launcher.svg</file>
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+index f2b7a02..001fbfb 100644
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -12,11 +12,11 @@
+ // folder lip. A count appears only when something arrived that has not been
+ // looked at, and it clears when the folder is opened.
+ //
+-// Clicking a tile opens one surface with two arrangements, both Filer's: a
+-// Stack, which is Filer's list, and a Grid, which is Filer's icon view. The
+-// arrangement is a segmented control in the header and is remembered per
+-// folder. The surface can break out of the dock and park anywhere until it is
+-// closed.
++// Clicking a tile opens the folder in one panel (lumaPresentation/folderPanel.js)
++// with two arrangements of Filer's tile: a Stack, one row, and a Grid. The
++// arrangement is remembered per folder. The panel can break out of the dock and
++// park anywhere until it is closed. The files, their order and how they look are
++// LumaFiles, the library Filer uses; nothing is decided here a second time.
+ //
+ // Married or separated is the shelf's own arrangement model (ADR-044): married
+ // the rail is a part of the dock island, separated it is the 'folders' island,
+@@ -27,8 +27,8 @@ import Atk from 'gi://Atk';
+ import Clutter from 'gi://Clutter';
+ import Gio from 'gi://Gio';
+ import GLib from 'gi://GLib';
+-import GnomeDesktop from 'gi://GnomeDesktop';
+ import GObject from 'gi://GObject';
++import LumaFiles from 'gi://LumaFiles?version=1';
+ import Meta from 'gi://Meta';
+ import Pango from 'gi://Pango';
+ import Shell from 'gi://Shell';
+@@ -41,10 +41,8 @@ import * as PopupMenu from './popupMenu.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import * as Placement from './lumaPopoverPlacement.js';
+ import * as BadgeModel from './lumaDockBadgeModel.js';
+-import * as FileDrag from './lumaFileDrag.js';
+-import * as FileDragModel from './lumaFileDragModel.js';
+-import {FileFace} from './lumaPresentation/fileFaces.js';
+-import {formatTimeSpan} from '../misc/dateUtils.js';
++import {readOrder} from './lumaPresentation/fileActions.js';
++import {FolderPanel} from './lumaPresentation/folderPanel.js';
+ import {DASH_TILE_SIZE, DASH_TILE_GAP, DIVIDER_WIDTH, SHELF_DIVIDER_LENGTH,
+     SHELF_ISLAND_RADIUS} from './shelfMetrics.js';
+ 
+@@ -54,25 +52,9 @@ const MARK_SIZE = 36;
+ // The art: three chips fanned for a Stack, four laid down for a Grid. Capped,
+ 
+ // The surface.
+-// Filer's icon view and list view, from src/resources/style.css and
+-// nautilus-grid-cell.blp in the same tree. These are not chosen here; they
+-// are copied, and they are the reason the two cannot look different.
+-const FILER_GRID_PADDING = 12;   // gridview padding
+-const FILER_GRID_SPACING = 8;    // gridview border-spacing
+-const FILER_CELL_RADIUS = 10;    // gridview > child border-radius
+-const FILER_GRID_ICON = 64;      // NAUTILUS_GRID_ICON_SIZE_SMALL_PLUS
+-const FILER_NAME_LINES = 3;      // grid cell name: lines 3, ellipsize middle
+-const FILER_CAPTION_LINES = 2;   // grid cell caption: lines 2, ellipsize end
+-const FILER_ROW_HEIGHT = 30;     // columnview > listview > row min-height
+ const SURFACE_GAP = 12;          // from the dock to the surface
+ const SURFACE_INSET = 8;         // the closest it comes to a monitor edge
+-const STACK_WIDTH = 300;
+ const GRID_WIDTH = 412;
+-const HEADER_HEIGHT = 46;
+-const ROW_HEIGHT = FILER_ROW_HEIGHT;
+-const STACK_BODY_MAX = 288;      // eight rows
+-const GRID_BODY_MAX = 352;       // eight cells, so switching does not move it
+-const GRID_COLUMNS = 4;
+ const APPLICATIONS_URI = 'applications:///';
+ const ISLAND_PADDING = 8;        // the island's own padding around a tile
+ const BAR_LENGTH = 18;           // the dock's own open indicator
+@@ -81,27 +63,7 @@ const DRAG_START = 8;            // before this, a press is still a click
+ const BREAK_OUT_DISTANCE = 26;   // the drag that commits to breaking out
+ const SHOW_TIME = 200;
+ const FADE_TIME = 160;
+-
+-// How much of a folder we read. Enough for the Grid's eight, its count and its
+-// new items; a folder of ten thousand things must not stall the Shell.
+-const READ_LIMIT = 512;
+-const BODY_ITEMS = 8;
+-
+-const FOLDER_ATTRIBUTES = [
+-    'standard::display-name', 'standard::icon', 'standard::symbolic-icon',
+-    'metadata::custom-icon', 'metadata::custom-icon-name',
+-].join(',');
+-
+-const INFO_ATTRIBUTES = [
+-    'standard::name', 'standard::display-name', 'standard::type',
+-    'standard::content-type', 'standard::icon', 'standard::is-hidden',
+-    'standard::is-backup', 'standard::size',
+-    'time::modified', 'time::created',
+-].join(',');
+-
+-Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
+-Gio._promisify(Gio.FileEnumerator.prototype, 'next_files_async');
+-Gio._promisify(Gio.File.prototype, 'query_info_async');
++const SPRING_TIME = 600;         // a drag resting on a tile opens it
+ 
+ function scaleFactor() {
+     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+@@ -113,191 +75,89 @@ function clamp(value, low, high) {
+ 
+ // ── What is in a folder ─────────────────────────────────────────────────────
+ //
+-// Truth first: every count, size and time here is read from the file system or
+-// is not shown. Nothing is estimated and nothing is cached across a change.
+-
++// The applications are read here; every other folder is a LumaFiles.Folder.
+ export class FolderModel extends Signals.EventEmitter {
+     constructor(uri) {
+         super();
+         this.uri = uri;
+         this.isApplications = uri === APPLICATIONS_URI;
+         this.file = Gio.File.new_for_uri(uri);
+-        this.name = this.file.get_basename() ?? uri;
+-        this.gicon = null;
+-        this.items = [];
+-        this.count = 0;
+-        this.loaded = false;
+         // The stamp the badge counts against: when this folder was last
+         // opened. Set by the controller from its settings.
+         this.seen = 0;
+-        this._monitor = null;
+-        this._queuedId = 0;
+-        this._cancellable = null;
++        this.items = [];
++        if (!this.isApplications) {
++            this.folder = LumaFiles.Folder.new(this.file);
++            this._changedId = this.folder.connect('changed', () => this.emit('changed'));
++        }
+     }
+ 
+-    // The folder's own display name, which is Filer's: a localised Downloads
+-    // stays Downloads here.
+-    async _readDisplayName() {
+-        try {
+-            const info = await this.file.query_info_async(
+-                FOLDER_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE,
+-                GLib.PRIORITY_DEFAULT, null);
+-            this.name = info.get_display_name() ?? this.name;
+-            // standard::icon carries the special-folder icons and any icon
+-            // the person set on the folder, which is what Filer shows.
+-            this.gicon = info.get_icon() ?? this.gicon;
+-        } catch (error) {
+-            // A folder that has gone is still named by its path.
+-        }
++    get name() {
++        return this.isApplications ? _('Applications') : this.folder.get_shown_name();
+     }
+ 
+-    start() {
+-        if (this.isApplications) {
+-            this._appSystem = Shell.AppSystem.get_default();
+-            this._appsChanged = this._appSystem.connect('installed-changed', () => this.reload());
+-            this._parentalControls = ParentalControlsManager.getDefault();
+-            this._filterChanged = this._parentalControls.connect('app-filter-changed', () => this.reload());
+-            this.reload();
+-            return;
+-        }
+-        if (this._monitor)
+-            return;
+-        try {
+-            this._monitor = this.file.monitor_directory(
+-                Gio.FileMonitorFlags.WATCH_MOVES, null);
+-            // The tile art, the count and the open surface all follow a folder
+-            // that changes underneath them. Coalesced, because a copy of many
+-            // files is many events.
+-            this._monitor.connect('changed', () => this._queueReload());
+-        } catch (error) {
+-            logError(error, 'Luma dock folders: cannot watch a folder');
+-        }
+-        this.reload();
++    get gicon() {
++        return this.isApplications
++            ? new Gio.ThemedIcon({name: 'view-app-grid-symbolic'}) : this.folder.get_icon();
+     }
+ 
+-    _queueReload() {
+-        if (this._queuedId)
+-            return;
+-        this._queuedId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 250, () => {
+-            this._queuedId = 0;
+-            this.reload();
+-            return GLib.SOURCE_REMOVE;
+-        });
++    get count() {
++        return this.isApplications ? this.items.length : this.folder.get_n_items();
+     }
+ 
+-    async reload() {
+-        if (this.isApplications) {
+-            this.name = _('Applications');
+-            this.gicon = new Gio.ThemedIcon({name: 'view-app-grid-symbolic'});
+-            const apps = Shell.AppSystem.get_default();
+-            const items = [];
+-            for (const info of apps.get_installed()) {
+-                try {
+-                    if (!info.should_show() || !this._parentalControls.shouldShowApp(info)) continue;
+-                    const app = apps.lookup_app(info.get_id());
+-                    const filename = info.get_filename();
+-                    if (!app || !filename) continue;
+-                    const file = Gio.File.new_for_path(filename);
+-                    items.push({app, name: app.get_name(), file, uri: file.get_uri(),
+-                        gicon: info.get_icon() ?? new Gio.ThemedIcon({name: 'application-x-executable'}),
+-                        contentType: '', isDirectory: false, size: -1,
+-                        modified: null, created: null, sortTime: 0, thumbnail: null, modifiedUnix: 0});
+-                } catch (error) {
+-                    // One invalid desktop entry must not hide the other apps.
+-                    logError(error, 'Cannot show application in the dock folder');
+-                }
+-            }
+-            this.items = items.sort((a, b) => a.name.localeCompare(b.name));
+-            this.count = this.items.length;
+-            this.loaded = true;
+-            this.emit('changed');
++    get loaded() {
++        return this.isApplications ? Boolean(this._loaded) : this.folder.get_loaded();
++    }
++
++    // The files that arrived last, for the tile.
++    newest(count) {
++        return this.isApplications ? [] : this.folder.get_newest(count);
++    }
++
++    start() {
++        if (!this.isApplications) {
++            readOrder(this.file, sort => {
++                if (!this.folder)
++                    return;
++                this.folder.set_sort(sort);
++                this.folder.start();
++            });
+             return;
+         }
+-        this._cancellable?.cancel();
+-        const cancellable = this._cancellable = new Gio.Cancellable();
+-        await this._readDisplayName();
+-        let items = [];
+-        try {
+-            const enumerator = await this.file.enumerate_children_async(
+-                INFO_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE,
+-                GLib.PRIORITY_DEFAULT, cancellable);
+-            for (;;) {
+-                const batch = await enumerator.next_files_async(
+-                    64, GLib.PRIORITY_DEFAULT, cancellable);
+-                if (!batch?.length)
+-                    break;
+-                for (const info of batch) {
+-                    // Filer's rules: hidden and backup files are not shown.
+-                    if (info.get_is_hidden() || info.get_is_backup())
+-                        continue;
+-                    items.push(this._item(info));
+-                }
+-                if (items.length >= READ_LIMIT)
+-                    break;
++        this._appSystem = Shell.AppSystem.get_default();
++        this._appsChanged = this._appSystem.connect('installed-changed', () => this.reload());
++        this._parentalControls = ParentalControlsManager.getDefault();
++        this._filterChanged = this._parentalControls.connect('app-filter-changed', () => this.reload());
++        this.reload();
++    }
++
++    reload() {
++        const apps = Shell.AppSystem.get_default();
++        const items = [];
++        for (const info of apps.get_installed()) {
++            try {
++                if (!info.should_show() || !this._parentalControls.shouldShowApp(info)) continue;
++                const app = apps.lookup_app(info.get_id());
++                const filename = info.get_filename();
++                if (!app || !filename) continue;
++                items.push({app, name: app.get_name(), uri: Gio.File.new_for_path(filename).get_uri(),
++                    gicon: info.get_icon() ?? new Gio.ThemedIcon({name: 'application-x-executable'})});
++            } catch (error) {
++                // One invalid desktop entry must not hide the other apps.
++                logError(error, 'Cannot show application in the dock folder');
+             }
+-            enumerator.close(null);
+-        } catch (error) {
+-            if (error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+-                return;
+-            // A folder that cannot be read has no contents, not stale ones.
+-            items = [];
+         }
+-        if (cancellable.is_cancelled())
+-            return;
+-        // Newest first, which is what a dock folder is for.
+-        items.sort((a, b) => b.sortTime - a.sortTime);
+-        this.items = items;
+-        this.count = items.length;
+-        this.loaded = true;
++        this.items = items.sort((a, b) => a.name.localeCompare(b.name));
++        this._loaded = true;
+         this.emit('changed');
+     }
+ 
+-    _item(info) {
+-        const child = this.file.get_child(info.get_name());
+-        const modified = info.get_modification_date_time?.() ?? null;
+-        const created = info.get_creation_date_time?.() ?? null;
+-        const isDirectory = info.get_file_type() === Gio.FileType.DIRECTORY;
+-        return {
+-            name: info.get_display_name() ?? info.get_name(),
+-            uri: child.get_uri(),
+-            file: child,
+-            gicon: info.get_icon(),
+-            contentType: info.get_content_type() ?? '',
+-            isDirectory,
+-            size: isDirectory ? -1 : info.get_size(),
+-            modified,
+-            // What the badge counts against. A file system that cannot say
+-            // when a file was created says nothing, and the badge stays away.
+-            created,
+-            sortTime: (created ?? modified)?.to_unix() ?? 0,
+-            // Looked up when the item is about to be seen, not now: a folder
+-            // of a thousand must not be a thousand cache lookups to open.
+-            thumbnail: undefined,
+-            modifiedUnix: modified?.to_unix() ?? 0,
+-        };
+-    }
+-
+-    // Files added since the folder was last opened.
+-    //
+-    // Creation time, never modification time: "2 new" has to mean two things
+-    // arrived, and a file edited in place did not arrive. Where the file
+-    // system cannot report a creation time -- some network and FUSE mounts --
+-    // there is no honest number, so there is no badge.
++    // Files added since the folder was last opened: by creation time, so a file
++    // edited in place did not arrive. Where the file system can't say when, there
++    // is no honest number, and no badge.
+     get newCount() {
+-        if (!this.seen)
+-            return 0;
+-        let count = 0;
+-        for (const item of this.items) {
+-            if (!item.created)
+-                return 0;
+-            if (item.created.to_unix() > this.seen)
+-                count++;
+-        }
+-        return count;
+-    }
+-
+-    isNew(item) {
+-        return !!(this.seen && item.created && item.created.to_unix() > this.seen);
++        return this.seen && this.folder
++            ? Math.max(0, this.folder.count_new(this.seen * GLib.USEC_PER_SEC)) : 0;
+     }
+ 
+     destroy() {
+@@ -305,88 +165,14 @@ export class FolderModel extends Signals.EventEmitter {
+         this._appsChanged = 0;
+         if (this._filterChanged) this._parentalControls.disconnect(this._filterChanged);
+         this._filterChanged = 0;
+-        this._cancellable?.cancel();
+-        this._cancellable = null;
+-        if (this._queuedId)
+-            GLib.source_remove(this._queuedId);
+-        this._queuedId = 0;
+-        this._monitor?.cancel();
+-        this._monitor = null;
+-    }
+-}
+-
+-// Filer's thumbnails, from Filer's cache: the same thumbnailer, the same
+-// files on disk, and Filer's own preferences about when to show one.
+-//
+-// This reads that cache; it never fills it. Generating a thumbnail is the
+-// thumbnailer's job, and doing it here would put arbitrary decoders on the
+-// compositor's main loop for the sake of a popover. A file Filer has not
+-// thumbnailed yet keeps its kind's icon and gains the picture the next time
+-// the folder is opened after Filer has been there.
+-const FILER_PREFS = 'org.gnome.nautilus.preferences';
+-const THUMBNAIL_MINIMUM_ICON = 32;   // NAUTILUS_THUMBNAIL_MINIMUM_ICON_SIZE
+-
+-let filerPrefs;
+-function filerThumbnailPrefs() {
+-    if (filerPrefs === undefined) {
+-        const source = Gio.SettingsSchemaSource.get_default();
+-        filerPrefs = source?.lookup(FILER_PREFS, true)
+-            ? new Gio.Settings({schema_id: FILER_PREFS}) : null;
+-    }
+-    return filerPrefs;
+-}
+-
+-// Filer's rule, not one of our own: the "show thumbnails" setting and the
+-// size limit it applies.
+-function thumbnailAllowed(item, iconSize) {
+-    if (iconSize < THUMBNAIL_MINIMUM_ICON || item.isDirectory)
+-        return false;
+-    const prefs = filerThumbnailPrefs();
+-    if (!prefs)
+-        return true;
+-    const show = prefs.get_string('show-image-thumbnails');
+-    if (show === 'never')
+-        return false;
+-    const limit = prefs.get_uint64('thumbnail-limit');
+-    return !(limit > 0 && item.size > limit);
+-}
+-
+-let thumbnailFactory = null;
+-function thumbnailFor(file, info) {
+-    try {
+-        // A gnome-desktop without the thumbnail factory means no thumbnails,
+-        // not a broken folder: every item still has its kind's own icon.
+-        thumbnailFactory ??= GnomeDesktop.DesktopThumbnailFactory?.new(
+-            GnomeDesktop.DesktopThumbnailSize.LARGE) ?? null;
+-        if (!thumbnailFactory)
+-            return null;
+-        const mtime = info.modifiedUnix ?? info.get_modification_date_time?.()?.to_unix();
+-        if (!mtime)
+-            return null;
+-        return thumbnailFactory.lookup(file.get_uri(), mtime);
+-    } catch (error) {
+-        return null;
++        if (this.folder) {
++            this.folder.disconnect(this._changedId);
++            this.folder.stop();
++            this.folder = null;
++        }
+     }
+ }
+ 
+-// The right side of a Stack row, and the line under a Grid cell: the size and
+-// the age, in Filer's words and the platform's own relative time.
+-function metaFor(item) {
+-    if (item.app)
+-        return '';
+-    if (item.isDirectory) {
+-        const count = item.childCount;
+-        if (count === undefined || count < 0)
+-            return '';
+-        return ngettext('%d item', '%d items', count).format(count);
+-    }
+-    const size = GLib.format_size(Math.max(0, item.size));
+-    if (!item.modified)
+-        return size;
+-    const age = formatTimeSpan(item.modified);
+-    return age ? `${size} · ${age}` : size;
+-}
+-
+ // ── The tile ────────────────────────────────────────────────────────────────
+ 
+ // The mark: the folder's own icon, exactly as Filer draws it.
+@@ -525,7 +311,11 @@ class FolderTile extends St.Button {
+             }
+             return Clutter.EVENT_PROPAGATE;
+         });
+-        this.connect('notify::hover', () => this._syncLift());
++        this.connect('notify::hover', () => {
++            this._syncLift();
++            if (this.hover && !this.model.isApplications)
++                this._controller._surfaceFor(this.model).warm();
++        });
+         this._changedId = this.model.connect('changed', () => this.sync());
+         this.connect('destroy', () => this.model.disconnect(this._changedId));
+         this.sync();
+@@ -536,6 +326,10 @@ class FolderTile extends St.Button {
+         return this.model.isApplications ? null : this.model.file ?? null;
+     }
+ 
++    fileDragHover(over) {
++        this._controller.springOver(over && !this.model.isApplications ? this.model : null);
++    }
++
+     // Files dropped on Applications are installed, not stored.
+     takesApplicationFiles() {
+         return this.model.isApplications;
+@@ -600,7 +394,9 @@ class FolderTile extends St.Button {
+ 
+ });
+ 
+-// ── The surface ─────────────────────────────────────────────────────────────
++// ── The applications, where they are a folder ───────────────────────────────
++//
++// On tablets and phones; the desktop has its own page for them.
+ 
+ const FolderSurface = GObject.registerClass(
+ class FolderSurface extends St.Widget {
+@@ -646,32 +442,11 @@ class FolderSurface extends St.Widget {
+         copy.add_child(this._meta);
+         this._header.add_child(copy);
+ 
+-        // The arrangement: the kit's segmented control at its smallest, and a
+-        // real radio group, so a screen reader hears two options and which is
+-        // chosen.
+-        this._views = new St.BoxLayout({style_class: 'luma-dockf-views',
+-            y_align: Clutter.ActorAlign.CENTER, accessible_role: Atk.Role.GROUPING});
+-        this._views.accessible_name = _('Arrangement');
+-        this._viewButtons = new Map();
+-        for (const [view, icon, label] of [
+-            ['stack', 'view-list-symbolic', _('Stack')],
+-            ['grid', 'view-grid-symbolic', _('Grid')]]) {
+-            const button = new St.Button({style_class: 'luma-dockf-view',
+-                can_focus: true, toggle_mode: true,
+-                accessible_role: Atk.Role.RADIO_BUTTON, accessible_name: label,
+-                child: new St.Icon({icon_name: icon, style_class: 'luma-dockf-view-icon'})});
+-            button.connect('clicked', () => this._controller.setView(view));
+-            this._views.add_child(button);
+-            this._viewButtons.set(view, button);
+-        }
+-        this._header.add_child(this._views);
+-
+         this._actions = new Map();
+         // No pin: a folder leaves the dock by dragging its header, and comes
+         // back from the control that replaces this one once it is detached.
+         for (const [id, icon, label] of [
+             ['redock', 'view-restore-symbolic', _('Put back in the dock')],
+-            ['filer', 'view-fullscreen-symbolic', _('Open in Filer')],
+             ['close', 'window-close-symbolic', _('Close')]]) {
+             const button = new St.Button({style_class: 'luma-dockf-act',
+                 can_focus: true, accessible_name: label,
+@@ -710,8 +485,6 @@ class FolderSurface extends St.Widget {
+         this.add_child(this._breakout);
+ 
+         global.focus_manager.add_group(this);
+-        this._scroll.vadjustment.connect('notify::value',
+-            () => this._controller.onScrolled());
+         this.connect('key-press-event', (_a, event) => this._controller.onKey(event));
+         this._header.connect('button-press-event', (actor, event) =>
+             this._controller.onHeaderPress(actor, event));
+@@ -746,40 +519,13 @@ class FolderSurface extends St.Widget {
+         this._breakout.visible = lifting;
+     }
+ 
+-    setView(view) {
+-        for (const [id, button] of this._viewButtons) {
+-            button.checked = id === view;
+-            if (id === view)
+-                button.add_accessible_state(Atk.StateType.CHECKED);
+-            else
+-                button.remove_accessible_state(Atk.StateType.CHECKED);
+-        }
+-        const apps = Boolean(this._controller.openFolder?.isApplications);
++    setModel(model, shown) {
+         const metrics = this._controller.applicationMetrics();
+-        this._views.visible = !apps;
+-        this._meta.visible = !apps;
+-        this.search.visible = apps;
+-        if (apps) this.add_style_class_name('luma-dockf-applications');
+-        else this.remove_style_class_name('luma-dockf-applications');
+-        this._surface.width = apps ? metrics.width : (view === 'grid' ? GRID_WIDTH : STACK_WIDTH) * scaleFactor();
+-        this._scroll.style = `max-height: ${apps ? metrics.height : view === 'grid' ? GRID_BODY_MAX : STACK_BODY_MAX}px;`;
+-        this._body.layout_manager.orientation = Clutter.Orientation.VERTICAL;
+-        if (view === 'grid')
+-            this._body.add_style_class_name('luma-dockf-grid');
+-        else
+-            this._body.remove_style_class_name('luma-dockf-grid');
+-    }
+-
+-    setHeader(model, view, newCount) {
++        this._surface.width = metrics.width;
++        this._scroll.style = `max-height: ${metrics.height}px;`;
+         this._headMark.setFolder(model);
+-        this._name.text = model.name;
+-        const count = ngettext('%d item', '%d items', model.count).format(model.count);
+-        this._meta.text = newCount
+-            ? `${count} · ${ngettext('%d new', '%d new', newCount).format(newCount)}`
+-            : count;
+-        // The folder's path is the header's tooltip, not a line of chrome.
+-        this._header.accessible_name = model.isApplications ? model.name : model.file.get_path() ?? model.uri;
+-        this.accessible_name = model.name;
++        this._name.text = this.accessible_name = this._header.accessible_name = model.name;
++        this._meta.text = ngettext('%d application', '%d applications', shown).format(shown);
+     }
+ 
+     get body() {
+@@ -791,100 +537,33 @@ class FolderSurface extends St.Widget {
+     }
+ });
+ 
+-// One row of a Stack: Filer's list rhythm.
+-const FolderRow = GObject.registerClass(
+-class FolderRow extends St.Button {
+-    _init(item, isNew) {
+-        super._init({style_class: 'luma-dockf-row', can_focus: true, x_expand: true,
+-            accessible_role: Atk.Role.LIST_ITEM});
+-        const box = new St.BoxLayout({x_expand: true});
+-        this.child = box;
+-        box.add_child(makeThumb(item, 22));
+-        const name = new St.Label({style_class: 'luma-dockf-row-name', x_expand: true,
+-            y_align: Clutter.ActorAlign.CENTER, text: item.name});
+-        name.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+-        box.add_child(name);
+-        if (isNew) {
+-            // A small dot marks an item that is new since the last opening.
+-            const dot = new St.Widget({style_class: 'luma-dockf-new',
+-                y_align: Clutter.ActorAlign.CENTER});
+-            box.add_child(dot);
+-        }
+-        const meta = metaFor(item);
+-        box.add_child(new St.Label({style_class: 'luma-dockf-row-meta',
+-            y_align: Clutter.ActorAlign.CENTER, text: meta}));
+-        // Names get truncated, and truncation should never lose information.
+-        this.accessible_name = meta ? `${item.name}, ${meta}` : item.name;
+-        this.item = item;
+-    }
+-});
+-
+-// One cell of a Grid: Filer's icon view.
++// One application.
+ const FolderCell = GObject.registerClass(
+ class FolderCell extends St.Button {
+     _init(item) {
+-        super._init({style_class: 'luma-dockf-cell', can_focus: true,
+-            accessible_role: Atk.Role.LIST_ITEM});
+-        const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+-            x_expand: true});
++        super._init({
++            style_class: 'luma-dockf-cell',
++            can_focus: true, track_hover: true,
++            accessible_role: Atk.Role.PUSH_BUTTON,
++        });
++        this.item = item;
++        const box = new St.BoxLayout({style_class: 'luma-dockf-cell-box',
++            orientation: Clutter.Orientation.VERTICAL});
+         this.child = box;
+-        box.add_child(makeThumb(item, 0, true));
+-        // Filer wraps a name over three lines and ellipsises in the middle;
+-        // a caption over two and ellipsises at the end. A single hard-
+-        // truncated line is what made these unreadable.
++        const art = new St.Widget({style_class: 'luma-dockf-thumb luma-dockf-thumb-cell',
++            layout_manager: new Clutter.BinLayout(), y_align: Clutter.ActorAlign.CENTER, x_expand: true});
++        art.add_child(new St.Icon({gicon: item.gicon, icon_size: 64, style_class: 'luma-dockf-thumb-icon',
++            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, x_expand: true, y_expand: true}));
++        box.add_child(art);
+         const name = new St.Label({style_class: 'luma-dockf-cell-name', text: item.name,
+-            x_align: Clutter.ActorAlign.FILL});
+-        name.clutter_text.set({ellipsize: Pango.EllipsizeMode.MIDDLE,
+-            line_wrap: true, line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+-            line_alignment: Pango.Alignment.CENTER});
++            x_expand: true, x_align: Clutter.ActorAlign.CENTER});
++        name.clutter_text.set({ellipsize: Pango.EllipsizeMode.MIDDLE, line_wrap: true,
++            line_wrap_mode: Pango.WrapMode.WORD_CHAR, line_alignment: Pango.Alignment.CENTER});
+         box.add_child(name);
+-        const meta = metaFor(item);
+-        const caption = new St.Label({style_class: 'luma-dockf-cell-meta', text: meta, visible: !item.app,
+-            x_align: Clutter.ActorAlign.FILL});
+-        caption.clutter_text.set({ellipsize: Pango.EllipsizeMode.END,
+-            line_wrap: true, line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+-            line_alignment: Pango.Alignment.CENTER});
+-        box.add_child(caption);
+-        this.accessible_name = meta ? `${item.name}, ${meta}` : item.name;
+-        this.item = item;
++        this.accessible_name = item.name;
+     }
+ });
+ 
+-// A thumbnail is Filer's: the cached thumbnail where one exists, and the
+-// kind's own icon on the standard fill where it does not.
+-function makeThumb(item, size, fill = false) {
+-    const thumb = new St.Widget({style_class: 'luma-dockf-thumb',
+-        layout_manager: new Clutter.BinLayout(),
+-        y_align: Clutter.ActorAlign.CENTER});
+-    if (size) {
+-        thumb.set_size(size * scaleFactor(), size * scaleFactor());
+-    } else if (fill) {
+-        thumb.x_expand = true;
+-        thumb.add_style_class_name('luma-dockf-thumb-large');
+-    }
+-    // The kind's icon is what is there until a picture arrives, and the
+-    // picture replaces it inside the same box, so nothing moves when it does.
+-    const icon = new St.Icon({gicon: item.gicon,
+-        style_class: item.isDirectory
+-            ? 'luma-dockf-glyph luma-dockf-glyph-folder' : 'luma-dockf-glyph',
+-        icon_size: fill ? FILER_GRID_ICON : 13});
+-    thumb.add_child(icon);
+-    thumb._item = item;
+-    thumb._glyph = icon;
+-    thumb.showThumbnail = path => {
+-        if (thumb._shown === path || !thumb.get_stage())
+-            return;
+-        thumb._shown = path;
+-        icon.visible = false;
+-        const image = new St.Widget({style_class: 'luma-dockf-photo',
+-            x_expand: true, y_expand: true});
+-        image.set_style(`background-image: url("file://${path}"); background-size: cover;`);
+-        thumb.add_child(image);
+-        thumb.add_style_class_name('luma-dockf-thumb-photo');
+-    };
+-    return thumb;
+-}
+-
+ // ── The controller ──────────────────────────────────────────────────────────
+ 
+ export const DockFolders = GObject.registerClass(
+@@ -903,9 +582,6 @@ class DockFolders extends GObject.Object {
+         this._folderDrag = false;
+         this._keyed = false;
+         this._placeLater = 0;
+-        this._thumbs = new Map();
+-        this._selected = new Set();     // uris of the open folder's selection
+-        this._selectionAnchor = null;
+         this._fileDrag = null;
+ 
+         // One rail, whichever island it is in. Married it is a part of the
+@@ -924,12 +600,12 @@ class DockFolders extends GObject.Object {
+         Shell.util_set_hidden_from_pick(this._placeholder, true);
+         this.rail._delegate = this;
+ 
+-        this._surface = new FolderSurface(this);
+-        Main.layoutManager.addTopChrome(this._surface);
+-        this._surface.hide();
++        // The panel is made when a folder is first opened.
++        this._panel = null;
++        this._applications = null;
++        this._surface = null;
+ 
+-        for (const key of ['dock-folders', 'dock-folders-separate', 'dock-folders-views',
+-            'dock-folders-visible'])
++        for (const key of ['dock-folders', 'dock-folders-separate', 'dock-folders-visible'])
+             this._settings.connectObject(`changed::${key}`, () => this._sync(), this);
+         // The separated rail needs somewhere to be, and it needs it whether
+         // the switch was just used or the session has only started.
+@@ -941,8 +617,13 @@ class DockFolders extends GObject.Object {
+             return GLib.SOURCE_REMOVE;
+         });
+         SurfaceMaterials.connectTreatmentChanged(() => this._syncTiles());
+-        St.ThemeContext.get_for_stage(global.stage).connectObject('notify::scale-factor',
+-            () => this._syncTiles(), this);
++        St.ThemeContext.get_for_stage(global.stage).connectObject('notify::scale-factor', () => {
++            // Every tile in it is made for one scale.
++            this.close();
++            this._panel?.destroy();
++            this._panel = null;
++            this._syncTiles();
++        }, this);
+         // The surface repositions rather than being left behind.
+         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
+         Main.xdndHandler?.connectObject(
+@@ -983,10 +664,6 @@ class DockFolders extends GObject.Object {
+             height: Math.max(40, Math.min(560, area.height / scale - 160))};
+     }
+ 
+-    gridColumns() {
+-        return this.openFolder?.isApplications ? this.applicationMetrics().columns : GRID_COLUMNS;
+-    }
+-
+     get separate() {
+         if (this._settings.get_boolean('dock-folders-separate')) return true;
+         const shelf = this._shelf;
+@@ -1110,7 +787,8 @@ class DockFolders extends GObject.Object {
+             model.seen = Number(seen[uri] ?? 0);
+             model.connect('changed', () => {
+                 this._tiles.get(uri)?.sync();
+-                if (this.openFolder === model)
++                this._desktopUI?.syncMark(this._tiles.get(uri));
++                if (this.openFolder === model && model.isApplications)
+                     this._render();
+             });
+             this._models.set(uri, model);
+@@ -1177,22 +855,30 @@ class DockFolders extends GObject.Object {
+         this.open(model);
+     }
+ 
+-    open(model) {
++    // `quietly` leaves the keyboard where it is: a drag is still in another window.
++    open(model, {quietly = false} = {}) {
+         if (this._desktopUI?.openApplications(model)) return;
+-        this._desktopUI?.willClose();
+         const switching = !!this.openFolder && !this.detached;
+-        if (this.openFolder !== model)
+-            this.clearSelection();
++        if (this.openFolder)
++            this._surface.closed?.();
+         this.openFolder = model;
+         if (!switching)
+             this.detached = false;
+-        this._surface.setDetached(this.detached);
+-        // Read it again as it opens: a folder on a mount that cannot be
+-        // watched is then still right at the moment it is looked at.
+-        this._surface.search.set_text('');
+-        model.reload();
+-        this._render();
+-        this._surface.show();
++        const surface = this._surfaceFor(model);
++        if (this._surface !== surface)
++            this._surface?.hide();
++        this._surface = surface;
++        const tile = this._tiles.get(model.uri);
++        surface.setMonitor?.(tile ? Main.layoutManager.findMonitorForActor(tile) : null);
++        surface.setDetached(this.detached);
++        if (model.isApplications) {
++            surface.search.set_text('');
++            model.reload();
++            this._render();
++        } else {
++            surface.openRoot(model, {grid: this.viewFor(model) === 'grid', since: model.seen, focus: !quietly});
++        }
++        surface.show();
+         this._place();
+         this._animateIn(switching);
+         this._markSeen(model);
+@@ -1203,24 +889,41 @@ class DockFolders extends GObject.Object {
+         // until the person selects it. The first arrow key moves focus into
+         // the list, which is when a ring is meant.
+         this._keyed = false;
+-        if (model.isApplications) this._surface.search.grab_key_focus();
+-        else this._surface.grab_key_focus();
++        if (model.isApplications)
++            surface.search.grab_key_focus();
++    }
++
++    _surfaceFor(model) {
++        const make = Type => {
++            const surface = new Type(this);
++            Main.layoutManager.addTopChrome(surface);
++            surface.hide();
++            return surface;
++        };
++        return model.isApplications
++            ? this._applications ??= make(FolderSurface) : this._panel ??= make(FolderPanel);
++    }
++
++    // Something was opened from the panel. One that hangs off the Dock has done
++    // its work then; one that was put on the desktop stays.
++    leave() {
++        if (!this.detached)
++            this.close();
+     }
+ 
+     close() {
+-        this._desktopUI?.willClose();
+         if (!this.openFolder)
+             return;
+-        this._cancelThumbnails();
+         this._endHeaderDrag();
+-        this.clearSelection();
+         const tile = this._tiles.get(this.openFolder.uri);
+         this.openFolder = null;
+         this.detached = false;
+         this._popGrab();
+         const finish = () => {
+-            if (!this.openFolder)
+-                this._surface.hide();
++            if (this.openFolder)
++                return;
++            this._surface.hide();
++            this._surface.closed?.();
+         };
+         if (St.Settings.get().enable_animations) {
+             this._surface.ease({opacity: 0, duration: FADE_TIME,
+@@ -1230,8 +933,10 @@ class DockFolders extends GObject.Object {
+             finish();
+         }
+         this._syncTiles();
+-        // Focus returns to the tile when it closes.
+-        tile?.grab_key_focus();
++        // Focus returns to the tile when it closes, if it was in the folder.
++        const focus = global.stage.get_key_focus();
++        if (focus && this._surface.contains(focus))
++            tile?.grab_key_focus();
+     }
+ 
+     _animateIn(switching) {
+@@ -1267,210 +972,52 @@ class DockFolders extends GObject.Object {
+         model.seen = Number(seen[model.uri]);
+     }
+ 
++    // The applications, one page of them.
+     _render() {
+-        if (this._desktopUI?.render()) return;
+         const model = this.openFolder;
+-        if (!model)
++        if (!model?.isApplications)
+             return;
+-        // A folder that changes underneath an open surface redraws it. Keep
+-        // the keyboard where it was: losing focus to the wallpaper because a
+-        // file arrived would be its own bug.
++        // Keep the keyboard where it was while the list changes underneath.
+         const focus = global.stage.get_key_focus();
+-        const focusAt = focus && this._surface.contains(focus)
+-            ? this._itemActors().indexOf(focus) : -1;
+-        const view = this.viewFor(model);
+-        this._surface.setView(view);
+-        this._surface.setHeader(model, view, model.newCount);
++        const focusAt = focus && this._surface.contains(focus) ? this._itemActors().indexOf(focus) : -1;
+         const body = this._surface.body;
+         body.destroy_all_children();
+-        // Every item, in both arrangements: the body's height is capped, not
+-        // the folder. A folder of ninety-two scrolls to all ninety-two.
+-        const query = model.isApplications ? this._surface.search.get_text().trim().toLocaleLowerCase() : '';
++        const query = this._surface.search.get_text().trim().toLocaleLowerCase();
+         const items = query ? model.items.filter(item => item.name.toLocaleLowerCase().includes(query)) : model.items;
+-        const columns = this.gridColumns();
+-        const cellWidth = model.isApplications
+-            ? Math.floor((this.applicationMetrics().width - (24 + 8 * (columns - 1)) * scaleFactor()) / columns)
+-            : null;
+-        if (model.isApplications) {
+-            this._surface._meta.text = ngettext('%d application', '%d applications', model.count).format(model.count);
+-            if (!items.length) body.add_child(new St.Label({text: query ? _('No applications match your search') : _('No applications installed'),
+-                style_class: 'luma-dockf-empty'}));
+-        }
+-        if (view === 'grid') {
+-            let row = null;
+-            items.forEach((item, index) => {
+-                if (index % columns === 0) {
+-                    row = new St.BoxLayout({style_class: 'luma-dockf-grid-row', x_expand: true});
+-                    body.add_child(row);
+-                }
+-                const cell = new FolderCell(item);
+-                cell.x_expand = true;
+-                if (cellWidth !== null) {
+-                    cell.width = cellWidth;
+-                    cell.height = 132 * scaleFactor();
+-                }
+-                cell.connect('clicked', () => this._clickItem(item));
+-                if (!item.app) {
+-                    this._hookItemMenu(cell, item);
+-                    this._hookItemDrag(cell, item);
+-                }
+-                row.add_child(cell);
+-            });
+-            // A short last row keeps the columns, rather than stretching.
+-            const remainder = items.length % columns;
+-            if (row && remainder) {
+-                for (let i = remainder; i < columns; i++)
+-                    row.add_child(new St.Widget({x_expand: true,
+-                        ...(cellWidth !== null ? {width: cellWidth, height: 132 * scaleFactor()} : {})}));
+-            }
+-        } else {
+-            for (const item of items) {
+-                const row = new FolderRow(item, model.isNew(item));
+-                row.connect('clicked', () => this._clickItem(item));
+-                this._hookItemMenu(row, item);
+-                this._hookItemDrag(row, item);
+-                body.add_child(row);
++        this._surface.setModel(model, model.count);
++        const {columns, width} = this.applicationMetrics();
++        const cell = {width: Math.floor((width - (24 + 8 * (columns - 1)) * scaleFactor()) / columns),
++            height: 132 * scaleFactor()};
++        if (!items.length) body.add_child(new St.Label({text: query ? _('No applications match your search') : _('No applications installed'),
++            style_class: 'luma-dockf-empty'}));
++        for (let at = 0; at < items.length; at += columns) {
++            const row = new St.BoxLayout({style_class: 'luma-dockf-grid-row', x_expand: true});
++            body.add_child(row);
++            for (let i = at; i < at + columns; i++) {
++                // A short last row keeps the columns, rather than stretching.
++                const actor = items[i] ? new FolderCell(items[i]) : new St.Widget();
++                actor.set({x_expand: true, ...cell});
++                if (items[i])
++                    actor.connect('clicked', () => this._activate(items[i]));
++                row.add_child(actor);
+             }
+         }
+         if (focusAt >= 0) {
+             const actors = this._itemActors();
+             (actors[Math.min(focusAt, actors.length - 1)] ?? this._surface).grab_key_focus();
+         }
+-        this.syncSelection();
+-        this._countDirectories(items);
+-        this._cancelThumbnails();
+-        this._queueThumbnails();
+-    }
+-
+-    // A folder's line is its item count, which is a real number or nothing.
+-    _countDirectories(items) {
+-        for (const item of items) {
+-            if (!item.isDirectory || item.childCount !== undefined)
+-                continue;
+-            item.childCount = -1;
+-            item.file.enumerate_children_async('standard::name,standard::is-hidden',
+-                Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, null,
+-                (file, result) => {
+-                    let count = 0;
+-                    try {
+-                        const enumerator = file.enumerate_children_finish(result);
+-                        for (;;) {
+-                            const info = enumerator.next_file(null);
+-                            if (!info)
+-                                break;
+-                            if (!info.get_is_hidden())
+-                                count++;
+-                        }
+-                        enumerator.close(null);
+-                    } catch (error) {
+-                        return;
+-                    }
+-                    item.childCount = count;
+-                    // Only that one line changes: rebuilding the body would
+-                    // move the keyboard and the pointer's target with it.
+-                    for (const actor of this._itemActors()) {
+-                        if (actor.item !== item)
+-                            continue;
+-                        const meta = metaFor(item);
+-                        const label = actor.get_children()[0].get_children()
+-                            .find(child => child instanceof St.Label &&
+-                                child.style_class.endsWith('-meta'));
+-                        if (label)
+-                            label.text = meta;
+-                        actor.accessible_name = meta ? `${item.name}, ${meta}` : item.name;
+-                    }
+-                });
+-        }
+-    }
+-
+-    // Only what can be seen, plus a page either side, and never on the main
+-    // loop's back: one idle does a few at a time and yields. A scroll or a
+-    // close cancels what is left.
+-    _queueThumbnails() {
+-        if (this.openFolder?.isApplications) return;
+-        if (this._thumbLater)
+-            return;
+-        this._thumbLater = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+-            this._thumbLater = 0;
+-            this._resolveThumbnails();
+-            return GLib.SOURCE_REMOVE;
+-        });
+-    }
+-
+-    _cancelThumbnails() {
+-        if (this._thumbLater)
+-            GLib.source_remove(this._thumbLater);
+-        this._thumbLater = 0;
+-    }
+-
+-    _resolveThumbnails() {
+-        if (!this.openFolder || !this._surface?.visible)
+-            return;
+-        const scroll = this._surface.scroll;
+-        const adjustment = scroll.vadjustment;
+-        const top = adjustment.value - adjustment.page_size;
+-        const bottom = adjustment.value + 2 * adjustment.page_size;
+-        const grid = this.viewFor(this.openFolder) === 'grid';
+-        const iconSize = this._desktopUI?.panelActive ? 96 : grid ? FILER_GRID_ICON : 22;
+-        let budget = 12;
+-        const thumbs = [];
+-        for (const actor of this._itemActors()) {
+-            const box = actor.get_allocation_box();
+-            if (box.y2 < top || box.y1 > bottom)
+-                continue;
+-            const thumb = actor.get_children()[0]?.get_children()
+-                ?.find(child => child._item);
+-            if (thumb && thumb._shown === undefined)
+-                thumbs.push(thumb);
+-        }
+-        for (const thumb of thumbs) {
+-            if (budget-- <= 0) {
+-                this._queueThumbnails();
+-                return;
+-            }
+-            const item = thumb._item;
+-            let path = this._thumbs.get(item.uri);
+-            if (path === undefined) {
+-                path = thumbnailAllowed(item, iconSize)
+-                    ? thumbnailFor(item.file, item) : null;
+-                this._thumbs.set(item.uri, path ?? null);
+-            }
+-            if (path)
+-                thumb.showThumbnail(path);
+-            else
+-                thumb._shown = null;
+-        }
+     }
+ 
+     _activate(item) {
+         this.close();
+-        if (item.app) {
+-            item.app.activate();
+-            return;
+-        }
+-        Gio.AppInfo.launch_default_for_uri_async(item.uri,
+-            global.create_app_launch_context(0, -1), null, null);
++        item.app.activate();
+     }
+ 
+-    // Reuse Filer policy and the existing thumbnail cache; lookup never decodes
+-    // an image or starts a thumbnail worker in Shell's input path.
+-    previewFor(item, size = 32) {
+-        if (!thumbnailAllowed(item, size)) return null;
+-        if (!this._thumbs.has(item.uri)) this._thumbs.set(item.uri, thumbnailFor(item.file, item));
+-        return this._thumbs.get(item.uri);
++    rememberView(model, view) {
++        this._setViewFor(model, view);
+     }
+ 
+-    onScrolled() {
+-        this._desktopUI?.onScrolled();
+-        this._cancelThumbnails();
+-        this._queueThumbnails();
+-    }
+-
+-    setView(view) {
+-        if (!this.openFolder)
+-            return;
+-        this._setViewFor(this.openFolder, view);
+-        this._render();
++    panelResized() {
+         this._place();
+         this._syncTiles();
+     }
+@@ -1480,19 +1027,6 @@ class DockFolders extends GObject.Object {
+             this.redock();
+         else if (id === 'close')
+             this.close();
+-        else if (id === 'filer')
+-            this.openInFiler();
+-    }
+-
+-    // Opening it full size and opening it in Filer are the same act, so it is
+-    // one control and not two.
+-    openInFiler() {
+-        const uri = this.openFolder?.uri;
+-        this.close();
+-        if (uri) {
+-            Gio.AppInfo.launch_default_for_uri_async(uri,
+-                global.create_app_launch_context(0, -1), null, null);
+-        }
+     }
+ 
+     // ── Breaking out of the dock ────────────────────────────────────────────
+@@ -1526,7 +1060,7 @@ class DockFolders extends GObject.Object {
+             return;
+         const scale = scaleFactor();
+         const [width, height] = this._surface.surface.get_size();
+-        const size = {width: width || STACK_WIDTH * scale, height: height || 200};
++        const size = {width: width || GRID_WIDTH * scale, height: height || 200};
+         if (this.detached) {
+             const monitor = Main.layoutManager.findMonitorForActor(this._surface) ??
+                 Main.layoutManager.primaryMonitor;
+@@ -1555,7 +1089,7 @@ class DockFolders extends GObject.Object {
+             Main.layoutManager.primaryMonitor;
+         if (!monitor)
+             return;
+-        const {x, y} = Placement.placePopover({
++        let {x, y} = Placement.placePopover({
+             anchor: {x: tx, y: ty, width: tw, height: th},
+             monitor,
+             reserve: this._shelf.bandReserve?.(monitor) ?? null,
+@@ -1567,11 +1101,24 @@ class DockFolders extends GObject.Object {
+             inset: SURFACE_INSET * scale,
+             edge: this.edge,
+         });
++        // In line with the shelf: past its end only where it is the shorter one.
++        if (this.edge === 'bottom' || this.edge === 'top') {
++            const [start, end] = this._shelfSpan(monitor);
++            if (end - start >= size.width)
++                x = Math.round(clamp(x, start, end - size.width));
++        }
+         this._surface.set_position(x, y);
++        this._surface.pointAt?.(this.edge, tx + tw / 2 - x, ty + th / 2 - y);
++    }
++
++    // From the first to the last island beside the folders.
++    _shelfSpan(monitor) {
++        const islands = [...this._shelf._islands?.values() ?? []].filter(island => island.mapped &&
++            this._shelf.edgeForActor(island) === this.edge && Main.layoutManager.findMonitorForActor(island) === monitor);
++        return [Math.min(...islands.map(island => island.get_transformed_position()[0])),
++            Math.max(...islands.map(island => island.get_transformed_position()[0] + island.get_transformed_size()[0]))];
+     }
+ 
+-    // Dragging the header: attached, past 26px it breaks out; detached, it
+-    // simply moves.
+     // Is this press on one of the header's controls rather than on the grip?
+     // The picked actor is whatever is under the pointer -- the icon inside a
+     // button, not the button -- so the whole chain up to the header counts.
+@@ -1735,7 +1282,7 @@ class DockFolders extends GObject.Object {
+             // left on the desktop must not need finding before it can be put
+             // away.
+             if (type === Clutter.EventType.KEY_PRESS) {
+-                if (event.get_key_symbol() !== Clutter.KEY_Escape)
++                if (event.get_key_symbol() !== Clutter.KEY_Escape || this._surface.editing)
+                     return Clutter.EVENT_PROPAGATE;
+                 this.close();
+                 return Clutter.EVENT_STOP;
+@@ -1760,10 +1307,9 @@ class DockFolders extends GObject.Object {
+                 const [x, y] = event.get_coords();
+                 actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+             }
+-            const ours = actor && (this._surface.contains(actor) ||
+-                this.rail.contains(actor) ||
+-                [this._menu, this._itemMenu].some(menu =>
+-                    menu?.actor?.get_stage() && menu.actor.contains(actor)));
++            const ours = actor && ((this._surface.owns?.(actor) ?? this._surface.contains(actor)) ||
++                this.rail.contains(actor) || this._fileDrag ||
++                this._menu?.actor?.get_stage() && this._menu.actor.contains(actor));
+             if (ours)
+                 return Clutter.EVENT_PROPAGATE;
+             this.close();
+@@ -1781,7 +1327,6 @@ class DockFolders extends GObject.Object {
+     // Arrow keys move through the items in both arrangements, Enter opens one,
+     // Escape closes, attached or not.
+     onKey(event) {
+-        if (this._desktopUI?.onKey(event)) return Clutter.EVENT_STOP;
+         if (!this.openFolder)
+             return Clutter.EVENT_PROPAGATE;
+         const symbol = event.get_key_symbol();
+@@ -1790,10 +1335,9 @@ class DockFolders extends GObject.Object {
+             return Clutter.EVENT_STOP;
+         }
+         const focus = global.stage.get_key_focus();
+-        if (this.openFolder.isApplications && focus && this._surface.search.contains(focus) && symbol !== Clutter.KEY_Down)
++        if (focus && this._surface.search.contains(focus) && symbol !== Clutter.KEY_Down)
+             return Clutter.EVENT_PROPAGATE;
+-        const grid = this.viewFor(this.openFolder) === 'grid';
+-        const columns = this.gridColumns();
++        const {columns} = this.applicationMetrics();
+         // The first arrow key is what puts focus on an item.
+         if (!this._keyed) {
+             const first = this._itemActors()[0];
+@@ -1804,10 +1348,10 @@ class DockFolders extends GObject.Object {
+             }
+         }
+         const step = {
+-            [Clutter.KEY_Up]: grid ? -columns : -1,
+-            [Clutter.KEY_Down]: grid ? columns : 1,
+-            [Clutter.KEY_Left]: grid ? -1 : 0,
+-            [Clutter.KEY_Right]: grid ? 1 : 0,
++            [Clutter.KEY_Up]: -columns,
++            [Clutter.KEY_Down]: columns,
++            [Clutter.KEY_Left]: -1,
++            [Clutter.KEY_Right]: 1,
+         }[symbol];
+         if (!step)
+             return Clutter.EVENT_PROPAGATE;
+@@ -1819,14 +1363,8 @@ class DockFolders extends GObject.Object {
+     }
+ 
+     _itemActors() {
+-        if (this._desktopUI?.panelActive) return this._desktopUI.itemActors();
+-        if (!this.openFolder || !this._surface)
+-            return [];
+-        const body = this._surface.body;
+-        return this.viewFor(this.openFolder) === 'grid'
+-            ? body.get_children().flatMap(row =>
+-                row.get_children().filter(child => child instanceof St.Button))
+-            : body.get_children().filter(child => child instanceof St.Button);
++        return this._surface?.body.get_children().flatMap(row =>
++            row.get_children().filter(child => child instanceof St.Button)) ?? [];
+     }
+ 
+     // ── A detached folder across a session ──────────────────────────────────
+@@ -1885,9 +1423,10 @@ class DockFolders extends GObject.Object {
+         const view = this.viewFor(tile.model);
+         for (const [id, label] of (tile.model.isApplications ? [] : [['stack', _('Stack')], ['grid', _('Grid')]])) {
+             const item = menu.addAction(label, () => {
+-                this._setViewFor(tile.model, id);
+                 if (this.openFolder === tile.model)
+-                    this._render();
++                    this._panel.setGrid(id === 'grid');
++                else
++                    this._setViewFor(tile.model, id);
+                 this._syncTiles();
+             });
+             item.setOrnament(view === id
+@@ -1924,99 +1463,26 @@ class DockFolders extends GObject.Object {
+         menu.open();
+     }
+ 
+-    // ── Selecting and dragging items ────────────────────────────────────────
++    // ── Dragging files out ──────────────────────────────────────────────────
+     //
+-    // Control-click adds or removes an item, Shift-click selects up to it, as
+-    // in Filer; a plain click opens, and clears a selection. Dragging an item
+-    // that is selected drags the whole selection.
+-
+-    _orderedItems() {
+-        if (this._desktopUI?.panelActive)
+-            return this._desktopUI.orderedItems?.() ?? [];
+-        return this.openFolder?.items ?? [];
+-    }
+-
+-    selectClick(item) {
+-        const [, , modifiers] = global.get_pointer();
+-        const control = modifiers & Clutter.ModifierType.CONTROL_MASK;
+-        const shift = modifiers & Clutter.ModifierType.SHIFT_MASK;
+-        if (item.app || (!control && !shift)) {
+-            this.clearSelection();
+-            return false;
+-        }
+-        if (shift && this._selectionAnchor) {
+-            if (!control)
+-                this._selected.clear();
+-            for (const uri of FileDragModel.rangeBetween(this._orderedItems(),
+-                this._selectionAnchor, item))
+-                this._selected.add(uri);
+-        } else if (this._selected.has(item.uri)) {
+-            this._selected.delete(item.uri);
+-            this._selectionAnchor = item.uri;
+-        } else {
+-            this._selected.add(item.uri);
+-            this._selectionAnchor = item.uri;
+-        }
+-        this.syncSelection();
+-        return true;
+-    }
++    // Inside the panel a file can be dropped on a folder in it. Once the drag
++    // leaves the panel it steps aside, out of sight and of the pointer's way,
++    // so the drop lands on what is behind it. A drop outside closes a panel
++    // that hangs off the Dock; a cancelled drag brings it back as it was.
+ 
+-    clearSelection() {
+-        if (!this._selected.size && !this._selectionAnchor)
+-            return;
+-        this._selected.clear();
+-        this._selectionAnchor = null;
+-        this.syncSelection();
+-    }
+-
+-    syncSelection(actors = this._itemActors()) {
+-        for (const actor of actors) {
+-            if (actor.item && this._selected.has(actor.item.uri))
+-                actor.add_style_pseudo_class('selected');
+-            else
+-                actor.remove_style_pseudo_class('selected');
+-        }
++    fileDragBegan() {
++        this._fileDrag = {folder: this.openFolder, aside: false};
+     }
+ 
+-    _clickItem(item) {
+-        if (this.selectClick(item))
++    fileDragMoved(x, y) {
++        const drag = this._fileDrag;
++        if (!drag || drag.aside)
+             return;
+-        this._activate(item);
+-    }
+-
+-    _dragItems(item) {
+-        return FileDragModel.dragSet(item, this._orderedItems(), this._selected)
+-            .filter(i => !i.app);
+-    }
+-
+-    _dragPreview(item) {
+-        const face = new FileFace(item);
+-        const path = this.previewFor(item, 128);
+-        if (path)
+-            face.showThumbnail(path);
+-        return face;
+-    }
+-
+-    _hookItemDrag(actor, item) {
+-        if (item.app || !item.file?.get_path?.())
++        const [left, top] = this._surface.get_transformed_position();
++        const [width, height] = this._surface.get_transformed_size();
++        if (x >= left && y >= top && x < left + width && y < top + height)
+             return;
+-        FileDrag.attach(actor, {
+-            files: () => this._dragItems(item).map(i => i.file),
+-            kinds: () => this._dragItems(item).map(i => i.isDirectory
+-                ? 'inode/directory' : i.contentType),
+-            preview: () => this._dragItems(item).slice(0, 3).map(i => this._dragPreview(i)),
+-            began: drag => this._fileDragBegan(drag),
+-            ended: result => this._fileDragEnded(result),
+-        });
+-    }
+-
+-    // While files are dragged out the surface steps aside, invisible and
+-    // out of the pointer's way, so the drop lands on whatever is behind it.
+-    // A drop closes an attached surface; a cancelled drag brings it back as
+-    // it was, and a detached one always comes back.
+-    _fileDragBegan(drag) {
+-        this._fileDrag = {drag, detached: this.detached, folder: this.openFolder};
+-        this._itemMenu?.close();
++        drag.aside = true;
+         Shell.util_set_hidden_from_pick(this._surface, true);
+         this._surface.remove_all_transitions();
+         this._surface.ease({opacity: 0,
+@@ -2024,18 +1490,16 @@ class DockFolders extends GObject.Object {
+             mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+     }
+ 
+-    _fileDragEnded(result) {
+-        const state = this._fileDrag;
++    fileDragEnded(result) {
++        const drag = this._fileDrag;
+         this._fileDrag = null;
++        this._panel?.springOver(null);
++        if (!drag?.aside)
++            return;
+         Shell.util_set_hidden_from_pick(this._surface, false);
+-        if (!state || this.openFolder !== state.folder)
++        if (this.openFolder !== drag.folder)
+             return;
+-        const dropped = result !== Meta.DataDragResult.CANCELLED;
+-        if (dropped) {
+-            this.clearSelection();
+-            this.openFolder?.reload();
+-        }
+-        if (dropped && !state.detached) {
++        if (result !== Meta.DataDragResult.CANCELLED && !this.detached) {
+             this.close();
+             return;
+         }
+@@ -2044,82 +1508,20 @@ class DockFolders extends GObject.Object {
+             mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+     }
+ 
+-    // ── An item's own menu ──────────────────────────────────────────────────
+-    //
+-    // The four things a file manager's menu is for, in Filer's own words and
+-    // in Filer's own order. Nothing here deletes: Move to trash is the trash.
+-
+-    _hookItemMenu(actor, item) {
+-        actor.connect('popup-menu', () => this.openItemMenu(actor, item));
+-        actor.connect('button-press-event', (_a, event) => {
+-            if (event.get_button() !== Clutter.BUTTON_SECONDARY)
+-                return Clutter.EVENT_PROPAGATE;
+-            this.openItemMenu(actor, item);
+-            return Clutter.EVENT_STOP;
+-        });
+-    }
+-
+-    openItemMenu(actor, item) {
+-        this._itemMenu?.destroy();
+-        // Away from the dock's own edge, as every surface opened from the
+-        // shelf is, so a menu never covers the row it belongs to.
+-        const menu = new PopupMenu.PopupMenu(actor, 0.0, St.Side[this.edge.toUpperCase()]);
+-        menu.actor.add_style_class_name('app-menu');
+-        menu.actor.add_style_class_name('luma-dash-menu');
+-        const launch = () => global.create_app_launch_context(0, -1);
+-        menu.addAction(_('Open'), () => {
+-            this.close();
+-            Gio.AppInfo.launch_default_for_uri_async(item.uri, launch(), null, null);
+-        });
+-        // Open with: the applications that handle this kind, as the system
+-        // knows them. A kind nothing handles gets no row rather than an
+-        // empty one.
+-        const apps = item.isDirectory
+-            ? [] : Gio.AppInfo.get_all_for_type(item.contentType) ?? [];
+-        const others = apps.filter(app => app.should_show());
+-        if (others.length) {
+-            const submenu = new PopupMenu.PopupSubMenuMenuItem(_('Open with'));
+-            for (const app of others.slice(0, 6)) {
+-                submenu.menu.addAction(app.get_display_name(), () => {
+-                    this.close();
+-                    app.launch_uris_async([item.uri], launch(), null, null);
+-                });
+-            }
+-            menu.addMenuItem(submenu);
+-        }
+-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+-        menu.addAction(_('Reveal in Filer'), () => {
+-            this.close();
+-            Gio.DBus.session.call('org.freedesktop.FileManager1',
+-                '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1',
+-                'ShowItems', new GLib.Variant('(ass)', [[item.uri], '']),
+-                null, Gio.DBusCallFlags.NONE, -1, null).catch(error => {
+-                console.warn(`Luma dock folders: could not show ${item.uri} in Filer: ${error.message}`);
+-                Main.notifyError(_('Could not show the item in Filer'), error.message);
+-            });
+-        });
+-        menu.addAction(_('Move to Trash'), () => {
+-            item.file.trash_async(GLib.PRIORITY_DEFAULT, null, (file, result) => {
+-                try {
+-                    file.trash_finish(result);
+-                } catch (error) {
+-                    Main.notifyError(_('Could not move the item to the trash'), error.message);
+-                    return;
+-                }
+-                this.openFolder?.reload();
+-            });
+-        });
+-        Main.uiGroup.add_child(menu.actor);
+-        menu.actor.hide();
+-        this._menuManager ??= new PopupMenu.PopupMenuManager(this._shelf,
+-            {actionMode: Shell.ActionMode.NORMAL});
+-        this._menuManager.addMenu(menu);
+-        menu.connect('open-state-changed', (_m, open) => {
+-            if (!open)
+-                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => (menu.destroy(), GLib.SOURCE_REMOVE));
++    // A drag from elsewhere rests on a folder's tile: the folder opens, and the
++    // files can go into it or into a folder in it.
++    springOver(model) {
++        if (this._springId)
++            GLib.source_remove(this._springId);
++        this._springId = 0;
++        if (!model || this.openFolder === model)
++            return;
++        this._springId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SPRING_TIME, () => {
++            this._springId = 0;
++            this._sprung = model;
++            this.open(model, {quietly: true});
++            return GLib.SOURCE_REMOVE;
+         });
+-        this._itemMenu = menu;
+-        menu.open();
+     }
+ 
+     // ── Pinning ─────────────────────────────────────────────────────────────
+@@ -2157,6 +1559,13 @@ class DockFolders extends GObject.Object {
+     // While a folder is on its way, the rail is there to receive it even
+     // with nothing pinned yet.
+     setFolderDragActive(active) {
++        // What a drag opened, its end closes.
++        if (!active) {
++            this.springOver(null);
++            if (this._sprung && this._sprung === this.openFolder && !this.detached)
++                this.close();
++            this._sprung = null;
++        }
+         if (this._folderDrag === active)
+             return;
+         this._folderDrag = active;
+@@ -2204,17 +1613,17 @@ class DockFolders extends GObject.Object {
+             GLib.source_remove(this._placeLater);
+         this._placeLater = 0;
+         this._shelf?.disconnectObject?.(this);
+-        this._cancelThumbnails();
++        this.springOver(null);
+         this._endHeaderDrag();
+         Main.xdndHandler?.disconnectObject(this);
+         this._popGrab();
+         this._menu?.destroy();
+-        this._itemMenu?.destroy();
+         for (const model of this._models.values())
+             model.destroy();
+         this._models.clear();
+-        this._surface?.destroy();
+-        this._surface = null;
++        this._panel?.destroy();
++        this._applications?.destroy();
++        this._panel = this._applications = this._surface = null;
+         this.rail?.destroy();
+         this.divider?.destroy();
+     }
+diff --git a/js/ui/lumaFileDrag.js b/js/ui/lumaFileDrag.js
+index ce7c11d..d02b77f 100644
+--- a/js/ui/lumaFileDrag.js
++++ b/js/ui/lumaFileDrag.js
+@@ -311,6 +311,7 @@ export class FileDrag {
+ 
+     _motion(x, y) {
+         this._preview?.moveTo(x, y);
++        this.onMoved?.(x, y);
+         if (this._drag?.over_client) {
+             this._preview?.setRefused(false);
+             return Action.NONE;
+@@ -371,7 +372,9 @@ export class FileDrag {
+ //   source.files(): Gio.File[] (the selection when the actor is in one)
+ //   source.kinds?(): content types, same order
+ //   source.preview?(): actors for the drag image, one per file shown
+-//   source.began?(drag), source.ended?(result): step aside, come back
++//   source.began?(drag), source.moved?(x, y), source.ended?(result): step
++//     aside, come back
++//   source.held?(): a finger rested on the actor and went up again
+ //
+ // It watches the stage after a press rather than grabbing, so a press always
+ // reaches what it landed on; nothing is taken until the gesture is a drag.
+@@ -406,6 +409,7 @@ export function attach(actor, source) {
+         if (!drag.begin(event))
+             return false;
+         drag.onEnded = result => source.ended?.(result, drag);
++        drag.onMoved = (x, y) => source.moved?.(x, y);
+         source.began?.(drag);
+         return true;
+     };
+@@ -431,6 +435,8 @@ export function attach(actor, source) {
+                     type === Clutter.EventType.TOUCH_CANCEL) {
+                     const lifted = armed.lifted;
+                     disarm();
++                    if (lifted && type === Clutter.EventType.TOUCH_END)
++                        source.held?.();
+                     // A long press that never moved was not a tap either.
+                     return lifted ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+                 }
+diff --git a/js/ui/lumaSurfaceMaterials.js b/js/ui/lumaSurfaceMaterials.js
+index b0a2c78..de3cc37 100644
+--- a/js/ui/lumaSurfaceMaterials.js
++++ b/js/ui/lumaSurfaceMaterials.js
+@@ -186,6 +186,10 @@ export function resolveTreatment({
+     return chosen;
+ }
+ 
++// The other keys of these schemas say nothing about how a surface looks.
++const APPEARANCE_KEYS = new Set(['surface-treatment', 'reduce-transparency', 'backdrop-blur',
++    'color-scheme', 'high-contrast']);
++
+ class SurfaceMaterialController {
+     constructor() {
+         this._bindings = new Set();
+@@ -202,7 +206,10 @@ class SurfaceMaterialController {
+ 
+         for (const settings of [this._surfaceSettings,
+             this._interfaceSettings, this._a11ySettings]) {
+-            settings?.connect('changed', () => this._sync());
++            settings?.connect('changed', (_settings, key) => {
++                if (APPEARANCE_KEYS.has(key))
++                    this._sync();
++            });
+         }
+         this._sync();
+     }
+@@ -402,7 +409,9 @@ class SurfaceMaterialBinding {
+             (!this._ownerActor || this._actor.get_parent() === this._ownerActor);
+         // A floating material belongs to the fill's family: a host painting a dark
+         // fill in light mode (setClassTreatment) still floats it.
+-        const floating = enabled && this._floatingRecipe && !LIGHT_FAMILY.has(classTreatment);
++        // `light` says that its light fill lets the blur through as well.
++        const floating = enabled && this._floatingRecipe &&
++            (this._floatingRecipe.light || !LIGHT_FAMILY.has(classTreatment));
+         const allowed = this._controller._hardwareAccelerated() &&
+             !this._controller._surfaceSettings?.get_boolean('reduce-transparency') &&
+             !this._controller._a11ySettings?.get_boolean('high-contrast');
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 3795a95..d4df4bf 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -1067,6 +1067,9 @@ export const Shelf = GObject.registerClass({
+     }
+ 
+     _settingsChanged(key) {
++        // What a folder on the dock remembers changes nothing about the shelf.
++        if (['dock-folders-views', 'dock-folders-seen', 'dock-folders-detached'].includes(key))
++            return;
+         // Dash settings' Position moves the dock's edge. Once islands are
+         // arranged, it carries every group on the dock's edge to the new one,
+         // keeping where along the edge each sits.
+diff --git a/js/ui/xdndHandler.js b/js/ui/xdndHandler.js
+index 35ba152..aecbfb3 100644
+--- a/js/ui/xdndHandler.js
++++ b/js/ui/xdndHandler.js
+@@ -166,17 +166,15 @@ export class XdndHandler extends Signals.EventEmitter {
+                 !type.includes('/')))
+             return '';
+ 
+-        // Two kinds, and never a mixture. All regular files is the original
+-        // one: drop them on an app's tile to open them. All folders is the
+-        // other: drop them on the dock to pin them. Something of each is
+-        // neither, because the drop would have to guess.
++        // All regular files: drop them on an app's tile to open them. All
++        // folders: drop them on the dock to pin them. Something of each goes
++        // into a folder and nowhere else, because any other drop would have
++        // to guess.
+         const folders = files.every(([, type]) => type === 'inode/directory');
+-        const regular = files.every(([, type]) => type !== 'inode/directory');
+-        if (!folders && !regular)
+-            return '';
++        const mixed = !folders && files.some(([, type]) => type === 'inode/directory');
+ 
+         const token = GLib.uuid_string_random();
+-        this._fileDrag = {sender, token, files, target: null, folders,
++        this._fileDrag = {sender, token, files, target: null, folders, mixed,
+             installable: false, externalEnded: false, sourceEnded: false};
+         this._checkInstallable(this._fileDrag);
+         this.emit('file-drag-begin', folders);
+@@ -249,10 +247,15 @@ export class XdndHandler extends Signals.EventEmitter {
+             const directory = actor._delegate?.getFileDropDirectory?.();
+             if (directory) {
+                 const inert = drag.files.every(([uri]) =>
+-                    Gio.File.new_for_uri(uri).get_parent()?.equal(directory));
++                    Gio.File.new_for_uri(uri).get_parent()?.equal(directory)) ||
++                    drag.files.some(([uri]) => Gio.File.new_for_uri(uri).equal(directory));
+                 target = {actor, directory, inert};
+                 break;
+             }
++            if (drag.mixed) {
++                actor = actor.get_parent();
++                continue;
++            }
+             // Applications has Valet install application files. Any other
+             // file ends here too: nothing beneath may open or pin it instead.
+             if (!drag.folders && actor._delegate?.takesApplicationFiles?.()) {
+@@ -280,8 +283,10 @@ export class XdndHandler extends Signals.EventEmitter {
+         if (drag.target) {
+             drag.target.actor.disconnect(drag.target.destroyId);
+             drag.target.actor.remove_style_pseudo_class('drop');
++            drag.target.actor._delegate?.fileDragHover?.(false);
+         }
+         drag.target = target;
++        target?.actor._delegate?.fileDragHover?.(true);
+         if (target && !target.inert) {
+             target.destroyId = target.actor.connect('destroy', () => {
+                 drag.target = null;
+@@ -305,6 +310,7 @@ export class XdndHandler extends Signals.EventEmitter {
+         if (drag.target) {
+             drag.target.actor.disconnect(drag.target.destroyId);
+             drag.target.actor.remove_style_pseudo_class('drop');
++            drag.target.actor._delegate?.fileDragHover?.(false);
+         }
+         this.emit('file-drag-end');
+         this.emit('drag-end');

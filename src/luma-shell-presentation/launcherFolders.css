@@ -21,56 +21,96 @@
 .lumaui-launcher-button:drop .lumaui-launcher-drop { border: 3px solid rgb(128, 168, 210); background-color: rgba(128, 168, 210, 0.20); }
 .lumaui-launcher-button:focus { border: 2px solid rgba(255,255,255,.7); }
 .lumaui-launcher-divider { background-color: rgba(255,255,255,.08); margin: 0 3px; }
-.lumaui-folder-panel .luma-dockf-surface { background-color: rgba(32,33,36,.65); border: 1px solid rgba(255,255,255,.06); border-radius: 24px; padding: 14px; box-shadow: 0 8px 24px -4px rgba(0,0,0,.4); }
-.lumaui-folder-panel .luma-dockf-name { font-size: 14px; font-weight: 650; }
-.lumaui-folder-panel .luma-dockf-meta { font-size: 11.5px; color: rgba(255,255,255,.50); }
-.lumaui-folder-sort { padding: 0 10px; height: 30px; background-color: rgba(0,0,0,.26); border: 1px solid rgba(0,0,0,.42); border-radius: 10px; color: #e7e9e8; font-size: 12.5px; }
-/* The shared LumaUI small button recipe, expressed for Shell's St renderer. */
-.lumaui-folder-panel .luma-dockf-act.lumaui-folder-open {
-    background-color: rgba(242,243,245,.08); color: #f2f3f5;
-    border: 1px solid rgba(255,255,255,.08); border-radius: 10px;
-    box-shadow: none; font-size: 13px; font-weight: 700;
-}
-.lumaui-folder-open StBoxLayout { spacing: 7px; }
-.lumaui-folder-panel .luma-dockf-act.lumaui-folder-open:hover { background-color: rgba(255,255,255,.12); }
-.lumaui-folder-panel .luma-dockf-act.lumaui-folder-open:active { background-color: rgba(255,255,255,.108); }
-.lumaui-folder-panel .luma-dockf-act.lumaui-folder-open:focus { border-color: rgba(255,255,255,.40); }
+/* ── A folder opened from the Dock (folderPanel.js) ──
+ * The tile's sizes and colours are config/shared/design-tokens.json, "files". */
+.lumaui-folder-surface { padding: 14px 3px 14px 14px; border-radius: 24px; color: #e7e9e8; background-color: rgba(32,33,36,.74);
+  border: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px -4px rgba(0,0,0,.4); }
+.lumaui-folder-surface:rtl { padding: 14px 14px 14px 3px; }
+.lumaui-folder-surface.lumaui-floating-reduced { background-color: #202124; }
+.lumaui-folder-surface.luma-surface-light, .lumaui-folder-surface.luma-surface-glass { color: #191d22; background-color: rgba(241,242,245,.86);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 8px 24px -4px rgba(0,0,0,.4); }
+.lumaui-folder-surface.luma-surface-light.lumaui-floating-reduced, .lumaui-folder-surface.luma-surface-glass.lumaui-floating-reduced { background-color: #f1f2f5; }
+.lumaui-folder-panel:drop .lumaui-folder-surface { box-shadow: inset 0 0 0 2px #80bfff, 0 8px 24px -4px rgba(0,0,0,.4); }
+.lumaui-folder-panel.luma-surface-light:drop .lumaui-folder-surface { box-shadow: inset 0 0 0 2px #2a6ebe, 0 8px 24px -4px rgba(0,0,0,.4); }
+.lumaui-folder-notch { background-color: rgba(32,33,36,.90); border-radius: 2px; }
+.luma-surface-light .lumaui-folder-notch, .luma-surface-glass .lumaui-folder-notch { background-color: #eceef2; }
+.lumaui-folder-head { height: 30px; padding: 0 0 12px 6px; margin-right: 11px; spacing: 6px; }
+.lumaui-folder-line { height: 1px; margin: 0 11px 10px 0; background-color: rgba(255,255,255,.1); }
+.lumaui-folder-head:rtl { padding: 0 6px 12px 0; margin: 0 0 0 11px; }
+.lumaui-folder-line:rtl { margin: 0 0 10px 11px; }
+.lumaui-folder-scroll StScrollBar { min-width: 5px; }
+.lumaui-folder-scroll StScrollBar > .vhandle { border: 0; border-radius: 3px; background-color: rgba(231,233,232,.28); }
+.lumaui-folder-scroll StScrollBar > .vhandle:hover { background-color: rgba(231,233,232,.5); }
+.lumaui-folder-name { font-size: 14px; font-weight: 650; }
+.lumaui-folder-meta, .lumaui-folder-news { font-size: 11.5px; font-weight: 450; font-feature-settings: "tnum"; color: rgba(231,233,232,.55); }
+.lumaui-folder-news { font-weight: 650; color: #80bfff; }
+.lumaui-folder-tool { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9px; background-color: transparent; color: rgba(231,233,232,.72); }
+.lumaui-folder-tool:hover { background-color: rgba(255,255,255,.07); }
+.lumaui-folder-tool:checked { background-color: rgba(255,255,255,.14); color: #e7e9e8; }
+.lumaui-folder-tool:focus, .lumaui-folder-sort:focus, .lumaui-folder-open:focus { box-shadow: inset 0 0 0 2px #80bfff; }
+.lumaui-folder-sort { height: 28px; padding: 0 9px 0 11px; border-radius: 10px; border: 1px solid rgba(0,0,0,.42); background-color: rgba(0,0,0,.26);
+  font-size: 12.5px; font-weight: 550; color: #e7e9e8; }
+.lumaui-folder-sort:hover { background-color: rgba(0,0,0,.34); }
+.lumaui-folder-sort-label { spacing: 8px; }
+.lumaui-folder-sort StIcon { color: rgba(231,233,232,.55); }
+.lumaui-folder-open { height: 28px; margin-left: 4px; padding: 0 11px 0 7px; border-radius: 10px; border: 1px solid rgba(255,255,255,.06);
+  background-color: rgba(255,255,255,.1); box-shadow: 0 1px 2px rgba(0,0,0,.35); font-size: 12.5px; font-weight: 550; color: #e7e9e8; }
+.lumaui-folder-open:hover { background-color: rgba(255,255,255,.14); }
+.lumaui-folder-open:active { background-color: rgba(255,255,255,.08); }
+.lumaui-folder-open-label { spacing: 7px; }
+.lumaui-folder-arrow { padding: 0; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; background-color: #2a2c30; color: #e7e9e8;
+  box-shadow: 0 4px 10px -2px rgba(0,0,0,.4); }
+.lumaui-folder-arrow:hover { background-color: #34363b; }
 .lumaui-folder-empty { spacing: 6px; }
-.lumaui-folder-empty-icon { color: rgba(242,243,245,.36); margin-bottom: 2px; }
-.lumaui-folder-empty-title { font-size: 14px; font-weight: 650; color: rgba(242,243,245,.86); }
-.lumaui-folder-empty-description { font-size: 12px; color: rgba(242,243,245,.50); }
-.lumaui-file-card, .lumaui-file-card:hover, .lumaui-file-card:active { padding: 0; border: 0; background-color: transparent; border-radius: 8px; box-shadow: none; }
-.lumaui-file-card:focus { box-shadow: inset 0 0 0 2px rgba(255,255,255,.45); }
-.lumaui-file-card > StBoxLayout { spacing: 6px; }
-.lumaui-file-name { font-size: 12px; font-weight: 550; color: rgba(255,255,255,.84); }
-.lumaui-file-card:hover .lumaui-file-name { color: white; }
-.lumaui-file-card:selected { background-color: rgba(128,191,255,.16); box-shadow: inset 0 0 0 2px rgba(128,191,255,.70); }
-.lumaui-file-card:selected .lumaui-file-name { color: white; }
-.lumaui-file-card:lifted { background-color: rgba(255,255,255,.10); }
-.lumaui-folder-panel.luma-surface-light .lumaui-file-card:selected { background-color: rgba(42,110,190,.12); box-shadow: inset 0 0 0 2px rgba(42,110,190,.60); }
-.lumaui-folder-panel.luma-surface-light .lumaui-file-card:selected .lumaui-file-name { color: #191d22; }
-.lumaui-file-meta { font-size: 11px; color: rgba(255,255,255,.46); }
-.lumaui-file-face { background-color: transparent; }
-.lumaui-face-picture { background-color: rgba(255,255,255,.08); border-radius: 8px; }
-.lumaui-file-face.miniature .lumaui-face-picture { border: 1.5px solid #f4f3ef; border-radius: 2px; }
-.lumaui-face-media { background-color: rgba(0,0,0,.5); border-radius: 5px; padding: 3px; color: white; }
-.lumaui-face-count { font-size: 10px; font-weight: 650; color: white; padding: 0 6px 6px 0; }
-.lumaui-folder-arrow { width: 30px; height: 44px; border-radius: 12px; background-color: rgba(32,33,36,.65); border: 1px solid rgba(255,255,255,.06); color: rgba(255,255,255,.8); }
-.lumaui-folder-arrow:hover { border-color: rgba(255,255,255,.16); background-color: rgba(38,39,42,.68); }
-.lumaui-folder-notch { background-color: rgba(32,33,36,.65); border-radius: 2px; }
+.lumaui-folder-empty-icon { color: rgba(231,233,232,.36); margin-bottom: 2px; }
+.lumaui-folder-empty-title { font-size: 14px; font-weight: 650; color: rgba(231,233,232,.86); }
+.lumaui-folder-empty-text { font-size: 12px; color: rgba(231,233,232,.55); }
+.lumaui-file-tile { padding: 0; border: 0; border-radius: 10px; background-color: transparent; box-shadow: none; }
+.lumaui-file-tile:hover, .lumaui-file-tile:lifted { background-color: rgba(255,255,255,.07); }
+.lumaui-file-tile:selected { background-color: rgba(255,255,255,.14); }
+.lumaui-file-tile:cursor { box-shadow: inset 0 0 0 2px #80bfff; }
+.lumaui-file-tile:drop { background-color: rgba(128,191,255,.18); box-shadow: inset 0 0 0 2px #80bfff; }
+.lumaui-file-name { font-size: 13px; text-align: center; font-weight: 500; color: #e7e9e8; }
+.lumaui-file-caption { font-size: 11.5px; text-align: center; font-weight: 450; font-feature-settings: "tnum"; color: rgba(231,233,232,.55); }
+.lumaui-file-picture { border-radius: 7px; background-color: rgba(127,127,127,.02); box-shadow: 0 2px 6px -2px rgba(0,0,0,.35); }
+.lumaui-file-picture.page { border-radius: 4px; }
+.lumaui-file-picture.miniature { border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,.85), 0 1px 2px rgba(0,0,0,.4); }
+.lumaui-file-play { border-radius: 14px; background-color: rgba(0,0,0,.5); color: white; }
+.lumaui-file-download { border-radius: 13px; border: 2px solid #1f2a45; background-color: #80bfff; color: #0d1a2b; }
+.lumaui-file-rename { height: 20px; min-height: 20px; padding: 0 2px; border: 0; border-radius: 6px; background-color: #25282d; color: #e7e9e8;
+  font-size: 13px; font-weight: 500; box-shadow: 0 0 0 2px #80bfff; selection-background-color: #2f6db3; selected-color: white; }
+.lumaui-file-menu .popup-menu-content { min-width: 224px; padding: 6px; }
+.lumaui-file-menu-key { font-size: 12px; font-weight: 450; color: rgba(231,233,232,.55); }
+.luma-surface-light .lumaui-folder-line, .luma-surface-glass .lumaui-folder-line { background-color: rgba(25,29,34,.1); }
+.luma-surface-light .lumaui-folder-scroll .vhandle, .luma-surface-glass .lumaui-folder-scroll .vhandle { background-color: rgba(25,29,34,.28); }
+.luma-surface-light .lumaui-folder-meta, .luma-surface-glass .lumaui-folder-meta { color: rgba(25,29,34,.60); }
+.luma-surface-light .lumaui-folder-news, .luma-surface-glass .lumaui-folder-news { color: #2a6ebe; }
+.luma-surface-light .lumaui-folder-tool, .luma-surface-glass .lumaui-folder-tool { color: rgba(25,29,34,.74); }
+.luma-surface-light .lumaui-folder-tool:hover, .luma-surface-glass .lumaui-folder-tool:hover { background-color: rgba(25,29,34,.055); }
+.luma-surface-light .lumaui-folder-tool:checked, .luma-surface-glass .lumaui-folder-tool:checked { background-color: rgba(25,29,34,.11); color: #191d22; }
+.luma-surface-light .lumaui-folder-sort, .luma-surface-glass .lumaui-folder-sort { background-color: rgba(25,29,34,.06); border-color: rgba(25,29,34,.1); color: #191d22; }
+.luma-surface-light .lumaui-folder-sort StIcon, .luma-surface-glass .lumaui-folder-sort StIcon { color: rgba(25,29,34,.60); }
+.luma-surface-light .lumaui-folder-open, .luma-surface-glass .lumaui-folder-open { background-color: white; border-color: rgba(25,29,34,.10); color: #191d22; box-shadow: 0 1px 2px rgba(25,29,34,.12); }
+.luma-surface-light .lumaui-folder-open:hover, .luma-surface-glass .lumaui-folder-open:hover { background-color: #f8f9fa; }
+.luma-surface-light .lumaui-folder-tool:focus, .luma-surface-light .lumaui-folder-sort:focus, .luma-surface-light .lumaui-folder-open:focus { box-shadow: inset 0 0 0 2px #2a6ebe; }
+.luma-surface-light .lumaui-folder-arrow, .luma-surface-glass .lumaui-folder-arrow { background-color: #fbfbfc; border-color: rgba(25,29,34,.08); color: #191d22; }
+.luma-surface-light .lumaui-folder-arrow:hover, .luma-surface-glass .lumaui-folder-arrow:hover { background-color: white; }
+.luma-surface-light .lumaui-folder-empty-icon, .luma-surface-glass .lumaui-folder-empty-icon { color: rgba(25,29,34,.36); }
+.luma-surface-light .lumaui-folder-empty-title, .luma-surface-glass .lumaui-folder-empty-title { color: rgba(25,29,34,.86); }
+.luma-surface-light .lumaui-folder-empty-text, .luma-surface-glass .lumaui-folder-empty-text { color: rgba(25,29,34,.60); }
+.luma-surface-light .lumaui-file-tile:hover, .luma-surface-glass .lumaui-file-tile:hover { background-color: rgba(25,29,34,.055); }
+.luma-surface-light .lumaui-file-tile:selected, .luma-surface-glass .lumaui-file-tile:selected { background-color: rgba(25,29,34,.11); }
+.luma-surface-light .lumaui-file-tile:cursor, .luma-surface-glass .lumaui-file-tile:cursor { box-shadow: inset 0 0 0 2px #2a6ebe; }
+.luma-surface-light .lumaui-file-tile:drop, .luma-surface-glass .lumaui-file-tile:drop { background-color: rgba(42,110,190,.12); box-shadow: inset 0 0 0 2px #2a6ebe; }
+.luma-surface-light .lumaui-file-name, .luma-surface-glass .lumaui-file-name { color: #191d22; }
+.luma-surface-light .lumaui-file-caption, .luma-surface-glass .lumaui-file-caption { color: rgba(25,29,34,.60); }
+.luma-surface-light .lumaui-file-download, .luma-surface-glass .lumaui-file-download { border-color: white; background-color: #2a6ebe; color: white; }
+.luma-surface-light .lumaui-file-rename, .luma-surface-glass .lumaui-file-rename { background-color: white; color: #191d22; box-shadow: 0 0 0 2px #2a6ebe; }
 .lumaui-folder-stack-back { border-radius: 10px; box-shadow: 0 2px 3px rgba(0,0,0,.30); }
 .lumaui-folder-stack-pocket { border-radius: 5px 5px 10px 10px; box-shadow: 0 -2px 5px rgba(0,0,0,.28); }
 .lumaui-folder-stack-symbol { color: rgba(255,255,255,.95); }
-.lumaui-folder-panel .luma-dockf-head { padding: 0 0 12px 4px; spacing: 6px; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 12px; }
-.lumaui-folder-panel .luma-dockf-surface.luma-surface-dark,
-.lumaui-folder-panel .luma-dockf-surface.luma-surface-frost { background-color: rgba(32,33,36,.65); }
-.lumaui-folder-sort StBoxLayout { spacing: 8px; }
 .lumaui-drawer-backdrop.lumaui-floating-material.luma-surface-dark,
 .lumaui-drawer-backdrop.lumaui-floating-material.luma-surface-frost { background-color: rgba(14,15,18,.38); }
 .lumaui-drawer-backdrop.lumaui-floating-material.lumaui-floating-reduced { background-color: #15171c; }
-.lumaui-folder-panel .luma-dockf-surface.lumaui-floating-reduced { background-color: #202124; }
-.lumaui-folder-panel.luma-surface-light .luma-dockf-surface { background-color: #f1f2f3; color: #191d22; }
-.lumaui-folder-panel.luma-surface-light .lumaui-file-name { color: rgba(25,29,34,.85); }
-.lumaui-folder-panel.luma-surface-light .lumaui-file-meta { color: rgba(25,29,34,.60); }
 
 .lumaui-drawer-search:focus { box-shadow: none; border-color: rgba(255,255,255,.30); }
