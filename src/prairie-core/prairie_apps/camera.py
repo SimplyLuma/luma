@@ -63,6 +63,8 @@ from .photos_backend import PhotoLibrary, PhotoRecord, default_database_path
 # compromise; requesting the maximum sensor resolution for the viewfinder is much
 # slower and is not how Android CameraX or AVFoundation structure preview.
 STILL_SETTLE_FRAMES = 24
+STILL_CAPTURE_TIMEOUT_SECONDS = 8
+STILL_CAPTURE_MAX_RETRIES = 2
 APPLICATION_ID = "org.projectluma.Camera"
 # The scratch-preview launcher overrides APP_ID after importing this module.
 # Keep the production identity stable for icons and normal launches.
@@ -159,6 +161,7 @@ class CameraWindow(AppWindow):
         self._capture_release_count = 0
         self._capture_sample_received = False
         self._capture_retry_count = 0
+        self._capture_retry_source = 0
         self._devices = ()
         self._timer_source = 0
         self._last_capture_path: Path | None = None
@@ -706,13 +709,19 @@ class CameraWindow(AppWindow):
         self._set_if_supported(source, "af-mode", 2)
         if device.preview_saturation is not None:
             self._set_if_supported(source, "saturation", device.preview_saturation)
+        raw_pixel_format = (
+            "format=BGRx," if device.stream_format == "video/x-raw" else ""
+        )
         requested_caps = (
-            f"{device.stream_format},"
+            f"{device.stream_format},{raw_pixel_format}"
             f"width={device.preview_width},height={device.preview_height},"
             "framerate=30/1"
         )
         if device.managed_stream:
-            requested_caps = f"{device.stream_format},width={device.preview_width},height={device.preview_height}"
+            requested_caps = (
+                f"{device.stream_format},{raw_pixel_format}"
+                f"width={device.preview_width},height={device.preview_height}"
+            )
         source_caps.set_property("caps", Gst.Caps.from_string(requested_caps))
         rate.set_property("drop-only", True)
         self._set_if_supported(rate, "max-rate", device.viewfinder_framerate)
@@ -721,12 +730,15 @@ class CameraWindow(AppWindow):
         # physical FP6 benchmarks keep it within the interactive budget.
         scale.set_property("method", 1)
         viewfinder_caps = (
-            "video/x-raw,"
+            f"video/x-raw,{raw_pixel_format}"
             f"width={device.viewfinder_width},height={device.viewfinder_height},"
             f"framerate={device.viewfinder_framerate}/1"
         )
         if device.managed_stream:
-            viewfinder_caps = f"video/x-raw,width={device.viewfinder_width},height={device.viewfinder_height}"
+            viewfinder_caps = (
+                f"video/x-raw,{raw_pixel_format}"
+                f"width={device.viewfinder_width},height={device.viewfinder_height}"
+            )
         preview_caps.set_property("caps", Gst.Caps.from_string(viewfinder_caps))
         # PipeWire delivers frames in raw sensor orientation (rotation is
         # metadata only). Apply the mount rotation transform on the managed
@@ -855,7 +867,13 @@ class CameraWindow(AppWindow):
         ):
             self._start_camera(self.state.source)
 
+    def _cancel_capture_retry(self) -> None:
+        if self._capture_retry_source:
+            GLib.source_remove(self._capture_retry_source)
+            self._capture_retry_source = 0
+
     def _cancel_background_capture(self) -> None:
+        self._cancel_capture_retry()
         self._source_picker.set_sensitive(True)
         self._settings_button.set_sensitive(True)
         if hasattr(self, "_zoom_picker"):
@@ -1007,6 +1025,7 @@ class CameraWindow(AppWindow):
             f"{self._capture_focus_position}",
             flush=True,
         )
+        self._cancel_capture_retry()
         self._capture_retry_count = 0
         self._capture_button.set_sensitive(False)
         self._switch_button.set_sensitive(False)
@@ -1103,10 +1122,13 @@ class CameraWindow(AppWindow):
                 "lens-position",
                 self._capture_focus_position,
             )
+        raw_pixel_format = (
+            "format=BGRx," if device.stream_format == "video/x-raw" else ""
+        )
         caps.set_property(
             "caps",
             Gst.Caps.from_string(
-                f"{device.stream_format},"
+                f"{device.stream_format},{raw_pixel_format}"
                 f"width={device.still_width},height={device.still_height}"
             ),
         )
@@ -1114,7 +1136,7 @@ class CameraWindow(AppWindow):
         self._configure_crop(crop, device.still_width, device.still_height, aspect)
         capture_width, capture_height = output_dimensions(device.still_width, device.still_height, aspect)
         output_caps.set_property("caps", Gst.Caps.from_string(
-            f"video/x-raw,width={capture_width},height={capture_height}"))
+            f"video/x-raw,{raw_pixel_format}width={capture_width},height={capture_height}"))
         valve.set_property("drop", True)
         # PipeWire delivers frames in raw sensor orientation (rotation is
         # metadata only). Apply the mount rotation transform on the managed
@@ -1179,19 +1201,35 @@ class CameraWindow(AppWindow):
         self._capture_sample_received = False
         result = pipeline.set_state(Gst.State.PLAYING)
         if result is Gst.StateChangeReturn.FAILURE:
-            if self._capture_retry_count < 1:
-                self._capture_retry_count += 1
-                print(
-                    "Prairie Camera still-capture start failed; "
-                    "retrying after CAMSS settle delay",
-                    flush=True,
-                )
-                self._teardown_failed_capture(pipeline)
-                GLib.timeout_add(1500, self._retry_still_capture)
-                return
-            self._finish_capture("The high-resolution camera could not start.")
+            self._handle_failed_capture(
+                pipeline,
+                "start failed",
+                "The high-resolution camera could not start.",
+            )
             return
-        GLib.timeout_add_seconds(20, self._on_capture_timeout, pipeline)
+        GLib.timeout_add_seconds(
+            STILL_CAPTURE_TIMEOUT_SECONDS, self._on_capture_timeout, pipeline
+        )
+
+    def _handle_failed_capture(
+        self, pipeline: Gst.Pipeline, reason: str, final_message: str
+    ) -> None:
+        if pipeline is not self._capture_pipeline:
+            return
+        if self._capture_retry_count >= STILL_CAPTURE_MAX_RETRIES:
+            self._finish_capture(final_message)
+            return
+        self._capture_retry_count += 1
+        print(
+            f"Prairie Camera still-capture {reason}; "
+            f"retry {self._capture_retry_count}/{STILL_CAPTURE_MAX_RETRIES} "
+            "after CAMSS settle delay",
+            flush=True,
+        )
+        self._teardown_failed_capture(pipeline)
+        self._capture_retry_source = GLib.timeout_add(
+            1500, self._retry_still_capture
+        )
 
     def _teardown_failed_capture(self, pipeline: Gst.Pipeline) -> None:
         """Release a failed still pipeline without resuming the preview."""
@@ -1205,6 +1243,7 @@ class CameraWindow(AppWindow):
         gc.collect()
 
     def _retry_still_capture(self) -> bool:
+        self._capture_retry_source = 0
         if self._capture_device is not None and self._capture_pipeline is None:
             self._start_still_capture()
         return GLib.SOURCE_REMOVE
@@ -1311,23 +1350,22 @@ class CameraWindow(AppWindow):
             # A not-negotiated error means the PipeWire/media-controller
             # link setup failed (EBUSY from the CAMSS driver while the
             # previous preview session's links are still being released).
-            # Retry once after a longer settle delay before giving up.
-            if (
-                self._capture_retry_count < 1
-                and "not-negotiated" in (debug or "")
-            ):
-                self._capture_retry_count += 1
-                self._teardown_failed_capture(pipeline)
-                GLib.timeout_add(1500, self._retry_still_capture)
+            if "not-negotiated" in (debug or ""):
+                self._handle_failed_capture(
+                    pipeline, "negotiation failed", error.message
+                )
                 return
             self._finish_capture(error.message)
 
     def _on_capture_timeout(self, pipeline: Gst.Pipeline) -> bool:
         if pipeline is self._capture_pipeline and not self._capture_sample_received:
-            self._finish_capture("The high-resolution capture timed out.")
+            self._handle_failed_capture(
+                pipeline, "timed out", "The high-resolution capture timed out."
+            )
         return GLib.SOURCE_REMOVE
 
     def _finish_capture(self, message: str) -> None:
+        self._cancel_capture_retry()
         print(f"Prairie Camera capture result: {message}", flush=True)
         pipeline = self._capture_pipeline
         if self._capture_bus is not None:
@@ -1437,6 +1475,7 @@ class CameraWindow(AppWindow):
             self._stop_video()
             return True
         self._closed = True
+        self._cancel_capture_retry()
         self._request_camera_access = None
         if hasattr(self, "_surface"):
             self._surface.dispose()
