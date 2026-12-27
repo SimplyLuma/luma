@@ -189,8 +189,9 @@ def packages(tree: Tree) -> dict[str, Package]:
     - each build group (config/os/desktop-build-groups.json) with a spec;
     - luma-developer-platform (src/luma-platform/);
     - every other packaging/rpm spec: the spec, the scripts/packages/build-*.sh
-      that name it and the src/ and patches/ folders those scripts copy, unless
-      a package above owns the folder.
+      that name it, the src/ and patches/ folders those scripts copy, unless a
+      package above owns the folder, and the assets/, config/, scripts/boot/ and
+      website/ files they copy.
     """
     found: dict[str, Package] = {}
     groups = json.loads(tree.read('config/os/desktop-build-groups.json') or '{"groups": {}}')['groups']
@@ -237,6 +238,10 @@ def packages(tree: Tree) -> dict[str, Package]:
                     if folder not in owned and folder not in paths and \
                             not (folder.startswith('patches/') and tree.read(folder + '0000-luma-fedora-spec.patch')):
                         paths.append(folder)
+                # Single files it copies in: luma-boot-theme's helpers are in config/boot. The pins are no source.
+                paths += [file for file in re.findall(r'\$\{?repo_root\}?/((?:assets|config|scripts/boot|website)/'
+                                                      r'[A-Za-z0-9._+/-]+)', body)
+                          if not file.startswith('config/desktop/') and file not in paths]
         package = _spec_package(tree, spec, paths)
         if package:
             found.setdefault(package.name, package)
