@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; it remembers a checked signature, which only happens outside the sandbox; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "71ff1ad703691ca64b7842eae225fd0457fb3a3ff0eefd44c17ddc903d017cc1"
+        "source_sha256": "60ecf5223f2dceca28044d71aa330747460ca59c906a0998528e0bf29f81ec89"
       }
     },
     "org.projectluma.Imager": {

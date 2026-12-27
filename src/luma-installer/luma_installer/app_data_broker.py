@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import threading
 import gi
 gi.require_version('Gio', '2.0')
 from gi.repository import Gio, GLib
 import json
-from .app_data_migration import CHOICES, PATHS, MigrationError, ReviewRequired, migrate, review
+from .app_data_migration import CHOICES, PATHS, MigrationError, ReviewRequired, completed, flush, migrate, review
 from . import library_access
 from .native_app_roles import APPS
 
@@ -19,6 +20,7 @@ BUS = 'org.projectluma.AppData1'
 OBJECT = '/org/projectluma/AppData1'
 XML = '''<node><interface name="org.projectluma.AppData1">
 <method name="Prepare"><arg name="result" type="s" direction="out"/></method>
+<method name="Settled"><arg name="settled" type="b" direction="out"/></method>
 <method name="Cancel"/>
 <method name="Review"><arg name="app_id" type="s" direction="in"/><arg name="review" type="s" direction="out"/></method>
 <method name="Resolve"><arg name="app_id" type="s" direction="in"/><arg name="choice" type="s" direction="in"/><arg name="result" type="s" direction="out"/></method>
@@ -418,6 +420,14 @@ class Broker:
             return
         if method in ('Review', 'Resolve'):
             self._review(connection, sender, method, _args.unpack(), invocation); return
+        if method == 'Settled':
+            # Whether this version of the app needs Prepare again at its next
+            # start. An app whose library names the person's files does: what
+            # they added meanwhile is given to it then (library_access).
+            try: app = authenticate(connection, sender)
+            except Exception as error: invocation.return_dbus_error(BUS + '.Refused', str(error)); return
+            invocation.return_value(GLib.Variant('(b)', (app in PATHS and app not in library_access.LIBRARIES,)))
+            return
         if method != 'Prepare':
             invocation.return_dbus_error(BUS + '.Unsupported', 'Unsupported operation.'); return
         try:
@@ -425,8 +435,7 @@ class Broker:
             if app not in PATHS:
                 raise MigrationError('This application has no native profile migration.')
             # A live native app must close before its profile is handed off.
-            complete = Path.home() / '.local/state/luma/app-migration' / (app + '.json')
-            if not complete.exists():
+            if not completed(app):
                 owner = _native_owner(connection, app)
                 if owner and owner != sender:
                     raise MigrationError('Close the native application before migrating its data.')
@@ -443,11 +452,15 @@ class Broker:
         job['waiters'][sender] = (invocation, watch)
         if not fresh: return
         def work():
+            later = []
             try:
                 with self.turn:
-                    migrate(app, cancelled=job['cancelled'].is_set)
+                    migrate(app, cancelled=job['cancelled'].is_set, later=later)
                     library_access.prepared(app)
                 GLib.idle_add(finish, '')
+                # The app starts now; its records reach the disk behind it.
+                try: flush(later)
+                except OSError as error: print(f'{app}: its data records could not be flushed: {error}', file=sys.stderr)
             except ReviewRequired as error:
                 # The app's startup screen offers luma-depot://app-data/<app>.
                 GLib.idle_add(finish, str(error), BUS + '.ReviewRequired')
@@ -485,8 +498,7 @@ class Broker:
             try: invocation.return_value(GLib.Variant('(s)', (json.dumps(review(app)),)))
             except Exception as error: invocation.return_dbus_error(BUS + '.Refused', str(error))
             return
-        complete = Path.home() / '.local/state/luma/app-migration' / (app + '.json')
-        if not complete.exists() and _native_owner(connection, app):
+        if not completed(app) and _native_owner(connection, app):
             invocation.return_dbus_error(BUS + '.Refused', 'Close the native application before choosing its data.'); return
         job = self.jobs[app] = {'waiters': {}, 'cancelled': threading.Event()}
         def work():
