@@ -58,8 +58,8 @@ diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sen
 +	{
 +		/* 10-bit sensor, black level 64. */
 +		blackLevel_ = 4096;
-+		/* Samsung: register 0x0204, gain code = 32 * gain (0x20 = 1x). */
-+		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++		/* V4L2 control = gain (1..16); driver writes control << 5 to 0x0204. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1 };
 +	}
 +};
 +REGISTER_CAMERA_SENSOR_HELPER("s5k3m5", CameraSensorHelperS5k3m5)
