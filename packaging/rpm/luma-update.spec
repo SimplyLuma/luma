@@ -252,6 +252,10 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-@RELEASE@
+- A restart while a failed update is being rolled back no longer starts the
+  failed update again, for good: the boot counter is set so that either order
+  of the boot entries leads to the deployment that works.
 * Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.43
 - The staged release's luma-boot-hidden-menu runs: with systemd-run --pipe,
   SELinux kept the unit from ever starting. Its output is in the journal.

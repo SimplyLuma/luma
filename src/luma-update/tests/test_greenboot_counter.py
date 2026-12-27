@@ -64,7 +64,7 @@ class Counter(unittest.TestCase):
         self.tool("grub2-editenv", EDITENV)
         self.tool("ostree", f'[ "$1 $2" = "admin status" ] || exit 2\n[ -z "${{OSTREE_FAIL:-}}" ] || {{ echo "sysroot busy" >&2; exit 1; }}\ncat "{self.status_file}"\n')
         self.tool("systemctl", f'echo "systemctl $*" >> "{self.calls}"\n[ "$*" = "is-enabled --quiet greenboot-healthcheck.service" ] || exit 2\nexit "${{GREENBOOT_ENABLED_STATUS:-0}}"\n')
-        self.tool("rpm-ostree", f'echo "rpm-ostree $*" >> "{self.calls}"\nexit "${{ROLLBACK_STATUS:-0}}"\n')
+        self.tool("rpm-ostree", f'echo "rpm-ostree $*" >> "{self.calls}"\ncp "{self.grubenv}" "{self.root}/during-rollback"\nexit "${{ROLLBACK_STATUS:-0}}"\n')
         self.tool("mount", f'echo "mount $*" >> "{self.calls}"\n')
         self.tool("logger", f'echo "logger $*" >> "{self.calls}"\n')
         text = COUNTER.read_text()
@@ -174,6 +174,19 @@ class Counter(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("rpm-ostree rollback", self.calls_text())
         self.assertEqual(self.env(), {"boot_success": "0"})
+
+    def test_a_restart_during_the_rollback_does_not_undo_it(self):
+        self.grubenv.write_text(f"boot_counter=-1\nboot_success=0\ngreenboot_next_deployment_id={NEW}\nfallback=1\n")
+        self.run_counter("fallback", FALLBACK)
+        during = (self.root / "during-rollback").read_text()
+        # What a restart right then finds, before or after the entries were swapped: the default starts.
+        self.grubenv.write_text(during)
+        self.assertEqual(self.env()["boot_counter"], "1")
+        self.grubenv.write_text(during.replace("boot_counter=1", "boot_counter=0"))
+        self.calls.unlink()
+        result = self.run_counter("fallback", ROLLED_BACK)
+        self.assertEqual((result.returncode, self.env()), (0, {"boot_success": "0"}), result.stderr)
+        self.assertNotIn("rpm-ostree", self.calls_text())
 
     def test_fallback_without_greenboot_trigger_still_rolls_back(self):
         # The case greenboot cannot see: no greenboot_next_deployment_id.
