@@ -550,6 +550,10 @@ the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
 `org.projectluma.Beam1` and `Beam1.Receiver`. Displays shows a Beam row while
 Beam1 is on the bus and a Cast row (the 0016 page) otherwise; `display beam`
 and `display cast` follow the same rule. Conform: `settings-beam`.
+Since `0195` the open page looks for screens (key `beamLook`, StartDiscovery) and asks each what
+it can do (ProbeScreen); `beamLeft` and `beamSaved` come from `org.projectluma.Nearby1`, `beamHere` (who beams
+here, with a button that stops it) from the running sessions. Room mode
+doesn't admit anyone in luma-nearbyd, so its row is only on a TV, or where it's already on.
 
 `0122-lumaui-nearby-page.patch`: Settings › Nearby (ADR-059), pages `nearby`
 and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while

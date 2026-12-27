@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-27 08:24-0600\n"
+"POT-Creation-Date: 2026-12-27 11:51-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -555,7 +555,8 @@ msgstr ""
 msgid "Pin to the top of Cast"
 msgstr ""
 
-#: panels/display/cc-cast-page.c:322
+#: panels/display/cc-cast-page.c:322 shell/cc-luma-view-beam.c:241
+#: shell/cc-luma-view-beam.c:244
 msgid "Unpin"
 msgstr ""
 
@@ -609,7 +610,7 @@ msgstr ""
 msgid "On This Computer"
 msgstr ""
 
-#: panels/display/cc-cast-page.c:525
+#: panels/display/cc-cast-page.c:525 shell/cc-luma-view-beam.c:228
 msgid "Screens"
 msgstr ""
 
@@ -856,6 +857,24 @@ msgstr ""
 #: shell/cc-luma-live-applications.c:503 shell/cc-luma-live-notifications.c:183
 #, c-format
 msgid "%s is locked by policy"
+msgstr ""
+
+#: shell/cc-luma-live-beam.c:236 shell/cc-luma-view-beam.c:237
+#: shell/cc-luma-view-nearby.c:32
+msgid "Unnamed device"
+msgstr ""
+
+#: shell/cc-luma-live-beam.c:391
+msgid "That screen isn’t nearby any more"
+msgstr ""
+
+#: shell/cc-luma-live-beam.c:496
+msgid "Beam isn’t running"
+msgstr ""
+
+#: shell/cc-luma-live-beam.c:496
+#, c-format
+msgid "Invalid Beam setting: %s"
 msgstr ""
 
 #: shell/cc-luma-live-bluetooth.c:132
@@ -1119,16 +1138,16 @@ msgstr ""
 msgid "The desktop is not running"
 msgstr ""
 
-#: shell/cc-luma-live-nearby.c:316
+#: shell/cc-luma-live-nearby.c:300
 msgid "Couldn’t save the folder"
 msgstr ""
 
-#: shell/cc-luma-live-nearby.c:333
+#: shell/cc-luma-live-nearby.c:317
 #, c-format
 msgid "Invalid Nearby setting: %s"
 msgstr ""
 
-#: shell/cc-luma-live-nearby.c:333
+#: shell/cc-luma-live-nearby.c:317
 msgid "Nearby isn’t running"
 msgstr ""
 
@@ -2327,15 +2346,210 @@ msgctxt "Removable media"
 msgid "Software"
 msgstr ""
 
+#: shell/cc-luma-view-beam.c:89
+#, c-format
+msgctxt "Screen"
+msgid "Forget %s?"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:91 shell/cc-luma-view-bluetooth.c:218
+#: shell/cc-luma-view-nearby.c:192 shell/cc-luma-view.c:508
+#: shell/cc-luma-view.c:515
+msgid "Forget"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:91
+msgid "It stays in the list while it’s nearby, without its choices."
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:110
+msgctxt "Beam mode"
+msgid "Mirror"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:111
+msgctxt "Beam mode"
+msgid "Extend"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:112
+msgctxt "Beam mode"
+msgid "One app"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:113
+msgctxt "Beam mode"
+msgid "Stage"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:114
+msgctxt "Beam mode"
+msgid "Media"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:122
+msgid "Sound here"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:123
+msgid "Sound on the TV"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:123
+msgid "Sound on the screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:161 shell/cc-luma-view-displays.c:409
+msgid "Beam"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:161
+msgid "Put your screen on another screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:161
+msgid "Put your screen, a window or what’s playing on another screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:164
+msgid "This phone as a screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:165
+#, c-format
+msgid "%s as a screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:166
+msgid "This computer as a screen"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:171
+msgid "Let others beam here"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:172
+msgid "Nobody was chosen in Nearby. Choose who can beam first."
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:177
+#, c-format
+msgid "%s is beaming here"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:178 shell/cc-luma-view-sync.c:2529
+msgid "Stop"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:181
+msgid "It goes on until you stop it"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:183
+msgid "Who can beam"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:184
+msgid "Your own devices only need the code. All others also wait for your OK."
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:185
+msgid "Your own devices never ask. All others wait for your OK."
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:188 shell/cc-luma-view-nearby.c:138
+#, c-format
+msgid "%s left · then it goes back"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:190 shell/cc-luma-view-bluetooth.c:545
+msgid "Your devices"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:191
+msgid "Only their devices you saved, and your own"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:191
+msgid "Your contacts"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:192
+msgid "You haven’t saved any of their devices, so only your own can"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:193
+msgid "Everyone"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:194
+msgid "Anyone nearby can ask, saved or not"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:194
+msgid "Anyone nearby can ask, until you choose something else"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:206
+msgid "Everyone nearby can beam without asking"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:206 shell/cc-luma-view-beam.c:223
+msgid "Room mode"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:207
+msgid "Every device needs a 4-digit code, your own too"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:207
+msgid "Room code"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:210
+msgid "New code"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:223
+msgid "Shows the room code on this TV while nobody beams"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:224
+msgid "Only of use on a TV. Others still wait for your OK."
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:231
+msgid "No screens nearby yet"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:231
+msgid "Turn the screen on and connect it to the same network"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:241 shell/cc-luma-view-beam.c:244
+msgid "Pin"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:249 shell/cc-luma-view.c:1281
+msgid "Forget…"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:263
+msgid "While beaming"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:264
+msgid "Silence notifications"
+msgstr ""
+
+#: shell/cc-luma-view-beam.c:264
+msgid "Until you stop"
+msgstr ""
+
 #: shell/cc-luma-view-bluetooth.c:216
 #, c-format
 msgctxt "Bluetooth device"
 msgid "Forget %s?"
-msgstr ""
-
-#: shell/cc-luma-view-bluetooth.c:218 shell/cc-luma-view-nearby.c:189
-#: shell/cc-luma-view.c:508 shell/cc-luma-view.c:515
-msgid "Forget"
 msgstr ""
 
 #: shell/cc-luma-view-bluetooth.c:218
@@ -2393,10 +2607,6 @@ msgstr ""
 
 #: shell/cc-luma-view-bluetooth.c:532
 msgid "Pair"
-msgstr ""
-
-#: shell/cc-luma-view-bluetooth.c:545
-msgid "Your devices"
 msgstr ""
 
 #: shell/cc-luma-view-bluetooth.c:555
@@ -3213,10 +3423,6 @@ msgid "Warmer colors at night, easier on the eyes"
 msgstr ""
 
 #: shell/cc-luma-view-displays.c:409
-msgid "Beam"
-msgstr ""
-
-#: shell/cc-luma-view-displays.c:409
 msgid "Put your screen on another screen, or let others beam here"
 msgstr ""
 
@@ -3700,10 +3906,6 @@ msgstr ""
 msgid "Other sounds"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:32
-msgid "Unnamed device"
-msgstr ""
-
 #: shell/cc-luma-view-nearby.c:84 shell/cc-luma-view-nearby.c:164
 #: shell/cc-luma-view-nearby.c:167
 msgid "Save received files to"
@@ -3745,11 +3947,6 @@ msgstr ""
 
 #: shell/cc-luma-view-nearby.c:137
 msgid "This computer can’t be seen"
-msgstr ""
-
-#: shell/cc-luma-view-nearby.c:138
-#, c-format
-msgid "%s left · then it goes back"
 msgstr ""
 
 #: shell/cc-luma-view-nearby.c:139
@@ -3821,62 +4018,62 @@ msgstr ""
 msgid "Works with some Wi-Fi chips, and only with Everyone"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:180
+#: shell/cc-luma-view-nearby.c:183
 msgid "Devices you saved"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:186
-msgid "Yours. What it sends comes in without asking."
-msgstr ""
-
-#: shell/cc-luma-view-nearby.c:187
-msgid "Another person’s"
-msgstr ""
-
-#: shell/cc-luma-view-nearby.c:187
-msgid "Saved with a code"
-msgstr ""
-
-#: shell/cc-luma-view-nearby.c:192
+#: shell/cc-luma-view-nearby.c:184 shell/cc-luma-view-nearby.c:195
 msgid "For now, others can send you something only with Everyone"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:192
+#: shell/cc-luma-view-nearby.c:189
+msgid "Yours. What it sends comes in without asking."
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:190
+msgid "Another person’s"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:190
+msgid "Saved with a code"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:195
 msgid "No saved devices"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:210
+#: shell/cc-luma-view-nearby.c:213
 msgid "On the other device, open Nearby and type this code."
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:210 shell/cc-luma-view-nearby.c:213
+#: shell/cc-luma-view-nearby.c:213 shell/cc-luma-view-nearby.c:216
 msgid "Use a code"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:213
+#: shell/cc-luma-view-nearby.c:216
 msgid "For a device that can’t see this one"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:216
+#: shell/cc-luma-view-nearby.c:219
 #, c-format
 msgid "%u device"
 msgid_plural "%u devices"
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/cc-luma-view-nearby.c:217 shell/cc-luma-view-nearby.c:224
+#: shell/cc-luma-view-nearby.c:220 shell/cc-luma-view-nearby.c:227
 msgid "Blocked"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:224
+#: shell/cc-luma-view-nearby.c:227
 msgid "They can’t send anything to this device."
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:230
+#: shell/cc-luma-view-nearby.c:233
 msgid "Unblock"
 msgstr ""
 
-#: shell/cc-luma-view-nearby.c:233
+#: shell/cc-luma-view-nearby.c:236
 msgid "No blocked devices"
 msgstr ""
 
@@ -5021,10 +5218,6 @@ msgstr ""
 #: shell/cc-luma-view-sync.c:2528
 #, c-format
 msgid "Viewing now · %s"
-msgstr ""
-
-#: shell/cc-luma-view-sync.c:2529
-msgid "Stop"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2540
@@ -6275,10 +6468,6 @@ msgstr ""
 
 #: shell/cc-luma-view.c:1281
 msgid "Forget this network"
-msgstr ""
-
-#: shell/cc-luma-view.c:1281
-msgid "Forget…"
 msgstr ""
 
 #: shell/cc-luma-view.c:1281
