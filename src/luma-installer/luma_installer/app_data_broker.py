@@ -347,6 +347,12 @@ def authenticate(connection, sender):
         raise MigrationError('The application process changed.')
     return app
 
+def _running_instances(app):
+    """How many sandboxes of the application are running now."""
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak
+    return sum(value.get_app() == app and value.is_running() for value in Flatpak.Instance.get_all())
+
 REVIEWER = 'org.projectluma.Depot'
 
 def authorize_reviewer(connection, sender):
@@ -443,7 +449,12 @@ class Broker:
         def work():
             try:
                 with self.turn:
-                    migrate(app, cancelled=job['cancelled'].is_set)
+                    # A sandbox beyond the callers waiting here may have its
+                    # library open: nothing is added to that behind its back.
+                    # The next start on its own does it.
+                    try: alone = _running_instances(app) <= len(job['waiters'])
+                    except Exception: alone = False
+                    migrate(app, cancelled=job['cancelled'].is_set, compare=alone)
                 GLib.idle_add(finish, '')
             except ReviewRequired as error:
                 # The app's startup screen offers luma-depot://app-data/<app>.
@@ -476,6 +487,11 @@ class Broker:
         complete = Path.home() / '.local/state/luma/app-migration' / (app + '.json')
         if not complete.exists() and _native_owner(connection, app):
             invocation.return_dbus_error(BUS + '.Refused', 'Close the native application before choosing its data.'); return
+        try: running = _running_instances(app)
+        except Exception as error:
+            invocation.return_dbus_error(BUS + '.Refused', str(error)); return
+        if running:
+            invocation.return_dbus_error(BUS + '.Refused', 'The application is open. Close it, then choose again.'); return
         job = self.jobs[app] = {'waiters': {}, 'cancelled': threading.Event()}
         def work():
             try:

@@ -174,16 +174,17 @@ def _data_side(title: str, side: dict) -> Gtk.Widget:
 def app_data_panel(name: str, review: dict, *, on_cancel: Callable[[], None],
                    on_choose: Callable[[str], None]) -> Gtk.Widget:
     """Both copies of an app's data side by side, and the choice; nothing is deleted either way."""
-    from ..app_data_review import CHOICE_WORDS
+    from ..app_data_review import CHOICE_WORDS, left_behind
+    earlier = left_behind(name, review)
     panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.ALERT_DIALOG)
     panel.add_css_class("dq-gunin")
     panel.add_css_class("dq-gdata")
-    title = f"Which {name} data do you want?"
-    body = "The copy you don't use is kept on this device."
+    title, body, answers = earlier or (f"Which {name} data do you want?",
+                                       "The copy you don't use is kept on this device.", CHOICE_WORDS)
     panel.append(label(title, "dq-gunin-title", wrap=True))
     panel.append(label(body, "dq-gunin-body", wrap=True))
     panel.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, body])
-    for item in review.get("items", []):
+    for item in [] if earlier else review.get("items", []):
         sides = Gtk.Box(homogeneous=True)
         sides.add_css_class("dq-gdata-sides")
         sides.append(_data_side(f"This version of {name}", item.get("sandbox", {})))
@@ -193,10 +194,10 @@ def app_data_panel(name: str, review: dict, *, on_cancel: Callable[[], None],
     buttons.add_css_class("dq-gunin-buttons")
     buttons.append(Button("Cancel", variant=Button.FILL, size=Button.LG, on_click=on_cancel))
     choices = review.get("choices", [])
-    for choice in ("import-native", "keep-both", "keep-sandbox"):
+    for choice in ("keep-sandbox", "keep-both") if earlier else ("import-native", "keep-both", "keep-sandbox"):
         if choice in choices:
-            primary = choice == "keep-sandbox"
-            buttons.append(Button(CHOICE_WORDS[choice], variant=Button.KEY if primary else Button.FILL,
+            primary = choice == ("keep-both" if earlier else "keep-sandbox")
+            buttons.append(Button(answers[choice], variant=Button.KEY if primary else Button.FILL,
                                   size=Button.LG, on_click=lambda *_a, c=choice: on_choose(c)))
     panel.append(buttons)
     return panel

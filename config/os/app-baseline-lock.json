@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
+        "reason": "Follows updates started from the Dock or Filer, the question about an older copy's data in plain words, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "ed83d72d15d5d940c0f906b3131260d3806ac9b4a6b522f7d21a34c4e0660d99"
+        "source_sha256": "9ef86a09d087a5a7f4134dd9a8ef8607c3da25ceb72209f9c89e3c2f3d7d8c0d"
       }
     },
     "org.projectluma.Imager": {

@@ -23,6 +23,22 @@ CHOICE_WORDS = {
 }
 
 
+ADD_WORDS = {"keep-sandbox": "Don’t add", "keep-both": "Add"}
+
+
+def left_behind(name: str, review: dict) -> tuple[str, str, dict[str, str]] | None:
+    """The question about what an app's older version got later: (title, sentence, button words)."""
+    items = [item.get("left_behind") for item in review.get("items", [])]
+    if not items or not all(items):
+        return None
+    what = " and ".join(item["words"] for item in items)
+    them = "it" if sum(item["count"] for item in items) == 1 else "them"
+    entries = [entry for item in review["items"] for entry in item.get("native", {}).get("entries", [])]
+    named = ", ".join(entries[:6]) + (" …" if len(entries) > 6 else "") + ". " if entries else ""
+    return (f"{name} has {what} from before. Add {them}?",
+            f"{named}What you have in {name} now stays. The older version keeps its copy.", ADD_WORDS)
+
+
 def _call(method: str, args: tuple, done: Callable[[object, str], None]) -> None:
     sample = os.environ.get("LUMA_DEPOT_APP_DATA_REVIEW", "")
     if sample:
