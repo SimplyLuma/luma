@@ -244,6 +244,9 @@ fi
 %{_datadir}/luma/boot/
 
 %changelog
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-boot-hidden-menu: kernel paths that needed a change and could not get it
+  are a failure, and it says so.
 * Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - Repair the startup entries of computers without a separate /boot
 - Cover device tree paths in the same repair
