@@ -5473,3 +5473,65 @@ msgstr "Inni mogą widzieć ekran i się logować"
 #: shell/cc-luma-view-system.c
 msgid "Others can control this screen and sign in"
 msgstr "Inni mogą sterować ekranem i się logować"
+
+#: shell/cc-luma-live-system.c:197
+#, c-format
+msgid "%s used of %s"
+msgstr "Zajęto %s z %s"
+
+#: shell/cc-luma-view-system.c:875
+msgid "Hardware"
+msgstr "Sprzęt"
+
+#: shell/cc-luma-view-system.c:886
+msgid "Open Disks"
+msgstr "Otwórz Dyski"
+
+#: shell/cc-luma-view-system.c:895
+msgid "Software"
+msgstr "Oprogramowanie"
+
+#: shell/cc-luma-view-system.c:896
+msgid "For support and bug reports"
+msgstr "Do pomocy technicznej i zgłaszania błędów"
+
+#: shell/cc-luma-view-system.c:896 shell/cc-luma-view-system.c:921
+msgid "System details"
+msgstr "Szczegóły systemu"
+
+#: shell/cc-luma-view-system.c:901
+msgid "Build"
+msgstr "Kompilacja"
+
+#: shell/cc-luma-view-system.c:901
+msgid "Firmware"
+msgstr "Firmware"
+
+#: shell/cc-luma-view-system.c:901
+msgid "Kernel"
+msgstr "Jądro"
+
+#: shell/cc-luma-view-system.c:903
+msgid "Disk"
+msgstr "Dysk"
+
+#: shell/cc-luma-view-system.c:914
+msgid "System details copied"
+msgstr "Skopiowano szczegóły systemu"
+
+#: shell/cc-luma-view-system.c:919
+msgid "Copy all"
+msgstr "Skopiuj wszystko"
+
+#: shell/cc-luma-view-system.c:921
+msgid "Copy these into a bug report"
+msgstr "Skopiuj je do zgłoszenia błędu"
+
+#: shell/cc-luma-live-system.c
+msgid "The name wasn’t changed"
+msgstr "Nie zmieniono nazwy"
+
+#: shell/cc-luma-live-system.c
+msgctxt "Computer"
+msgid "Type a name"
+msgstr "Wpisz nazwę"

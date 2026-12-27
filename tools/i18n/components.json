@@ -20,7 +20,6 @@
         "shell/cc-luma-live-nearby.c",
         "shell/cc-luma-live-proxy.c",
         "shell/cc-luma-live-shelf.c",
-        "shell/cc-luma-live-system.c",
         "shell/cc-luma-live-windows.c",
         "shell/cc-luma-live.c",
         "shell/cc-luma-network.c",
@@ -32,7 +31,6 @@
         "shell/cc-luma-view-beam.c",
         "shell/cc-luma-view-nearby.c",
         "shell/cc-luma-view-shelf.c",
-        "shell/cc-luma-view-system.c",
         "shell/cc-luma-view-tv.c",
         "shell/luma-live-conn-probe.c"
       ]
