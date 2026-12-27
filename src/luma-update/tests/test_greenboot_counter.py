@@ -18,6 +18,7 @@ import unittest
 DATA = Path(__file__).resolve().parents[1] / "data"
 COUNTER = DATA / "greenboot/luma-greenboot-counter"
 HELPER = DATA / "greenboot/luma-greenboot-common.sh"
+INITRAMFS = Path(__file__).resolve().parents[3] / "scripts/mobile/common/initramfs/luma-ostree-boot.sh"
 
 OLD = "a" * 64
 NEW = "b" * 64
@@ -229,6 +230,39 @@ class Counter(unittest.TestCase):
         self.run_counter("fallback", FALLBACK)
         self.assertNotIn("rpm-ostree", self.calls_text())
 
+    # charger: the bootloader started the phone to charge
+
+    def test_charger_boot_gives_its_try_back(self):
+        armed = {"boot_success": "0", "greenboot_next_deployment_id": NEW, "fallback": "1"}
+        for counter, left in (("2", "3"), ("0", "1"), ("3", "3"), ("-1", "-1")):
+            self.grubenv.write_text("".join(f"{k}={v}\n" for k, v in {**armed, "boot_counter": counter}.items()))
+            result = self.run_counter("charger")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.env(), {**armed, "boot_counter": left}, counter)
+
+    def test_charger_boot_without_an_update_changes_nothing(self):
+        for text in ("boot_success=0\n", "boot_success=1\nboot_counter=2\n"):
+            self.grubenv.write_text(text)
+            self.assertEqual(self.run_counter("charger").returncode, 0)
+            self.assertEqual(self.grubenv.read_text(), text)
+
+    @unittest.skipUnless(INITRAMFS.is_file(), "needs the source tree")
+    def test_charging_all_night_does_not_roll_back(self):
+        """The initramfs counts every boot; only full boots may add up."""
+        root = self.root / "phone"
+        (root / "boot/grub2").mkdir(parents=True)
+        self.grubenv = root / "boot/grub2/grubenv"
+        self.run_counter("arm")
+
+        def boot():
+            script = f'. "{INITRAMFS}"; luma_ostree_count "{root}"; echo "$LUMA_OSTREE_START"'
+            return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
+
+        for _ in range(8):
+            self.assertEqual(boot(), "0")
+            self.run_counter("charger")
+        self.assertEqual([boot() for _ in range(4)], ["0", "0", "0", "1"])
+
     def test_unknown_verb(self):
         self.assertEqual(self.run_counter("bless").returncode, 2)
 
@@ -267,13 +301,19 @@ class Units(unittest.TestCase):
         self.assertIn("Before=greenboot-healthcheck.service luma-update-boot.service", lines)
         self.assertIn("ExecStart=/usr/lib/luma-update/luma-greenboot-counter fallback", lines)
 
-    def test_both_enabled_by_preset_and_packaged(self):
+    def test_all_enabled_by_preset_and_packaged(self):
         preset = (DATA / "presets/80-luma-update.preset").read_text().splitlines()
         spec = (Path(__file__).resolve().parents[3] / "packaging/rpm/luma-update.spec")
-        for unit in ("luma-greenboot-arm.service", "luma-greenboot-fallback.service"):
+        for unit in ("luma-greenboot-arm.service", "luma-greenboot-fallback.service", "luma-greenboot-charger.service"):
             self.assertIn(f"enable {unit}", preset)
             if spec.exists():
                 self.assertIn(f"%{{_unitdir}}/{unit}", spec.read_text())
+
+    def test_charger_boots_are_wired_to_the_charger_target(self):
+        lines = self.unit("luma-greenboot-charger.service")
+        self.assertIn("ExecStart=/usr/lib/luma-update/luma-greenboot-counter charger", lines)
+        self.assertIn("Before=luma-charger.service shutdown.target", lines)
+        self.assertIn("WantedBy=luma-charger.target", lines)
 
     def test_grub_boot_success_yields_to_greenboot(self):
         for unit in ("grub-boot-success.service", "grub-boot-success.timer"):
