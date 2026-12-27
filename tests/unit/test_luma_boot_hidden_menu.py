@@ -187,12 +187,14 @@ class BootPaths(unittest.TestCase):
         self.entry.write_text(ENTRY)
         self.cfg = self.root / "boot/grub2/grub.cfg"
         self.cfg.write_text(bootupd(PIECES))
+        self.cmdline = self.root / "cmdline"
+        self.cmdline.write_text("BOOT_IMAGE=(hd0,gpt2)/boot/ostree/luma-abc/vmlinuz ostree=/ostree/boot.1/luma/abc/0 rw\n")
 
     def helper(self, *extra):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = menu.main(["--grub-cfg", str(self.cfg), "--source", str(ROOT / "config/boot/09_luma_hidden_menu.cfg"),
-                              "--sysroot", str(self.root), *extra])
+                              "--sysroot", str(self.root), "--cmdline", str(self.cmdline), *extra])
         return code, out.getvalue()
 
     def prefix(self):
@@ -227,6 +229,23 @@ class BootPaths(unittest.TestCase):
         self.cfg.write_text(bootupd(PIECES))
         self.assertIn("would have put /boot", self.helper("--dry-run")[1])
         self.assertEqual((self.prefix(), self.entry.read_text()), ("", ENTRY))
+
+    def test_only_where_grub_started_it_from_that_folder(self):
+        for line in ("BOOT_IMAGE=(hd0,gpt2)/ostree/luma-abc/vmlinuz rw",  # a path GRUB found without /boot
+                     "ostree=aboot androidboot.slot_suffix=_a rw",  # a phone
+                     "initrd=\\ostree\\luma-abc\\initramfs.img rw"):  # systemd-boot
+            self.cmdline.write_text(line + "\n")
+            self.assertEqual(self.helper()[0], 0, line)
+            self.assertEqual((self.prefix(), self.entry.read_text()), ("", ENTRY), line)
+        self.cmdline.write_text("BOOT_IMAGE=/boot/ostree/luma-abc/vmlinuz rw\n")
+        self.assertEqual(self.helper()[0], 0)
+        self.assertEqual((self.prefix(), self.entry.read_text()), ("true", FIXED))
+
+    def test_paths_that_could_not_be_corrected_are_a_failure(self):
+        with unittest.mock.patch.object(menu, "writable", lambda path, remount: False):
+            code, out = self.helper()
+        self.assertEqual((code, self.prefix(), self.entry.read_text()), (1, "", ENTRY))
+        self.assertIn("can't start", out)
 
     def test_a_failure_is_reported_and_the_menu_piece_still_lands(self):
         (self.repo / "config").write_text("not a key file")
