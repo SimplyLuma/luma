@@ -129,7 +129,7 @@
       "pending": {
         "reason": "The shared installer folder changed (the folders Leaf's and Tide's libraries are in); this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "417ca942d9d3079a750a3e443f0f597c96ffe9cd1ee8615614f6fc3a5fe9a67d"
+        "source_sha256": "51e37d2a9656e012ea9905ac95b817c71499cb05b97f38ea4cf2b74ba435b138"
       }
     },
     "org.projectluma.Imager": {
