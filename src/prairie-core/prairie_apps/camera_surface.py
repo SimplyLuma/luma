@@ -74,7 +74,9 @@ class FixedViewport(Gtk.Widget):
         return value, value, -1, -1
 
     def do_size_allocate(self, width, height, baseline):
-        self.get_first_child().allocate(width, height, baseline, None)
+        child = self.get_first_child()
+        if child is not None:
+            child.allocate(width, height, baseline, None)
 
     def do_snapshot(self, snapshot):
         child = self.get_first_child()
@@ -395,7 +397,7 @@ class ModeStrip(Gtk.Widget):
         self.current = current
         for key, button in self.buttons.items():
             set_css_class(button, "on", key == current)
-            button.update_state([Gtk.AccessibleState.SELECTED], [key == current])
+            button.update_state([Gtk.AccessibleState.SELECTED], [int(Gtk.AccessibleTristate.TRUE if key == current else Gtk.AccessibleTristate.FALSE)])
             button.set_sensitive(sensitive)
         self.queue_allocate()
 
@@ -1349,7 +1351,10 @@ class CameraSurface:
         # set_mode and flip_camera ignore them until the take ends.
         self.mode_strip.set_modes(self.available_modes(), w.state.mode, True)
         self.phone_frame.set_ratio(self.phone_ratio())
-        busy = getattr(w, "_capture_pipeline", None) is not None or getattr(w, "_stopping_pipeline", None) is not None
+        busy = (getattr(w, "_capture_pipeline", None) is not None
+                or getattr(w, "_stopping_pipeline", None) is not None
+                or getattr(w, "_live_capture_in_flight", False)
+                or getattr(w, "_live_capture_probe_id", 0) != 0)
         self.flip.set_sensitive(len(w._devices) > 1 and not busy)
         label = "Stop" if w.state.recording else "Record" if video else "Take photo"
         w._capture_button.set_tooltip_text(label)
