@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-gnome-control-center\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 20:51-0600\n"
+"POT-Creation-Date: 2026-12-27 10:52+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1119,6 +1119,23 @@ msgstr ""
 msgid "The desktop is not running"
 msgstr ""
 
+#: shell/cc-luma-live-nearby.c:53
+msgid "Downloads"
+msgstr ""
+
+#: shell/cc-luma-live-nearby.c:224
+msgid "Couldn’t save the folder"
+msgstr ""
+
+#: shell/cc-luma-live-nearby.c:236
+#, c-format
+msgid "Invalid Nearby setting: %s"
+msgstr ""
+
+#: shell/cc-luma-live-nearby.c:236
+msgid "Nearby isn’t running"
+msgstr ""
+
 #: shell/cc-luma-live-network.c:66 shell/cc-luma-view.c:1033
 #: shell/cc-luma-view.c:1054
 #, c-format
@@ -1558,10 +1575,6 @@ msgctxt "Computer"
 msgid "Type a name"
 msgstr ""
 
-#: shell/cc-luma-live-users.c:393
-msgid "Type a name"
-msgstr ""
-
 #: shell/cc-luma-live-system.c:287
 msgid "Use 1 to 64 characters"
 msgstr ""
@@ -1580,6 +1593,10 @@ msgstr ""
 
 #: shell/cc-luma-live-users.c:191
 msgid "This change needs administrator permission"
+msgstr ""
+
+#: shell/cc-luma-live-users.c:393
+msgid "Type a name"
 msgstr ""
 
 #: shell/cc-luma-live-users.c:428
@@ -1872,7 +1889,7 @@ msgstr ""
 msgid " · never asked"
 msgstr ""
 
-#: shell/cc-luma-view-app-permissions.c:438
+#: shell/cc-luma-view-app-permissions.c:438 shell/cc-luma-view-nearby.c:155
 msgid "Other devices"
 msgstr ""
 
@@ -2320,8 +2337,8 @@ msgctxt "Bluetooth device"
 msgid "Forget %s?"
 msgstr ""
 
-#: shell/cc-luma-view-bluetooth.c:218 shell/cc-luma-view.c:508
-#: shell/cc-luma-view.c:515
+#: shell/cc-luma-view-bluetooth.c:218 shell/cc-luma-view-nearby.c:168
+#: shell/cc-luma-view.c:508 shell/cc-luma-view.c:515
 msgid "Forget"
 msgstr ""
 
@@ -3685,6 +3702,161 @@ msgstr ""
 
 #: shell/cc-luma-view-mixer.c:1196
 msgid "Other sounds"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:60 shell/cc-luma-view-nearby.c:147
+msgid "Save received files to"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:112 shell/cc-luma-window.c:27
+msgid "Nearby"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:112
+msgid "Send and receive files, links and text with devices around you."
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:115
+msgid "Who can see this phone"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:116
+#, c-format
+msgid "Who can see this %s"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:117
+msgid "Who can see this computer"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:118
+msgid "This phone can’t be seen"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:119
+#, c-format
+msgid "This %s can’t be seen"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:120
+msgid "This computer can’t be seen"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:121
+#, c-format
+msgid "%s left · then it goes back"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:124
+msgid "Nobody"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:125
+msgid "My devices"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:125
+msgid "Only devices signed in to your Luma account"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:126
+msgid "Contacts"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:126
+msgid "People in your contacts, and your devices"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:127
+msgid "Anyone nearby can ask to send you something, then it goes back"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:127
+msgid "Everyone for 10 minutes"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:143
+msgid "Receiving"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:144
+msgid "Ask before receiving"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:144
+msgid "From contacts. From everyone, it always asks."
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:147
+msgid "Photos go to Photos, everything else here"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:152
+msgid "They can find this phone when it’s set to Contacts or Everyone"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:153
+#, c-format
+msgid "They can find this %s when it’s set to Contacts or Everyone"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:154
+msgid "They can find this computer when it’s set to Contacts or Everyone"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:156
+msgid "Phones and computers that aren’t Luma"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:158
+msgid "More phones and tablets (experimental)"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:158
+msgid "Works with some Wi-Fi chips, and only with Everyone"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:161
+msgid "Devices you saved"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:167
+msgid "Saved with a code"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:185
+msgid "On the other device, open Nearby and type this code."
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:185 shell/cc-luma-view-nearby.c:188
+msgid "Use a code"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:188
+msgid "For a device that can’t see this one"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:191
+#, c-format
+msgid "%u device"
+msgid_plural "%u devices"
+msgstr[0] ""
+msgstr[1] ""
+
+#: shell/cc-luma-view-nearby.c:192 shell/cc-luma-view-nearby.c:199
+msgid "Blocked"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:199
+msgid "They can’t see this device or send it anything."
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:207
+msgid "Unblock"
+msgstr ""
+
+#: shell/cc-luma-view-nearby.c:210
+msgid "No blocked devices"
 msgstr ""
 
 #: shell/cc-luma-view-nightlight.c:173 shell/cc-luma-view-sync.c:895
@@ -6177,10 +6349,6 @@ msgstr ""
 
 #: shell/cc-luma-window.c:24
 msgid "Mobile Network"
-msgstr ""
-
-#: shell/cc-luma-window.c:27
-msgid "Nearby"
 msgstr ""
 
 #: shell/cc-luma-window.c:29
