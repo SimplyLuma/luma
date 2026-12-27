@@ -35,7 +35,8 @@ impl Source {
     }
 
     /// `base` is where the files will be, with a slash at its end. `{base}` in
-    /// a list address stands for it.
+    /// a list address stands for it. A list that is among the files is the
+    /// oldest one installers may take: an old one is signed just as well.
     pub fn install(&self, base: &str, file: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Recipe, String> {
         let mut files = BTreeMap::new();
         for (role, name) in &self.files {
@@ -45,9 +46,13 @@ impl Source {
         let mut v: Value = serde_json::to_value(&self.install).map_err(|e| e.to_string())?;
         v["files"] = serde_json::to_value(files).map_err(|e| e.to_string())?;
         for part in ["image", "kit", "boot"] {
-            if let Some(Value::String(l)) = v.get_mut(part).and_then(|p| p.get_mut("list")) {
-                *l = l.replace("{base}", base);
+            let Some(p) = v.get_mut(part) else { continue };
+            let Some(name) = p["list"].as_str().map(|l| l.replace("{base}", "")) else { continue };
+            let build = file(&name).ok().and_then(|d| serde_json::from_slice::<Value>(&d).ok()).map(|l| l["build"].clone());
+            if let Some(build) = build.filter(|_| p.get("min_build").is_none()) {
+                p["min_build"] = build;
             }
+            p["list"] = p["list"].as_str().map(|l| l.replace("{base}", base)).into();
         }
         serde_json::from_value(v).map_err(|e| format!("{}: {e}", self.phone.id))
     }

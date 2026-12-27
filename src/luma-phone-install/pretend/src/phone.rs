@@ -218,6 +218,8 @@ pub struct Phone {
     pub commands: Vec<String>,
     pub events: u64,
     pub now: u64,
+    /// The last image that was started from memory.
+    pub started: Option<Vec<u8>>,
     pub(crate) helper: Helper,
     pub(crate) download: Vec<u8>,
     pub(crate) out: VecDeque<Vec<u8>>,
@@ -268,6 +270,7 @@ impl Phone {
             commands: Vec::new(),
             events: 0,
             now: 0,
+            started: None,
             helper: Helper::default(),
             download: Vec::new(),
             out: VecDeque::new(),
@@ -306,6 +309,13 @@ impl Phone {
             Rx::Data { want, got } => want - got.len(),
             Rx::Command => 0,
         }
+    }
+
+    /// The helper starts, or starts again, on this phone as it is.
+    pub fn start_helper(&mut self) {
+        self.mode = Mode::Helper;
+        self.fresh_connection();
+        self.helper.wake(&self.parts, self.make.forgets_modem);
     }
 
     pub fn is_starting(&self) -> bool {
@@ -463,6 +473,7 @@ impl Phone {
     }
 
     fn start_from_memory(&mut self) -> Mode {
+        self.started = Some(self.download.clone());
         if self.download.starts_with(HELPER_BOOT) {
             if self.helper_works { Mode::Helper } else { Mode::Bootloader }
         } else if self.download.starts_with(LUMA_BOOT) && self.helper.finished() {
@@ -596,7 +607,7 @@ impl Phone {
         }
         if let Some(n) = line.strip_prefix("download:").filter(|_| self.mode != Mode::Luma) {
             if self.mode == Mode::Helper && !self.helper.has_session() {
-                return self.say("FAILsession: none");
+                return self.say("FAILsession: No session was started.");
             }
             let limit = if self.mode == Mode::Helper { crate::helper::MAX_DOWNLOAD } else { self.make.max_download };
             return match u64::from_str_radix(n, 16) {
@@ -604,7 +615,7 @@ impl Phone {
                     self.rx = Rx::Data { want: n as usize, got: Vec::new() };
                     self.say(&format!("DATA{n:08x}"));
                 }
-                _ => self.say("FAILtoo large"),
+                _ => self.say("FAILchunk: The piece is too large."),
             };
         }
         match self.mode {
@@ -616,7 +627,7 @@ impl Phone {
                     "getvar:product" => format!("OKAY{}", self.make.product),
                     "getvar:serialno" => format!("OKAY{}", self.serial),
                     "getvar:is-userspace" => "OKAYyes".into(),
-                    _ => "FAILnot now".into(),
+                    _ => "FAILcommand: Luma is installed. It only answers questions now.".into(),
                 };
                 self.say(&a);
             }

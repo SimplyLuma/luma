@@ -5,6 +5,8 @@
 pub mod auto;
 #[cfg(feature = "bench")]
 pub mod bench;
+#[cfg(feature = "contract")]
+pub mod contract;
 #[cfg(feature = "bench")]
 pub mod states;
 mod helper;

@@ -3,7 +3,13 @@
 //! emulated one of `dummy_hcd`. Needs root and mounted configfs, so it belongs
 //! in a VM (tests/vm).
 //!
-//!   luma-pretend-usb UDC KIND [TROUBLES] [STORAGE-MB] [SERIAL]
+//!   luma-pretend-usb UDC KIND [TROUBLES] [STORAGE-MB] [SERIAL] [BOOTLOADER]
+//!
+//! With BOOTLOADER, a folder, it is nothing but the bootloader of a phone whose
+//! other parts are real: it ends as soon as the phone would start something,
+//! and says on standard output what (`memory`, `normal`, `bootloader`, or
+//! `unlocked` after the person said yes). An image from the computer is then in
+//! BOOTLOADER/started.img.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -75,13 +81,15 @@ mod linux {
 
     pub fn run() -> Result<()> {
         let a: Vec<String> = std::env::args().skip(1).collect();
-        let [udc, kind, more @ ..] = &a[..] else { return Err("UDC KIND [TROUBLES] [STORAGE-MB] [SERIAL]".into()) };
+        let [udc, kind, more @ ..] = &a[..] else { return Err("UDC KIND [TROUBLES] [STORAGE-MB] [SERIAL] [BOOTLOADER]".into()) };
         let storage = more.get(1).map_or(Ok(0), |s| s.parse::<usize>()).map_err(|e| e.to_string())?;
         let mut p = phone(kind, storage << 20)?;
         if let Some(s) = more.get(2) {
             p.serial = s.clone();
         }
         troubles(&mut p, more.first().map_or("", |t| t))?;
+        let bootloader = more.get(3).map(PathBuf::from);
+        let was_locked = p.locked;
         let name = format!("phone{}", std::process::id());
         let (g, ffs) = gadget(&name, &p.serial)?;
         let mut ep0 = File::options().read(true).write(true).open(ffs.join("ep0")).map_err(|e| e.to_string())?;
@@ -137,6 +145,20 @@ mod linux {
                     match put(g.join("UDC"), if on { &udc } else { "\n" }) {
                         Ok(()) => bound = on,
                         Err(e) => eprintln!("{e}"),
+                    }
+                    if let Some(folder) = bootloader.as_ref().filter(|_| !on) {
+                        let p = theirs.lock().expect("phone");
+                        let next = match (&p.started, p.commands.last().map(String::as_str)) {
+                            _ if was_locked && !p.locked => "unlocked",
+                            (Some(image), _) => {
+                                write(folder.join("started.img"), image).expect("started.img");
+                                "memory"
+                            }
+                            (None, Some("reboot-bootloader")) => "bootloader",
+                            _ => "normal",
+                        };
+                        println!("{next}");
+                        std::process::exit(0);
                     }
                 }
                 std::thread::sleep(Duration::from_millis(50));

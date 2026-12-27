@@ -45,11 +45,12 @@ const person = {
       $('amount').textContent = `${mb(done)} of ${mb(total)} MB` + (left == null ? '' : `, ${left} s left`);
     }
     if (s.step !== step) log(`step: ${step = s.step} (stop: ${s.stop})`);
+    if (s.progress && auto.has('run')) log(`progress: ${s.progress.done} ${s.progress.total}`);
   },
   ask(json) {
     const q = JSON.parse(json);
     log(`question: ${q.key}`);
-    if (auto.has('yes')) return Promise.resolve(true);
+    if (auto.has('yes')) return Promise.resolve(auto.get('no') !== q.key);
     $('qtitle').textContent = q.title; $('qtext').textContent = q.text; $('yes').textContent = q.yes; $('no').textContent = q.no;
     $('question').hidden = false;
     return new Promise(done => {

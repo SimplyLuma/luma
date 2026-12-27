@@ -22,10 +22,15 @@ pub fn phone(kind: &str, storage: usize) -> Result<Phone, String> {
     Ok(if storage > 0 { p.with_storage(storage) } else { p })
 }
 
+/// Lives as long as the program, like the phone.
+fn lasting(s: &str) -> &'static str {
+    Box::leak(s.to_string().into_boxed_str())
+}
+
 /// `what@when`, separated by commas. What: `cable`, `power`, `restart`,
 /// `silent`, `hang`, `short`, `garbage`, `damage`, `fail`, and without a time
 /// `locked-by-carrier`, `low-battery`, `says-no-battery`, `old-bootloader`, `old-android`, `no-firmware`,
-/// `unlocked`. When: `event:N`, `data:BYTES`, or the start of a command and
+/// `unlocked`, `bootloader=VERSION`, `radio=VERSION`. When: `event:N`, `data:BYTES`, or the start of a command and
 /// optionally `#N`, as in `power@oem luma-write#4`.
 pub fn troubles(p: &mut Phone, list: &str) -> Result<(), String> {
     for t in list.split(',').map(str::trim).filter(|t| !t.is_empty()) {
@@ -37,6 +42,8 @@ pub fn troubles(p: &mut Phone, list: &str) -> Result<(), String> {
             "old-android" => p.make.android = "16 pretend".into(),
             "no-firmware" => p.has_firmware = false,
             "unlocked" => p.locked = false,
+            _ if t.starts_with("bootloader=") => p.make.bootloader = lasting(&t[11..]),
+            _ if t.starts_with("radio=") => p.make.radio = lasting(&t[6..]),
             _ => {
                 let (what, at) = t.split_once('@').ok_or(format!("{t}: unknown trouble"))?;
                 let what = match what {
@@ -58,8 +65,7 @@ pub fn troubles(p: &mut Phone, list: &str) -> Result<(), String> {
                     Point::Data(number(n)?)
                 } else {
                     let (c, n) = at.split_once('#').unwrap_or((at, "1"));
-                    // Lives as long as the program, like the phone.
-                    Point::Command(Box::leak(c.to_string().into_boxed_str()), number(n)? as u32)
+                    Point::Command(lasting(c), number(n)? as u32)
                 };
                 p.troubles.push(Trouble { at, what });
             }

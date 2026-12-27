@@ -8,7 +8,9 @@ publish.workspace = true
 
 [features]
 # The bench needs the publishing tools, which don't build for the browser.
-bench = ["dep:luma-phone-publish", "dep:luma-phone-install", "dep:serde_json"]
+bench = ["contract", "dep:luma-phone-publish", "dep:serde_json"]
+# The list of questions both helpers have to answer the same way.
+contract = ["dep:luma-phone-install"]
 
 [dependencies]
 luma-phone-install = { workspace = true, features = ["testing"], optional = true }
@@ -23,6 +25,9 @@ required-features = ["bench"]
 
 [[test]]
 name = "states"
+required-features = ["bench"]
+[[test]]
+name = "contract"
 required-features = ["bench"]
 [[test]]
 name = "install"

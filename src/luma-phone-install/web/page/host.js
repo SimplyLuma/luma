@@ -92,7 +92,10 @@ export class WebUsb {
       const going = [];
       const check = r => { if (r.status !== 'ok') throw new Error(`transfer: ${r.status}`); };
       for (let at = 0; at < data.length; at += PIECE) {
-        going.push(device.transferOut(ends.out, data.subarray(at, at + PIECE)));
+        const one = device.transferOut(ends.out, data.subarray(at, at + PIECE));
+        // When the cable is out they all fail; the first one is reported.
+        one.catch(() => {});
+        going.push(one);
         if (going.length >= IN_FLIGHT) check(await going.shift());
       }
       (await Promise.all(going)).forEach(check);

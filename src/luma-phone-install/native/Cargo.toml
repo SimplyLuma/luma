@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 # Test keys, drafts and the pretend phone. In such a build the USB side only
 # sees phones whose serial number starts with PRETEND.
-testing = ["luma-phone-install/testing", "dep:luma-pretend-phone"]
+testing = ["luma-phone-install/testing", "dep:luma-pretend-phone", "luma-pretend-phone/contract"]
 
 [[bin]]
 name = "luma-phone-install"

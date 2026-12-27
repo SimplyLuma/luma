@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(feature = "testing")]
+mod contract;
 mod net;
 mod person;
 #[cfg(feature = "testing")]
@@ -38,6 +40,11 @@ This is a TEST build. It sees no real phone.
   --pretend PHONE    pixel-9, titan-2-elite or fairphone-6, without any USB
   --trouble LIST     what the pretend phone does wrong, e.g. cable@event:80
   --pretend-size MB  storage of the pretend phone
+  --contract DIR     install nothing: ask the helper on the connected phone every
+                     question of the contract, with the release in DIR. The phone
+                     holds no Luma, and is without it afterwards. When the line
+                     \"restart the helper\" appears, somebody has to do that.
+                     DIR \"first-start\": ask an installed Luma instead.
 ";
 
 #[derive(Default)]
@@ -58,6 +65,8 @@ struct Args {
     trouble: String,
     #[cfg(feature = "testing")]
     pretend_size: usize,
+    #[cfg(feature = "testing")]
+    contract: Option<PathBuf>,
 }
 
 fn args() -> Result<Option<Args>, String> {
@@ -82,6 +91,8 @@ fn args() -> Result<Option<Args>, String> {
             "--trouble" => a.trouble = value()?,
             #[cfg(feature = "testing")]
             "--pretend-size" => a.pretend_size = value()?.parse().map_err(|_| "--pretend-size: a number of MB")?,
+            #[cfg(feature = "testing")]
+            "--contract" => a.contract = Some(value()?.into()),
             "--help" | "-h" => return Ok(None),
             _ => return Err(format!("unknown option {o}")),
         }
@@ -127,6 +138,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    #[cfg(feature = "testing")]
+    if let Some(dir) = &a.contract {
+        return contract::ask(dir, &usb::NativeUsb::default());
+    }
     #[cfg(feature = "testing")]
     if let Some(kind) = &a.pretend {
         return match pretend::PretendUsb::new(kind, &a.trouble, a.pretend_size << 20) {

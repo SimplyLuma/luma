@@ -33,7 +33,9 @@ On the Pixel 9 the computer writes no partition at all. The helper writes `userd
 
 `phones[].install` in Imager's catalogue, version 1: `schema/install-recipe.schema.json`. The sources are `recipes/*.toml`; `luma-phone-publish recipes` adds digests, sizes and addresses from the release's files. Only `state = "ready"` runs, and only while the catalogue calls the phone `available`. `draft` is written down and never runs. `testing` is complete, but no real phone has been installed with it yet: only the native program runs it, with `--developer`. The web page has no such switch; it isn't compiled in.
 
-`needs.releases` lists the Android versions the helper knows, each with the bootloader and the radio of the same release (`android-info.txt` in the maker's factory image). A new version is an entry here and a file in the helper.
+`needs.releases` lists the Android versions the helper knows, each with the bootloader and the radio of the same release (`android-info.txt` in the maker's factory image). A new version is an entry here and a file in the helper; tests/joined compares them.
+
+An old image is signed just as well as a new one. `luma-phone-publish recipes` therefore writes the build of every list it finds in DIR into the recipe as `min_build`, and installers take nothing older.
 
 To add it to the catalogue: `imager/catalog.schema.json` gets `"install": {"$ref": "install-recipe.schema.json"}` as an optional property of `phone`, and `tools/build-imager-catalog.py` merges the output of `luma-phone-publish recipes` by `id`. Installers refuse a `version` they don't know, so a later version can use the same catalogue.
 
@@ -60,7 +62,9 @@ That also writes `states.md`, the same as a list. A test fails when the recordin
 
 The second one runs every kind of trouble at every moment something crosses the cable, on every phone, and then several at once. A Fairphone 6 that restarts by itself before Luma's first start is left out: it loses its modem settings whatever a computer does. It checks that nothing outside the list was sent or changed, that the installer doesn't understate what happened to the phone, and that a second run finishes the job.
 
-Over emulated USB, in a VM (KVM, virtiofsd, the host's kernel modules; nothing is loaded into the host):
+`pretend/src/contract.rs` is the contract with the helper as one list of questions and answers. The pretend phone passes it in `cargo test`, the real helper in its VM (`luma-phone-install --contract DIR`, run by `src/luma-phone-helper/tests/joined`). Those tests also run the real program and the real page against the real helper, with cable, power, server and installer taken away in between.
+
+Over emulated USB with the pretend phone, in a VM (KVM, virtiofsd, the host's kernel modules; nothing is loaded into the host):
 
     cargo build --release -p luma-phone-publish -p luma-pretend-usb
     cargo build --release -p luma-phone-install-native --features testing

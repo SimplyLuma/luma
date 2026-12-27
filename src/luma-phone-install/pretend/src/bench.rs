@@ -70,6 +70,8 @@ impl Release {
     pub fn with(bytes: usize, piece: u64, status: &str, date: &str, change: impl Fn(&mut Recipe)) -> Release {
         let key = TestKey::new();
         let mut files = BTreeMap::new();
+        // Whole blocks, as every image is.
+        let bytes = bytes.next_multiple_of(4096);
         let image = sample(bytes, 7);
         let mut cut = |name: &str, raw: &[u8]| {
             let mut z = Vec::new();
@@ -82,12 +84,13 @@ impl Release {
         };
         cut("luma-aarch64", &image);
         // The Pixel's boot image also comes in pieces.
-        let boot = [LUMA_BOOT, &sample(3000, 99)].concat();
+        let mut boot = [LUMA_BOOT, &sample(64 << 10, 99)].concat();
+        boot.truncate(64 << 10);
         cut("boot-google-tokay", &boot);
         let mut entries = Vec::new();
         for (n, text) in RECIPES.iter().enumerate() {
             let s = Source::read(text).expect("recipe");
-            cut(&format!("kit-{}", s.phone.id), &sample(bytes / 5, 100 + n as u32));
+            cut(&format!("kit-{}", s.phone.id), &sample((bytes / 5).next_multiple_of(4096), 100 + n as u32));
             entries.push(s);
         }
         let mut phones = Vec::new();

@@ -178,7 +178,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 if self.unlock_asks.get() > 0 {
                     todo = format!("If the phone still asks, choose not to unlock it. {todo}").trim().into();
                 }
-                self.person.log(&format!("ended: {problem:?}, phone {phone_is:?}"));
+                self.log(&format!("ended: {problem:?}, phone {phone_is:?}"));
                 Outcome::Ended {
                     problem,
                     what,
@@ -223,7 +223,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             match trip {
                 Trip::End(p) => return Err(p),
                 Trip::Wire(e) => {
-                    self.person.log(&format!("trip: {e:?}"));
+                    self.log(&format!("trip: {e:?}"));
                     match e {
                         WireError::Usb(UsbError::Gone) | WireError::Left => {
                             self.lost.set(true);
@@ -234,10 +234,10 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                         }
                         WireError::Usb(UsbError::Denied(why)) => return Err(Problem::UsbDenied(why)),
                         WireError::Refused(why) => {
-                            self.odd(Problem::WriteFailed(why))?;
+                            self.odd(Problem::WriteFailed(self.short(&why)))?;
                         }
                         WireError::Usb(UsbError::Timeout) => self.odd(Problem::PhoneSilent)?,
-                        WireError::Usb(UsbError::Other(why)) | WireError::Nonsense(why) => self.odd(Problem::PhoneMakesNoSense(why))?,
+                        WireError::Usb(UsbError::Other(why)) | WireError::Nonsense(why) => self.odd(Problem::PhoneMakesNoSense(self.short(&why)))?,
                     }
                     self.person.sleep(SECOND).await;
                 }
@@ -269,6 +269,24 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         self.person.show(&s);
     }
 
+    /// Nothing the phone says is passed on with its serial number in it, even if
+    /// the answer to one question arrives as the answer to the next.
+    fn hide(&self, line: &str) -> String {
+        match &*self.serial.borrow() {
+            Some(s) if s.len() > 3 => line.replace(s.as_str(), "(serial number)"),
+            _ => line.into(),
+        }
+    }
+
+    fn log(&self, line: &str) {
+        self.person.log(&self.hide(line));
+    }
+
+    /// Text from the phone, made safe to show.
+    fn short(&self, s: &str) -> String {
+        short(&self.hide(s))
+    }
+
     fn check_stop(&self) -> Result<(), Problem> {
         if self.person.wants_to_stop() { Err(Problem::Stopped) } else { Ok(()) }
     }
@@ -288,7 +306,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 Ok(b) => return Ok(b),
                 Err(NetError::Never(why)) => return Err(Problem::NoNetwork(format!("{url}: {why}"))),
                 Err(NetError::Later(why)) => {
-                    self.person.log(&format!("network: {why}"));
+                    self.log(&format!("network: {why}"));
                     if self.person.now() - start > NETWORK_LIMIT {
                         return Err(Problem::NoNetwork(why));
                     }
@@ -308,7 +326,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             match Signed::check(&self.options.trust, kind, self.net.to_vec(&data), &self.net.to_vec(&sig)) {
                 Ok(s) => return Ok(s),
                 // Both may have been replaced between the two requests.
-                Err(why) if n < TRIES => self.person.log(&format!("{url}: {why}")),
+                Err(why) if n < TRIES => self.log(&format!("{url}: {why}")),
                 Err(why) => return Err(Problem::FileWrong(format!("{url}: {why}"))),
             }
             n += 1;
@@ -331,7 +349,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
     async fn list(&self, image: &Image) -> Result<(ChunkList, String), Problem> {
         let doc = self.signed(&image.list, Kind::ChunkList, 4 << 20).await?;
         let l = ChunkList::read(&doc, &image.id).map_err(Problem::FileWrong)?;
-        if image.min_build.as_ref().is_some_and(|m| l.build < *m) {
+        if image.min_build.as_ref().is_some_and(|m| older(&l.build, m)) {
             return Err(Problem::FileWrong(format!("{} build {} is too old", l.image, l.build)));
         }
         let base = image.list.rsplit_once('/').map_or("", |(b, _)| b);
@@ -346,7 +364,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             if self.net.len(&b) == bytes && hex(&self.net.sha256(&b).await) == sha256 {
                 return Ok(b);
             }
-            self.person.log(&format!("{url} {range:?}: wrong content, try {n}"));
+            self.log(&format!("{url} {range:?}: wrong content, try {n}"));
             if n == TRIES {
                 break;
             }
@@ -414,7 +432,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 Ok(p) => p,
                 Err(UsbError::Denied(why)) => return Err(Problem::UsbDenied(why)),
                 Err(e) => {
-                    self.person.log(&format!("list: {e:?}"));
+                    self.log(&format!("list: {e:?}"));
                     Vec::new()
                 }
             };
@@ -492,7 +510,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             None => {
                 let p = self.catalogue.borrow().as_ref().expect("loaded").plan(&product, self.options.allow);
                 let p = Rc::new(p.map_err(|n| match n {
-                    NoPlan::Unknown => Problem::UnknownPhone(short(&product)),
+                    NoPlan::Unknown => Problem::UnknownPhone(self.short(&product)),
                     NoPlan::NotYet(name) => Problem::NotYet(name),
                     NoPlan::TooNew(name) => Problem::InstallerTooOld(name),
                     NoPlan::Unsafe(why) => Problem::RecipeUnsafe(why),
@@ -601,7 +619,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             let bootloader = wire.get(Var::BootloaderVersion).await?.unwrap_or_default();
             let radio = wire.get(Var::RadioVersion).await?.unwrap_or_default();
             if !needs.knows_pair(&bootloader, &radio) {
-                let has = format!("{} / {}", short(&bootloader), short(&radio));
+                let has = format!("{} / {}", self.short(&bootloader), self.short(&radio));
                 // An answer can arrive garbled, so it's asked again before it's believed.
                 if !self.unknown_version.replace(true) {
                     return Err(WireError::Nonsense(format!("unknown versions {has}")).into());
@@ -649,7 +667,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                     Err(WireError::Refused(why)) => {
                         // Looks once more before believing it: a phone that asks
                         // all the same may still be unlocked by its owner.
-                        self.person.log(&format!("unlock: {why}"));
+                        self.log(&format!("unlock: {why}"));
                         self.unlock_sent.set(Some(now.saturating_sub(UNLOCK_LIMIT - SECOND * 8)));
                     }
                     // Some bootloaders stay silent until the person has answered.
@@ -688,7 +706,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             match wire.command(Command::Unlock(crate::family::Unlock::Critical)).await {
                 Ok(_) => (),
                 // Already unlocked answers FAIL.
-                Err(WireError::Refused(why)) => self.person.log(&format!("unlock critical: {why}")),
+                Err(WireError::Refused(why)) => self.log(&format!("unlock critical: {why}")),
                 Err(e) => return Err(e.into()),
             }
         }
@@ -711,7 +729,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
     async fn helper_turn(&self, wire: &Wire<'_, U>, plan: Rc<Plan>, version: &str) -> Result<Next, Trip> {
         let (v, session) = version.split_once(':').unwrap_or((version, ""));
         if v != "1" {
-            return Err(Problem::HelperTooNew(short(version)).into());
+            return Err(Problem::HelperTooNew(self.short(version)).into());
         }
         if session.is_empty() {
             match wire.command(Command::Session(&self.options.session)).await {
@@ -736,7 +754,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         }
         let target = wire.get(Var::HelperTarget).await?.unwrap_or_default();
         if target != plan.recipe.target.name() {
-            return Err(Problem::RecipeUnsafe(format!("the helper would write to {target:?}")).into());
+            return Err(Problem::RecipeUnsafe(format!("the helper would write to {:?}", self.short(&target))).into());
         }
         if let Some(level) = number(wire.get(Var::HelperBattery).await?).filter(|l| *l < plan.battery as u64) {
             // Once it's erased, a charging phone may as well go on, unless it is about to die.
@@ -746,7 +764,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         }
         let android = wire.get(Var::HelperAndroid).await?.unwrap_or_default();
         if !plan.recipe.needs.knows_android(&android) {
-            return Err(Problem::AndroidVersion { has: short(&android) }.into());
+            return Err(Problem::AndroidVersion { has: self.short(&android) }.into());
         }
         let kept = self.get_ready(plan.clone()).await?;
         self.helper_command(wire, Command::Check, |_| ()).await?;
@@ -784,10 +802,10 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
     }
 
     async fn helper_refused(&self, wire: &Wire<'_, U>, why: &str) -> Trip {
-        self.person.log(&format!("helper: {why}"));
+        self.log(&format!("helper: {why}"));
         if let Ok(log) = wire.helper_log().await {
             for l in log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev() {
-                self.person.log(&format!("phone: {l}"));
+                self.log(&format!("phone: {l}"));
             }
         }
         let (code, text) = why.split_once(':').unwrap_or(("", why));
@@ -796,10 +814,10 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         Trip::End(match code.trim() {
             "battery" => Problem::BatteryLow { needs },
             "session" => Problem::OtherSession,
-            "storage" => Problem::WriteFailed(short(text)),
+            "storage" => Problem::WriteFailed(self.short(text)),
             "image" => Problem::ImageDiffers,
-            "android" => Problem::AndroidVersion { has: short(text) },
-            c => Problem::HelperSaysNo { code: short(c), text: short(text) },
+            "android" => Problem::AndroidVersion { has: self.short(text) },
+            c => Problem::HelperSaysNo { code: self.short(c), text: self.short(text) },
         })
     }
 
@@ -852,7 +870,7 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
             // The helper no longer counts what read back wrong; copy that again.
             Err(WireError::Refused(why)) if why.starts_with("image") && self.differs.get() < TRIES => {
                 self.differs.set(self.differs.get() + 1);
-                self.person.log(&format!("{why}; wrong: {}", wire.get(Var::HelperBad).await?.unwrap_or_default()));
+                self.log(&format!("{why}; wrong: {}", wire.get(Var::HelperBad).await?.unwrap_or_default()));
                 Ok(false)
             }
             Err(WireError::Refused(why)) => Err(self.helper_refused(wire, &why).await),
@@ -926,10 +944,10 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
                 Ok(_) => return Ok(()),
                 // Damaged on the way: the phone hasn't written it.
                 Err(WireError::Refused(why)) if why.starts_with("chunk") && n < TRIES => {
-                    self.person.log(&format!("piece {i} again: {why}"));
+                    self.log(&format!("piece {i} again: {why}"));
                 }
                 Err(WireError::Refused(why)) if why.starts_with("chunk") => {
-                    return Err(Problem::PhoneMakesNoSense(short(&why)).into());
+                    return Err(Problem::PhoneMakesNoSense(self.short(&why)).into());
                 }
                 Err(WireError::Refused(why)) => return Err(self.helper_refused(wire, &why).await),
                 Err(e) => return Err(e.into()),
@@ -986,11 +1004,11 @@ impl<'a, U: Usb, N: Net<Bytes = U::Bytes>, P: Person> Engine<'a, U, N, P> {
         self.odd.set(0);
         self.first_start.set(true);
         loop {
-            self.person.log(&format!("first start: {}", short(&state)));
+            self.log(&format!("first start: {}", self.short(&state)));
             let (word, rest) = state.split_once(':').unwrap_or((&state, ""));
             let progress = match word {
                 "done" | "done-one-slot" => return Ok(Next::Done),
-                "failed" => return Err(Problem::FirstStartFailed(short(rest)).into()),
+                "failed" => return Err(Problem::FirstStartFailed(self.short(rest)).into()),
                 "restarting" => {
                     self.show(Step::FirstStart, None);
                     self.person.sleep(SECOND * 2).await;
@@ -1087,6 +1105,12 @@ fn short(s: &str) -> String {
     s.trim().chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
+/// `20261226.2` is older than `20261226.10`.
+fn older(build: &str, than: &str) -> bool {
+    let parts = |b: &str| b.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(build) < parts(than)
+}
+
 /// Time left, once there's enough to go by.
 #[derive(Clone, Copy)]
 struct Meter {
@@ -1157,6 +1181,12 @@ mod tests {
         for (ok, v) in [(Some("yes"), None), (None, None), (Some("yes"), Some(3800))] {
             assert_eq!(Charge::read(ok, v), Charge::Unknown);
         }
+    }
+
+    #[test]
+    fn builds_are_numbers() {
+        assert!(older("20261226.2", "20261226.10") && older("20261225.9", "20261226.1") && older("nonsense", "20261226.1"));
+        assert!(!older("20261226.10", "20261226.2") && !older("20261226.1", "20261226.1"));
     }
 
     #[test]

@@ -97,6 +97,23 @@ fn a_locked_pixel_9_gets_luma() {
 }
 
 #[test]
+fn every_android_version_of_the_recipe_installs() {
+    let r = release();
+    for (android, bootloader, radio) in [
+        ("17 CP41.260814.003.B1", "ripcurrentpro-17.0-15739203", "g5400c-260728-260806-B-16025591"),
+        ("17 CP4A.261205.008.B2", "ripcurrentpro-17.0-16433847", "g5400c-260818-261007-B-16536938"),
+    ] {
+        let mut p = pixel();
+        (p.make.android, p.make.bootloader, p.make.radio) = (android.into(), bootloader, radio);
+        installs(&r, &Bench::new(&r, p));
+        // Bootloader and radio of two different ones belong to neither.
+        let mut p = pixel();
+        p.make.bootloader = "ripcurrentpro-17.0-16433847";
+        ends(&r, &Bench::new(&r, p), Expect { problem: Problem::BootloaderVersion { has: String::new() }, phone: Condition::Untouched });
+    }
+}
+
+#[test]
 fn an_unlocked_pixel_9_is_not_unlocked_again() {
     let r = release();
     let b = Bench::new(&r, pixel().unlocked());
@@ -549,6 +566,10 @@ fn a_changed_server() {
     }
     ends(&r, &b, Expect { problem: Problem::FileWrong(String::new()), phone: Condition::Untouched });
 
+    // An older image than the catalogue speaks of, with a right signature.
+    let newer = Release::new(IMAGE, PIECE, |r| r.image.min_build = Some("20261226.10".into()));
+    ends(&newer, &Bench::new(&newer, pixel()), Expect { problem: Problem::FileWrong(String::new()), phone: Condition::Untouched });
+
     // An old catalogue with a right signature.
     let b = Bench::new(&r, pixel());
     let mut o = r.options();
@@ -650,6 +671,26 @@ fn titan_keeps_android_when_it_runs_from_the_other_slot() {
     let mut p = Phone::new(Make::titan_2_elite(), "PRETEND0002");
     p.parts.insert("sdcard".into(), vec![0; 1000]);
     ends(&r, &Bench::new(&r, p), Expect { problem: Problem::HelperSaysNo { code: String::new(), text: String::new() }, phone: Condition::Unfinished });
+}
+
+/// An answer that comes late is read as the answer to the next question. The
+/// serial number is the first one asked for, so it could land anywhere.
+#[test]
+fn the_serial_number_is_never_shown() {
+    let r = release();
+    for wrong in 0..4 {
+        let mut p = pixel().unlocked();
+        match wrong {
+            0 => p.make.product = "PRETEND0001",
+            1 => p.make.bootloader = "PRETEND0001",
+            2 => p.make.android = "17 PRETEND0001".into(),
+            _ => p.objects = Some("other: PRETEND0001 isn't right"),
+        }
+        let b = Bench::new(&r, p);
+        let out = b.run(r.options());
+        let said = format!("{out:?} {:?} {:?}", b.log.borrow(), b.shown.borrow());
+        assert!(matches!(out, Outcome::Ended { .. }) && !said.contains("PRETEND0001"), "{said}");
+    }
 }
 
 #[test]
