@@ -244,6 +244,10 @@ fi
 %{_datadir}/luma/boot/
 
 %changelog
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Repair the startup entries of computers without a separate /boot
+- Cover device tree paths in the same repair
+
 * Mon Oct 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.20
 - Brand shim fallback CSV entry metadata without altering signed EFI binaries
 - Rasterize the canonical wordmark at its actual Plymouth layout sizes

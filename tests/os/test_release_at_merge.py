@@ -177,6 +177,14 @@ class Pending(unittest.TestCase):
         self.repo.commit('code', {'src/luma-foo/foo.py': 'two\n'})
         self.assertEqual(list(pr.pending(self.repo.root, self.base, 'HEAD')), ['luma-foo'])
 
+    def test_a_single_file_the_recipe_copies_is_source(self):
+        script = 'scripts/packages/build-luma-foo.sh'
+        self.repo.write({'config/boot/helper': 'one\n', script: self.repo.read(script) + 'cp "$repo_root/config/boot/helper" z\n'})
+        base = self.repo.commit('helper')
+        self.repo.commit('repair', {'config/boot/helper': 'two\n'})
+        self.assertEqual(list(pr.pending(self.repo.root, base, 'HEAD')), ['luma-foo'])
+        self.assertIn('config/boot/luma-boot-hidden-menu', pr.packages(pr.Tree(ROOT))['luma-boot-theme'].paths)
+
     def test_hand_release_and_new_version_need_none(self):
         self.repo.commit('hand', {'src/luma-foo/foo.py': 'two\n',
                                   'packaging/rpm/luma-foo.spec': FOO_SPEC.replace('Release:        1.luma.5', 'Release:        1.luma.6')})
