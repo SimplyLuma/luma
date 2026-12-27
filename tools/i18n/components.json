@@ -17,7 +17,6 @@
         "shell/cc-luma-live-beam.c",
         "shell/cc-luma-live-dock-sync.c",
         "shell/cc-luma-live-gsettings.c",
-        "shell/cc-luma-live-nearby.c",
         "shell/cc-luma-live-proxy.c",
         "shell/cc-luma-live-shelf.c",
         "shell/cc-luma-live-windows.c",
@@ -29,7 +28,6 @@
         "shell/cc-luma-services.c",
         "shell/cc-luma-shell.c",
         "shell/cc-luma-view-beam.c",
-        "shell/cc-luma-view-nearby.c",
         "shell/cc-luma-view-shelf.c",
         "shell/cc-luma-view-tv.c",
         "shell/luma-live-conn-probe.c"

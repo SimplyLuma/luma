@@ -57,6 +57,13 @@
       <arg name="save" type="s" direction="in"/>
     </method>
 
+    <!-- What the person saved or blocked: "id" s, "name" s (may be empty), "kind" s, "trust" s
+         (my-device|contact|blocked). -->
+    <method name="GetTrusted"><arg name="devices" type="aa{sv}" direction="out"/></method>
+    <method name="Forget"><arg name="peer_id" type="s" direction="in"/></method>
+    <method name="Unblock"><arg name="peer_id" type="s" direction="in"/></method>
+    <signal name="TrustedChanged"/>
+
     <signal name="PeersChanged"><arg name="peers" type="aa{sv}"/></signal>
     <signal name="OfferReceived"><arg name="offer" type="a{sv}"/></signal>
     <!-- id is a transfer id (sending) or an offer id (receiving). -->

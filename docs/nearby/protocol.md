@@ -123,8 +123,8 @@ The receiver's reach (who may see and send to this device):
 | `contacts` | `my-device` and `contact` |
 | `everyone` | anyone; reverts to the previous reach after 10 minutes on phones, tablets and laptops |
 
-- **Ask first** (a switch): when on, offers from contacts show a card (accept / decline / block). Offers from
-  `everyone` always ask. Offers from `my-device` never ask.
+- **Ask first** (a switch): when on, offers from contacts show a card (accept / decline / block); it is always on
+  while reach is `everyone`. Offers from `everyone` always ask. Offers from `my-device` never ask.
 - A blocked `peer_id` is refused at hello in every reach.
 
 ## 6. One-time codes

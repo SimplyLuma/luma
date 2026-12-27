@@ -560,6 +560,8 @@ and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while
 and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
 `experimental-bridges` (b); their rows stay hidden until a package ships that
 schema. Conform: `settings-nearby`.
+Since `0192` the page is about `org.projectluma.Nearby1.Hand` (luma-nearby-hand, which
+receives the files, as Quick Options is); of luma-nearbyd it uses only what Beam needs.
 
 `0123-lumaui-panel-deeper-stays.patch`: a page shown as its GNOME panel while
 its owners report still becomes the LumaUI page (`model_changed`), except when
