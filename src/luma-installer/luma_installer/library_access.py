@@ -112,7 +112,7 @@ class _Judge:
     def __init__(self, app: str, declared: list[str], others: list[str], refused: list[str]) -> None:
         import pwd
         from .flatpak_permissions import _real, _standing
-        self.app, self.home = app, flatpak_places.home()
+        self.app, self.home, self.homes = app, flatpak_places.home(), _homes()
         self.protected = [os.path.realpath(os.path.join(self.home, name)) for name in PROTECTED]
         self.roots = [os.path.realpath(root) for root in flatpak_places.REMOVABLE]
         self.media = f"/run/media/{pwd.getpwuid(os.getuid()).pw_name}"
@@ -126,7 +126,8 @@ class _Judge:
 
     def outside(self, real: str) -> bool:
         """Not a place a person keeps files in: the system, another person's folder, a document."""
-        if self.inside(real) or any(flatpak_places.within(real, root) for root in self.roots):
+        if self.inside(real) or any(flatpak_places.within(real, home) for home in self.homes) \
+                or any(flatpak_places.within(real, root) for root in self.roots):
             return False
         return any(flatpak_places.within(real, folder)
                    for folder in (*flatpak_places._SYSTEM_FOLDERS, "/home", "/var/home"))
@@ -193,9 +194,10 @@ def _entry(path: str) -> str:
     """As it stands in an override: "~/" in the home folder, otherwise as the library spells it
     (Flatpak makes the links on the way there too)."""
     from .flatpak_permissions import written
-    home = f"{Path.home()}/"
-    if path.startswith(home):
-        path = "~/" + path[len(home):]
+    for home in _homes():
+        if path.startswith(home + "/"):
+            path = "~" + path[len(home):]
+            break
     return written(path) + ":ro"
 
 
@@ -261,7 +263,8 @@ def choose(app: str, folder: str, allowed: bool) -> bool:
     from .flatpak_guard import _read_added, _write_added
     from .flatpak_permissions import _items, _override_path, _read, _replace, _with
     here, there = ("declined", "given") if allowed else ("given", "declined")
-    items = [item for item in _lines(app, here) if _name(item) == folder]
+    items = [item for item in _lines(app, here) if _name(item) == folder
+             or allowed and _name(item).startswith("/run/media/") and flatpak_places.within(folder, _name(item))]
     if not items:
         return False
     override = _override_path(app)
@@ -278,6 +281,12 @@ def choose(app: str, folder: str, allowed: bool) -> bool:
         added[there][item] = True
     _write_added(_data_home(), app, added)
     return True
+
+
+def close(app: str) -> None:
+    """Settings' "File picker only": each of these folders is taken away."""
+    for folder in folders(app):
+        choose(app, folder, False)
 
 
 # -- what the library says about its files ----------------------------------------------
@@ -348,10 +357,20 @@ def _copied(source: str, target: str) -> bool:
     return True
 
 
-def _repair_tide(database: sqlite3.Connection, _reads) -> None:
+def _repair_tide(database: sqlite3.Connection, reads) -> None:
     for old, new in _moved(TIDE):
         _renamed(database, "copies", "artwork_uri", old, new)
         _renamed(database, "offline_items", "path", old, new)
+    # What it could not see is offline until it was read again, and a song that was in the queue at
+    # the start stays silent as long as the window is open.
+    def here(query: str) -> list[tuple[str]]:
+        return [(row,) for row, uri in database.execute(query).fetchall()
+                if os.access(_local(uri) or "/nowhere", os.R_OK) and reads(_local(uri))]
+    database.executemany("UPDATE sources SET state='online' WHERE id=?", here(
+        "SELECT id, uri FROM sources WHERE local=1 AND state='offline'"))
+    database.executemany("UPDATE copies SET availability='available' WHERE id=?", here(
+        "SELECT copies.id, copies.uri FROM copies JOIN sources ON sources.id=source_id "
+        "WHERE local=1 AND availability='unavailable'"))
 
 
 def _state_path(app: str) -> Path:

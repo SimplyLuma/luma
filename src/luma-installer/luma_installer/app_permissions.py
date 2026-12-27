@@ -1202,8 +1202,11 @@ class AppPermissionsService:
                     name=str(package.get("name") or ""), uses=package.get("uses") or [],
                     desktop_app=str(package.get("format") or "") not in {"", "flatpak", "flatpakref"})),))
             elif method == "SetFileLevel":
+                from . import library_access
                 self._narrowable(app, arguments[1])
                 self.model.set_level(app, arguments[1])
+                if arguments[1] == "chooser":
+                    library_access.close(app)
             elif method == "SetFolder":
                 from . import library_access
                 if not library_access.choose(app, arguments[1], bool(arguments[2])):
