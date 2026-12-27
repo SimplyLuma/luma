@@ -1484,3 +1484,25 @@ retry, five seconds after it was lost, and the volume stayed gone until the
 next login. It happens when the server's address is given (`PULSE_SERVER`).
 Settings has the same fix (`gnome-control-center` 0168). Test:
 `tests/gnome-shell/sound-server-away`.
+
+`0451-application-files-onto-applications.patch`: application files dropped on
+the dock's Applications (on the desktop the All apps button) go to
+`RequestInstallFiles` on `org.projectluma.ApplicationInstaller2`, and Valet
+asks about each. Taken only when every file is a regular file with a name
+Valet installs; anything else ends there without an effect. Folders are still
+pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
+`tests/unit/test_application_file_types.py` for the type list.
+
+`0470-dock-folders-are-a-small-filer.patch`: a folder on the dock opens in
+`src/luma-shell-presentation/folderPanel.js`, a Stack (one row) and a Grid of
+one tile, `fileFaces.js`. Files, order, words and sizes come from LumaFiles-1
+(`src/luma-platform/files`), the library Filer uses; pictures from
+`luma-thumbnails`. Only the tiles in sight exist. Rename, trash, undo, move and
+copy are Filer's own `FileOperations2`, Space is `org.gnome.NautilusPreviewer2`
+(`fileActions.js`); an entry that can't be carried out isn't shown. The patch
+replaces the old file views in `lumaDockFolders.js` (what stays there is the
+rail, the panel's place, and the applications folder of tablets), lets a file
+drag carry files and folders together into a folder, opens a folder a drag
+rests on, lets a light surface float, and stops laying the shelf out again for
+every setting of a dock folder. Tests: `tests/gnome-shell/file-faces.js`,
+`file-drag-policy.js`, `dock-folder-badge-policy.js`.

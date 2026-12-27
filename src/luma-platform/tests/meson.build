@@ -8,6 +8,18 @@ test('semantics', semantics_test)
 region_test = executable('test-luma-region', 'test-region.c', dependencies: region_dep)
 test('region', region_test, env: ['G_DEBUG=fatal-criticals'])
 
+files_test = executable('test-luma-files', 'test-luma-files.c', dependencies: files_dep,
+  c_args: '-Wno-unused-parameter')
+test('files', files_test, env: ['G_DEBUG=fatal-criticals'], timeout: 60)
+if build_introspection
+  test('files-gi', find_program('python3'),
+    args: [meson.current_source_dir() / 'test-luma-files-gi.py'],
+    depends: [files_lib, files_gir[1]],
+    env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'files',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'files'])
+endif
+
 if gio_unix_dep.found()
   sync_test = executable('test-luma-sync', 'test-luma-sync.c', dependencies: sync_dep)
   test('luma-sync', sync_test, env: ['G_DEBUG=fatal-criticals'], timeout: 60)

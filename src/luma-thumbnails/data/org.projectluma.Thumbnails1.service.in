@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Thumbnails1
+Exec=@libexecdir@/luma-thumbnails
+SystemdService=luma-thumbnails.service

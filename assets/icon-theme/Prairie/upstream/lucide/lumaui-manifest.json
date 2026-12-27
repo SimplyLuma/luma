@@ -157,6 +157,14 @@
       "source_origin": "https://unpkg.com/lucide-static@0.468.0/icons/arrow-down-a-z.svg"
     },
     {
+      "lucide": "arrow-down-to-line",
+      "icon": "lumaui-arrow-down-to-line-symbolic",
+      "source": "upstream/lucide/lumaui/arrow-down-to-line.svg",
+      "sha256": "5a2e1b08d82ff617efa965d5374c114405928df572f57cf823591e1952f61d96",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "2c44bdfdf0d368d32b29661d66b49e7ec05f716d5b83d1c01bf42850cc9c9028"
+    },
+    {
       "lucide": "arrow-left",
       "icon": "lumaui-arrow-left-symbolic",
       "source": "upstream/lucide/lumaui/arrow-left.svg",
@@ -1062,6 +1070,14 @@
       "sha256": "d8af7189e7a64a7c18f85c4b0ad7826971883342fbf9cbc8a95233778189c781",
       "upstream_version": "1.39.0",
       "gtk_symbolic_sha256": "70d96c5a0e7330d97661d39dc025c51b634cdbd7279c94f05bb0225b6df6f5d4"
+    },
+    {
+      "lucide": "gallery-horizontal",
+      "icon": "lumaui-gallery-horizontal-symbolic",
+      "source": "upstream/lucide/lumaui/gallery-horizontal.svg",
+      "sha256": "359eeb6fd275cf439bcfc59f6b1ad17899859cb4167a8b42ef35776c93bd3bfa",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "7dc542a49917261627ec7f871eb14ea32c570cf2e6d7af2f09822d9436d1f622"
     },
     {
       "lucide": "gallery-vertical",

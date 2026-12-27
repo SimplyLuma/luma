@@ -166,6 +166,14 @@
         "scripts/packages/build-luma-approvals.sh"
       ]
     },
+    "thumbnails": {
+      "recipe": "scripts/packages/build-luma-thumbnails.sh",
+      "paths": [
+        "src/luma-thumbnails/",
+        "packaging/rpm/luma-thumbnails.spec",
+        "scripts/packages/build-luma-thumbnails.sh"
+      ]
+    },
     "nearby-hand": {
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [

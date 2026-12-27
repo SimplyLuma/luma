@@ -183,7 +183,7 @@ python3 - <<'PY_CHECK'
 import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
-expected = {"luma-developer-platform:" + name for name in ("semantics", "region", "luma-sync", "luma-sync-gi", "background-agent", "context", "context-sources", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
+expected = {"luma-developer-platform:" + name for name in ("semantics", "region", "files", "files-gi", "luma-sync", "luma-sync-gi", "background-agent", "context", "context-sources", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
 names = {row["name"] for row in rows}
 # Platform checks, plus LumaUI-1's own part tests, token check and C/Python parity.
 lumaui = {name for name in names if name.startswith("luma-developer-platform:lumaui-")}
@@ -354,6 +354,8 @@ done
 %{_libdir}/libluma-semantics-1.so.0*
 %{_libdir}/libluma-region-1.so.0*
 %{_libdir}/girepository-1.0/LumaRegion-1.typelib
+%{_libdir}/libluma-files-1.so.0*
+%{_libdir}/girepository-1.0/LumaFiles-1.typelib
 %{_libdir}/libluma-ui-1.so.0*
 %{_libdir}/libluma-sync-1.so.0*
 %{_libdir}/girepository-1.0/LumaSync-1.typelib
@@ -380,6 +382,9 @@ done
 %{_libdir}/libluma-region-1.so
 %{_libdir}/pkgconfig/luma-region-1.pc
 %{_datadir}/gir-1.0/LumaRegion-1.gir
+%{_libdir}/libluma-files-1.so
+%{_libdir}/pkgconfig/luma-files-1.pc
+%{_datadir}/gir-1.0/LumaFiles-1.gir
 %{_libdir}/libluma-ui-1.so
 %{_libdir}/libluma-sync-1.so
 %{_libdir}/pkgconfig/luma-sync-1.pc
@@ -398,6 +403,11 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- LumaFiles (libluma-files-1, LumaFiles-1): how a file looks, is called and is
+  ordered, a folder kept current off the main loop, and its files' pictures,
+  for Filer and the folders of the Dock alike.
+
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.166
 - LumaUI: window subject (another device's screen in the identity's place), built whenever the window gets its
   application; switch rows in floating menus, drawers and grown bars; a filling mode switch keeps every label;

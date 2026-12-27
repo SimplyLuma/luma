@@ -23,7 +23,7 @@ function check(value, message) {
 const Model = await import(`file://${absolute(args[0])}`);
 const drag = read(args[1]);
 const folders = read(args[2]);
-const panel = read(args[3]);
+const panel = read(args[3]) + read(args[3].replace('launcherFolders.js', 'folderPanel.js'));
 const xdnd = read(args[4]);
 
 // The data: what Filer offers, in Filer's order.
@@ -71,27 +71,105 @@ check(/Shell\.util_set_hidden_from_pick\(this\.actor, true\)/.test(drag),
     'the drag image is hidden from pick');
 
 // Every file in a dock folder's surface can be dragged.
-check((folders.match(/this\._hookItemDrag\((row|cell), item\)/g) ?? []).length === 2,
-    'Stack rows and Grid cells are drag sources');
-check(/this\._controller\._hookItemDrag\?\.\(card, item\)/.test(panel),
-    'the desktop folder panel\'s cards are drag sources');
-check(/if \(item\.app \|\| !item\.file\?\.get_path\?\.\(\)\)\s*return;/.test(folders),
-    'applications and non-local items are not file drags');
-check(/Shell\.util_set_hidden_from_pick\(this\._surface, true\)/.test(folders) &&
+check(/FileDrag\.attach\(tile, \{/.test(panel) && /moved: \(x, y\) => this\._controller\.fileDragMoved/.test(panel),
+    'every file in the panel can be dragged');
+check(/x >= left && y >= top && x < left \+ width/.test(folders) &&
+    /Shell\.util_set_hidden_from_pick\(this\._surface, true\)/.test(folders) &&
     /Shell\.util_set_hidden_from_pick\(this\._surface, false\)/.test(folders),
-'the surface lets the pointer through during a drag and takes it back after');
-check(/this\._controller\.selectClick\?\.\(item\)/.test(panel) && /_clickItem\(item\)/.test(folders),
-    'a modified click selects instead of opening');
-
-// The Shell's own targets.
-const dirAt = xdnd.indexOf('getFileDropDirectory');
-const folderAt = xdnd.indexOf('getFolderDropTarget?.()');
-check(dirAt > 0 && folderAt > dirAt,
-    'a dock folder takes files before the dock offers to pin them');
+'the panel steps aside once the drag has left it, and comes back');
 check(/getFileDropDirectory\(\)\s*\{\s*return this\.model\.isApplications \? null/.test(folders),
-    'the Applications folder takes no files');
+    'no file is stored in the Applications folder');
+check(/takesApplicationFiles\(\)\s*\{\s*return this\.model\.isApplications;/.test(folders) &&
+    /this\._button\._delegate = \{takesApplicationFiles: \(\) => true\}/.test(panel),
+'the Applications folder and the desktop\'s All apps button take application files');
 check(/'org\.gnome\.Nautilus\.FileOperations2'/.test(xdnd) && /'MoveURIs' : 'CopyURIs'/.test(xdnd),
     'files dropped on a folder are copied or moved by Filer\'s own file operations');
+
+// Applications: the drop target in xdndHandler.js itself, on stand-ins.
+const types = ['apk', 'apks', 'xapk', 'apkx', 'apkm', 'exe', 'msi', 'rpm', 'deb', 'appimage',
+    'flatpak', 'flatpakref', 'flatpakrepo', 'snap'];
+check(types.every(type => Model.areApplicationFiles([`/a.${type}`, `/A.${type.toUpperCase()}`])),
+    'every type Valet installs is an application file, in either case');
+check(!Model.areApplicationFiles([]) && !Model.areApplicationFiles([null]) &&
+    !Model.areApplicationFiles(['/a.deb', '/photo.png']) && !Model.areApplicationFiles(['/deb', '/a.tar.gz']),
+'a drag with anything else in it is not');
+
+const asked = [], opened = [], refused = [];
+let fileType = 1;
+const actorWith = (delegate, parent = null) => ({
+    _delegate: delegate, lit: false, connect: () => 1, disconnect() {},
+    get_parent: () => parent, get_stage: () => true, contains: () => false,
+    add_style_pseudo_class() { this.lit = true; }, remove_style_pseudo_class() { this.lit = false; },
+});
+const dock = actorWith({getFolderDropTarget: () => ({pin: uris => opened.push(uris)})});
+const button = actorWith({takesApplicationFiles: () => true}, dock);
+const file = uri => ({
+    get_path: () => uri.slice('file://'.length), get_parent: () => null, uri, equal: other => other.uri === uri,
+    query_info_async: async () => ({get_file_type: () => fileType}),
+});
+const stand = {
+    Clutter: {PickMode: {REACTIVE: 0}, ModifierType: {SHIFT_MASK: 1}}, Shell: {}, DND: {},
+    Signals: {EventEmitter: class {emit() {}}}, _: text => text,
+    Main: {notifyError: (...args) => refused.push(args)},
+    GLib: {PRIORITY_DEFAULT: 0, SOURCE_REMOVE: false, uuid_string_random: () => 'token',
+        timeout_add_seconds: () => 1, source_remove() {},
+        Variant: class {constructor(type, value) { this.value = value; }}},
+    Gio: {File: {new_for_uri: file}, FileType: {REGULAR: 1}, FileQueryInfoFlags: {NOFOLLOW_SYMLINKS: 1},
+        DBusCallFlags: {NONE: 0}, DBus: {session: {call: async (...args) => asked.push([args[3], args[4].value[0]])}}},
+    global: {get_pointer: () => [0, 0, 0], stage: {get_actor_at_pos: () => button}},
+    areApplicationFiles: Model.areApplicationFiles,
+};
+const Handler = new Function(...Object.keys(stand), `${xdnd.replace(/^import .*;\n/gm, '')
+    .replace('export class XdndHandler', 'class XdndHandler')}\nreturn XdndHandler;`)(...Object.values(stand));
+const settled = () => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+async function drop(files, type = 1) {
+    asked.length = opened.length = refused.length = 0;
+    fileType = type;
+    const handler = Object.create(Handler.prototype);
+    Object.assign(handler, {_fileDrag: null, _applicationDrag: null});
+    const token = handler.beginFileDrag(':1', files.map(([name, mime]) => [`file:///home/${name}`, mime]));
+    handler._updateFileDropTarget(button);
+    await settled();
+    const lit = button.lit, action = handler._fileDropAction(handler._fileDrag, handler._fileDrag.target, 2);
+    handler._fileDrag.externalEnded = true;
+    handler.endFileDrag(':1', token, true, 2);
+    await settled();
+    return JSON.stringify({lit, action, asked, opened: opened.length, refused: refused.length});
+}
+const deb = ['a.deb', 'application/vnd.debian.binary-package'], photo = ['photo.png', 'image/png'];
+const nothing = JSON.stringify({lit: false, action: 0, asked: [], opened: 0, refused: 0});
+check(await drop([deb]) === JSON.stringify({lit: true, action: 1,
+    asked: [['RequestInstallFiles', ['file:///home/a.deb']]], opened: 0, refused: 0}),
+'an application file lights Applications up as a copy, and Valet is asked');
+check(JSON.parse(await drop([deb, ['b.RPM', 'application/x-rpm']])).asked[0][1].length === 2,
+    'several files go to Valet in one request');
+check(await drop([photo]) === nothing && await drop([deb, photo]) === nothing,
+    'a photo, alone or among application files, does nothing and says nothing');
+check(await drop([deb], 3) === nothing, 'a link with an application file\'s name does nothing');
+check(JSON.parse(await drop([['x.deb', 'inode/directory']], 2)).asked.length === 0,
+    'a folder is never installed');
+
+// Files and folders together go into a folder and nowhere else.
+{
+    const handler = Object.create(Handler.prototype);
+    Object.assign(handler, {_fileDrag: null, _applicationDrag: null});
+    let hovered = false;
+    const into = path => actorWith({getFileDropDirectory: () => file(`file://${path}`),
+        fileDragHover: over => (hovered = over)});
+    handler.beginFileDrag(':1', [['file:///home/photo.png', 'image/png'], ['file:///home/trip', 'inode/directory']]);
+    handler._updateFileDropTarget(button);
+    check(handler._fileDrag.target === null, 'files and folders together are never installed or pinned');
+    handler._updateFileDropTarget(into('/home/other'));
+    check(handler._fileDropAction(handler._fileDrag, handler._fileDrag.target, 1) === 1 && hovered,
+        'they go into a folder, which is told that they rest on it');
+    handler._updateFileDropTarget(into('/home/trip'));
+    check(handler._fileDrag.target.inert, 'a folder does not go into itself');
+    handler._clearFileDrag();
+    check(!hovered, 'the end of the drag is the end of the rest');
+}
 
 if (failures)
     throw new Error(`file drag policy: ${failures} failed`);

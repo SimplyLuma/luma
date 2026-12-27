@@ -2140,6 +2140,19 @@
       }
     }
   },
+  "files": {
+    "_doc": "How one file looks wherever it is shown: Filer's icon view, a folder opened from the Dock, a share sheet. Rendered to src/luma-platform/files/luma-files-tokens.h; LumaFiles-1 exposes the same numbers to scripts.",
+    "tile": {"width": 124, "radius": 10, "padding_top": 4, "padding_bottom": 8, "column_gap": 6, "row_gap": 4},
+    "art": {"size": 96},
+    "picture": {"radius": 7, "page_radius": 4, "checker": 8},
+    "app_mark": {"size": 26, "x": 35, "y": 37},
+    "play_mark": {"size": 28, "glyph": 12},
+    "download_mark": {"size": 22, "end": 15, "bottom": 9, "glyph": 13},
+    "name": {"size": 13, "weight": 500, "line_height": 18, "lines": 2, "gap": 6},
+    "caption": {"size": 11.5, "weight": 450, "line_height": 16},
+    "light": {"name": "#191d22", "caption": "rgba(25, 29, 34, 0.60)", "hover": "rgba(25, 29, 34, 0.055)", "selected": "rgba(25, 29, 34, 0.11)", "focus": "#2a6ebe", "checker_a": "#d9d9d9", "checker_b": "#ffffff"},
+    "dark": {"name": "#e7e9e8", "caption": "rgba(231, 233, 232, 0.55)", "hover": "rgba(255, 255, 255, 0.07)", "selected": "rgba(255, 255, 255, 0.14)", "focus": "#80bfff", "checker_a": "#8b8b8b", "checker_b": "#b4b4b4"}
+  },
   "overlay": {
     "_doc": "An app drawing over Luma (layer-shell overlays): the compositor's name tag on a faded overlay and every overlay indicator. Violet means this and nothing else. Design: design-center 858103d, mockups/overlay-perms/perms.css --ov, oklch(0.72 0.14 300).",
     "color": "#b28fef"
