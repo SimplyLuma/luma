@@ -67,11 +67,11 @@ class FakeSession {
 }
 
 // The reader: one claim at a time, like fprintd.
-function makeWorld({reader = true, password = 'luma', autoAsk = true} = {}) {
+function makeWorld({reader = true, password = 'luma', autoAsk = true, actionId = '', heldByCaller = false} = {}) {
     const world = {
         sessions: [],
         events: [],
-        holder: null,
+        holder: heldByCaller ? 'caller' : null,
         onInitiate(session) {
             if (reader && world.holder === null) {
                 world.holder = session;
@@ -109,6 +109,7 @@ function makeWorld({reader = true, password = 'luma', autoAsk = true} = {}) {
         createSession: () => new FakeSession(world),
         onEvent: (name, data) => world.events.push([name, data]),
         now: () => 0,
+        actionId,
     });
     return world;
 }
@@ -269,6 +270,89 @@ const names = world => world.events.map(([n]) => n);
     const before = w.events.length;
     w.sessions[1].emit('completed', true);
     check('late success after cancel is ignored', w.events.length === before);
+}
+
+// 13. Adding or removing a finger: Settings holds the reader, so the prompt
+//     offers the password alone, in one session.
+const ENROLL = 'net.reactivated.fprint.device.enroll';
+{
+    const w = makeWorld({actionId: ENROLL, heldByCaller: true, autoAsk: false});
+    check('enroll is password-only', w.conversations.passwordOnly === true);
+    w.conversations.start();
+    w.conversations.submit('luma');
+    check('submitting while starting spawns no second session', w.sessions.length === 1);
+    w.sessions[0].emit('request', 'Password: ', false);
+    check('the first session takes the pending password', w.sessions[0].responses.length === 1 && w.sessions[0].responses[0] === 'luma');
+    w.finishCheck();
+    check('password-only success', w.events.find(([n]) => n === 'success')?.[1].method === 'password');
+    check('nothing about fingerprints', !names(w).some(n => n.startsWith('fingerprint')));
+}
+{
+    const w = makeWorld({actionId: ENROLL, heldByCaller: true});
+    w.conversations.start();
+    w.conversations.submit('wrong');
+    w.finishCheck();
+    check('a wrong password is rejected and asked for again', names(w).includes('password-rejected') && w.conversations.sessionCount === 1);
+    w.conversations.submit('luma');
+    w.finishCheck();
+    check('then success, two sessions in all', names(w).at(-1) === 'success' && w.sessions.length === 2);
+}
+{
+    const w = makeWorld({actionId: ENROLL, heldByCaller: true});
+    w.conversations.start();
+    w.conversations.cancel();
+    w.sessions[0].emit('completed', true);
+    check('cancel is final', w.sessions[0].cancelled && !names(w).includes('success'));
+}
+// The reader is free after all: the prompt stays quiet about it, but a typed
+// password does not wait for the reader to time out.
+{
+    const w = makeWorld({actionId: ENROLL});
+    w.conversations.start();
+    w.miss(w.sessions[0]);
+    check('no fingerprint prompt states', w.conversations.fingerprint === 'unknown' && !names(w).some(n => n.startsWith('fingerprint') || n === 'message'));
+    w.conversations.submit('luma');
+    check('a held reader does not hold the password', w.sessions.length === 2 && w.sessions[1].responses[0] === 'luma');
+    w.finishCheck();
+    check('success by password beside a held reader', w.events.find(([n]) => n === 'success')?.[1].method === 'password' && w.holder === null);
+}
+{
+    const w = makeWorld({actionId: ENROLL});
+    w.conversations.start();
+    w.timeout(w.sessions[0]);
+    check('no reader rearm after timeout', w.sessions.length === 1 && w.conversations.fingerprint === 'unknown' && !names(w).some(n => n.startsWith('fingerprint')));
+    w.conversations.submit('luma');
+    check('the session still takes the password after timeout', w.sessions[0].responses.length === 1 && w.sessions[0].responses[0] === 'luma');
+}
+{
+    const w = makeWorld({actionId: ENROLL});
+    w.conversations.start();
+    w.match(w.sessions[0]);
+    check('a touch PAM accepted is reported as one', w.events.find(([n]) => n === 'success')?.[1].method === 'fingerprint');
+}
+{
+    const w = makeWorld({actionId: 'net.reactivated.fprint.device.enroll'});
+    w.conversations.start();
+    w.sessions[0].emit('completed', false);
+    check('exit starts no reader session', w.conversations.fingerprint === 'unknown' && w.conversations.sessionCount === 1 && !names(w).some(n => n.startsWith('fingerprint')));
+    w.conversations.submit('luma');
+    w.sessions.at(-1).emit('request', 'Password: ', false);
+    check('the replacement session takes the password', w.sessions.length === 2 && w.sessions[1].responses.length === 1 && w.sessions[1].responses[0] === 'luma');
+    w.finishCheck();
+    check('exit path succeeds by password', w.conversations.settled && w.events.find(([n]) => n === 'success')?.[1].method === 'password');
+}
+for (const actionId of [
+    'org.freedesktop.accounts.user-administration',
+    'net.reactivated.fprint.device.setusername',
+    'net.reactivated.fprint.device.enroll.other',
+    'org.example.net.reactivated.fprint.device.enroll',
+]) {
+    const w = makeWorld({actionId});
+    check('ordinary action is not password-only', w.conversations.passwordOnly === false, actionId);
+    w.conversations.start();
+    check('ordinary action arms the reader', w.conversations.fingerprint === 'listening');
+    w.conversations.submit('luma');
+    check('ordinary action still opens a password session beside the reader', w.sessions.length === 2);
 }
 
 // ── Copy ──────────────────────────────────────────────────────────────────
