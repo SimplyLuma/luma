@@ -3,9 +3,10 @@ Subject: [PATCH] simple IPA: Add tunable AGC, adjust and AWB defaults
 
 Add optional simple IPA tuning keys for exposure targeting, analogue and
 digital gain transitions, image adjustment defaults, and AWB gain biases.
-Use bounded defaults when the new keys are omitted, initialize digital gain
-explicitly after active-state reset, and scale histogram bin centers when
-digital gain is active.
+Without the new keys the correction steps, the target and the image
+adjustments stay upstream's. Initialize digital gain explicitly after
+active-state reset, and scale histogram bin centers when digital gain is
+active.
 
 ---
 --- a/src/ipa/simple/ipa_context.h
@@ -48,33 +49,8 @@ digital gain is active.
  } /* namespace ipa::soft::algorithms */
 --- a/src/ipa/simple/algorithms/agc.cpp
 +++ b/src/ipa/simple/algorithms/agc.cpp
-@@ -45,65 +45,107 @@
-  *
-  *   factor = 1.0 + kExpProportionalGain * error
-  *
-- * With kExpProportionalGain = 0.04:
-- *   - max error ~2.5 -> factor 1.10 (~10% step, same as before)
-- *   - error 1.0      -> factor 1.04 (~4% step)
-- *   - error 0.3      -> factor 1.012 (~1.2% step)
-+ * With kExpProportionalGain = 0.15:
-+ *   - error 1.0 -> factor 1.15
-+ *   - error 0.3 -> factor 1.045
-  *
-- * This replaces the fixed 10% bang-bang step with a proportional correction
-- * that converges smoothly and avoids overshooting near the target.
-+ * Larger corrections are limited by kExpMaxStep. This replaces the fixed
-+ * bang-bang step with a proportional correction that avoids overshooting
-+ * near the target.
-  */
--static constexpr float kExpProportionalGain = 0.04;
-+static constexpr float kExpProportionalGain = 0.15;
- 
- /*
-  * Maximum multiplicative step per frame, to bound the correction when the
-  * scene changes dramatically.
-  */
--static constexpr float kExpMaxStep = 0.15;
-+static constexpr float kExpMaxStep = 0.30;
+@@ -62,48 +62,90 @@
+ static constexpr float kExpMaxStep = 0.15;
  
  Agc::Agc()
 +	: exposureTarget_(kExposureOptimal),
