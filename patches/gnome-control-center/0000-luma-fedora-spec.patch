@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,228 @@
+@@ -28,14 +28,229 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -216,6 +216,7 @@
 +Patch1193:      0194-lumaui-beam-translatable.patch
 +Patch1194:      0195-settings-beam-says-who-is-asked.patch
 +Patch1195:      0196-settings-one-navigation-plain-toasts.patch
++Patch1196:      0197-settings-search-leaves-the-apps-list-whole.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -230,7 +231,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +299,17 @@
+@@ -85,6 +300,17 @@
  %endif
  
  # Versioned library deps
@@ -248,7 +249,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +392,16 @@
+@@ -167,19 +393,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -273,7 +274,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +422,73 @@
+@@ -200,6 +423,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -325,6 +326,7 @@
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/nearby-in-place
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/tv-leave
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-window --tap
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-apps-list --tap
 +# Luma: what Settings › Nearby shows and sets is what the service that receives files does: real sends (0193).
 +tar -xf %{SOURCE1006}
 +timeout -k 10 300 xvfb-run -a --server-args="-screen 0 1600x1200x24" env GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory \
