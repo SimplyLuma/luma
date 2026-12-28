@@ -52,6 +52,7 @@ class NativeWindows:
         self.primary_description = None
         self.shutting_down = False
         self.on_window_state = None     # tab_sync.TabSync.observe, when the profile syncs
+        self.on_activity = None         # a new frame or state reached a window (diagnostics)
         self.primary = self.prepare(primary)
 
     def prepare(self, window):
@@ -77,6 +78,7 @@ class NativeWindows:
         def render(state):
             if not context['closed']:
                 window.render_state(state)
+                self.active()
         renders = window.state_renders = StateRenders(render, GLib.idle_add, GLib.timeout_add)
         def published(state):
             renders.push(state)
@@ -250,6 +252,11 @@ class NativeWindows:
         context = self.contexts.get(metadata['window_id'])
         if context and not context['closed']:
             context['window'].receive_page_frame(texture, metadata)
+            self.active()
+
+    def active(self):
+        if self.on_activity is not None:
+            self.on_activity()
 
     def cursor(self, metadata):
         context = self.contexts.get(metadata['window_id'])
