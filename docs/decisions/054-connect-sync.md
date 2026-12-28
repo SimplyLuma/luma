@@ -116,6 +116,7 @@ neither of its tables can't be used.
 | live clipboard, Glide, Hop, Nearby, camera offers | go on | live, sealed to the devices on now; nothing stored |
 | device profile | goes on | describes the device |
 | Sync for apps, coediting, records of Luma's own apps | go on | each account has its own stores (ADR-057 §1.8), or the app is refused until it asks whose records they are |
+| Viola's tabs (a coediting document) | stay with the account they were first synced with; the browser leaves the room and asks again every ten minutes | luma-coeditd's Join answer has `account`, a hash made for the app that asks; Viola keeps it with its tab state |
 
 Held means that a read finds nothing and a write is refused, both ways. A deletion made meanwhile isn't one for the
 account: its copy comes back. The first account that syncs on a device gets all types. A new sign-in to the same account

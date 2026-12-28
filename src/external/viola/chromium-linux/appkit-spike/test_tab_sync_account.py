@@ -1,0 +1,137 @@
+"""Tabs belong to the Luma account they were synced with (tab_sync.py)."""
+import base64
+import json
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+
+
+class Variant:
+    def __init__(self, _signature, value):
+        self.value = value
+
+
+GLib = types.SimpleNamespace(Variant=Variant, SOURCE_REMOVE=False, Error=Exception, source_remove=lambda _source: None,
+                             timeout_add=lambda _ms, _work, *_a: 1, timeout_add_seconds=lambda _s, _work, *_a: 1, idle_add=lambda work, *_a: work())
+sys.modules.setdefault('gi', types.ModuleType('gi'))
+repository = types.ModuleType('gi.repository')
+repository.GLib, repository.Gio = GLib, types.SimpleNamespace()
+sys.modules['gi.repository'] = repository
+
+import tab_sync  # noqa: E402
+
+tab_sync.GLib, tab_sync.Gio = GLib, repository.Gio
+
+
+def entry(key):
+    clock = [int(time.time() * 1000), 0, 'x']
+    return {'alive': [True, clock], 'url': [f'https://{key}.example/', clock]}
+
+
+class Service:
+    """luma-coeditd as tab_sync sees it: one document for each account."""
+
+    def __init__(self):
+        self.account, self.stored, self.sent, self.members = 'mark-a', {}, [], 0
+
+    def call(self, method, parameters, answered, failed=None):
+        account = self.account
+        if method == 'Join':
+            self.members += 1
+            state = self.stored.get(account)
+            answered({'channel': 'available', 'peers': [], 'state': base64.urlsafe_b64encode(state).decode() if state else '',
+                      **({'account': account} if account else {})})
+        elif method == 'Leave':
+            self.members -= 1
+        elif method == 'Commit':
+            self.stored[account] = parameters.value[1]
+            answered({'saved': True})
+        elif method == 'Send':
+            self.sent.append((account, parameters.value[1]))
+
+
+class AccountTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.profile, self.service = Path(folder.name), Service()
+
+    def browser(self):
+        sync = tab_sync.TabSync(self.profile, None)
+        sync._call = self.service.call
+        sync._join()
+        return sync
+
+    def open_tab(self, sync, key):
+        sync.model.state['t'][key] = entry(key)
+        sync.uncommitted.add(('t', key))
+        sync.durable_dirty = True
+        sync._commit()
+        sync._save()
+
+    def quit(self, sync):
+        sync._save()
+
+    def switch(self, sync, account):
+        """luma-coeditd ends the rooms; the browser hears it at its next call and joins again."""
+        self.service.account = account
+        sync.joined = False
+        sync._join()
+
+    def names(self, account):
+        data = self.service.stored.get(account)
+        return set(tab_sync.unpack(data)['t']) if data else set()
+
+    def test_after_a_browser_restart_the_other_account_gets_nothing(self):
+        first = self.browser()
+        self.open_tab(first, 'alpha')
+        self.quit(first)
+        self.service.account = 'mark-b'
+        second = self.browser()
+        self.assertFalse(second.joined)
+        self.assertEqual(self.service.members, 1)       # the first browser's; the second left again
+        self.open_tab(second, 'beta')
+        second._send()
+        self.assertEqual(self.names('mark-b'), set())
+        self.assertEqual([account for account, _data in self.service.sent if account == 'mark-b'], [])
+        self.quit(second)
+        self.service.account = 'mark-a'
+        third = self.browser()
+        third._commit()
+        self.assertEqual(self.names('mark-a'), {'alpha', 'beta'})
+
+    def test_switched_while_the_browser_runs(self):
+        sync = self.browser()
+        self.open_tab(sync, 'alpha')
+        other = tab_sync.Model('other')
+        other.state['t']['theirs'] = entry('theirs')
+        self.service.stored['mark-b'] = before = tab_sync.pack(other.snapshot())
+        self.switch(sync, 'mark-b')
+        self.assertTrue(sync.held)
+        sync._message(None, None, None, None, 'Message', types.SimpleNamespace(unpack=lambda: ('tabs', before, 'x')))
+        sync._message(None, None, None, None, 'Channel', types.SimpleNamespace(unpack=lambda: (json.dumps({'state': 'available'}),)))
+        self.open_tab(sync, 'beta')
+        self.assertNotIn('theirs', sync.model.state['t'])
+        self.assertEqual(self.service.stored['mark-b'], before)
+        self.switch(sync, 'mark-a')
+        self.assertTrue(sync.joined)
+        self.assertFalse(sync.held)
+
+    def test_an_older_state_or_service_goes_on(self):
+        self.service.account = ''
+        sync = self.browser()
+        self.open_tab(sync, 'alpha')
+        self.assertTrue(sync.joined)
+        self.assertEqual(sync.account, '')
+        self.quit(sync)
+        self.service.account = 'mark-a'
+        again = self.browser()
+        self.assertTrue(again.joined)
+        self.assertEqual(again.account, 'mark-a')
+
+
+if __name__ == '__main__':
+    unittest.main()

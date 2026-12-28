@@ -70,6 +70,12 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.Coedit1.xml")
 
 
+def account_mark(account: str, app: str) -> str:
+    """Tells an app whether the signed-in account is the one it had before. Another app's mark of it is another one, and
+    none says who it is."""
+    return hashlib.sha256(f"luma-coedit-account-v1\0{app}\0{account}".encode()).hexdigest()[:32]
+
+
 def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
     """The calling app's id: from its sandbox's .flatpak-info, or the host preview's declared app."""
     result = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
@@ -496,6 +502,7 @@ class Service:
                 return invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "This device signed in again.")
             reg = keys.registration
             answer = {"room": room.room, "device": reg.device, "name": reg.name, "version": version, "fetched": fetched,
+                      "account": account_mark(bundle.account, app),
                       "state": coedit.b64u(state) if state else "", "channel": json.loads(self.state)["state"],
                       "peers": sorted(room.peers)}
             invocation.return_value(GLib.Variant("(s)", (json.dumps(answer),)))

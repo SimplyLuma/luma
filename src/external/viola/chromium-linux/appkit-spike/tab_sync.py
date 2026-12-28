@@ -73,6 +73,10 @@ class TabSync:
         saved = self._load()
         self.model = Model(saved.get('device') or secrets.token_hex(6), state=saved.get('state'),
                            shadow=saved.get('shadow'))
+        # The account these tabs are synced with. While another one is signed in nothing of them goes to it and nothing of
+        # its own comes here; edits are kept for the first account.
+        self.account = saved.get('account') if isinstance(saved.get('account'), str) else ''
+        self.held = False
         self.durable_dirty = bool(saved.get('durable_dirty', True))
         self.unsent = set()
         # Entries changed here since the last durable copy (all of them when that is unknown).
@@ -117,7 +121,7 @@ class TabSync:
             temporary = self.path.with_suffix('.tmp')
             with open(temporary, 'w') as stream:
                 os.fchmod(stream.fileno(), 0o600)
-                json.dump({'v': 1, 'device': self.model.device, 'state': self.model.state,
+                json.dump({'v': 1, 'account': self.account, 'device': self.model.device, 'state': self.model.state,
                            'shadow': self.model.shadow, 'durable_dirty': self.durable_dirty,
                            'uncommitted': sorted(self.uncommitted)}, stream,
                           separators=(',', ':'))
@@ -335,6 +339,8 @@ class TabSync:
             self._schedule()
 
     def _message(self, _connection, _sender, _path, _interface, signal, parameters):
+        if signal != 'Channel' and not self.joined:
+            return              # of a room this browser isn't in: another account's
         if signal == 'Message':
             document, data, _device = parameters.unpack()
             if document == DOCUMENT:
@@ -380,6 +386,10 @@ class TabSync:
             if answer is None:
                 self._retry()
                 return
+            if self._others(answer.get('account')):
+                self._call('Leave', GLib.Variant('(s)', (DOCUMENT,)), None)
+                self._retry()
+                return
             self.joined, self.attempt = True, 0
             self.channel = answer.get('channel', 'offline')
             if answer.get('state'):
@@ -392,6 +402,21 @@ class TabSync:
         self._call('Join', GLib.Variant('(s)', (DOCUMENT,)), answered, failed=lambda: (
             setattr(self, 'joining', False), self._retry()))
         return GLib.SOURCE_REMOVE
+
+    def _others(self, account):
+        """The signed-in account isn't the one these tabs belong to. A service that names none is an older one."""
+        if not isinstance(account, str) or not account:
+            return False
+        if self.account and account != self.account:
+            if not self.held:
+                log('another Luma account is signed in; these tabs stay with the one they were synced with')
+            self.held, self.attempt = True, len(RETRY_S)
+            return True
+        self.held = False
+        if not self.account:
+            self.account = account
+            self._save_soon()
+        return False
 
     def _retry(self):
         wait = RETRY_S[min(self.attempt, len(RETRY_S) - 1)]
