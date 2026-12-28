@@ -410,6 +410,7 @@ install -m 0644 "$repo_root/tests/gnome-shell/sound-page-policy.js" "$rpmbuild_d
 install -m 0644 "$repo_root/tests/gnome-shell/file-drag-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/missing-favorites.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/locked-screen.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/gnome-shell/unlock-check.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/well-overflow-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/app-permissions-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/notification-breaths-policy.js" "$rpmbuild_dir/SOURCES/"
