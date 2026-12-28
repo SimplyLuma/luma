@@ -26,6 +26,7 @@ from luma_appkit import ActionCenter, BarAction, BarChip, SubjectAction, Card, I
 from luma_appkit.action_bubble import FloatingMenu
 from luma_appkit.action_center import make_control
 from luma_appkit import lumaui_tokens as tokens
+from luma_appkit.structure_adapt import _LayoutWatch
 
 from . import sentences
 from .covers import AvailabilityGlyph  # noqa: F401  (kept for the D-Ink sweep of this room)
@@ -110,7 +111,7 @@ class ReaderView(Gtk.Overlay):
         self.narrator.subscribe(self._narrator_changed)
         library.subscribe(self._library_changed)
         self._narrow = None
-        self.add_tick_callback(self._track_width)
+        self._layout_watch = _LayoutWatch(self, self._track_width)
         style = Adw.StyleManager.get_default()
         style.connect("notify::dark", lambda *_: self._send_colours())
         style.connect("notify::high-contrast", lambda *_: self._send_colours())
@@ -1293,7 +1294,7 @@ class ReaderView(Gtk.Overlay):
         dialog.present(self.get_root())
 
     # ── size ─────────────────────────────────────────────────────────────
-    def _track_width(self, _widget, _clock) -> bool:
+    def _track_width(self, _widget, _clock) -> None:
         root = self.get_root()
         width = root.get_width() if root else self.get_width()
         phone=width<560
@@ -1311,7 +1312,6 @@ class ReaderView(Gtk.Overlay):
             self.voice_box.set_visible(not narrow)
             self.sleep_box.set_visible(not narrow)
             self._refresh_actions()
-        return GLib.SOURCE_CONTINUE
 
     def close_transient(self) -> bool:
         if hasattr(self, "selection_bubble") and self.selection_bubble.shown:

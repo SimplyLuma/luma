@@ -18,7 +18,7 @@ from luma_appkit import ActionCenter, BarAction, BarMenu, BarSearch, EmptyState,
 from luma_appkit import icons
 from luma_appkit import lumaui_tokens as tokens
 
-from luma_appkit.structure_adapt import WidthWatch
+from luma_appkit.structure_adapt import WidthWatch, _LayoutWatch
 from luma_appkit.action_bubble import MenuItem
 
 from . import sentences
@@ -224,8 +224,7 @@ class LibraryView(Gtk.Box):
 
         self._grid_width = 0
         self._has_rendered = False
-        tick = self.grid.add_tick_callback(self._track_width)
-        self._tick = tick
+        self._layout_watch = _LayoutWatch(self.grid, self._track_width)
         library.subscribe(lambda *_: self.queue_render())
         self.render()
 
@@ -255,7 +254,7 @@ class LibraryView(Gtk.Box):
             BarAction('plus',tooltip='Add books',on_activate=lambda:self.emit('add-books'))],fill=True)
 
     # layout: repeat(auto-fill, minmax(136px, 1fr)) with 26px between columns
-    def _track_width(self, widget, _clock) -> bool:
+    def _track_width(self, widget, _clock) -> None:
         width = widget.get_width()
         if width and width != self._grid_width:
             self._grid_width = width
@@ -268,7 +267,6 @@ class LibraryView(Gtk.Box):
             # ordinary desktop widths the same books remain in the shelf.
             if getattr(self, "_also", None) is not None:
                 self._also.set_visible(width >= 1320)
-        return GLib.SOURCE_CONTINUE
 
     def queue_render(self) -> None:
         # A hidden library is not rebuilt on every page turn; it renders when shown.
