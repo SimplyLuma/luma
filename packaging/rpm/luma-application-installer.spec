@@ -271,6 +271,7 @@ install -D -m 0644 data/luma-app-baseline-notice.service %{buildroot}%{_userunit
 ln -s ../luma-app-baseline-notice.service \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-app-baseline-notice.service
 install -D -m 0644 data/luma-app-baseline.conf %{buildroot}%{_tmpfilesdir}/luma-app-baseline.conf
+install -D -m 0644 data/luma-verified-commits.conf %{buildroot}%{_tmpfilesdir}/luma-verified-commits.conf
 install -d %{buildroot}%{_unitdir}/graphical.target.wants
 ln -s ../luma-app-baseline.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-app-baseline.service
 # App updates downloaded with a staged Luma update; deployed on its first boot.
@@ -449,6 +450,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-system-app-related.service
 %{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 %{_tmpfilesdir}/luma-app-baseline.conf
+%{_tmpfilesdir}/luma-verified-commits.conf
 %{_datadir}/dbus-1/services/org.projectluma.AppData1.service
 %{_datadir}/dbus-1/services/org.projectluma.ApplicationUpdates1.service
 %{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
