@@ -1,5 +1,12 @@
 # Viola Linux changes
 
+## 2026-12-28
+
+- Synced tabs stay with the Luma account they were synced with. While another
+  account is signed in, tab sync is paused, the browser says so once, and the
+  person can start again with the new account. Host release native62; engines
+  unchanged.
+
 ## 2026-12-14
 
 - A frame from another site (a sign-in check, a payment field, a player, a
