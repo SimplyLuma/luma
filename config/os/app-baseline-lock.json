@@ -170,7 +170,7 @@
       "pending": {
         "reason": "The work at each start is done by the system's own package; the app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "95b5b4d60c61343884edcf3cf3d0fc27583eb7fcee59d87f9446be34c99a25ce"
+        "source_sha256": "1f3a1f8f3af34a6ba5394f49bd58b71b39b9c888c6ee0bb7db2c50e9f3575800"
       }
     },
     "org.projectluma.Notes": {
@@ -231,7 +231,12 @@
         "x86_64": "da0ac27c1806238a0fc331cfff6c27eec9695d18d49b9c16c3d0d84e18bb419d"
       },
       "source_sha256": "af013f2d4e5244227467c07a713e86033b58fcf7503c0508816392ac943a041a",
-      "version": "0.1.4"
+      "version": "0.1.4",
+      "pending": {
+        "reason": "The system's own package retires an old development override only where there is one; the app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "5835444dc127ff7982e106132154ce485357448ae8a712eaec4e23229ea411ed"
+      }
     },
     "org.projectluma.Viewer": {
       "commits": {
