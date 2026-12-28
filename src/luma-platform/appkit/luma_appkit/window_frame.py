@@ -146,17 +146,14 @@ def install_toolkit(display: Gdk.Display | None = None) -> None:
     display = display or Gdk.Display.get_default()
     if display is None or hash(display) in _toolkit_providers:
         return
-    loaded = []
-    for filename in TOOLKIT_SHEETS:
-        path = _find(filename)
-        if path is None:
-            continue
-        provider = Gtk.CssProvider()
+    paths = [path for path in map(_find, TOOLKIT_SHEETS) if path is not None]
+    loaded = [(Gtk.CssProvider(), path) for path in paths]
+    _toolkit_providers[hash(display)] = loaded
+    # The scheme first: a sheet that is loaded already is parsed again for it.
+    _follow_scheme([provider for provider, _path in loaded])
+    for provider, path in loaded:
         provider.load_from_path(path)
         Gtk.StyleContext.add_provider_for_display(display, provider, TOOLKIT_PRIORITY)
-        loaded.append((provider, path))
-    _toolkit_providers[hash(display)] = loaded
-    _follow_scheme([provider for provider, _path in loaded])
     _follow_default_accent(display)
 
 

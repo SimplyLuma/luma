@@ -455,18 +455,49 @@ def _copy_tree(source, destination, uid, cancelled, records, *, runtime_links=No
         records.append({'path': str(child), 'destination': str(target.relative_to(destination)),
                         'sha256': digest})
 
-def _atomic_json(path, value):
+def _atomic_json(path, value, later=None):
+    """Write VALUE durably. With LATER, a list, the path is added to it and the
+    caller flushes when nobody waits any more."""
     fd, name = tempfile.mkstemp(prefix=path.name + '.writing-', dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(fd, 'w', closefd=False) as stream:
-            json.dump(value, stream, sort_keys=True); stream.flush(); os.fsync(fd)
+            json.dump(value, stream, sort_keys=True); stream.flush()
+            if later is None: os.fsync(fd)
     finally:
         os.close(fd)
     os.replace(temporary, path)
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    if later is None: _flush_directory(path.parent)
+    else: later.append(path)
+
+
+def _flush_directory(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try: os.fsync(directory)
     finally: os.close(directory)
+
+
+def flush(paths):
+    """Put records written with LATER on the disk."""
+    for path in paths:
+        try: descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError: continue
+        try: os.fsync(descriptor)
+        finally: os.close(descriptor)
+    for parent in {path.parent for path in paths}: _flush_directory(parent)
+
+
+def _lost(path):
+    """A record of a start with nothing to import, cut off by a power loss
+    before it was flushed: the name is there, the content is not."""
+    data = path.read_bytes() if path.lstat().st_size <= 65536 else b'-'
+    return not data.strip(b'\0')
+
+
+def completed(app_id, home=None):
+    """Whether this app's data was handed over in an earlier start."""
+    receipt = Path(home or Path.home()) / '.local/state/luma/app-migration' / (app_id + '.json')
+    return receipt.exists() and not _lost(receipt)
 
 
 def _tree_digest(root):
@@ -481,21 +512,28 @@ def _tree_digest(root):
                 records[key] = {'sha256': hashlib.file_digest(stream, 'sha256').hexdigest()}
     return records
 
-def _publish_ready(state, app_id, receipt, result, uid):
+def _publish_ready(state, app_id, receipt, result, uid, later=None):
     # Host sync needs a bounded completion marker, not an attachment inventory.
     # The full transaction/recovery receipt remains immutable evidence here.
     ready = state / (app_id + '.ready.json')
     if ready.exists() or ready.is_symlink(): _plain(ready, uid=uid)
     with receipt.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    _atomic_json(ready, {'schema': 'org.projectluma.app-data-ready/v1',
-                        'app_id': app_id, 'result': 'PASS',
-                        'receipt_sha256': digest,
-                        'completed_unix': result['completed_unix'],
-                        'collaboration_cache_migrated': bool(result.get('collaboration_cache_migrated'))})
+    record = {'schema': 'org.projectluma.app-data-ready/v1',
+              'app_id': app_id, 'result': 'PASS',
+              'receipt_sha256': digest,
+              'completed_unix': result['completed_unix'],
+              'collaboration_cache_migrated': bool(result.get('collaboration_cache_migrated'))}
+    try:
+        if json.loads(ready.read_text()) == record: return  # every later start: nothing to write
+    except (OSError, ValueError): pass
+    _atomic_json(ready, record, later)
 
 
-def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
+def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None, later=None):
+    """Import an app's native data once. LATER, a list, receives the records
+    the caller flushes after the app was told to go on (see flush); imported
+    data and its records are always on the disk before this returns."""
     if decision is not None and decision not in CHOICES:
         raise MigrationError('Unknown review choice.')
     if app_id not in PATHS:
@@ -514,6 +552,7 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
         receipt = state / (app_id + '.json')
         if receipt.exists():
             _plain(receipt, uid=uid)
+        if receipt.exists() and not _lost(receipt):
             previous = json.loads(receipt.read_text())
             if previous.get('result') == 'PASS' and previous.get('app_id') == app_id:
                 if (app_id in ('org.projectluma.Notes', 'org.projectluma.Tasks')
@@ -523,7 +562,7 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
                         and _collaboration_needs_review(home / COLLABORATION_SOURCE,
                                                        home, uid, app_id)):
                     raise MigrationError('An earlier import needs collaboration-data review in Depot. Existing application data is preserved.')
-                _publish_ready(state, app_id, receipt, previous, uid)
+                _publish_ready(state, app_id, receipt, previous, uid, later)
                 return previous
         target = home / '.var/app' / app_id
         _parents(target, home, uid)
@@ -624,8 +663,11 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
                                           'digest': _tree_digest(saved),
                                           **({'replaces': _tree_digest(replaced)} if replaced is not None else {})})
                 if cancelled(): raise MigrationError('Migration cancelled; native data is intact.')
-                _atomic_json(snapshot / 'MANIFEST.json', plan)
-                _atomic_json(pending, plan)
+                # With nothing to import there is nothing a power loss could
+                # leave half done: the same answer is found again.
+                if plan['items']: later = None
+                _atomic_json(snapshot / 'MANIFEST.json', plan, later)
+                if plan['items'] or later is None: _atomic_json(pending, plan)
             except Exception:
                 if not pending.exists(): shutil.rmtree(snapshot)
                 raise
@@ -663,9 +705,10 @@ def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
             finally:
                 if activation.exists(): shutil.rmtree(activation)
         result = dict(plan, result='PASS', completed_unix=time.time())
-        _atomic_json(receipt, result)
-        _publish_ready(state, app_id, receipt, result, uid)
-        pending.unlink()
+        if plan['items']: later = None
+        _atomic_json(receipt, result, later)
+        _publish_ready(state, app_id, receipt, result, uid, later)
+        pending.unlink(missing_ok=True)
         return result
     finally:
         os.close(fd)

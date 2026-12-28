@@ -29,7 +29,7 @@ class ConcurrentLaunches(unittest.TestCase):
         self.release = threading.Event()
         self.started = threading.Event()
         self.runs = []
-        def migrate(app, cancelled):
+        def migrate(app, cancelled, later):
             self.runs.append(app)
             self.started.set()
             self.release.wait(5)
@@ -99,6 +99,18 @@ class ConcurrentLaunches(unittest.TestCase):
             threading.Event().wait(0.01)
         self.assertEqual(self.broker.jobs, {})
         self.assertEqual(first.error[0], BUS + '.Refused')
+
+    def test_only_apps_with_work_at_each_start_are_asked_again(self):
+        from luma_installer import library_access
+        for app in (*library_access.LIBRARIES, 'org.projectluma.Weather', 'org.example.Unknown'):
+            invocation = Invocation()
+            with mock.patch.object(app_data_broker, 'authenticate', return_value=app):
+                self.broker._call(None, ':1.9', None, None, 'Settled', None, invocation)
+            self.assertEqual(invocation.value, (app == 'org.projectluma.Weather',), app)
+        invocation = Invocation()
+        with mock.patch.object(app_data_broker, 'authenticate', side_effect=ValueError('not signed')):
+            self.broker._call(None, ':1.9', None, None, 'Settled', None, invocation)
+        self.assertEqual(invocation.error, (BUS + '.Refused', 'not signed'))
 
 
 if __name__ == '__main__':
