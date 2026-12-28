@@ -415,7 +415,7 @@ index 68ee8db..7c88776 100644
  
  /** @enum {number} */
  const DialogMode = {
-@@ -21,391 +83,824 @@ const DialogMode = {
+@@ -21,391 +83,825 @@ const DialogMode = {
      CONFIRM: 1,
  };
  
@@ -496,6 +496,7 @@ index 68ee8db..7c88776 100644
 +            }),
 +            onEvent: (name, data) => this._onConversationEvent(name, data),
 +            log: text => log(`[${this.actionId}] ${text}`),
++            actionId: this.actionId,
          });
 -        this._userAvatar.x_align = Clutter.ActorAlign.CENTER;
 -        userBox.add_child(this._userAvatar);
@@ -1214,7 +1215,7 @@ index 68ee8db..7c88776 100644
 +    _idleStatus() {
 +        if (this._mode === DialogMode.CONFIRM)
 +            return {kind: 'idle', text: '', icon: null};
-+        if (this._conversations?.fingerprint === 'listening')
++        if (!this._conversations?.passwordOnly && this._conversations?.fingerprint === 'listening')
 +            return {kind: 'idle', text: _('Or touch the fingerprint reader.'), icon: null};
 +        return {kind: 'idle', text: '', icon: null};
      }
@@ -1512,7 +1513,7 @@ index 68ee8db..7c88776 100644
      }
  });
  
-@@ -437,6 +932,13 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
+@@ -437,6 +933,13 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
      }
  
      _onInitiate(nativeAgent, actionId, message, iconName, cookie, userNames) {
@@ -1526,7 +1527,7 @@ index 68ee8db..7c88776 100644
          // Don't pop up a dialog while locked, unless it's triggered by user
          // action from the lock screen, such as extending the session limits
          if (Main.sessionMode.isLocked &&
-@@ -444,12 +946,12 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
+@@ -444,12 +947,12 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
              Main.sessionMode.connectObject('updated', () => {
                  Main.sessionMode.disconnectObject(this);
  
@@ -1541,7 +1542,7 @@ index 68ee8db..7c88776 100644
          this._currentDialog.connect('done', this._onDialogDone.bind(this));
      }
  
-@@ -462,12 +964,13 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
+@@ -462,12 +965,13 @@ class AuthenticationAgent extends Shell.PolkitAuthenticationAgent {
      }
  
      _completeRequest(dismissed) {
@@ -1562,7 +1563,7 @@ new file mode 100644
 index 0000000..90fd22f
 --- /dev/null
 +++ b/js/ui/lumaSealAuth.js
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,390 @@
 +// Luma Seal: the conversations behind the administrator prompt.
 +//
 +// A password is always offered; a fingerprint is an addition. The PAM stack
@@ -1588,6 +1589,12 @@ index 0000000..90fd22f
 +//   can never hold or undo the success.
 +// - Without a reader, or without an enrolled finger, pam_fprintd returns at
 +//   once and the first session simply asks for the password.
++// - For fprintd's own polkit actions (net.reactivated.fprint.*), the
++//   requesting client already holds the exclusive device claim, so a
++//   fingerprint conversation can never succeed. These requests run in
++//   password-only mode: one session, no reader rearms, no fingerprint
++//   prompt states. This eliminates the denied-Claim storms and rearm
++//   latency that otherwise occur on every Settings enroll/delete.
 +//
 +// polkitd accepts an authorization only from its own agent helper, only for
 +// the cookie of this request and only for an identity it offered, so a second
@@ -1645,7 +1652,7 @@ index 0000000..90fd22f
 + *   failed ({reason})
 + */
 +export class Conversations {
-+    constructor({createSession, onEvent, log = () => {}, now = () => GLib.get_monotonic_time() / 1000}) {
++    constructor({createSession, onEvent, log = () => {}, now = () => GLib.get_monotonic_time() / 1000, actionId = ''}) {
 +        this._createSession = createSession;
 +        this._onEvent = onEvent;
 +        this._log = log;
@@ -1658,6 +1665,14 @@ index 0000000..90fd22f
 +        this._restarts = [];
 +        this._fingerprint = 'unknown';
 +        this._lastRejection = null;
++        // fprintd's own polkit actions (net.reactivated.fprint.*) can never
++        // usefully run a fingerprint conversation: the requesting client
++        // (Settings) already holds the exclusive device claim, so pam_fprintd
++        // in the polkit-1 PAM stack would only generate a denied Claim and
++        // fall through to the password. Detect these actions and run a single
++        // password-only conversation: no reader rearms, no second session,
++        // no fingerprint prompt states.
++        this._passwordOnly = actionId.startsWith('net.reactivated.fprint.');
 +    }
 +
 +    get settled() {
@@ -1676,6 +1691,12 @@ index 0000000..90fd22f
 +    // exhausted, stopped or unavailable.
 +    get fingerprint() {
 +        return this._fingerprint;
++    }
++
++    // True when this request must not use the fingerprint reader at all
++    // (fprintd's own polkit actions): the prompt shows a password field only.
++    get passwordOnly() {
++        return this._passwordOnly;
 +    }
 +
 +    start() {
@@ -1704,8 +1725,9 @@ index 0000000..90fd22f
 +        this._emit('checking', {});
 +        // A session that has not said anything yet may still turn out to ask
 +        // for the password itself; only sessions holding the reader need a
-+        // second conversation beside them.
-+        if (!this._sessions.some(s => s.phase === Phase.STARTING))
++        // second conversation beside them. In password-only mode there is no
++        // reader, so no second conversation is ever needed.
++        if (!this._passwordOnly && !this._sessions.some(s => s.phase === Phase.STARTING))
 +            this._spawn('password beside the reader');
 +        return true;
 +    }
@@ -1785,7 +1807,7 @@ index 0000000..90fd22f
 +        const wasListening = entry.phase === Phase.LISTENING;
 +        entry.phase = Phase.ASKING;
 +
-+        if (wasListening) {
++        if (wasListening && !this._passwordOnly) {
 +            // pam_fprintd returned and pam_unix asks this session instead:
 +            // the reader stopped listening for this conversation.
 +            if (entry.lastFingerprint === 'timeout' && this._rearms < MAX_REARMS) {
@@ -1817,7 +1839,7 @@ index 0000000..90fd22f
 +        if (this._pending !== null)
 +            this._respond(entry, this._pending);
 +
-+        if (wasListening && this._fingerprint === 'unknown' &&
++        if (!this._passwordOnly && wasListening && this._fingerprint === 'unknown' &&
 +            !this._sessions.some(s => s.phase === Phase.LISTENING || s.phase === Phase.STARTING))
 +            this._spawn('reader again after a timeout');
 +    }
@@ -1825,7 +1847,7 @@ index 0000000..90fd22f
 +    _onInfo(entry, text) {
 +        if (this._settled)
 +            return;
-+        if (entry.phase === Phase.STARTING || entry.phase === Phase.LISTENING) {
++        if (!this._passwordOnly && (entry.phase === Phase.STARTING || entry.phase === Phase.LISTENING)) {
 +            if (TIMED_OUT.has(text)) {
 +                entry.lastFingerprint = 'timeout';
 +                this._log(`session ${entry.id}: reader timed out`);
@@ -1852,7 +1874,7 @@ index 0000000..90fd22f
 +    _onError(entry, text) {
 +        if (this._settled)
 +            return;
-+        if (entry.phase === Phase.LISTENING) {
++        if (!this._passwordOnly && entry.phase === Phase.LISTENING) {
 +            if (NO_MATCH.has(text)) {
 +                entry.misses++;
 +                entry.lastFingerprint = 'miss';
@@ -1884,7 +1906,7 @@ index 0000000..90fd22f
 +            this._settled = true;
 +            this._pending = null;
 +            entry.phase = 'done';
-+            const method = phase === Phase.LISTENING ? 'fingerprint' : 'password';
++            const method = !this._passwordOnly && phase === Phase.LISTENING ? 'fingerprint' : 'password';
 +            // Success first; nothing the other sessions still have queued is
 +            // allowed to reach the prompt.
 +            this._drop(entry);
@@ -1901,7 +1923,7 @@ index 0000000..90fd22f
 +            const text = this._lastRejection;
 +            this._lastRejection = null;
 +            this._emit('password-rejected', {text});
-+        } else if (phase === Phase.LISTENING && this._pending === null) {
++        } else if (!this._passwordOnly && phase === Phase.LISTENING && this._pending === null) {
 +            this._fingerprint = 'unavailable';
 +            this._emit('fingerprint-unavailable', {});
 +        }
