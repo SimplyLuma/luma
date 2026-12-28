@@ -229,7 +229,7 @@ class PeersChangedTests(ListedWakeTests):
         s.account.state.return_value = {"seq": 50}
         s.local.get.return_value = time.time()
         s.apps_cycle = None
-        s._joins = s._cameras = s._publish_profile = lambda: None
+        s._joins = s._cameras = s._publish_profile = s._answer_joins = lambda: None
         s.glide = s.hop = s.nearby = __import__("unittest.mock").mock.Mock()
         s._setting_categories = lambda: set()
         s._parts = lambda: []
