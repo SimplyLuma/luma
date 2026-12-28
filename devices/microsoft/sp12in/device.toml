@@ -12,12 +12,12 @@ maintainers = ["@nmcmil"]
 [kernel]
 # A source lock is experimental bring-up, not a published kernel tag.
 source_lock = "config/kernel/surface-pro12-7.3.json"
-release = "7.3.0-3.luma.surface12.fc44.aarch64"
+release = "7.3.0-4.luma.surface12.fc44.aarch64"
 # A code change changes release, CONFIG_LOCALVERSION and the source lock's
 # release together (device-kernels.py check). A repackage of the same build may
 # keep the uname: OSTree keys boot files by boot checksum and each deployment
 # has its own /usr/lib/modules.
-rpm_version_release = "7.3.0-3.luma.surface12.fc44"
+rpm_version_release = "7.3.0-4.luma.surface12.fc44"
 config = "config/kernel/surface-pro12.config"
 dtb = "qcom/x1p42100-microsoft-sp12in.dtb"
 # Carries vmlinuz, modules and the device tree (/usr/lib/modules/<release>/
