@@ -145,7 +145,7 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
             lines.append(round_.files_both_ways())
             round_.looked()
         else:
-            lines.append(_before(before))
+            lines.append(_before(before, shown))
             closed = bool(state.get(key(scope, "closed")))      # the Hub may have refused it just now
         if move.get("offered") and move["state"] != "sealed":
             round_.move(bool(state.get(key(scope, "now"))))
@@ -165,12 +165,18 @@ def goes_on(state: dict, scope: str) -> bool:
     return bool(state.get(key(scope, "more")))          # connect_adopt.merge_photos, the readable way
 
 
-def _before(how: dict) -> str:
+def _before(how: dict, shown: dict) -> str:
     """The readable way, as ever."""
-    from .connect_photos import sync_photos
+    from .connect_photos import PhotoSyncError, sync_photos
     from .connect_sync import HubResponseError
     try:
         return sync_photos(**how)
+    except PhotoSyncError as error:
+        left = how["state"].get(f"{how['scope']}|photos", {}).get("left", 0)
+        if not left:
+            raise
+        shown["full"] = left        # full: what was sent before is moved all the same, and that makes room
+        return str(error)
     except HubResponseError as error:
         if error.status != 409 or getattr(error, "code", "") != "photos_sealed":
             raise
@@ -190,12 +196,12 @@ def _without(why: str, shown: dict, how: dict) -> str:
             if getattr(error, "status", 0) not in (403, 404, 409):
                 raise
         if not view.get("offered"):
-            return _before(how)
+            return _before(how, shown)
         if view.get("state") == "open":
             if why != "no-service":
                 shown["question"] = "lock"
             if view["readable"]["count"] or state.get(f"{scope}|photos", {}).get("manifest"):
-                return _before(how)
+                return _before(how, shown)
             shown["waits"] = "keys"
             return "photos: stay on this device until Connect Sync is set up"
         state[key(scope, "closed")] = True

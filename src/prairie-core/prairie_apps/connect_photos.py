@@ -296,6 +296,11 @@ def fetch(item: dict, folder: Path, *, address: str, token: str, http) -> Path:
     return target
 
 
+def full_line(left: int) -> str:
+    what = "1 photo stays" if left == 1 else f"{left:,} photos stay"
+    return f"Your Luma Connect photo storage is full. {what} on this device only, and photos from your other devices still arrive."
+
+
 def manifest_mark(shas) -> str:
     return hashlib.sha256(json.dumps(sorted(shas)).encode()).hexdigest()
 
@@ -359,17 +364,39 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     carried = [{field: by_listing[sha][field] for field in ("sha256", "name", "size", "mime", "taken_at")}
                for sha in sorted(carry)]
     manifest_print = manifest_mark(local | carry)
-    if manifest_print != record.get("manifest") or record.get("pending"):
+    waits = record.get("full_until", 0) > time.time()       # there was no room a moment ago: not asked for every photo again
+    left = refused = 0
+    if manifest_print != record.get("manifest") or record.get("pending") and not waits:
         reply = http.post_json(f"{address}/api/hub/sync/photos/manifest",
                                {"device_id": device_id, "items": items + carried}, token=token)
         by_sha = {item["sha256"]: item for item in items}
         paths = {entry[2]: path for path, entry in cache.items()}
         pending = [sha for sha in reply.get("missing", []) if sha in by_sha]
-        for sha in pending:
+        for number, sha in enumerate(pending):
+            if waits:
+                left = len(pending)
+                break
             path = Path(paths[sha])
-            http.put_file(f"{address}/api/hub/sync/photos/blob/{sha}", path, by_sha[sha]["size"], token=token)
+            try:
+                http.put_file(f"{address}/api/hub/sync/photos/blob/{sha}", path, by_sha[sha]["size"], token=token)
+            except Exception as error:  # noqa: BLE001 - the HTTP layer's own class; anything it doesn't answer for goes on
+                status = getattr(error, "status", 0)
+                if status in (413, 415, 422):       # this one can't sync; the others can
+                    refused += 1
+                    continue
+                if status != 507:
+                    raise
+                left = len(pending) - number
+                record["full_tries"] = min(record.get("full_tries", 0) + 1, 4)
+                record["full_until"] = time.time() + 3600 * record["full_tries"]
+                break
             uploaded += 1
-        record["pending"] = False
+        record["pending"] = bool(left)
+        if left:
+            record["left"] = left
+        else:
+            for name in ("full_until", "full_tries", "left"):
+                record.pop(name, None)
     deleted = set(record.get("skip", []))
     # Everything this device has ever held, not only what it downloaded.
     downloaded_before |= local
@@ -403,5 +430,9 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         if signed := _load(environment):
             look(signed, environment)       # this account's, also when their drive goes before the next pass
     state[key] = record
+    if left := record.get("left", 0):
+        raise PhotoSyncError(full_line(left))       # after what came in was noted: only sending waits
+    if refused:
+        note += f", {refused} can’t sync"
     return f"photos: {len(items)} in library, uploaded {uploaded}, downloaded {downloaded}" + (
         ", more next round" if more else "") + note
