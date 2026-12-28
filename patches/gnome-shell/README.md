@@ -1539,3 +1539,9 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0490-modules-parsed-in-other-threads.patch`: `src/shell-modules.c` has every
+module of the resource parsed in other threads while Mutter starts, and forgets
+after 20 seconds what nobody imported. It looks `gjs_prepare_module()` (Luma's
+gjs, patches/gjs) up at run time: with Fedora's gjs, or with one processor, the
+Shell starts as before.

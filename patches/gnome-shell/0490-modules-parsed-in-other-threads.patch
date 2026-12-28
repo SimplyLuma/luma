@@ -1,0 +1,183 @@
+shell: Parse the modules in other threads while Mutter starts
+
+More than two hundred modules, 5 MB, are imported one after another at the start,
+and half of that time is the parser. Luma's gjs (patches/gjs) parses a module
+ahead in another thread: all of them are begun when the process starts, and
+main.js finds them parsed. With another gjs, with one processor, or when a module
+isn't what was prepared, they are parsed as before.
+
+---
+diff --git a/src/main.c b/src/main.c
+index 6bf1304..526ffe8 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -27,6 +27,7 @@
+ 
+ #include "shell-global.h"
+ #include "shell-global-private.h"
++#include "shell-modules.h"
+ #include "shell-perf-log.h"
+ #include "st.h"
+ 
+@@ -636,6 +637,9 @@ main (int argc, char **argv)
+   if (session_mode == NULL)
+     session_mode = is_gdm_mode ? (char *)"gdm" : (char *)"user";
+ 
++  /* The rest of the setup and what init.js imports run beside it. */
++  _shell_prepare_modules ();
++
+   dump_gjs_stack_on_signal (SIGABRT);
+   dump_gjs_stack_on_signal (SIGFPE);
+   dump_gjs_stack_on_signal (SIGIOT);
+diff --git a/src/meson.build b/src/meson.build
+index 5b7a248..f5fb7b1 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -201,6 +201,8 @@ endif
+ 
+ libshell_private_sources = [
+   'shell-app-cache.c',
++  'shell-modules.c',
++  'shell-modules.h',
+ ]
+ 
+ libshell_enums = gnome.mkenums_simple('shell-enum-types',
+diff --git a/src/shell-modules.c b/src/shell-modules.c
+new file mode 100644
+index 0000000..65c145e
+--- /dev/null
++++ b/src/shell-modules.c
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * The shell is more than two hundred modules, 5 MB of source, and parsing them
++ * takes longer than anything else its start does. SpiderMonkey parses in any
++ * thread: they are begun as soon as the process runs, while Mutter still sets
++ * up the screen, and are ready when main.js asks for them.
++ *
++ * Nearly every module in the resource is imported at the start in every mode,
++ * so all of them are prepared. Luma's gjs has gjs_prepare_module(); with one
++ * that hasn't, and on a computer with one processor, nothing happens here.
++ */
++#include "config.h"
++
++#include "shell-modules.h"
++
++#include <dlfcn.h>
++#include <gio/gio.h>
++
++#include "js-resources.h"
++
++#define PREFIX "/org/gnome/shell/"
++#define FORGET_AFTER_SECONDS 20
++
++typedef void (* PrepareModule) (const char *uri, GBytes *source);
++typedef void (* ForgetModules) (void);
++
++typedef struct
++{
++  char *uri;
++  GBytes *source;
++} Module;
++
++static void
++module_free (Module *module)
++{
++  g_free (module->uri);
++  g_bytes_unref (module->source);
++  g_free (module);
++}
++
++static void
++collect (GResource  *resource,
++         const char *dir,
++         GPtrArray  *modules)
++{
++  g_auto (GStrv) names = NULL;
++  int i;
++
++  names = g_resource_enumerate_children (resource, dir,
++                                         G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
++
++  for (i = 0; names && names[i]; i++)
++    {
++      g_autofree char *path = g_strconcat (dir, names[i], NULL);
++
++      if (g_str_has_suffix (path, "/"))
++        {
++          collect (resource, path, modules);
++        }
++      else if (g_str_has_suffix (path, ".js"))
++        {
++          GBytes *source =
++            g_resource_lookup_data (resource, path, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
++          Module *module;
++
++          if (!source)
++            continue;
++
++          module = g_new0 (Module, 1);
++          module->uri = g_strconcat ("resource://", path, NULL);
++          module->source = source;
++          g_ptr_array_add (modules, module);
++        }
++    }
++}
++
++static int
++largest_first (gconstpointer a,
++               gconstpointer b)
++{
++  gsize size_a = g_bytes_get_size ((*(Module **) a)->source);
++  gsize size_b = g_bytes_get_size ((*(Module **) b)->source);
++
++  return (size_a < size_b) - (size_a > size_b);
++}
++
++/* What nobody imported during the start is not kept for the session. */
++static void
++forget (gpointer data)
++{
++  ((ForgetModules) data) ();
++}
++
++void
++_shell_prepare_modules (void)
++{
++  PrepareModule prepare_module =
++    (PrepareModule) dlsym (RTLD_DEFAULT, "gjs_prepare_module");
++  ForgetModules forget_modules =
++    (ForgetModules) dlsym (RTLD_DEFAULT, "gjs_forget_prepared_modules");
++  g_autoptr (GPtrArray) modules = NULL;
++  GResource *resource;
++  guint i;
++
++  if (!prepare_module || !forget_modules)
++    return;
++
++  resource = shell_js_resources_get_resource ();
++  modules = g_ptr_array_new_with_free_func ((GDestroyNotify) module_free);
++  collect (resource, PREFIX "gdm/", modules);
++  collect (resource, PREFIX "misc/", modules);
++  collect (resource, PREFIX "ui/", modules);
++  g_ptr_array_sort (modules, largest_first);
++
++  for (i = 0; i < modules->len; i++)
++    {
++      Module *module = g_ptr_array_index (modules, i);
++
++      prepare_module (module->uri, module->source);
++    }
++
++  g_timeout_add_seconds_once (FORGET_AFTER_SECONDS, forget, forget_modules);
++}
+diff --git a/src/shell-modules.h b/src/shell-modules.h
+new file mode 100644
+index 0000000..6544304
+--- /dev/null
++++ b/src/shell-modules.h
+@@ -0,0 +1,4 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++
++void _shell_prepare_modules (void);
