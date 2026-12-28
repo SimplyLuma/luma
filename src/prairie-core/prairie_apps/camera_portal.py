@@ -9,11 +9,50 @@ import uuid
 import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import Gio, GLib, Gst
-from .camera_backend import CameraDevice
+from .camera_backend import (
+    CameraDevice,
+    _FP6_MOUNT_ROTATIONS,
+    _effective_mount_rotation,
+    _preview_saturation,
+    _still_capture_profile,
+    _viewfinder_profile,
+)
 
 PORTAL = 'org.freedesktop.portal.Desktop'
 PATH = '/org/freedesktop/portal/desktop'
 CAMERA = 'org.freedesktop.portal.Camera'
+
+
+def _portal_rotation(props) -> int:
+    """Read api.libcamera.rotation, tolerating string or int property values.
+
+    PipeWire/libcamera exposes the DT rotation as a node property. Depending
+    on the PipeWire version it arrives as a string ("90") or an int (90).
+    Returns 0 when the property is absent or unparseable — the safe identity
+    default for standard webcams.
+    """
+    for key in ('api.libcamera.rotation', 'api.libcamera.Rotation'):
+        raw = None
+        try:
+            raw = props.get_string(key)
+        except Exception:
+            raw = None
+        if raw is None:
+            try:
+                raw = props.get_value(key)
+            except Exception:
+                raw = None
+        if raw is None:
+            continue
+        try:
+            return int(raw) % 360
+        except (TypeError, ValueError):
+            pass
+        try:
+            return int(str(raw).strip()) % 360
+        except (TypeError, ValueError):
+            continue
+    return 0
 
 
 class CameraPortal:
@@ -116,15 +155,53 @@ class CameraPortal:
             if structure.get_string('format') in ('GRAY8', 'GRAY16_LE', 'GRAY16_BE'):
                 continue
             width, height = structure.get_value('width'), structure.get_value('height')
+            # The software ISP offers several packed formats; BGRx is the one
+            # every later element takes as it is. Ask for it only where it is
+            # on offer: USB cameras have YUY2 or NV12.
+            packed = caps.intersect(Gst.Caps.from_string(
+                f'video/x-raw,format=BGRx,width={width},height={height}'))
             location = props.get_string('api.libcamera.location') or props.get_string('api.libcamera.Location') or ''
             location = 'front' if location in ('front', 'CameraLocationFront') else 'back' if location in ('back', 'CameraLocationBack') else 'external'
             seen.add(identifier)
             label = 'Front camera' if location == 'front' else 'Rear camera' if location == 'back' else props.get_string('node.description') or candidate.get_display_name()
+            # Resolve the device-tree path for profile lookup: the portal
+            # identifier (object.serial/node.name) is a PipeWire name, not
+            # the media-graph identity the profile tables are keyed by.
+            #
+            # pipewiresrc can only negotiate the single format the PipeWire
+            # node is currently streaming (configured by WirePlumber/libcamera).
+            # Although the node advertises many sizes in its caps, requesting
+            # any resolution other than the active one fails negotiation: the
+            # media-controller link setup returns EBUSY and pipewiresrc
+            # reports not-negotiated. The profile tables carry each sensor's
+            # native still/viewfinder modes for the libcamerasrc path
+            # (FP6/desktop); on the portal/pipewiresrc path all stream
+            # dimensions must stay at the caps-negotiated preview size.
+            # The profile lookup still provides focus_position and
+            # preview_saturation, which are safe metadata on pipewiresrc
+            # (the corresponding Gst properties do not exist and are
+            # skipped by _set_if_supported).
+            path = props.get_string('api.libcamera.path') or identifier
+            # The mount rotation, for the shape of the picture: a quarter turn
+            # is always left to us (PipeWire has no portrait sizes for such a
+            # sensor). What a stream still needs is in its own tag, see
+            # follow_stream_orientation(). Only genuine DT
+            # overrides (the FP6 front-sensor _FP6_MOUNT_ROTATIONS entry) are
+            # baked in here via _effective_mount_rotation(); the CCW->CW sign
+            # conversion itself lives in image_rotation_from_mount().
+            rotation = _effective_mount_rotation(path, _portal_rotation(props))
+            _still_w, _still_h, focus = _still_capture_profile(path)
             devices.append(CameraDevice(identifier=identifier,
                 label=label,
-                location=location, preview_width=width, preview_height=height,
+                location=location, rotation=rotation,
+                rotation_known=path in _FP6_MOUNT_ROTATIONS,
+                pixel_format='' if packed.is_empty() else 'BGRx',
+                preview_width=width, preview_height=height,
                 viewfinder_width=width, viewfinder_height=height,
-                still_width=width, still_height=height, portal_device=candidate))
+                still_width=width, still_height=height,
+                focus_position=focus,
+                preview_saturation=_preview_saturation(path),
+                portal_device=candidate))
         return tuple(devices)
 
     def close(self):

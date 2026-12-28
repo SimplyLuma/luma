@@ -1,0 +1,26 @@
+From: Davide Ariel Rossolato <arielrossolato@gmail.com>
+Subject: [PATCH] software isp: Align maximum output widths to 16 pixels
+
+Round the maximum CPU-debayer output width down to a 16-pixel
+boundary, as in the validated reatoll libcamera fork. For 32-bpp
+XRGB/BGRx outputs this keeps the advertised maximum row stride
+aligned to 64 bytes. Previously, maximum widths such as 1624 and
+1272 produced strides of 6496 and 5088 bytes (32 modulo 64), which
+Vulkan dmabuf importers reject.
+
+---
+ src/libcamera/software_isp/debayer_cpu.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/libcamera/software_isp/debayer_cpu.cpp b/src/libcamera/software_isp/debayer_cpu.cpp
+--- a/src/libcamera/software_isp/debayer_cpu.cpp
++++ b/src/libcamera/software_isp/debayer_cpu.cpp
+@@ -1165,7 +1165,7 @@
+ 	}
+ 
+ 	return SizeRange(Size(patternSize.width, patternSize.height),
+-			 Size((inputSize.width - 2 * patternSize.width) & ~(patternSize.width - 1),
++			 Size((inputSize.width - 2 * patternSize.width) & ~15,
+ 			      (inputSize.height - 2 * borderHeight) & ~(patternSize.height - 1)),
+ 			 patternSize.width, patternSize.height);
+ }
