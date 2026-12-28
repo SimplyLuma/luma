@@ -5021,7 +5021,11 @@ msgid "The sound when something needs you"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:17

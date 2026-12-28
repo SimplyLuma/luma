@@ -4409,8 +4409,12 @@ msgid "%s: not a Sync change"
 msgstr "Nieprawidłowa zmiana: %s"
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
-msgstr "Tylko Twoje urządzenia mogą odczytać synchronizowane dane. Luma nie może."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr "Tylko Twoje urządzenia mogą odczytać to, co się tu synchronizuje. Luma nie może."
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
+msgstr "Zdjęcia, notatki, kontakty, kalendarze i inne listy aplikacji Lumy też się synchronizują, ale na razie bez szyfrowania end-to-end: są na serwerze Lumy i Luma mogłaby je odczytać."
 
 #: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
 msgid "Synced just now"
