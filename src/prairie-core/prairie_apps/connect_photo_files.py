@@ -35,6 +35,7 @@ ZONE = "photos-files"
 FILES = "org.projectluma.ConnectSync1.Files"
 LARGEST = 4 * 1024 ** 3
 ROUND_SECONDS = 110
+LONG = 50 * 1024 ** 2
 KEEP_FREE = 1024 ** 3           # never fill the disk with other devices' photos
 OTHERS_WAIT_MS = 3_600_000      # the device that deleted deletes in the account; another only when it doesn't
 
@@ -307,10 +308,12 @@ class _Round:
         emptied, skip = set(record.get("emptied", {})), set(record.get("skip", []))
         send = [item for item in items if item["sha256"] not in withheld | emptied and
                 (item["sha256"] not in self.listed or item["sha256"] in self.broken)]
-        send.sort(key=lambda item: str(item["taken_at"]), reverse=True)
         fetch = [item for sha, item in self.items.items() if len(sha) == 64 and not item.get("kept")
                  and sha not in had | skip | withheld]
-        fetch.sort(key=lambda item: str(item["taken_at"]), reverse=True)
+        # The newest first, long videos after everything else: they take a slow line for hours.
+        for some in (send, fetch):
+            some.sort(key=lambda item: str(item["taken_at"]), reverse=True)
+            some.sort(key=lambda item: int(item["size"]) > LONG)
         sent = got = 0
         try:
             sent = self._send(send, paths, begun + ROUND_SECONDS / (2 if fetch else 1))
