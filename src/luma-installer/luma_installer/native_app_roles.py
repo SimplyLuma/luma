@@ -12,6 +12,8 @@ from pathlib import Path
 import stat
 import sys
 
+from . import verified_commits
+
 # Maintained whitelist, generated from the reviewed first-party registry.
 # The OS contract may only assign roles; downloaded catalogues cannot extend it.
 APPS = frozenset({'org.projectluma.Depot', 'org.projectluma.Reel', 'org.projectluma.Charlie', 'org.projectluma.Stage', 'org.projectluma.Session', 'org.projectluma.Tide', 'org.projectluma.Mods', 'org.projectluma.VoiceMemos', 'org.projectluma.Darkroom', 'org.projectluma.Calendar', 'org.projectluma.Contacts', 'org.projectluma.Messages', 'org.projectluma.Photos', 'org.projectluma.Phone', 'org.projectluma.Clock', 'org.projectluma.Notes', 'org.projectluma.Leaf', 'org.projectluma.Imager', 'org.projectluma.Camera', 'org.projectluma.Grid', 'org.gnome.Nautilus', 'org.projectluma.Connect', 'io.luma.Monitor', 'org.projectluma.Tasks', 'org.projectluma.Viewer', 'com.rhyme.viola', 'org.projectluma.Write', 'org.projectluma.Weather', 'org.projectluma.Displays', 'org.projectluma.Ari'})
@@ -105,26 +107,40 @@ def verify_deployed_commit(installation, ref, cancellable=None, *, commit=None, 
     commit = commit or ref.get_commit()
     if not re.fullmatch(r'[0-9a-f]{64}', commit):
         raise ValueError('application commit is malformed')
+    # Enough to know once per commit: the check itself starts GnuPG.
+    folder = repository.get_path().get_path()
+    files = verified_commits.evidence(folder, commit)
+    if not verified_commits.known(folder, commit, files, SIGNING_FINGERPRINTS):
+        ends = _maintained_signature(repository, commit, cancellable)
+        verified_commits.remember(folder, commit, files, SIGNING_FINGERPRINTS, ends)
+    if exact_ref is not None:
+        # A retained running deployment is no longer the installed head. Its
+        # signed binding must still identify this exact app, architecture and
+        # branch, rather than another signed payload.
+        ok, value, _state = repository.load_commit(commit)
+        if not ok:
+            raise ValueError('retained application commit is unavailable')
+        bindings = value.get_child_value(0).lookup_value(
+            'ostree.ref-binding', GLib.VariantType.new('as'))
+        if bindings is None or exact_ref not in bindings.unpack():
+            raise ValueError('retained commit has a different application binding')
+
+
+def _maintained_signature(repository, commit, cancellable):
+    """When the valid Luma signature of this commit ends (0: never), or RoleProblem."""
+    from gi.repository import OSTree
+    attribute = OSTree.GpgSignatureAttr
     result = repository.verify_commit_ext(commit, None, None, cancellable)
     for index in range(result.count_all()):
         signature = result.get_all(index).unpack()
-        if (signature[OSTree.GpgSignatureAttr.VALID]
+        if (signature[attribute.VALID]
                 and not any(signature[item] for item in (
-                    OSTree.GpgSignatureAttr.SIG_EXPIRED, OSTree.GpgSignatureAttr.KEY_EXPIRED,
-                    OSTree.GpgSignatureAttr.KEY_REVOKED, OSTree.GpgSignatureAttr.KEY_MISSING))
-                and signature[OSTree.GpgSignatureAttr.FINGERPRINT_PRIMARY] in SIGNING_FINGERPRINTS):
-            if exact_ref is not None:
-                # A retained running deployment is no longer the installed
-                # head. Its signed binding must still identify this exact app,
-                # architecture and branch, rather than another signed payload.
-                ok, value, _state = repository.load_commit(commit)
-                if not ok:
-                    raise ValueError('retained application commit is unavailable')
-                bindings = value.get_child_value(0).lookup_value(
-                    'ostree.ref-binding', GLib.VariantType.new('as'))
-                if bindings is None or exact_ref not in bindings.unpack():
-                    raise ValueError('retained commit has a different application binding')
-            return
+                    attribute.SIG_EXPIRED, attribute.KEY_EXPIRED,
+                    attribute.KEY_REVOKED, attribute.KEY_MISSING))
+                and signature[attribute.FINGERPRINT_PRIMARY] in SIGNING_FINGERPRINTS):
+            return min((signature[item] for item in (
+                attribute.EXP_TIMESTAMP, attribute.KEY_EXP_TIMESTAMP,
+                attribute.KEY_EXP_TIMESTAMP_PRIMARY) if signature[item]), default=0)
     raise RoleProblem('unsigned', f'commit {commit} has no valid maintained Luma signature')
 
 

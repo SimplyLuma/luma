@@ -18,10 +18,10 @@ class RepairScreen(unittest.TestCase):
         class Bus:
             def call_sync(self, *args):
                 if args[3] == 'Prepare': raise error
-        def read(parser, _path):
-            parser.read_string('[Application]\nname=org.projectluma.Clock\n')
-        with patch('configparser.ConfigParser.read', read), \
+        with tempfile.NamedTemporaryFile('w') as info, \
+                patch.object(migration_startup, 'INFO', Path(info.name)), \
                 patch('luma_appkit.migration_startup.Gio.bus_get_sync', return_value=Bus()):
+            info.write('[Application]\nname=org.projectluma.Clock\n'); info.flush()
             with self.assertRaises(migration_startup.ReviewNeeded) as raised:
                 migration_startup.prepare()
         self.assertEqual(raised.exception.link, 'luma-depot://app-data/org.projectluma.Clock')
