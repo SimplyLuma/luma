@@ -177,8 +177,8 @@ class OnScreen(unittest.TestCase):
     def seal(self, entry):
         import gi
         gi.require_version("Gtk", "4.0")
-        from gi.repository import Gtk
-        if not Gtk.init_check():
+        from gi.repository import Gdk, Gtk
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:  # (asked again, init_check only says yes)
             self.skipTest("no display")
         try:
             from luma_depot.parts.facts_card import facts_card
