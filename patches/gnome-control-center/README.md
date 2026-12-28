@@ -716,3 +716,9 @@ panel can show says so itself, with Try again. An error becomes a toast only
 through `cc-luma-said.c`: Settings' own sentences listed there, else the
 page's; everything else goes to the journal, as do errors found while drawing
 and answers for a page the person has left.
+
+`0197-settings-search-leaves-the-apps-list-whole.patch`: from 40 apps on, Apps
+recycles its rows, and a search moved rows it found out of that list, which
+kept using them after they were freed (a crash, or gaps in Apps). In a search
+the page has plain rows for the apps that match, so apps the list had no row
+for yet are found too.
