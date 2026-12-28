@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import crypto
+from . import crypto, device_data
 from .account import SyncStateError
 from .crypto import CryptoError, b64, unb64
 from .hub import HubError, Offline
@@ -427,6 +427,8 @@ class Files:
 
     def answer_joins(self) -> None:
         """A device was approved here: tell it what this one knows, also when no app of this device asks for photos."""
+        if self.local.get("approved"):          # the service asks here, not an app: nobody has named these zones yet
+            device_data.RECORD_ZONES.update(FILE_ZONES, *FILE_ZONES.values())
         for label in FILE_ZONES if self.local.get("approved") else ():
             with self.lock:
                 if self.engine.zone(label, create=False):
