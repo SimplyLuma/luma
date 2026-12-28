@@ -30,16 +30,13 @@ from __future__ import annotations
 
 import base64
 import difflib
+from functools import lru_cache
 import hashlib
+from importlib.util import find_spec
 import json
 import time
 from typing import Iterable
 
-try:
-    import pycrdt
-    from pycrdt import Doc, Map, Text
-except ImportError:          # Notes keeps whole-page saving without it
-    pycrdt = None
 
 OBJECT = "￼"
 SCHEMA = 1
@@ -52,8 +49,17 @@ VALUED = {"link": "href"}
 PACKED = {"place": ("x", "y", "w")}   # several fields carried as one attribute value
 
 
+@lru_cache(maxsize=1)
 def available() -> bool:
-    return pycrdt is not None
+    """Whether pycrdt is there; without it Notes keeps whole-page saving."""
+    return find_spec("pycrdt") is not None
+
+
+@lru_cache(maxsize=1)
+def _yrs():
+    """pycrdt, loaded with the first document: it costs 25 ms, and a window opens without one."""
+    import pycrdt
+    return pycrdt
 
 
 # --------------------------------------------------------------- state vectors (no pycrdt needed)
@@ -233,13 +239,10 @@ class PageDoc:
     """One page's Yjs document."""
 
     def __init__(self, state: bytes | None = None, *, client_id: int | None = None) -> None:
-        if pycrdt is None:
+        if not available():
             raise RuntimeError("pycrdt is not installed")
-        self.doc = Doc(client_id=client_id) if client_id is not None else Doc()
-        self.title = self.doc.get("title", type=Text)
-        self.body = self.doc.get("body", type=Text)
-        self.meta = self.doc.get("meta", type=Map)
-        self.versions = self.doc.get("versions", type=Map)
+        self.doc = _yrs().Doc(client_id=client_id) if client_id is not None else _yrs().Doc()
+        self._bind()
         if state:
             self.apply_update(state)
 
@@ -290,10 +293,10 @@ class PageDoc:
         return page
 
     def _bind(self) -> None:
-        self.title = self.doc.get("title", type=Text)
-        self.body = self.doc.get("body", type=Text)
-        self.meta = self.doc.get("meta", type=Map)
-        self.versions = self.doc.get("versions", type=Map)
+        self.title = self.doc.get("title", type=_yrs().Text)
+        self.body = self.doc.get("body", type=_yrs().Text)
+        self.meta = self.doc.get("meta", type=_yrs().Map)
+        self.versions = self.doc.get("versions", type=_yrs().Map)
 
     # -- reading
     def state(self) -> bytes:
@@ -470,14 +473,14 @@ class PageDoc:
         if index == len(body_tokens):
             return END          # Yrs can't make a relative position at the very end; the end stays the end
         offset = unit_offsets(body_tokens)[index]
-        return b64(self.body.sticky_index(offset, pycrdt.Assoc.AFTER).encode())
+        return b64(self.body.sticky_index(offset, _yrs().Assoc.AFTER).encode())
 
     def resolve(self, sticky: str, body_tokens: list | None = None) -> int | None:
         """The character position a relative position names now, or None if it can't be read."""
         if sticky == END:
             return len(body_tokens if body_tokens is not None else self.body_tokens()[0])
         try:
-            offset = pycrdt.StickyIndex.decode(unb64(sticky), self.body).get_index()
+            offset = _yrs().StickyIndex.decode(unb64(sticky), self.body).get_index()
         except BaseException as error:      # pycrdt panics derive from BaseException
             if isinstance(error, (KeyboardInterrupt, SystemExit, GeneratorExit)):
                 raise
@@ -508,7 +511,7 @@ class PageDoc:
 
 
 def _reopen(doc):
-    fresh = Doc()
+    fresh = _yrs().Doc()
     fresh.apply_update(doc.get_update())
     return fresh
 
