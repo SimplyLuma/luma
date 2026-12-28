@@ -318,6 +318,20 @@ class LyingHubTests(FilesBase):
         self.assertTrue(listing["complete"]["ok"])
         self.assertEqual({row["sha256"] for row in listing["items"]}, {photo[0] for photo in photos[1:]})
 
+    def test_an_approver_that_never_answers(self) -> None:
+        self.store(self.fa, *self.photo())
+        fb = self.second()
+        self.assertEqual(fb.listing(ZONE, -1)["complete"], {"ok": False, "why": "waiting"})
+        with mock.patch.object(files_module.time, "time", lambda real=files_module.time.time: real() + 15 * 86400):
+            self.assertTrue(fb.complete(ZONE)["ok"], "it is gone for good: not for ever")
+            self.assertFalse(self.files(self.b).complete(ZONE).get("count"))
+
+    def test_answered_without_photos_being_asked_for(self) -> None:
+        self.store(self.fa, *self.photo())
+        fb = self.second()
+        self.fa.answer_joins()
+        self.assertTrue(fb.listing(ZONE, -1)["complete"]["ok"])
+
     def test_a_new_device_told_nothing(self) -> None:
         other, _photos = self.newcomer(back=False, answer=False)
         self.assertEqual(other.complete(ZONE), {"ok": False, "why": "waiting"})

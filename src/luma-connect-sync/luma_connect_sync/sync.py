@@ -565,6 +565,7 @@ class Sync:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
             if only_app is None:
+                self._answer_joins()
                 self._tidy()
             requests = self.hub.requests - requests_at_start
             if requests > 40:
@@ -600,6 +601,18 @@ class Sync:
 
     def _tidy_due(self, room) -> bool:
         return time.time() - self.local.get("tidied", 0) >= (TIDY_FULL if room.note() else TIDY)
+
+    def _answer_joins(self) -> None:
+        """The device approved here waits for this before it deletes any photo in the account (files.py)."""
+        if not self.local.get("approved"):
+            return
+        from .files import Files
+        try:
+            (vars(self).get("files") or vars(self).setdefault("files", Files(self))).answer_joins()
+        except Offline:
+            raise
+        except (HubError, SyncStateError, CryptoError) as error:
+            log.info("The new device is told another time what is here: %s", error)
 
     def _tidy(self) -> None:
         """Once a day, and every few hours while there is no room: earlier states nothing names any more go (room.py)."""

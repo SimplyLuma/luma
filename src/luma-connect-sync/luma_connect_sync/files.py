@@ -50,6 +50,7 @@ CHECK_DAYS = 30                         # every piece is looked at once in so ma
 LEASE = 600
 OLD_WAY_DAYS = 14                       # this device's own clock: how long devices that can't do it yet are waited for
 DELETED_AT_ONCE = 20
+UNANSWERED_DAYS = 14
 SEEN = "seen:"
 FILE_ZONES = {"photos-files": ("photos-files", "photos-library")}       # the zone, and the zones its checkpoints speak of
 
@@ -424,8 +425,16 @@ class Files:
         saved, _now = self._save(label, name, body)
         self._drop_pieces(zone, [part[0] for part in (old.get("p", []) if saved else parts)])
 
+    def answer_joins(self) -> None:
+        """A device was approved here: tell it what this one knows, also when no app of this device asks for photos."""
+        for label in FILE_ZONES if self.local.get("approved") else ():
+            with self.lock:
+                if self.engine.zone(label, create=False):
+                    self.engine.fetch(label)
+                    self._answer_joins(label)
+
     def _answer_joins(self, label: str) -> None:
-        """A device was approved here: what this one knows, signed to that device's half of the join code."""
+        """What this device knows, signed to the new device's half of the join code."""
         waiting = self.local.get("approved", [])
         if waiting and self.complete(label)["ok"]:
             for other in FILE_ZONES[label]:
@@ -466,7 +475,11 @@ class Files:
         body = next((body for body in self._signed(label) if body["device"] == joined["by"] and
                      any(row.get("join") == joined["join"] and row.get("nonce") == joined["nonce"] for row in body.get("joins", []))), None)
         if body is None:
-            return {"ok": False, "why": "waiting"}
+            # Whoever let it in may be gone for good. Withholding that answer gains the Hub two weeks at most.
+            since = self._note(label, "waiting")
+            if since is None or since["join"] != joined["join"] or since["at"] > time.time():
+                self._keep(label, "waiting", since := {"join": joined["join"], "at": time.time()})
+            return {"ok": time.time() - since["at"] > UNANSWERED_DAYS * DAY, "why": "waiting"}
         for other in FILE_ZONES[label]:
             if other != label and (info := self.engine.zone(other, create=False)):
                 for _row in self.engine.changes(info["zone"], 0):
