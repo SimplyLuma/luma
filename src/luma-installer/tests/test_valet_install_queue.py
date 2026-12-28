@@ -79,7 +79,7 @@ class InstallQueue(unittest.TestCase):
 
     def state(self, window):
         card = window.card
-        return (card.name.get_label(), card.subtitle[0].split(' · ')[0],
+        return (card.name.get_label(), card.subtitle.split(' · ')[0],
                 card.primary_label.get_label(), card.secondary.get_label() if card.secondary.get_visible() else None)
 
     def test_each_is_shown_and_confirmed_in_one_window(self):
