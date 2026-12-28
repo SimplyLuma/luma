@@ -362,8 +362,8 @@ def _copied(source: str, target: str) -> bool:
     return True
 
 
-def _repair_tide(database: sqlite3.Connection, reads) -> None:
-    for old, new in _moved(TIDE):
+def _repair_tide(database: sqlite3.Connection, reads, first: bool = True) -> None:
+    for old, new in _moved(TIDE) if first else ():
         _renamed(database, "copies", "artwork_uri", old, new)
         _renamed(database, "offline_items", "path", old, new)
     # What it could not see is offline until it was read again, and a song that was in the queue at
@@ -410,13 +410,16 @@ def repair(app: str, *, starting: bool = False) -> bool:
     if app == PHOTOS or not path.is_file() or path.is_symlink():
         return False
     first = state.get("imports") != imports
-    if app == TIDE and not first or app == LEAF and not starting and running(app):
+    if app == LEAF and not starting and running(app):
+        return False
+    # At every start: a drive that was away the last time may be here again.
+    if app == TIDE and not first and not starting:
         return False
     judge = _Judge(app, deployed_filesystems(app) or [], _items(_read(_override_path(app)), "filesystems"), [])
     database = _open(path, write=True)
     try:
         with database:
-            (_repair_leaf if app == LEAF else _repair_tide)(database, judge.reads)
+            _repair_leaf(database, judge.reads) if app == LEAF else _repair_tide(database, judge.reads, first)
         changed = database.total_changes > 0
     finally:
         database.close()
