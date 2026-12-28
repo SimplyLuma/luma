@@ -15,7 +15,8 @@ class Variant:
 
 
 GLib = types.SimpleNamespace(Variant=Variant, SOURCE_REMOVE=False, Error=Exception, source_remove=lambda _source: None,
-                             timeout_add=lambda _ms, _work, *_a: 1, timeout_add_seconds=lambda _s, _work, *_a: 1, idle_add=lambda work, *_a: work())
+                             timeout_add=lambda _ms, _work, *_a: 1, timeout_add_seconds=lambda s, work, *_a: work() or 1 if s == tab_sync.TELL_S else 1,
+                             idle_add=lambda work, *_a: work())
 sys.modules.setdefault('gi', types.ModuleType('gi'))
 repository = types.ModuleType('gi.repository')
 repository.GLib, repository.Gio = GLib, types.SimpleNamespace()

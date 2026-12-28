@@ -35,6 +35,7 @@ COMMIT_QUIET_S = 5             # durable copy after this much quiet
 COMMIT_MAX_S = 30              # and at least this often while changes keep coming
 FRAME_BYTES = 30 * 1024        # under luma-coeditd's 48 KiB sealed frame
 RETRY_S = (5, 30, 120, 600)    # joining again after the channel was unavailable
+TELL_S = 6                     # a browser that starts has all its windows then: the question belongs on the one in front
 STATE_FILE = 'luma-tab-sync-v1.json'
 
 
@@ -177,7 +178,6 @@ class TabSync:
         context = self._bridge()
         if context is None or self.available is False:
             return GLib.SOURCE_REMOVE
-        self._tell()
         self.cycle_running = True
         services = context['services']
 
@@ -430,7 +430,7 @@ class TabSync:
                 log('another Luma account is signed in; these tabs stay with the one they were synced with')
             self.held, self.attempt = True, len(RETRY_S)
             self.other = (room, str(answer.get('device') or room))
-            self._tell()
+            GLib.timeout_add_seconds(TELL_S, self._tell)
             return True
         self.held, self.other = False, None
         if self.dialog is not None:
@@ -443,17 +443,17 @@ class TabSync:
     def _tell(self):
         """Say once for each sign-in that tabs don't sync, and let the person give them to this account."""
         if not self.held or self.dialog is not None or self.told == self.other[1]:
-            return
+            return GLib.SOURCE_REMOVE
         window = self.windows.active_window() if self.windows is not None else None
         if window is None:
-            return              # with the next look at the tabs
+            return GLib.SOURCE_REMOVE       # at the next look at the account
         from gi.repository import Adw
         room, device = self.other
         dialog = self.dialog = Adw.AlertDialog(
             heading='Tab Sync Is Paused',
             body='The tabs in this browser were synced with another Luma account. They stay here, and the account '
-                 'signed in now does not get them.\n\nTo sync tabs with this account instead, your open tabs are '
-                 'added to it.')
+                 'signed in now does not get them.\n\nIf you sync with this account instead, your open tabs '
+                 'are added to it.')
         dialog.add_response('keep', 'Keep Paused')
         dialog.add_response('take', 'Sync with This Account')
         dialog.set_default_response('keep')
@@ -469,6 +469,7 @@ class TabSync:
             self._save()
         dialog.connect('response', responded)
         dialog.present(window)
+        return GLib.SOURCE_REMOVE
 
     def _take(self, room):
         """Begin again with the signed-in account, as a browser that never synced: open tabs are added to its own.
