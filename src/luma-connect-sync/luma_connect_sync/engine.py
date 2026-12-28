@@ -25,6 +25,7 @@ from . import crypto
 from .crypto import CryptoError, b64, unb64
 from .device_data import Held
 from .hub import Hub, HubError, whole_writes
+from .room import NoRoom, Room, is_full
 
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
 MAX_RECORD_PLAIN = 4 * 1024 * 1024  # a record's inflated size; more is refused (review L2)
@@ -104,6 +105,12 @@ class LocalState:
                             "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at",
                             (zone, name, version, 1 if value is None else 0, None if value is None else json.dumps(value), writer, updated))
 
+    def updated(self, zone: str, start: str) -> list[tuple[str, int]]:
+        """(name, the Hub's time of its last change in ms) of the zone's records whose name begins with ``start``."""
+        with self.lock:
+            return self.db.execute("SELECT name,updated_at FROM mirror WHERE zone=? AND deleted=0 AND substr(name,1,?)=?",
+                                   (zone, len(start), start)).fetchall()
+
     def read_whole(self, zone: str) -> bool:
         """Whether nothing of the zone was missed: earlier versions lost records of a write that a page of 200 changes cut.
         Noted with the read position it is true for: an earlier version, run since, only moves the position. A zone with
@@ -123,6 +130,7 @@ class Engine:
         self.hub = hub
         self.account = account
         self.local = local
+        self.room = Room(local, account)
         self._zones: dict[str, dict] = {}
         self._keys: dict[tuple[str, int, int], tuple[str, bytes]] = {}      # with the envelope each was opened from
         self.listing_fresh = False          # set by a cycle that listed the zones at its start, for its length
@@ -573,7 +581,15 @@ class Engine:
         return blob, generation, sealed
 
     def upload(self, zone: str, blob: str, sealed: bytes) -> None:
-        self._retrying(lambda: self.hub.put_blob(zone, blob, sealed))
+        if code := self.room.closed():
+            raise NoRoom(code, len(sealed))         # full a moment ago: not asked for each piece again
+        try:
+            self._retrying(lambda: self.hub.put_blob(zone, blob, sealed))
+        except HubError as error:
+            if is_full(error):
+                self.room.refused(error)
+            raise
+        self.room.took(len(sealed))
 
     def put_blob(self, zone: str, data: bytes, pad_to: int | None = None) -> tuple[str, int]:
         blob, generation, sealed = self.seal_blob(zone, data, pad_to)

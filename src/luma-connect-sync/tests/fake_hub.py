@@ -73,6 +73,8 @@ class FakeHub:
         self.tokens: dict[str, dict] = {}          # token -> {device, account, name, revoked}
         self.accounts: dict[str, dict] = {}
         self.quota = quota
+        self.server_full = False
+        self.offered = 0            # pieces sent to it, taken or not
         self.requests = 0
         self.by_device: dict[str, int] = {}       # /api/sync/v1/ requests per device
         self.paused: dict[str, float] = {}        # device -> time.time() until which the Hub answers 429, as the real one does
@@ -448,8 +450,11 @@ class FakeHub:
             if sub.startswith("blobs/"):
                 blob = sub.split("/")[1]
                 if method == "PUT":
+                    self.offered += 1
                     if len(body) > MAX_BLOB:
                         raise Refused(413, "too_large")
+                    if self.server_full:
+                        raise Refused(507, "server_full", "The server is short of space. Sync will try again later.")
                     if a["bytes"] + len(body) > self.quota:
                         raise Refused(413, "quota", allowance="account")
                     if APP_TAG.fullmatch(zone.get("owner") or "") and \
