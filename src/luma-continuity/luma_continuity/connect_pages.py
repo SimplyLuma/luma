@@ -306,16 +306,22 @@ class OverviewMixin:
         if self.ov_bus is None or self.closed or (self.ov and self._unseen()):
             return
         self.ov_serial += 1
-        serial, answers = self.ov_serial, {}
+        serial, answers, out = self.ov_serial, {}, []
         calls = (("state", SYNC_BUS, "GetState"), ("devices", OVERVIEW, "GetDevices"), ("categories", OVERVIEW, "GetCategories"),
                  ("storage", OVERVIEW, "GetStorage"), ("progress", OVERVIEW, "GetProgress"))
 
         def got(connection, result, key):
             try:
                 answers[key] = json.loads(connection.call_finish(result).unpack()[0])
-            except (GLib.Error, ValueError):
+            except (GLib.Error, ValueError) as error:
                 answers[key] = None
+                if key == "state" and str(Gio.DBusError.get_remote_error(error) if isinstance(error, GLib.Error) else "").endswith(".SignedOut"):
+                    out.append(True)
             if len(answers) == len(calls) and serial == self.ov_serial and not self.closed:
+                if out and self.ov:         # signed out here: nothing of that account stays on screen
+                    self.ov = None
+                    self._update()
+                    return
                 if answers["state"] is None or answers["devices"] is None or answers["categories"] is None:
                     return      # no Connect Sync here (or not signed in): the places Connect had stay
                 answers["storage"] = answers["storage"] or {"used": 0, "quota": 0, "kinds": []}
@@ -770,10 +776,10 @@ class OverviewMixin:
         chevron.add_css_class("cn-dim")
         on = V.sync_on(state)
         row = self._ov_row(card, face("cn-ri", "sliders-horizontal", 16), f"Sync on {me['name']}" if on else "Sync",
-                           "Turn it off in Settings › Luma account" if on else "Off · turn it on in Settings › Luma account",
+                           "Turn it off in Settings › Luma account" if on else "Off · turn it on in Settings",
                            trail=[chevron])
         click = Gtk.GestureClick()
-        click.connect("released", lambda *_a: self._ov_settings("sync"))
+        click.connect("released", lambda *_a: self._ov_settings("sync" if on else "join"))
         row.add_controller(click)
         return scroller
 

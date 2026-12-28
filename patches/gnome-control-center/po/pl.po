@@ -6409,3 +6409,7 @@ msgstr "Żadne z Twoich urządzeń nie odpowiedziało. Włącz synchronizację, 
 #: shell/cc-luma-view-sync.c
 msgid "Sign In…"
 msgstr "Zaloguj się…"
+
+#: shell/cc-luma-view-sync.c
+msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
+msgstr "Jeśli to urządzenie jest na liście na drugim urządzeniu, usuń je tam, a potem włącz synchronizację."

@@ -1,7 +1,7 @@
-From 7f73e9f2c3880340c4641566266863e1c6f21710 Mon Sep 17 00:00:00 2001
+From 7ffaf892042350fd85f849d2083cc798f6b538ee Mon Sep 17 00:00:00 2001
 From: Project Luma <maintainers@projectluma.org>
 Date: Mon, 28 Dec 2026 17:31:45 -0600
-Subject: [PATCH 3/3] Settings: joining a second computer never ends in "Up to
+Subject: [PATCH] Settings: joining a second computer never ends in "Up to
  date" before it is in, and signing in has a button
 
 The code that both devices show has to be compared here too. Approved on the
@@ -11,12 +11,12 @@ A request that nobody answered says so. The signed-out page opens Luma Connect.
 The sheet was read after closing it had freed it (a crash as the join ended).
 "this %s" was written for a kind of device but gets its name.
 ---
- shell/cc-luma-view-sync.c      | 61 ++++++++++++++++++++++++----------
+ shell/cc-luma-view-sync.c      | 70 +++++++++++++++++++++++++---------
  shell/test-luma-connect-sync.c |  5 +++
- 2 files changed, 49 insertions(+), 17 deletions(-)
+ 2 files changed, 57 insertions(+), 18 deletions(-)
 
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
-index f6d59d6..d050a1c 100644
+index f6d59d6..c5dafae 100644
 --- a/shell/cc-luma-view-sync.c
 +++ b/shell/cc-luma-view-sync.c
 @@ -524,6 +524,7 @@ typedef struct {
@@ -27,10 +27,13 @@ index f6d59d6..d050a1c 100644
    gboolean coming;          /* the new key counts from Done on; Later leaves the old one as it is */
    char *typed[3];
    char *name;               /* this device's name */
-@@ -993,13 +994,14 @@ take_join (Sheet *s, const char *json)
+@@ -992,14 +993,16 @@ take_join (Sheet *s, const char *json)
+   JsonObject *o = node && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
    if (!o) return;
    g_free (s->join_state); s->join_state = g_strdup (str (o, "state"));
-   g_free (s->code); s->code = g_strdup (str (o, "code"));
+-  g_free (s->code); s->code = g_strdup (str (o, "code"));
++  const char *code = str (o, "code");
++  g_free (s->code); s->code = code && *code ? g_strdup (code) : NULL;      /* no code yet: nothing to compare */
 +  s->approved = flag (o, "approved", FALSE);
    if (str (o, "join")) { g_free (s->join); s->join = g_strdup (str (o, "join")); }
    JsonArray *approvers = arr (o, "approvers");
@@ -43,7 +46,7 @@ index f6d59d6..d050a1c 100644
        return;
      }
    if (s->step == SHEET_JOIN) sheet_draw (s);
-@@ -1119,8 +1121,8 @@ draw_join (Sheet *s)
+@@ -1119,8 +1122,8 @@ draw_join (Sheet *s)
    if (denied || expired)
      {
        /* review 1 (sheet.html?step=denied): a shield-x tile, the words, the recovery key or ask again. */
@@ -54,7 +57,7 @@ index f6d59d6..d050a1c 100644
        heading (s, NULL, "shield-x", _("Not approved"), words);
        GtkWidget *row = actions (s);
        act_left (row, sheet_button (_("Use recovery key instead"), "plain", NULL, G_CALLBACK (recovery_clicked), s));
-@@ -1130,7 +1132,7 @@ draw_join (Sheet *s)
+@@ -1130,7 +1133,7 @@ draw_join (Sheet *s)
    if (g_strcmp0 (s->join_state, "tampered") == 0)
      {
        /* B3 (sheet.html?step=tampered): It doesn't match ended the join; nothing was shared. */
@@ -63,7 +66,7 @@ index f6d59d6..d050a1c 100644
                                                  "If you didn’t start this, change your Luma password."), s->name);
        heading (s, NULL, "shield-x", _("Stopped: the codes didn’t match"), words);
        mark_tile (s, "cs-bad");
-@@ -1142,7 +1144,7 @@ draw_join (Sheet *s)
+@@ -1142,7 +1145,7 @@ draw_join (Sheet *s)
    if (g_strcmp0 (s->join_state, "confirmed") == 0)
      {
        /* B3 (?step=wait): Same code was chosen; the approval on the other device finishes it. */
@@ -72,7 +75,7 @@ index f6d59d6..d050a1c 100644
        heading (s, NULL, "loader-circle", _("Choose Approve on your other device"), words);
        mark_tile (s, "cs-spin");
        s->code_box = code_wells (s->code, "cs-dim");
-@@ -1153,8 +1155,9 @@ draw_join (Sheet *s)
+@@ -1153,8 +1156,9 @@ draw_join (Sheet *s)
        gtk_box_append (GTK_BOX (row), sheet_button (_("Cancel"), "fill", NULL, G_CALLBACK (cancel_clicked), s));
        return;
      }
@@ -84,7 +87,7 @@ index f6d59d6..d050a1c 100644
    s->code_box = code_wells (s->code, NULL);
    gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
    gtk_box_append (GTK_BOX (s->card), s->code_box);
-@@ -1172,7 +1175,7 @@ draw_join (Sheet *s)
+@@ -1172,7 +1176,7 @@ draw_join (Sheet *s)
      }
    gtk_box_append (GTK_BOX (s->card), devs);
    /* B3: the person compares the codes; an approval is only taken after Same code (ConfirmJoin). */
@@ -93,7 +96,7 @@ index f6d59d6..d050a1c 100644
    gtk_label_set_xalign (GTK_LABEL (q), 0.5);
    gtk_label_set_justify (GTK_LABEL (q), GTK_JUSTIFY_CENTER);
    gtk_box_append (GTK_BOX (s->card), q);
-@@ -1214,8 +1217,8 @@ recovered (GObject *source, GAsyncResult *result, gpointer data)
+@@ -1214,8 +1218,8 @@ recovered (GObject *source, GAsyncResult *result, gpointer data)
        if (s->join_button) gtk_widget_set_sensitive (s->join_button, TRUE);
        return;
      }
@@ -103,7 +106,7 @@ index f6d59d6..d050a1c 100644
  }
  
  static void
-@@ -1602,7 +1605,7 @@ main_switch_clicked (GtkButton *button, gpointer data)
+@@ -1602,7 +1606,7 @@ main_switch_clicked (GtkButton *button, gpointer data)
        turn_on (v);
        return;
      }
@@ -112,7 +115,7 @@ index f6d59d6..d050a1c 100644
    LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
      _("Everything on it stays. Your other devices keep syncing."), _("Stop syncing"), "cloud-off", NULL);
    g_signal_connect_object (dialog, "confirmed", G_CALLBACK (stop_confirmed), v->root, 0);
-@@ -1669,6 +1672,20 @@ look_for (JsonObject *sync, gint64 now)
+@@ -1669,6 +1673,26 @@ look_for (JsonObject *sync, gint64 now)
                              : _("A device was removed, so your old words stopped working"));
        return look;
      }
@@ -130,10 +133,16 @@ index f6d59d6..d050a1c 100644
 +                                           : _("None of your devices answered. Turn on Sync to ask again."));
 +      return look;
 +    }
++  if (g_strcmp0 (join, "tampered") == 0 && !member (st))
++    {
++      look.icon = "shield-x"; look.cls = "cs-bad"; look.title = _("Stopped: the codes didn’t match");
++      look.line = g_strdup (_("Remove this device on your other one if it’s listed there, then turn on Sync."));
++      return look;
++    }
    if (g_strcmp0 (state, "joining") == 0 && !member (st))
      {
        look.icon = "refresh-cw"; look.cls = "cs-dim"; look.title = _("Waiting for approval");
-@@ -2362,7 +2379,7 @@ continue_group (View *v, JsonObject *sync)
+@@ -2362,7 +2386,7 @@ continue_group (View *v, JsonObject *sync)
    continue_switch_row (card, "offer", "square-stack", _("Offer windows from my other devices"),
                         _("After you unlock, asks before anything opens"), continue_flag (v, "offer"));
    JsonObject *me = this_device (sync);
@@ -142,7 +151,7 @@ index f6d59d6..d050a1c 100644
    continue_switch_row (card, "share", class_icon (me ? str (me, "class") : NULL), share,
                         _("Its windows are kept for 72 hours, encrypted"), continue_flag (v, "share"));
    guint windows = 0;
-@@ -2545,7 +2562,7 @@ hop_group (View *v, JsonObject *sync)
+@@ -2545,7 +2569,7 @@ hop_group (View *v, JsonObject *sync)
    GtkWidget *button = switch_button (title, on, flip_hop, "cs-hop-allow");
    GtkWidget *t = wrap (cf_text (title, "cf-title"));
    luma_ui_apply_type (t, "row-title");
@@ -151,7 +160,7 @@ index f6d59d6..d050a1c 100644
                               : g_strdup (_("Off: no other device can reach this one"));
    custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
                button);
-@@ -2555,7 +2572,7 @@ hop_group (View *v, JsonObject *sync)
+@@ -2555,7 +2579,7 @@ hop_group (View *v, JsonObject *sync)
    GtkWidget *ask_button = switch_button (ask_title, ask, flip_hop_ask, "cs-hop-ask");
    GtkWidget *ask_t = wrap (cf_text (ask_title, "cf-title"));
    luma_ui_apply_type (ask_t, "row-title");
@@ -160,7 +169,7 @@ index f6d59d6..d050a1c 100644
                                                       device_name (sync))
                                    : g_strdup (_("Off: the right password is enough, even with nobody here"));
    custom_row (card, cf_lead_icon ("hand"), ask_t, sub_label (ask_line),
-@@ -2652,8 +2669,18 @@ cc_luma_view_sync_render (View *v)
+@@ -2652,8 +2676,18 @@ cc_luma_view_sync_render (View *v)
    if (!st)
      {
        gboolean missing = g_strcmp0 (str (sync, "error"), "unavailable") == 0;
@@ -181,7 +190,7 @@ index f6d59d6..d050a1c 100644
        return;
      }
    GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
-@@ -2868,7 +2895,7 @@ use_clicked (GtkButton *button, View *v)
+@@ -2868,7 +2902,7 @@ use_clicked (GtkButton *button, View *v)
    const char *who = g_object_get_data (G_OBJECT (button), "cs-who");
    g_autofree char *title = g_strcmp0 (who, device_name (sync_of (v))) == 0
      ? g_strdup (_("Use the earlier copy?")) : g_strdup_printf (_("Use the copy from %s?"), who);
@@ -190,7 +199,7 @@ index f6d59d6..d050a1c 100644
    LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, _("Use this one"), "history", NULL);
    g_object_set_data_full (G_OBJECT (dialog), "cs-app", g_strdup (g_object_get_data (G_OBJECT (button), "cs-app")), g_free);
    g_object_set_data_full (G_OBJECT (dialog), "cs-label", g_strdup (g_object_get_data (G_OBJECT (button), "cs-label")), g_free);
-@@ -2906,7 +2933,7 @@ cc_luma_view_sync_versions_render (View *v)
+@@ -2906,7 +2940,7 @@ cc_luma_view_sync_versions_render (View *v)
        const char *who = str (k, "device") && *str (k, "device") ? str (k, "device") : C_("Sync device", "another device");
        /* Using a copy keeps the one it replaces under this device's own name. */
        gboolean own = g_strcmp0 (who, device_name (sync)) == 0;

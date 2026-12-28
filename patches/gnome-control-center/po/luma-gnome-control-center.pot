@@ -7093,3 +7093,7 @@ msgstr ""
 #: shell/cc-luma-view-sync.c
 msgid "Sign In…"
 msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Remove this device on your other one if it’s listed there, then turn on Sync."
+msgstr ""
