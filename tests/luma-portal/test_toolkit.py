@@ -25,6 +25,18 @@ class Toolkit(unittest.TestCase):
         self.assertIn("adw.init()", inside)
         self.assertEqual(1, text.count("Gtk as gtk"))
 
+    def test_wayland_is_known_before_the_display_opens(self):
+        """Otherwise a window has no set_transient_for_exported and opens behind its caller."""
+        text = pathlib.Path(service.__file__).read_text(encoding="utf-8")
+        setup = text[text.index("def ensure_toolkit"):]
+        self.assertLess(setup.index("import GdkWayland"), setup.index("with without_portals():"))
+        self.assertEqual(2, text.count('.connect("realize", lambda *_a: parent_to_caller('))
+
+    def test_every_way_out_answers_the_caller(self):
+        text = (pathlib.Path(service.__file__).parent / "chooser.py").read_text(encoding="utf-8")
+        for signal in ('self.search.connect("stop-search"', 'self.connect("close-request"'):
+            self.assertIn(signal + ", lambda *_a: self._finish(RESPONSE_CANCEL))", text)
+
 
 if __name__ == "__main__":
     unittest.main()

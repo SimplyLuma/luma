@@ -202,7 +202,7 @@ class AppChooserPortal:
             # backend presenting itself as a running application, which it is
             # not. As a dialog of the caller it belongs to that window and the
             # dock leaves it alone.
-            dialog.connect("map", lambda *_a: parent_to_caller(dialog, parent_window))
+            dialog.connect("realize", lambda *_a: parent_to_caller(dialog, parent_window))
             dialog.present()
         except Exception:  # noqa: BLE001
             LOGGER.exception("could not present a chooser for %s", name)
@@ -267,6 +267,10 @@ def ensure_toolkit() -> None:
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
+    gi.require_version("GdkWayland", "4.0")
+    # First: a display that is open before GdkWayland is known gives windows
+    # without its methods, and no chooser could be tied to its caller.
+    from gi.repository import GdkWayland  # noqa: F401
     with without_portals():  # (importing Gtk opens the display already)
         from gi.repository import Adw as adw, Gtk as gtk
         adw.init()
@@ -291,13 +295,18 @@ def show_capture_picker(caller_id, caller_name, types, multiple, parent_window, 
     from .capture_picker import CapturePicker
     picker = CapturePicker(caller_id=caller_id, caller_name=caller_name,
                            types=types, multiple=multiple, on_done=on_done)
-    picker.connect("map", lambda *_a: parent_to_caller(picker, parent_window))
+    picker.connect("realize", lambda *_a: parent_to_caller(picker, parent_window))
     picker.present()
     return picker
 
 
 def parent_to_caller(window, parent_window: str) -> None:
-    """Make the chooser a dialog of the window that requested it."""
+    """Make the chooser a dialog of the window that requested it.
+
+    Said when the window is realized, so the compositor knows it when the window
+    appears: without a parent the first chooser of a session opened behind the
+    window that asked, without the focus.
+    """
 
     if not parent_window or not parent_window.startswith("wayland:"):
         return
@@ -310,8 +319,8 @@ def parent_to_caller(window, parent_window: str) -> None:
         if isinstance(surface, GdkWayland.WaylandToplevel):
             surface.set_transient_for_exported(
                 parent_window[len("wayland:"):])
-    except Exception:  # noqa: BLE001 - an unparented dialog still works
-        LOGGER.debug("could not parent the chooser to %s", parent_window)
+    except Exception as error:  # noqa: BLE001 - an unparented dialog still works
+        LOGGER.warning("could not parent the chooser: %s", error)
 
 
 def main(argv: list[str] | None = None) -> int:
