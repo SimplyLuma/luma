@@ -98,6 +98,8 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
             status, why = files.status(ZONE), ""
             if status.get("state") != "available" or "move" not in status:
                 why = {"off": "off", "not-member": "not-member"}.get(str(status.get("state")), "no-service")
+        except ImportError:                     # no D-Bus here
+            status, why = {}, "no-service"
         except ZoneUnavailable as error:
             status, why = {}, "off" if "turned off" in str(error) else "no-service"
         except FileError as error:
@@ -141,6 +143,7 @@ def sync(*, address: str, token: str, device_id: str, http, state: dict, scope: 
             save()
         if closed:
             lines.append(round_.files_both_ways())
+            round_.looked()
         else:
             lines.append(_before(before))
             closed = bool(state.get(key(scope, "closed")))      # the Hub may have refused it just now
@@ -211,6 +214,7 @@ class _Round:
         self.items: dict[str, dict] = {}
         self.listed: set[str] = set()
         self.broken: set[str] = set()
+        self.token = -1
 
     @property
     def record(self) -> dict:
@@ -222,11 +226,16 @@ class _Round:
 
     def look(self) -> None:
         answer = self.files.list(ZONE, -1)
+        self.token = answer["token"]
         self.items = {item["sha256"]: item for item in answer.get("items", [])}
         self.listed, self.broken = set(self.items), set(answer.get("broken", []))
         complete = answer.get("complete", {})
         if not complete.get("ok", True):
             self.shown["incomplete"] = complete.get("why", "waiting")
+
+    def looked(self) -> None:
+        """How far this pass has seen both zones, for ``wakes``."""
+        self.state[key(self.scope, "token")] = self.files.list(ZONE, self.token)["token"] if self.shown.get("sent") or self.shown.get("deleted") else self.token
 
     # ── deleted for good ──
     def doomed(self) -> list[str]:
@@ -248,6 +257,7 @@ class _Round:
                 raise
             self.shown[{"Many": "delete", "Clock": "clock", "Incomplete": "incomplete"}[error.code]] = len(gone)
             return
+        self.shown["deleted"] = len(gone)
         self.listed -= set(gone)
         for sha in gone:
             self.items.pop(sha, None)
@@ -400,6 +410,66 @@ class _Round:
             self.shown["others"] = list(after["waiting"])[:20]
 
 
+# ── Another device changed something ───────────────────────────────────────
+
+def news(files, zone_client, state: dict, scope: str, environment) -> bool:
+    """Whether the account's photos or what is kept about them moved since the last pass here; false for its own changes."""
+    from .connect_photo_library import Mirror, ZONE as LIBRARY, mirror_path
+    status = files.status(ZONE)
+    if status.get("state") != "available":
+        return False
+    if status["move"]["closed"] and not files.list(ZONE, int(state.get(key(scope, "token"), -1)))["same"]:
+        return True
+    mirror = Mirror(mirror_path(environment, zone_client.status(LIBRARY)["account"]))
+    try:
+        return any(row["version"] > mirror.record(row["name"])[0] for row in zone_client.fetch_changes(LIBRARY, mirror.token())["records"])
+    finally:
+        mirror.close()
+
+
+def wakes(environment, scope: str, push, stop) -> None:
+    """A thread of the watch: a pass as soon as luma-connect-syncd says that another device changed the photos. The Hub's own
+    events don't name them: they are Connect Sync's records. Anything wrong here costs only time; the timer syncs too."""
+    import sys
+    from gi.repository import Gio, GLib
+    from .connect_photo_library import BUS_NAME, OBJECT_PATH
+    from .connect_sync import _load_state
+    delay = 60
+    while not stop.is_set():
+        files, records, heard = FilesClient(), RecordsClient(), []
+        try:
+            connection = files._connect()
+            files.context.push_thread_default()
+            try:
+                connection.signal_subscribe(BUS_NAME, FILES, "FilesChanged", OBJECT_PATH, None, Gio.DBusSignalFlags.NONE, lambda *_: heard.append(1))
+            finally:
+                files.context.pop_thread_default()
+            timer = GLib.timeout_source_new_seconds(600)        # what was missed while the service was away
+            timer.set_callback(lambda *_: heard.append(1) or True)
+            timer.attach(files.context)
+            while not stop.is_set():
+                files.context.iteration(True)
+                if not heard:
+                    continue
+                time.sleep(3)                                   # changes come in bursts
+                while files.context.pending():
+                    files.context.iteration(False)
+                heard.clear()
+                if news(files, records, _load_state(environment), scope, environment):
+                    push()
+                delay = 60
+        except Exception as error:  # noqa: BLE001
+            print(f"luma-connect-sync: photos: {error}; looking again in {delay} s", file=sys.stderr)
+            stop.wait(delay)
+            delay = min(delay * 2, 1800)
+        finally:
+            for client in (files, records):
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 # ── What a person is told, and asked ───────────────────────────────────────
 
 ANSWERS = ("lock", "not-now", "delete", "keep")
@@ -456,6 +526,42 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
     return {}
 
 
+PROGRESS = ("moving", "to_send", "to_get")
+
+
+def tell(state: dict, scope: str, environment, on: bool) -> None:
+    """After a pass: the words go where Photos, in its sandbox, can read them (``sync.json`` beside its library), and a new
+    question is said once as a notification, which opens Luma Connect."""
+    from .connect_device import device_word
+    from .connect_photo_library import catalog_path
+    shown = state.get(key(scope, "shown"), {}) if on else {}
+    said = notice(shown, device_word(environment), str(state.get(key(scope, "asked"), "")))
+    write_words(catalog_path(environment).parent / "sync.json", said)
+    about, told = said.get("ask"), state.get(key(scope, "told"), "")
+    if about and told != about["title"]:
+        from .connect_notice import show
+        if show(about["title"], about["body"].split(". ")[0].rstrip(".") + ".", f"photos-{about['id']}"):
+            state[key(scope, "told")] = about["title"]
+    elif not about:
+        state.pop(key(scope, "told"), None)
+
+
+def write_words(path: Path, said: dict) -> None:
+    """Only where Photos has a library; nothing about a photo or an account is in it."""
+    if not said or not path.parent.is_dir():
+        path.unlink(missing_ok=True)
+        return
+    value = json.dumps({"text": said["text"] + (" Open Luma Connect to choose." if said.get("ask") or said.get("act") else "")})
+    try:
+        if path.read_text() == value:
+            return
+    except (OSError, ValueError):
+        pass
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    temporary.write_text(value)
+    os.replace(temporary, path)
+
+
 def current(environment=None) -> dict:
     """``notice`` of this device's sign-in, from what the last pass left."""
     from .connect_device import device_word
@@ -464,7 +570,9 @@ def current(environment=None) -> dict:
     if identity is None:
         return {}
     state, scope = _load_state(environment), f"{hub_url(identity.hub)}|{identity.device_id}"
-    return notice(state.get(key(scope, "shown"), {}), device_word(environment), str(state.get(key(scope, "asked"), "")))
+    shown = state.get(key(scope, "shown"), {})
+    said = notice(shown, device_word(environment), str(state.get(key(scope, "asked"), "")))
+    return {**said, "look": not any(name in shown for name in PROGRESS) or "ask" in said} if said else {}
 
 
 def answer(choice: str, environment=None) -> bool:

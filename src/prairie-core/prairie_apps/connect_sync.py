@@ -1122,6 +1122,8 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             complete = False
             problems.append(ConnectError(f"{label}: unexpected {type(error).__name__}: {getattr(error, 'message', error)}"))
         _save_state(state, environment)
+    from .connect_photo_files import tell as tell_photos
+    tell_photos(state, scope, environment, bool(enabled.get("photos")))
     if complete:
         # The revision read before pulling, so a change made meanwhile is
         # still seen as new next time.
@@ -1162,6 +1164,11 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
         raise ConnectError("This device is not enrolled with a Connect hub.")
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
+    if rounds is None:
+        import threading
+        from .connect_photo_files import wakes
+        threading.Thread(target=wakes, args=(environment, scope, lambda: push(environment=environment, http=http, out=stream), threading.Event()),
+                         name="photos", daemon=True).start()
     after = -1
     delay = 5.0
     retry_pending = more = False
@@ -1274,6 +1281,9 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
                          "on": service.on, "off": service.off,
                          "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
                          **(held_row(service.id, environment) if enabled[service.id] else {"held": ""})})
+        if service.id == "photos" and enabled["photos"]:
+            from .connect_photo_files import current
+            services[-1]["notice"] = current(environment)
     result["services"] = services
     from .connect_adopt import question
     result["library_question"] = question(environment, identity)
@@ -1477,6 +1487,9 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
             signed_out(environment)
             _save_state(after_sign_out(state), environment)
             device_file(environment).unlink(missing_ok=True)
+            from .connect_photo_files import write_words
+            from .connect_photo_library import catalog_path
+            write_words(catalog_path(environment).parent / "sync.json", {})
             # The cache of other devices' history is cloud data, not this device's.
             from .connect_messages import forget_cloud_history
             forget_cloud_history("all", environment)
@@ -1510,6 +1523,8 @@ def build_parser() -> argparse.ArgumentParser:
         choice = commands.add_parser(name, help=text)
         for option in ("account", "device", "services"):
             choice.add_argument(f"--{option}", required=True)
+    photos = commands.add_parser("photos", help="answer a question about syncing photos (status names it)")
+    photos.add_argument("answer", choices=("lock", "not-now", "delete", "keep"))
     pushing = commands.add_parser("push", help="push full Contacts and Notes snapshots")
     pushing.add_argument("--hub", default="", help="override the enrolled hub URL")
     pushing.add_argument("--dry-run", action="store_true",
@@ -1561,6 +1576,11 @@ def main(argv: list[str] | None = None) -> int:
                           services=arguments.services.split(",")):
                 raise ConnectError("What isn’t syncing has changed since you were asked. Nothing was changed.")
             return push() if arguments.command == "adopt" else 0
+        if arguments.command == "photos":
+            from .connect_photo_files import answer as answer_photos
+            if not answer_photos(arguments.answer):
+                raise ConnectError("This isn’t being asked any more. Nothing was changed.")
+            return 0 if arguments.answer == "not-now" else push()
         if arguments.command == "watch":
             return watch()
         if arguments.command == "status":

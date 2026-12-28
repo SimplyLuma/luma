@@ -201,6 +201,10 @@ class CloudSync:
         self._run([choice, '--account', shown['account'], '--device', shown['device'], '--services', ','.join(services)], 300,
                   lambda code, problem, _out: (callback(problem), False)[1])
 
+    def answer_photos(self, choice, callback):
+        """The answer to what is asked about photos: lock, not-now, delete or keep. callback(problem)."""
+        self._run(['photos', choice], 600, lambda code, problem, _out: (callback(problem), False)[1])
+
     def sync_now(self, callback):
         self._run(['push'], 300, lambda code, problem, _out: (callback(problem), False)[1])
 

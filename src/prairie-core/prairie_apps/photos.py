@@ -185,6 +185,7 @@ class PhotosWindow(AppWindow):
         self.sidebar=NavigationSidebar(variant='destinations')
         self.sidebar.set_size_request(212,-1)
         self.sidebar.set_name('ph-sidebar')
+        self.sync_words=None
         self.sidebar.list.connect('row-activated',self._destination_activated)
         self.content.append(self.sidebar)
         self.island=Island()
@@ -385,6 +386,41 @@ class PhotosWindow(AppWindow):
             self.sync_status=StatusPill('online',label=self.state.fixture.sync)
             self.sync_status.set_tooltip_text('Photos from this computer and your phone stay in step')
             self.sidebar.append_footer(self.sync_status)
+        elif self.sync_words is None and self._sync_file() is not None:
+            self._follow_sync()
+
+    # What Luma Connect says about syncing (connect_photo_files.tell writes it beside the library): its own words, at the
+    # foot of the sidebar, and at the end of Collections on a phone. Nothing is there when there is nothing to say.
+    def _sync_file(self):
+        database=getattr(self.state.source,'database',None)
+        return None if database is None or self.state.fixture else Path(database).with_name('sync.json')
+
+    def _sync_label(self,name):
+        label=Gtk.Label(wrap=True,xalign=0,wrap_mode=Pango.WrapMode.WORD_CHAR,max_width_chars=26)
+        label.add_css_class('caption');label.add_css_class('dim-label');label.set_name(name)
+        return label
+
+    def _follow_sync(self):
+        self.sync_words=self._sync_label('ph-sync')
+        self.sidebar.append_footer(self.sync_words)
+        try:
+            self.sync_monitor=Gio.File.new_for_path(str(self._sync_file())).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES,None)
+            self.sync_monitor.connect('changed',lambda *_:self._read_sync())
+        except GLib.Error:
+            pass
+        self._read_sync()
+
+    def _sync_text(self):
+        import json
+        try:
+            text=json.loads(self._sync_file().read_text()).get('text','')
+        except (OSError,ValueError,AttributeError):
+            return ''
+        return text if isinstance(text,str) else ''
+
+    def _read_sync(self):
+        text=self._sync_text()
+        self.sync_words.set_text(text);self.sync_words.set_visible(bool(text))
 
     def _albums(self):
         """v71's album order: Launch, Wallpapers, the rest, then Deleted."""
@@ -724,6 +760,10 @@ class PhotosWindow(AppWindow):
             count=self._count(key)
             panel.append(kit.PanelRow(label,count=None if count is None else f'{count:,}',current=state.view==key,
                                       on_activate=lambda k=key:self._choose_collection(k),**options))
+        if self.sync_words is not None and (text:=self._sync_text()):
+            label=self._sync_label('ph-panel-sync');label.set_text(text)
+            label.set_margin_start(12);label.set_margin_end(12);label.set_margin_top(8);label.set_margin_bottom(8)
+            panel.append(label)
         return panel
 
     def _zoom_panel(self):

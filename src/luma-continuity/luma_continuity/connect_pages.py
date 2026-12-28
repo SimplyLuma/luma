@@ -979,6 +979,8 @@ class OverviewMixin:
             self.ov_go(value)
         elif kind == "sync":
             self._ov_sync_now()
+        elif kind == "photos":
+            self._ask_photos()
         elif kind == "paused":
             self._ask_paused(value == "secrets")
         else:

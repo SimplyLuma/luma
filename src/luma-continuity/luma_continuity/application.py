@@ -50,7 +50,7 @@ from .connect_pages import OverviewMixin,style as overview_style
 from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
-from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,profile_subtitles,provider_name,
+from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,photos_said,profile_subtitles,provider_name,
     format_phone as connect_format_phone,not_synced_text,paused_question,secrets_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
@@ -1324,6 +1324,37 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             self.cloud_busy.add('paused')
             if theirs:self.cloud_sync.answer(choice,shown,theirs,done)
             if mine:self._ov_answer(choice,mine,state.get('this_device') or '',done)
+        dialog.connect('response',answered);self.paused_dialog=dialog
+        dialog.present(self)
+        return dialog
+
+    def _ask_photos(self):
+        """What the host asks about photos, in its words. Closing it answers nothing: the row stays."""
+        said=photos_said((self.cloud or {}).get('services'));ask=said.get('ask');act=(said.get('act') or {}).get('id')
+        if self.paused_dialog is not None or not (ask or act):return None
+        def tell(choice):
+            self.cloud_busy.add('photos')
+            def done(problem):
+                self.cloud_busy.discard('photos')
+                if self.closed:return
+                if problem:self._say(problem)
+                self._refresh_cloud()
+            self.cloud_sync.answer_photos(choice,done)
+        def go_on(what):
+            # Keys come with Sync's own setup: it shows the recovery key and asks for its words.
+            if what in ('lock','sync'):self._ov_settings('sync')
+            elif what=='now':tell('lock')
+        if not ask:
+            go_on(act);return None
+        dialog=Adw.AlertDialog(heading=ask['title'],body=ask['body'])
+        dialog.add_response('no',ask['no']);dialog.add_response('yes',ask['yes'])
+        dialog.set_response_appearance('yes',Adw.ResponseAppearance.DESTRUCTIVE if ask['id']=='delete' else Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('no' if ask['id']=='delete' else 'yes');dialog.set_close_response('close')
+        def answered(_dialog,response):
+            self.paused_dialog=None
+            if response=='yes':
+                go_on('lock') if ask['id']=='lock' else tell('delete')
+            elif response=='no':tell('not-now' if ask['id']=='lock' else 'keep')
         dialog.connect('response',answered);self.paused_dialog=dialog
         dialog.present(self)
         return dialog

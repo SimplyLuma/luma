@@ -50,6 +50,8 @@ def not_synced_text(services):
 def service_subtitle(item):
     if not item.get('enabled'):return 'Off'
     if item.get('held_reason'):return PAUSED
+    said=item.get('notice') or {}
+    if said.get('text') and not said.get('look'):return said['text']       # on its way: how far
     parts=[]
     if item.get('last_success_at'):parts.append(when_text(item['last_success_at'],prefix='Synced '))
     else:parts.append('Waiting for the first sync')
@@ -125,6 +127,12 @@ def secrets_question(services,name,device,later=False):
     return {'title':f'Sync {words}?','body':body,'keep':'Keep Them Here','sync':'Sync Them',
         'services':sorted(item['id'] for item in services)}
 
+def photos_said(services):
+    """What the host says about syncing photos (prairie_apps/connect_photo_files.py: text, ask, act), {} when nothing."""
+    said=next((item.get('notice') for item in services or [] if isinstance(item,dict) and item.get('id')=='photos' and item.get('enabled')
+               and not item.get('held_reason')),None)
+    return said if isinstance(said,dict) and isinstance(said.get('text'),str) else {}
+
 def held_rows(services,device,name=None):
     """Their rows under Needs a look, on the Overview and on the plain Syncing page (ConnectWindow._held_rows). ``device``: "this computer", "this phone"…
     ``name``: whose account is signed in.
@@ -166,6 +174,11 @@ def held_rows(services,device,name=None):
         out.append(row(paused(words,one),
             'Luma is checking it against your account. It syncs again when that’s done.' if one else
             'Luma is checking them against your account. They sync again when that’s done.'))
+    said=photos_said(services)
+    if said.get('look'):
+        ask,act=said.get('ask'),said.get('act')
+        out.append({**row('Photos',said['text']),'action':'Choose…' if ask else act['label'] if act else None,
+            'do':('photos',None) if ask or act else None})
     whose=f'{name}’s account' if name else 'your account'
     for item in services or []:
         count=item.get('withheld_count') if isinstance(item,dict) else None
