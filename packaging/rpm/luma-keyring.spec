@@ -109,8 +109,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Keyri
 for key in NoDisplay=true DBusActivatable=true Name=Saved\ Passwords; do
   grep -Fqx "$key" %{buildroot}%{_datadir}/applications/org.projectluma.Keyring.desktop
 done
-# The repair asks PAM about the person's own password; the stack must be there.
-grep -Fq "auth       include      system-auth" %{buildroot}%{_sysconfdir}/pam.d/luma-keyring
+# The repair asks PAM about the person's own password, never about a finger; the stack must be there.
+grep -Fq "auth       include      password-auth" %{buildroot}%{_sysconfdir}/pam.d/luma-keyring
 # No password may be written anywhere: they are arguments to a D-Bus call.
 ! grep -rn "log\.\(info\|warning\|error\)(.*password[^s]" %{buildroot}%{python3_sitelib}/luma_keyring/
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_keyring.state, luma_keyring.repair, luma_keyring.secrets, luma_keyring.autounlock, luma_keyring.first_unlock, luma_keyring.ready, luma_keyring.prompt_gate"
