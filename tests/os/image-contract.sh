@@ -100,6 +100,9 @@ check 'no Fedora OSTree remote definitions' \
   bash -c '! ls /etc/ostree/remotes.d/ | grep -Ev "^luma\.conf$"'
 check 'the OS carries the inventory of its first-boot apps and not their bundles' \
   bash -c 'test -s /usr/share/luma/app-baseline/manifest.json && ! compgen -G "/usr/share/luma/app-baseline/*.flatpak"'
+check 'the image carries its linker cache and hardware database, and a start does not rebuild them' \
+  bash -c '[ -s /usr/lib/udev/hwdb.bin ] && [ -s /usr/lib/luma-os/ld.so.inputs ] &&
+    ! /usr/libexec/luma-os/image-caches ld && ! /usr/libexec/luma-os/image-caches hwdb'
 check 'GNOME Software is absent' \
   bash -c '! rpm -q gnome-software gnome-software-rpm-ostree'
 check 'the sign-in screen calls the default session Prairie and offers no GNOME Classic' \
