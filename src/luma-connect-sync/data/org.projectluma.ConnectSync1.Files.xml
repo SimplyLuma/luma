@@ -26,5 +26,8 @@
     <method name="FilesMove"><arg name="zone" type="s" direction="in"/><arg name="what" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- Once a day at most: checks a part of what is stored, frees what nothing names. {broken, loose}. -->
     <method name="FilesLookAfter"><arg name="zone" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- Something in the zone, or in the records beside it, changed in the account: ask FilesList (known: the last token). Also
+         after this device's own changes. -->
+    <signal name="FilesChanged"><arg name="zone" type="s"/></signal>
   </interface>
 </node>

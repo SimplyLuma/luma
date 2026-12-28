@@ -665,14 +665,14 @@ class Sync:
             told = getattr(self, "_signalled", None)
             told = told if told is not None else (self._listing or {})
             now = dict(told)
-            for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
-                                 (nearby.ZONE, "NearbyPeersChanged")):
+            for zone, signal, *said in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"), (nearby.ZONE, "NearbyPeersChanged"),
+                                        ("photos-library", "FilesChanged", "photos-files"), ("photos-files", "FilesChanged", "photos-files")):
                 zone_id = self.engine.zone_id(zone)
                 seq, was = listing.get(zone_id), told.get(zone_id)
                 if isinstance(seq, int) and isinstance(was, int) and seq < was:
                     continue                # a cycle's listing from before the long-poll's: nothing new
                 if seq != was:
-                    self.emit(signal)
+                    self.emit(signal, *said)
                 now[zone_id] = seq
             self._signalled = now
 

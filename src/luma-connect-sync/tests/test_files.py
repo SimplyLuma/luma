@@ -8,6 +8,7 @@ import json
 import random
 import sys
 import unittest
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -231,6 +232,49 @@ class DeletingTests(FilesBase):
             self.assertEqual(blob in self.zone()["blobs"], bool(left))
         self.assertEqual(len(self.fa.listing(ZONE, -1)["items"]), 2)
         self.assertEqual(len(self.zone()["blobs"]), 3, "two photos and the checkpoint's list")
+
+
+class RemovedDeviceTests(FilesBase):
+    """A removed device keeps the keys of its time, and here the Hub helps it."""
+    def setUp(self) -> None:
+        super().setUp()
+        self.photo_a = self.photo()
+        self.store(self.fa, *self.photo_a)
+        self.second()
+        self.fb.listing(ZONE, -1)
+        self.key, self.bundle = self.b.engine.key(self.b.engine.zone_id(ZONE), 1), self.b.engine.bundle()
+        self.a.account.revoke(self.b.hub.device)
+        self.fresh(self.fa)
+
+    def slip_in(self, name: str, value, version: int = 1) -> None:
+        zone = self.a.engine.zone_id(ZONE)
+        hashed = crypto.record_name(self.bundle.names, zone, name)
+        body = {"n": name, "w": self.a.hub.device, "t": 1, **({"d": True} if value is None else {"v": value})}
+        sealed = crypto.seal(self.key, zlib.compress(crypto.canonical(body)), crypto.record_ad(self.bundle.account, zone, hashed, 1, version))
+        self.hub()["seq"] += 1
+        self.zone()["records"][hashed] = {"name": hashed, "version": version, "generation": 1, "seq": self.hub()["seq"], "writer": self.a.hub.device,
+                                          "updated_at": 1, "deleted": value is None, "ciphertext": crypto.b64(sealed)}
+
+    def names(self) -> set[str]:
+        self.fresh(self.fa)
+        return {row["sha256"] for row in self.fa.listing(ZONE, -1)["items"]}
+
+    PLANTED = {"v": 1, "n": "planted.jpg", "m": "", "t": "", "s": 1, "u": "00" * 16, "p": []}
+
+    def test_what_it_adds_and_deletes_afterwards_isnt_used(self) -> None:
+        self.assertEqual(self.names(), {self.photo_a[0]})            # read whole under the new key
+        self.slip_in("f:" + "ab" * 32, self.PLANTED)
+        self.slip_in("f:" + self.photo_a[0], None, 9)
+        with self.assertLogs("luma-connect-sync", "WARNING"):
+            self.assertEqual(self.names(), {self.photo_a[0]})
+        again = self.photo()
+        self.slip_in("f:" + again[0], None, 3)
+        self.assertTrue(self.store(self.fa, *again)["stored"], "written over what it put in the way")
+        self.assertEqual(self.names(), {self.photo_a[0], again[0]})
+
+    def test_what_was_written_before_is_read(self) -> None:
+        self.slip_in("f:" + "ab" * 32, self.PLANTED)
+        self.assertIn("ab" * 32, self.names(), "not read whole since the key was replaced: it may be from before")
 
 
 class LyingHubTests(FilesBase):

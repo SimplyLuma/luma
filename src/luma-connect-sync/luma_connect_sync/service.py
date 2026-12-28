@@ -426,10 +426,11 @@ class Service(OverviewMethods, RecordsMethods, FilesMethods):
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
                      "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()",
-                     "SettingsApplied": "(s)"}[name]
+                     "SettingsApplied": "(s)", "FilesChanged": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
-        self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
+        self.connection.emit_signal(None, OBJECT_PATH, f"{INTERFACE}.Files" if name == "FilesChanged" else INTERFACE, name,
+                                    GLib.Variant(signature, tuple(args)))
         return False
 
     # ------------------------------------------------------------ D-Bus
