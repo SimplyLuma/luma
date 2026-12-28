@@ -163,6 +163,7 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
 class Glide:
     ZONE = ZONE
     DOMAIN = DOMAIN
+    MIN_PORT = 1
     EXTRA: dict = {}                       # more keys an offer carries: field -> its length in bytes
 
     def __init__(self, engine, account, device: str, devices, *, networks=camera.local_networks, name=display_name) -> None:
@@ -186,7 +187,7 @@ class Glide:
 
     def publish(self, port: int, key: bytes, **extra: bytes) -> str:
         """luma-glide is listening on ``port`` with ``key``: offer it to the account's other devices."""
-        if not 0 < port < 65536 or len(key) != 32:
+        if not self.MIN_PORT <= port < 65536 or len(key) != 32:
             raise ValueError("a Glide offer needs a port and a 32-byte key")
         if set(extra) != set(self.EXTRA) or any(len(v) != self.EXTRA[k] for k, v in extra.items()):
             raise ValueError(f"this offer needs {sorted(self.EXTRA)}")
@@ -199,7 +200,7 @@ class Glide:
             connect_name = str(mine.get("name") or "")
             payload = {"device": self.device, "name": self.name(connect_name), "connect_name": connect_name,
                        "class": mine.get("class", "computer"),
-                       "addresses": [str(n.ip) for n in self.networks()][:MAX_ADDRESSES], "port": int(port), "key": b64(key),
+                       "addresses": [str(n.ip) for n in self.networks()][:MAX_ADDRESSES] if port else [], "port": int(port), "key": b64(key),
                        **{k: b64(v) for k, v in sorted(extra.items())}}
             # luma-glide asks again whenever this device's addresses change: the same offer with more than half its
             # lifetime left is not written again (no Hub write, no wake on every other device).
