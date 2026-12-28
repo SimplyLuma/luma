@@ -778,12 +778,14 @@ class Account:
 
     def _accept_approval(self, pending: dict) -> None:
         """Only an approval that comes from a member and matches the code this device showed (review H1)."""
-        if self.bundle() is not None and self.bundle().epoch == self.state(fresh=False)["epoch"]:  # type: ignore[union-attr]
-            self.local.delete("join")
-            return
         envelope = self.hub.get("keys/envelope")
         ciphertext = unb64(envelope["ciphertext"])
         bundle = crypto.unwrap(ciphertext, self.keys().box, self.account, self.device, int(envelope["epoch"]))
+        # The key it has already. Not the epoch alone: an account set up anew (everything deleted, or a server that lost it)
+        # begins at 1 again, with another key.
+        if self.bundle() is not None and self.bundle().to_bytes() == bundle.to_bytes():  # type: ignore[union-attr]
+            self.local.delete("join")
+            return
         wrapper = envelope.get("wrapper")
         members = self.members(bundle)
         refused = SyncStateError("not_approved", "The approval didn't come from one of your devices. It was refused.")
