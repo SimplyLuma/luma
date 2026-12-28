@@ -71,6 +71,8 @@ class SemanticPublisher:
     def _surface(self) -> GLib.Variant:
         root = self.root()
         value = root.to_variant() if hasattr(root, "to_variant") else root
+        if isinstance(value, GLib.Variant) and value.get_type_string() == "a{sv}":
+            return value  # LumaSemantics wrote it in the broker's form already
         unpacked = unbox(value)
         if not isinstance(unpacked, dict):
             raise RuntimeError("semantic root did not serialize to a dictionary")
@@ -167,7 +169,7 @@ class SemanticPublisher:
             invocation.return_value(
                 GLib.Variant.new_tuple(GLib.Variant.new_variant(encode(result)))
             )
-            GLib.idle_add(self.update)
+            GLib.idle_add(lambda: self.update() and False)
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             invocation.return_dbus_error(
                 "org.projectluma.SemanticProvider1.Error.Failed", str(error)
@@ -184,7 +186,7 @@ class SemanticPublisher:
     ) -> None:
         _name, _old_owner, new_owner = parameters.unpack()
         if new_owner:
-            GLib.idle_add(self.publish)
+            GLib.idle_add(lambda: self.publish() and False)
         else:
             self.publication_id = ""
 
