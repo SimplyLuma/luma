@@ -10,12 +10,7 @@ gi.require_version("Gst", "1.0")
 from gi.repository import Gst
 
 from .camera_state import crop_edges
-from .camera_backend import (
-    create_camera_source,
-    image_rotation_from_mount,
-    strip_image_orientation_tag,
-    video_direction_for_transform,
-)
+from .camera_backend import create_camera_source, follow_stream_orientation
 
 
 class VideoRecording:
@@ -60,12 +55,8 @@ class VideoRecording:
         output.set_property("caps", Gst.Caps.from_string(
             f"video/x-raw,width={device.preview_width},height={device.preview_height}"))
         flip = make("videoflip", "video-mount")
-        rotation = image_rotation_from_mount(device.rotation, front_facing=device.location == "front")
-        flip.set_property("video-direction", video_direction_for_transform(rotation, mirror_horizontal=mirror and device.location == "front"))
-        # Strip the pipewiresrc image-orientation tag before the tee so the
-        # gtk4paintablesink preview branch does not double-rotate on top of
-        # this videoflip. The encoder and appsink branches ignore the tag.
-        strip_image_orientation_tag(flip)
+        # Before the tee: preview, take and stills are turned once.
+        follow_stream_orientation(flip, device, lambda: mirror)
         tee = make("tee", "video-tee")
         preview_queue = make("queue", "video-preview-queue")
         preview_queue.set_property("leaky", 2)

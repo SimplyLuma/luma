@@ -586,12 +586,9 @@ class ManagedStreamRotationNotZeroed(unittest.TestCase):
         old_pattern = "rotation = 0 if device.managed_stream else image_rotation_from_mount"
         self.assertNotIn(old_pattern, source)
 
-    def test_preview_still_call_image_rotation_from_mount(self):
-        # Both pipelines must still compute rotation from device.rotation.
-        source = self._camera_source()
-        count = source.count("rotation = image_rotation_from_mount(")
-        # At minimum: _start_camera, _start_still_capture, _set_mirror
-        self.assertGreaterEqual(count, 3)
+    def test_preview_and_still_follow_the_stream(self):
+        self.assertEqual(self._camera_source().count("follow_stream_orientation(\n")
+                         + self._camera_source().count("follow_stream_orientation(flip"), 2)
 
     def test_video_and_notes_capture_no_short_circuit(self):
         # camera_video.py and notes_capture.py had the same managed-stream
@@ -604,7 +601,7 @@ class ManagedStreamRotationNotZeroed(unittest.TestCase):
                 source = (apps / name).read_text()
                 self.assertNotIn(old_pattern, source)
                 self.assertNotIn("if device.managed_stream:\n            rotation = 0", source)
-                self.assertIn("rotation = image_rotation_from_mount(", source)
+                self.assertIn("follow_stream_orientation(", source)
 
 
 class CaptureAspectRotation(unittest.TestCase):
@@ -1259,7 +1256,7 @@ class TagStripWiringInSource(unittest.TestCase):
         self.assertIn("Gst.Event.new_tag", source)
         self.assertIn("parse_tag", source)
 
-    def test_camera_py_imports_strip_helper(self):
+    def test_camera_py_imports_the_helper(self):
         import ast
         source = (self._apps_dir() / "camera.py").read_text()
         tree = ast.parse(source)
@@ -1267,28 +1264,13 @@ class TagStripWiringInSource(unittest.TestCase):
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module == "camera_backend":
                 imported.update(alias.name for alias in node.names)
-        self.assertIn("strip_image_orientation_tag", imported)
+        self.assertIn("follow_stream_orientation", imported)
 
-    def test_camera_py_wires_strip_on_preview_videoflip(self):
-        source = (self._apps_dir() / "camera.py").read_text()
-        # The call must appear in _start_camera near the mount-rotation flip.
-        self.assertIn("strip_image_orientation_tag(flip)", source)
-
-    def test_camera_video_py_imports_and_wires_strip(self):
-        import ast
-        source = (self._apps_dir() / "camera_video.py").read_text()
-        tree = ast.parse(source)
-        imported = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "camera_backend":
-                imported.update(alias.name for alias in node.names)
-        self.assertIn("strip_image_orientation_tag", imported)
-        self.assertIn("strip_image_orientation_tag(flip)", source)
-
-    def test_notes_capture_py_imports_and_wires_strip(self):
-        source = (self._apps_dir() / "notes_capture.py").read_text()
-        self.assertIn("strip_image_orientation_tag", source)
-        self.assertIn("strip_image_orientation_tag(parts[4])", source)
+    def test_every_path_with_a_videoflip_uses_it(self):
+        for name, call in (("camera_video.py", "follow_stream_orientation(flip"),
+                           ("notes_capture.py", "follow_stream_orientation(parts[4]")):
+            with self.subTest(file=name):
+                self.assertIn(call, (self._apps_dir() / name).read_text())
 
     def test_set_mirror_keeps_probe_active(self):
         """_set_mirror only changes video-direction; the probe on the src pad

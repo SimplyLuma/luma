@@ -44,6 +44,12 @@ class CameraDevice:
     preview_saturation: float | None = None
     desktop_uvc: bool = False
     stream_format: str = "video/x-raw"
+    # The raw format to ask for, "" for whatever the camera sends. A USB
+    # camera has YUY2 or NV12 and nothing converts before the capsfilter.
+    pixel_format: str = ""
+    # The rotation is ours, not the kernel's: the stream's own word is not
+    # taken over it.
+    rotation_known: bool = False
     portal_device: object = field(default=None, repr=False, compare=False)
 
     @property
@@ -306,7 +312,47 @@ def video_direction_for_transform(
     return {0: 0, 90: 1, 180: 2, 270: 3}.get(normalized, 0)
 
 
-def strip_image_orientation_tag(element: object, pad_name: str = "src") -> bool:
+_TAG_ROTATIONS = {"rotate-0": 0, "rotate-90": 90, "rotate-180": 180, "rotate-270": 270}
+
+
+def initial_stream_rotation(device: CameraDevice) -> int:
+    """Clockwise rotation to start a stream with, before it says its own.
+
+    The rotation property is how the sensor is mounted, not how the frames
+    arrive. libcamera turns a sensor mounted upside down with the sensor's own
+    flips where it has them (most laptops, the Surface's rear camera), and the
+    property still says 180. No sensor can do a quarter turn, so 90 and 270
+    always remain for us.
+    """
+    rotation = image_rotation_from_mount(
+        device.rotation, front_facing=device.location == "front")
+    return 0 if rotation == 180 and not device.rotation_known else rotation
+
+
+def follow_stream_orientation(flip, device: CameraDevice, mirrored=lambda: False, changed=None) -> None:
+    """Make a videoflip apply what is left to rotate in this stream.
+
+    pipewiresrc sends an image-orientation tag before its first frame, from
+    what libcamera could not do itself. It is taken over and removed, so that
+    no sink applies it a second time. ``mirrored`` is asked at each change;
+    ``changed`` gets the rotation.
+    """
+    def apply(rotation: int) -> None:
+        if changed is not None:
+            changed(rotation)
+        flip.set_property("video-direction", video_direction_for_transform(
+            rotation, mirror_horizontal=device.location == "front" and mirrored()))
+
+    def said(orientation: str) -> None:
+        rotation = _TAG_ROTATIONS.get(orientation)
+        if rotation is not None and not device.rotation_known:
+            apply(rotation)
+
+    apply(initial_stream_rotation(device))
+    strip_image_orientation_tag(flip, on_orientation=said)
+
+
+def strip_image_orientation_tag(element: object, pad_name: str = "src", on_orientation=None) -> bool:
     """Strip the Gst TAG_IMAGE_ORIENTATION tag from an element's src pad.
 
     pipewiresrc emits an ``image-orientation`` tag derived from the
@@ -358,6 +404,8 @@ def strip_image_orientation_tag(element: object, pad_name: str = "src") -> bool:
         # PyGObject returns (bool, value) from TagList.get_string.
         if not present[0]:
             return Gst.PadProbeReturn.OK
+        if on_orientation is not None:
+            on_orientation(present[1])
         cleaned = taglist.copy()
         cleaned.remove_tag(Gst.TAG_IMAGE_ORIENTATION)
         info.set_event(Gst.Event.new_tag(cleaned))
@@ -549,6 +597,7 @@ def list_camera_devices() -> tuple[CameraDevice, ...]:
                 label=label,
                 location=location,
                 rotation=_effective_mount_rotation(identifier, rotations.get(identifier, 0)),
+                rotation_known=identifier in _FP6_MOUNT_ROTATIONS,
                 preview_width=preview_width,
                 preview_height=preview_height,
                 viewfinder_width=viewfinder_width,

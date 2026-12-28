@@ -43,13 +43,13 @@ from luma_appkit import (  # noqa: E402
 from .camera_backend import (
     CameraDevice,
     create_camera_source,
-    image_rotation_from_mount,
+    follow_stream_orientation,
+    initial_stream_rotation,
     list_camera_devices,
     new_photo_path,
     publish_capture,
     sensor_point_from_display,
     still_focus_position,
-    strip_image_orientation_tag,
     video_direction_for_transform,
 )
 from .camera_state import CameraState, SessionShot, crop_edges, output_dimensions
@@ -66,7 +66,10 @@ from .photos_backend import PhotoLibrary, PhotoRecord, default_database_path
 # compromise; requesting the maximum sensor resolution for the viewfinder is much
 # slower and is not how Android CameraX or AVFoundation structure preview.
 STILL_SETTLE_FRAMES = 24
+# No frame at all for this long: the start failed, try again. Once frames
+# arrive, exposure settles at the speed of the CPU ISP and gets the longer time.
 STILL_CAPTURE_TIMEOUT_SECONDS = 8
+STILL_CAPTURE_SLOW_SECONDS = 20
 STILL_CAPTURE_MAX_RETRIES = 2
 LIVE_CAPTURE_TIMEOUT_SECONDS = 5
 LIVE_EXPOSURE_MIN_LUMA = 8.0
@@ -74,6 +77,7 @@ LIVE_EXPOSURE_STABLE_RATIO = 0.15
 LIVE_EXPOSURE_HISTORY_FRAMES = 3
 LIVE_CAPTURE_FALLBACK_INTERVAL = 30
 TEARDOWN_TIMEOUT_NS = 5 * Gst.SECOND
+CLOSE_TIMEOUT_SECONDS = 8
 LIVE_PACKED_FORMATS = frozenset(
     ("BGRx", "BGRA", "RGBx", "RGBA", "ARGB", "ABGR", "xRGB", "xBGR")
 )
@@ -195,6 +199,7 @@ class CameraWindow(AppWindow):
         self._live_capture_future = None
         self._preview_exposure_ready = False
         self._live_capture_luma_history = []
+        self._stream_rotation = 0
         self._devices = ()
         self._timer_source = 0
         self._last_capture_path: Path | None = None
@@ -341,8 +346,11 @@ class CameraWindow(AppWindow):
         self._stop_camera(self._on_video_preview_stopped)
 
     def _on_video_preview_stopped(self, reached_null, error) -> None:
-        if (not reached_null or self._closed or self._preview_suspended
-                or self.state.mode != "video"):
+        if not reached_null or self._closed or self._preview_suspended:
+            return
+        if self.state.mode != "video":
+            # The mode was changed while the preview stopped.
+            self._start_camera(self.state.source)
             return
         self._start_video_pipeline()
 
@@ -481,7 +489,7 @@ class CameraWindow(AppWindow):
             path = self._video_path
             if thumbnail is not None:
                 self._surface.thumbnail_cache[path] = thumbnail
-            shot = SessionShot(path, device.preview_width, device.preview_height, duration=duration)
+            shot = SessionShot(path, *self._turned_size(device), duration=duration)
             self.state.roll.insert(0, shot)
             self._last_capture_path = path
             self._last_capture_record = None
@@ -533,6 +541,11 @@ class CameraWindow(AppWindow):
             return "Built-in Camera"
         return label
 
+
+    @staticmethod
+    def _turned_size(device: CameraDevice) -> tuple[int, int]:
+        size = device.preview_width, device.preview_height
+        return size[::-1] if initial_stream_rotation(device) in (90, 270) else size
 
     def _configure_crop(self, crop, width, height, aspect=None):
         horizontal, vertical = crop_edges(width, height, self.state.zoom, aspect)
@@ -827,7 +840,8 @@ class CameraWindow(AppWindow):
                 future.add_done_callback(lambda _result: portal.close())
             else:
                 portal.close()
-        self._encode_executor.shutdown(wait=False, cancel_futures=True)
+        # A photo that was taken is still written; Python waits for the thread.
+        self._encode_executor.shutdown(wait=False)
         self._teardown_executor.shutdown(wait=False, cancel_futures=True)
         self._library_executor.shutdown(wait=False, cancel_futures=True)
         GLib.idle_add(self._complete_close)
@@ -952,9 +966,7 @@ class CameraWindow(AppWindow):
         self._set_if_supported(source, "af-mode", 2)
         if device.preview_saturation is not None:
             self._set_if_supported(source, "saturation", device.preview_saturation)
-        raw_pixel_format = (
-            "format=BGRx," if device.stream_format == "video/x-raw" else ""
-        )
+        raw_pixel_format = f"format={device.pixel_format}," if device.pixel_format else ""
         requested_caps = (
             f"{device.stream_format},{raw_pixel_format}"
             f"width={device.preview_width},height={device.preview_height},"
@@ -983,25 +995,9 @@ class CameraWindow(AppWindow):
                 f"width={device.viewfinder_width},height={device.viewfinder_height}"
             )
         preview_caps.set_property("caps", Gst.Caps.from_string(viewfinder_caps))
-        # PipeWire delivers frames in raw sensor orientation (rotation is
-        # metadata only). Apply the mount rotation transform on the managed
-        # path too — device.rotation carries the DT value from the portal
-        # (plus any device-specific correction baked in at enumeration).
-        rotation = image_rotation_from_mount(
-            device.rotation,
-            front_facing=device.location == "front",
-        )
-        flip.set_property(
-            "video-direction",
-            video_direction_for_transform(
-                rotation,
-                mirror_horizontal=device.location == "front" and self.state.mirror,
-            ),
-        )
-        # pipewiresrc emits an image-orientation tag that gtk4paintablesink
-        # honors on top of this videoflip — a double rotation. Strip the tag
-        # on videoflip's src pad so only the explicit transform above applies.
-        strip_image_orientation_tag(flip)
+        follow_stream_orientation(
+            flip, device, lambda: self.state.mirror,
+            lambda rotation: setattr(self, "_stream_rotation", rotation))
         queue.set_property("max-size-buffers", 2)
         queue.set_property("max-size-bytes", 0)
         queue.set_property("max-size-time", 0)
@@ -1272,6 +1268,7 @@ class CameraWindow(AppWindow):
         self._live_capture_fallback = None
         self._live_capture_fallback_generation = 0
         self._live_capture_frame_count = 0
+        taken = self._live_capture_submitted
         self._live_capture_submitted = False
         active = (
             self._live_capture_in_flight
@@ -1287,12 +1284,14 @@ class CameraWindow(AppWindow):
             GLib.source_remove(self._live_capture_timeout_source)
             self._live_capture_timeout_source = 0
         self._live_capture_in_flight = False
-        future = self._live_capture_future
         self._live_capture_future = None
-        if future is not None:
-            future.cancel()
         self._live_capture_snapshot = None
-        if reason and snapshot is not None and not self._closed:
+        if taken:
+            # The person saw the flash: that photo is written whatever comes
+            # next, and _on_live_capture_saved() adds it as an older one.
+            if not self._closed:
+                self._resume_preview_after_capture()
+        elif reason and snapshot is not None and not self._closed:
             self._on_live_capture_saved(
                 capture_gen,
                 None,
@@ -1301,7 +1300,7 @@ class CameraWindow(AppWindow):
                 reason,
                 {"encode_ms": None, "disk_write_ms": None, "cancelled": True},
             )
-        # Invalidate a worker which may already be encoding or publishing.
+        # What a worker still sends no longer belongs to the running capture.
         self._live_capture_generation += 1
 
     def _on_live_capture_timeout(self, capture_gen: int) -> bool:
@@ -1356,9 +1355,7 @@ class CameraWindow(AppWindow):
         self._live_capture_submitted = False
         aspect = self._surface.capture_aspect(device)
         zoom = self.state.zoom
-        rotation = image_rotation_from_mount(
-            device.rotation, front_facing=device.location == "front"
-        )
+        rotation = self._stream_rotation
         mirror = device.location == "front" and self.state.mirror
         crop_h, crop_v = crop_edges(
             device.still_width, device.still_height, zoom, aspect
@@ -1580,7 +1577,9 @@ class CameraWindow(AppWindow):
                 data = map_info.data
                 converged = self._live_frame_exposure_converged(
                     data, fmt, src_w, src_h, stride, offset, capture_gen
-                )
+                ) or self._live_capture_frame_count + 1 >= STILL_SETTLE_FRAMES
+                # The last one: a dark or moving scene never looks settled, and
+                # the still pipeline waits for no more frames than this either.
                 if not converged:
                     if (capture_gen != self._live_capture_generation
                             or self._live_capture_pad is not pad):
@@ -1740,8 +1739,6 @@ class CameraWindow(AppWindow):
         }
         enc_pipeline = None
         try:
-            if capture_gen != self._live_capture_generation or self._closed:
-                raise RuntimeError("The live capture was cancelled.")
             appsrc = Gst.ElementFactory.make("appsrc", "live-appsrc")
             crop = Gst.ElementFactory.make("videocrop", "live-crop")
             scale = Gst.ElementFactory.make("videoscale", "live-scale")
@@ -1821,8 +1818,6 @@ class CameraWindow(AppWindow):
             timings["encode_ms"] = (time.monotonic() - encode_start) * 1000.0
             if not data:
                 raise RuntimeError("The in-memory JPEG encoder produced an empty file.")
-            if capture_gen != self._live_capture_generation or self._closed:
-                raise RuntimeError("The live capture was cancelled.")
             disk_start = time.monotonic()
             path = new_photo_path()
             descriptor, temporary_name = tempfile.mkstemp(
@@ -1834,8 +1829,6 @@ class CameraWindow(AppWindow):
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if capture_gen != self._live_capture_generation or self._closed:
-                raise RuntimeError("The live capture was cancelled.")
             path = publish_capture(temporary, path)
             temporary = None
             timings["published"] = True
@@ -1914,6 +1907,8 @@ class CameraWindow(AppWindow):
                 self._record_live_capture(
                     path, post_rot_dims, timings, update_last=False
                 )
+            elif error:
+                self._show_pipeline_error(f"The photo was not saved: {error}")
             return GLib.SOURCE_REMOVE
         self._live_capture_fallback = None
         self._live_capture_fallback_generation = 0
@@ -2063,18 +2058,14 @@ class CameraWindow(AppWindow):
     def _capture_teardown_failed(self, error) -> None:
         message = f"The camera pipeline did not stop cleanly: {error}"
         print(f"Prairie Camera capture result: {message}", flush=True)
-        self._capture_device = None
-        self._capture_focus_position = None
-        self._capture_pathway = None
+        self._resume_preview_after_capture()
         self._show_pipeline_error(message)
-        self._capture_button.set_sensitive(True)
-        self._switch_button.set_sensitive(len(self._devices) > 1)
 
     def _settle_and_start_still(self) -> bool:
-        if self._closed or self._preview_suspended:
-            self._capture_device = None
-            self._capture_focus_position = None
-            self._capture_pathway = None
+        if self._closed:
+            return GLib.SOURCE_REMOVE
+        if self._preview_suspended:
+            self._resume_preview_after_capture()
             return GLib.SOURCE_REMOVE
         self._start_still_capture()
         return GLib.SOURCE_REMOVE
@@ -2117,9 +2108,7 @@ class CameraWindow(AppWindow):
                 "lens-position",
                 self._capture_focus_position,
             )
-        raw_pixel_format = (
-            "format=BGRx," if device.stream_format == "video/x-raw" else ""
-        )
+        raw_pixel_format = f"format={device.pixel_format}," if device.pixel_format else ""
         caps.set_property(
             "caps",
             Gst.Caps.from_string(
@@ -2133,13 +2122,7 @@ class CameraWindow(AppWindow):
         output_caps.set_property("caps", Gst.Caps.from_string(
             f"video/x-raw,{raw_pixel_format}width={capture_width},height={capture_height}"))
         valve.set_property("drop", True)
-        # PipeWire delivers frames in raw sensor orientation (rotation is
-        # metadata only). Apply the mount rotation transform on the managed
-        # path too — device.rotation carries the DT value from the portal.
-        rotation = image_rotation_from_mount(
-            device.rotation,
-            front_facing=device.location == "front",
-        )
+        rotation = initial_stream_rotation(device)
         # videoflip sits AFTER output_caps in the still pipeline: a 90/270
         # rotation swaps the encoded JPEG dimensions relative to the
         # capsfilter. Record the post-rotation dimensions so the session
@@ -2148,10 +2131,7 @@ class CameraWindow(AppWindow):
             self._capture_dimensions = (capture_height, capture_width)
         else:
             self._capture_dimensions = (capture_width, capture_height)
-        flip.set_property(
-            "video-direction",
-            video_direction_for_transform(rotation, mirror_horizontal=device.location == "front" and self.state.mirror),
-        )
+        follow_stream_orientation(flip, device, lambda: self.state.mirror)
         encoder.set_property("quality", 95)
         sink.set_property("emit-signals", True)
         sink.set_property("sync", False)
@@ -2335,7 +2315,7 @@ class CameraWindow(AppWindow):
             return GLib.SOURCE_REMOVE
         device = self._devices[self.state.source] if recording_still else self._capture_device
         if device is not None:
-            width, height = ((device.preview_width, device.preview_height) if recording_still
+            width, height = (self._turned_size(device) if recording_still
                              else self._capture_dimensions)
             self.state.roll.insert(0, SessionShot(path, width, height))
             self._refresh_session_tray()
@@ -2378,10 +2358,22 @@ class CameraWindow(AppWindow):
             self._finish_capture(error.message)
 
     def _on_capture_timeout(self, pipeline: Gst.Pipeline) -> bool:
-        if pipeline is self._capture_pipeline and not self._capture_sample_received:
+        if pipeline is not self._capture_pipeline or self._capture_sample_received:
+            return GLib.SOURCE_REMOVE
+        if self._capture_frame_count:
+            GLib.timeout_add_seconds(
+                STILL_CAPTURE_SLOW_SECONDS - STILL_CAPTURE_TIMEOUT_SECONDS,
+                self._on_slow_capture_timeout, pipeline)
+        else:
             self._handle_failed_capture(
                 pipeline, "timed out", "The high-resolution capture timed out."
             )
+        return GLib.SOURCE_REMOVE
+
+    def _on_slow_capture_timeout(self, pipeline: Gst.Pipeline) -> bool:
+        if (pipeline is self._capture_pipeline and not self._capture_sample_received
+                and not any(item is pipeline for item in self._teardown_pipelines)):
+            self._finish_capture("The high-resolution capture timed out.")
         return GLib.SOURCE_REMOVE
 
     def _finish_capture(self, message: str) -> None:
@@ -2448,10 +2440,8 @@ class CameraWindow(AppWindow):
         if flip is None:
             return
         device = self._devices[self.state.source]
-        rotation = image_rotation_from_mount(
-            device.rotation, front_facing=device.location == "front")
         flip.set_property("video-direction", video_direction_for_transform(
-            rotation, mirror_horizontal=device.location == "front" and enabled))
+            self._stream_rotation, mirror_horizontal=device.location == "front" and enabled))
 
     def _request_refocus(self, x: float, y: float) -> None:
         if self._source is None or self._source.find_property("focus-point-x") is None or self._devices[self.state.source].managed_stream:
@@ -2530,8 +2520,16 @@ class CameraWindow(AppWindow):
         ):
             self._teardown_pipeline(stopping, self._on_camera_release_done)
         self._maybe_finalize_close()
-        # The final teardown callback completes the close on the GTK loop.
+        # The final teardown callback completes the close on the GTK loop. A
+        # camera that never lets go must not keep the window open.
+        GLib.timeout_add_seconds(CLOSE_TIMEOUT_SECONDS, self._close_timeout)
         return True
+
+    def _close_timeout(self) -> bool:
+        if self._close_pending and not self._close_finalized:
+            print("Prairie Camera closes without the camera's answer", flush=True)
+            self._finalize_close()
+        return GLib.SOURCE_REMOVE
 
 
 class CameraApplication(Adw.Application):

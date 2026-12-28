@@ -11,6 +11,7 @@ gi.require_version('Gst', '1.0')
 from gi.repository import Gio, GLib, Gst
 from .camera_backend import (
     CameraDevice,
+    _FP6_MOUNT_ROTATIONS,
     _effective_mount_rotation,
     _preview_saturation,
     _still_capture_profile,
@@ -154,6 +155,11 @@ class CameraPortal:
             if structure.get_string('format') in ('GRAY8', 'GRAY16_LE', 'GRAY16_BE'):
                 continue
             width, height = structure.get_value('width'), structure.get_value('height')
+            # The software ISP offers several packed formats; BGRx is the one
+            # every later element takes as it is. Ask for it only where it is
+            # on offer: USB cameras have YUY2 or NV12.
+            packed = caps.intersect(Gst.Caps.from_string(
+                f'video/x-raw,format=BGRx,width={width},height={height}'))
             location = props.get_string('api.libcamera.location') or props.get_string('api.libcamera.Location') or ''
             location = 'front' if location in ('front', 'CameraLocationFront') else 'back' if location in ('back', 'CameraLocationBack') else 'external'
             seen.add(identifier)
@@ -176,11 +182,10 @@ class CameraPortal:
             # (the corresponding Gst properties do not exist and are
             # skipped by _set_if_supported).
             path = props.get_string('api.libcamera.path') or identifier
-            # PipeWire delivers frames in raw sensor orientation (rotation is
-            # metadata only — verified on reatoll: zero portrait sizes in
-            # EnumFormat across all 6 nodes). Read the DT rotation libcamera
-            # reports and carry it into CameraDevice.rotation so the capture
-            # pipelines can apply the videoflip transform. Only genuine DT
+            # The mount rotation, for the shape of the picture: a quarter turn
+            # is always left to us (PipeWire has no portrait sizes for such a
+            # sensor). What a stream still needs is in its own tag, see
+            # follow_stream_orientation(). Only genuine DT
             # overrides (the FP6 front-sensor _FP6_MOUNT_ROTATIONS entry) are
             # baked in here via _effective_mount_rotation(); the CCW->CW sign
             # conversion itself lives in image_rotation_from_mount().
@@ -189,6 +194,8 @@ class CameraPortal:
             devices.append(CameraDevice(identifier=identifier,
                 label=label,
                 location=location, rotation=rotation,
+                rotation_known=path in _FP6_MOUNT_ROTATIONS,
+                pixel_format='' if packed.is_empty() else 'BGRx',
                 preview_width=width, preview_height=height,
                 viewfinder_width=width, viewfinder_height=height,
                 still_width=width, still_height=height,
