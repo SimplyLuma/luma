@@ -1,0 +1,448 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 21:30:00 +0000
+Subject: [PATCH] context: Let a program have its modules parsed ahead
+
+A program of many modules spends a good part of its start in the parser.
+SpiderMonkey parses in any thread, so gjs_prepare_module() has a module parsed
+while the program does something else, and only the result is brought into the
+context when it is imported. The result is used once, and only for exactly the
+same source; anything else, an error in it too, is compiled as before. Nothing
+is written to a file, so nothing can be out of date.
+---
+diff --git a/gjs/context.h b/gjs/context.h
+index 4d3b3f1..b2b0097 100644
+--- a/gjs/context.h
++++ b/gjs/context.h
+@@ -58,6 +58,10 @@ bool gjs_context_eval_module_file(GjsContext* self, const char* filename,
+ GJS_EXPORT GJS_USE
+ bool gjs_context_eval(GjsContext* self, const char* script, ssize_t script_len,
+                       const char* filename, int* exit_status_p, GError** error);
++GJS_EXPORT
++void gjs_prepare_module(const char* uri, GBytes* source);
++GJS_EXPORT
++void gjs_forget_prepared_modules(void);
+ GJS_EXPORT GJS_USE
+ bool gjs_context_register_module(GjsContext* self, const char* identifier,
+                                  const char* uri, GError** error);
+diff --git a/gjs/internal.cpp b/gjs/internal.cpp
+index 9b61cfd..01c2ec6 100644
+--- a/gjs/internal.cpp
++++ b/gjs/internal.cpp
+@@ -29,6 +29,8 @@
+ #include <js/String.h>
+ #include <js/TypeDecls.h>
+ #include <js/Utility.h>  // for UniqueChars
++#include <js/experimental/JSStencil.h>
++#include <mozilla/RefPtr.h>
+ #include <js/Value.h>
+ #include <js/ValueArray.h>
+ #include <jsapi.h>        // for JS_NewPlainObject, JS_ObjectIsFunction
+@@ -44,6 +46,7 @@
+ #include "gjs/jsapi-util.h"
+ #include "gjs/macros.h"
+ #include "gjs/module.h"
++#include "gjs/prepared-modules.h"  // for gjs_prepare_module
+ #include "util/log.h"
+ #include "util/misc.h"
+ 
+@@ -167,7 +170,13 @@ static bool compile_module(JSContext* cx, const JS::UniqueChars& uri,
+     if (!buf.init(cx, text, text_len, JS::SourceOwnership::TakeOwnership))
+         return false;
+ 
+-    JS::RootedObject new_module(cx, JS::CompileModule(cx, options, buf));
++    JS::RootedObject new_module{cx};
++    if (RefPtr<JS::Stencil> stencil =
++            Gjs::take_prepared_module(uri.get(), {text, text_len}))
++        new_module = JS::InstantiateModuleStencil(
++            cx, JS::InstantiateOptions{options}, stencil);
++    else
++        new_module = JS::CompileModule(cx, options, buf);
+     if (!new_module)
+         return false;
+ 
+diff --git a/gjs/prepared-modules.cpp b/gjs/prepared-modules.cpp
+new file mode 100644
+index 0000000..8e38159
+--- /dev/null
++++ b/gjs/prepared-modules.cpp
+@@ -0,0 +1,199 @@
++/* -*- mode: C++; c-basic-offset: 4; indent-tabs-mode: nil; -*- */
++// SPDX-License-Identifier: MIT OR LGPL-2.0-or-later
++
++// A large program made of many modules spends a good part of its start in the
++// parser. SpiderMonkey can parse in any thread, so a program that knows its
++// modules beforehand can have them parsed while it is still busy with other
++// things, and only the result is brought into the context. The work is the same;
++// it moves to processors that have nothing to do.
++
++#include <config.h>
++
++#include <stddef.h>  // for size_t
++
++#include <condition_variable>
++#include <mutex>
++#include <string>
++#include <string_view>
++#include <unordered_map>
++#include <utility>  // for move
++
++#include <gio/gio.h>
++#include <glib.h>
++
++#include <js/CompileOptions.h>
++#include <js/SourceText.h>
++#include <js/experimental/CompileScript.h>
++#include <js/experimental/JSStencil.h>
++#include <mozilla/RefPtr.h>
++
++#include "gjs/auto.h"
++#include "gjs/context.h"
++#include "gjs/prepared-modules.h"
++
++namespace {
++
++enum class State { WAITING, RUNNING, DONE };
++
++struct Entry {
++    GBytes* bytes = nullptr;
++    State state = State::WAITING;
++    size_t length = 0;
++    size_t hash = 0;
++    RefPtr<JS::Stencil> stencil;
++};
++
++constexpr unsigned MAX_THREADS = 4;
++
++std::mutex s_mutex;
++std::condition_variable s_done;
++std::unordered_map<std::string, Entry> s_entries;
++
++[[nodiscard]]
++size_t hash_source(std::u16string_view source) {
++    return std::hash<std::u16string_view>{}(source);
++}
++
++[[nodiscard]]
++RefPtr<JS::Stencil> compile(const char* uri, char16_t* text, size_t length) {
++    static constexpr size_t STACK_QUOTA = 1024 * 1024;
++    RefPtr<JS::Stencil> stencil;
++
++    JS::FrontendContext* fc = JS::NewFrontendContext();
++    if (!fc)
++        return nullptr;
++    JS::SetNativeStackQuota(fc, STACK_QUOTA);
++
++    // Must be the options of compile_module() in internal.cpp.
++    JS::CompileOptions options{JS::PrefableCompileOptions{}};
++    options.setFileAndLine(uri, 1).setSourceIsLazy(false);
++
++    // Errors are not reported from here: without a result the module is
++    // compiled again when it is imported, and that reports them.
++    JS::SourceText<char16_t> buf;
++    if (buf.init(fc, text, length, JS::SourceOwnership::Borrowed))
++        stencil = JS::CompileModuleScriptToStencil(fc, options, buf);
++    JS::DestroyFrontendContext(fc);
++    return stencil;
++}
++
++void prepare_in_thread(void* data, void*) {
++    Gjs::AutoChar uri{static_cast<char*>(data)};
++    GBytes* bytes;
++
++    {
++        std::lock_guard<std::mutex> lock{s_mutex};
++        auto it = s_entries.find(uri.get());
++        if (it == s_entries.end() || it->second.state != State::WAITING)
++            return;
++        it->second.state = State::RUNNING;
++        bytes = std::exchange(it->second.bytes, nullptr);
++    }
++
++    size_t size;
++    auto* utf8 = static_cast<const char*>(g_bytes_get_data(bytes, &size));
++    long length = 0;
++    auto* text = reinterpret_cast<char16_t*>(
++        g_utf8_to_utf16(utf8, size, nullptr, &length, nullptr));
++    size_t hash = 0;
++    RefPtr<JS::Stencil> stencil;
++    if (text) {
++        hash = hash_source({text, static_cast<size_t>(length)});
++        stencil = compile(uri.get(), text, length);
++        g_free(text);
++    }
++    g_bytes_unref(bytes);
++
++    {
++        std::lock_guard<std::mutex> lock{s_mutex};
++        auto it = s_entries.find(uri.get());
++        if (it != s_entries.end() && it->second.state == State::RUNNING) {
++            it->second.state = State::DONE;
++            it->second.length = length;
++            it->second.hash = hash;
++            it->second.stencil = std::move(stencil);
++        }
++    }
++    s_done.notify_all();
++}
++
++}  // namespace
++
++RefPtr<JS::Stencil> Gjs::take_prepared_module(const char* uri,
++                                              std::u16string_view source) {
++    std::unique_lock<std::mutex> lock{s_mutex};
++    auto it = s_entries.find(uri);
++    if (it == s_entries.end())
++        return nullptr;
++
++    // Nobody has begun: this thread is faster than waiting for one to begin.
++    if (it->second.state == State::WAITING) {
++        g_bytes_unref(it->second.bytes);
++        s_entries.erase(it);
++        return nullptr;
++    }
++    s_done.wait(lock, [&] {
++        it = s_entries.find(uri);
++        return it == s_entries.end() || it->second.state == State::DONE;
++    });
++    if (it == s_entries.end())
++        return nullptr;
++
++    Entry entry = std::move(it->second);
++    s_entries.erase(it);
++    lock.unlock();
++
++    if (entry.length != source.size() || entry.hash != hash_source(source))
++        return nullptr;
++    return entry.stencil;
++}
++
++/**
++ * gjs_prepare_module:
++ * @uri: the URI that the module will be imported by
++ * @source: its source code in UTF-8
++ *
++ * Parses a module in another thread, so that a later import of @uri needn't.
++ * The result is used once, and only if the module imported then has exactly
++ * this source; if anything is not as expected (an error in the source too), the
++ * import goes on as if this function had not been called. With a single
++ * processor there is nobody to do the work, and nothing happens.
++ *
++ * May be called from any thread, and before there is a #GjsContext. Call
++ * gjs_forget_prepared_modules() when the program has imported what it needs.
++ */
++void gjs_prepare_module(const char* uri, GBytes* source) {
++    static const unsigned spare = g_get_num_processors() - 1;
++    if (!spare)
++        return;
++
++    // At exit, no thread may be left in SpiderMonkey when it is shut down.
++    static struct Pool {
++        GThreadPool* pool =
++            g_thread_pool_new(prepare_in_thread, nullptr,
++                              MIN(spare, MAX_THREADS), false, nullptr);
++        ~Pool() { g_thread_pool_free(pool, /* immediate = */ true, true); }
++    } threads;
++
++    {
++        std::lock_guard<std::mutex> lock{s_mutex};
++        Entry& entry = s_entries[uri];
++        if (entry.bytes || entry.state != State::WAITING)
++            return;
++        entry.bytes = g_bytes_ref(source);
++    }
++    g_thread_pool_push(threads.pool, g_strdup(uri), nullptr);
++}
++
++/**
++ * gjs_forget_prepared_modules:
++ *
++ * Frees what gjs_prepare_module() made and nobody has imported.
++ */
++void gjs_forget_prepared_modules(void) {
++    std::lock_guard<std::mutex> lock{s_mutex};
++    for (auto& [uri, entry] : s_entries)
++        g_clear_pointer(&entry.bytes, g_bytes_unref);
++    s_entries.clear();
++    s_done.notify_all();
++}
+diff --git a/gjs/prepared-modules.h b/gjs/prepared-modules.h
+new file mode 100644
+index 0000000..4f5cfa0
+--- /dev/null
++++ b/gjs/prepared-modules.h
+@@ -0,0 +1,22 @@
++/* -*- mode: C++; c-basic-offset: 4; indent-tabs-mode: nil; -*- */
++// SPDX-License-Identifier: MIT OR LGPL-2.0-or-later
++
++#pragma once
++
++#include <config.h>
++
++#include <string_view>
++
++#include <js/experimental/JSStencil.h>
++#include <mozilla/RefPtr.h>
++
++#include "gjs/context.h"
++
++namespace Gjs {
++
++// The compiled form of @uri, if it was prepared from exactly @source; otherwise
++// null, and the caller compiles it itself. A prepared module is handed out once.
++RefPtr<JS::Stencil> take_prepared_module(const char* uri,
++                                         std::u16string_view source);
++
++}  // namespace Gjs
+diff --git a/meson.build b/meson.build
+index 9b858fd..adae263 100644
+--- a/meson.build
++++ b/meson.build
+@@ -445,6 +445,7 @@ libgjs_sources = [
+     'gjs/module.cpp', 'gjs/module.h',
+     'gjs/native.cpp', 'gjs/native.h',
+     'gjs/objectbox.cpp', 'gjs/objectbox.h',
++    'gjs/prepared-modules.cpp', 'gjs/prepared-modules.h',
+     'gjs/profiler.cpp', 'gjs/profiler-private.h',
+     'gjs/text-encoding.cpp', 'gjs/text-encoding.h',
+     'gjs/promise.cpp', 'gjs/promise.h',
+diff --git a/test/gjs-tests.cpp b/test/gjs-tests.cpp
+index ccdb449..322c955 100644
+--- a/test/gjs-tests.cpp
++++ b/test/gjs-tests.cpp
+@@ -12,6 +12,7 @@
+ #include <string>  // for u16string, u32string
+ #include <type_traits>
+ 
++#include <gio/gio.h>
+ #include <girepository/girepository.h>
+ #include <glib-object.h>
+ #include <glib.h>
+@@ -386,6 +387,113 @@ static void gjstest_test_func_gjs_context_register_module_eval_module() {
+     g_assert_cmpuint(exit_status, ==, 0);
+ }
+ 
++static constexpr const char* PREPARED_URI =
++    "resource:///org/gnome/gjs/mock/test/modules/default.js";
++
++static void prepare_module(const char* uri, const char* source) {
++    GBytes* bytes = g_bytes_new_static(source, strlen(source));
++    gjs_prepare_module(uri, bytes);
++    g_bytes_unref(bytes);
++}
++
++static GBytes* resource_source(const char* uri) {
++    AutoUnref<GFile> file{g_file_new_for_uri(uri)};
++    AutoError error;
++    GBytes* source = g_file_load_bytes(file, nullptr, nullptr, &error);
++    g_assert_no_error(error);
++    return source;
++}
++
++// The module exports 77 whatever was prepared under its URI
++static void assert_prepared_module_is_77() {
++    AutoUnref<GjsContext> gjs_context{gjs_context_new()};
++    AutoError error;
++    g_assert_true(gjs_context_register_module(gjs_context, "foo", PREPARED_URI,
++                                              &error));
++    g_assert_no_error(error);
++    uint8_t exit_status;
++    g_assert_true(gjs_context_eval_module_file(
++        gjs_context, "resource:///org/gnome/gjs/mock/test/modules/import.js",
++        &exit_status, &error));
++    g_assert_no_error(error);
++    g_assert_cmpuint(exit_status, ==, 0);
++}
++
++static void gjstest_test_func_gjs_prepare_module() {
++    GBytes* source = resource_source(PREPARED_URI);
++
++    // Whether a thread has begun, is busy or is done when the import comes
++    for (unsigned delay : {0, 0, 0, 1, 1, 20, 50}) {
++        gjs_prepare_module(PREPARED_URI, source);
++        gjs_prepare_module(PREPARED_URI, source);
++        g_usleep(delay * 1000);
++        assert_prepared_module_is_77();
++    }
++
++    // Used once: nothing is left for the next context
++    assert_prepared_module_is_77();
++    g_bytes_unref(source);
++}
++
++static void gjstest_test_func_gjs_prepare_module_other_source() {
++    for (unsigned delay : {0, 50}) {
++        prepare_module(PREPARED_URI, "export default 78;\n");
++        g_usleep(delay * 1000);
++        assert_prepared_module_is_77();
++    }
++}
++
++static void gjstest_test_func_gjs_prepare_module_syntax_error() {
++    for (unsigned delay : {0, 50}) {
++        prepare_module(PREPARED_URI, "export default = = 77;\n");
++        g_usleep(delay * 1000);
++        assert_prepared_module_is_77();
++    }
++
++    // An error in a module is reported by the import, the same either way
++    AutoUnref<GFile> file{g_file_new_for_path("prepared-bad-module.js")};
++    AutoChar uri{g_file_get_uri(file)};
++    static const char* bad = "let fine = 1;\nexport default = = 77;\n";
++    AutoError write_error;
++    g_file_set_contents("prepared-bad-module.js", bad, -1, &write_error);
++    g_assert_no_error(write_error);
++    std::string messages[2];
++    for (unsigned prepared : {0, 1}) {
++        if (prepared) {
++            prepare_module(uri, bad);
++            g_usleep(50 * 1000);
++        }
++        AutoUnref<GjsContext> gjs_context{gjs_context_new()};
++        AutoError error;
++        uint8_t exit_status;
++        g_assert_false(gjs_context_eval_module_file(gjs_context, uri,
++                                                    &exit_status, &error));
++        g_assert_nonnull(error.get());
++        messages[prepared] = error->message;
++    }
++    g_test_message("%s", messages[0].c_str());
++    g_assert_cmpstr(messages[0].c_str(), ==, messages[1].c_str());
++    g_unlink("prepared-bad-module.js");
++}
++
++static void gjstest_test_func_gjs_prepare_module_forgotten() {
++    char* name;
++    for (unsigned i = 0; i < 200; i++) {
++        name = g_strdup_printf("resource:///nobody/imports/%u.js", i);
++        prepare_module(name, "export function a() { return () => 1; }\n");
++        g_free(name);
++    }
++    GBytes* source = resource_source(PREPARED_URI);
++    gjs_prepare_module(PREPARED_URI, source);
++    gjs_forget_prepared_modules();
++    assert_prepared_module_is_77();
++    gjs_prepare_module(PREPARED_URI, source);
++    assert_prepared_module_is_77();
++    gjs_forget_prepared_modules();
++    gjs_forget_prepared_modules();
++    g_bytes_unref(source);
++}
++
+ static void gjstest_test_func_gjs_context_register_module_eval_module_file() {
+     AutoUnref<GjsContext> gjs_context{gjs_context_new()};
+     AutoError error;
+@@ -1277,6 +1385,14 @@ int main(int argc, char* argv[]) {
+                GjsUnitTestFixture, nullptr, gjs_unit_test_fixture_setup,
+                gjstest_test_func_gjs_context_register_module_eval_jsapi_rel,
+                gjs_unit_test_fixture_teardown);
++    g_test_add_func("/gjs/prepare-module/import",
++                    gjstest_test_func_gjs_prepare_module);
++    g_test_add_func("/gjs/prepare-module/other-source",
++                    gjstest_test_func_gjs_prepare_module_other_source);
++    g_test_add_func("/gjs/prepare-module/syntax-error",
++                    gjstest_test_func_gjs_prepare_module_syntax_error);
++    g_test_add_func("/gjs/prepare-module/forgotten",
++                    gjstest_test_func_gjs_prepare_module_forgotten);
+     g_test_add_func("/gjs/context/register-module/non-existent",
+                     gjstest_test_func_gjs_context_register_module_non_existent);
+     g_test_add_func("/gjs/context/eval-module/unregistered",

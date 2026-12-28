@@ -344,6 +344,12 @@
         "patches/gnome-remote-desktop/"
       ]
     },
+    "gjs": {
+      "recipe": "scripts/packages/build-gjs.sh",
+      "paths": [
+        "patches/gjs/"
+      ]
+    },
     "callaudiod": {
       "recipe": "scripts/packages/build-callaudiod.sh",
       "paths": [

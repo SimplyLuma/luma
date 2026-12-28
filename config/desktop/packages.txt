@@ -27,6 +27,8 @@ luma-maps-0.1.0-1.luma.7.creator20261005.1.fc44.noarch
 luma-terminal-0.1.0-1.luma.12.fc44.noarch
 mutter-50.6-1.luma.47.fc44.x86_64
 mutter-common-50.6-1.luma.47.fc44.noarch
+# The language the Shell is written in: parses its modules on every core (patches/gjs).
+gjs-1.88.1-3.luma.1.fc44.x86_64
 ibus-1.5.34-4.luma.2.fc44.x86_64
 ibus-gtk3-1.5.34-4.luma.2.fc44.x86_64
 ibus-gtk4-1.5.34-4.luma.2.fc44.x86_64
