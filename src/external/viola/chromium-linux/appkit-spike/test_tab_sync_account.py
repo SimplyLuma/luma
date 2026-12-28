@@ -21,6 +21,26 @@ repository = types.ModuleType('gi.repository')
 repository.GLib, repository.Gio = GLib, types.SimpleNamespace()
 sys.modules['gi.repository'] = repository
 
+
+class Dialog:
+    shown = []
+
+    def __init__(self, heading, body):
+        self.shown.append(self)
+
+    def add_response(self, *_a): pass
+    set_default_response = set_close_response = present = add_response
+
+    def connect(self, _signal, responded):
+        self.responded = responded
+
+    def close(self):
+        self.responded(self, 'keep')
+
+
+repository.Adw = types.SimpleNamespace(AlertDialog=Dialog)
+WINDOWS = types.SimpleNamespace(active_window=lambda: 'window', contexts={})
+
 import tab_sync  # noqa: E402
 
 tab_sync.GLib, tab_sync.Gio = GLib, repository.Gio
@@ -35,15 +55,16 @@ class Service:
     """luma-coeditd as tab_sync sees it: one document for each account."""
 
     def __init__(self):
-        self.account, self.stored, self.sent, self.members = 'mark-a', {}, [], 0
+        self.account, self.stored, self.sent, self.members, self.reached = 'mark-a', {}, [], 0, True
 
     def call(self, method, parameters, answered, failed=None):
         account = self.account
         if method == 'Join':
             self.members += 1
             state = self.stored.get(account)
+            state = state if self.reached else None
             answered({'channel': 'available', 'peers': [], 'state': base64.urlsafe_b64encode(state).decode() if state else '',
-                      **({'account': account} if account else {})})
+                      'room': account, 'device': 'device-' + account, 'fetched': self.reached})
         elif method == 'Leave':
             self.members -= 1
         elif method == 'Commit':
@@ -58,9 +79,10 @@ class AccountTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.profile, self.service = Path(folder.name), Service()
+        Dialog.shown.clear()
 
     def browser(self):
-        sync = tab_sync.TabSync(self.profile, None)
+        sync = tab_sync.TabSync(self.profile, WINDOWS)
         sync._call = self.service.call
         sync._join()
         return sync
@@ -120,17 +142,84 @@ class AccountTest(unittest.TestCase):
         self.assertTrue(sync.joined)
         self.assertFalse(sync.held)
 
-    def test_an_older_state_or_service_goes_on(self):
-        self.service.account = ''
+    def before_the_fix(self):
+        """A profile whose tabs are with mark-a, saved by a browser that kept no account."""
         sync = self.browser()
         self.open_tab(sync, 'alpha')
+        self.quit(sync)
+        saved = json.loads(sync.path.read_text())
+        del saved['account'], saved['told']
+        sync.path.write_text(json.dumps(saved))
+
+    def test_a_profile_from_before_goes_on_with_its_account(self):
+        self.before_the_fix()
+        sync = self.browser()
         self.assertTrue(sync.joined)
-        self.assertEqual(sync.account, '')
+        self.assertEqual(sync.account, 'mark-a')
+
+    def test_a_profile_from_before_gives_another_account_nothing(self):
+        self.before_the_fix()
+        self.service.account = 'mark-b'
+        sync = self.browser()
+        self.assertFalse(sync.joined)
+        self.open_tab(sync, 'beta')
+        self.assertEqual(self.names('mark-b'), set())
         self.quit(sync)
         self.service.account = 'mark-a'
         again = self.browser()
-        self.assertTrue(again.joined)
-        self.assertEqual(again.account, 'mark-a')
+        again._commit()
+        self.assertEqual(self.names('mark-a'), {'alpha', 'beta'})
+
+    def test_a_profile_from_before_waits_while_the_hub_is_away(self):
+        self.before_the_fix()
+        self.service.account, self.service.reached = 'mark-b', False
+        sync = self.browser()
+        self.assertFalse(sync.joined or sync.held)
+        self.assertEqual(Dialog.shown, [])
+        self.service.reached = True
+        sync._join()
+        self.assertTrue(sync.held)
+
+    def test_a_browser_that_never_synced_takes_the_first_account(self):
+        sync = self.browser()
+        self.assertTrue(sync.joined)
+        self.assertEqual(sync.account, 'mark-a')
+
+    def test_the_person_is_told_once_for_each_sign_in(self):
+        self.before_the_fix()
+        self.service.account = 'mark-b'
+        sync = self.browser()
+        sync._tell()
+        self.assertEqual(len(Dialog.shown), 1)
+        Dialog.shown[0].close()
+        sync._join()
+        self.quit(sync)
+        self.browser()
+        self.assertEqual(len(Dialog.shown), 1)
+
+    def test_the_person_gives_the_tabs_to_this_account(self):
+        self.before_the_fix()
+        before = self.service.stored['mark-a']
+        self.service.account = 'mark-b'
+        sync = self.browser()
+        Dialog.shown[0].responded(None, 'take')
+        self.assertTrue(sync.joined)
+        self.assertEqual(sync.model.state['t'], {})     # the open tabs come with the next look at the browser
+        self.open_tab(sync, 'beta')
+        self.assertEqual(self.names('mark-b'), {'beta'})
+        self.assertEqual(self.service.stored['mark-a'], before)
+        self.quit(sync)
+        self.assertTrue(self.browser().joined)
+
+    def test_the_first_account_comes_back_while_the_question_is_open(self):
+        self.before_the_fix()
+        self.service.account = 'mark-b'
+        sync = self.browser()
+        self.service.account = 'mark-a'
+        sync._join()
+        self.assertTrue(sync.joined)
+        self.assertIsNone(sync.dialog)
+        self.assertIn('alpha', sync.model.state['t'])
 
 
 if __name__ == '__main__':

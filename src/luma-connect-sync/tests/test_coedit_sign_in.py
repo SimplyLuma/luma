@@ -151,13 +151,6 @@ class SignInTests(Devices):
         refused = self.call(TABS, "Join", "tabs")
         self.assertIn("hasn't joined Sync", refused.error[1], "B's own sign-in answers")
 
-    def test_an_app_can_tell_another_account_and_not_which(self) -> None:
-        mark = json.loads(self.call(TABS, "Join", "tabs").value[0])["account"]
-        self.assertRegex(mark, r"^[0-9a-f]{32}$")
-        self.assertEqual(json.loads(self.call(TABS, "Join", "tabs").value[0])["account"], mark)
-        marks = {coedit_service.account_mark(account, app) for account in ("one", "two") for app in (TABS, NOTES)}
-        self.assertEqual(len(marks), 4)
-
     def test_signed_out_while_a_page_is_open(self) -> None:
         self.opened()
         self.file.unlink()
