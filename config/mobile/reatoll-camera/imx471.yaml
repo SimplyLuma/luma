@@ -1,26 +1,43 @@
-# libcamera Simple-pipeline tuning for the Realme 6 Pro (reatoll) imx471.
-#
-# Front Main 16MP (Sony). Values originate from the validated nura (mainline) baseline
-# (kernel-pack/libcamera/tuning, factory CamX chromatix provenance):
-# black level measured 64 at 10-bit = 4096 at the 16-bit tuning scale;
-# CCM is the shared neutral single-CT matrix (ct 6500, +20 percent
-# saturation, Rec.709 luminance preserved) approved on the nura port.
-# The distro simple IPA (0.7.2) reads BlackLevel and Ccm only; the AWB
-# stays grey-world until the isolated reatoll libcamera runtime (FP6
-# model) brings the whitePoints locus and the software-ISP autofocus.
 %YAML 1.1
 ---
 version: 1
 algorithms:
-  - BlackLevel:
-      blackLevel: 4096
-  - Awb:
+  - BlackLevel: { blackLevel: 4096 }
+  - Awb: { rGainBias: 1.06, bGainBias: 1.04 }
   - Ccm:
       ccms:
+        - ct: 2100
+          ccm: [  1.50010, -0.68140,  0.18120,
+                 -0.29720,  1.14510,  0.15210,
+                 -0.14140, -0.20090,  1.34230 ]
+        - ct: 2400
+          ccm: [  1.57083, -0.64508,  0.07425,
+                 -0.23909,  1.13118,  0.10791,
+                  0.11890, -0.60677,  1.48787 ]
+        - ct: 2950
+          ccm: [  1.55014, -0.63114,  0.08099,
+                 -0.19013,  1.14543,  0.04470,
+                  0.11431, -0.60424,  1.48993 ]
+        - ct: 3600
+          ccm: [  1.52915, -0.66863,  0.13949,
+                 -0.17288,  1.16673,  0.00615,
+                  0.07979, -0.65623,  1.57644 ]
+        - ct: 4150
+          ccm: [  1.53565, -0.72033,  0.18468,
+                 -0.15603,  1.18973, -0.03370,
+                  0.07909, -0.55754,  1.47845 ]
+        - ct: 5000
+          ccm: [  1.60307, -0.70629,  0.10322,
+                 -0.19165,  1.20023, -0.00859,
+                  0.07090, -0.56297,  1.49207 ]
         - ct: 6500
-          ccm: [ 1.1575, -0.1430, -0.0144,
-                -0.0425,  1.0570, -0.0144,
-                -0.0425, -0.1430,  1.1856 ]
-  - Adjust:
-  - Agc:
+          ccm: [  1.59772, -0.86436,  0.26664,
+                 -0.14660,  1.17418, -0.02757,
+                  0.08201, -0.57055,  1.48854 ]
+        - ct: 7200
+          ccm: [  1.63298, -0.89538,  0.26241,
+                 -0.05962,  1.11034, -0.05072,
+                  0.09425, -0.57966,  1.48541 ]
+  - Adjust: { gamma: 2.28, contrast: 1.08, saturation: 0.95 }
+  - Agc: { exposureTarget: 2.55, proportionalGain: 0.16, maxStep: 0.30, maxDigitalGain: 4.0 }
 ...
