@@ -440,6 +440,13 @@ class IntegratedWindow(AppWindow):
 
     def present_selected_frame(self):
         active = self.state.get('activeTabId') if self.state else None
+        if self.pending_page_frame and active and not self.page.frame:
+            texture, metadata = self.pending_page_frame
+            if not metadata.get('tab_id'):
+                # A new window's first frame can be captured before its tab has
+                # an id. A still page sends no second one: without this it
+                # stays blank until something on it moves.
+                self.pending_page_frame = texture, dict(metadata, tab_id=active)
         if self.pending_page_frame and self.pending_page_frame[1].get('tab_id') == active:
             self.page.set_frame(*self.pending_page_frame)
         elif self.page.frame and self.page.frame.get('tab_id') != active:
@@ -599,17 +606,20 @@ def main():
         errors.append(str(message))
         loop.quit()
         return GLib.SOURCE_REMOVE
-    from command_timeout import CommandTimeoutPolicy
-    def timeout_notice():
+    from command_timeout import CommandTimeoutPolicy, FailureContainment
+    def notice(heading, body):
         parent = windows.active_window()
         if parent:
-            dialog = Adw.AlertDialog(
-                heading='The browser is taking too long',
-                body='An operation has not responded yet. Your windows remain open. Check the result before trying again.')
+            dialog = Adw.AlertDialog(heading=heading, body=body)
             dialog.add_response('close', 'OK')
             dialog.set_default_response('close')
             dialog.set_close_response('close')
             dialog.present(parent)
+    def timeout_notice():
+        notice('The browser is taking too long',
+               'An operation has not responded yet. Your windows remain open. Check the result before trying again.')
+    def failure_notice():
+        notice('That didn’t work', 'Viola could not do what you asked. Your windows remain open. Check the result before trying again.')
     def record_timeout(item):
         print('VIOLA_COMMAND_TIMEOUT ' + json.dumps(item), flush=True)
         path = args.work_root / 'command-timeouts.json'
@@ -622,6 +632,8 @@ def main():
             print('VIOLA_COMMAND_TIMEOUT_REPORT_UNAVAILABLE', flush=True)
     timeout_policy = CommandTimeoutPolicy(
         lambda: engine.process.poll() is None, timeout_notice, record_timeout)
+    failed = FailureContainment(timeout_policy, args.interactive, error, lambda line: print(line, flush=True),
+                                failure_notice)
     def command_failed(exception):
         if timeout_policy.handle(exception):
             return GLib.SOURCE_REMOVE
@@ -631,7 +643,7 @@ def main():
             # unavailable, the browser is not.
             print('VIOLA_CHANNEL_UNAVAILABLE ' + str(exception), flush=True)
             return GLib.SOURCE_REMOVE
-        return error(str(exception))
+        return failed(exception)
     def submit(work, done=None):
         future = pool.submit(work)
         def complete(result):
@@ -642,7 +654,7 @@ def main():
                         try:
                             done(value)
                         except Exception as exception:
-                            error(str(exception))
+                            failed(exception)
                         return GLib.SOURCE_REMOVE
                     GLib.idle_add(deliver)
             except Exception as exception:
@@ -657,7 +669,7 @@ def main():
     def preview_ready(owner):
         if owner.sidebar.footer.has_preview:
             (args.work_root / 'native-media-ready').write_text('ready\n')
-    windows = NativeWindows(application, loop, submit, input_pool.submit, error,
+    windows = NativeWindows(application, loop, submit, input_pool.submit, failed,
         lambda mini=False: IntegratedWindow(application, loop, submit, errors, mini=mini), window,
         present=args.qa_present, manual=args.interactive or args.qualify_manual_identity,
         preview_ready=preview_ready)

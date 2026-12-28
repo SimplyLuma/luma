@@ -207,7 +207,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from engine_pipe import native_frame_profile_flags
 selected = Path(sys.argv[1]).parent / 'native-engine-profile.json'
-assert native_frame_profile_flags() == (['--viola-native-shm-frame-probe'] if selected.exists() else [])
+assert native_frame_profile_flags(dmabuf_available=lambda: False, gpu_available=lambda: True) == (['--viola-native-shm-frame-probe'] if selected.exists() else [])
 PY
 # The host's unit tests (the approved files plus test-only modules), on a headless Weston.
 # (Wayland socket paths are limited to 108 bytes, so not below the build tree.)

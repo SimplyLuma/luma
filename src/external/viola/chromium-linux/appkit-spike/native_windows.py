@@ -194,9 +194,16 @@ class NativeWindows:
 
     def connect(self, context):
         description = context['description']
-        context['services'].connect(targets={
-            'sidebar': description['sidebar_target_id'],
-            'overlay': description['overlay_target_id']})
+        try:
+            context['services'].connect(targets={
+                'sidebar': description['sidebar_target_id'],
+                'overlay': description['overlay_target_id']})
+        except Exception:
+            if context is not self.primary:
+                # Nobody sees this window yet. Give its page back instead of
+                # keeping one that can't be reached.
+                GLib.idle_add(lambda: self.close_window(context['window']) or False)
+            raise
 
     def connected(self, context):
         window = context['window']
