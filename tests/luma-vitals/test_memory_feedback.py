@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Structured evidence and notification decisions; native journal/bus gates are separate."""
 import json
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,12 +15,65 @@ from unittest.mock import patch
 SOURCE = Path(__file__).resolve().parents[2] / 'src/luma-vitals'
 if SOURCE.exists():
     sys.path.insert(0, str(SOURCE))
-from luma_vitals.memory_feedback import MemoryFeedback, MemoryWatch, UNIT_FAILURE_MESSAGE_ID, SYSTEMD_EXECUTABLE, memory_query
+from luma_vitals.memory_feedback import MemoryFeedback, MemoryTrouble, MemoryWatch, UNIT_FAILURE_MESSAGE_ID, SYSTEMD_EXECUTABLE, memory_query
 from luma_vitals.detectors import Event
+from luma_vitals.session_bus import SessionBus
 
 
 class State(dict):
     def set(self, key, value): self[key] = value
+
+
+class MemoryTroubleTests(unittest.TestCase):
+    """journalctl runs only after something stalled or was killed for memory."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp(prefix='memory-'))
+        self.addCleanup(shutil.rmtree, root)
+        self.pressure, self.kills = root / 'pressure', root / 'events'
+        self.write(1000, 0)
+        self.trouble = MemoryTrouble(1000, self.pressure, self.kills)
+
+    def write(self, stalls, kills):
+        self.pressure.write_text(f'some avg10=0.00 avg60=0.00 avg300=0.00 total={stalls}\n'
+                                 'full avg10=0.00 avg60=0.00 avg300=0.00 total=7\n')
+        self.kills.write_text(f'low 0\nhigh {stalls}\nmax 0\noom {kills}\noom_kill {kills}\noom_group_kill 0\n')
+
+    def ask(self, times):
+        return [self.trouble.possible() for _ in range(times)]
+
+    def test_quiet_memory_is_asked_about_at_the_start_only(self):
+        self.assertEqual(self.ask(5), [True, True, False, False, False])
+
+    def test_a_stall_or_a_kill_is_asked_about_twice(self):
+        self.ask(3)
+        self.write(1001, 0)
+        self.assertEqual(self.ask(3), [True, True, False])
+        self.write(1001, 1)
+        self.assertEqual(self.ask(3), [True, True, False])
+
+    def test_a_kernel_that_does_not_say_is_asked_every_time(self):
+        self.pressure.unlink()
+        self.assertEqual(self.ask(4), [True] * 4)
+
+    def test_quiet_memory_starts_no_program(self):
+        queries = []
+        watch = MemoryWatch(SimpleNamespace(state=State(), uid=1000, boot_id='current'),
+                            lambda query: queries.append(query) or '', self.trouble.possible)
+        for _ in range(6):
+            self.assertEqual(watch.events(), [])
+        self.assertEqual(len(queries), 2)
+
+
+class WaitTests(unittest.TestCase):
+    def test_a_stop_ends_the_wait_at_once(self):
+        bus = SessionBus()
+        previous = signal.signal(signal.SIGALRM, lambda *_: bus.wake())
+        self.addCleanup(signal.signal, signal.SIGALRM, previous)
+        signal.setitimer(signal.ITIMER_REAL, 0.2)
+        started = time.monotonic()
+        self.assertIsNone(bus.wait(10))
+        self.assertLess(time.monotonic() - started, 5)
 
 
 class MemoryWatchTests(unittest.TestCase):
@@ -34,7 +91,7 @@ class MemoryWatchTests(unittest.TestCase):
             self.queries.append(query)
             source = 'user' if '_COMM=systemd' in query else 'oomd'
             return '\n'.join(json.dumps(entry) for entry in records.get(source, []))
-        return MemoryWatch(self.watch, runner).events()
+        return MemoryWatch(self.watch, runner, lambda: True).events()
 
     def test_verified_sources_and_persistent_invocation_cursor_dedup(self):
         events = self.read({'user': [self.user]})

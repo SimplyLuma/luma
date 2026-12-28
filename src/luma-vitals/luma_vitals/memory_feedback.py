@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from pathlib import Path
 
 from .agents import Notifier
 from .crashes import _field, _json_lines
@@ -33,14 +34,49 @@ def memory_query(arguments: list[str]) -> str:
     return result.stdout if result.returncode == 0 else ''
 
 
+class MemoryTrouble:
+    """Whether memory can have run out since the last question. Two small kernel files, no program started.
+
+    A unit ends with oom-kill after the kernel killed in it (memory.events counts that) or after systemd-oomd did,
+    which acts on memory stalls or on full swap, and nothing swaps without a stall (/proc/pressure/memory adds them
+    up). systemd writes its record a moment later, so the next question is asked as well.
+    """
+
+    def __init__(self, uid: int, pressure=Path('/proc/pressure/memory'), events=None):
+        self.pressure = pressure
+        self.kills = events or Path(f'/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/memory.events')
+        self.last = None
+        self.ask = 0
+
+    def _read(self):
+        try:
+            stalls = self.pressure.read_text().split('\n', 1)[0].rsplit('total=', 1)[1]
+            kills = [line for line in self.kills.read_text().splitlines() if line.startswith('oom')]
+        except (OSError, IndexError):
+            return None
+        return stalls, kills
+
+    def possible(self) -> bool:
+        """Also true at the first question and where the kernel does not say."""
+        now = self._read()
+        if now is None:
+            return True
+        if now != self.last:
+            self.last, self.ask = now, 2
+        self.ask -= 1
+        return self.ask >= 0
+
+
 class MemoryWatch:
-    def __init__(self, crash_watch, runner=None):
+    def __init__(self, crash_watch, runner=None, possible=None):
         self.watch = crash_watch
         self.runner = runner or memory_query
+        #: Asked first: journalctl costs 20 ms of CPU, four times a minute.
+        self.possible = possible or MemoryTrouble(crash_watch.uid).possible
 
     def events(self) -> list[Event]:
         watch = self.watch
-        if not watch.boot_id:
+        if not watch.boot_id or not self.possible():
             return []
         if watch.state.get('memory-feedback-boot') != watch.boot_id:
             watch.state.set('memory-feedback-boot', watch.boot_id)

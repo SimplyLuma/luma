@@ -33,7 +33,7 @@ SOURCE_DESKTOP_ENTRY = "io.luma.Monitor"
 
 class SessionBus:
     def __init__(self) -> None:
-        self.actions: queue.Queue = queue.Queue()
+        self.actions: queue.SimpleQueue = queue.SimpleQueue()
         self.connection = None
         self._started = False
         self._glib = None
@@ -158,8 +158,12 @@ class SessionBus:
         digits = "".join(char for char in result.stdout if char.isdigit())
         return int(digits) if digits else 1
 
+    def wake(self) -> None:
+        """End a wait now. Safe in a signal handler: a SimpleQueue may be entered again."""
+        self.actions.put(None)
+
     def wait(self, timeout: float):
-        """The next answer to a notification, or None after timeout seconds."""
+        """The next answer to a notification, or None after timeout seconds or a wake."""
         try:
             return self.actions.get(timeout=max(0.0, timeout))
         except queue.Empty:

@@ -39,10 +39,15 @@ def journal(event) -> None:
 
 def main() -> int:
     stop = []
-    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
     store = Store()
     detectors = Detectors()
     bus = SessionBus()
+
+    def ended(*_):
+        stop.append(True)
+        bus.wake()
+
+    signal.signal(signal.SIGTERM, ended)
     agents = RunawayAgents(notifier=bus)
     policy = MemoryPolicy(bus)
     attributor = power.Attributor()
@@ -102,7 +107,7 @@ def main() -> int:
         # At least a second, however long the sample took.
         deadline = max(started + interval, time.monotonic() + 1.0)
         while not stop:
-            answer = bus.wait(min(1.0, deadline - time.monotonic()))
+            answer = bus.wait(deadline - time.monotonic())
             if answer is not None:
                 answered = policy.answer(*answer)
                 store.add_events(answered)
