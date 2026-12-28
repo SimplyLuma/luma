@@ -1,0 +1,56 @@
+diff --git a/configs/init.luma.reatoll.input.rc b/configs/init.luma.reatoll.input.rc
+new file mode 100644
+index 0000000..b77c8e7
+--- /dev/null
++++ b/configs/init.luma.reatoll.input.rc
+@@ -0,0 +1,24 @@
++# Reatoll input/touch configuration for the Android container.
++#
++# The host Shell owns the pointer and keyboard via Wayland; Android receives
++# input through the Waydroid host bridge. The reatoll panel is 1080x2400 with
++# a 253x108 top-left camera pill and 93px rounded corners, so touch must be
++# scaled to the full panel and must not be clipped by the cutout (the cutout
++# is avoided via insets, never hidden). These rules set the input device
++# properties and the touch density to match the native panel.
++on boot
++    # Touch/input devices: world read so the container's inputflinger reads them.
++    chmod 0644 /dev/input/event0
++    chmod 0644 /dev/input/event1
++    # Native panel density for the 1080x2400 DSI panel (~440 dpi).
++    setprop ro.sf.lcd_density 440
++    # Report the physical panel size to the input classifier.
++    setprop persist.luma.panel_width 1080
++    setprop persist.luma.panel_height 2400
++    # Touch presentation density follows the host presentation (patch 0004
++    # luma-forced-display-density); do not double-apply a static override.
++    setprop persist.luma.touch_native 1
+diff --git a/configs/luma-reatoll-input.idc b/configs/luma-reatoll-input.idc
+new file mode 100644
+index 0000000..c88d9f8
+--- /dev/null
++++ b/configs/luma-reatoll-input.idc
+@@ -0,0 +1,12 @@
++# Input device configuration for the reatoll touch panel.
++# The panel is 1080x2400; touch coordinates are in native panel pixels.
++touch.deviceType = touchScreen
++touch.screenWidth = 1080
++touch.screenHeight = 2400
++touch.orientationAware = 1
++# Do not hide or clip the camera cutout; content avoids it via DisplayCutout
++# insets. The top-left 253x108 pill and 93px corners stay visible.
++touch.cutoutMode = avoid
+diff --git a/device.mk b/device.mk
+index c33ea23..d44fb34 100644
+--- a/device.mk
++++ b/device.mk
+@@ -73,6 +73,10 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/init.luma.reatoll.firmware.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-firmware.rc
+ 
++# Reatoll input/touch configuration (1080x2400 panel, cutout avoided not hidden).
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/init.luma.reatoll.input.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-input.rc \
++    $(LOCAL_PATH)/configs/luma-reatoll-input.idc:$(TARGET_COPY_OUT_VENDOR)/etc/input/luma-reatoll-input.idc
++
+ # Display
+ PRODUCT_PACKAGES += \
+     android.hardware.graphics.allocator@2.0-impl \

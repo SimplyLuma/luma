@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Disable ADSP remoteproc auto-recovery (s2idle survival workaround, session21)
+# No After= for the target that pulls this unit in: After=multi-user.target
+# plus WantedBy=multi-user.target is an ordering cycle (multi-user.target ->
+# this unit -> multi-user.target) that systemd resolves by deleting one of
+# the two jobs. The flag has to be set BEFORE the DSP hands over instead:
+# recovery=disabled is what keeps the subsystem alive across s2idle, so the
+# oneshot runs in sysinit right after the remoteproc registered
+# (luma-pas-module modprobes qcom_q6v5_pas) and before luma-adsp-start
+# writes "start" to its state.
+After=luma-pas-module.service
+Requires=luma-pas-module.service
+Before=luma-adsp-start.service
+
+[Service]
+Type=oneshot
+# Resolve the ADSP remoteproc BY NAME, never by number: the numbering
+# shifted when the modem got qcom,no-auto-boot (adsp=remoteproc1 now)
+# and the old hardcoded remoteproc2 disabled recovery on the CDSP
+# instead (same fix as luma-audio-bootguard.sh v3.1). $$ escapes to a
+# literal $ passed on to the shell.
+ExecStart=/bin/sh -c 'for r in /sys/class/remoteproc/remoteproc*; do [ "$$(cat "$$r/name" 2>/dev/null)" = "adsp" ] && { echo disabled > "$$r/recovery"; exit 0; }; done; exit 1'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

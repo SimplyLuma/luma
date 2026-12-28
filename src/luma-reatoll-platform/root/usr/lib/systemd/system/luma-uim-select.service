@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma reatoll UIM (SIM) selection
+After=rmtfs.service tqftpserv.service luma-modem-bringup.service
+Requires=luma-modem-bringup.service
+Before=ModemManager.service
+# H4/QRTR remediation: bound restarts so a persistent infrastructure
+# failure (modem unreachable, no card status returned) cannot restart-loop
+# forever. The script's probe loops are bounded with capped backoff and the
+# genuine no-SIM outcome exits 0 (quiescent - Restart=on-failure never
+# restarts a clean exit), so this limit only caps repeated genuine errors.
+StartLimitIntervalSec=900
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-uim-select.sh
+# Bounded-backoff worst case is ~135 s (62 s modem wait + 30 s card wait +
+# provisioning); 240 s leaves headroom so the start timeout itself never
+# becomes the restart trigger.
+TimeoutStartSec=240
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

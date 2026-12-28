@@ -1,0 +1,57 @@
+diff --git a/overlay/luma_reatoll_cutout/res/values/config.xml b/overlay/luma_reatoll_cutout/res/values/config.xml
+new file mode 100644
+index 0000000..d99ea45
+--- /dev/null
++++ b/overlay/luma_reatoll_cutout/res/values/config.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Reatoll (Realme 6 Pro) display-cutout framework overlay.
++     1080x2400 DSI panel: a 253x108 top-left camera pill and three 93x93
++     rounded-corner exclusions (top-right, bottom-left, bottom-right; the
++     top-left corner is subsumed by the pill). Geometry matches the native
++     Shell profile config/mobile/display-geometry/realme-reatoll.json and the
++     derived config/mobile/bars/realme-reatoll.json. The cutout is NOT hidden
++     and NotchBarKiller is NOT used; the status bar and app content avoid
++     these rects through the DisplayCutout API. -->
++<resources>
++    <!-- Main display cutout rect approximation, "left,top,right,bottom" per
++         rect, semicolon-separated, in native panel pixels. -->
++    <string name="config_mainDisplayCutoutRectApproximation" translatable="false">0,0,253,108;987,0,1080,93;0,2307,93,2400;987,2307,1080,2400</string>
++    <!-- Corner radius of the panel, used for rounded-corner insets. -->
++    <dimen name="rounded_corner_radius_top">93px</dimen>
++    <dimen name="rounded_corner_radius_bottom">93px</dimen>
++    <!-- Status-bar content must clear the top-left pill (253px) on the left
++         and the top-right corner (93px) on the right. -->
++    <dimen name="status_bar_padding_start">253px</dimen>
++    <dimen name="status_bar_padding_end">93px</dimen>
++</resources>
+diff --git a/overlay/luma_reatoll_cutout/Android.mk b/overlay/luma_reatoll_cutout/Android.mk
+new file mode 100644
+index 0000000..e00fb56
+--- /dev/null
++++ b/overlay/luma_reatoll_cutout/Android.mk
+@@ -0,0 +1,12 @@
++LOCAL_PATH := $(call my-dir)
++include $(CLEAR_VARS)
++LOCAL_MODULE := luma-reatoll-cutout-overlay
++LOCAL_MODULE_TAGS := optional
++LOCAL_SDK_VERSION := current
++LOCAL_RESOURCE_DIR := $(LOCAL_PATH)/res
++LOCAL_IS_RUNTIME_RESOURCE_OVERLAY := true
++LOCAL_ODM_MODULE := true
++include $(BUILD_RRO_PACKAGE)
+diff --git a/device.mk b/device.mk
+index d44fb34..e55ac45 100644
+--- a/device.mk
++++ b/device.mk
+@@ -77,6 +77,10 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/init.luma.reatoll.input.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-input.rc \
+     $(LOCAL_PATH)/configs/luma-reatoll-input.idc:$(TARGET_COPY_OUT_VENDOR)/etc/input/luma-reatoll-input.idc
+ 
++# Reatoll display-cutout runtime resource overlay (odm).
++PRODUCT_PACKAGES += \
++    luma-reatoll-cutout-overlay
++
+ # Display
+ PRODUCT_PACKAGES += \
+     android.hardware.graphics.allocator@2.0-impl \

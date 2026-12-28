@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Provenance: postmarketOS hexagonrpcd package (hexagonrpcd-sdsp.service),
+# MIT licensed. Imported verbatim from the luma-kitbuild SOURCES directory
+# for the reatoll device repository.
+[Unit]
+Description=Server for FastRPC remote procedure calls from Qualcomm SDSP
+ConditionPathExists=/dev/fastrpc-sdsp
+
+[Service]
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s
+Restart=always
+RestartSec=3
+User=fastrpc
+Group=fastrpc
+
+[Install]
+WantedBy=multi-user.target

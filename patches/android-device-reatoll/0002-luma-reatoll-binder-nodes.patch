@@ -1,0 +1,51 @@
+diff --git a/configs/init.luma.reatoll.binder.rc b/configs/init.luma.reatoll.binder.rc
+new file mode 100644
+index 0000000..e44d8b4
+--- /dev/null
++++ b/configs/init.luma.reatoll.binder.rc
+@@ -0,0 +1,22 @@
++# Reatoll runs a shared kernel with built-in Binder devices
++# (CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"), not binderfs.
++# The host's luma-waydroid-binder-compat.service creates /dev/binder,
++# /dev/hwbinder and /dev/vndbinder mode 0666 before the container starts and
++# repoints waydroid.cfg from the binderfs-era anbox-binder names. Android
++# inside the container must open the built-in names; these ueventd rules keep
++# the nodes at 0666 so the container's system/server can reach them.
++on early-boot
++    chmod 0666 /dev/binder
++    chmod 0666 /dev/hwbinder
++    chmod 0666 /dev/vndbinder
++    chmod 0666 /dev/binder-control
++
++on boot
++    chmod 0666 /dev/binder
++    chmod 0666 /dev/hwbinder
++    chmod 0666 /dev/vndbinder
+diff --git a/configs/ueventd.luma.reatoll.rc b/configs/ueventd.luma.reatoll.rc
+new file mode 100644
+index 0000000..f55e9c5
+--- /dev/null
++++ b/configs/ueventd.luma.reatoll.rc
+@@ -0,0 +1,6 @@
++# Built-in Binder nodes (shared kernel, no binderfs): world read/write so the
++# Waydroid container's services can open them. The host helper owns creation.
++/dev/binder           0666   root       root
++/dev/hwbinder         0666   root       root
++/dev/vndbinder        0666   root       root
++/dev/binder-control   0666   root       root
+diff --git a/device.mk b/device.mk
+index a11ce01..b22df12 100644
+--- a/device.mk
++++ b/device.mk
+@@ -65,6 +65,10 @@ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/luma-bars-propagate.sh:$(TARGET_COPY_OUT_SYSTEM)/bin/luma-bars-propagate \
+     $(LOCAL_PATH)/configs/init.luma.bars.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-bars.rc
+ 
++# Reatoll built-in Binder nodes (shared kernel, no binderfs).
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/init.luma.reatoll.binder.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/luma-reatoll-binder.rc \
++    $(LOCAL_PATH)/configs/ueventd.luma.reatoll.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.d/luma-reatoll.rc
++
+ # Display
+ PRODUCT_PACKAGES += \
+     android.hardware.graphics.allocator@2.0-impl \
