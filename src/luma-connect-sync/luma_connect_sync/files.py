@@ -52,6 +52,7 @@ OLD_WAY_DAYS = 14                       # this device's own clock: how long devi
 DELETED_AT_ONCE = 20
 UNANSWERED_DAYS = 14
 SEEN = "seen:"
+KEY_LATER = "key-later"        # a record while the account's recovery key hasn't been kept by anybody
 FILE_ZONES = {"photos-files": ("photos-files", "photos-library")}       # the zone, and the zones its checkpoints speak of
 
 
@@ -512,10 +513,13 @@ class Files:
         if not view.get("offered", True) and not self._note(label, "closed"):
             # Not yet, for this account: everything is as before, and no time runs. Once begun, this no longer counts.
             return {"closed": False, "offered": False, "state": "open", "left": int(view["readable"]["count"]), "moved": 0, "waiting": []}
+        left = int(view["readable"]["count"])
+        if view["state"] == "open" and left and not self._note(label, "closed") and self._key_later(label):
+            # Turned on with "Later" for the recovery key: what we can open now isn't locked before somebody has kept it.
+            return {"closed": False, "offered": True, "state": "open", "left": left, "moved": 0, "waiting": [], "key": "later"}
         now, first = time.time(), self._note(label, "could_move")
         if first is None or first > now:
             self._keep(label, "could_move", first := now)
-        left = int(view["readable"]["count"])
         closed = bool(self._note(label, "closed")) or view["state"] != "open" or left == 0 or now - first > OLD_WAY_DAYS * DAY
         if closed and not self._note(label, "closed"):
             self._keep(label, "closed", True)
@@ -526,6 +530,19 @@ class Files:
         return {"closed": closed, "offered": True, "state": view["state"], "left": left, "moved": self._note(label, "moved", 0),
                 "waiting": [row.get("name", "") for row in view.get("waiting", [])], "bytes": view.get("bytes", 0), "quota": view.get("quota", 0)}
 
+    def _key_later(self, label: str) -> bool:
+        """Whether nobody has kept the account's recovery key yet. The device that turned Sync on knows it
+        (``recovery_later``); a record says it to the others and goes with the answer."""
+        if self.engine.zone(label, create=False):
+            self.engine.fetch(label)
+        version, there = self.engine.get(label, KEY_LATER)
+        mine, saved = self.local.get("recovery_later"), self.local.get("recovery_saved_at")
+        if mine and not saved and not version:
+            self._save(label, KEY_LATER, there := {"v": 1, "device": self.hub.device})
+        elif there and saved:
+            self._save(label, KEY_LATER, there := None)
+        return bool(there)
+
     def move(self, label: str, paths: dict[str, str], deleted: set[str], seconds: float = 100, now: bool = False) -> dict:
         """One round of the move. ``paths``: originals on this device; ``deleted``: what the person deleted. ``now``:
         they asked not to wait for the other devices."""
@@ -535,7 +552,7 @@ class Files:
         if state["state"] == "open":
             if not state["offered"]:
                 return state
-            if not (now or state["closed"] or not state["waiting"]):
+            if state.get("key") or not (now or state["closed"] or not state["waiting"]):
                 return state
             self._zone(label)
             self.hub.post("photos/start", {})

@@ -502,6 +502,18 @@ class MoveTests(FilesBase):
         self.hub()["photo_state"]["offered"] = False
         self.assertTrue(self.fa.move_state(ZONE)["closed"], "and never back")
 
+    def test_waits_until_somebody_has_kept_the_recovery_key(self) -> None:
+        self.readable(1)
+        self.hub()["photo_state"] = {"state": "open", "ready": set(), "old": set()}
+        self.a.engine.local.put("recovery_later", True)
+        self.assertEqual(self.fa.move(ZONE, {}, set(), now=True)["key"], "later")
+        self.assertIsNone(self.fa._note(ZONE, "could_move"), "no time runs")
+        fb = self.second()
+        self.assertEqual(fb.move(ZONE, {}, set(), now=True)["key"], "later", "the other device knows it too")
+        self.b.engine.local.put("recovery_saved_at", 1)
+        self.assertEqual(self.finish(fb)["state"], "sealed", "kept on any of them")
+        self.assertFalse(self.fa._key_later(ZONE))
+
     def test_a_hub_from_before_changes_nothing(self) -> None:
         with mock.patch.object(self.a.hub, "get", side_effect=HubError(404, "no")):
             state = self.fa.move_state(ZONE)
