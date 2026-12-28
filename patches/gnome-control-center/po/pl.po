@@ -5981,3 +5981,7 @@ msgstr "Nie dodano tego konta. Spróbuj ponownie."
 #: panels/network/connection-editor/net-connection-editor.c:456
 msgid "Couldn’t open this connection’s settings"
 msgstr "Nie otwarto ustawień tego połączenia"
+
+#: shell/cc-luma-view-app-permissions.c:208
+msgid "Drives"
+msgstr "Dyski"

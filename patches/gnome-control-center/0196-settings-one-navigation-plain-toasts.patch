@@ -51,9 +51,9 @@ page didn't.
  shell/cc-luma-view.h                             |   5 +-
  shell/cc-luma-window.c                           |  52 +++++-
  shell/meson.build                                |   3 +-
- shell/test-luma-view.c                           |   5 +
+ shell/test-luma-view.c                           |   8 +-
  shell/test-luma-window.c                         | 136 +++++++++++++++
- 31 files changed, 661 insertions(+), 119 deletions(-)
+ 31 files changed, 663 insertions(+), 120 deletions(-)
 
 diff --git a/panels/network/connection-editor/net-connection-editor.c b/panels/network/connection-editor/net-connection-editor.c
 index 3ec0c89..971980e 100644
@@ -1468,23 +1468,26 @@ index d235f1a..f43389f 100644
  fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'cc-luma-screen-touch.c']
  fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
 diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
-index 5c65bc5..2763df4 100644
+index 5c65bc5..1699845 100644
 --- a/shell/test-luma-view.c
 +++ b/shell/test-luma-view.c
-@@ -1220,6 +1220,11 @@ static void live_search_folders (void)
+@@ -1220,7 +1220,13 @@ static void live_search_folders (void)
    const char *external[] = { "/tmp/keep", "/tmp/external.edit", NULL };
    g_assert_true (g_settings_set_strv (settings, "index-recursive-directories", external)); drain ();
    g_assert_nonnull (find_name (view, "cf-sl-file:///tmp/external.edit"));
+-  g_assert_null (cc_luma_view_get_error (view)); g_object_unref (view); wait_ms (100);
++  g_assert_null (cc_luma_view_get_error (view)); /* (the Shelf's picture has no sample file here) */
 +  /* The index is this page's, not the view's: another page opens, and coming back is allowed too. */
 +  g_assert_true (cc_luma_view_go (view, "shelf")); drain ();
 +  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "shelf");
 +  g_assert_true (cc_luma_view_go (view, "search-places")); drain ();
 +  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "search-places");
-   g_assert_null (cc_luma_view_get_error (view)); g_object_unref (view); wait_ms (100);
++  g_object_unref (view); wait_ms (100);
    g_autoptr (GDir) backups = g_dir_open (dir, 0, NULL); const char *name; guint count = 0;
    while ((name = g_dir_read_name (backups))) { g_autofree char *p = g_build_filename (dir, name, NULL); g_assert_cmpint (g_remove (p), ==, 0); count++; }
+   g_assert_cmpuint (count, ==, 2); g_assert_cmpint (g_rmdir (dir), ==, 0);
 diff --git a/shell/test-luma-window.c b/shell/test-luma-window.c
-index 41d41d5..42ac957 100644
+index 41d41d5..3f112b0 100644
 --- a/shell/test-luma-window.c
 +++ b/shell/test-luma-window.c
 @@ -5,6 +5,7 @@
@@ -1543,7 +1546,7 @@ index 41d41d5..42ac957 100644
 +  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "a");
 +
 +  /* The page asked for is shown, and the search is over. */
-+  const char * const asked[] = { "shelf", "sound", "wifi" };
++  const char * const asked[] = { "shelf", "datetime", "wifi" };
 +  for (guint i = 0; i < G_N_ELEMENTS (asked); i++)
 +    {
 +      pick (window, asked[i]);
@@ -1554,9 +1557,9 @@ index 41d41d5..42ac957 100644
 +      type (entry, "a");
 +      if (i % 2) wait_ms (600); /* or gone before the typing pause is over */
 +    }
-+  pick (window, "power");
++  pick (window, "about");
 +  wait_ms (600);
-+  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "power");
++  g_assert_cmpstr (cc_luma_view_get_page (view), ==, "about");
 +  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "");
 +
 +  /* Emptied by hand: what was behind the results is back, also when that was a panel. */

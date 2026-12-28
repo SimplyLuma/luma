@@ -1854,6 +1854,11 @@ msgstr ""
 msgid "Invalid sound setting"
 msgstr ""
 
+#. A folder an app may read, in Settings, Apps: the place removable drives are in.
+#: shell/cc-luma-view-app-permissions.c:208
+msgid "Drives"
+msgstr ""
+
 #: shell/cc-luma-view-app-permissions.c:19
 msgid "Everything in your home folder, never keys or passwords"
 msgstr ""
