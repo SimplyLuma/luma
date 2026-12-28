@@ -391,12 +391,46 @@ class LeafApplication(Adw.Application):
             if book.remote_url:
                 self._stream(book, listen)
             else:
-                self.window.library_view.queue_render()
+                self._offer_to_find(book)
             return False
         self.window.reader.open(book, listen=listen)
         self.window.show_page(book.short_title)
         self.sync_actions()
         return False
+
+    def _offer_to_find(self, book) -> None:
+        """A book whose file is not where it was: say so, and let the person show where it is."""
+        dialog = Adw.AlertDialog(heading=f"“{book.short_title}” isn’t where it was",
+                                 body="If it’s on a drive, plug the drive in. If you moved it, find it here: "
+                                      "your place, highlights and notes stay.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("find", "Find It…")
+        dialog.set_response_appearance("find", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("find")
+        dialog.connect("response", lambda _dialog, response: response == "find" and self._find(book))
+        dialog.present(self.window)
+
+    def _find(self, book) -> None:
+        dialog = Gtk.FileDialog(title=f"Find “{book.short_title}”")
+        selection = Gtk.FileFilter(name="EPUB books")
+        selection.add_pattern("*.epub")
+        dialog.set_default_filter(selection)
+
+        def chosen(_dialog, result) -> None:
+            try:
+                path = dialog.open_finish(result).get_path()
+            except GLib.Error:
+                return
+
+            def work():
+                found = path is not None and importer.find(Library(self.library.path), book.id, Path(path))
+                GLib.idle_add(self._scanned)
+                GLib.idle_add(*((self.open_book, book.id, False) if found else
+                                (self._toast, f"That file isn’t “{book.short_title}”")))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        dialog.open(self.window, None, chosen)
 
     # libraries on a server
     def _stream(self, book, listen: bool) -> None:
@@ -424,7 +458,7 @@ class LeafApplication(Adw.Application):
 
         def work():
             try:
-                opds.keep(Library(self.library.path), book_id, importer.default_folder())
+                opds.keep(Library(self.library.path), book_id, importer.keep_folder())
                 GLib.idle_add(self._toast, f"“{book.short_title}” is on this device")
             except (opds.SourceError, OSError) as error:
                 GLib.idle_add(self._toast, str(error))

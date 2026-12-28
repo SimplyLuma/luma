@@ -145,7 +145,12 @@
         "x86_64": "accba71c648e4d23c2b3c57e666f2a98fe5417a2363f7c945ea7246f0b475cc9"
       },
       "source_sha256": "02e1fc75c801ea194a3dd8c649f3ccc5e08a1d104833e3fc80618ea6ea992607",
-      "version": "0.1.1"
+      "version": "0.1.1",
+      "pending": {
+        "reason": "Find a moved book, and kept books stay; the installed app works unchanged; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "ab07a129b8b21f68835c1421ff34397b888aef703de127de38253ffada0c0ea3"
+      }
     },
     "org.projectluma.Messages": {
       "commits": {
@@ -239,7 +244,12 @@
         "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
       },
       "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
-      "version": "0.1.5"
+      "version": "0.1.5",
+      "pending": {
+        "reason": "Leaf's book code it shares changed; Viewer does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "88be6369437c160a2a3a7078b3c924938146706d84674fbf6a2956fa33c406b8"
+      }
     },
     "org.projectluma.VoiceMemos": {
       "commits": {

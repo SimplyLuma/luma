@@ -306,10 +306,10 @@ class Library:
                 (id, title, json.dumps(authors), language, identifier, path, source, remote_url, cover, stats, time.time()))
         self._changed("books", id)
 
-    def mark_missing(self, book_ids: set[str]) -> None:
+    def mark_missing(self, book_ids: set[str], missing: bool = True) -> None:
         with self.db:
             for book_id in book_ids:
-                self.db.execute("UPDATE books SET missing=1 WHERE id=?", (book_id,))
+                self.db.execute("UPDATE books SET missing=? WHERE id=?", (int(missing), book_id))
         if book_ids:
             self._changed("books")
 
