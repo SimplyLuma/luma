@@ -157,7 +157,7 @@ def resolve_record(application_id):
                 raise ValueError('Not the system-owned launcher')
             package = layered_apps.identity(application_id)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            return _system_record(application_id, desktop, name)
+            return _system_record(application_id, desktop, name, unplaced=not layered_apps.from_image(filename))
         record = {'application_id': safe_id('layered-rpm-' + package), 'format': 'rpm',
                   'package_name': package, 'name': name, 'external_layered': True,
                   'sha256': layered_apps.receipt_id(application_id, package)}
@@ -169,10 +169,12 @@ def resolve_record(application_id):
     return record
 
 
-def _system_record(application_id, desktop, name):
-    """A display-only record for an app Luma itself provides. It is never written."""
+def _system_record(application_id, desktop, name, *, unplaced=False):
+    """A display-only record for an app Luma itself provides, or for a launcher nobody can place
+    (``unplaced``): somebody's own .desktop file, for one. It is never written."""
     record = {"application_id": application_id[:-len(".desktop")], "format": "system",
               "desktop_id": application_id, "name": name}
+    if unplaced: record["unplaced"] = True
     icon = desktop.get_icon()
     if icon: record["icon"] = icon.to_string()
     return record
@@ -238,10 +240,12 @@ def installed_report(application_id):
     record["removable"] = removable
     details = {"Metadata source": "Luma's installed application record",
                "Application ID": str(record["application_id"]),
-               "Owner": "Luma" if record.get("format") == "system" else str(record.get("format", "Unknown"))}
+               "Owner": "Not known" if record.get("unplaced") else
+                        "Luma" if record.get("format") == "system" else str(record.get("format", "Unknown"))}
     kind = str(record.get("format", ""))
     if not removable:
-        details["Removal"] = "Part of Luma; it can’t be uninstalled"
+        details["Removal"] = ("Not possible from here" if record.get("unplaced") else
+                              "Part of Luma; it can’t be uninstalled")
     elif kind == "flatpak":
         result = manager._run(["flatpak", "info", "--"+str(record.get("installation", "user")), "--show-metadata", str(record["flatpak_id"])])
         from .facts import flatpak_metadata

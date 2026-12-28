@@ -63,11 +63,18 @@ def is_removable(record) -> bool:
     return bool(record) and record.get("format") != "system" and not is_essential(record)
 
 
+def kept_reason(record, name) -> str:
+    """Why an application that Valet doesn't remove stays."""
+    if (record or {}).get("unplaced"):
+        return "Luma can’t tell where this app came from."
+    return f"{name} is part of Luma and can’t be uninstalled."
+
+
 def refuse_protected(record) -> None:
     """The last check before anything is removed; the window is not trusted to have made it."""
     name = str((record or {}).get("name") or "This application")
     if not is_removable(record):
-        raise InstallerError(f"{name} is part of Luma and can’t be uninstalled.")
+        raise InstallerError(kept_reason(record, name))
 
 
 def display_name(identity, record=None) -> str:
@@ -102,8 +109,7 @@ def removal_view(record, name, keep=True, notice="") -> RemovalView:
     that the application is open and will close (running_app).
     """
     if not is_removable(record):
-        return RemovalView("Close", f"{name} is part of Luma and can’t be uninstalled.",
-                           False, True, False, True)
+        return RemovalView("Close", kept_reason(record, name), False, True, False, True)
     if record.get('external_layered'):
         return RemovalView('Uninstall', 'Personal settings and files will be retained.',
                            False, True, True, False)
