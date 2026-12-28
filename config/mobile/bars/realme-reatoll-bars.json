@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "source": "config/mobile/display-geometry/realme-reatoll.json",
+  "connector": "DSI-1",
+  "nativeWidth": 1080,
+  "nativeHeight": 2400,
+  "cutouts": [
+    {"x": 0, "y": 0, "width": 253, "height": 108},
+    {"x": 987, "y": 0, "width": 93, "height": 93},
+    {"x": 0, "y": 2307, "width": 93, "height": 93},
+    {"x": 987, "y": 2307, "width": 93, "height": 93}
+  ],
+  "safeTop": 108,
+  "safeBottom": 93,
+  "safeInsets": {"top": 108, "bottom": 93, "left": 253, "right": 93},
+  "statusBarInsets": {"left": 253, "right": 93},
+  "provenance": "Derived from the native Shell display-geometry profile (253x108 top-left camera pill + three 93x93 corner exclusions on the 1080x2400 panel) by scripts/mobile/build-reatoll-bars.py. safeTop/safeBottom match the runtime bars.json fields the Shell publishes (presentation.js _publishBars) and engine.py reads to set persist.luma.status_bar_px/nav_bar_px. safeInsets are the conservative per-edge clearances; statusBarInsets are the left/right status-bar clearances. The cutout is NOT hidden and NotchBarKiller is NOT used."
+}

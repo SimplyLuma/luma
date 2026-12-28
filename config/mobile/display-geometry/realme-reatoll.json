@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "connector": "DSI-1",
+  "nativeWidth": 1080,
+  "nativeHeight": 2400,
+  "cutouts": [
+    {"x": 0, "y": 0, "width": 253, "height": 108},
+    {"x": 987, "y": 0, "width": 93, "height": 93},
+    {"x": 0, "y": 2307, "width": 93, "height": 93},
+    {"x": 987, "y": 2307, "width": 93, "height": 93}
+  ],
+  "provenance": "APPROVED VALUES; TARGET QUALIFICATION PENDING. Geometry retained for Beta 1.0 from Davide's 2026-12-20 report that the same 253x108 top-left pill and 93x93 corner exclusions were tested and looked correct on Nura. This is user-reported Nura validation, not a measurement or qualification on the target Realme 6 Pro (RMX2061/reatoll). DSI-1 1080x2400, the top-left 253x108 camera pill and 93x93 corners are approved for this source freeze; any value change needs new approval. Target-Realme rendering and safe-area behavior must still pass in all four rotations before Beta 1.0 acceptance."
+}

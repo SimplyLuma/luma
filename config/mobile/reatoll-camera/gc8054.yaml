@@ -1,0 +1,26 @@
+# libcamera Simple-pipeline tuning for the Realme 6 Pro (reatoll) gc8054.
+#
+# Front Ultrawide 8MP (GalaxyCore). Values originate from the validated nura (mainline) baseline
+# (kernel-pack/libcamera/tuning, factory CamX chromatix provenance):
+# black level measured 64 at 10-bit = 4096 at the 16-bit tuning scale;
+# CCM is the shared neutral single-CT matrix (ct 6500, +20 percent
+# saturation, Rec.709 luminance preserved) approved on the nura port.
+# The distro simple IPA (0.7.2) reads BlackLevel and Ccm only; the AWB
+# stays grey-world until the isolated reatoll libcamera runtime (FP6
+# model) brings the whitePoints locus and the software-ISP autofocus.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1.1575, -0.1430, -0.0144,
+                -0.0425,  1.0570, -0.0144,
+                -0.0425, -0.1430,  1.1856 ]
+  - Adjust:
+  - Agc:
+...
