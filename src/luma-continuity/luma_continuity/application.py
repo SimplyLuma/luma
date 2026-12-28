@@ -1343,6 +1343,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         def go_on(what):
             # Keys come with Sync's own setup: it shows the recovery key and asks for its words.
             if what in ('lock','sync'):self._ov_settings('sync')
+            elif what=='key':self._ov_settings('recovery')
             elif what=='now':tell('lock')
         if not ask:
             go_on(act);return None

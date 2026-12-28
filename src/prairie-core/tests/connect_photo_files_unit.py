@@ -226,6 +226,18 @@ class PhotoFiles(unittest.TestCase):
         self.a.sync(), self.a.sync()
         self.assertEqual(self.http.hub["photo_state"]["state"], "sealed")
 
+    def test_waits_for_the_recovery_key(self):
+        self.begin(range(2), readable=(7,))
+        local = self.a.files.sync.engine.local
+        local.put("recovery_later", True)
+        self.a.sync(), self.a.sync()
+        self.assertEqual((len(self.http.hub["photos"]), self.http.hub["photo_state"]["state"]), (3, "open"), "as before")
+        self.assertEqual(cpf.notice(self.a.shown(), "computer")["act"]["id"], "key")
+        local.put("recovery_saved_at", 1)
+        self.a.sync(), self.a.sync()
+        self.assertEqual(self.http.hub["photo_state"]["state"], "sealed")
+        self.assertEqual(cpf.notice(self.a.shown(), "computer"), {})
+
     def test_deleted_restored_emptied(self):
         self.begin(range(4))
         self.rounds(2)
@@ -359,7 +371,8 @@ class Words(unittest.TestCase):
         self.assertEqual(said, {"text": "Locking your photos: 412 of 2,000. You can keep using them."})
         for shown in ({"full": 1}, {"server_full": True}, {"no_room": 2}, {"clock": 3}, {"incomplete": "older"}, {"to_send": 1}, {"to_get": 5},
                       {"others": ["Kitchen"]}, {"others": ["Kitchen", "Phone", "Den"]}, {"too_big": 1}, {"trash": 30}, {"delete": 1},
-                      {"waits": "off"}, {"waits": "not-member"}, {"question": "lock"}, {"question": "lock", "waits": "keys"}):
+                      {"waits": "off"}, {"waits": "not-member"}, {"question": "lock"}, {"question": "lock", "waits": "keys"},
+                      {"question": "key"}):
             text = cpf.notice(shown, "phone")["text"]
             self.assertTrue(text.endswith("."), text)
             self.assertNotIn("{", text)

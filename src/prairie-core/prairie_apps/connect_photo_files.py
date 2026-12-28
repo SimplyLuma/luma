@@ -424,6 +424,8 @@ class _Round:
         elif after["state"] == "moving":
             self.shown["moving"] = [int(after.get("moved", 0)), int(after.get("moved", 0)) + int(after.get("left", 0))]
             self.shown["more"] = self.shown.get("more") or not after.get("elsewhere")
+        elif after.get("key") == "later":
+            self.shown["question"] = "key"
         elif after.get("waiting"):
             self.shown["others"] = list(after["waiting"])[:20]
 
@@ -520,6 +522,9 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
         text = ("Photos stay on this " + device + " until they’re locked." if shown.get("waits") else
                 "Your photos on Luma’s server aren’t locked. Luma could open them.")
         return {"text": text, "act": {"id": "lock", "label": "Lock Photos"}, **({} if asked == "not-now" else {"ask": ask})}
+    if shown.get("question") == "key":
+        return {"text": "Luma could still open your photos on its server. They’re locked as soon as you’ve kept your recovery key.",
+                "act": {"id": "key", "label": "Recovery Key"}}
     if moving := shown.get("moving"):
         return {"text": f"Locking your photos: {moving[0]:,} of {moving[1]:,}. You can keep using them."}
     if number := shown.get("full"):
