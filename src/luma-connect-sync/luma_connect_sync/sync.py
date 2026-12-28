@@ -116,6 +116,7 @@ def recovery_notice(replaced: dict) -> dict:
     return {"reason": "new_recovery_key", "at": replaced.get("at"), "why": why,
             "detail": detail + "Write down the new one; the old words no longer work."}
 
+
 # How old the Hub's device list may be when something asks for it (Sync.devices).
 DEVICES_MAX_AGE = 300.0
 
@@ -460,7 +461,7 @@ class Sync:
             if self.account.activated():
                 self._count_held()
             return self.last
-        if not self.account.activated():
+        if not self.account.activated() and not (only_app is None and self._come_back()):
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
@@ -704,6 +705,21 @@ class Sync:
     @staticmethod
     def _refused(last: dict) -> str:
         return str(last.get("refused") or (last.get("code") if last.get("code") in ("not_enabled", "not_enrolled") else ""))
+
+    def _come_back(self) -> bool:
+        """Sync goes on by itself for an account that had it on this computer before it signed out (account.come_back)."""
+        def before(device: str) -> dict | None:
+            path = state_directory(device) / "state.sqlite"
+            if not path.is_file():
+                return None
+            local = LocalState(path)
+            return {key: value for key in ("last", "settings", "earlier_here") if (value := local.get(key)) is not None}
+        try:
+            with self.exclusive():
+                return self.account.come_back(before)
+        except (HubError, KeystoreError) as error:
+            log.info("Sync will look again whether it was on here before: %s", error)
+            return False
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
@@ -1358,7 +1374,7 @@ class Sync:
         usage = hub.get("usage") or {}
         state = last.get("state", "syncing")
         attention = None
-        replaced = self.local.get("recovery_replaced")
+        replaced, due = self.local.get("recovery_replaced"), self.account.recovery_due()
         if state == "revoked":
             attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
@@ -1388,7 +1404,8 @@ class Sync:
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
                 "device_name": self.hub.registration.name,
-                "recovery": {"saved_at": self.local.get("recovery_saved_at")},
+                # due: a device that is gone knew the recovery key ("removed" here by the person, or "left"). It still works.
+                "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
                 **_whose(getattr(self, "owners", None)),

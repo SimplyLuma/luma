@@ -722,3 +722,12 @@ recycles its rows, and a search moved rows it found out of that list, which
 kept using them after they were freed (a crash, or gaps in Apps). In a search
 the page has plain rows for the apps that match, so apps the list had no row
 for yet are found too.
+
+`0199-settings-new-recovery-key-counts-once-saved.patch`: Replace… and removing
+a device that knew the recovery key show new words first; Done makes them the
+key (`AcknowledgeRecoveryKey`), Later leaves the old one. Goes with the
+luma-connect-sync that keeps the recovery key until then.
+
+`0200-settings-sync-switches-for-networks-and-passwords.patch`: switches for
+Wi-Fi networks and app passwords on the Sync page (`SetCategory`), and a row to
+the Dash page, which has the Dash's own switch and its question.

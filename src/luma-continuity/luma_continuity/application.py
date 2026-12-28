@@ -1262,10 +1262,12 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         self.cloud_sync.set_profile(changes,finished)
 
     def _confirm_sign_out_here(self):
+        from .connect_overview import last_device_note
+        last=tv_words(last_device_note((self.ov or {}).get('state')))
         dialog=Adw.AlertDialog(heading=tv_words('Sign out of Luma on this computer?'),
             body=tv_words('This computer stops syncing, and phone messages and calls stop coming here. '
                   'Everything on it stays, and your Luma calendar events are copied into Personal first. '
-                  'Your other devices keep everything too.'))
+                  'Your other devices keep everything too.')+(f'\n\n{last}' if last else ''))
         dialog.add_response('cancel','Cancel');dialog.add_response('signout','Sign Out')
         dialog.set_response_appearance('signout',Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response('cancel');dialog.set_close_response('cancel')

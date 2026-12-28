@@ -39,6 +39,13 @@ class OverviewWords(unittest.TestCase):
         self.assertEqual((hero["title"], hero["line"]), ("2 things need a look", "Everything else is up to date · synced 2 min ago"))
         self.assertEqual(V.hero({"state": "up_to_date", "last_sync": NOW - 120}, {}, 0, NOW)["title"], "Up to date")
 
+    def test_signing_out_of_the_last_device(self):
+        note = V.last_device_note
+        self.assertEqual(note(None), "")
+        self.assertEqual(note({"member": True, "devices": 2, "recovery": {"due": None}}), "")
+        self.assertIn("Sync goes on", note({"member": True, "devices": 1, "recovery": {"due": None}}))
+        self.assertNotIn("goes on", note({"member": True, "devices": 1, "recovery": {}}))
+
     def test_category_lines(self):
         self.assertEqual(V.category_line(NOTES, DEVICES, NOW), ("Synced 2 min ago · 32 notes", ""))
         self.assertEqual(V.category_line(WALLPAPER, DEVICES, NOW)[0], "Synced 2 min ago · laptop-two keeps its own")

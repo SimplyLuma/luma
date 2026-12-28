@@ -191,6 +191,18 @@ def category_line(row: dict, devices: list[dict], now: float | None = None) -> t
     return " · ".join(parts), tone
 
 
+def last_device_note(state: dict | None) -> str:
+    """What signing out means for synced data when no other device has it; "" when one does, or Sync is off."""
+    state = state or {}
+    if not state.get("member") or state.get("devices") != 1:
+        return ""
+    recovery = state.get("recovery") or {}
+    if "due" in recovery:           # luma-connect-sync that comes back by itself on the same computer
+        return ("This is the only device that can open your synced data. Sign in here with the same account and Sync goes on. "
+                "On any other device, you’ll need your recovery key.")
+    return "This is the only device that can open your synced data. To open it again after you sign in, you’ll need your recovery key."
+
+
 def groups(categories: list[dict]) -> list[tuple[str, list[dict]]]:
     out: list[tuple[str, list[dict]]] = []
     for row in categories:
