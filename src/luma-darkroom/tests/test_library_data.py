@@ -38,6 +38,22 @@ class LibraryFixtureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_fixture(fixture)
 
+    def test_pictures_folder_by_the_name_it_has(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            for name in ("Photos", "Pictures", "config"):
+                (home / name).mkdir()
+            (home / "Photos/shore.jpg").write_bytes(b"sample")
+            (home / "Pictures/other.jpg").write_bytes(b"sample")
+            env = {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "config")}
+            metadata = MetadataStore(home / "edits.json")
+            self.assertEqual([p.name for p in load_real_library(metadata, env).photos], ["other"])
+            dirs = home / "config/user-dirs.dirs"
+            dirs.write_text('XDG_MUSIC_DIR="$HOME/Music"\nXDG_PICTURES_DIR="$HOME/Photos"\n')
+            self.assertEqual([p.name for p in load_real_library(metadata, env).photos], ["shore"])
+            dirs.write_text('XDG_PICTURES_DIR="$HOME/"\n')
+            self.assertEqual([p.name for p in load_real_library(metadata, env).photos], ["other"])
+
     def test_real_library_reads_photos_database_without_writing_it(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

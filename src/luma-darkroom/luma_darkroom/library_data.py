@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 from typing import Mapping
@@ -134,6 +135,23 @@ def _date_parts(value: str | None) -> tuple[str, str]:
     return moment.strftime("%b %-d"), moment.strftime("%-I:%M %p")
 
 
+def pictures_folder(env: Mapping[str, str]) -> Path:
+    """The person's Pictures folder, by the name it has: on Luma it is ~/Photos."""
+    home = Path(env.get("HOME", str(Path.home())))
+    if env.get("XDG_PICTURES_DIR"):
+        return Path(env["XDG_PICTURES_DIR"])
+    try:
+        text = (Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    found = re.search(r'^XDG_PICTURES_DIR="(.+)"\s*$', text, re.MULTILINE)
+    if found:
+        folder = Path(found[1].replace("$HOME", str(home), 1))
+        if folder.is_absolute() and folder != home:
+            return folder
+    return home / "Pictures"
+
+
 def load_real_library(metadata: MetadataStore, environment: Mapping[str, str] | None = None) -> LibrarySnapshot:
     """Read Photos' library through SQLite mode=ro; fall back to Pictures files.
 
@@ -190,7 +208,7 @@ def load_real_library(metadata: MetadataStore, environment: Mapping[str, str] | 
                    LEFT JOIN album_assets aa ON aa.album_id = a.id
                    GROUP BY a.id ORDER BY a.name COLLATE NOCASE""")]
     else:
-        pictures = Path(env.get("XDG_PICTURES_DIR") or Path(env.get("HOME", str(Path.home()))) / "Pictures")
+        pictures = pictures_folder(env)
         if pictures.is_dir():
             for path in sorted(pictures.iterdir(), key=lambda item: item.stat().st_mtime if item.is_file() else 0,
                                reverse=True):
