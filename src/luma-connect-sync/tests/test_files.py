@@ -376,6 +376,14 @@ class LyingHubTests(FilesBase):
         self.fa.answer_joins()
         self.assertTrue(fb.listing(ZONE, -1)["complete"]["ok"])
 
+    def test_after_a_restart_no_app_asked_for_the_other_zone_yet(self) -> None:
+        self.store(self.fa, *self.photo())
+        self.a.engine.put("photos-library", "p:1", {"v": 1})
+        fb = self.second()
+        self.fa.answer_joins()
+        with mock.patch.object(files_module.device_data, "RECORD_ZONES", {ZONE}):
+            self.assertTrue(self.files(self.b).listing(ZONE, -1)["complete"]["ok"])
+
     def test_a_new_device_told_nothing(self) -> None:
         other, _photos = self.newcomer(back=False, answer=False)
         self.assertEqual(other.complete(ZONE), {"ok": False, "why": "waiting"})
