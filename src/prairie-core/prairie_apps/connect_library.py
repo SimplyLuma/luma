@@ -76,7 +76,7 @@ TRACES = {
     "calls": ("calls|sent", "calls|store"),
 }
 # What the next registration of the same account goes on from; the rest belongs to one registration.
-CARRIED = ("account-id", "photos-withheld", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
+CARRIED = ("account-id", "photos-withheld", "photos-closed", "photos-asked", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
                                                   if suffix.startswith("collection|")), "dav-withheld")
 
 NOUNS = {

@@ -1033,7 +1033,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
                  enabled: dict[str, bool], libraries) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
-    from .connect_photos import PhotoSyncError, sync_photos
+    from .connect_photo_files import sync as sync_photos
+    from .connect_photo_library import PhotoLibrarySyncError
+    from .connect_photos import PhotoSyncError
     try:
         revision = (_event_revision(http.get_json(f"{address}/api/hub/sync/events?after=0&wait=0",
                                                  token=identity.token))
@@ -1091,7 +1093,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         environment=environment, remote_changed=remote_changed)))
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
-        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
+        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force,
+        signed_in=lambda: getattr(load_identity(environment), "device_id", "") == identity.device_id,
+        save=lambda: _save_state(state, environment))))
     services = [SERVICE_OF.get(label, label) for label, _task in tasks]
     finished: list[str] = []
     for label, task in tasks:
@@ -1111,7 +1115,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             _note_backoff(state, scope, error, environment)
             complete = False
             problems.append(ConnectError(f"The hub refused {label}: {error}"))
-        except (ConnectError, PhotoSyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
+        except (ConnectError, PhotoSyncError, PhotoLibrarySyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
             complete = False
             problems.append(ConnectError(f"{label}: {error}"))
         except Exception as error:  # one service failing must not stop the others
@@ -1149,6 +1153,7 @@ def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotoni
 def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sleep=wake_aware_sleep,
           rounds: int | None = None) -> int:
     """Wait on the hub for account changes and sync as soon as one lands."""
+    from .connect_photo_files import goes_on as photos_go_on
     from .connect_services import enabled_services
     stream = sys.stdout if out is None else out
     http = http or HubClient()
@@ -1194,7 +1199,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 seen = _seen_revision(now, scope)
                 after = max(after, revision if collaboration_only or not isinstance(seen, int) else seen)
                 if not collaboration_only:
-                    retry_pending = more = bool(now.get(f"{scope}|photos-more")) and enabled_services(
+                    retry_pending = more = photos_go_on(now, scope) and enabled_services(
                         connect_data_directory(environment)).get("photos", False)
             delay = 5.0
         except AuthorisationError:

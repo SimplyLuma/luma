@@ -20,6 +20,10 @@ Safety rules:
   MAX_DOWNLOAD_BYTES_PER_ROUND bytes; the rest follows.
 - A photo keeps the time it was taken: the account's time for one that
   arrived (its file gets that time), else EXIF, else the file's time.
+- A photo another device deleted (``skip``, connect_photo_library.py) is not
+  downloaded.
+- Once an account's photos are locked nothing goes this way any more: the Hub
+  refuses it, and connect_photo_files.py never asks for it again.
 - A photo kept back (``photos-withheld`` in the sync state, connect_adopt.py) is
   never sent, as long as the account doesn't have it.
 """
@@ -182,7 +186,7 @@ def _mtime_taken(mtime: float) -> str:
 
 
 def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None, *, whole: bool = False,
-         until: float | None = None) -> tuple[list[dict], dict[str, list]]:
+         until: float | None = None, largest: int = MAX_PHOTO_BYTES, too_big: list | None = None) -> tuple[list[dict], dict[str, list]]:
     """Manifest items for every photo under ``root``, and the refreshed hash cache.
 
     A photo's time is the one the account already has for it (a photo that
@@ -203,7 +207,9 @@ def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None
             if whole:
                 raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
             continue
-        if not 0 < stat.st_size <= MAX_PHOTO_BYTES:
+        if not 0 < stat.st_size <= largest:
+            if stat.st_size and too_big is not None:
+                too_big.append(str(path))
             continue
         key = str(path)
         cached = cache.get(key)
@@ -332,6 +338,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         gone = held - local
         trashed = trashed_paths(environment)
         explained = {entry[2] for path, entry in previous.items() if entry[2] in gone and path in trashed}
+        # In Photos' own Recently Deleted (its Flatpak's Trash), as connect_photo_library.py read it.
+        explained |= gone & set(record.get("skip", []))
         unexplained = len(gone - explained)
         if mass_drop(len(held), len(held) - unexplained) and not accept_drop:
             raise PhotoSyncError(refusal("photos", unexplained, len(held), "without going to the Trash"))
@@ -362,6 +370,7 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
             http.put_file(f"{address}/api/hub/sync/photos/blob/{sha}", path, by_sha[sha]["size"], token=token)
             uploaded += 1
         record["pending"] = False
+    deleted = set(record.get("skip", []))
     # Everything this device has ever held, not only what it downloaded.
     downloaded_before |= local
     more = False
@@ -370,7 +379,7 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         budget = MAX_DOWNLOAD_BYTES_PER_ROUND
         for item in listing:
             sha = str(item.get("sha256", ""))
-            if sha in local or sha in downloaded_before or sha in withheld or len(sha) != 64:
+            if sha in local or sha in downloaded_before or sha in deleted or sha in withheld or len(sha) != 64:
                 continue
             size = int(item.get("size", 0) or 0)
             if downloaded >= MAX_DOWNLOADS_PER_ROUND or (downloaded and size > budget):
