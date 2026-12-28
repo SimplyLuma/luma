@@ -5985,3 +5985,363 @@ msgstr "Nie otwarto ustawień tego połączenia"
 #: shell/cc-luma-view-app-permissions.c:208
 msgid "Drives"
 msgstr "Dyski"
+
+#: panels/dash/cc-dash-panel.c:577 shell/cc-luma-view-shelf.c:418
+msgid "Applications"
+msgstr "Aplikacje"
+
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-shelf.c:374
+msgid "Bottom"
+msgstr "Dół"
+
+#: panels/dash/cc-dash-panel.c:817 shell/cc-luma-view-shelf.c:374
+msgid "Top"
+msgstr "Góra"
+
+#: panels/dash/cc-dash-panel.c:840 shell/cc-luma-view-shelf.c:390
+msgid "Position"
+msgstr "Położenie"
+
+#: shell/cc-luma-live-dock-sync.c:35
+msgid "Use the same dock as your other computers"
+msgstr "Taki sam Dock jak na innych komputerach"
+
+#: shell/cc-luma-live-dock-sync.c:36
+msgid "Use the same dock as your other phones"
+msgstr "Taki sam Dock jak na innych telefonach"
+
+#: shell/cc-luma-live-dock-sync.c:37
+msgid "Use the same dock as your other tablets"
+msgstr "Taki sam Dock jak na innych tabletach"
+
+#: shell/cc-luma-live-dock-sync.c:38
+msgid "Use the same dock as your other TVs"
+msgstr "Taki sam Dock jak na innych telewizorach"
+
+#: shell/cc-luma-live-dock-sync.c:39
+msgid "Use the same dock as your other devices"
+msgstr "Taki sam Dock jak na innych urządzeniach"
+
+#: shell/cc-luma-live-dock-sync.c:158
+#, c-format
+msgid "%s: not a dock change"
+msgstr "%s: to nie jest zmiana Docka"
+
+#: shell/cc-luma-live-shelf.c:205
+#, c-format
+msgid "The shelf can’t take %s here"
+msgstr "Dock nie przyjmuje tutaj wartości %s"
+
+#: shell/cc-luma-live-shelf.c:221 shell/cc-luma-said.c:23
+msgid "Choose whether to show this shortcut"
+msgstr "Wybierz, czy pokazywać ten skrót"
+
+#: shell/cc-luma-live-shelf.c:228 shell/cc-luma-said.c:30
+msgid "Dock shortcuts are locked by policy"
+msgstr "Zasady systemu blokują zmianę skrótów w Docku"
+
+#: shell/cc-luma-live-shelf.c:237 shell/cc-luma-said.c:74
+msgid "The Downloads folder is disabled"
+msgstr "Folder Pobrane jest wyłączony"
+
+#: shell/cc-luma-live-shelf.c:260 shell/cc-luma-said.c:24
+msgid "Dash hiding is locked by policy"
+msgstr "Zasady systemu blokują zmianę ukrywania Docka"
+
+#: shell/cc-luma-live-shelf.c:268 shell/cc-luma-live-shelf.c:324
+#: shell/cc-luma-said.c:26
+msgid "Dash width is locked by policy"
+msgstr "Zasady systemu blokują zmianę szerokości Docka"
+
+#: shell/cc-luma-live-shelf.c:276 shell/cc-luma-live-shelf.c:304
+#: shell/cc-luma-live-shelf.c:322 shell/cc-luma-live-shelf.c:342
+#: shell/cc-luma-said.c:25
+msgid "Dash layout is locked by policy"
+msgstr "Zasady systemu blokują zmianę układu Docka"
+
+#: shell/cc-luma-live-shelf.c:355 shell/cc-luma-said.c:35
+msgid "Free placement isn’t available"
+msgstr "Dowolne położenie jest niedostępne"
+
+#: shell/cc-luma-live-shelf.c:364 shell/cc-luma-said.c:34
+msgid "Free placement is locked by policy"
+msgstr "Zasady systemu blokują zmianę dowolnego położenia"
+
+#: shell/cc-luma-live-shelf.c:415
+msgid "Invalid Home reset"
+msgstr "Nieprawidłowe przywracanie ekranu początkowego"
+
+#: shell/cc-luma-live-shelf.c:418 shell/cc-luma-said.c:37
+msgid "Home preferences are unavailable"
+msgstr "Ustawienia ekranu początkowego są niedostępne"
+
+#: shell/cc-luma-live-shelf.c:422 shell/cc-luma-said.c:36
+msgid "Home preferences are locked by policy"
+msgstr "Zasady systemu blokują zmianę ekranu początkowego"
+
+#: shell/cc-luma-view-shelf.c:94
+msgctxt "Dash layout"
+msgid "Luma"
+msgstr "Luma"
+
+#: shell/cc-luma-view-shelf.c:95
+msgctxt "Dash layout"
+msgid "One bar"
+msgstr "Jeden pasek"
+
+#: shell/cc-luma-view-shelf.c:96
+msgctxt "Dash layout"
+msgid "Grown"
+msgstr "Przylegający"
+
+#: shell/cc-luma-view-shelf.c:97
+msgctxt "Dash layout"
+msgid "Tabs"
+msgstr "Zakładki"
+
+#: shell/cc-luma-view-shelf.c:98
+msgctxt "Dash layout"
+msgid "Taskbar"
+msgstr "Pasek zadań"
+
+#: shell/cc-luma-view-shelf.c:99
+msgctxt "Dash layout"
+msgid "Side"
+msgstr "Z boku"
+
+#: shell/cc-luma-view-shelf.c:100
+msgctxt "Dash layout"
+msgid "Free"
+msgstr "Dowolny"
+
+#: shell/cc-luma-view-shelf.c:351
+msgid "This device keeps its own dock"
+msgstr "To urządzenie ma własny Dock"
+
+#: shell/cc-luma-view-shelf.c:352
+#, c-format
+msgid "Same apps, position and look as %s"
+msgstr "Aplikacje, położenie i wygląd takie same jak: %s"
+
+#: shell/cc-luma-view-shelf.c:353
+msgid "Its apps, position and look follow your other devices of this kind"
+msgstr "Aplikacje, położenie i wygląd takie same jak na Twoich innych urządzeniach tego rodzaju"
+
+#: shell/cc-luma-view-shelf.c:359
+msgid "Keep this one"
+msgstr "Zostaw ten"
+
+#: shell/cc-luma-view-shelf.c:359
+msgid "Use theirs"
+msgstr "Użyj tamtego"
+
+#: shell/cc-luma-view-shelf.c:364
+msgid "Which one should stay?"
+msgstr "Który ma zostać?"
+
+#: shell/cc-luma-view-shelf.c:364
+msgid "Your other devices have a different dock"
+msgstr "Na innych urządzeniach masz inny Dock"
+
+#: shell/cc-luma-view-shelf.c:370
+msgid "Spread"
+msgstr "Rozsunięte"
+
+#: shell/cc-luma-view-shelf.c:370
+msgid "Together"
+msgstr "Razem"
+
+#: shell/cc-luma-view-shelf.c:371
+msgid "One bar"
+msgstr "Jeden pasek"
+
+#: shell/cc-luma-view-shelf.c:371
+msgid "Separate"
+msgstr "Osobne"
+
+#: shell/cc-luma-view-shelf.c:372
+msgid "Attached"
+msgstr "Przylegający"
+
+#: shell/cc-luma-view-shelf.c:372
+msgid "Floating"
+msgstr "Odsunięty"
+
+#: shell/cc-luma-view-shelf.c:375
+msgctxt "Dash layout"
+msgid "Custom"
+msgstr "Własny"
+
+#: shell/cc-luma-view-shelf.c:389
+msgid "Arrangement"
+msgstr "Układ"
+
+#: shell/cc-luma-view-shelf.c:391
+msgid "Islands"
+msgstr "Elementy"
+
+#: shell/cc-luma-view-shelf.c:391
+msgid "Together in the middle, or spread to the ends"
+msgstr "Razem na środku albo rozsunięte na końce"
+
+#: shell/cc-luma-view-shelf.c:392
+msgid "Surface"
+msgstr "Tło"
+
+#: shell/cc-luma-view-shelf.c:393
+msgid "Edge"
+msgstr "Krawędź"
+
+#: shell/cc-luma-view-shelf.c:393
+msgid "Float above the edge, or grow out of it"
+msgstr "Dock odsunięty od krawędzi albo do niej przylegający"
+
+#: shell/cc-luma-view-shelf.c:397
+msgid "Extend the Dash along the entire edge"
+msgstr "Rozciągnij Dock wzdłuż całej krawędzi"
+
+#: shell/cc-luma-view-shelf.c:397
+msgid "Full height"
+msgstr "Na całą wysokość"
+
+#: shell/cc-luma-view-shelf.c:397
+msgid "Full width"
+msgstr "Na całą szerokość"
+
+#: shell/cc-luma-view-shelf.c:398
+msgid "Inset ends"
+msgstr "Odstęp na końcach"
+
+#: shell/cc-luma-view-shelf.c:398
+msgid "Keep space between the Dash and the ends of the screen"
+msgstr "Zostaw miejsce między Dockiem a brzegami ekranu"
+
+#: shell/cc-luma-view-shelf.c:405
+msgid "Behaviour"
+msgstr "Działanie"
+
+#: shell/cc-luma-view-shelf.c:407
+msgid "Hide the Dash automatically"
+msgstr "Ukrywaj Dock automatycznie"
+
+#: shell/cc-luma-view-shelf.c:407
+msgid "Point at its screen edge to show it"
+msgstr "Pojawi się, gdy wskażesz jego krawędź ekranu"
+
+#: shell/cc-luma-view-shelf.c:412
+msgid "Shortcuts"
+msgstr "Skróty"
+
+#: shell/cc-luma-view-shelf.c:415
+msgid "Keep your folders beside your apps"
+msgstr "Twoje foldery obok aplikacji"
+
+#: shell/cc-luma-view-shelf.c:415
+msgid "Show shortcuts"
+msgstr "Pokazuj skróty"
+
+#: shell/cc-luma-view-shelf.c:418
+msgid "A searchable drawer of your installed apps"
+msgstr "Lista zainstalowanych aplikacji z wyszukiwaniem"
+
+#: shell/cc-luma-view-shelf.c:422
+msgid "Downloads"
+msgstr "Pobrane"
+
+#: shell/cc-luma-view-shelf.c:422
+msgid "Quick access to downloaded files"
+msgstr "Szybki dostęp do pobranych plików"
+
+#: shell/cc-luma-view-shelf.c:426
+msgid "Status island"
+msgstr "Stan systemu"
+
+#: shell/cc-luma-view-shelf.c:427
+msgid "Format, weekday and seconds"
+msgstr "Format, dzień tygodnia i sekundy"
+
+#: shell/cc-luma-view-shelf.c:428
+msgctxt "Battery percentage"
+msgid "Hidden"
+msgstr "Ukryty"
+
+#: shell/cc-luma-view-shelf.c:428
+msgctxt "Battery percentage"
+msgid "Shown"
+msgstr "Widoczny"
+
+#: shell/cc-luma-view-shelf.c:440
+msgid "Mobile & Tablet"
+msgstr "Telefon i tablet"
+
+#: shell/cc-luma-view-shelf.c:443
+msgid "Home preferences require the matching Luma shell state service."
+msgstr "Te ustawienia wymagają pasującej wersji powłoki Luma."
+
+#: shell/cc-luma-view-shelf.c:444
+msgctxt "Home Screen"
+msgid "Unavailable"
+msgstr "Niedostępny"
+
+#: shell/cc-luma-view-shelf.c:447
+msgid "Applies to Mobile and Tablet Home. Counts fit the available screen space; icons and widgets share the same grid. Your saved arrangements are kept."
+msgstr "Dotyczy ekranu początkowego na telefonie i tablecie. Liczba kolumn i wierszy dopasowuje się do miejsca na ekranie, a ikony i widżety korzystają z tej samej siatki. Zapisane układy zostają."
+
+#: shell/cc-luma-view-shelf.c:447
+msgid "Layout"
+msgstr "Układ"
+
+#: shell/cc-luma-view-shelf.c:448
+msgid "Across each page"
+msgstr "Na każdej stronie"
+
+#: shell/cc-luma-view-shelf.c:448
+msgid "Columns"
+msgstr "Kolumny"
+
+#: shell/cc-luma-view-shelf.c:450
+msgid "Above the dock"
+msgstr "Nad Dockiem"
+
+#: shell/cc-luma-view-shelf.c:450
+msgid "Rows"
+msgstr "Wiersze"
+
+#: shell/cc-luma-view-shelf.c:452
+msgid "Icon size stays within each cell. Hiding app names keeps their screen reader labels."
+msgstr "Ikona zawsze mieści się w swoim polu siatki. Ukryte nazwy aplikacji czytnik ekranu nadal odczyta."
+
+#: shell/cc-luma-view-shelf.c:452
+msgid "Icons"
+msgstr "Ikony"
+
+#: shell/cc-luma-view-shelf.c:453
+msgid "Icon size"
+msgstr "Rozmiar ikon"
+
+#: shell/cc-luma-view-shelf.c:454
+msgctxt "Icon size"
+msgid "Large"
+msgstr "Duże"
+
+#: shell/cc-luma-view-shelf.c:454
+msgctxt "Icon size"
+msgid "Medium"
+msgstr "Średnie"
+
+#: shell/cc-luma-view-shelf.c:454
+msgctxt "Icon size"
+msgid "Small"
+msgstr "Małe"
+
+#: shell/cc-luma-view-shelf.c:455
+msgid "Show app names"
+msgstr "Pokazuj nazwy aplikacji"
+
+#: shell/cc-luma-view-shelf.c:457
+msgid "Restores automatic sizing and app names. Keeps your apps, widgets and saved layouts."
+msgstr "Przywraca automatyczne rozmiary i nazwy aplikacji. Aplikacje, widżety i zapisane układy zostają."
+
+#: shell/cc-luma-view-shelf.c:458
+msgid "Reset Home preferences"
+msgstr "Przywróć ustawienia domyślne"
