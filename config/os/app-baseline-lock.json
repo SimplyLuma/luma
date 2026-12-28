@@ -166,7 +166,12 @@
         "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
       },
       "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12"
+      "version": "0.1.12",
+      "pending": {
+        "reason": "The work at each start is done by the system's own package; the app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "95b5b4d60c61343884edcf3cf3d0fc27583eb7fcee59d87f9446be34c99a25ce"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
