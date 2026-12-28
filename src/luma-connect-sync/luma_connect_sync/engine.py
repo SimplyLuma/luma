@@ -12,6 +12,7 @@ caller merges.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ from .device_data import Held
 from .hub import Hub, HubError, whole_writes
 from .room import NoRoom, Room, is_full
 
+log = logging.getLogger("luma-connect-sync")
+
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
 MAX_RECORD_PLAIN = 4 * 1024 * 1024  # a record's inflated size; more is refused (review L2)
 BLOB_ID = re.compile(r"[0-9a-f]{64}")
@@ -39,11 +42,20 @@ def state_directory(device: str) -> Path:
 
 MAX_MISSING_KEYS = 1000     # of one zone; more is nobody's real count
 
+MAX_FORWARD = 200           # versions to write over at once when the Hub went back; the rest at the next write
+
 LONG_ZONE = 150         # fewer records than a page of changes has: LocalState.read_whole
 
 
 class KeyComes(CryptoError):
     """A zone key is sealed with an account key this device hasn't taken yet. What it seals is read later."""
+
+
+class OlderState(HubError):
+    """The Hub answered with an older version of a record than this device knows: a mistake, a restored copy, or a lie."""
+
+    def __init__(self) -> None:
+        super().__init__(409, "The server answered with an older state. It isn't used.", "older_state")
 
 
 class LocalState:
@@ -61,6 +73,8 @@ class LocalState:
             CREATE TABLE IF NOT EXISTS tokens(zone TEXT PRIMARY KEY, seq INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS mirror(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
                 deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
+            CREATE TABLE IF NOT EXISTS versions(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
+                PRIMARY KEY(zone, name)) WITHOUT ROWID;
         """)
 
     def get(self, key: str, default=None):
@@ -119,6 +133,28 @@ class LocalState:
             return self.get(f"read_whole:{zone}") == self.token(zone) or \
                 self.db.execute("SELECT COUNT(*) FROM mirror WHERE zone=?", (zone,)).fetchone()[0] < LONG_ZONE
 
+    # The newest version of each record this device ever opened or wrote, for every zone, also those whose callers keep
+    # their own copy. It outlives forget_zone; only a zone made again under other keys starts anew (Engine._made).
+    def newest(self, zone: str, name: str) -> int:
+        with self.lock:
+            row = self.db.execute("SELECT version FROM versions WHERE zone=? AND name=?", (zone, name)).fetchone()
+        return row[0] if row else 0
+
+    def saw(self, zone: str, versions: dict[str, int]) -> None:
+        if not versions:
+            return
+        with self.lock:
+            self.db.execute("BEGIN")
+            try:
+                self.db.executemany("INSERT INTO versions VALUES(?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version "
+                                    "WHERE excluded.version>versions.version", [(zone, name, version) for name, version in versions.items()])
+            finally:
+                self.db.execute("COMMIT")
+
+    def forget_versions(self, zone: str) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM versions WHERE zone=?", (zone,))
+
     def forget_zone(self, zone: str) -> None:
         with self.lock:
             self.db.execute("DELETE FROM mirror WHERE zone=?", (zone,))
@@ -139,6 +175,7 @@ class Engine:
         self.hub_seq: int | None = None
         self.listed_for: int | None = None
         self._seq_lock = threading.Lock()
+        self._told_older: set[tuple[str, str]] = set()
         # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
         self.refuses = lambda label, name="": ""
         # An item of this device's that stays on it (device_data.kept_apart), asked with the value before every write.
@@ -334,6 +371,45 @@ class Engine:
         self.local.forget_zone(zone)
         self._zones.pop(zone, None)
 
+    # ------------------------------------------------------------ older states
+    # A record's version is sealed with it, so the Hub can't make one up, but it can answer with an earlier one. What
+    # is older than this device opened or wrote before is refused. Versions start again only in a zone deleted and made
+    # again, which has other keys: which zone it is, is told by the key of generation 1, that no key change replaces.
+    def _made(self, zone: str) -> None:
+        """Notes which zone this id is now. Raises for one that was replaced already."""
+        try:
+            mark = crypto.mac(crypto.hkdf(self.key(zone, 1), "luma-sync-zone-made-v1"), zone)[:16].hex()
+        except CryptoError:
+            return              # not told (yet): the versions known stay what they are
+        note = self.local.get(f"zone_made:{zone}", {})
+        if note.get("now") == mark:
+            return
+        past = note.get("past", [])
+        if mark in past:
+            raise CryptoError("this zone was deleted and made again")
+        if note.get("now"):
+            self.local.forget_versions(zone)
+            past = [*past, note["now"]][-100:]
+        self.local.put(f"zone_made:{zone}", {"now": mark, "past": past})
+
+    def _older(self, zone: str, name: str, version: int) -> bool:
+        return version < self.local.newest(zone, name)
+
+    def _refuse_older(self, zone: str, name: str) -> None:
+        if (zone, name) not in self._told_older and len(self._told_older) < 1000:
+            self._told_older.add((zone, name))
+            log.warning("The Hub answered with an older version of a record (zone %s): not used", zone[:8])
+
+    def _conflict_older(self, zone: str, name: str, version: int) -> bool:
+        """Whether the Hub's current version is older than what is known here, in the same zone."""
+        if not self._older(zone, name, version):
+            return False
+        self.refresh_zones()        # it may have been deleted and made again since the last listing
+        if zone not in self._zones:
+            return False
+        self._made(zone)
+        return self._older(zone, name, version)
+
     # ------------------------------------------------------------ records
     def _open(self, zone: str, row: dict) -> tuple[str, object | None, bool, str]:
         """(name, value, deleted, writer) from a row; a deletion is a sealed tombstone too (review M2)."""
@@ -368,8 +444,10 @@ class Engine:
         zone = info["zone"]
         changed = []
         before = after = self.local.token(zone)
+        self._made(zone)
         whole = not before or self.local.read_whole(zone)
-        again = not whole
+        # Also once after an update to this version: the versions known then are only in the mirror.
+        again = not whole or bool(before and not self.local.get(f"versions_read:{zone}"))
         if again:
             after = 0           # once: what is known here is passed over, so nothing but a missed change comes of it
         elif (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
@@ -378,6 +456,7 @@ class Engine:
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             rows, upto = whole_writes(page)
+            seen: dict[str, int] = {}
             for row in rows:
                 try:
                     name, value, _deleted, writer = self._open(zone, row)
@@ -386,15 +465,22 @@ class Engine:
                     continue
                 except (CryptoError, ValueError, KeyError):
                     continue        # unreadable or forged: ignored, never applied
+                if self._older(zone, name, row["version"]):
+                    self._refuse_older(zone, name)
+                    continue
+                seen[name] = row["version"]
                 if again and row["seq"] <= before and row["version"] <= self.local.mirror(zone, name)[0]:
                     continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
+            self.local.saw(zone, seen)
             after = upto
             if not page["more"]:
                 break
         upto = max(before, after if read is None else read)
         self.local.set_token(zone, upto)
+        if read is None and not self.local.get(f"versions_read:{zone}"):
+            self.local.put(f"versions_read:{zone}", True)
         if (whole or read is None) and self.local.get(f"read_whole:{zone}") != upto:
             self.local.put(f"read_whole:{zone}", upto)
         return changed
@@ -430,6 +516,30 @@ class Engine:
         its writer, its time) on a conflict. ``pad`` pads the compressed body with zeros to its Padmé length, at
         least 1 KiB, so sizes say little (ADR-057 §2.4); readers stop at the end of the zlib stream.
         """
+        if zone not in self._zones:
+            self.refresh_zones()
+        self._made(zone)
+        known = self.local.newest(zone, name)
+        mine = base >= known            # the caller's value is what the newest version known here holds, or newer
+        for _ in range(MAX_FORWARD):
+            answer = self._write(zone, name, value, base, pad=pad, mirrored=mirrored)
+            if answer[0] or not self._conflict_older(zone, name, answer[1]):
+                if answer[1]:
+                    self.local.saw(zone, {name: answer[1]})
+                if not answer[0] or answer[1] > known:
+                    return answer
+            else:
+                self._refuse_older(zone, name)
+                if not mine:
+                    raise OlderState()  # what the newest version held isn't known to this caller
+                if value is None and not answer[1]:
+                    return True, known, None, self.hub.device, int(time.time() * 1000)      # to be deleted, and gone there
+            # The Hub went back (a restored copy, or worse): written again until it is newer than what anybody knew.
+            base = answer[1]
+        raise OlderState()
+
+    def _write(self, zone: str, name: str, value, base: int, *, pad: bool,
+               mirrored: bool) -> tuple[bool, int, object | None, str, int]:
         hashed = crypto.record_name(self.bundle().names, zone, name)
         generation, key = self.current(zone)
         body = {"n": name, "w": self.hub.device, "t": int(time.time() * 1000)}
@@ -476,15 +586,23 @@ class Engine:
         page, to be asked for again."""
         page = self.hub.get(f"zones/{zone}/changes?after={int(after)}&limit={int(limit)}")
         rows = []
+        self._made(zone)
+        seen: dict[str, int] = {}
         records, upto = whole_writes(page)
         for row in records:
             try:
                 name, value, _deleted, writer = self._open(zone, row)
             except KeyComes:
+                self.local.saw(zone, seen)
                 return rows, int(after), False
             except (CryptoError, ValueError, KeyError):
                 continue
+            if self._older(zone, name, row["version"]):
+                self._refuse_older(zone, name)
+                continue
+            seen[name] = row["version"]
             rows.append((name, value, row["version"], writer, row.get("updated_at", 0)))
+        self.local.saw(zone, seen)
         return rows, upto, bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
@@ -518,6 +636,9 @@ class Engine:
         account, names = self.bundle().account, self.bundle().names
         saved: dict[str, int] = {}
         conflicts: dict[str, tuple[int, object | None, str, int]] = {}
+        self._made(zone)
+        bases = {name: (value, base) for name, value, base in items}
+        older = False
         for start in range(0, len(items), 200):
             by_hash: dict[str, str] = {}
             entries = []
@@ -553,6 +674,27 @@ class Engine:
                         now = None
                 conflicts[name] = (current["version"], now, writer, current.get("updated_at", 0))
             self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], mirrored)
+            # Where the Hub went back, one at a time as in ``write``.
+            for name in by_hash.values():
+                version = saved.get(name) or (conflicts[name][0] if name in conflicts else None)
+                if version is None or (name in saved and version > self.local.newest(zone, name)) or \
+                        (name in conflicts and not self._conflict_older(zone, name, version)):
+                    continue
+                conflicts.pop(name, None)
+                saved.pop(name, None)
+                try:
+                    answer_one = self.write(zone, name, *bases[name], pad=pad, mirrored=mirrored)
+                except OlderState:
+                    older = True
+                    continue
+                if answer_one[0]:
+                    saved[name] = answer_one[1]
+                else:
+                    conflicts[name] = answer_one[1:]
+            self.local.saw(zone, {name: saved.get(name) or conflicts[name][0] for name in by_hash.values()
+                                  if name in saved or name in conflicts and conflicts[name][0]})
+        if older:
+            raise OlderState()
         return saved, conflicts
 
     # ------------------------------------------------------------ blobs (one ciphertext each, the same from any source)
