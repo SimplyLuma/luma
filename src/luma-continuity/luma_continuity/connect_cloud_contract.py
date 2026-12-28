@@ -30,6 +30,10 @@ def command_plan(request):
             raise ValueError('An answer names the account, device and services it was given for.')
         return [values['choice'], '--account', values['account'], '--device', values['device'],
                 '--services', ','.join(services)], 300, None
+    if operation == 'photos' and set(values) == {'answer'}:
+        if values['answer'] not in ('lock', 'not-now', 'delete', 'keep'):
+            raise ValueError('That is not an answer.')
+        return ['photos', values['answer']], 600, None
     if operation == 'sign-out' and set(values) == {'device'}:
         device = values['device']
         if not isinstance(device, str) or len(device) > 128 or any(ord(c) < 32 for c in device):

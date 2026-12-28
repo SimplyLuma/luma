@@ -140,6 +140,7 @@ class CloudSync:
             elif len(arguments) == 7 and arguments[0] in {'adopt', 'keep'}:
                 request = {'operation':'library','values':{'choice':arguments[0],'account':arguments[2],'device':arguments[4],
                                                            'services':arguments[6].split(',')}}
+            elif arguments[0] == 'photos': request = {'operation':'photos','values':{'answer':arguments[1]}}
             elif arguments == ['invite']: request = {'operation':'invite','values':{}}
             elif len(arguments) == 3 and arguments[0] == 'service':
                 request = {'operation':'service','values':{'id':arguments[1],'enabled':arguments[2]=='on'}}
