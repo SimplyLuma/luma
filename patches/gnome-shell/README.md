@@ -1471,6 +1471,17 @@ of `build-gnome-shell.sh`.
 can't read. The status area shows the missing-battery icon without a number
 then, and the full menu says the level is unknown.
 
+`0460-dock-battery-percentage-in-full.patch`: the status slots in the Dock are
+a grid of equal 26 px cells (`src/luma-shell-presentation/statusGrid.js`). A
+slot takes one, or as many whole ones as its widest value needs: the battery
+with its percentage takes two, measured from "100%" as the person's language
+writes it, so nothing moves between 0 and 100. Past eight cells the last slots
+give way to "+N"; camera, microphone and battery never do. The Dock measures
+the island again when the slots change, not only when the clock does. The glyph
+follows level and charging, as on the phone (`statusGlyph`), and is left out
+without a battery. While the Dock shows the number, Quick Options' header says
+the time left instead of repeating it. Test: `tests/shell-surfaces/status-grid.mjs`.
+
 `0448-camera-monitor-remove-the-hooks-once.patch`: the camera monitor
 (`ShellCameraMonitor`) disconnects from PipeWire when the connection breaks,
 and once more when the Shell ends. If PipeWire was not back by then (it tries
@@ -1484,3 +1495,20 @@ retry, five seconds after it was lost, and the volume stayed gone until the
 next login. It happens when the server's address is given (`PULSE_SERVER`).
 Settings has the same fix (`gnome-control-center` 0168). Test:
 `tests/gnome-shell/sound-server-away`.
+
+`0451-application-files-onto-applications.patch`: application files dropped on
+the dock's Applications (on the desktop the All apps button) go to
+`RequestInstallFiles` on `org.projectluma.ApplicationInstaller2`, and Valet
+asks about each. Taken only when every file is a regular file with a name
+Valet installs; anything else ends there without an effect. Folders are still
+pinned. Tests: `tests/gnome-shell/file-drag-policy.js`, and
+`tests/unit/test_application_file_types.py` for the type list.
+
+`0452-missing-favorites-keep-their-place.patch`: pinning, unpinning and moving
+an app wrote back only the pins on show, so an app that was missing just then
+lost its pin. The list keeps it after the app it followed. Test:
+`tests/gnome-shell/missing-favorites.js` in %check.
+
+`0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
+`RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
+an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.

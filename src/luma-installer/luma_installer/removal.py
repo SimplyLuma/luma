@@ -63,11 +63,18 @@ def is_removable(record) -> bool:
     return bool(record) and record.get("format") != "system" and not is_essential(record)
 
 
+def kept_reason(record, name) -> str:
+    """Why an application that Valet doesn't remove stays."""
+    if (record or {}).get("unplaced"):
+        return "Luma can’t tell where this app came from."
+    return f"{name} is part of Luma and can’t be uninstalled."
+
+
 def refuse_protected(record) -> None:
     """The last check before anything is removed; the window is not trusted to have made it."""
     name = str((record or {}).get("name") or "This application")
     if not is_removable(record):
-        raise InstallerError(f"{name} is part of Luma and can’t be uninstalled.")
+        raise InstallerError(kept_reason(record, name))
 
 
 def display_name(identity, record=None) -> str:
@@ -94,15 +101,15 @@ class RemovalView:
 KEEP_WARNING = "{name}’s settings and data will be deleted and can’t be recovered."
 
 
-def removal_view(record, name, keep=True) -> RemovalView:
+def removal_view(record, name, keep=True, notice="") -> RemovalView:
     """Decide the uninstall window's state for ``record``.
 
     ``keep`` is the checkbox as the person left it; a fresh window starts at
-    True, so deleting data always takes an explicit uncheck.
+    True, so deleting data always takes an explicit uncheck. ``notice`` says
+    that the application is open and will close (running_app).
     """
     if not is_removable(record):
-        return RemovalView("Close", f"{name} is part of Luma and can’t be uninstalled.",
-                           False, True, False, True)
+        return RemovalView("Close", kept_reason(record, name), False, True, False, True)
     if record.get('external_layered'):
         return RemovalView('Uninstall', 'Personal settings and files will be retained.',
                            False, True, True, False)
@@ -110,8 +117,8 @@ def removal_view(record, name, keep=True) -> RemovalView:
         # snapd keeps its own snapshot; the choice is not Valet's to offer.
         return RemovalView("Uninstall", "", True, True, True, False)
     if keep:
-        return RemovalView("Uninstall", "", True, True, True, False)
-    return RemovalView("Uninstall and Delete Data", KEEP_WARNING.format(name=name),
+        return RemovalView("Uninstall", notice, True, True, True, False)
+    return RemovalView("Uninstall and Delete Data", " ".join(filter(None, (notice, KEEP_WARNING.format(name=name)))),
                        True, False, True, False)
 
 

@@ -1,0 +1,675 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Take application files on the Applications row, and several at once
+
+The open Applications page took one application file. The sidebar's
+Applications row refused every drop, and the page refused two files. Both now
+take any number up to 64, when every file is one the installer knows: one
+list, in nautilus-dnd.c, instead of the two that 0015 had. A folder or a link
+with such a name is no application file. With anything else in the drag the
+row is dimmed and the drop refused.
+
+One file still goes to RequestInstall. Several go to RequestInstallFiles, and
+to RequestInstall one at a time where the system's installer doesn't have it
+yet.
+
+The Shell is asked under org.gnome.Mutter.ServiceChannel, a name on its own
+connection that the Flatpak may talk to. org.gnome.Shell isn't, so the drags
+of a sandboxed Filer were unknown to the dock and none of its targets took
+them.
+
+The kit sets a sidebar row's ground and shadow, which hid the row a drag is
+over. An outline shows it.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+---
+diff --git a/src/nautilus-dnd.c b/src/nautilus-dnd.c
+index 1720051..13d7f59 100644
+--- a/src/nautilus-dnd.c
++++ b/src/nautilus-dnd.c
+@@ -9,6 +9,8 @@
+  */
+ 
+ #include <glib/gi18n.h>
++#include <glib/gstdio.h>
++#include <sys/stat.h>
+ 
+ #include "nautilus-directory.h"
+ #include "nautilus-dnd.h"
+@@ -231,102 +233,191 @@ nautilus_dnd_get_preferred_action (NautilusFile *target_file,
+     return GDK_ACTION_COPY;
+ }
+ 
+-static void
+-application_install_requested (GObject *source, GAsyncResult *result, gpointer data)
++/* What the installer takes, by name: the list in luma_installer/model.py. */
++static const char *application_suffixes[] =
+ {
+-    GWeakRef *parent_ref = data;
+-    g_autoptr (GtkWidget) parent = g_weak_ref_get (parent_ref);
+-    g_autoptr (GError) error = NULL;
+-    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    ".apk", ".apks", ".xapk", ".apkx", ".apkm", ".exe", ".msi", ".rpm", ".deb",
++    ".appimage", ".flatpak", ".flatpakref", ".flatpakrepo", ".snap",
++};
+ 
+-    g_weak_ref_clear (parent_ref);
+-    g_free (parent_ref);
+-    if (error != NULL)
+-    {
+-        g_autofree char *message = g_strdup_printf (_("The application installer could not be opened: %s"), error->message);
+-        nautilus_show_ok_dialog (_("Installation unavailable"), message,
+-                                 parent && gtk_widget_get_root (parent) ? parent : NULL);
+-    }
+-}
++/* As many as one drag in the Shell carries, and as the installer accepts. */
++#define MAX_APPLICATION_FILES 64
+ 
+ static gboolean
+-request_application_install (const GValue *value, NautilusFilesView *view)
++is_application_file (GFile *file)
+ {
+-    GApplication *application = g_application_get_default ();
+-    GDBusConnection *connection;
+-    GSList *files;
+-    GFile *file;
+-    g_autofree char *uri = NULL;
+-    g_autofree char *path = NULL;
++    g_autofree char *path = g_file_is_native (file) ? g_file_get_path (file) : NULL;
+     g_autofree char *lower_path = NULL;
++    GStatBuf info;
+ 
+-    if (!G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST))
++    if (path == NULL)
+     {
+         return FALSE;
+     }
+ 
+-    files = g_value_get_boxed (value);
+-    if (files == NULL || files->next != NULL)
++    lower_path = g_ascii_strdown (path, -1);
++    for (guint i = 0; i < G_N_ELEMENTS (application_suffixes); i++)
+     {
+-        return FALSE;
++        if (g_str_has_suffix (lower_path, application_suffixes[i]))
++        {
++            /* A folder or a link can carry the name. A path that isn't seen
++             * from in here is the installer's to judge. */
++            return g_lstat (path, &info) != 0 || S_ISREG (info.st_mode);
++        }
+     }
+ 
+-    file = G_FILE (files->data);
+-    if (!g_file_is_native (file))
++    return FALSE;
++}
++
++/**
++ * nautilus_dnd_is_application_drop:
++ * @target_file: (nullable): where the files would land
++ * @files: (element-type GFile): what is dragged
++ *
++ * Returns: whether @target_file is Applications and every file is one that
++ *   can be installed. A drop with anything else in it is not taken at all.
++ */
++gboolean
++nautilus_dnd_is_application_drop (NautilusFile *target_file,
++                                  const GSList *files)
++{
++    g_autofree char *target_uri = target_file != NULL ? nautilus_file_get_uri (target_file) : NULL;
++    guint n_files = 0;
++
++    if (g_strcmp0 (target_uri, SCHEME_APPLICATIONS ":///") != 0)
+     {
+         return FALSE;
+     }
+ 
+-    path = g_file_get_path (file);
+-    if (path == NULL)
++    for (const GSList *l = files; l != NULL; l = l->next)
+     {
+-        return FALSE;
++        if (++n_files > MAX_APPLICATION_FILES || !is_application_file (l->data))
++        {
++            return FALSE;
++        }
+     }
+ 
+-    lower_path = g_ascii_strdown (path, -1);
+-    if (!(g_str_has_suffix (lower_path, ".apk") ||
+-          g_str_has_suffix (lower_path, ".apks") ||
+-          g_str_has_suffix (lower_path, ".xapk") ||
+-          g_str_has_suffix (lower_path, ".apkx") ||
+-          g_str_has_suffix (lower_path, ".apkm") ||
+-          g_str_has_suffix (lower_path, ".exe") ||
+-          g_str_has_suffix (lower_path, ".msi") ||
+-          g_str_has_suffix (lower_path, ".rpm") ||
+-          g_str_has_suffix (lower_path, ".deb") ||
+-          g_str_has_suffix (lower_path, ".appimage") ||
+-          g_str_has_suffix (lower_path, ".flatpak") ||
+-          g_str_has_suffix (lower_path, ".flatpakref") ||
+-          g_str_has_suffix (lower_path, ".flatpakrepo") ||
+-          g_str_has_suffix (lower_path, ".snap")))
++    return n_files > 0;
++}
++
++typedef struct
++{
++    GWeakRef parent;
++    GStrv uris;
++} ApplicationInstall;
++
++static void
++application_install_free (ApplicationInstall *install)
++{
++    g_weak_ref_clear (&install->parent);
++    g_strfreev (install->uris);
++    g_free (install);
++}
++
++static void
++call_application_installer (GDBusConnection    *connection,
++                            const char         *method,
++                            GVariant           *parameters,
++                            ApplicationInstall *install);
++
++static void
++application_install_requested (GObject      *source,
++                               GAsyncResult *result,
++                               gpointer      data)
++{
++    ApplicationInstall *install = data;
++    GDBusConnection *connection = G_DBUS_CONNECTION (source);
++    g_autoptr (GtkWidget) parent = g_weak_ref_get (&install->parent);
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (connection, result, &error);
++
++    if (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) &&
++        install->uris != NULL && install->uris[1] != NULL)
+     {
+-        return FALSE;
+-    }
++        /* The installer of a system older than this Filer: one at a time. */
++        for (guint i = 0; install->uris[i] != NULL; i++)
++        {
++            ApplicationInstall *single = g_new0 (ApplicationInstall, 1);
+ 
+-    connection = g_application_get_dbus_connection (application);
+-    if (connection == NULL)
++            g_weak_ref_init (&single->parent, parent);
++            call_application_installer (connection, "RequestInstall",
++                                        g_variant_new ("(s)", install->uris[i]), single);
++        }
++    }
++    else if (error != NULL)
+     {
+-        nautilus_show_ok_dialog (_("Installation unavailable"),
+-                                 _("The application installer is unavailable because there is no session bus."),
+-                                 GTK_WIDGET (view));
+-        return TRUE;
++        g_dbus_error_strip_remote_error (error);
++        g_autofree char *message = g_strdup_printf (_("The application installer could not be opened: %s"), error->message);
++        nautilus_show_ok_dialog (_("Installation unavailable"), message,
++                                 parent && gtk_widget_get_root (parent) ? parent : NULL);
+     }
+ 
+-    GWeakRef *parent_ref = g_new0 (GWeakRef, 1);
+-    g_weak_ref_init (parent_ref, view);
+-    uri = g_file_get_uri (file);
++    application_install_free (install);
++}
++
++static void
++call_application_installer (GDBusConnection    *connection,
++                            const char         *method,
++                            GVariant           *parameters,
++                            ApplicationInstall *install)
++{
+     g_dbus_connection_call (connection,
+                             "org.projectluma.ApplicationInstaller2",
+                             "/org/projectluma/ApplicationInstaller2",
+                             "org.projectluma.ApplicationInstaller2",
+-                            "RequestInstall",
+-                            g_variant_new ("(s)", uri),
++                            method,
++                            parameters,
+                             NULL,
+                             G_DBUS_CALL_FLAGS_NONE,
+                             30000,
+                             NULL,
+                             application_install_requested,
+-                            parent_ref);
+-    return TRUE;
++                            install);
++}
++
++/**
++ * nautilus_dnd_install_applications:
++ * @parent: the widget that took the drop
++ * @files: (element-type GFile): files nautilus_dnd_is_application_drop() accepted
++ *
++ * Has the installer ask about @files, one after the other in one window.
++ */
++void
++nautilus_dnd_install_applications (GtkWidget    *parent,
++                                   const GSList *files)
++{
++    GDBusConnection *connection = g_application_get_dbus_connection (g_application_get_default ());
++    g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
++    ApplicationInstall *install;
++
++    g_return_if_fail (files != NULL);
++
++    if (connection == NULL)
++    {
++        nautilus_show_ok_dialog (_("Installation unavailable"),
++                                 _("The application installer is unavailable because there is no session bus."),
++                                 parent);
++        return;
++    }
++
++    for (const GSList *l = files; l != NULL; l = l->next)
++    {
++        g_strv_builder_take (builder, g_file_get_uri (l->data));
++    }
++
++    install = g_new0 (ApplicationInstall, 1);
++    g_weak_ref_init (&install->parent, parent);
++    install->uris = g_strv_builder_end (builder);
++    if (files->next == NULL)
++    {
++        call_application_installer (connection, "RequestInstall",
++                                    g_variant_new ("(s)", install->uris[0]), install);
++    }
++    else
++    {
++        call_application_installer (connection, "RequestInstallFiles",
++                                    g_variant_new ("(^as)", install->uris), install);
++    }
+ }
+ 
+ gboolean
+@@ -337,9 +428,15 @@ nautilus_dnd_perform_drop (NautilusFilesView *view,
+ {
+     g_autofree gchar *target_uri = g_file_get_uri (target_location);
+ 
+-    if (g_str_equal (target_uri, "applications:///") && request_application_install (value, view))
++    if (G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST))
+     {
+-        return TRUE;
++        g_autoptr (NautilusFile) target_file = nautilus_file_get (target_location);
++
++        if (nautilus_dnd_is_application_drop (target_file, g_value_get_boxed (value)))
++        {
++            nautilus_dnd_install_applications (GTK_WIDGET (view), g_value_get_boxed (value));
++            return TRUE;
++        }
+     }
+ 
+     if (!gdk_drag_action_is_unique (action))
+diff --git a/src/nautilus-dnd.h b/src/nautilus-dnd.h
+index 8332c66..82b061e 100644
+--- a/src/nautilus-dnd.h
++++ b/src/nautilus-dnd.h
+@@ -30,3 +30,8 @@ gboolean           nautilus_dnd_perform_drop                     (NautilusFilesV
+                                                                   const GValue      *value,
+                                                                   GdkDragAction      action,
+                                                                   GFile             *target_location);
++
++gboolean           nautilus_dnd_is_application_drop              (NautilusFile     *target_file,
++                                                                  const GSList     *files);
++void               nautilus_dnd_install_applications             (GtkWidget        *parent,
++                                                                  const GSList     *files);
+diff --git a/src/nautilus-list-base.c b/src/nautilus-list-base.c
+index 488d317..ed3b2fa 100644
+--- a/src/nautilus-list-base.c
++++ b/src/nautilus-list-base.c
+@@ -28,7 +28,10 @@
+ /* 1 page worth of scroll in 100ms zooms in or out when the ctrl key is held */
+ #define SCROLL_TO_ZOOM_INTERVAL 100
+ #define ROOTWINDOW_DROP_MIME "application/x-rootwindow-drop"
+-#define SHELL_DBUS_NAME "org.gnome.Shell"
++/* One of the names on the Shell's own connection: the one the Flatpak may
++ * already talk to. Asked as org.gnome.Shell, a sandboxed Filer's drags never
++ * reached the dock. */
++#define SHELL_DBUS_NAME "org.gnome.Mutter.ServiceChannel"
+ #define SHELL_DBUS_PATH "/org/gnome/Shell"
+ #define SHELL_DBUS_INTERFACE "org.gnome.Shell"
+ #define APPLICATION_DRAG_DATA_KEY "luma-application-drag"
+@@ -950,61 +953,14 @@ on_item_drag_hover_motion (GtkDropControllerMotion *controller,
+     }
+ }
+ 
+-static gboolean
+-is_single_local_application_package (const GValue *value)
+-{
+-    GSList *files;
+-    GFile *file;
+-    g_autofree char *path = NULL;
+-    g_autofree char *lower_path = NULL;
+-
+-    if (value == NULL || !G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST))
+-    {
+-        return FALSE;
+-    }
+-
+-    files = g_value_get_boxed (value);
+-    if (files == NULL || files->next != NULL)
+-    {
+-        return FALSE;
+-    }
+-
+-    file = G_FILE (files->data);
+-    if (!g_file_is_native (file))
+-    {
+-        return FALSE;
+-    }
+-
+-    path = g_file_get_path (file);
+-    if (path == NULL)
+-    {
+-        return FALSE;
+-    }
+-
+-    lower_path = g_ascii_strdown (path, -1);
+-    return g_str_has_suffix (lower_path, ".apk") ||
+-           g_str_has_suffix (lower_path, ".apks") ||
+-           g_str_has_suffix (lower_path, ".xapk") ||
+-           g_str_has_suffix (lower_path, ".apkx") ||
+-           g_str_has_suffix (lower_path, ".apkm") ||
+-           g_str_has_suffix (lower_path, ".exe") ||
+-           g_str_has_suffix (lower_path, ".msi") ||
+-           g_str_has_suffix (lower_path, ".rpm") ||
+-           g_str_has_suffix (lower_path, ".deb") ||
+-           g_str_has_suffix (lower_path, ".appimage") ||
+-           g_str_has_suffix (lower_path, ".flatpak") ||
+-           g_str_has_suffix (lower_path, ".flatpakref") ||
+-           g_str_has_suffix (lower_path, ".flatpakrepo") ||
+-           g_str_has_suffix (lower_path, ".snap");
+-}
+-
+ static GdkDragAction
+ get_preferred_action (NautilusFile *target_file,
+                       const GValue *value)
+ {
+     GdkDragAction action = 0;
+ 
+-    if (nautilus_file_is_in_applications (target_file) && is_single_local_application_package (value))
++    if (value != NULL && G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST) &&
++        nautilus_dnd_is_application_drop (target_file, g_value_get_boxed (value)))
+     {
+         return GDK_ACTION_COPY;
+     }
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 52a3158..5831766 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -1462,11 +1462,11 @@ check_valid_drop_target (NautilusSidebar    *sidebar,
+         return TRUE;
+     }
+ 
+-    /* Disallow drops on read-only virtual locations. */
++    /* Disallow drops on read-only virtual locations. Applications is one too,
++     * except for application files, which the window takes for it below. */
+     if (place_type == NAUTILUS_SIDEBAR_ROW_BUILT_IN)
+     {
+-        if (g_strcmp0 (uri, SCHEME_RECENT ":///") == 0 ||
+-            g_strcmp0 (uri, SCHEME_APPLICATIONS ":///") == 0)
++        if (g_strcmp0 (uri, SCHEME_RECENT ":///") == 0)
+         {
+             g_free (uri);
+             return FALSE;
+diff --git a/src/nautilus-window.c b/src/nautilus-window.c
+index a7beb0b..bb862a7 100644
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -2240,8 +2240,13 @@ update_cursor (NautilusWindow *window)
+ static GdkDragAction
+ places_sidebar_drag_action_requested_cb (NautilusSidebar *sidebar,
+                                          NautilusFile    *dest_file,
+-                                         GList           *source_file_list)
++                                         GSList          *source_file_list)
+ {
++    if (nautilus_dnd_is_application_drop (dest_file, source_file_list))
++    {
++        return GDK_ACTION_COPY;
++    }
++
+     return nautilus_dnd_get_preferred_action (dest_file, source_file_list->data);
+ }
+ #if 0 && NAUTILUS_DND_NEEDS_GTK4_REIMPLEMENTATION
+@@ -2284,6 +2289,13 @@ places_sidebar_drag_perform_drop_cb (NautilusSidebar *sidebar,
+ {
+     char *dest_uri;
+     GList *source_uri_list;
++    g_autoptr (NautilusFile) target_file = nautilus_file_get (dest_file);
++
++    if (nautilus_dnd_is_application_drop (target_file, source_file_list))
++    {
++        nautilus_dnd_install_applications (GTK_WIDGET (sidebar), source_file_list);
++        return;
++    }
+ 
+     dest_uri = g_file_get_uri (dest_file);
+     source_uri_list = build_uri_list_from_gfile_list (source_file_list);
+diff --git a/src/resources/style.css b/src/resources/style.css
+index 0b9b84c..a62af32 100644
+--- a/src/resources/style.css
++++ b/src/resources/style.css
+@@ -851,6 +851,12 @@
+   padding: 18px;
+ }
+ 
++/* The place a dragged file would go. The kit owns a row's ground and shadow. */
++.luma-files-window .luma-navigation-sidebar.lumaui-sidebar-destinations .luma-navigation-list > row.lumaui-row:drop(active) {
++  outline: 2px solid var(--accent-color);
++  outline-offset: -2px;
++}
++
+ /* Both views */
+ .nautilus-network-view:drop(active),
+ .nautilus-list-view:drop(active),
+diff --git a/test/automated/displayless/meson.build b/test/automated/displayless/meson.build
+index 9aa0bff..439966b 100644
+--- a/test/automated/displayless/meson.build
++++ b/test/automated/displayless/meson.build
+@@ -14,6 +14,7 @@ tests = {
+   'test-file-utilities': {},
+   'test-filename-common-prefix': {},
+   'test-filename-utilities': {},
++  'test-filer-application-drop': {},
+   'test-filer-nearby': {},
+   'test-nautilus-search-engine': {},
+   # disable localsearch tests for now, until issues with accessing it from
+diff --git a/test/automated/displayless/test-filer-application-drop.c b/test/automated/displayless/test-filer-application-drop.c
+new file mode 100644
+index 0000000..d534f48
+--- /dev/null
++++ b/test/automated/displayless/test-filer-application-drop.c
+@@ -0,0 +1,187 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Files dropped on Applications: which are taken, and what the installer is
++ * asked, against a stand-in org.projectluma.ApplicationInstaller2. */
++#include <glib/gstdio.h>
++#include <gtk/gtk.h>
++#include <unistd.h>
++
++#include "nautilus-dnd.h"
++#include "nautilus-file.h"
++#include "nautilus-file-utilities.h"
++
++#define INSTALLER "org.projectluma.ApplicationInstaller2"
++
++static const char new_xml[] =
++    "<node><interface name='" INSTALLER "'>"
++    "<method name='RequestInstall'><arg name='uri' type='s' direction='in'/></method>"
++    "<method name='RequestInstallFiles'><arg name='uris' type='as' direction='in'/></method>"
++    "</interface></node>";
++static const char old_xml[] =
++    "<node><interface name='" INSTALLER "'>"
++    "<method name='RequestInstall'><arg name='uri' type='s' direction='in'/></method>"
++    "</interface></node>";
++
++static char *directory;
++
++static GFile *
++create (const char *name)
++{
++    g_autofree char *path = g_build_filename (directory, name, NULL);
++
++    g_assert_true (g_file_set_contents (path, "synthetic", -1, NULL));
++    return g_file_new_for_path (path);
++}
++
++static gboolean
++taken (const char *target,
++       GSList     *files)
++{
++    g_autoptr (NautilusFile) target_file = nautilus_file_get_by_uri (target);
++
++    return nautilus_dnd_is_application_drop (target_file, files);
++}
++
++static void
++test_taken (void)
++{
++    const char *names[] =
++    {
++        "a.apk", "a.apks", "a.xapk", "a.apkx", "a.apkm", "a.exe", "a.msi", "a.rpm", "a.deb",
++        "a.appimage", "a.flatpak", "a.flatpakref", "a.flatpakrepo", "a.snap", "B.DEB", "B.AppImage",
++    };
++    g_autoslist (GFile) all = NULL;
++    g_autoslist (GFile) many = NULL;
++    g_autoptr (GFile) photo = create ("photo.jpg");
++    g_autoptr (GFile) remote = g_file_new_for_uri ("sftp://example.invalid/a.deb");
++    g_autoptr (GFile) folder = NULL;
++    g_autoptr (GFile) link = NULL;
++    g_autofree char *folder_path = g_build_filename (directory, "folder.deb", NULL);
++    g_autofree char *link_path = g_build_filename (directory, "link.deb", NULL);
++
++    for (guint i = 0; i < G_N_ELEMENTS (names); i++)
++    {
++        g_autoptr (GFile) file = create (names[i]);
++        GSList one = { file, NULL };
++
++        g_assert_true (taken ("applications:///", &one));
++        g_assert_false (taken ("file:///tmp", &one));
++        all = g_slist_prepend (all, g_object_ref (file));
++    }
++    g_assert_true (taken ("applications:///", all));
++    g_assert_false (taken ("applications:///", NULL));
++
++    g_assert_cmpint (g_mkdir (folder_path, 0700), ==, 0);
++    g_assert_cmpint (symlink ("a.deb", link_path), ==, 0);
++    folder = g_file_new_for_path (folder_path);
++    link = g_file_new_for_path (link_path);
++    GFile *refused[] = { photo, remote, folder, link };
++    for (guint i = 0; i < G_N_ELEMENTS (refused); i++)
++    {
++        GSList one = { refused[i], NULL };
++        GSList mixed = { refused[i], all };
++
++        g_assert_false (taken ("applications:///", &one));
++        g_assert_false (taken ("applications:///", &mixed));
++    }
++
++    for (guint i = 0; i < 64; i++)
++    {
++        many = g_slist_prepend (many, g_object_ref (all->data));
++    }
++    g_assert_true (taken ("applications:///", many));
++    many = g_slist_prepend (many, g_object_ref (all->data));
++    g_assert_false (taken ("applications:///", many));
++}
++
++static void
++installer_call (GDBusConnection       *connection,
++                const char            *sender,
++                const char            *path,
++                const char            *interface,
++                const char            *method,
++                GVariant              *parameters,
++                GDBusMethodInvocation *invocation,
++                gpointer               user_data)
++{
++    GString *log = user_data;
++    g_autofree char *printed = g_variant_print (parameters, FALSE);
++    g_autofree char *prefix = g_strdup_printf ("file://%s/", directory);
++    g_auto (GStrv) parts = g_strsplit (printed, prefix, -1);
++    g_autofree char *names = g_strjoinv ("", parts);
++
++    g_string_append_printf (log, "%s%s;", method, names);
++    g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++static void
++ask (GDBusConnection *connection,
++     GSList          *files,
++     const char      *expected,
++     GString         *log)
++{
++    gint64 end = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
++
++    g_string_truncate (log, 0);
++    nautilus_dnd_install_applications (NULL, files);
++    while (log->len < strlen (expected) && g_get_monotonic_time () < end)
++    {
++        g_main_context_iteration (NULL, FALSE);
++    }
++    g_assert_cmpstr (log->str, ==, expected);
++}
++
++static void
++test_asked (void)
++{
++    static const GDBusInterfaceVTable vtable = { .method_call = installer_call };
++    g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_autoptr (GString) log = g_string_new (NULL);
++    g_autoptr (GFile) first = create ("one.deb");
++    g_autoptr (GFile) second = create ("two.rpm");
++    GSList two = { second, NULL };
++    GSList both = { first, &two };
++
++    g_test_dbus_up (bus);
++    {
++        g_autoptr (GApplication) application = g_application_new ("org.projectluma.DropTest", G_APPLICATION_DEFAULT_FLAGS);
++
++        g_assert_true (g_application_register (application, NULL, NULL));
++        g_application_set_default (application);
++        GDBusConnection *connection = g_application_get_dbus_connection (application);
++        const char *xml[] = { new_xml, old_xml };
++        const char *expected[] =
++        {
++            "RequestInstallFiles(['one.deb', 'two.rpm'],);",
++            "RequestInstall('one.deb',);RequestInstall('two.rpm',);",
++        };
++
++        guint name = g_bus_own_name_on_connection (connection, INSTALLER, 0, NULL, NULL, NULL, NULL);
++        for (guint i = 0; i < 2; i++)
++        {
++            g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml[i], NULL);
++            guint object = g_dbus_connection_register_object (connection, "/org/projectluma/ApplicationInstaller2",
++                                                              node->interfaces[0], &vtable, log, NULL, NULL);
++
++            ask (connection, &two, "RequestInstall('two.rpm',);", log);
++            ask (connection, &both, expected[i], log);
++            g_dbus_connection_unregister_object (connection, object);
++        }
++        g_bus_unown_name (name);
++        g_application_set_default (NULL);
++    }
++    g_test_dbus_down (bus);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++    /* GDaemonVfs holds the session bus, which g_test_dbus_down() waits to finalize. */
++    g_setenv ("GIO_USE_VFS", "local", TRUE);
++    g_test_init (&argc, &argv, NULL);
++    nautilus_ensure_extension_points ();
++    directory = g_dir_make_tmp ("filer-application-drop-XXXXXX", NULL);
++    g_test_add_func ("/application-drop/taken", test_taken);
++    g_test_add_func ("/application-drop/asked", test_asked);
++    return g_test_run ();
++}

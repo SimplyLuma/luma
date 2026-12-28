@@ -96,6 +96,7 @@ jobs:
       - name: Check the releases this change gets at merge
         run: |
           python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
+          python3 -B -m unittest discover -s tests/os -p test_release_notes_held.py
           python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
       # The OS gate reads every unit that did not come up, in every boot.
       - name: Check the gate's failed-units reader
@@ -124,6 +125,8 @@ jobs:
       - name: Search contracts and missing-application regressions
         run: |
           /usr/bin/python3 -B -m unittest tests.unit.test_luma_search
+          /usr/bin/python3 -B -m unittest tests.unit.test_first_party_launchers
+          /usr/bin/python3 -B -m unittest tests.unit.test_application_file_types
           /usr/bin/python3 -B -m unittest discover -s tests/search -p 'test_*.py'
   ari:
     runs-on: ubuntu-24.04

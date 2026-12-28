@@ -18,6 +18,7 @@ from luma_installer.depot_reviews import (  # noqa: E402
     BODY_MAX, MINIMUM_RATINGS, TITLE_MAX, Review, ReviewPage, ReviewsClient,
     ReviewsError, is_enrolled)
 
+from .names import reads_as_luma  # noqa: E402
 from .providers import ProviderError, run_async  # noqa: E402
 
 CONNECT_DESKTOP_ID = "org.projectluma.Connect.desktop"
@@ -129,6 +130,14 @@ class ReviewsStore:
         else:
             self.pages[slug] = result.value
         self.on_change()
+
+
+def reply_from(author: str, app) -> str:
+    """Who answered a review: the app's developer, which is what the Hub checks. The name is theirs to
+    choose, so one that says Luma is left out unless the app is Luma's."""
+    if not author or (reads_as_luma(author) and app.tier != "luma"):
+        return "Reply from the developer"
+    return f"Reply from the developer, {author}"
 
 
 class ReviewsSection(Gtk.Box):
@@ -321,7 +330,8 @@ class ReviewsSection(Gtk.Box):
         if review.reply is not None:
             reply = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             reply.add_css_class("dp-review-reply")
-            who = Gtk.Label(label=f"Reply from {review.reply.author or 'the developer'}", xalign=0)
+            who = Gtk.Label(label=reply_from(review.reply.author, self.app), xalign=0)
+            who.set_ellipsize(Pango.EllipsizeMode.END)
             who.add_css_class("dp-review-reply-author")
             reply.append(who)
             text = Gtk.Label(label=review.reply.body, xalign=0, wrap=True)
