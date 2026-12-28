@@ -703,9 +703,21 @@ class ResponsiveChrome:
         if rows and self.center.searching:
             # Suggestions must not take keyboard focus away from the address.
             field = self.host.get_focus()
-            self.center.grow(f'address-{generation}', panel_list(rows, label='Address suggestions'))
-            if isinstance(field, Gtk.Editable):
-                GLib.idle_add(lambda: (field.grab_focus(), GLib.SOURCE_REMOVE)[1])
+            panel = panel_list(rows, label='Address suggestions')
+            # The panel takes the focus for its first row on idle, if that row can
+            # have it. Even a moment away from the field drops the word an input
+            # method is composing, so no row can while the panel opens.
+            panel.set_sensitive(not isinstance(field, Gtk.Editable))
+            self.center.grow(f'address-{generation}', panel)
+            panel.set_sensitive(True)
+            if isinstance(field, (Gtk.Text, Gtk.Entry)):
+                # The panel focuses its first row on idle. A normal grab_focus
+                # here would select the query and the next key would replace it.
+                def refocus():
+                    if self.center.searching and field.get_root() is not None:
+                        field.grab_focus_without_selecting()
+                    return GLib.SOURCE_REMOVE
+                GLib.idle_add(refocus)
 
     def commit_suggestion(self, item, tab):
         self.query_generation += 1

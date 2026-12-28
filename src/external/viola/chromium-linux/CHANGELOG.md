@@ -1,5 +1,11 @@
 # Viola Linux changes
 
+## 2026-12-26
+
+- Typing in the address bar on a phone keeps every letter: the suggestions no
+  longer take the focus for their first row. Host release native59; engines
+  unchanged.
+
 ## 2026-12-14
 
 - A frame from another site (a sign-in check, a payment field, a player, a
