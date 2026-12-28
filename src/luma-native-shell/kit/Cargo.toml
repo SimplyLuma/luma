@@ -1,0 +1,18 @@
+[package]
+name = "luma-piece"
+description = "What every native piece of Luma's shell shares: drawing, text, icons, motion, the link to the shell, Wayland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+serde_json = { version = "1", default-features = false, features = ["std"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

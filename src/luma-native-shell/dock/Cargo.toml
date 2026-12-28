@@ -1,0 +1,12 @@
+[package]
+name = "luma-dock"
+description = "Luma's Dock as a program of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+luma-piece = { path = "../kit" }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+libc = "0.2"
