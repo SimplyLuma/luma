@@ -85,3 +85,6 @@ own distro-wide window material at its canonical toolkit source.
   at the tile without the geometry offset (Hyprland) then fills the tile.
   X11 and the other backends are unchanged. `tests/toolkit-native/edge-window-states.py`
   maximizes a window under a headless weston, which has no such global.
+- `0019-wayland-unmap-the-old-dmabuf-format-table.patch` unmaps the previous
+  format table when a compositor sends new dmabuf feedback; 4.22 unmaps a heap
+  object instead. Fixed on GTK's main branch, dropped with the next rebase.
