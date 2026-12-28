@@ -402,6 +402,7 @@ class PhotosWindow(AppWindow):
 
     def _follow_sync(self):
         self.sync_words=self._sync_label('ph-sync')
+        self.sync_words.set_margin_start(8);self.sync_words.set_margin_end(8);self.sync_words.set_margin_bottom(6)
         self.sidebar.append_footer(self.sync_words)
         try:
             self.sync_monitor=Gio.File.new_for_path(str(self._sync_file())).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES,None)
