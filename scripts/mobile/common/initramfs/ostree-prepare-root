@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# OSTree prepare-root for the initramfs. The donor ramdisk has no ostree
+# tooling and the initramfs carries none of the binary's shared libraries
+# (libcomposefs, libgio, ...), so instead of a copy this wrapper runs the
+# deployment being prepared: the root is mounted under /sysroot and the
+# command line names the slot link, so resolve the deployment and exec its
+# own /usr/lib/ostree/ostree-prepare-root through its own loader. The boot
+# flow pre-creates /run/ostree and the early-/var marker, so the
+# deployment's binary must carry the safe-EEXIST correction.
+root=/ostree/root.a
+for word in $(cat /proc/cmdline); do
+	case $word in
+		ostree=*) root=${word#ostree=} ;;
+	esac
+done
+D=$(readlink -f "/sysroot$root") || exit 1
+exec "$D/usr/lib/ld-linux-aarch64.so.1" --library-path "$D/usr/lib64:$D/usr/lib" \
+	"$D/usr/lib/ostree/ostree-prepare-root" "$@"
