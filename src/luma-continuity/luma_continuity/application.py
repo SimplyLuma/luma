@@ -50,7 +50,7 @@ from .connect_pages import OverviewMixin,style as overview_style
 from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
-from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,photos_said,profile_subtitles,provider_name,
+from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,photos_said,start_question,profile_subtitles,provider_name,
     format_phone as connect_format_phone,not_synced_text,paused_question,secrets_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
@@ -584,7 +584,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         if self.panel in {'sync','devices'}:self.panel='home'
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
-        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False
+        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False;self.start_offered=False
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
         self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
@@ -703,6 +703,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
             if report is not None:self.cloud=report
             self.cloud_problem=problem or ((report or {}).get('problem') or '')
             self._update()
+            if self._offer_start():return
             self._offer_paused()
         self.cloud_sync.status(received)
     def _cloud_connected(self):
@@ -1278,6 +1279,29 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
                     self._refresh_cloud()
                 self.cloud_sync.sign_out('',done)
         dialog.connect('response',answered);dialog.present(self)
+
+    def _offer_start(self):
+        """A new account's one question, before any other. Closing the window leaves it open; an answer is for good."""
+        question=start_question(self.cloud)
+        if question is None:return False
+        if self.start_offered or self.paused_dialog is not None or self.cloud_busy or not self.is_visible():return True
+        self.start_offered=True         # once each time the window opens
+        dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])
+        dialog.add_response('later',question['later']);dialog.add_response('on',question['on'])
+        dialog.set_default_response('later');dialog.set_close_response('close')
+        def answered(_dialog,response):
+            self.paused_dialog=None
+            if response not in ('on','later'):return
+            def done(problem):
+                self.cloud_busy.discard('start')
+                if self.closed:return
+                if problem:self._say(problem);self.start_offered=False
+                self._refresh_cloud()
+            self.cloud_busy.add('start')
+            self.cloud_sync.answer_start(response=='on',done)
+        dialog.connect('response',answered);self.paused_dialog=dialog
+        dialog.present(self)
+        return True
 
     def _offer_paused(self):
         """Opens a question by itself, once, while it has no answer: passwords and the like after the rest."""

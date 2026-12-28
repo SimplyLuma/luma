@@ -722,3 +722,8 @@ recycles its rows, and a search moved rows it found out of that list, which
 kept using them after they were freed (a crash, or gaps in Apps). In a search
 the page has plain rows for the apps that match, so apps the list had no row
 for yet are found too.
+
+`0200-settings-sync-says-what-luma-can-read.patch`: the Sync page's "only your
+devices can read" speaks of Connect Sync; a second line names what Luma's apps
+send to the Hub without end-to-end encryption. Drop a kind from that line in
+the change that encrypts it.

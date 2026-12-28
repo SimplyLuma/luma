@@ -144,6 +144,8 @@ class CloudSync:
             elif arguments == ['invite']: request = {'operation':'invite','values':{}}
             elif len(arguments) == 3 and arguments[0] == 'service':
                 request = {'operation':'service','values':{'id':arguments[1],'enabled':arguments[2]=='on'}}
+            elif len(arguments) == 2 and arguments[0] == 'start':
+                request = {'operation':'start','values':{'on':arguments[1]=='on'}}
             elif arguments[:1] == ['sign-out']:
                 request = {'operation':'sign-out','values':{'device':arguments[2] if len(arguments)==3 else ''}}
             elif arguments == ['profile','set','--stdin','--json']:
@@ -205,6 +207,10 @@ class CloudSync:
     def answer_photos(self, choice, callback):
         """The answer to what is asked about photos: lock, not-now, delete or keep. callback(problem)."""
         self._run(['photos', choice], 600, lambda code, problem, _out: (callback(problem), False)[1])
+
+    def answer_start(self, on, callback):
+        """The answer to "Bring your things to your other devices?". callback(problem)."""
+        self._run(['start', 'on' if on else 'later'], 300, lambda code, problem, _out: (callback(problem), False)[1])
 
     def sync_now(self, callback):
         self._run(['push'], 300, lambda code, problem, _out: (callback(problem), False)[1])

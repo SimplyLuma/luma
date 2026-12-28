@@ -119,7 +119,7 @@ msgid "I don’t want to do this."
 msgstr ""
 
 #: luma_setup/session.py:223
-msgid "Sign in to keep your files, photos and messages on every device."
+msgid "Sign in to keep your notes, contacts and calendar on every device."
 msgstr ""
 
 #: luma_setup/sheet.py:46
@@ -444,7 +444,7 @@ msgid "Sign in with a code"
 msgstr ""
 
 #: luma_setup/sheet.py:1703 luma_setup/welcome.py:320
-msgid "Your files, photos and messages, on every device."
+msgid "Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."
 msgstr ""
 
 #: luma_setup/sheet.py:1727 luma_setup/welcome.py:333 luma_setup/welcome.py:352

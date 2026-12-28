@@ -165,6 +165,21 @@ def goes_on(state: dict, scope: str) -> bool:
     return bool(state.get(key(scope, "more")))          # connect_adopt.merge_photos, the readable way
 
 
+def _view(http, address: str, token: str) -> dict:
+    """What the Hub says about this account's photos, also to a device without keys: {state, offered, readable}. {}: an older Hub."""
+    from .connect_sync import ConnectError
+    try:
+        return http.get_json(f"{address}/api/sync/v1/photos/state", token=token)
+    except ConnectError as error:
+        if getattr(error, "status", 0) not in (403, 404, 409):
+            raise
+        return {}
+
+
+def offered(http, address: str, token: str) -> bool:
+    return bool(_view(http, address, token).get("offered"))
+
+
 def _before(how: dict, shown: dict) -> str:
     """The readable way, as ever."""
     from .connect_photos import PhotoSyncError, sync_photos
@@ -186,15 +201,9 @@ def _before(how: dict, shown: dict) -> str:
 
 def _without(why: str, shown: dict, how: dict) -> str:
     """Sync can't carry photos on this device now."""
-    from .connect_sync import ConnectError
     state, scope, http = how["state"], how["scope"], how["http"]
     if not state.get(key(scope, "closed")):
-        try:
-            view = http.get_json(f"{how['address']}/api/sync/v1/photos/state", token=how["token"])
-        except ConnectError as error:
-            view = {}
-            if getattr(error, "status", 0) not in (403, 404, 409):
-                raise
+        view = _view(http, how["address"], how["token"])
         if not view.get("offered"):
             return _before(how, shown)
         if view.get("state") == "open":

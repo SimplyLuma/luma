@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,230 @@
+@@ -28,14 +28,231 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -218,6 +218,7 @@
 +Patch1195:      0196-settings-one-navigation-plain-toasts.patch
 +Patch1196:      0197-settings-search-leaves-the-apps-list-whole.patch
 +Patch1197:      0198-lumaui-dash-home-translatable.patch
++Patch1199:      0200-settings-sync-says-what-luma-can-read.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.180
@@ -232,7 +233,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +301,17 @@
+@@ -85,6 +302,17 @@
  %endif
  
  # Versioned library deps
@@ -250,7 +251,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -167,19 +394,16 @@
+@@ -167,19 +395,16 @@
  
  %prep
  %autosetup -p1 -n %{name}-%{tarball_version}
@@ -275,7 +276,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +424,74 @@
+@@ -200,6 +425,74 @@
  
  %find_lang %{name} --all-name --with-gnome
  

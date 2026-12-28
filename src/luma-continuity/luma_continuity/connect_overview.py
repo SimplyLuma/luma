@@ -24,6 +24,19 @@ CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-w
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
                  "tasks": "list-checks", "dock": "panel-bottom"}
 ONLINE_SECONDS = 15 * 60
+# What Connect Sync carries is end-to-end encrypted; what Luma's own apps send to the Hub another way isn't yet
+# (prairie_apps/connect_services.py). Both are listed in this app, so both are said.
+OPEN_LINE = ("Photos, notes, contacts, calendars and the other lists of Luma’s apps aren’t end-to-end encrypted yet: "
+             "they are on Luma’s server, and Luma could read them.")
+
+
+def open_line(photos_locked: bool = False) -> str:
+    return OPEN_LINE.replace("Photos, notes,", "Notes,") if photos_locked else OPEN_LINE
+
+
+def lock_line(count: int, photos_locked: bool = False) -> str:
+    return (f"{count} {'device' if count == 1 else 'devices'} · only they can read your synced "
+            f"{'photos, ' if photos_locked else ''}settings, app data and passwords")
 
 
 def ago(at: int | float | None, now: float | None = None) -> str:

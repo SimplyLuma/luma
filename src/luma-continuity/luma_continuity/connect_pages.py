@@ -70,6 +70,7 @@ window.cn label.cn-12 { font-size: 12px; font-weight: 400; line-height: 17px; }
 window.cn label.cn-12s { font-size: 12px; line-height: 17px; letter-spacing: 0.12px; }
 window.cn box.cn-lock { margin: 12px 4px 0; border-spacing: 7px; }
 window.cn box.cn-lock image { color: @cn_ok; }
+window.cn label.cn-open { margin: 2px 4px 0 25px; }
 
 /* groups, cards, rows (v70 .cfgrp h6, .cfcard, .cfrow, .cft, .cfri) */
 window.cn box.cn-grp { margin-top: 26px; }
@@ -555,8 +556,9 @@ class OverviewMixin:
         lock = Gtk.Box()
         lock.add_css_class("cn-lock")
         lock.append(glyph("lock", 14))
-        lock.append(label(f"{count} {'device' if count == 1 else 'devices'} · only they can read what syncs", "cn-12", "cn-dim"))
+        lock.append(label(V.lock_line(count, self._photos_locked()), "cn-12", "cn-dim", wrap=True))
         box.append(lock)
+        box.append(label(V.open_line(self._photos_locked()), "cn-12", "cn-dim", "cn-open", wrap=True))
 
     def _ov_device_card(self, device: dict) -> Gtk.Widget:
         card = V.card(device)
@@ -972,6 +974,9 @@ class OverviewMixin:
         dialog.set_close_response("cancel")
         dialog.connect("response", lambda _d, r: r == "remove" and self._ov_call("RemoveDevice", "(sb)", (device["device"], False)))
         dialog.present(self)
+
+    def _photos_locked(self) -> bool:
+        return any(row.get("id") == "photos" and row.get("locked") for row in (self.cloud or {}).get("services") or [])
 
     def _ov_do(self, action: tuple) -> None:
         kind, value = action

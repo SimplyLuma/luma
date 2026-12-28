@@ -399,11 +399,9 @@ class TvPagesMixin:
             text.add_css_class("cn-tv-quota-line")
             text.append(_label(f"{storage['used']} of {storage['quota']}", "cn-tv-small"))
             count = len(self.ov["devices"])
-            right = _label(f"{count} {'device' if count == 1 else 'devices'} · only they can read what syncs", "cn-tv-small",
-                           xalign=1, ellipsize=True)
-            right.set_hexpand(True)
-            text.append(right)
             quota.append(text)
+            quota.append(_label(V.lock_line(count, self._photos_locked()), "cn-tv-small", wrap=True))
+            quota.append(_label(V.open_line(self._photos_locked()), "cn-tv-small", wrap=True))
             card.append(quota)
         box.append(card)
 

@@ -318,7 +318,7 @@ class WelcomeWindow(TextSize, Gtk.ApplicationWindow):
             card.append(label(_("Sign in with your Luma Connect account, or make one. It opens in your browser."),
                               "su-note", "su-c", xalign=0.5, wrap=True))
             card.append(button(_("Create an account"), "su-link", on_click=open_connect, halign=Gtk.Align.CENTER))
-        return ("Luma Connect", _("Your files, photos and messages, on every device."),
+        return ("Luma Connect", _("Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."),
                 card if self.phone else wide(card, 360), "org.projectluma.Connect")
 
     # -- Add apps ------------------------------------------------------------------------
