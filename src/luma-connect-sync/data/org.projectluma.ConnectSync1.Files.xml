@@ -7,15 +7,18 @@
      Changed, Broken, NotKept, Quota, ServerFull. Calls that send or fetch end after about a minute; ask again. -->
 <node>
   <interface name="org.projectluma.ConnectSync1.Files">
-    <!-- {zone, app, state, account} as Records.GetZone; when available also move: {state: open|moving|sealed, closed, left,
-         moved, waiting: [device names]}. While "closed" is true nothing may be sent to the Hub readable. -->
+    <!-- {zone, app, state, account} as Records.GetZone; when available also device (the registration this is about), clock (false:
+         this device's clock is wrong, nothing is deleted by its age), and move: {state: open|moving|sealed, offered, closed,
+         left, moved, waiting: [device names], bytes, quota}. Not offered: everything as before. While "closed" is true nothing
+         may be sent to the Hub readable. -->
     <method name="FilesState"><arg name="zone" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- {token, same, complete: {ok, why}, broken: [sha256], items: [{sha256, name, mime, taken_at, size, kept?}]}; no items
          when token is still "known". Not complete: show and fetch, delete nothing. broken: send again if it is here. -->
     <method name="FilesList"><arg name="zone" type="s" direction="in"/><arg name="known" type="x" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- file: {sha256, path, name, mime, taken_at, again?}. {stored} false: its time was over; ask again. -->
     <method name="FilesStore"><arg name="zone" type="s" direction="in"/><arg name="file" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
-    <!-- The file, whole and checked, at path, which must not exist; otherwise nothing is there. -->
+    <!-- The file, whole and checked, at path, which must not exist; otherwise nothing is there. {loaded} false, {done,
+         pieces}: its time was over and a part is there; ask again with the same path. -->
     <method name="FilesLoad"><arg name="zone" type="s" direction="in"/><arg name="sha256" type="s" direction="in"/><arg name="path" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- Deleted for good. asked: the person said yes to so many. {deleted}. -->
     <method name="FilesDrop"><arg name="zone" type="s" direction="in"/><arg name="sha256" type="as" direction="in"/><arg name="asked" type="b" direction="in"/><arg name="json" type="s" direction="out"/></method>

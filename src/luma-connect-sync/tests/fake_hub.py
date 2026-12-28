@@ -114,7 +114,7 @@ class FakeHub:
             if state["state"] == "moving" and not photos:
                 state["state"] = "sealed"
             waiting = [{"device": d, "name": d} for d in sorted(state["old"] - state["ready"])] if state["state"] == "open" else []
-            return {"state": state["state"], "readable": {"count": len(photos), "bytes": sum(p["size"] for p in photos.values())},
+            return {"state": state["state"], "offered": state["state"] != "open" or state.get("offered", True), "readable": {"count": len(photos), "bytes": sum(p["size"] for p in photos.values())},
                     "bytes": 0, "quota": 1 << 40, "waiting": waiting}
         if what == "state":
             return view()

@@ -54,6 +54,8 @@ class FilesMethods:
         out = self.files.access.status(sender, zone)
         if out["state"] == "available":
             out["move"] = self.files.move_state(zone)
+            out["device"] = self.sync.hub.device
+            out["clock"] = self.sync.engine.room.clock(self.sync.hub) is not None
         return self._json(out)
 
     def m_FilesList(self, sender, zone, known):
@@ -73,8 +75,9 @@ class FilesMethods:
         return self._json(out)
 
     def m_FilesLoad(self, sender, zone, sha256, path):
+        import time
         try:
-            return self._json(self._files_for(sender, zone).load(zone, sha256, _path(path)))
+            return self._json(self._files_for(sender, zone).load(zone, sha256, _path(path), time.monotonic() + SECONDS))
         except OSError as error:
             raise SyncStateError("invalid", "The file can't be written.") from error
 

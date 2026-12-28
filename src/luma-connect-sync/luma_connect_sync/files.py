@@ -42,7 +42,7 @@ log = logging.getLogger("luma-connect-sync")
 
 PIECE = 4_190_208
 SMALLEST = 16 * 1024
-LARGEST = 512 * 1024 * 1024
+LARGEST = 4 * 1024 ** 3                  # its record names a thousand pieces then; the Hub takes three times as many
 SHA = re.compile(r"[0-9a-f]{64}")
 DAY = 86400
 RESUME_DAYS, TIDY_DAYS = 14, 30         # an upload older than the first starts anew; unnamed pieces go after the second
@@ -72,6 +72,8 @@ class Files:
         self.lock = threading.RLock()
         self.fetched: dict[str, float] = {}
         self.leased = -LEASE
+        self.kept: set[str] = set()             # pieces the Hub has shown to be there since this process began
+        self.reading: dict[str, tuple] = {}     # sha -> how far a file was read back: (upload, pieces, digest, bytes left)
 
     # ------------------------------------------------------------ small things
     def _zone(self, label: str) -> str:
@@ -124,7 +126,7 @@ class Files:
             zone = self._zone(label)
             size = path.stat().st_size
             if not 0 < size <= LARGEST:
-                raise SyncStateError("invalid", "The file is empty or larger than 512 MB.")
+                raise SyncStateError("invalid", "The file is empty or larger than 4 GB.")
             note = self._note(label, f"up:{sha}")
             cut = len(note["p"]) if note else -1        # the piece that may have been sent, but not noted
             if not note or time.time() - note["at"] > RESUME_DAYS * DAY or note["s"] != size or not 0 <= time.time() - note["at"]:
@@ -135,7 +137,9 @@ class Files:
                 self._keep(label, f"up:{sha}", note)
             here = {}
             if note["p"]:                       # after a cut: only what the Hub has, exactly as it was sealed, counts
-                here = self._verify(zone, [part[0] for part in note["p"]])
+                here = {part[0]: part[1] for part in note["p"] if part[0] in self.kept}
+                here.update(self._verify(zone, [part[0] for part in note["p"] if part[0] not in here]))
+                self.kept.update(blob for blob, mark in here.items() if mark)
             digest, sent, parts = hashlib.sha256(), 0, []
             with open(path, "rb") as stream:
                 left = size
@@ -159,6 +163,7 @@ class Files:
                         self.engine.get_blob(zone, blob)
                         mark = self._verify(zone, [blob])[blob][:32]
                     sent += 1
+                    self.kept.add(blob)
                     parts.append([blob, mark])
                     note["p"] = [*parts, *note["p"][len(parts):]]
                     self._keep(label, f"up:{sha}", note)
@@ -169,6 +174,7 @@ class Files:
             marks = self._verify(zone, [part[0] for part in parts]) if verify else {part[0]: part[1] for part in parts}
             wrong = [part[0] for part in parts if (marks.get(part[0]) or "")[:32] != part[1]]
             if wrong:
+                self.kept.difference_update(wrong)
                 self._drop_pieces(zone, wrong)
                 raise NotNow("not_kept", "The server didn't keep every part. They are sent again next time.")
             value = {"v": 1, "n": str(meta.get("n", ""))[:255], "m": str(meta.get("m", ""))[:60], "t": str(meta.get("t", ""))[:40],
@@ -177,6 +183,7 @@ class Files:
             if not saved and again and isinstance(now, dict) and now.get("u") == (old or {}).get("u"):
                 saved, now = self._save(label, f"f:{sha}", value)
             self._forget(label, f"up:{sha}")
+            self.kept.difference_update(part[0] for part in parts)
             if saved and old:
                 self._drop_pieces(zone, [part[0] for part in old["p"]])
             elif not saved:
@@ -209,47 +216,105 @@ class Files:
                 log.info("Pieces nobody names stay for now: %s", error.code)
 
     # ------------------------------------------------------------ one file down
-    def read(self, label: str, sha: str, out=None, value: dict | None = None) -> dict:
-        """Every piece fetched, opened and checked; written to ``out`` as they come. Raises unless it is the file."""
-        value = value or self.entry(label, sha)
-        if value is None:
-            raise SyncStateError("unknown", "That file isn't in the account.")
+    def _shape(self, value: dict) -> tuple[int, bytes, list[str], int]:
+        """(size, upload, the ids, padded length) of a record, or CryptoError."""
         try:
             size, upload, parts = int(value["s"]), bytes.fromhex(value["u"]), [str(part[0]) for part in value["p"]]
             length = max(SMALLEST, crypto.padme(size))
             if not 0 < size <= LARGEST or len(upload) != 16 or len(parts) != (length + PIECE - 1) // PIECE:
                 raise ValueError("shape")
+            return size, upload, parts, length
         except (KeyError, TypeError, ValueError, IndexError) as error:
             raise CryptoError("a file's record is malformed") from error
-        zone, digest, left = self.engine.zone_id(label), hashlib.sha256(), size
-        for i, blob in enumerate(parts):
-            plain = self.engine.get_blob(zone, blob)
-            if plain[:20] != upload + struct.pack(">I", i) or len(plain) - 20 != min(PIECE, length - i * PIECE):
-                raise CryptoError("a piece is not the one the file names")
-            data = plain[20:20 + min(left, PIECE)]
+
+    def _opened(self, zone: str, shape: tuple, i: int) -> bytes:
+        """What piece ``i`` holds of the file."""
+        size, upload, parts, length = shape
+        plain = self.engine.get_blob(zone, parts[i])
+        if plain[:20] != upload + struct.pack(">I", i) or len(plain) - 20 != min(PIECE, length - i * PIECE):
+            raise CryptoError("a piece is not the one the file names")
+        return plain[20:20 + max(0, min(size - i * PIECE, PIECE))]
+
+    def read(self, label: str, sha: str, value: dict | None = None, until: float | None = None) -> dict | None:
+        """Every piece fetched, opened and checked. Raises unless it is the file. None: its time was over; the next call
+        goes on (after a restart: from the start)."""
+        value = value or self.entry(label, sha)
+        if value is None:
+            raise SyncStateError("unknown", "That file isn't in the account.")
+        shape, zone = self._shape(value), self.engine.zone_id(label)
+        upload, start, digest, left = self.reading.pop(sha, (b"", 0, None, 0))
+        if upload != shape[1]:
+            start, digest, left = 0, hashlib.sha256(), shape[0]
+        for i in range(start, len(shape[2])):
+            if until is not None and i > start and time.monotonic() > until:
+                self.reading = {sha: (shape[1], i, digest, left)}       # one at a time
+                return None
+            data = self._opened(zone, shape, i)
             left -= len(data)
             digest.update(data)
-            if out is not None:
-                out.write(data)
         if left or digest.hexdigest() != sha:
             raise CryptoError("a file did not match its fingerprint")
         return value
 
-    def load(self, label: str, sha: str, target: Path) -> dict:
-        """The file, whole and checked, at ``target`` (not there before); otherwise nothing."""
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    def load(self, label: str, sha: str, target: Path, until: float | None = None) -> dict:
+        """The file, whole and checked, at ``target`` (not there before). {loaded: False, done, pieces}: its time was over;
+        a part is there, and the next call with the same target goes on. Otherwise nothing is there."""
+        value, name = self.entry(label, sha), f"down:{sha}"
+        if value is None:
+            raise SyncStateError("unknown", "That file isn't in the account.")
+        note, start, digest = self._note(label, name), 0, hashlib.sha256()
         try:
-            with os.fdopen(fd, "wb") as out:
-                value = self.read(label, sha, out)
+            fd = os.open(target, os.O_RDWR | os.O_NOFOLLOW) if note and note["path"] == str(target) else -1
+        except OSError:
+            fd = -1
+        if fd >= 0:                             # the part this service left there, and nothing else
+            about = os.fstat(fd)
+            if [about.st_dev, about.st_ino] != note["file"] or note["u"] != value.get("u") or about.st_size < note["done"] * PIECE:
+                os.close(fd)
+                fd = -1
+                if [about.st_dev, about.st_ino] == note["file"]:
+                    target.unlink(missing_ok=True)
+        if fd >= 0:
+            start = note["done"]
+        else:
+            self._forget(label, name)
+            fd = os.open(target, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "r+b") as out:
+                shape, zone = self._shape(value), self.engine.zone_id(label)
+                for _i in range(start):         # what is there is read again: the disk may have lost it
+                    digest.update(out.read(PIECE))
+                out.truncate(start * PIECE)
+                out.seek(start * PIECE)
+                for i in range(start, len(shape[2])):
+                    if until is not None and i > start and time.monotonic() > until:
+                        out.flush()
+                        os.fsync(out.fileno())
+                        about = os.fstat(out.fileno())
+                        self._keep(label, name, {"path": str(target), "u": value["u"], "done": i, "file": [about.st_dev, about.st_ino]})
+                        return {"loaded": False, "done": i, "pieces": len(shape[2])}
+                    data = self._opened(zone, shape, i)
+                    digest.update(data)
+                    out.write(data)
+                if out.tell() != shape[0] or digest.hexdigest() != sha:
+                    if start:                   # the part here may be what is wrong: once more from the start
+                        target.unlink(missing_ok=True)
+                        self._forget(label, name)
+                        return {"loaded": False, "done": 0, "pieces": len(shape[2])}
+                    raise CryptoError("a file did not match its fingerprint")
                 out.flush()
                 os.fsync(out.fileno())
         except BaseException as error:
+            if start and isinstance(error, HubError) and error.status != 404:
+                raise                           # the line, not the file: what is there stays
             target.unlink(missing_ok=True)
+            self._forget(label, name)
             if isinstance(error, CryptoError) or isinstance(error, HubError) and error.status == 404:
                 self._keep(label, "broken", sorted({*self._note(label, "broken", []), sha})[:5000])
                 raise NotNow("broken", "The server's copy isn't whole. A device that has this photo sends it again.") from error
             raise
-        return {"n": value["n"], "t": value["t"], "m": value["m"], "s": value["s"]}
+        self._forget(label, name)
+        return {"loaded": True, "n": value["n"], "t": value["t"], "m": value["m"], "s": value["s"]}
 
     # ------------------------------------------------------------ what there is
     def listing(self, label: str, known: int) -> dict:
@@ -423,8 +488,16 @@ class Files:
         """``closed``: nothing may be sent readable from this device any more. Once true it stays true, whatever the
         Hub says later."""
         if self._note(label, "closed") and self._note(label, "sealed"):
-            return {"closed": True, "state": "sealed", "left": 0, "moved": self._note(label, "moved", 0)}
-        view = self.hub.get("photos/state")
+            return {"closed": True, "offered": True, "state": "sealed", "left": 0, "moved": self._note(label, "moved", 0)}
+        try:
+            view = self.hub.get("photos/state")
+        except HubError as error:
+            if error.status != 404:
+                raise
+            view = {"state": "open", "offered": False, "readable": {"count": -1}}       # a Hub from before this
+        if not view.get("offered", True) and not self._note(label, "closed"):
+            # Not yet, for this account: everything is as before, and no time runs. Once begun, this no longer counts.
+            return {"closed": False, "offered": False, "state": "open", "left": int(view["readable"]["count"]), "moved": 0, "waiting": []}
         now, first = time.time(), self._note(label, "could_move")
         if first is None or first > now:
             self._keep(label, "could_move", first := now)
@@ -436,7 +509,7 @@ class Files:
             self._keep(label, "sealed", True)
         if view["state"] == "open":
             view = self.hub.put("photos/ready", {}) or view
-        return {"closed": closed, "state": view["state"], "left": left, "moved": self._note(label, "moved", 0),
+        return {"closed": closed, "offered": True, "state": view["state"], "left": left, "moved": self._note(label, "moved", 0),
                 "waiting": [row.get("name", "") for row in view.get("waiting", [])], "bytes": view.get("bytes", 0), "quota": view.get("quota", 0)}
 
     def move(self, label: str, paths: dict[str, str], deleted: set[str], seconds: float = 100, now: bool = False) -> dict:
@@ -446,6 +519,8 @@ class Files:
         if state["state"] == "sealed":
             return state
         if state["state"] == "open":
+            if not state["offered"]:
+                return state
             if not (now or state["closed"] or not state["waiting"]):
                 return state
             self._zone(label)
@@ -453,13 +528,14 @@ class Files:
             self._keep(label, "closed", True)
         if not self._lease(label):
             return {**self.move_state(label), "elsewhere": True}
-        after, done = "", self._note(label, "moved", 0)
-        while time.monotonic() < until:
+        after, done, begun = "", self._note(label, "moved", 0), False
+        while not begun or time.monotonic() < until:
             page = self.hub.get(f"photos/readable?after={after}&limit=200")
             for row in page["items"]:
                 sha, after = str(row["sha256"]), str(row["sha256"])
-                if time.monotonic() > until:
+                if begun and time.monotonic() > until:
                     break
+                begun = True                    # one at least, however short the time
                 if sha in deleted:
                     self.hub.post("photos/drop", {"sha256": [sha]})
                     continue
@@ -469,6 +545,7 @@ class Files:
                 self._lease(label)
             if not page["more"]:
                 break
+            begun = True
         return self.move_state(label)
 
     def _move_one(self, label: str, row: dict, path: str | None, until: float) -> bool:
@@ -491,7 +568,8 @@ class Files:
                     raise
             value = self.entry(label, sha)
             try:
-                self.read(label, sha, value=value)              # back from the Hub, opened, compared
+                if self.read(label, sha, value, until) is None:         # back from the Hub, opened, compared
+                    return False
             except (CryptoError, HubError) as error:
                 if isinstance(error, HubError) and error.status != 404:
                     raise

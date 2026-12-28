@@ -160,6 +160,32 @@ class SendingTests(FilesBase):
         self.loads(self.fa, photo)
 
 
+    def test_loading_goes_on_after_its_time_and_after_a_restart(self) -> None:
+        photo, target = self.photo(3 * PIECE), self.root / "slow"
+        self.store(self.fa, *photo)
+        answer = self.fa.load(ZONE, photo[0], target, 0)
+        self.assertEqual((answer["loaded"], answer["done"]), (False, 1))
+        with open(target, "r+b") as out:            # written, noted, then lost with the power
+            out.seek(100)
+            out.write(b"\0" * 5000)
+        again, answers = self.files(self.a), []
+        while not answers or not answers[-1]["loaded"]:
+            answers.append(again.load(ZONE, photo[0], target, 0))
+            self.assertLess(len(answers), 12)
+        self.assertEqual(target.read_bytes(), photo[2])
+        self.assertIn(0, [answer.get("done") for answer in answers], "it noticed, and began anew")
+        self.assertEqual(self.fa._note(ZONE, "broken", []), [], "the Hub's copy isn't blamed")
+
+    def test_loading_never_writes_into_a_file_that_isnt_its_own(self) -> None:
+        photo, target = self.photo(3 * PIECE), self.root / "slow"
+        self.store(self.fa, *photo)
+        self.fa.load(ZONE, photo[0], target, 0)
+        target.rename(self.root / "moved")
+        target.write_bytes(b"mine")
+        with self.assertRaises(FileExistsError):
+            self.fa.load(ZONE, photo[0], target, 0)
+        self.assertEqual(target.read_bytes(), b"mine")
+
 class DeletingTests(FilesBase):
     def some(self, count: int):
         photos = [self.photo(100) for _ in range(count)]
@@ -397,6 +423,34 @@ class MoveTests(FilesBase):
         self.assertEqual((state["state"], state["closed"], state["waiting"]), ("open", False, ["old-laptop"]))
         self.fa._keep(ZONE, "could_move", self.fa._note(ZONE, "could_move") - 15 * 86400)
         self.assertEqual(self.finish(self.fa)["state"], "sealed")
+
+    def test_nothing_begins_and_no_time_runs_until_the_hub_offers_it(self) -> None:
+        self.readable(1)
+        self.hub()["photo_state"] = {"state": "open", "ready": set(), "old": set(), "offered": False}
+        state = self.fa.move(ZONE, {}, set(), now=True)
+        self.assertEqual((state["state"], state["closed"], state["offered"]), ("open", False, False))
+        self.assertIsNone(self.fa._note(ZONE, "could_move"))
+        self.hub()["photo_state"]["offered"] = True
+        self.assertEqual(self.finish(self.fa)["state"], "sealed")
+        self.hub()["photo_state"]["offered"] = False
+        self.assertTrue(self.fa.move_state(ZONE)["closed"], "and never back")
+
+    def test_a_hub_from_before_changes_nothing(self) -> None:
+        with mock.patch.object(self.a.hub, "get", side_effect=HubError(404, "no")):
+            state = self.fa.move_state(ZONE)
+        self.assertEqual((state["offered"], state["closed"]), (False, False))
+
+    def test_reading_back_in_portions(self) -> None:
+        photo = self.readable(1, 3 * PIECE)[0]
+        got, real = [], self.a.engine.get_blob
+        with mock.patch.object(self.a.engine, "get_blob", side_effect=lambda zone, blob: got.append(blob) or real(zone, blob)):
+            for _ in range(60):
+                self.fa.leased = -files_module.LEASE
+                if self.fa.move(ZONE, {photo[0]: str(photo[1])}, set(), seconds=0)["state"] == "sealed":
+                    break
+        self.assertEqual(len(self.hub()["photos"]), 0)
+        self.assertEqual(len(got), len(set(got)), "no piece is fetched twice")
+        self.loads(self.fa, photo)
 
     def test_the_hub_cant_open_it_again(self) -> None:
         self.readable(1)
