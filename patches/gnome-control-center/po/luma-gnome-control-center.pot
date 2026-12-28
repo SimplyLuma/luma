@@ -5021,7 +5021,11 @@ msgid "The sound when something needs you"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:17
@@ -7028,4 +7032,36 @@ msgstr ""
 
 #: shell/cc-panel-list.c:433
 msgid "Applications & Services"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Wi-Fi networks"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Networks and their passwords, on all your devices"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "App passwords"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Passwords Luma’s apps save, on your computers and phones"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "I’ve saved my new recovery key"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your devices keep syncing. The old words stop working once you’ve saved the new ones."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "The same apps in the same order on your computers"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Still works · a device that is gone knew it too"
 msgstr ""

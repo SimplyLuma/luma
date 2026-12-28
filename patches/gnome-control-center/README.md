@@ -728,6 +728,11 @@ a device that knew the recovery key show new words first; Done makes them the
 key (`AcknowledgeRecoveryKey`), Later leaves the old one. Goes with the
 luma-connect-sync that keeps the recovery key until then.
 
-`0200-settings-sync-switches-for-networks-and-passwords.patch`: switches for
+`0201-settings-sync-switches-for-networks-and-passwords.patch`: switches for
 Wi-Fi networks and app passwords on the Sync page (`SetCategory`), and a row to
 the Dash page, which has the Dash's own switch and its question.
+
+`0200-settings-sync-says-what-luma-can-read.patch`: the Sync page's "only your
+devices can read" speaks of Connect Sync; a second line names what Luma's apps
+send to the Hub without end-to-end encryption. Drop a kind from that line in
+the change that encrypts it.

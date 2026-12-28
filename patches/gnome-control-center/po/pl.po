@@ -4409,8 +4409,12 @@ msgid "%s: not a Sync change"
 msgstr "Nieprawidłowa zmiana: %s"
 
 #: shell/cc-luma-view-sync.c:16
-msgid "Only your devices can read what syncs. Luma can’t."
-msgstr "Tylko Twoje urządzenia mogą odczytać synchronizowane dane. Luma nie może."
+msgid "Only your devices can read what syncs here. Luma can’t."
+msgstr "Tylko Twoje urządzenia mogą odczytać to, co się tu synchronizuje. Luma nie może."
+
+#: shell/cc-luma-view-sync.c:18
+msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
+msgstr "Zdjęcia, notatki, kontakty, kalendarze i inne listy aplikacji Lumy też się synchronizują, ale na razie bez szyfrowania end-to-end: są na serwerze Lumy i Luma mogłaby je odczytać."
 
 #: shell/cc-luma-view-sync.c:93 shell/cc-luma-view-sync.c:1670
 msgid "Synced just now"
@@ -6345,3 +6349,35 @@ msgstr "Przywraca automatyczne rozmiary i nazwy aplikacji. Aplikacje, widżety i
 #: shell/cc-luma-view-shelf.c:458
 msgid "Reset Home preferences"
 msgstr "Przywróć ustawienia domyślne"
+
+#: shell/cc-luma-view-sync.c
+msgid "Wi-Fi networks"
+msgstr "Sieci Wi-Fi"
+
+#: shell/cc-luma-view-sync.c
+msgid "Networks and their passwords, on all your devices"
+msgstr "Sieci i hasła do nich na wszystkich Twoich urządzeniach"
+
+#: shell/cc-luma-view-sync.c
+msgid "App passwords"
+msgstr "Hasła aplikacji"
+
+#: shell/cc-luma-view-sync.c
+msgid "Passwords Luma’s apps save, on your computers and phones"
+msgstr "Hasła zapisane przez aplikacje Luma na Twoich komputerach i telefonach"
+
+#: shell/cc-luma-view-sync.c
+msgid "I’ve saved my new recovery key"
+msgstr "Mam już zapisany nowy klucz odzyskiwania"
+
+#: shell/cc-luma-view-sync.c
+msgid "Your devices keep syncing. The old words stop working once you’ve saved the new ones."
+msgstr "Synchronizacja działa dalej. Stare słowa przestaną działać, gdy zapiszesz nowe."
+
+#: shell/cc-luma-view-sync.c
+msgid "The same apps in the same order on your computers"
+msgstr "Te same aplikacje w tej samej kolejności na Twoich komputerach"
+
+#: shell/cc-luma-view-sync.c
+msgid "Still works · a device that is gone knew it too"
+msgstr "Nadal działa · znało go też urządzenie, którego już nie ma"
