@@ -56,7 +56,7 @@
       "pending": {
         "reason": "Wording for one event; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "ccf98a1b4ab90b05b0ce2369d17b032c46278a8d8c8952a949fa3ac5b835dcf5"
+        "source_sha256": "e9bde3b69b36c38ff946a9bb9bfb8b05fa59f97b915b9aabfba49f19d77c43ce"
       }
     },
     "org.projectluma.Camera": {
@@ -67,9 +67,9 @@
       "source_sha256": "0eab49b23506e570993efc67b3460494070c64bfbfa153f69fb257beb489eaa3",
       "version": "0.1.13",
       "pending": {
-        "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
+        "reason": "Photos from the running stream, turned the right way; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f2f0c0db678c97bd614032c3d2044aca431d3c6b76c0abfb3bfe9436ebf02889"
+        "source_sha256": "3a810abe2e60dda8a2755e295a5cbae0bda9cd3f106cb24990b633fbf10708d5"
       }
     },
     "org.projectluma.Charlie": {
@@ -90,7 +90,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "998a616ce939be7930bd6bfb32caaa166c290fd3ca73e27238550985bf0ab2f7"
+        "source_sha256": "6dc315f1468e206d4f99eff10e993e39819d277378403ee8d8f9443be20aae16"
       }
     },
     "org.projectluma.Connect": {
@@ -116,7 +116,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "b470420a99404d19ca91ceea534e903ef6ddeb497e444bb10d64c9abe56df38d"
+        "source_sha256": "2caa2ab348eca7ce872236f12af5a0117f28a5ff0931d459095714d3d8e76455"
       }
     },
     "org.projectluma.Depot": {
@@ -157,7 +157,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "c73873b55df6682631b4f1f55646d2dc062e57c8961c4f160a61b334c6e55326"
+        "source_sha256": "e70f56eb8c29ed79f84f3063213712440339de6926007d84f7c7e4a4e7dde5a9"
       }
     },
     "org.projectluma.Mods": {
@@ -181,9 +181,9 @@
       "source_sha256": "f85a7dcef2654025887c7f4bf322c65136a4262e2e52df34a81bbb6d0b20525b",
       "version": "0.1.13",
       "pending": {
-        "reason": "Character codes, Esc and list keys while composing, and Ctrl+F; the installed app works as before without them; rebuild with its next release",
+        "reason": "Character codes, Esc and list keys while composing, Ctrl+F, and how the camera is let go; the installed app works as before without them; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "66355ec7c98d6daa9d259e503042e50bb522f2d723f262feef1287b60460351e"
+        "source_sha256": "c8a923e970f79077526ca2b09c9b60da59f55c1760d98b9aac9456673860c4b9"
       }
     },
     "org.projectluma.Phone": {
@@ -196,7 +196,7 @@
       "pending": {
         "reason": "The keypad fits short displays and loses no digit, and the search keeps the focus; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "adacb6dc0f2943fb6b12bb78ec1951013618070cae81562f348def150a5371ea"
+        "source_sha256": "4bdef51ba55d83046bb81de1794e430a66154d10d1bb1a4c0b6d8098197cb3d4"
       }
     },
     "org.projectluma.Photos": {
@@ -209,7 +209,7 @@
       "pending": {
         "reason": "Plays videos, with sound; the installed app works as before without it; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "5b0d9bfefbcbaba2437be840696418b68872a344e87323498291083411a85248"
+        "source_sha256": "ae4c489f01316808c62ad656153d1a6b10f630b64894d31fa13d92ffa384fb44"
       }
     },
     "org.projectluma.Tasks": {
@@ -222,7 +222,7 @@
       "pending": {
         "reason": "An empty list stays above the phone bar, and wording for one task; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "f74ae01a3efb71d5e6b1312b298ce56d9368d3d5cfb9dcbb1cf7c2d2440b28d8"
+        "source_sha256": "d4875f906d3d4b82fbeec1927fec901a766276e3cc0958827f12bef4e511f9e5"
       }
     },
     "org.projectluma.Tide": {
@@ -251,7 +251,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "601f7590489d0a606c93eae05a65f93d642b6ff4aa9748ff3571423e52efd2a7"
+        "source_sha256": "b45c9e779a7bde1b3fcfb82140d22bb1ac937442ca46cb14fc7b74cfa5161357"
       }
     },
     "org.projectluma.Weather": {
@@ -264,7 +264,7 @@
       "pending": {
         "reason": "Phone's emergency calls and wording fixes changed the shared prairie_apps folder; this app does the same as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "1195ea07c0f7fed1357ac0396bdaaadf5e6a15be093086213e5fbf758f7f4349"
+        "source_sha256": "f948704b7b31f2667378e92af114900ef6ee618204f3930eb8caf2cf2b132015"
       }
     }
   }
