@@ -5255,12 +5255,12 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1128
 #, c-format
-msgid "One of your devices chose Not me, so this %s wasn’t added."
+msgid "One of your devices chose Not me, so %s wasn’t added."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1129
 #, c-format
-msgid "None of your devices answered, so this %s wasn’t added."
+msgid "None of your devices answered, so %s wasn’t added."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1130
@@ -5278,7 +5278,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1139
 #, c-format
-msgid "Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
+msgid "Someone may be trying to join your devices. %s wasn’t added and nothing was shared. If you didn’t start this, change your Luma password."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1141
@@ -5295,7 +5295,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1151
 #, c-format
-msgid "This %s joins as soon as you approve it there. Keep this open."
+msgid "%s joins as soon as you approve it there. Keep this open."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1152
@@ -5304,11 +5304,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1162
 #, c-format
-msgid "Approve this %s"
-msgstr ""
-
-#: shell/cc-luma-view-sync.c:1163
-msgid "Open Luma Connect on one of your other devices. It shows a code there too."
+msgid "Approve %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1181
@@ -5352,7 +5348,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:1611
 #, c-format
-msgid "Stop syncing this %s?"
+msgid "Stop syncing %s?"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:1613
@@ -5617,7 +5613,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2363
 #, c-format
-msgid "Let my other devices continue from this %s"
+msgid "Let my other devices continue from %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2365
@@ -5695,7 +5691,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2546
 #, c-format
-msgid "Your other devices can view and control this %s"
+msgid "Your other devices can view and control %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2547
@@ -5708,7 +5704,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2556
 #, c-format
-msgid "When someone is using this %s, they allow or deny each one"
+msgid "When someone is using %s, they allow or deny each one"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2558
@@ -5828,7 +5824,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2863
 #, c-format
-msgid "This %s’s copy stays here for 30 days."
+msgid "%s’s copy stays here for 30 days."
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2864
@@ -5855,7 +5851,7 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c:2901
 #, c-format
-msgid "Earlier on this %s"
+msgid "Earlier on %s"
 msgstr ""
 
 #: shell/cc-luma-view-sync.c:2901
@@ -7064,4 +7060,36 @@ msgstr ""
 
 #: shell/cc-luma-view-sync.c
 msgid "Still works · a device that is gone knew it too"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved it. If it showed this code, Sync starts now."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other devices show a code now. Compare it with this one."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Did your other device show the same code?"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "One step left"
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Your other device approved this one. Turn on Sync here and compare the code."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "One of your devices chose Not me. Turn on Sync to ask again."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "None of your devices answered. Turn on Sync to ask again."
+msgstr ""
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign In…"
 msgstr ""

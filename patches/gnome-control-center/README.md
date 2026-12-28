@@ -736,3 +736,9 @@ the Dash page, which has the Dash's own switch and its question.
 devices can read" speaks of Connect Sync; a second line names what Luma's apps
 send to the Hub without end-to-end encryption. Drop a kind from that line in
 the change that encrypts it.
+
+`0202-settings-joining-is-in-only-once-it-is.patch`: a device approved on
+another one is not "Up to date" before the code was compared here (GetState's
+`member` false, `join` "compare"); turning Sync on brings the same code back. A
+request nobody answered says so. The signed-out page has Sign In…. The join
+sheet was read after closing had freed it.

@@ -126,9 +126,6 @@ def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dic
     elif reason:
         out.append({"k": "bad", "icon": "cloud-alert", "title": "Sync needs a look", "detail": attention.get("detail", ""),
                     "action": "Settings", "do": ("settings", None)})
-    if state.get("member") and not (state.get("recovery") or {}).get("saved_at") and reason != "new_recovery_key":
-        out.append({"k": "warn", "icon": "key-round", "title": "Recovery key not saved",
-                    "detail": "If you lose every device, it’s the only way back.", "action": "Save key…", "do": ("recovery", None)})
     for row in categories:
         waiting = row.get("waiting_count")
         if waiting and row.get("enabled"):
@@ -137,8 +134,24 @@ def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dic
     return out
 
 
-def hero(state: dict, progress: dict, issue_count: int, now: float | None = None) -> dict:
+def sync_on(state: dict | None) -> bool:
+    """This device has the account's Sync (on or paused). False from signing in until Sync is turned on in Settings."""
+    return bool((state or {}).get("member", True))
+
+
+def hero(state: dict, progress: dict, issue_count: int, now: float | None = None, here: str = "this computer") -> dict:
+    """What Sync does here. ``action``: (button, Settings page) when only the person can go on."""
     synced = ago(state.get("last_sync"), now)
+    if not sync_on(state) and (state.get("attention") or {}).get("reason") != "revoked":
+        if state.get("join") == "compare":
+            return {"icon": "key-round", "tone": "warn", "title": "One step left",
+                    "line": f"Your other device approved {here}. Compare the code here, then Sync starts.", "action": ("Compare…", "join")}
+        if state.get("state") == "joining":
+            return {"icon": "refresh-cw", "tone": "", "title": "Waiting for approval",
+                    "line": "Choose Approve on one of your other devices.", "action": ("Show code…", "join")}
+        return {"icon": "cloud-off", "tone": "", "title": "Sync is off",
+                "line": f"Turn it on and your apps, settings and passwords follow you. Until then they stay on {here}.",
+                "action": ("Turn On…", "join")}
     if state.get("state") == "syncing" or progress.get("items"):
         left = (progress.get("bytes_total") or 0) - (progress.get("bytes_done") or 0)
         return {"icon": "refresh-cw", "tone": "spin", "title": "Syncing", "line": f"{size(left)} left" if left > 0 else "Bringing everything up to date"}
@@ -153,6 +166,12 @@ def hero(state: dict, progress: dict, issue_count: int, now: float | None = None
 
 KIND_NAMES = {"things": "Your things", "app_data": "App data", "app_sync": "Apps", "apps": "App list", "settings": "Settings",
               "continue": "Continue", "devices": "Devices"}
+
+
+def reads_line(devices: list[dict]) -> str:
+    """Under the hero: what is end-to-end encrypted (ADR-054). Photos, notes, contacts and calendars are not part of it."""
+    count = len(devices)
+    return f"{count} {'device' if count == 1 else 'devices'} · only they can read your synced apps, settings and passwords"
 
 
 def storage_line(storage: dict) -> dict:

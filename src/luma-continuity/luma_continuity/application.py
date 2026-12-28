@@ -816,7 +816,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         # Two ways to a code (LumaUI ways: side by side on a TV), then what to do.
         ways=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);first.append(ways)
         other=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);web=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        other.append(TypeLabel('Already use Luma on another device? Open Luma Connect there, choose Devices, then Add a Device. It shows a one-time code.',wrap=True))
+        other.append(TypeLabel('Already use Luma on another device? Open Luma Connect there and choose Add a device. It shows a one-time code.',wrap=True))
         web.append(TypeLabel('New to Luma? Create your account on Luma Hub, then choose Connect a Device to get a code.',wrap=True))
         ways.append(other);ways.append(web);set_ways(ways,other,web)
         hub=TextButton('Open Luma Hub',icon='arrow-up-right',style='raised',on_click=lambda:_launch(HUB_CONNECT_PAGE,self))
@@ -855,6 +855,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
                 if problem:
                     code.set_sensitive(True);name.set_sensitive(True);back.set_sensitive(True);update()
                     status.set_text(problem);code.entry.grab_focus();return
+                self.panel='home'  # Overview says what syncs now, and that Sync itself is still to be turned on
                 handle.close();self._say('Signed in.');self._refresh_cloud()
             self.cloud_sync.connect(value,name.entry.get_text().strip(),done)
         connect.connect('clicked',submit);code.entry.connect('activate',submit)

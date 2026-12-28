@@ -1398,11 +1398,17 @@ class Sync:
         if attention and shown == "up_to_date":
             shown = "attention"
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        # The Hub counts a device as a member once another one approved it; it is one when it has the account key, which it
+        # takes only after the person compared the code here.
+        asked = self.account.waiting_join()
+        if asked in {"denied", "expired", "tampered"} and shown == "joining":
+            shown = "off"                       # nobody waits for an answer any more: turning Sync on asks again
         # Why Sync is waiting, for a line in the Shell: the Hub paused this device ("Sync paused until 14:29."), or offline.
         reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else None
         return {"state": shown, "detail": last.get("detail", ""), "reason": reason, "attention": attention, "last_sync": last.get("last_sync"),
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
-                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
+                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked" and not asked,
+                "join": asked or None,
                 "device_name": self.hub.registration.name,
                 # due: a device that is gone knew the recovery key ("removed" here by the person, or "left"). It still works.
                 "recovery": {"saved_at": self.local.get("recovery_saved_at"), "due": due and due.get("why")},

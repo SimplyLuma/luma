@@ -31,12 +31,20 @@ class OverviewWords(unittest.TestCase):
         self.assertEqual(other["seen"], "Seen 48 min ago")
         self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "Laptop 14 AB1234", "This device"))
 
+    def test_signed_in_with_sync_off_never_says_up_to_date(self):
+        off = V.hero({"state": "off", "member": False}, {}, 0, NOW)
+        self.assertEqual((off["title"], off["action"]), ("Sync is off", ("Turn On…", "join")))
+        waiting = {"state": "joining", "member": False, "join": "waiting"}
+        self.assertEqual(V.hero(waiting, {}, 0, NOW)["title"], "Waiting for approval")
+        self.assertEqual(V.hero({**waiting, "join": "compare"}, {}, 0, NOW, "this laptop")["action"], ("Compare…", "join"))
+        self.assertNotIn("action", V.hero({"state": "up_to_date", "member": True}, {}, 0, NOW))
+
     def test_issues_and_hero(self):
         found = V.issues(STATE, [NOTES, WALLPAPER], DEVICES)
-        self.assertEqual([i["title"] for i in found], ["VLC media player changed on two devices", "Recovery key not saved"])
+        self.assertEqual([i["title"] for i in found], ["VLC media player changed on two devices"])
         self.assertIn("laptop-two and laptop-one", found[0]["detail"])
         hero = V.hero(STATE, {"items": []}, len(found), NOW)
-        self.assertEqual((hero["title"], hero["line"]), ("2 things need a look", "Everything else is up to date · synced 2 min ago"))
+        self.assertEqual((hero["title"], hero["line"]), ("1 thing needs a look", "Everything else is up to date · synced 2 min ago"))
         self.assertEqual(V.hero({"state": "up_to_date", "last_sync": NOW - 120}, {}, 0, NOW)["title"], "Up to date")
 
     def test_signing_out_of_the_last_device(self):

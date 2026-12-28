@@ -80,6 +80,7 @@ class JoinView:
     join: str = ""
     approvers: list[dict[str, str]] = field(default_factory=list)
     fingerprint: str = ""
+    approved: bool = False             # "code": the other device already approved; only the answer here is missing
 
 
 class Account:
@@ -367,6 +368,8 @@ class Account:
         if not state["epoch"]:
             return "new"
         if mine is None or mine["state"] == "pending":
+            if self.waiting_join() in {"waiting", "code", "confirmed"}:
+                self._finish_join()             # with Settings closed: a refusal or an end without an answer is heard here
             return "pending"
         if mine["state"] == "revoked":
             return "revoked"
@@ -755,6 +758,14 @@ class Account:
     # ------------------------------------------------------------ joining (the new device)
     def request_join(self) -> JoinView:
         self.activate()
+        if self.waiting_join():
+            view = self.join_view()        # asked again (Settings was closed in between): the same request and code go on
+            if view.state in {"waiting", "code", "confirmed", "approved"}:
+                return view
+        mine = self.me(self.state())
+        if mine and mine["state"] == "member" and self.bundle() is None:
+            raise SyncStateError("already_member", "This device was approved with a code that didn’t match. Remove it on your other device, "
+                                 "then turn on Sync here again.")
         self.register()
         nonce = secrets.token_bytes(32)
         commitment = crypto.join_commitment(nonce)
@@ -763,7 +774,20 @@ class Account:
                                 "approver_nonce": None, "revealed": False, "code": ""})
         return self.join_view()
 
+    def waiting_join(self) -> str:
+        """How far this device's own request to join is, "" without one: waiting | code | compare (approved there, the
+        code isn't compared here yet) | confirmed | denied | expired | tampered."""
+        pending = self.local.get("join") or {}
+        return "tampered" if pending.get("tampered") else pending.get("seen", "waiting") if pending else ""
+
     def join_view(self) -> JoinView:
+        view = self._join_view()
+        pending, seen = self.local.get("join"), "compare" if view.approved else view.state
+        if pending and pending.get("seen") != seen:
+            self.local.put("join", {**pending, "seen": seen})
+        return view
+
+    def _join_view(self) -> JoinView:
         pending = self.local.get("join")
         if not pending:
             return JoinView("none")
@@ -772,13 +796,13 @@ class Account:
         state = self.state()
         keys = self.keys()
         approvers = [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer")}
-                     for d in state["devices"] if d["state"] == "member"]
+                     for d in state["devices"] if d["state"] == "member" and d["device"] != self.device]
         mine = self.me(state)
         if mine and mine["state"] == "member" and pending.get("revealed"):
             if not pending.get("confirmed"):
                 # Only after the person said on this device that the codes matched (review B3): the Hub chose the
                 # approvers' half this device fixed, so nothing else here can tell a real approval from a Hub-made account.
-                return JoinView("code", code=pending["code"], join=pending["id"], approvers=approvers,
+                return JoinView("code", code=pending["code"], join=pending["id"], approvers=approvers, approved=True,
                                 fingerprint=crypto.fingerprint(keys.sign_pub, keys.box_pub))
             self._accept_approval(pending)
             return JoinView("approved", join=pending["id"], approvers=approvers)
@@ -860,6 +884,8 @@ class Account:
                 self.hub.delete(f"joins/{pending['id']}")
             except HubError:
                 pass
+            if (self.me(self.state()) or {}).get("state") == "member" and self.bundle() is None:
+                return                          # approved in the meantime: the code is still to be compared here
             self.local.delete("join")
 
     def join_with_recovery(self, words: list[str], activate: bool = True) -> None:

@@ -68,7 +68,12 @@ TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 # Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
 # and its Install button's chips. Nothing else, and no other sandboxed app.
 SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
-                                              "GetAppTargets", "SetAppTargets"}}
+                                              "GetAppTargets", "SetAppTargets"},
+                     # Luma Connect is the page about all this: what it shows, its switches, and Settings for the rest
+                     # (turning Sync on or off, the recovery key, removing a device stay there).
+                     "org.projectluma.Connect": {"GetState", "GetDevices", "GetCategories", "GetStorage", "GetProgress", "SyncNow",
+                                                 "SetCategory", "GetDock", "SetDock", "AnswerDeviceData", "OpenSettings"}}
+SETTINGS_PAGES = {"sync": ("users", ("sync",)), "join": ("users", ("sync", "join")), "system": ("system", ())}
 
 
 def introspection() -> str:
@@ -400,6 +405,8 @@ class Service(OverviewMethods, RecordsMethods):
             self.next_sign_in()
             if self.sync is None:
                 continue
+            if self.sync.account.waiting_join():
+                continue                        # no account key yet: nothing here can be read
             try:
                 offer = self.sync.clipboard.refresh(listed=self.sync._listed_for(self.seq))
             except Offline:
@@ -560,6 +567,18 @@ class Service(OverviewMethods, RecordsMethods):
         self._settings_changed(None)                   # a settings pass now, not after a full cycle
         return None
 
+    def m_OpenSettings(self, _sender, page, token):
+        """Settings at one of SETTINGS_PAGES, for an app that can't start it itself; ``token`` lets it come to the front."""
+        if page not in SETTINGS_PAGES:
+            raise SyncStateError("bad_page", "Settings has no such page.")
+        panel, rest = SETTINGS_PAGES[page]
+        launch = GLib.Variant("(sav)", (panel, [GLib.Variant("s", part) for part in rest]))
+        platform = {"activation-token": GLib.Variant("s", token), "desktop-startup-id": GLib.Variant("s", token)} if token else {}
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.gnome.Settings", "/org/gnome/Settings", "org.freedesktop.Application", "ActivateAction",
+            GLib.Variant("(sava{sv})", ("launch-panel", [launch], platform)), None, Gio.DBusCallFlags.NONE, 20000, None)
+        return None
+
     def m_SyncNow(self, _sender):
         self.wake.set()
         return None
@@ -618,7 +637,7 @@ class Service(OverviewMethods, RecordsMethods):
 
     # Joining (this device)
     def _join_json(self, view) -> GLib.Variant:
-        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers}
+        value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers, "approved": view.approved}
         GLib.idle_add(self._signal, "JoinChanged", (json.dumps(value),))
         return self._json(value)
 
