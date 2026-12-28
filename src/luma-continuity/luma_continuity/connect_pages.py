@@ -70,6 +70,7 @@ window.cn label.cn-12 { font-size: 12px; font-weight: 400; line-height: 17px; }
 window.cn label.cn-12s { font-size: 12px; line-height: 17px; letter-spacing: 0.12px; }
 window.cn box.cn-lock { margin: 12px 4px 0; border-spacing: 7px; }
 window.cn box.cn-lock image { color: @cn_ok; }
+window.cn label.cn-open { margin: 2px 4px 0 25px; }
 
 /* groups, cards, rows (v70 .cfgrp h6, .cfcard, .cfrow, .cft, .cfri) */
 window.cn box.cn-grp { margin-top: 26px; }
@@ -555,8 +556,9 @@ class OverviewMixin:
         lock = Gtk.Box()
         lock.add_css_class("cn-lock")
         lock.append(glyph("lock", 14))
-        lock.append(label(f"{count} {'device' if count == 1 else 'devices'} · only they can read what syncs", "cn-12", "cn-dim"))
+        lock.append(label(V.lock_line(count), "cn-12", "cn-dim", wrap=True))
         box.append(lock)
+        box.append(label(V.OPEN_LINE, "cn-12", "cn-dim", "cn-open", wrap=True))
 
     def _ov_device_card(self, device: dict) -> Gtk.Widget:
         card = V.card(device)
