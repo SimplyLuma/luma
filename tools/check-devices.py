@@ -499,10 +499,19 @@ class Checker:
             return
         preserve = set(device.get("install", {}).get("preserve", []))
         steps = kit.get("flash", [])
+        if "reboot" in steps and (steps.count("reboot") != 1 or steps[-1] != "reboot"):
+            self.error(where, "[kit] flash reboot must be the single final step")
+        for earlier, later in (("{userdata}", "{kit}"),
+                               ("{userdata}", "{boot}"),
+                               ("{kit}", "{boot}")):
+            first = [index for index, step in enumerate(steps) if earlier in step]
+            second = [index for index, step in enumerate(steps) if later in step]
+            if first and second and max(first) > min(second):
+                self.error(where, f"[kit] flash must write {earlier} before {later}")
         for step in steps:
-            words = step.split()
-            if len(words) > 1 and words[0] == "flash" and words[1] in preserve:
-                self.error(where, f"[kit] flash writes preserved partition {words[1]!r}")
+            flash = re.match(r"^(?:-S 8M )?flash ([a-z0-9_]+) ", step)
+            if flash and flash.group(1) in preserve:
+                self.error(where, f"[kit] flash writes preserved partition {flash.group(1)!r}")
         joined = " ".join(steps)
         for placeholder in ("{userdata}", "{boot}"):
             if placeholder not in joined:
