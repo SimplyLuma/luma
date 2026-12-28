@@ -413,6 +413,7 @@ install -m 0644 "$repo_root/tests/gnome-shell/locked-screen.js" "$rpmbuild_dir/S
 install -m 0644 "$repo_root/tests/gnome-shell/unlock-check.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/calendar-icon.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/assets/icon-theme/Prairie/artwork/icon-family-r42/calendar.svg" "$rpmbuild_dir/SOURCES/calendar-icon.svg"
+install -m 0644 "$repo_root/tests/gnome-shell/flick.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/well-overflow-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/app-permissions-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/notification-breaths-policy.js" "$rpmbuild_dir/SOURCES/"
@@ -1092,18 +1093,17 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       grep -Fq "revealWindow(actor)" motion-windowManager.js
       grep -Fq "LumaWindowMotion.noteLaunch(this.app" motion-appDisplay.js
       printf "Packaged window motion: PASS\n"
-      # The Capture thumbnail can be dragged into apps (0144).
-      test -x usr/libexec/luma-capture-drag
-      head -1 usr/libexec/luma-capture-drag | grep -Fxq "#!/usr/bin/gjs -m"
-      grep -Fq "Gdk.FileList.new_from_array" usr/libexec/luma-capture-drag
-      grep -Fq "x-special/gnome-copied-files" usr/libexec/luma-capture-drag
+      # The Capture thumbnail is held, thrown and offered to apps by the Shell
+      # itself (0483); the helper window of 0144 is gone.
+      test ! -e usr/libexec/luma-capture-drag
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/lumaFlick.js >capture-drag-lumaFlick.js
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/lumaCapture.js >capture-drag-lumaCapture.js
-      grep -Fq "export class ThumbnailDragBridge" capture-drag-lumaCapture.js
-      grep -Fq "Meta.WaylandClient.new_subprocess" capture-drag-lumaCapture.js
-      grep -Fq "window.hide_from_window_list()" capture-drag-lumaCapture.js
-      grep -Fq "Config.LIBEXECDIR, DRAG_HELPER" capture-drag-lumaCapture.js
-      printf "Packaged Capture thumbnail drag: PASS\n"
+      grep -Fq "export class FlickHand" capture-drag-lumaFlick.js
+      grep -Fq "new FileDrag.FileDrag([this._file]" capture-drag-lumaCapture.js
+      ! grep -Fq "Meta.WaylandClient" capture-drag-lumaCapture.js
+      printf "Packaged Capture thumbnail in the hand: PASS\n"
       # The now-playing island always ends whole, and reports when it did not (0145).
       for module in shelf shelfMedia lumaMediaIslandGuard; do
         gresource extract usr/lib64/gnome-shell/libshell-18.so \
@@ -1268,14 +1268,12 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
         /org/gnome/shell/ui/lumaWell.js >lumaWell-0161.js
       grep -B1 -F "actor.icon_name = symbolic;" lumaWell-0161.js | grep -Fq "actor.gicon = null;"
       printf "Packaged one-surface Quick Options island: PASS\n"
-      # The screenshot thumbnail throws away, has a menu and keys (0162).
+      # The screenshot thumbnail has a menu and keys (0162).
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/lumaCapture.js >capture-0162.js
-      grep -Fq "export function flingVerdict" capture-0162.js
       grep -Fq "export async function restoreFromTrash" capture-0162.js
       grep -Fq "_openWithOther()" capture-0162.js
-      grep -q "event: .menu., serial" usr/libexec/luma-capture-drag
-      printf "Packaged capture thumbnail throw and menu: PASS\n"
+      printf "Packaged capture thumbnail menu and keys: PASS\n"
       # The sticky note stack only while Sticky Notes is installed (0163).
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/lumaStickyDock.js >lumaStickyDock-0163.js

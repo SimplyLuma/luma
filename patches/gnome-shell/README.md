@@ -244,7 +244,7 @@ The Print-key defaults are removed. `luma-screenshot-shortcuts-migrate.service` 
 - `WindowManager.revealWindow(actor)` plays the opening for a window that was held hidden until placed.
 - Unit test at package build: `tests/gnome-shell/window-motion.js`. Evidence harness: `tests/gnome-shell/beam-shelf/motion.js`, `matrix101.sh`.
 
-`0144-luma-capture-thumbnail-drag.patch` lets the Capture thumbnail be dragged into apps. The Shell starts `luma-capture-drag` (GTK 4, libexecdir) as its own Wayland client (`Meta.WaylandClient`, hidden from the window list, above, on every workspace, never keeping focus) and lays its transparent window over the thumbnail. A drag offers text/uri-list (plus the portal file transfer) and x-special/gnome-copied-files; not image/png, which Files and other GTK apps would prefer and save as "Dropped Image.png". A drop dismisses the thumbnail and keeps the file; a click still opens it. Evidence harness: the `drag` case in `tests/gnome-shell/capture/` (GTK 4 on Wayland and Xwayland, Chromium on Wayland and X11, Files).
+`0144-luma-capture-thumbnail-drag.patch` let the Capture thumbnail be dragged into apps through a helper window laid over it. 0484 replaces the helper: the Shell starts the drag itself. Evidence harness: the `drag` case in `tests/gnome-shell/capture/` (GTK 4 on Wayland and Xwayland, Chromium on Wayland and X11, Files).
 
 `0145-luma-now-playing-island-stays-whole.patch` (`js/ui/lumaMediaIslandGuard.js`):
 - The now-playing island's show and hide end in a known state however they stop: a show cut short by anything but a hide still leaves the island opaque at its natural size, and a hide cut short by anything but a show still hides it. A stopped title or artwork fade leaves it opaque.
@@ -293,7 +293,7 @@ The Print-key defaults are removed. `luma-screenshot-shortcuts-migrate.service` 
 
 `0161-luma-quick-options-highlights-as-one.patch`: no segment of the Quick Options island (Well items and extension indicators, status icons, clock) paints a fill or ring of its own; the shelf washes the whole island on hover, presses it while one of its menus is open and rings the whole island for keyboard focus. Also fixes a blank symbolic extension glyph in the Well (its gicon was cleared after its name was set). `tests/gnome-shell/island-segments/` checks every segment at rest, hovered and focused in all four modes.
 
-`0162-luma-capture-thumbnail-throw-menu-keys.patch`: the screenshot thumbnail is dismissed by a throw toward the right edge (at least 40 px, mostly level, peak 0.6 px/ms, not resting before release); short or slow drags spring back and drops still deliver the file. A right-click, Shift+F10 or Menu opens Open, Open With (default first, Other Application… via the portal), Copy, Copy File, Show in Filer, Rename… (in place) and Move to Trash (with an Undo pill for six seconds); the thumbnail stays while its menu is open. Delete trashes, Escape dismisses, Enter opens. `tests/gnome-shell/capture-thumbnail/` drives each of these with a virtual pointer and keyboard.
+`0162-luma-capture-thumbnail-throw-menu-keys.patch`: menu and keys of the screenshot thumbnail (its rule for a throw is replaced by 0484). A right-click, Shift+F10 or Menu opens Open, Open With (default first, Other Application… via the portal), Copy, Copy File, Show in Filer, Rename… (in place) and Move to Trash (with an Undo pill for six seconds); the thumbnail stays while its menu is open. Delete trashes, Escape dismisses, Enter opens. `tests/gnome-shell/capture-thumbnail/` drives each of these with a virtual pointer and keyboard.
 
 `0163-luma-sticky-dock-only-with-sticky-notes.patch`: the sticky note stack (0078, 0079) is built only while Sticky Notes is installed (its desktop entry is known, or `org.projectluma.StickyNotes` is activatable), rechecked on `installed-changed` and added or removed live; without it there is no dead "+" rail and nothing is logged as an error. `tests/gnome-shell/sticky-dock/` starts without the app, installs and removes its desktop entry, then a D-Bus service file alone.
 
@@ -1554,3 +1554,21 @@ which is what applications such as Filer show. Test:
 `0483-connect-sync-approval-card-steps-aside.patch`: Approve on Connect Sync's
 card asks for the password in a dialog that a 1280x800 desktop showed under the
 card. The card is hidden while it is open and is back when it was cancelled.
+
+`0484-the-screenshot-preview-in-the-hand.patch`: the screenshot preview is moved
+by the Shell, under the pointer or finger from the first pixel, and
+`js/ui/lumaFlick.js` says what letting go means. One rule for every direction:
+momentum (speed x 500 ms) gives the place it would come to rest; mostly off the
+screen, or further than its own size, it was thrown and flies on that way at the
+hand's speed; anything else springs back starting with that speed. Speed is the
+slope through the last 80 ms, fades while the hand rests, and what the screen's
+edge stops doesn't count as rest at once. It can be caught in flight. It has the
+pointer grabbed while it is held: on a slow frame the pointer is already over the
+window behind it, and that window would get the movements. Slow, over
+a window or a dock tile, it is offered as a file through `lumaFileDrag.js`
+(Mutter 0031) with the preview itself as the picture; fast again, it is taken
+back. That removes `luma-capture-drag` (0144): its window took the press, a drag
+began 8 px later with another picture, and only a mouse could throw.
+`lumaFlick.js` knows nothing of the Shell and is meant for whatever else can be
+flicked away. Tests: `tests/gnome-shell/flick.js` in %check (440 made-up hands;
+`--compare` shows the rule before), `tests/gnome-shell/capture-thumbnail/`.
