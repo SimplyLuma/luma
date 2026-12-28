@@ -1539,3 +1539,8 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0491-start-style-sheets-with-the-theme.patch`: the sheets that the desktop's
+parts load during the start (`START_STYLESHEETS` in main.js) come with the theme,
+before anything is on the stage. A part that loads one more at the start adds it
+there, at its place in the order.

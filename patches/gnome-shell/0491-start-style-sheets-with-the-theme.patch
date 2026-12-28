@@ -1,0 +1,86 @@
+main: Load the desktop's style sheets with the theme
+
+The Shelf's sheet (216 KB), its controls', the screenshot tool's and Cast's were
+loaded by their parts while the desktop was being built, and each load styles
+everything on the stage again. They are loaded with the theme now, in the order
+they had, before there is anything on the stage. Sessions without an overview and
+the login screen load what they did.
+
+---
+diff --git a/js/ui/lumaCapture.js b/js/ui/lumaCapture.js
+index 1040fde..6e947dc 100644
+--- a/js/ui/lumaCapture.js
++++ b/js/ui/lumaCapture.js
+@@ -86,7 +86,9 @@ export function loadStylesheet() {
+         return;
+     stylesheetLoaded = true;
+     const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+-    theme.load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++    const stylesheet = Gio.File.new_for_uri(STYLESHEET_URI);
++    if (!theme.get_custom_stylesheets().some(loaded => loaded.equal(stylesheet)))
++        theme.load_stylesheet(stylesheet);
+ }
+ 
+ // ── Staying out of captures ────────────────────────────────────────────────
+diff --git a/js/ui/lumaCast.js b/js/ui/lumaCast.js
+index 7efc0b0..e6ebff1 100644
+--- a/js/ui/lumaCast.js
++++ b/js/ui/lumaCast.js
+@@ -270,7 +270,9 @@ class CastManager extends Signals.EventEmitter {
+         }, this);
+ 
+         const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+-        theme.load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++        const stylesheet = Gio.File.new_for_uri(STYLESHEET_URI);
++        if (!theme.get_custom_stylesheets().some(loaded => loaded.equal(stylesheet)))
++            theme.load_stylesheet(stylesheet);
+ 
+         this._bus = Gio.DBus.session;
+         this._watchId = this._bus.watch_name(BUS_NAME, Gio.BusNameWatcherFlags.NONE,
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 622c52c..78bfdaf 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -132,6 +132,12 @@ export let brightnessDBus = null;
+ 
+ let _startDate;
+ let _defaultCssStylesheet = null;
++
++// What the desktop's parts load while it starts, in that order (it decides
++// between rules of the same weight). A sheet that is loaded later styles
++// everything on the stage again; with the theme there is nothing there yet.
++const START_STYLESHEETS = [
++    'luma-capture.css', 'luma-cast.css', 'luma-shelf.css', 'luma-controls.css'];
+ let _cssStylesheet = null;
+ let _themeResource = null;
+ let _oskResource = null;
+@@ -828,6 +834,11 @@ export function loadTheme() {
+ 
+         for (let i = 0; i < customStylesheets.length; i++)
+             theme.load_stylesheet(customStylesheets[i]);
++    } else if (sessionMode.hasOverview && !sessionMode.isGreeter) {
++        for (const name of START_STYLESHEETS) {
++            theme.load_stylesheet(
++                Gio.File.new_for_uri(`resource:///org/gnome/shell/theme/${name}`));
++        }
+     }
+ 
+     themeContext.set_theme(theme);
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 071491f..28820d1 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -717,8 +717,11 @@ export const Shelf = GObject.registerClass({
+         });
+         this._stylesheet = Gio.File.new_for_uri(SHELF_STYLESHEET_URI);
+         const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
+-        theme.load_stylesheet(this._stylesheet);
+-        theme.load_stylesheet(Gio.File.new_for_uri(CONTROLS_STYLESHEET_URI));
++        // Loaded with the theme when the session started (main.js).
++        for (const file of [this._stylesheet, Gio.File.new_for_uri(CONTROLS_STYLESHEET_URI)]) {
++            if (!theme.get_custom_stylesheets().some(loaded => loaded.equal(file)))
++                theme.load_stylesheet(file);
++        }
+         this._settings.connectObject('changed', (_settings, key) => this._settingsChanged(key), this);
+         St.Settings.get().connectObject('notify::enable-animations', () => this._sync(), this);
+         St.ThemeContext.get_for_stage(global.stage).connectObject(
