@@ -24,8 +24,7 @@ install_data('energy/luma-vitals-energy.service',
 # Power guard (ADR-046 §5): system-wide, packaged as luma-vitals-power-guard.
 # Steps Performance down to Balanced on battery and puts the person's choice
 # back when power returns, through the power-profiles D-Bus API only.
-install_data('power-guard/luma-vitals-power-guard', install_dir: get_option('libexecdir'),
-             install_mode: 'rwxr-xr-x')
+# The program is native and comes with luma-guards (src/luma-guards).
 install_data('power-guard/luma-vitals-power-guard.service',
              install_dir: get_option('prefix') / 'lib/systemd/system')
 # Lid guard, in the same package: a computer that cannot stay asleep with its
