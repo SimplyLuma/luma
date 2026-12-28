@@ -742,14 +742,7 @@ class Account:
         the device knew it, recovery_due() says so."""
         if device == self.device:
             raise SyncStateError("self", "Remove this device from another one, or turn Sync off here.")
-        # The newest account key first: that device may have made it, and is still one of the person's own until now.
-        bundle = self.bundle()
-        if bundle is not None and bundle.epoch < self.state()["epoch"]:
-            try:
-                self._take_envelope(bundle)
-            except (SyncStateError, HubError, CryptoError) as error:
-                log.info("Removing a device with the account key there is here: %s", error)
-        # Kept here before anything is sent: from now on no key made by or for it is taken, whatever the Hub serves (review H2).
+        # Kept here first: from now on no key made by or for it is taken, whatever the Hub serves (review H2).
         bundle = self.bundle()
         keys = self.members(bundle).get(device) if bundle else None
         if keys:
@@ -913,19 +906,20 @@ class Account:
     def come_back(self, before) -> bool:
         """The same account signed in again on this computer: Sync goes on without asking for anything.
 
-        A sign-out ends the Hub's word for the old device id, and its sealed keys stay here. While nobody made a new
+        Only after a sign-out from this computer itself, by the Hub's word (``signed_out``): a computer that somebody
+        removed, or that was removed on the web, asks to join. Its sealed keys stayed here. While nobody made a new
         account key since, no other device is left (one that is makes it within minutes), and the old sign-in's own
         signature lets the new one in. Otherwise the words do, when this computer kept them. Without either this
-        device asks to join like any new one. ``before``: the local state of an earlier device id, or None. A device
-        that was removed from the account asks again too: somebody wanted it out. False: it doesn't come back; asked
-        once for a sign-in."""
+        device asks to join like any new one. ``before``: the local state of an earlier device id, or None. False: it
+        doesn't come back; asked once for a sign-in."""
         earlier = [device for device in self.keystore.devices() if device != self.device]
         if not earlier or self.local.get("looked_back"):
             return False
         state = self.state()
         mine = self.me(state)
         if state["epoch"] and (mine is None or mine["state"] != "revoked"):
-            for device in earlier:
+            left = {str(d.get("device")) for d in state["devices"] if d.get("signed_out") is True}
+            for device in (device for device in earlier if device in left):
                 local = before(device)
                 if local is None or local.get("last", {}).get("state") == "revoked":
                     continue

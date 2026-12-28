@@ -175,6 +175,7 @@ class FakeHub:
                 if row and row["state"] != "revoked":
                     if row["state"] == "member":
                         a["rekey"] = True
+                        row["signed_out"] = self.returns and target == who["device"]
                     row["state"] = "revoked"
                     a["envelopes"].pop(target, None)
                     a["joins"] = {k: v for k, v in a["joins"].items() if v["device"] != target}
@@ -567,7 +568,7 @@ class FakeHub:
         except Exception:  # noqa: BLE001
             return None
         gone = a["devices"].get(str(said.get("signer")))
-        known = self.returns and said.get("via") == "return" and gone and gone["state"] == "revoked" and gone.get("cert_epoch") == a["epoch"]
+        known = self.returns and said.get("via") == "return" and gone and gone["state"] == "revoked" and gone.get("signed_out") and gone.get("cert_epoch") == a["epoch"]
         return gone if known else None
 
     def check_statement(self, a: dict, account: str, device: str, data: dict) -> None:

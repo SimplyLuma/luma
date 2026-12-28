@@ -82,17 +82,16 @@ class ComeBack(Base):
         fresh.account.join_with_recovery(self.words)
         self.assertEqual(fresh.account.refresh(), "member")
 
-    def test_a_hub_from_before_takes_the_words(self) -> None:
+    def test_a_hub_from_before_asks_for_the_words(self) -> None:
         self.need_fake()
         self.fake.returns = False
         a = self.on("Desktop")
-        for _ in range(2):
-            self.sign_out(a)
-            a = self.sign_in(a)
-            self.assertTrue(self.come_back(a))
-            self.assertEqual(a.account.refresh(), "member")
-            self.assertEqual(a.account.recovery_words(), self.words)
-            self.assertIsNone(a.account.recovery_due())
+        self.sign_out(a)
+        a = self.sign_in(a)
+        self.assertFalse(self.come_back(a), "it doesn't say who ended the sign-in")
+        a.account.join_with_recovery(self.words)
+        self.assertEqual(a.account.refresh(), "member")
+        self.assertEqual(a.account.recovery_words(), self.words, "and they stay the ones that count")
 
     def test_with_another_device_at_home(self) -> None:
         a, b = self.on("Desktop"), self.device("Laptop")
@@ -110,14 +109,30 @@ class ComeBack(Base):
         self.assertFalse(other.account.activated())
         self.joined(again, other)
 
-    def test_removed_devices_and_other_accounts_ask(self) -> None:
-        a, b = self.on("Desktop"), self.device("Laptop")
-        self.joined(a, b)
-        b.account.revoke(a.hub.device)
-        a.local.put("last", {"state": "revoked"})                # what the desktop's last cycle wrote
-        again = self.sign_in(a)
-        self.assertFalse(self.come_back(again), "somebody wanted it out")
-        other = self.sign_in(b, "acct-other")
+    def test_a_removed_computer_asks(self) -> None:
+        """Somebody removed the desktop, which kept the words, and nobody was left to make a new account key."""
+        for the_other in ("signs out", "stays"):
+            with self.subTest(the_other=the_other):
+                self.account = f"acct-stolen-{the_other[:4]}"
+                a, b = self.on(f"Desktop {the_other}"), self.device(f"Laptop {the_other}")
+                self.joined(a, b)
+                b.account.members()
+                b.hub.revoke(a.hub.device)              # the Hub's part only: the laptop is off before it makes a new key
+                if the_other == "signs out":
+                    self.sign_out(b)
+                again = self.sign_in(a)
+                self.assertFalse(self.come_back(again))
+                self.assertIsNone(again.account.bundle())
+                if the_other == "signs out":
+                    home = self.sign_in(b)
+                    self.assertTrue(self.come_back(home))
+                    self.assertEqual(home.account.refresh(), "member")
+                    self.assertEqual(sorted(home.account.members()), [home.hub.device])
+
+    def test_another_account_is_asked(self) -> None:
+        a = self.on("Desktop")
+        self.sign_out(a)
+        other = self.sign_in(a, "acct-other")
         self.assertFalse(self.come_back(other))
         self.assertIsNone(other.account.bundle())
 
@@ -185,6 +200,7 @@ class ComeBack(Base):
         c = self.device("Phone")
         self.joined(a, c)
         self.assertEqual(settings.m_RemoveDevice("s", c.hub.device, False).unpack()[0], [], "it never knew the key")
+        self.assertEqual(b.account.refresh(), "member")
         remover = self.service(b)
         shown = remover.m_RemoveDevice("s", a.hub.device, False).unpack()[0]
         self.assertEqual(len(shown), 24)
