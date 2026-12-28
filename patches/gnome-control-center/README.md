@@ -704,3 +704,15 @@ plays one buzz (`org.sigxcpu.Feedback.Haptic.Vibrate`) when it is let go.
 
 `0143-settings-battery-level-unknown.patch`: UPower's 0% for a level the kernel
 can't read is shown as unknown, and left out of the sidebar.
+
+`0196-settings-one-navigation-plain-toasts.patch`: a search draws every page
+into its results. "Folders to search" bound the live folder index to the
+window's one view as it was drawn, and the view then refused every other page
+until the window closed, in a toast for developers. The index now belongs to
+that page while it is shown, and `CcLumaShell` is the one owner of navigation:
+rows, the sidebar and the command line all ask it, the last request is what is
+shown, and it ends a search with its field. A page neither LumaUI nor a GNOME
+panel can show says so itself, with Try again. An error becomes a toast only
+through `cc-luma-said.c`: Settings' own sentences listed there, else the
+page's; everything else goes to the journal, as do errors found while drawing
+and answers for a page the person has left.
