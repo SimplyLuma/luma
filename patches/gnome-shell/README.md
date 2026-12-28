@@ -1528,6 +1528,18 @@ comes back locked.
 An open Dock folder closes when the screen locks. Test:
 `tests/gnome-shell/locked-screen.js` in %check.
 
+`0481-a-replaced-password-check-stays-out.patch`: the lock screen begins a
+password check when it appears and again when the session is reported idle. A
+first check whose channel to GDM was open already went on after the second had
+begun and took its place with a closed channel; the password got no answer and
+the prompt kept its spinner. Every await in `js/gdm/util.js` is followed by the
+question whether its check is still the current one, and a channel that closes or
+any other error begins a new check instead of leaving the prompt waiting. GNOME
+50 has the fault; 51 rewrote these files (`userVerifier.js`,
+`authServices.js`), with the same open question after its first await. Drop this
+with GNOME 51 after looking at `begin()` there. Test:
+`tests/gnome-shell/unlock-check.js` in %check.
+
 `0482-the-calendar-icon-shows-today.patch`: the icon of the calendar had its
 date painted in and said "SUN 27" every day. `js/ui/lumaCalendarIcon.js` writes
 today's weekday and day into the icon theme's drawing, which names their places
