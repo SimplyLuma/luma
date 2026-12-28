@@ -290,6 +290,18 @@ class Libraries(unittest.TestCase):
             indexer = LibraryIndexer(own)
             self.assertEqual(indexer.scan_async(source.id).result().unchanged, 1); indexer.close()
             self.assertEqual(own._connection.execute("SELECT COUNT(*) FROM playlist_items").fetchone()[0], 1)
+            # Offline again (an older system in between, a drive that was away): put right at the next start.
+            def state():
+                return own._connection.execute(
+                    "SELECT state, availability FROM copies JOIN sources ON sources.id=source_id").fetchone()[:]
+            with own.transaction() as database:
+                database.execute("UPDATE sources SET state='offline'")
+                database.execute("UPDATE copies SET availability='unavailable'")
+            library_access.refresh(TIDE)
+            self.assertEqual(("offline", "unavailable"), tuple(state()))
+            with mock.patch.object(library_access, "running", lambda app: True):  # (its own start is one)
+                library_access.prepared(TIDE)
+            self.assertEqual(("online", "available"), tuple(state()))
 
 
 class Documents(unittest.TestCase):
