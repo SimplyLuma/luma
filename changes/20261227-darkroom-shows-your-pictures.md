@@ -1,7 +1,7 @@
 ---
 type: fix
 component: Darkroom
-packages: [luma-application-installer]
+packages: [luma-application-installer, luma-darkroom]
 highlight: false
 ---
 Summary: Darkroom shows the pictures in your Pictures folder
