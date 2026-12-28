@@ -1589,12 +1589,12 @@ index 0000000..90fd22f
 +//   can never hold or undo the success.
 +// - Without a reader, or without an enrolled finger, pam_fprintd returns at
 +//   once and the first session simply asks for the password.
-+// - For fprintd's own polkit actions (net.reactivated.fprint.*), the
-+//   requesting client already holds the exclusive device claim, so a
-+//   fingerprint conversation can never succeed. These requests run in
-+//   password-only mode: one session, no reader rearms, no fingerprint
-+//   prompt states. This eliminates the denied-Claim storms and rearm
-+//   latency that otherwise occur on every Settings enroll/delete.
++// - fprintd asks for its enroll action while the client that adds or removes
++//   a finger holds the reader, so pam_fprintd is refused the claim and the
++//   first session asks for the password. The prompt says nothing about
++//   fingerprints then and never arms the reader. The stack is the same, so if
++//   the reader is free after all (the old DeleteEnrolledFingers call claims it
++//   only afterwards), a typed password still gets its own session at once.
 +//
 +// polkitd accepts an authorization only from its own agent helper, only for
 +// the cookie of this request and only for an identity it offered, so a second
@@ -1614,6 +1614,10 @@ index 0000000..90fd22f
 +// tight loop.
 +const RESTART_WINDOW_MS = 10000;
 +const MAX_RESTARTS = 4;
++
++// Compared whole. fprintd's setusername action is not one of these: it is
++// asked for before the claim, with the reader free.
++const PASSWORD_ONLY_ACTIONS = new Set(['net.reactivated.fprint.device.enroll']);
 +
 +function translations(message) {
 +    const out = new Set([message]);
@@ -1665,14 +1669,7 @@ index 0000000..90fd22f
 +        this._restarts = [];
 +        this._fingerprint = 'unknown';
 +        this._lastRejection = null;
-+        // fprintd's own polkit actions (net.reactivated.fprint.*) can never
-+        // usefully run a fingerprint conversation: the requesting client
-+        // (Settings) already holds the exclusive device claim, so pam_fprintd
-+        // in the polkit-1 PAM stack would only generate a denied Claim and
-+        // fall through to the password. Detect these actions and run a single
-+        // password-only conversation: no reader rearms, no second session,
-+        // no fingerprint prompt states.
-+        this._passwordOnly = actionId.startsWith('net.reactivated.fprint.');
++        this._passwordOnly = PASSWORD_ONLY_ACTIONS.has(actionId);
 +    }
 +
 +    get settled() {
@@ -1693,8 +1690,8 @@ index 0000000..90fd22f
 +        return this._fingerprint;
 +    }
 +
-+    // True when this request must not use the fingerprint reader at all
-+    // (fprintd's own polkit actions): the prompt shows a password field only.
++    // True when the prompt offers the password alone. What PAM accepts is not
++    // changed by it.
 +    get passwordOnly() {
 +        return this._passwordOnly;
 +    }
@@ -1725,9 +1722,8 @@ index 0000000..90fd22f
 +        this._emit('checking', {});
 +        // A session that has not said anything yet may still turn out to ask
 +        // for the password itself; only sessions holding the reader need a
-+        // second conversation beside them. In password-only mode there is no
-+        // reader, so no second conversation is ever needed.
-+        if (!this._passwordOnly && !this._sessions.some(s => s.phase === Phase.STARTING))
++        // second conversation beside them.
++        if (!this._sessions.some(s => s.phase === Phase.STARTING))
 +            this._spawn('password beside the reader');
 +        return true;
 +    }
@@ -1847,7 +1843,7 @@ index 0000000..90fd22f
 +    _onInfo(entry, text) {
 +        if (this._settled)
 +            return;
-+        if (!this._passwordOnly && (entry.phase === Phase.STARTING || entry.phase === Phase.LISTENING)) {
++        if (entry.phase === Phase.STARTING || entry.phase === Phase.LISTENING) {
 +            if (TIMED_OUT.has(text)) {
 +                entry.lastFingerprint = 'timeout';
 +                this._log(`session ${entry.id}: reader timed out`);
@@ -1857,9 +1853,11 @@ index 0000000..90fd22f
 +            // pam_fprintd, and it only does once it holds the reader.
 +            entry.phase = Phase.LISTENING;
 +            entry.lastFingerprint = 'listening';
-+            this._fingerprint = 'listening';
 +            this._log(`session ${entry.id} listens: ${JSON.stringify(text)}`);
-+            this._emit('fingerprint-listening', {text});
++            if (!this._passwordOnly) {
++                this._fingerprint = 'listening';
++                this._emit('fingerprint-listening', {text});
++            }
 +
 +            if (this._pending !== null &&
 +                !this._sessions.some(s => s !== entry &&
@@ -1874,19 +1872,21 @@ index 0000000..90fd22f
 +    _onError(entry, text) {
 +        if (this._settled)
 +            return;
-+        if (!this._passwordOnly && entry.phase === Phase.LISTENING) {
++        if (entry.phase === Phase.LISTENING) {
 +            if (NO_MATCH.has(text)) {
 +                entry.misses++;
 +                entry.lastFingerprint = 'miss';
 +                this._log(`session ${entry.id}: fingerprint not recognized (${entry.misses})`);
-+                this._emit('fingerprint-miss', {misses: entry.misses});
++                if (!this._passwordOnly)
++                    this._emit('fingerprint-miss', {misses: entry.misses});
 +            } else if (UNKNOWN_ERROR.has(text)) {
 +                entry.lastFingerprint = 'error';
 +                this._log(`session ${entry.id}: reader error ${JSON.stringify(text)}`);
 +            } else {
 +                entry.lastFingerprint = 'retry';
 +                this._log(`session ${entry.id}: reader asks to retry ${JSON.stringify(text)}`);
-+                this._emit('fingerprint-retry', {text});
++                if (!this._passwordOnly)
++                    this._emit('fingerprint-retry', {text});
 +            }
 +            return;
 +        }
@@ -1906,7 +1906,7 @@ index 0000000..90fd22f
 +            this._settled = true;
 +            this._pending = null;
 +            entry.phase = 'done';
-+            const method = !this._passwordOnly && phase === Phase.LISTENING ? 'fingerprint' : 'password';
++            const method = phase === Phase.LISTENING ? 'fingerprint' : 'password';
 +            // Success first; nothing the other sessions still have queued is
 +            // allowed to reach the prompt.
 +            this._drop(entry);
