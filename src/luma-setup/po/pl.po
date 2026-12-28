@@ -117,8 +117,8 @@ msgid "I don’t want to do this."
 msgstr "Nie chcę tego robić."
 
 #: luma_setup/session.py:223
-msgid "Sign in to keep your photos, notes and contacts on every device."
-msgstr "Zaloguj się, aby mieć swoje zdjęcia, notatki i kontakty na każdym urządzeniu."
+msgid "Sign in to keep your notes, contacts and calendar on every device."
+msgstr "Zaloguj się, aby mieć notatki, kontakty i kalendarz na każdym urządzeniu."
 "Zaloguj się, aby mieć dostęp do swoich plików, zdjęć i wiadomości na każdym "
 "urządzeniu."
 
@@ -455,8 +455,8 @@ msgid "Sign in with a code"
 msgstr "Zaloguj się kodem"
 
 #: luma_setup/sheet.py:1703 luma_setup/welcome.py:320
-msgid "Your photos, notes, contacts and calendar, on every device. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."
-msgstr "Twoje zdjęcia, notatki, kontakty i kalendarz na każdym urządzeniu. Są przechowywane na serwerze Lumy, na razie bez szyfrowania end-to-end."
+msgid "Your notes, contacts and calendar on every device, when you choose them. They’re kept on Luma’s server, and aren’t end-to-end encrypted yet."
+msgstr "Twoje notatki, kontakty i kalendarz na każdym urządzeniu, gdy je wybierzesz. Są przechowywane na serwerze Lumy, na razie bez szyfrowania end-to-end."
 
 #: luma_setup/sheet.py:1727 luma_setup/welcome.py:333 luma_setup/welcome.py:352
 #, python-brace-format
