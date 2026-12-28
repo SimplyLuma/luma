@@ -13,6 +13,7 @@ builds from (SimplyLuma/linux `luma-7.2` plus one branch per SoC family).
 | Raspberry Pi 5 | [raspberrypi/rpi5](raspberrypi/rpi5) | Broadcom BCM2712 | experimental |
 | Surface Pro 12-inch | [microsoft/sp12in](microsoft/sp12in) | Qualcomm X1P-42-100 (purwa) | experimental |
 | Pixel 8 Pro | [google/husky](google/husky) | Google Tensor G3 (zuma) | experimental |
+| Realme 6 Pro | [realme/reatoll](realme/reatoll) | Qualcomm SM7125 (sm7125) | experimental |
 
 ## Phones: one image plus a device kit
 
