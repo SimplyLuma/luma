@@ -195,6 +195,9 @@ class EnginePipe:
             # the user never sees. Until the host owns that dialog, do not
             # advertise WebAuthn; sites then offer their other sign-in methods.
             probe_flags.append('--disable-blink-features=AutomationControlled,WebAuth')
+            # Pages' console messages are INFO: a busy page would write what it
+            # says to the profile's log, on the disk, for as long as it is open.
+            probe_flags.append('--log-level=1')
         if native_media_probe:
             probe_flags.append('--viola-native-media-probe')
         if native_menu_probe:
