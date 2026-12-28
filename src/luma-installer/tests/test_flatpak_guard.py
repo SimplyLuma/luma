@@ -321,6 +321,19 @@ class Declarations(FakeFlatpak, unittest.TestCase):
             with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
                 added = flatpak_guard.assert_applications(runner=runner, data_home=data, store=store)
             self.assertEqual(rows, {"org.example.Ide": ["yes"], "org.example.Term": ["yes"], "org.example.Notes": ["yes"]})
+            # Again with nothing changed: no write (each is a write to the drive), and a mark that no
+            # longer applies goes once.
+            store.store.lookup.side_effect = lambda table, entry: dict(rows) if entry == "full-control" else {}
+            shutil.rmtree(data / "flatpak/app/org.example.Term")
+            self.install(data / "flatpak", "org.example.Term", "xdg-documents;")
+            store.store.set.reset_mock()
+            for expected in (1, 0):
+                store.store.delete.reset_mock()
+                with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                    flatpak_guard.assert_applications(runner=runner, data_home=data, store=store)
+                store.store.set.assert_not_called()
+                self.assertEqual(store.store.delete.call_count, expected)
+            self.assertEqual(sorted(rows), ["org.example.Ide", "org.example.Notes"])
             for app in ("org.example.Ide", "org.example.Term"):
                 self.assertFalse([item for item in added.get(app, []) if "portal" in item])  # its host access stays
             self.assertIn("xdg-data/luma", added["org.example.Ide"])  # its covers still go in its own override
