@@ -1512,3 +1512,18 @@ lost its pin. The list keeps it after the app it followed. Test:
 `0453-valet-asks-open-apps-to-close.patch`: `GetMonitorApplications` and
 `RequestMonitorQuit` answer Valet and Depot's host service as well as Monitor, so
 an open app is asked to close before it is removed. Test: `tests/gnome-shell/monitor-introspection.js`.
+
+`0480-only-the-allowed-over-the-lock-screen.patch`: while the session is locked,
+every child of `uiGroup` that isn't allowed over the lock screen stands under
+it (`js/ui/lumaShield.js`, held by LayoutManager), and goes back to its place
+afterwards. What belongs there says so with `allowOverShield()`: the panel,
+dialogs, the keyboard, on-screen displays, notifications, a phone's status bar,
+the choice of input source, Ctrl+Alt+Tab, the screenshot tool. What takes the
+keyboard while it is locked has to be on that list, or it takes it unseen.
+The notification lip's `updated` handler no longer returns a value: `true`
+ended the signal, and nothing connected after it heard that the screen locks.
+`screenShield.js` notes in the runtime directory that it is locked, and a
+session that gdm signs in again after a crash (gdm 0003, automatic sign-in only)
+comes back locked.
+An open Dock folder closes when the screen locks. Test:
+`tests/gnome-shell/locked-screen.js` in %check.

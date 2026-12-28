@@ -5904,3 +5904,84 @@ msgstr "Wycisz powiadomienia"
 #: shell/cc-luma-view-beam.c:177
 msgid "Until you stop"
 msgstr "Do zakończenia przesyłania"
+
+#: shell/cc-luma-said.c:112 shell/cc-luma-said.c:113 shell/cc-luma-said.c:114
+msgid "Couldn’t change the network. Try again."
+msgstr "Nie zmieniono ustawień sieci. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:115
+msgid "Couldn’t change Bluetooth. Try again."
+msgstr "Nie zmieniono ustawień Bluetootha. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:116
+msgid "Couldn’t change Nearby. Try again."
+msgstr "Nie zmieniono ustawień Nearby. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:117
+msgid "Couldn’t change Beam. Try again."
+msgstr "Nie zmieniono ustawień Beam. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:118
+msgid "Couldn’t change the display. Try again."
+msgstr "Nie zmieniono ustawień ekranu. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:119 shell/cc-luma-said.c:120
+msgid "Couldn’t change the sound. Try again."
+msgstr "Nie zmieniono ustawień dźwięku. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:120
+msgid "Couldn’t change the volume. Try again."
+msgstr "Nie zmieniono głośności. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:121
+msgid "The printer didn’t take that. Try again."
+msgstr "Drukarka tego nie przyjęła. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:122 shell/cc-luma-said.c:123
+msgid "Couldn’t change this account. Try again."
+msgstr "Nie zmieniono tego konta. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:124 shell/cc-luma-said.c:125
+msgid "Couldn’t change Sync. Try again."
+msgstr "Nie zmieniono ustawień synchronizacji. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:157
+msgid "Couldn’t change this app. Try again."
+msgstr "Nie zmieniono ustawień tego programu. Spróbuj ponownie."
+
+#: panels/privacy/bolt/cc-bolt-device-dialog.c:220
+#: panels/privacy/bolt/cc-bolt-page.c:673 shell/cc-luma-said.c:158
+msgid "Couldn’t change this setting. Try again."
+msgstr "Nie zmieniono tego ustawienia. Spróbuj ponownie."
+
+#: shell/cc-luma-said.c:154
+msgid "You don’t have permission to change this"
+msgstr "Nie masz uprawnień, aby to zmienić"
+
+#: shell/cc-luma-shell.c:456 shell/cc-luma-shell.c:473
+msgid "Your account isn’t ready yet. Try again in a moment."
+msgstr "Konto nie jest jeszcze gotowe. Spróbuj ponownie za chwilę."
+
+#: shell/cc-luma-shell.c:290
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+#: shell/cc-luma-shell.c:297
+msgid "It isn’t answering right now."
+msgstr "W tej chwili nie odpowiada."
+
+#: shell/cc-luma-view-tv.c:119 shell/cc-luma-view-tv.c:130
+msgid "Couldn’t turn off TV Mode. Try again."
+msgstr "Nie wyłączono trybu TV. Spróbuj ponownie."
+
+#: panels/online-accounts/cc-online-accounts-panel.c:171
+msgid "Couldn’t add this account. Try again."
+msgstr "Nie dodano tego konta. Spróbuj ponownie."
+
+#: panels/network/connection-editor/net-connection-editor.c:456
+msgid "Couldn’t open this connection’s settings"
+msgstr "Nie otwarto ustawień tego połączenia"
+
+#: shell/cc-luma-view-app-permissions.c:208
+msgid "Drives"
+msgstr "Dyski"
