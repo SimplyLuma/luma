@@ -1,0 +1,27 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Whole files for Luma's own apps on the host: today the photos of the Photos app, zone "photos-files"
+     (luma_connect_sync/files.py). The service seals and opens them; the Hub never sees a name, a date or a picture.
+     Callers, accounts and errors as for org.projectluma.ConnectSync1.Records: a connection asks FilesState first, and again
+     after AccountChanged. Further errors: Many (so many would be deleted that the person is asked), Clock, Incomplete,
+     Changed, Broken, NotKept, Quota, ServerFull. Calls that send or fetch end after about a minute; ask again. -->
+<node>
+  <interface name="org.projectluma.ConnectSync1.Files">
+    <!-- {zone, app, state, account} as Records.GetZone; when available also move: {state: open|moving|sealed, closed, left,
+         moved, waiting: [device names]}. While "closed" is true nothing may be sent to the Hub readable. -->
+    <method name="FilesState"><arg name="zone" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- {token, same, complete: {ok, why}, broken: [sha256], items: [{sha256, name, mime, taken_at, size, kept?}]}; no items
+         when token is still "known". Not complete: show and fetch, delete nothing. broken: send again if it is here. -->
+    <method name="FilesList"><arg name="zone" type="s" direction="in"/><arg name="known" type="x" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- file: {sha256, path, name, mime, taken_at, again?}. {stored} false: its time was over; ask again. -->
+    <method name="FilesStore"><arg name="zone" type="s" direction="in"/><arg name="file" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- The file, whole and checked, at path, which must not exist; otherwise nothing is there. -->
+    <method name="FilesLoad"><arg name="zone" type="s" direction="in"/><arg name="sha256" type="s" direction="in"/><arg name="path" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- Deleted for good. asked: the person said yes to so many. {deleted}. -->
+    <method name="FilesDrop"><arg name="zone" type="s" direction="in"/><arg name="sha256" type="as" direction="in"/><arg name="asked" type="b" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- A round of the move of readable photos. what: {paths: {sha256: path}, deleted: [sha256], now}. Answers as move above. -->
+    <method name="FilesMove"><arg name="zone" type="s" direction="in"/><arg name="what" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- Once a day at most: checks a part of what is stored, frees what nothing names. {broken, loose}. -->
+    <method name="FilesLookAfter"><arg name="zone" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+  </interface>
+</node>

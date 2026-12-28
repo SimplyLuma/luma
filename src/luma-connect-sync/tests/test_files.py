@@ -1,0 +1,426 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Photos sealed on the device (files.py): sending, reading, deleting, the move of readable ones, and a Hub that lies."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import random
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_sync  # noqa: E402
+from luma_connect_sync import crypto, files as files_module  # noqa: E402
+from luma_connect_sync.account import SyncStateError  # noqa: E402
+from luma_connect_sync.crypto import CryptoError  # noqa: E402
+from luma_connect_sync.files import PIECE, Files  # noqa: E402
+from luma_connect_sync.hub import HubError, Offline  # noqa: E402
+
+ZONE = "photos-files"
+META = {"n": "Beach at Rimini.jpg", "m": "image/jpeg", "t": "2026-07-01T10:00:00+00:00"}
+
+
+class Cut(Exception):
+    """The power goes, here."""
+
+
+class FilesBase(test_sync.Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.need_fake()
+        self.a = self.device("Desktop")
+        self.a.account.setup(self.a.account.begin_setup().entropy)
+        self.fa = self.files(self.a)
+        self.random = random.Random(7)
+
+    def files(self, device) -> Files:
+        return Files(SimpleNamespace(engine=device.engine, account=device.account, settings=lambda: {"enabled": True}))
+
+    def second(self):
+        self.b = self.device("Laptop")
+        self.joined(self.a, self.b)
+        self.fb = self.files(self.b)
+        return self.fb
+
+    def photo(self, size: int = 30000) -> tuple[str, Path, bytes]:
+        data = b"\xff\xd8\xff Rimini EXIF " + self.random.randbytes(size)
+        path = self.root / f"p{self.random.getrandbits(40)}.jpg"
+        path.write_bytes(data)
+        return hashlib.sha256(data).hexdigest(), path, data
+
+    def store(self, files, *photo, **more):
+        return files.store(ZONE, photo[0], photo[1], META, **more)
+
+    def hub(self) -> dict:
+        return self.fake.accounts[self.account]
+
+    def zone(self) -> dict:
+        return self.hub()["zones"][self.a.engine.zone_id(ZONE)]
+
+    def fresh(self, *all_files) -> None:
+        for files in all_files:
+            files.fetched.clear()
+            files.engine.refresh_zones()
+
+    def loads(self, files, photo) -> None:
+        target = self.root / f"out{self.random.getrandbits(40)}"
+        files.load(ZONE, photo[0], target)
+        self.assertEqual(target.read_bytes(), photo[2])
+
+
+class SendingTests(FilesBase):
+    def test_there_and_back_in_every_shape(self) -> None:
+        other = self.second()
+        for size in (1, 16 * 1024 - 14, 100_000, PIECE - 14, PIECE + 1, 3 * PIECE + 5):
+            photo = self.photo(size)
+            self.assertTrue(self.store(self.fa, *photo)["stored"])
+            self.fresh(other)
+            other.listing(ZONE, -1)
+            self.loads(other, photo)
+
+    def test_the_hub_holds_nothing_readable(self) -> None:
+        photo = self.photo(5000)
+        self.store(self.fa, *photo)
+        raw = self.fake.everything() + b"".join(self.zone()["blobs"].values())
+        for word in (b"Rimini", b"image/jpeg", b"2026-07", photo[0].encode(), photo[2][20:60]):
+            self.assertNotIn(word, raw)
+        self.assertTrue(self.zone()["bulk"])
+
+    def test_the_same_photo_twice_shares_nothing(self) -> None:
+        photo = self.photo(5000)
+        self.store(self.fa, *photo)
+        before = set(self.zone()["blobs"])
+        self.assertEqual(self.store(self.fa, *photo)["sent"], 0)
+        self.store(self.fa, *photo, again=True)
+        self.assertFalse(before & set(self.zone()["blobs"]), "another upload has other ids, and the old pieces are gone")
+        self.assertEqual(len(self.zone()["blobs"]), 1)
+
+    def test_two_devices_at_once(self) -> None:
+        other, photo = self.second(), self.photo()
+        other.engine.zone(ZONE)
+        self.fresh(self.fa, other)
+        other._fresh(ZONE)
+        self.store(self.fa, *photo)
+        self.assertTrue(self.store(other, *photo)["stored"])
+        self.assertEqual(len(self.zone()["blobs"]), 1, "the second one's pieces are gone again")
+        self.loads(other, photo)
+
+    def test_cut_at_every_request(self) -> None:
+        photo = self.photo(2 * PIECE + 100)
+        self.fa.engine.zone(ZONE, bulk=True)
+        real, cut, done = self.a.hub._send, 0, False
+        while not done:
+            for after in (False, True):         # the request is lost, or its answer is
+                count = 0
+
+                def failing(*args, **kwargs):
+                    nonlocal count
+                    count += 1
+                    if count == cut + 1:
+                        if after:
+                            real(*args, **kwargs)
+                        raise Cut
+                    return real(*args, **kwargs)
+                fresh = self.files(self.a)
+                with mock.patch.object(self.a.hub, "_send", failing):
+                    try:
+                        self.store(fresh, *photo)
+                        done = True
+                    except Cut:
+                        pass
+                if done:
+                    break
+            cut += 1
+            self.assertLess(cut, 40)
+        self.fresh(self.fa)
+        self.fa.listing(ZONE, -1)
+        self.loads(self.fa, photo)
+        named = {part[0] for part in self.fa.entry(ZONE, photo[0])["p"]}
+        self.assertEqual(named, set(self.zone()["blobs"]), "nothing lies there that no record names")
+
+    def test_a_file_that_changes_meanwhile(self) -> None:
+        photo = self.photo()
+        photo[1].write_bytes(b"another picture")
+        with self.assertRaises(SyncStateError) as caught:
+            self.store(self.fa, *photo)
+        self.assertEqual(caught.exception.code, "changed")
+        self.assertEqual(self.zone()["blobs"], {})
+
+    def test_goes_on_after_its_time(self) -> None:
+        photo = self.photo(3 * PIECE)
+        rounds = 0
+        while not self.store(self.fa, *photo, until=0)["stored"]:
+            rounds += 1
+        self.assertEqual(rounds, 3)
+        self.loads(self.fa, photo)
+
+
+class DeletingTests(FilesBase):
+    def some(self, count: int):
+        photos = [self.photo(100) for _ in range(count)]
+        for photo in photos:
+            self.store(self.fa, *photo)
+        self.fa.listing(ZONE, -1)
+        return photos
+
+    def test_gone_from_the_hub(self) -> None:
+        photos = self.some(3)
+        self.assertEqual(self.fa.drop(ZONE, [photos[0][0]]), {"deleted": 1})
+        self.assertEqual(len(self.zone()["blobs"]), 2)
+        self.assertEqual(self.fa.drop(ZONE, [photos[0][0]]), {"deleted": 0})
+        self.assertTrue(self.store(self.fa, *photos[0])["stored"], "the same photo may be added again")
+        self.loads(self.fa, photos[0])
+
+    def test_many_at_once_and_in_portions(self) -> None:
+        photos = self.some(44)
+        with self.assertRaises(SyncStateError) as caught:
+            self.fa.drop(ZONE, [photo[0] for photo in photos[:30]])
+        self.assertEqual(caught.exception.code, "many")
+        self.assertEqual(self.fa.drop(ZONE, [photo[0] for photo in photos[:15]])["deleted"], 15)
+        with self.assertRaises(SyncStateError):
+            self.fa.drop(ZONE, [photo[0] for photo in photos[15:25]])
+        self.assertEqual(self.fa.drop(ZONE, [photo[0] for photo in photos[15:25]], asked=True)["deleted"], 10)
+
+    def test_a_wrong_clock_deletes_nothing(self) -> None:
+        photo = self.some(1)[0]
+        with mock.patch.object(self.a.hub, "clock", lambda: 1000), self.assertRaises(SyncStateError) as caught:
+            self.fa.drop(ZONE, [photo[0]])
+        self.assertEqual(caught.exception.code, "clock")
+
+    def test_loose_pieces_go_after_a_month(self) -> None:
+        self.some(2)
+        zone = self.a.engine.zone_id(ZONE)
+        blob, _generation, sealed = self.a.engine.seal_blob(zone, b"left by a cut")
+        self.a.hub.put_blob(zone, blob, sealed)
+        now = self.a.hub.clock()
+        for age, left in ((29, 1), (31, 0)):
+            with mock.patch.object(self.a.engine, "list_blobs", lambda _z: [{"id": i, "created_at": now - age * 86400000} for i in self.zone()["blobs"]]):
+                self.fa._keep(ZONE, "looked", 0)
+                self.fa.look_after(ZONE)
+            self.assertEqual(blob in self.zone()["blobs"], bool(left))
+        self.assertEqual(len(self.fa.listing(ZONE, -1)["items"]), 2)
+        self.assertEqual(len(self.zone()["blobs"]), 3, "two photos and the checkpoint's list")
+
+
+class LyingHubTests(FilesBase):
+    def test_swapped_repeated_and_damaged_pieces(self) -> None:
+        photo, other = self.photo(3 * PIECE), self.photo(3 * PIECE)
+        self.store(self.fa, *photo)
+        self.store(self.fa, *other)
+        blobs = self.zone()["blobs"]
+        first, second = (part[0] for part in self.fa.entry(ZONE, photo[0])["p"][:2])
+        foreign = self.fa.entry(ZONE, other[0])["p"][0][0]
+        whole = dict(blobs)
+        for change in ({first: whole[second], second: whole[first]}, {second: whole[first]}, {first: whole[foreign]},
+                       {first: whole[first][:-1]}, {first: whole[first][:100] + bytes([whole[first][100] ^ 1]) + whole[first][101:]}):
+            blobs.update(whole)
+            blobs.update(change)
+            target = self.root / "never"
+            with self.assertRaises(SyncStateError) as caught:
+                self.fa.load(ZONE, photo[0], target)
+            self.assertEqual(caught.exception.code, "broken")
+            self.assertFalse(target.exists())
+        blobs.update(whole)
+        blobs.pop(first)
+        with self.assertRaises(SyncStateError):
+            self.fa.load(ZONE, photo[0], self.root / "never")
+        self.assertEqual(self.fa.listing(ZONE, -1)["broken"], [photo[0]])
+        self.store(self.fa, *photo, again=True)
+        self.fa.mended(ZONE, photo[0])
+        self.loads(self.fa, photo)
+
+    def test_the_record_of_another_photo(self) -> None:
+        one, two = self.photo(), self.photo()
+        self.store(self.fa, *one)
+        self.store(self.fa, *two)
+        records, names = self.zone()["records"], self.a.engine.bundle().names
+        a, b = (crypto.record_name(names, self.a.engine.zone_id(ZONE), f"f:{photo[0]}") for photo in (one, two))
+        records[a], records[b] = {**records[b], "name": a}, {**records[a], "name": b}
+        other = self.second()
+        self.assertEqual(other.listing(ZONE, -1)["items"], [], "neither opens under the other's name")
+
+    def test_pieces_dropped_after_they_were_taken(self) -> None:
+        photo = self.photo()
+        put = self.a.hub.put_blob
+
+        def dropping(zone, blob, sealed):
+            put(zone, blob, sealed)
+            self.zone()["blobs"].pop(blob)
+        with mock.patch.object(self.a.hub, "put_blob", dropping), self.assertRaises(SyncStateError):
+            self.store(self.fa, *photo)
+        self.assertIsNone(self.fa.entry(ZONE, photo[0]), "no record without its pieces")
+        self.assertTrue(self.store(self.fa, *photo)["stored"])
+
+    def newcomer(self, back: bool, answer: bool = True):
+        photos = [self.photo(200) for _ in range(4)]
+        for photo in photos[:2]:
+            self.store(self.fa, *photo)
+        self.fa.listing(ZONE, -1)
+        earlier = copy.deepcopy(self.zone())
+        for photo in photos[2:]:
+            self.store(self.fa, *photo)
+        self.fa.drop(ZONE, [photos[0][0]])
+        self.b = self.device("Laptop")
+        self.joined(self.a, self.b)
+        other = self.files(self.b)
+        self.fresh(self.fa)
+        if answer:
+            self.fa.look_after(ZONE)
+        if back:                                # yesterday's records and pieces, with today's checkpoint
+            seen = {name: row for name, row in self.zone()["records"].items() if name not in earlier["records"] and
+                    name == crypto.record_name(self.a.engine.bundle().names, self.a.engine.zone_id(ZONE), "seen:" + self.a.hub.device)}
+            self.zone()["records"] = {**earlier["records"], **seen}
+            self.zone()["blobs"].update(earlier["blobs"])
+        return other, photos
+
+    def test_a_new_device_shown_yesterday(self) -> None:
+        other, photos = self.newcomer(back=True)
+        listing = other.listing(ZONE, -1)
+        self.assertEqual((listing["complete"]["ok"], listing["complete"]["why"]), (False, "older"))
+        with self.assertRaises(SyncStateError) as caught:
+            other.drop(ZONE, [photos[1][0]])
+        self.assertEqual(caught.exception.code, "incomplete")
+
+    def test_a_new_device_shown_today(self) -> None:
+        other, photos = self.newcomer(back=False)
+        listing = other.listing(ZONE, -1)
+        self.assertTrue(listing["complete"]["ok"])
+        self.assertEqual({row["sha256"] for row in listing["items"]}, {photo[0] for photo in photos[1:]})
+
+    def test_a_new_device_told_nothing(self) -> None:
+        other, _photos = self.newcomer(back=False, answer=False)
+        self.assertEqual(other.complete(ZONE), {"ok": False, "why": "waiting"})
+        self.fa.look_after(ZONE)
+        self.fresh(other)
+        other.listing(ZONE, -1)
+        self.assertTrue(other.complete(ZONE)["ok"])
+
+    def test_yesterdays_checkpoint_isnt_for_this_join(self) -> None:
+        """The Hub keeps back the approver's answer and shows the checkpoint it left the day before."""
+        self.store(self.fa, *self.photo(200))
+        self.fa.look_after(ZONE)
+        self.assertTrue(any(name.startswith("seen:") for name in self.a.engine.all(ZONE)))
+        other = self.second()
+        self.assertEqual(other.complete(ZONE), {"ok": False, "why": "waiting"})
+
+
+class MoveTests(FilesBase):
+    def readable(self, count: int, size: int = 3000, **more):
+        photos = [self.photo(size) for _ in range(count)]
+        self.hub().setdefault("photos", {}).update({sha: {"name": META["n"], "size": len(data), "mime": META["m"], "taken_at": META["t"],
+                                                          "hidden": False, "bytes": data, **more} for sha, _path, data in photos})
+        return photos
+
+    def finish(self, files, **more) -> dict:
+        for _ in range(60):
+            files.leased = -files_module.LEASE
+            state = files.move(ZONE, {}, set(), **more)
+            if state["state"] == "sealed":
+                return state
+        self.fail(f"not finished: {state}")
+
+    def test_everything_moves(self) -> None:
+        photos = self.readable(5) + self.readable(1, 2 * PIECE)
+        hidden = self.readable(1, hidden=True)
+        deleted = self.readable(1)[0]
+        state = self.fa.move(ZONE, {photos[0][0]: str(photos[0][1]), photos[1][0]: "/nowhere"}, {deleted[0]})
+        self.assertEqual((state["state"], state["left"]), ("sealed", 0))
+        self.assertEqual(self.hub()["photos"], {})
+        items = {row["sha256"]: row for row in self.fa.listing(ZONE, -1)["items"]}
+        self.assertEqual(set(items), {photo[0] for photo in photos + hidden})
+        self.assertTrue(items[hidden[0][0]]["kept"])
+        self.assertEqual(items[photos[0][0]]["name"], META["n"])
+        for photo in photos + hidden:
+            self.loads(self.fa, photo)
+        self.assertEqual([path.name for path in (self.a.local.path.parent).glob("moving-*")], [])
+
+    def test_cut_at_every_request_and_never_neither(self) -> None:
+        photos = self.readable(2, PIECE + 50)
+        real, cut = self.a.hub._send, 0
+        pending = True
+        while pending:
+            for after in (False, True):
+                count = 0
+
+                def failing(*args, **kwargs):
+                    nonlocal count
+                    count += 1
+                    if count == cut % 23 + 1:
+                        if after:
+                            real(*args, **kwargs)
+                        raise Cut
+                    return real(*args, **kwargs)
+                files = self.files(self.a)
+                files.fetched.clear()
+                with mock.patch.object(self.a.hub, "_send", failing):
+                    try:
+                        pending = files.move(ZONE, {}, set())["state"] != "sealed"
+                    except (Cut, SyncStateError):
+                        pass
+                # Whoever looks now finds every photo: readable, or whole and sealed.
+                looker = self.files(self.a)
+                looker.listing(ZONE, -1)
+                for photo in photos:
+                    if photo[0] not in self.hub()["photos"]:
+                        looker.read(ZONE, photo[0])
+                if not pending:
+                    break
+            cut += 1
+            self.assertLess(cut, 60)
+
+    def test_a_hub_that_breaks_the_copy_keeps_the_readable_one(self) -> None:
+        photo = self.readable(1)[0]
+        put = self.a.hub.put_blob
+        with mock.patch.object(self.a.hub, "put_blob", lambda zone, blob, sealed: put(zone, blob, sealed[:-1] + bytes([sealed[-1] ^ 1]))):
+            self.fa.move(ZONE, {}, set())
+        self.assertIn(photo[0], self.hub()["photos"])
+        self.finish(self.files(self.a))
+        self.loads(self.fa, photo)
+
+    def test_a_damaged_readable_one_stays(self) -> None:
+        photo = self.readable(1)[0]
+        self.hub()["photos"][photo[0]]["bytes"] = b"x" * len(photo[2])
+        with self.assertRaises(SyncStateError):
+            self.fa.move(ZONE, {}, set())
+        self.assertIn(photo[0], self.hub()["photos"])
+        self.assertIsNone(self.fa.entry(ZONE, photo[0]))
+
+    def test_waits_for_older_devices_but_not_for_ever(self) -> None:
+        self.readable(1)
+        self.hub()["photo_state"] = {"state": "open", "ready": set(), "old": {"old-laptop"}}
+        state = self.fa.move(ZONE, {}, set())
+        self.assertEqual((state["state"], state["closed"], state["waiting"]), ("open", False, ["old-laptop"]))
+        self.fa._keep(ZONE, "could_move", self.fa._note(ZONE, "could_move") - 15 * 86400)
+        self.assertEqual(self.finish(self.fa)["state"], "sealed")
+
+    def test_the_hub_cant_open_it_again(self) -> None:
+        self.readable(1)
+        self.finish(self.fa)
+        self.hub()["photo_state"]["state"] = "open"
+        self.assertTrue(self.fa.move_state(ZONE)["closed"])
+        # nor by answering "open" from the start, to an account that never had readable ones
+        self.hub()["photo_state"] = {"state": "open", "ready": set(), "old": {"x"}}
+        fresh = self.second()
+        self.assertTrue(fresh.move_state(ZONE)["closed"])
+
+    def test_two_devices_moving(self) -> None:
+        photos = self.readable(3)
+        other = self.second()
+        self.fa._zone(ZONE)
+        self.assertTrue(self.fa._lease(ZONE))
+        self.fresh(other)
+        self.assertTrue(other.move(ZONE, {}, set()).get("elsewhere"))
+        self.finish(self.fa)
+        self.fresh(other)
+        other.listing(ZONE, -1)
+        for photo in photos:
+            self.loads(other, photo)
+
+
+if __name__ == "__main__":
+    unittest.main()

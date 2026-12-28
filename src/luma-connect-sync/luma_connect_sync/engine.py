@@ -270,7 +270,7 @@ class Engine:
         """The zone as last listed, without asking the Hub."""
         return self._zones.get(self.zone_id(label))
 
-    def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
+    def zone(self, label: str, create: bool = True, owner: str | None = None, bulk: bool = False) -> dict | None:
         if create:
             self._allow(label)
         elif self.refuses(label):
@@ -285,7 +285,7 @@ class Engine:
             key = secrets.token_bytes(32)
             try:
                 self.hub.put(f"zones/{zone}", {"generation": 1, "epoch": bundle.epoch, "envelope": b64(bundle.wrap_zone_key(zone, 1, key)),
-                                               **({"owner": owner} if owner else {})})
+                                               **({"owner": owner} if owner else {}), **({"bulk": True} if bulk else {})})
             except HubError as error:
                 if error.code != "zone_exists":
                     raise

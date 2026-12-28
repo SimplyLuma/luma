@@ -34,6 +34,7 @@ from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
 from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
+from .files_dbus import METHODS as FILE_METHODS, FilesMethods, register as register_files  # noqa: E402
 from .records_dbus import RecordsMethods, register as register_records  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
@@ -91,7 +92,7 @@ def for_one_sign_in(method):
     return call
 
 
-class Service(OverviewMethods, RecordsMethods):
+class Service(OverviewMethods, RecordsMethods, FilesMethods):
     _sync: Sync | None = None
     _pins = threading.local()
     sign_in: SignIn | None = None       # the registration on disk; None: a test handed the Sync over
@@ -151,6 +152,8 @@ class Service(OverviewMethods, RecordsMethods):
         # Glide, Hop and Nearby offers never wait behind other calls (a Continue snapshot, a camera offer): a device
         # waking up is listed on the others as soon as its offer is out. One thread keeps publish and withdraw in order.
         self.offers_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offers")
+        # Photos take long: one at a time, and never one of the threads everything else is answered on.
+        self.files_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="files")
         self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
@@ -451,6 +454,7 @@ class Service(OverviewMethods, RecordsMethods):
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
             register_overview(connection, OBJECT_PATH, self._call)
             register_records(connection, OBJECT_PATH, self._call)
+            register_files(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
@@ -515,7 +519,7 @@ class Service(OverviewMethods, RecordsMethods):
                 return
             self._flush_events()
             GLib.idle_add(invocation.return_value, result)
-        (self.offers_pool if method in OFFER_METHODS else self.pool).submit(run)
+        (self.offers_pool if method in OFFER_METHODS else self.files_pool if method in FILE_METHODS else self.pool).submit(run)
 
     @staticmethod
     def _json(value) -> GLib.Variant:

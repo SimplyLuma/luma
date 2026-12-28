@@ -423,6 +423,10 @@ class Hub:
     def get_blob(self, zone: str, blob: str) -> bytes:
         return self._send("GET", f"zones/{zone}/blobs/{blob}", None, "", 120)[1]
 
+    def get_readable(self, sha: str, start: int) -> bytes:
+        """A part, from ``start``, of a photo that still lies readable on the Hub."""
+        return self._send("GET", f"photos/readable/{sha}?from={start}", None, "", 120)[1]
+
     def wait(self, after: int, seconds: int) -> int:
         return int(self.get(f"wait?after={after}&timeout={seconds}", timeout=seconds + 30)["seq"])
 

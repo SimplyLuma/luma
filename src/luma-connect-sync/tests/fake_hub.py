@@ -105,6 +105,52 @@ class FakeHub:
                                                   "membership": [], "devices": {},
                                                   "envelopes": {}, "joins": {}, "zones": {}, "bytes": 0})
 
+    # -- photos that lie readable, and the way to encrypted ones (the Hub's sync/photos.mjs). a["photos"]: sha256 ->
+    # {name, size, mime, taken_at, hidden, bytes}
+    def photos(self, a: dict, device: str, method: str, what: str, query: dict, data: dict):
+        photos, state = a.setdefault("photos", {}), a.setdefault("photo_state", {"state": "open", "ready": set(), "old": set()})
+
+        def view() -> dict:
+            if state["state"] == "moving" and not photos:
+                state["state"] = "sealed"
+            waiting = [{"device": d, "name": d} for d in sorted(state["old"] - state["ready"])] if state["state"] == "open" else []
+            return {"state": state["state"], "readable": {"count": len(photos), "bytes": sum(p["size"] for p in photos.values())},
+                    "bytes": 0, "quota": 1 << 40, "waiting": waiting}
+        if what == "state":
+            return view()
+        if what == "ready":
+            state["ready"].add(device)
+            return view()
+        if what == "start":
+            state["state"] = "moving" if state["state"] == "open" else state["state"]
+            return view()
+        if what == "readable":
+            after, limit = query.get("after", [""])[0], int(query.get("limit", ["500"])[0])
+            rows = sorted(sha for sha in photos if sha > after)
+            return {"items": [{"sha256": sha, **{k: v for k, v in photos[sha].items() if k != "bytes"}} for sha in rows[:limit]], "more": len(rows) > limit}
+        if what.startswith("readable/"):
+            row = photos.get(what.split("/", 1)[1])
+            if row is None:
+                raise Refused(404, "photo_unknown")
+            start = int(query.get("from", ["0"])[0])
+            return row["bytes"][start:start + 4 * 1024 * 1024]
+        if state["state"] == "open":
+            raise Refused(409, "not_moving")
+        if what == "drop":
+            for sha in data["sha256"]:
+                photos.pop(sha, None)
+            return view()
+        if what == "moved":
+            blobs, done, refused = a["zones"][data["zone"]]["blobs"], [], []
+            for item in data["items"]:
+                row, ids = photos.get(item["sha256"]), item["pieces"]
+                whole = row is None or all(i in blobs for i in ids) and len(set(ids)) == len(ids) and sum(len(blobs[i]) for i in ids) > row["size"]
+                (done if whole else refused).append(item["sha256"])
+                if whole:
+                    photos.pop(item["sha256"], None)
+            return {"moved": done, "refused": refused, "left": len(photos)}
+        raise Refused(404, "not_found")
+
     def bump(self, a: dict) -> int:
         a["seq"] += 1
         self.changed.notify_all()
@@ -368,6 +414,9 @@ class FakeHub:
                 return 200, {"id": join["id"]}
             # zones and below need membership
             self.member(a, device)
+            if rest.startswith("photos/"):
+                self.member(a, device)
+                return 200, self.photos(a, device, method, rest[len("photos/"):], query, data)
             if rest == "zones" and method == "GET":
                 return 200, {"zones": [{"zone": z, "owner": v["owner"], "generation": v["generation"], "records": len(v["records"]),
                                         "bytes": 0, "seq": v["seq"], "keys": sorted(v["keys"].values(), key=lambda k: k["generation"])}
@@ -395,7 +444,7 @@ class FakeHub:
                     if sum(1 for z in a["zones"].values() if z.get("owner") == tag) >= self.app_ceiling["zones"]:
                         raise Refused(413, "quota", allowance="app_zones")
                 a["zones"][zone_id] = {"owner": data.get("owner"), "generation": 1, "seq": self.bump(a), "records": {}, "blobs": {},
-                                       "keys": {1: {"generation": 1, "epoch": data["epoch"], "envelope": data["envelope"]}}}
+                                       "bulk": data.get("bulk") is True, "keys": {1: {"generation": 1, "epoch": data["epoch"], "envelope": data["envelope"]}}}
                 return 201, {"zone": zone_id}
             zone = a["zones"].get(zone_id)
             if zone is None:
@@ -441,6 +490,8 @@ class FakeHub:
                 return 200, {"saved": saved, "conflicts": conflicts}
             if sub == "blobs/check":
                 return 200, {"missing": [i for i in data["ids"] if i not in zone["blobs"]]}
+            if sub == "blobs/verify":
+                return 200, {"sha256": {i: hashlib.sha256(zone["blobs"][i]).hexdigest() if i in zone["blobs"] else None for i in data["ids"]}}
             if sub == "blobs/delete":
                 for i in data["ids"]:
                     a["bytes"] -= len(zone["blobs"].pop(i, b""))

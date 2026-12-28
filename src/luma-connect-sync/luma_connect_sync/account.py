@@ -795,6 +795,9 @@ class Account:
                              crypto.envelope_message(bundle.account, self.device, bundle.epoch, ciphertext)):
             raise refused
         self._keep(bundle)
+        # Which join this was, and this device's half of its code: whoever approved it signs what it knows to that
+        # half (files.py), so what this device is shown can be told from an older state.
+        self.local.put("joined", {"join": pending["id"], "by": wrapper, "nonce": pending["nonce"]})
         self.local.delete("join")
 
     def cancel_join(self) -> None:
@@ -839,6 +842,8 @@ class Account:
                 raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.") from None
             raise
         self._keep(bundle)
+        self.local.delete("joined")
+        self.local.put("joined_recovery", True)     # nobody could say what is newest (files.py)
         self.local.delete("join")     # the words are not kept here (review H3, M6)
 
     # ------------------------------------------------------------ approving (an existing device)
@@ -945,6 +950,7 @@ class Account:
             "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, row["device"], bundle.epoch, envelope))),
             "statement": b64(crypto.canonical(statement)),
             "statement_signature": b64(keys.sign.sign(crypto.statement_bytes(statement)))})
+        self.local.put("approved", [*self.local.get("approved", []), {"join": join_id, "device": row["device"], "nonce": row["device_nonce"]}][-20:])
         self._members_moved()
 
     def deny(self, join_id: str) -> None:
