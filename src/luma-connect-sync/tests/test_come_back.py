@@ -129,6 +129,22 @@ class ComeBack(Base):
                     self.assertEqual(home.account.refresh(), "member")
                     self.assertEqual(sorted(home.account.members()), [home.hub.device])
 
+    def test_removed_after_it_came_back(self) -> None:
+        a = self.on("Desktop")
+        for _ in range(2):
+            self.sign_out(a)
+            a = self.sign_in(a)
+            self.assertTrue(self.come_back(a))
+            self.assertEqual(a.account.refresh(), "member")
+        b = self.device("Laptop")
+        self.joined(a, b)
+        b.account.members()
+        b.hub.revoke(a.hub.device)
+        self.assertEqual(b.account.refresh(), "member")
+        again = self.sign_in(a)                 # with the keys and the words of two sign-ins it ended itself
+        self.assertFalse(self.come_back(again))
+        self.assertIsNone(again.account.bundle())
+
     def test_another_account_is_asked(self) -> None:
         a = self.on("Desktop")
         self.sign_out(a)

@@ -906,8 +906,8 @@ class Account:
     def come_back(self, before) -> bool:
         """The same account signed in again on this computer: Sync goes on without asking for anything.
 
-        Only after a sign-out from this computer itself, by the Hub's word (``signed_out``): a computer that somebody
-        removed, or that was removed on the web, asks to join. Its sealed keys stayed here. While nobody made a new
+        Only when this computer's last sign-in to the account ended with a sign-out here, by the Hub's word
+        (``signed_out``): a computer that somebody removed, or that was removed on the web, asks to join. Its sealed keys stayed here. While nobody made a new
         account key since, no other device is left (one that is makes it within minutes), and the old sign-in's own
         signature lets the new one in. Otherwise the words do, when this computer kept them. Without either this
         device asks to join like any new one. ``before``: the local state of an earlier device id, or None. False: it
@@ -919,22 +919,25 @@ class Account:
         mine = self.me(state)
         if state["epoch"] and (mine is None or mine["state"] != "revoked"):
             left = {str(d.get("device")) for d in state["devices"] if d.get("signed_out") is True}
-            for device in (device for device in earlier if device in left):
-                local = before(device)
-                if local is None or local.get("last", {}).get("state") == "revoked":
-                    continue
+            for device in earlier:
                 try:
                     bundle = Bundle.from_bytes(self.keystore.get(device, "bundle") or b"")
                 except (CryptoError, KeystoreError) as error:
                     log.info("An earlier sign-in's keys can't be read: %s", error)
                     continue
-                if bundle.account == state["account"] and self._come_back_as(device, bundle, state):
+                if bundle.account != state["account"]:
+                    continue
+                local = before(device)          # the last sign-in here to this account decides, no older one
+                if device not in left or local is None or local.get("last", {}).get("state") == "revoked":
+                    break
+                if self._come_back_as(device, bundle, state):
                     self.local.put("earlier_here", sorted({device, *local.get("earlier_here", [])}))
                     if "settings" in local:                 # what syncs on this computer is the person's choice here
                         self.local.put("settings", local["settings"])
                     self.local.put("looked_back", True)
                     self.activate()
                     return True
+                break
         self.local.put("looked_back", True)
         return False
 
