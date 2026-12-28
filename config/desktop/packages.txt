@@ -15,9 +15,9 @@
 # Shell, window manager and settings (replace Fedora base packages)
 gnome-control-center-50.4-1.luma.132.fc44.x86_64
 gnome-control-center-filesystem-50.4-1.luma.132.fc44.noarch
-gnome-shell-50.3-1.luma.265.fc44.x86_64
+gnome-shell-50.3-1.luma.266.fc44.x86_64
 gdm-1:50.3-1.luma.5.fc44.x86_64
-gnome-shell-common-50.3-1.luma.265.fc44.noarch
+gnome-shell-common-50.3-1.luma.266.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.4.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.32.fc44.noarch
@@ -33,8 +33,8 @@ ibus-gtk4-1.5.34-4.luma.2.fc44.x86_64
 ibus-libs-1.5.34-4.luma.2.fc44.x86_64
 ibus-setup-1.5.34-4.luma.2.fc44.noarch
 python3-ibus-1.5.34-4.luma.2.fc44.x86_64
-nautilus-50.2.2-1.luma.84.fc44.x86_64
-nautilus-extensions-50.2.2-1.luma.84.fc44.x86_64
+nautilus-50.2.2-1.luma.85.fc44.x86_64
+nautilus-extensions-50.2.2-1.luma.85.fc44.x86_64
 
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.12.fc44.x86_64
@@ -100,8 +100,8 @@ luma-cast-backend-common-0.1.0-1.luma.3.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.3.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.184.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.184.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.185.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.185.fc44.noarch
 luma-mods-0.1.0-1.luma.34.fc44.noarch
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -122,9 +122,9 @@ luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
 luma-continuity-0.1.0-0.74.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.54.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.55.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
-luma-portal-0.1.0-1.luma.15.fc44.noarch
+luma-portal-0.1.0-1.luma.16.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
 luma-hop-auth-0.1.0-1.luma.3.fc44.noarch
 # Hop (docs/hop): serves nothing until "Allow my devices to Hop in" is on (luma-hop-auth).
@@ -140,10 +140,10 @@ python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
 luma-android-runtime-0.1.0-1.luma.124.fc44.noarch
 luma-android-images-20.0-1.luma.19.fc44.x86_64
 luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
-luma-application-installer-0.1.0-1.luma.127.fc44.noarch
+luma-application-installer-0.1.0-1.luma.128.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
-luma-relay-0.1.0-1.luma.13.fc44.noarch
+luma-relay-0.1.0-1.luma.14.fc44.noarch
 wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
 
 # Luma applications and desktop utilities
