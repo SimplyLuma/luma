@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import functools
 import random
 import re
 import threading
@@ -72,6 +73,7 @@ class PlaybackEngine(Protocol):
     #     track's data is actually flowing, not when the switch was merely
     #     queued. A plain "eos" with no prior gapless hand-off is the
     #     ordinary (non-gapless) end-of-track fallback.
+    def prepare(self) -> None: ...
     def set_event_handler(self, handler: Callable[[str, object], None]) -> None: ...
     def set_next_track_provider(self, provider: Callable[[], str | None]) -> None: ...
     def load(self, uri: str, *, position_ns: int = 0, play: bool = False) -> None: ...
@@ -540,17 +542,14 @@ class PlaybackController:
 
 
 class GStreamerEngine:
-    """GStreamer playbin with PipeWire output and bounded position updates."""
+    """GStreamer playbin with PipeWire output and bounded position updates.
+
+    GStreamer is loaded by the first thing that needs it: `prepare`, once the
+    window is on screen, or a track played before that. Loading it takes 50 ms,
+    and seconds when it has to look through its plugins again.
+    """
 
     def __init__(self, *, audio_sink: str | None = None) -> None:
-        import gi
-
-        gi.require_version("Gst", "1.0")
-        from gi.repository import GLib, Gst
-
-        self.GLib = GLib
-        self.Gst = Gst
-        Gst.init(None)
         self._handler: Callable[[str, object], None] = lambda *_args: None
         # `audio_sink` is a test-only escape hatch (e.g. "appsink" or
         # "fakesink") so the real gapless mechanics can be exercised on a
@@ -573,12 +572,41 @@ class GStreamerEngine:
         self._advance_pending = 0
         self._initial_stream_start_pending = False
         self._pipeline = None
+        self._closed = False
         self._bus = None
         self._bus_handler = 0
         # True once the pipeline has been given a URI: a hard load then
         # starts a fresh pipeline instead of taking this one down.
         self._used = False
-        self._build()
+        if audio_sink:
+            self._build()
+
+    @functools.cached_property
+    def GLib(self) -> object:
+        from gi.repository import GLib
+        return GLib
+
+    @functools.cached_property
+    def Gst(self) -> object:
+        import gi
+
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        return Gst
+
+    def prepare(self) -> None:
+        """Get ready to play, away from the main loop where that takes time."""
+        def built() -> bool:
+            if self._pipeline is None and not self._closed:
+                self._build()
+            return False
+
+        def load() -> None:
+            self.Gst
+            self.GLib.idle_add(built)
+
+        threading.Thread(target=load, name="tide-player-prepare", daemon=True).start()
 
     def _build(self) -> None:
         Gst = self.Gst
@@ -676,7 +704,11 @@ class GStreamerEngine:
             self._advance_pending = 0
             self._initial_stream_start_pending = True
         self._stop_timer()
-        pipeline = self._fresh()
+        try:
+            pipeline = self._fresh()
+        except RuntimeError:
+            self._handler("error", "The audio player is not installed.")
+            return
         pipeline.set_property("uri", uri)
         self._pending_seek = max(0, position_ns)
         self._should_play = play
@@ -791,5 +823,6 @@ class GStreamerEngine:
                 self._stop_timer()
 
     def close(self) -> None:
+        self._closed = True
         self._stop_timer()
         self._retire()
