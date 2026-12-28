@@ -1539,3 +1539,7 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0482-connect-sync-approval-card-steps-aside.patch`: Approve on Connect Sync's
+card asks for the password in a dialog that a 1280x800 desktop showed under the
+card. The card is hidden while it is open and is back when it was cancelled.
