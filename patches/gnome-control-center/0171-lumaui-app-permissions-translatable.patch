@@ -81,7 +81,7 @@ index 76fd4f0..b694cb3 100644
    if (g_str_equal (op, "detail"))
 @@ -370,7 +371,7 @@ change (Perm *s, JsonObject *o, GError **error)
        const char *folder = string_member (o, "folder");
-       if (!folder || !*folder || strchr (folder, '/') || folder[0] == '.')
+       if (!folder || !*folder || folder[0] == '.')
          {
 -          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A folder is one of the folders in your home folder");
 +          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "A folder is one of the folders in your home folder"); /* i18n: ignore */

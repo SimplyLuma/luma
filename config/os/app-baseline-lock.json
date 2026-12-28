@@ -166,7 +166,12 @@
         "x86_64": "42a159a5426e791c316f794fcdac8bec6e2178648674ceb93636e6c5283d4101"
       },
       "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800",
-      "version": "0.1.12"
+      "version": "0.1.12",
+      "pending": {
+        "reason": "The shared installer folder changed (the folders Leaf's and Tide's libraries are in); this app does the same as before; rebuild with its next release",
+        "expires": "2027-01-05",
+        "source_sha256": "34626407292e9185b03210464660bddfe810cf1ab0653defad692f59744be800"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
