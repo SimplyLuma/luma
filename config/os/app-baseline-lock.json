@@ -127,9 +127,9 @@
       "source_sha256": "8b6d1575af81c19f95262df2e34ccb9e641f4f658c5fa7c7b42f2e86aff0b35d",
       "version": "0.1.25",
       "pending": {
-        "reason": "Valet's Signed by follows a signature check, and the changes of the update service; the installed app works as before; rebuild with its next release",
+        "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "5baecf3cc6c00cb02aa8eb4d5c8ebd2b2dc8b2c50d874ac8a3bfa7c7c8a8c70f"
+        "source_sha256": "3f50f447296d76349abe9bd164fd1761243f1604c39ccf4b0b2164cc293eebc5"
       }
     },
     "org.projectluma.Imager": {
