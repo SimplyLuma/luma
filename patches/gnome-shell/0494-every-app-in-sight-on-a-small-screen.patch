@@ -25,12 +25,12 @@ The button for all apps moves out of the scrolling row, before it. A mouse wheel
 moves a right-to-left dock on, not back.
 ---
  js/ui/dash.js             |  46 ++++-
- js/ui/iconMask.js         |   5 +-
+ js/ui/iconMask.js         |  38 +++-
  js/ui/lumaDockFolders.js  |  53 +++++-
- js/ui/shelf.js            | 440 +++++++++++++++++++++++++++++++++++---------
+ js/ui/shelf.js            | 447 +++++++++++++++++++++++++++++++++++---------
  js/ui/shelfArrangement.js |   8 -
  js/ui/shelfMetrics.js     |  36 +++-
- 6 files changed, 478 insertions(+), 110 deletions(-)
+ 6 files changed, 517 insertions(+), 111 deletions(-)
 
 diff --git a/js/ui/dash.js b/js/ui/dash.js
 index 355502d..3370538 100644
@@ -133,7 +133,7 @@ index 355502d..3370538 100644
          this._fixedIconSize = true;
          this.iconSize = size;
 diff --git a/js/ui/iconMask.js b/js/ui/iconMask.js
-index eb91e35..8628d51 100644
+index eb91e35..a9b82b1 100644
 --- a/js/ui/iconMask.js
 +++ b/js/ui/iconMask.js
 @@ -114,7 +114,8 @@ function setOverhang(icon, ratio, base = -1) {
@@ -155,6 +155,46 @@ index eb91e35..8628d51 100644
      if (plate === null && icon.gicon)
          clip.add_style_class_name('luma-app-icon-plate');
      else
+@@ -185,6 +186,39 @@ class LumaIconMask extends Shell.GLSLEffect {
+     }
+ });
+ 
++// Fades an actor out along one axis: gone at `end`, whole `reach` before it,
++// both in the actor's pixels. A negative reach fades towards the start.
++export const LumaEdgeFade = GObject.registerClass(
++class LumaEdgeFade extends Shell.GLSLEffect {
++    vfunc_build_pipeline() {
++        this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT,
++            `uniform vec2 fade_extent;
++             uniform vec2 fade_size;
++             uniform vec2 fade_origin;
++             uniform vec2 fade_axis;
++             uniform float fade_end;
++             uniform float fade_reach;`,
++            `vec2 point = cogl_tex_coord_in[0].st * fade_extent + fade_origin;
++             cogl_color_out *= clamp((fade_end - dot(point, fade_axis)) / fade_reach, 0.0, 1.0);`, false);
++    }
++
++    setFade(vertical, end, reach) {
++        if (this._fade?.join() === [vertical, end, reach].join())
++            return;
++        this._fade = [vertical, end, reach];
++        this.queue_repaint();
++    }
++
++    vfunc_paint_target(node, paintContext) {
++        const [vertical, end, reach] = this._fade;
++        setActorMapping(this, 'fade');
++        this.set_uniform_float(this.get_uniform_location('fade_axis'), 2, vertical ? [0, 1] : [1, 0]);
++        this.set_uniform_float(this.get_uniform_location('fade_end'), 1, [end]);
++        this.set_uniform_float(this.get_uniform_location('fade_reach'), 1, [reach]);
++        smoothOffscreenSampling(this);
++        super.vfunc_paint_target(node, paintContext);
++    }
++});
+ 
+ // Pixel-radius clipping for nonsquare native scroll containers. The mask is
+ // applied to the complete actor output, including all children and the rail.
 diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
 index ed195f5..49086a0 100644
 --- a/js/ui/lumaDockFolders.js
@@ -267,11 +307,15 @@ index ed195f5..49086a0 100644
      }
  
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 071491f..dd88048 100644
+index 071491f..6006169 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
-@@ -19,7 +19,9 @@ import {NotificationBeacon, getNotificationTray} from './lumaNotificationBeacon.
- import {LumaIconMask, syncAppIconPlate} from './iconMask.js';
+@@ -16,10 +16,12 @@ import {MediaIslandGuard} from './lumaMediaIslandGuard.js';
+ import {Well} from './lumaWell.js';
+ import {FocusVisible} from './lumaFocusVisible.js';
+ import {NotificationBeacon, getNotificationTray} from './lumaNotificationBeacon.js';
+-import {LumaIconMask, syncAppIconPlate} from './iconMask.js';
++import {LumaEdgeFade, LumaIconMask, syncAppIconPlate} from './iconMask.js';
  import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
  import {WindowMarks} from './lumaDockWindows.js';
 -import {DASH_TILE_SIZE, DIVIDER_WIDTH, SHELF_INSET, SHELF_ISLAND_RADIUS, windowMarkRow} from './shelfMetrics.js';
@@ -552,7 +596,7 @@ index 071491f..dd88048 100644
          const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
          // An unread badge on the first or last icon reaches a few pixels past
          // the dock's content along the shelf. The viewport clips only a dock
-@@ -3442,11 +3543,210 @@ export const Shelf = GObject.registerClass({
+@@ -3442,11 +3543,215 @@ export const Shelf = GObject.registerClass({
          // Invalidate every cross-size request cached by the material, even
          // when setting that width did not emit notify::width.
          this._dockMaterial.queue_relayout();
@@ -730,6 +774,8 @@ index 071491f..dd88048 100644
 +        const stays = start < Infinity && page - tail >= 2 * tile;
 +        // Where the pinned ones end: the row's own gap before the rule.
 +        const end = stays ? start - back - this._dash.shelfGap * scale : Infinity;
++        // Nothing fades once the last pinned one is in sight.
++        const reach = Math.max(1, Math.min(this._dockFade, back));
 +        const had = !!this._dockTail;
 +        this._dockTail = stays ? {items: items.slice(first), length: tail} : null;
 +        this._dash.pinnedEnd = end;
@@ -739,36 +785,39 @@ index 071491f..dd88048 100644
 +            const button = item.child;
 +            if (!button)
 +                return;
-+            // A pinned one goes as it gets under the open apps; the last whole
-+            // one before them is fainter while there are more behind it.
-+            let shown = 1, cut = false;
-+            if (stays && index < first && item.has_allocation()) {
-+                const [from, to] = span(item);
-+                shown = 1 - 0.4 * Math.min(1, back / tile) * Math.clamp(1 - (end - to) / tile, 0, 1);
-+                cut = to > end + 0.5;
-+                if (cut) {
-+                    const w = button.width, h = button.height, seen = Math.max(0, end - from);
-+                    shown *= (seen / (to - from)) ** 1.5;
-+                    if (!seen)
-+                        button.set_clip(0, 0, 0, 0);
-+                    else if (vertical)
-+                        button.set_clip(-ends, -ends, w + 2 * ends, seen + ends);
-+                    else
-+                        button.set_clip(rtl ? w - seen : -ends, -ends, seen + ends, h + 2 * ends);
++            // The pinned ones fade out before the open apps, as they do at
++            // the start, and take no press where they are under them.
++            const [from, to] = stays && index < first && item.has_allocation() ? span(item) : [0, 0];
++            let fade = button.get_effect('luma-edge-fade');
++            if (back > 0 && to > end - reach) {
++                if (!fade) {
++                    fade = new LumaEdgeFade();
++                    button.add_effect_with_name('luma-edge-fade', fade);
 +                }
++                fade.setFade(vertical, rtl ? to - end : end - from, rtl ? -reach : reach);
++            } else if (fade) {
++                button.remove_effect(fade);
 +            }
-+            if (!cut && button.has_clip)
++            if (back > 0 && to > end + 0.5) {
++                const w = button.width, h = button.height, seen = Math.max(0, end - from);
++                if (!seen)
++                    button.set_clip(0, 0, 0, 0);
++                else if (vertical)
++                    button.set_clip(-ends, -ends, w + 2 * ends, seen + ends);
++                else
++                    button.set_clip(rtl ? w - seen : -ends, -ends, seen + ends, h + 2 * ends);
++            } else if (button.has_clip) {
 +                button.remove_clip();
-+            button.opacity = Math.round(255 * shown);
++            }
 +            if (item._shelfIndicator)
-+                item._shelfIndicator.opacity = button.opacity;
++                item._shelfIndicator.opacity = 255 * Math.clamp((end - (from + to) / 2) / reach, 0, 1);
 +        });
 +        if (had !== stays)
 +            this._syncDockFade();
      }
  
      _syncDockWidth() {
-@@ -3475,27 +3775,16 @@ export const Shelf = GObject.registerClass({
+@@ -3475,27 +3780,16 @@ export const Shelf = GObject.registerClass({
              scroll.vscrollbar_policy = vertical ? St.PolicyType.EXTERNAL : St.PolicyType.NEVER;
              scroll.set_size(vertical ? cross : length, vertical ? length : -1);
          };
@@ -798,7 +847,7 @@ index 071491f..dd88048 100644
          // Keep all status controls reachable on a short/narrow display. Both
          // adopted panel content and the dock use native scrollable boundaries;
          // no child is silently discarded to satisfy geometry.
-@@ -3539,29 +3828,14 @@ export const Shelf = GObject.registerClass({
+@@ -3539,29 +3833,14 @@ export const Shelf = GObject.registerClass({
              this._queueDockWidth();
              return;
          }

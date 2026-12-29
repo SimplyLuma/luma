@@ -119,7 +119,7 @@ async function work() {
         const item = () => items().find(c => c.child._delegate.app.get_id() === targetId);
         const inSight = i => {
             const tile = i && bounds(i), strip = bounds(scroll);
-            return !!tile && tile.width > 1 && i.child.opacity > 200 && tile.x >= strip.x - 1 &&
+            return !!tile && tile.width > 1 && !i.child.get_effect('luma-edge-fade') && !i.child.has_clip && tile.x >= strip.x - 1 &&
                 tile.x + tile.width <= strip.x + strip.width + 1;
         };
         const over = async () => {
@@ -153,6 +153,13 @@ async function work() {
         const end = items().filter(i => i !== item()).at(-1);
         check('it stays while the pinned ones scroll, the last of them beside it',
             inSight(item()) && inSight(end) && bounds(end).x < bounds(item()).x);
+        items()[0].child.grab_key_focus();
+        await pause(500);
+        check('the keyboard brings the first app back into sight', inSight(items()[0]));
+        end.child.grab_key_focus();
+        await pause(500);
+        check('and the last', inSight(end) && inSight(item()));
+        global.stage.set_key_focus(null);
         const {x, y, width, height} = bounds(items()[0]);
         check('a pinned app scrolled away is not in the way of the pointer',
             !items()[0].contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x + width / 2, y + height / 2)));
