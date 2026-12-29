@@ -284,6 +284,30 @@ async fn another_account_not_joined() {
 async fn another_account_joined() {
     sign_in_ends(BOTH, |w| { w.state = state("b1"); w.peers = Ok("[]".into()); w.devices = members(&["b1"]) }).await;
 }
+/// luma-coeditd: counts who asks for the live channel. Each question starts the service where it isn't running.
+struct FakeCoedit(Arc<std::sync::atomic::AtomicUsize>);
+#[zbus::interface(name = "org.projectluma.Coedit1")]
+impl FakeCoedit { fn join(&self, _doc: String) -> String { self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst); "{}".into() } }
+
+/// Signed out, Hop doesn't ask for the live channel; it does as soon as somebody signs in.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_live_channel_is_asked_for_while_signed_out() {
+    let _one = PORT.lock().await;
+    let mut desk = Desk::start(&Device::new("tv")).await;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let conn = desk.conn.clone().unwrap();
+    conn.object_server().at("/org/projectluma/Coedit1", FakeCoedit(asked.clone())).await.unwrap();
+    conn.request_name("org.projectluma.Coedit1").await.unwrap();
+    let asked = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    sleep(500).await; // the first daemon's own question
+    let before = asked();
+    desk.becomes(BOTH, |w| { w.state = Err("SignedOut"); w.peers = Err("SignedOut"); w.devices = Err("SignedOut") }).await;
+    sleep(3000).await;
+    assert_eq!(asked(), before, "asked while signed out");
+    desk.becomes(BOTH, |w| { w.state = state("desk-2"); w.peers = Ok("[]".into()); w.devices = members(&["desk-2"]) }).await;
+    until(10, "the live channel is asked for after the sign-in", || (asked() > before).then_some(())).await;
+}
+
 /// The service still runs for a device that was removed and says only StateChanged.
 #[tokio::test(flavor = "multi_thread")]
 async fn this_device_removed() {
