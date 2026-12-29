@@ -385,8 +385,10 @@ class _Round:
                         self.shown["more"] = True
                         return got
             except FileError as error:
-                if error.code == "Invalid":     # left there by something else, or not to be written
+                if error.code == "Invalid" and part.exists():      # the power went before the service had noted it: anew, next round
                     part.unlink(missing_ok=True)
+                    self.shown["more"] = True
+                    continue
                 if error.code not in ("Broken", "Invalid", "Unknown"):
                     raise
                 self.shown["not_whole"] = self.shown.get("not_whole", 0) + 1
