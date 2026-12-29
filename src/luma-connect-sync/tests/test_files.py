@@ -514,6 +514,14 @@ class MoveTests(FilesBase):
         self.assertEqual(self.finish(fb)["state"], "sealed", "kept on any of them")
         self.assertFalse(self.fa._key_later(ZONE))
 
+    def test_a_device_that_just_came_isnt_told_to_send_readable(self) -> None:
+        self.readable(1)
+        self.finish(self.fa)
+        fb = self.second()
+        self.hub()["photo_state"].update(state="open", offered=False)
+        self.assertTrue(fb.move_state(ZONE)["closed"])
+        self.assertTrue(self.fa.move_state(ZONE)["closed"])
+
     def test_a_hub_from_before_changes_nothing(self) -> None:
         with mock.patch.object(self.a.hub, "get", side_effect=HubError(404, "no")):
             state = self.fa.move_state(ZONE)

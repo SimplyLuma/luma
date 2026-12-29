@@ -510,6 +510,10 @@ class Files:
             if error.status != 404:
                 raise
             view = {"state": "open", "offered": False, "readable": {"count": -1}}       # a Hub from before this
+        if not self._note(label, "closed") and view["state"] == "open" and self.engine.zone(label, create=False):
+            self.engine.fetch(label)            # a device that is new or came back: its account's own photos say how far it is
+            if self._entries(label):
+                self._keep(label, "closed", True)
         if not view.get("offered", True) and not self._note(label, "closed"):
             # Not yet, for this account: everything is as before, and no time runs. Once begun, this no longer counts.
             return {"closed": False, "offered": False, "state": "open", "left": int(view["readable"]["count"]), "moved": 0, "waiting": []}
