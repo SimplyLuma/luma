@@ -257,6 +257,30 @@ class PhotoFiles(unittest.TestCase):
         self.assertIn(sha(png(1)), self.a.here())
         self.assertTrue((self.b.pictures / "again.png").exists())
 
+    def test_deleted_and_emptied_before_any_pass_saw_it(self):
+        self.begin(range(5))
+        self.rounds(2)
+        listed = lambda: {row["sha256"] for row in self.a.files.list(cpf.ZONE, -1)["items"]}  # noqa: E731
+        self.a.trash(1)
+        self.a.catalog.empty_trash()
+        self.a.sync()
+        self.assertEqual(listed(), {sha(png(seed)) for seed in (0, 2, 3, 4)})
+        self.rounds(2)
+        self.assertEqual(self.b.here(), {sha(png(seed)) for seed in (0, 2, 3, 4)}, "gone from the other device")
+        # The same photo again is a new one, and stays although its file is out of reach for a while.
+        (self.a.pictures / "again.png").write_bytes(png(1))
+        self.rounds(2)
+        self.assertIn(sha(png(1)), self.b.here())
+        (self.a.pictures / "again.png").rename(self.root / "away.png")
+        self.rounds(2)
+        self.assertIn(sha(png(1)), listed(), "a file that is missing isn't a deletion")
+        self.assertIn(sha(png(1)), self.b.here())
+        self.a.trash(2, 3)          # in the Trash, told in one pass, emptied in the next: as before
+        self.a.sync()
+        self.a.catalog.empty_trash()
+        self.rounds(2)
+        self.assertEqual(self.b.here(), {sha(png(seed)) for seed in (0, 1, 4)})
+
     def many(self, answer):
         self.begin(range(40))
         self.rounds(2)

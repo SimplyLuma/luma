@@ -469,12 +469,14 @@ class Library:
     """What this device holds: the Photos catalog (when Photos has made one) and the library files."""
 
     def __init__(self, environment: dict[str, str] | None, root: Path, cache: dict[str, list],
-                 known: dict[str, str], same_catalog: bool = False) -> None:
+                 known: dict[str, str], same_catalog: bool = False, told: list[str] | None = None) -> None:
         self.environment = environment
         # The catalog this device last agreed with: a Recently Deleted copy whose row is gone from it
         # was destroyed in Photos (its own permanent delete), never lost with a catalog made again.
         self.same_catalog = same_catalog
         self.gone: set[str] = set()
+        self.told = set(told or [])            # copies emptied in Photos that an earlier pass dealt with
+        self.emptied: dict[str, str] = {}      # copy id -> sha: emptied in Photos since
         self.root = Path(os.path.realpath(root))
         self.database = catalog_path(environment)
         self.catalog = self.database.is_file()
@@ -512,8 +514,10 @@ class Library:
                     said = json.loads(said[0]) if said else {}
                     if 0 <= time.time() - float(said.get("at", 0)) < 7 * 86400:
                         self.confirmed = int(said.get("count", 0))
+                    emptied = [(str(copy_id), str(sha), int(at)) for copy_id, sha, at, original in said.get("photos", [])
+                               if original and self._inside(Path(os.path.realpath(_path(original))))]
                 except (TypeError, ValueError, AttributeError):
-                    pass
+                    emptied = []
             finally:
                 connection.close()
             if self.same_catalog:
@@ -524,6 +528,14 @@ class Library:
                     self.gone.add(copy_id)
                     self._view(sha, None)["copies"].append({"id": copy_id, "trashed": True, "present": False,
                                                             "path": None, "gone": True})
+                for copy_id, sha, at in emptied:
+                    if copy_id in rows or copy_id in self.told:
+                        continue
+                    self.emptied[copy_id] = sha
+                    if copy_id not in self.known:
+                        view = self._view(sha, None)
+                        view["copies"].append({"id": copy_id, "trashed": True, "present": False, "path": None, "gone": True})
+                        view["emptied_at"] = at
             for album in albums:
                 self.albums[album["id"]] = {"n": album["name"], "c": album["created_at"]}
                 self.album_names[album["name"].casefold()] = album["id"]
@@ -662,6 +674,8 @@ class Library:
             if base.get("t") or base.get("x"):
                 state["t"] = base.get("t") or view.get("trashed_at") or int(time.time() * 1000)
                 state["x"] = base.get("x") or int(time.time() * 1000)
+            elif view.get("emptied_at") and all(copy.get("gone") for copy in view["copies"]):
+                state["t"] = state["x"] = view["emptied_at"]    # deleted and emptied since the last pass
             else:
                 return None   # never agreed it was deleted: no opinion
         elif status == "unknown":
@@ -1030,7 +1044,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, answer: str, s
     kept = json.dumps(record, sort_keys=True)
     catalog_identity = file_identity(catalog_path(environment))
     same_catalog = bool(record.get("catalog")) and catalog_identity == record.get("catalog")
-    library = Library(environment, root, photos.get("cache", {}), record.get("known", {}), same_catalog)
+    library = Library(environment, root, photos.get("cache", {}), record.get("known", {}), same_catalog, record.get("told", []))
     out = {"applied": 0, "sent": 0, "catalogued": 0, "conflicts": 0, "failed": [], "note": ""}
     base_photos: dict[str, dict] = record.get("photos", {})
     base_albums: dict[str, dict] = record.get("albums", {})
@@ -1043,7 +1057,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, answer: str, s
     tried = set(record.get("tried", []))
     if library.uncatalogued() - tried:
         out["catalogued"] = library.index(tried)
-        library = Library(environment, root, photos.get("cache", {}), library.known, same_catalog)
+        library = Library(environment, root, photos.get("cache", {}), library.known, same_catalog, record.get("told", []))
         record["tried"] = sorted(library.uncatalogued())
     remote_photos = _photos(zone)
     remote_albums = {name[2:]: _album(value) for name, value in zone.names().items() if name.startswith("a:") and _album(value)}
@@ -1211,6 +1225,8 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, answer: str, s
         else:
             base_photos.pop(sha, None)
     record["buried"] = sorted(buried)
+    record["told"] = sorted(library.told | {copy for copy, sha in library.emptied.items()
+                                            if base_photos.get(sha, {}).get("x") or library.status(sha) != "emptied"})[-20_000:]
     record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity, "tenure": tenure,
                    "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos
                              and not (copy in library.gone and base_photos.get(sha, {}).get("x"))}})
