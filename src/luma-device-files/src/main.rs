@@ -77,13 +77,14 @@ fn checker(test: Option<String>) -> server::Check {
 /// What `service` tells `serve --feed` first, on its standard input, and the news after that, one line each. When the
 /// line ends, so does `serve`.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Start { key: String, name: String, home: PathBuf, media: Vec<PathBuf>, state: PathBuf }
+struct Start { key: String, name: String, home: PathBuf, media: Vec<PathBuf>, state: PathBuf, /// Started anew it stays where it was: who is connected finds it at once.
+               #[serde(default)] port: u16 }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct News { #[serde(default)] members: Option<Vec<Member>>, #[serde(default)] drives: Option<Vec<Disk>>, /// A device's key: it has to ask again.
               #[serde(default)] revoke: Option<String> }
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct Member { key: String, device: String, name: String }
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 struct Disk { name: String, path: PathBuf, kind: String, note: String, #[serde(default)] size: u64 }
 
 /// The descriptor on which `serve --feed` reaches luma-hop-auth.
@@ -109,6 +110,8 @@ fn feed() -> std::io::Result<()> {
     let _ = save::HURT.set(Box::new(|n| { let _ = writeln!(std::io::stdout(), "hurt {n}"); }));
     // After `confine`: threads inherit it.
     let news = s.clone();
+    let over = Arc::new(tokio::sync::Notify::new());
+    let ended = over.clone();
     std::thread::spawn(move || {
         for l in lines.map_while(Result::ok) {
             let Ok(n) = serde_json::from_str::<News>(&l) else { log::error!("a line that can't be read"); continue };
@@ -119,15 +122,18 @@ fn feed() -> std::io::Result<()> {
                 news.about(d.into_iter().map(|d| proto::DriveInfo { name: d.name, kind: d.kind, note: d.note, size: d.size, ..Default::default() }).collect());
             }
         }
-        std::process::exit(0);
+        ended.notify_one();
     });
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     rt.block_on(async move {
-        let node = Node::bind(id, ok, Config { port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() }).await?;
+        let cfg = |port| Config { port, port_mapping: false, relay: false, alpn: proto::ALPN.to_vec(), transport: proto::transport, ..Default::default() };
+        let node = match Node::bind(id.clone(), ok.clone(), cfg(start.port)).await { Err(_) if start.port != 0 => Node::bind(id.clone(), ok, cfg(0)).await?, r => r? };
         println!("port {}", node.local().port);
         std::io::stdout().flush()?;
-        s.run(node).await;
-        Ok(())
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! { _ = s.run(node.clone()) => {}, _ = over.notified() => {}, _ = term.recv() => {} }
+        node.close().await; // the others needn't find out by waiting
+        std::process::exit(0)
     })
 }
 
@@ -138,7 +144,10 @@ fn this_start(given: Option<String>) -> u64 {
 }
 
 fn main() -> std::io::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error,zbus=warn,tracing=warn")).init();
+    let mut log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,luma_hop_net=warn,quinn=error,zbus=warn,tracing=warn"));
+    #[cfg(feature = "faults")] // the journal has the time; the tests' files need it said
+    log.format(|f, r| { use std::io::Write; let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic); writeln!(f, "{}.{:03} {} {}", t.tv_sec, t.tv_nsec / 1_000_000, r.level(), r.args()) });
+    log.init();
     let args: Vec<String> = std::env::args().collect();
     match (args.get(1).map(String::as_str), args.get(2).map(String::as_str)) {
         (Some("serve"), Some("--feed")) => return feed(),

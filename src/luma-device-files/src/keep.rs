@@ -313,7 +313,7 @@ pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::i
         let now = there.get(&l.path[..]).copied().unwrap_or_else(|| jail.stat(&l.path).ok());
         // Unknown (an older log) counts as untouched only for a file that isn't there.
         let touched = !ours.contains(&l.path[..]) && now.is_some_and(|a| a.kind == Kind::File && is.get(&l.path[..]).is_none_or(|s| *s != (a.size, a.mtime)));
-        let mut leave = |out: &mut Undone| { let p = String::from_utf8_lossy(&l.path).into_owned(); if !out.left.contains(&p) { out.left.push(p); } };
+        let leave = |out: &mut Undone| { let p = String::from_utf8_lossy(&l.path).into_owned(); if !out.left.contains(&p) { out.left.push(p); } };
         match (l.what.as_str(), &l.from) {
             ("rename", Some(from)) => {
                 if now.is_none() || there.get(&from[..]).copied().unwrap_or_else(|| jail.stat(from).ok()).is_some() || from.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }

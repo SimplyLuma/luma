@@ -44,7 +44,7 @@ while e is None and time.time() - t < 10:
 is_("taken back: reading ends", e is not None and time.time() - t < 1.5, f"after {time.time() - t:.2f} s: {e}")
 is_("so does the save, and the old file is whole", err(lambda: (s.write(b"x"), s.close())) != 0 and open(g.home + "/Documents/a.txt").read() == "old")
 is_("only the password opens it again", knock("2") == "Password" and knock("2", "right") == "Open")
-time.sleep(1.2); is_("and then it works", err(lambda: os.listdir(g.at)) == 0)
+time.sleep(3.2); is_("and then it works", err(lambda: os.listdir(g.at)) == 0)  # `knock` is another program: the one that mounts tries again after three seconds
 subprocess.run([BIN, "revoke", "--grants", G, "--key-of", key], check=True)
 is_("five wrong ones: wait", [knock("2", "wrong") for _ in range(5)][-1] == "Wait" and knock("2", "right") == "Wait")
 time.sleep(11); is_("nothing half stays", not g.left(), str(g.left()))

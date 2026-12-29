@@ -25,7 +25,7 @@ type Dict = HashMap<String, OwnedValue>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum State { Idle, Connecting, Here, Away }
-struct Device { link: Arc<Link>, name: String, state: State, needs: Door, way: &'static str, drives: Vec<DriveInfo>, mount: Option<fuser::BackgroundSession>, watched: bool }
+struct Device { link: Arc<Link>, name: String, state: State, needs: Door, way: &'static str, drives: Vec<DriveInfo>, mount: Option<fuser::BackgroundSession>, watched: bool, sought: bool }
 
 pub type Peers = Arc<Mutex<Vec<Peer>>>;
 
@@ -88,11 +88,25 @@ impl Service {
         }
         let link = Link::new(node.clone().unwrap(), key, p.addrs, self.patience, self.start);
         self.mind(id, &p.name, &link);
+        // The sentence that goes with an error, for Filer: the same one not again within half a minute.
+        let (heard, mut said) = tokio::sync::mpsc::unbounded_channel::<(&'static str, String)>();
+        let _ = link.says.set(Box::new(move |what, file| { let _ = heard.send((what, file)); }));
+        let (s, device) = (Arc::downgrade(self), p.name.clone());
+        tokio::spawn(async move {
+            let mut last: HashMap<(&'static str, String), std::time::Instant> = HashMap::new();
+            while let Some(k) = said.recv().await {
+                last.retain(|_, t| t.elapsed() < Duration::from_secs(30));
+                if last.len() > 2 || last.contains_key(&k) { continue; }
+                let Some(s) = s.upgrade() else { return };
+                s.trouble(&device, k.0, &k.1).await;
+                last.insert(k, std::time::Instant::now());
+            }
+        });
         // Two devices of one name are two folders.
         let mut name = folder(&p.name);
         let mut open = self.open.lock().unwrap();
         while open.values().any(|d| d.name == name) { name.push_str(" 2"); }
-        open.insert(id.into(), Device { link: link.clone(), name, state: State::Idle, needs: Door::Open, way: "", drives: vec![], mount: None, watched: false });
+        open.insert(id.into(), Device { link: link.clone(), name, state: State::Idle, needs: Door::Open, way: "", drives: vec![], mount: None, watched: false, sought: false });
         Ok(link)
     }
     fn set(&self, id: &str, f: impl FnOnce(&mut Device)) { if let Some(d) = self.open.lock().unwrap().get_mut(id) { f(d); } }
@@ -119,7 +133,8 @@ impl Service {
         let way = conn.as_ref().and_then(|c| c.route()).map_or("", |r| if format!("{:?}", r.label).to_lowercase().contains("lan") || self.near(id) { "near" } else { "internet" });
         self.set(id, |d| { d.state = if there { State::Here } else { State::Away }; d.needs = if there { needs } else { Door::Open }; d.way = way; if let Ok(all) = r.clone() { d.drives = all; } });
         if r.is_ok() { self.show(id, &link)?; }
-        if let Some(c) = conn { self.watch(id, link, c); }
+        if !there { self.seek(id, &link); }
+        if let Some(c) = conn { self.watch(id, c); }
         self.changed().await;
         match r { Ok(_) => Ok(Door::Open), Err(_) if there => Ok(needs), Err(e) => Err(io::Error::from_raw_os_error(e)) }
     }
@@ -144,7 +159,7 @@ impl Service {
         Ok(())
     }
     /// Hears that the connection ended, by itself or because it was taken back.
-    fn watch(self: &Arc<Self>, id: &str, link: Arc<Link>, c: luma_hop_net::Conn) {
+    fn watch(self: &Arc<Self>, id: &str, c: luma_hop_net::Conn) {
         let mut first = false;
         self.set(id, |d| first = !std::mem::replace(&mut d.watched, true));
         if !first { return; }
@@ -154,6 +169,32 @@ impl Service {
             s.set(&id, |d| d.watched = false);
             if matches!(why, luma_hop_net::quinn::ConnectionError::LocallyClosed) { return; } // nobody used it
             let _ = Box::pin(s.open(&id)).await;
+        });
+    }
+    /// It went away: it is tried again soon, then less and less often, for ten minutes. After that nobody calls it by himself;
+    /// what an app asks may reach it, and then its page has to know.
+    fn seek(self: &Arc<Self>, id: &str, link: &Arc<Link>) {
+        let mut first = false;
+        self.set(id, |d| first = !std::mem::replace(&mut d.sought, true));
+        if !first { return; }
+        let (s, id, up, w) = (self.clone(), id.to_string(), link.up.clone(), Arc::downgrade(link));
+        tokio::spawn(async move {
+            let mut waits = [3, 5, 5, 10, 15].into_iter().chain([30; 18]);
+            loop {
+                let heard = up.notified();
+                let away = s.open.lock().unwrap().get(&id).is_some_and(|d| std::ptr::eq(Arc::as_ptr(&d.link), w.as_ptr()) && d.state == State::Away);
+                let Some(link) = w.upgrade().filter(|_| away) else { break };
+                if !link.connected() {
+                    drop(link);
+                    match waits.next() { Some(t) => { let _ = tokio::time::timeout(Duration::from_secs(t), heard).await; } None => heard.await }
+                    let Some(link) = w.upgrade() else { break };
+                    if !link.connected() && link.drives().await == Err(libc::EHOSTUNREACH) { continue; }
+                }
+                s.set(&id, |d| d.sought = false);
+                let _ = Box::pin(s.open(&id)).await;
+                return;
+            }
+            s.set(&id, |d| d.sought = false);
         });
     }
     /// A save that waits for the device: the person is told where they are, in the app that saves, until it is over.
@@ -335,6 +376,7 @@ impl Service {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let Some(x) = &self.session else { return Ok(()) };
         let mut now = x.serving.lock().await;
+        let port = now.as_ref().map_or(0, |s| s.port);
         let disks = x.disks();
         // It is confined to these places once and for all. A drive somewhere else needs a new process.
         let media: Vec<PathBuf> = [x.media.clone()].into_iter().chain(["/mnt", "/media", "/srv"].iter().map(PathBuf::from)).filter_map(|p| p.canonicalize().ok()).collect(); // one that isn't there yet can't be named
@@ -357,7 +399,7 @@ impl Service {
                 let mut child = c.spawn()?;
                 let mut feed = child.stdin.take().unwrap();
                 let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-                let start = crate::Start { key: x.key.clone(), name, home: x.home.clone(), media: media.iter().chain(&more).cloned().collect(), state: x.state.clone() };
+                let start = crate::Start { key: x.key.clone(), name, home: x.home.clone(), media: media.iter().chain(&more).cloned().collect(), state: x.state.clone(), port };
                 let media = start.media.clone();
                 feed.write_all(format!("{}\n", serde_json::to_string(&start)?).as_bytes()).await?;
                 let mut out = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
@@ -467,8 +509,11 @@ impl Service {
         let left: Vec<String> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| !p.here && m.iter().any(|o| o.device == p.device && o.here)).map(|p| p.device.clone()).collect() };
         // One that couldn't be reached and says now where it is: worth another try, and whoever looks at it makes it.
         let back: Vec<(String, Vec<std::net::SocketAddr>)> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| p.here && m.iter().any(|o| o.device == p.device && (!o.here || o.addrs != p.addrs))).map(|p| (p.device.clone(), p.addrs.clone())).collect() };
-        for (id, addrs) in back { self.set(&id, |d| if d.state == State::Away { d.link.moved_to(addrs); d.state = State::Idle; }); }
+        let mut again = vec![];
+        // Also in the middle of a call: whoever calls the old place would go on doing so.
+        for (id, addrs) in back { self.set(&id, |d| { d.link.moved_to(addrs); if d.state == State::Away { d.state = State::Idle; if d.mount.is_some() || d.sought { again.push(id.clone()); } } }); }
         let changed = { let mut m = self.members.lock().unwrap(); let c = *m != new; *m = new; c };
+        for id in again { let s = self.clone(); tokio::spawn(async move { let _ = Box::pin(s.open(&id)).await; }); }
         let out: Vec<Device> = { let ids: Vec<String> = self.devices().into_iter().map(|p| p.device).collect(); let mut open = self.open.lock().unwrap(); let gone: Vec<String> = open.keys().filter(|k| !ids.contains(k)).cloned().collect(); gone.iter().filter_map(|k| open.remove(k)).collect() };
         drop(out); // unmounts
         for id in left { // its offer ran out or was taken back: is it still there?
@@ -634,7 +679,7 @@ pub fn session() -> io::Result<()> {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let r = tokio::select! { r = s.clone().keep_up(bus.clone()) => r, _ = term.recv() => Ok(()), _ = tokio::signal::ctrl_c() => Ok(()) };
         s.open.lock().unwrap().clear();
-        s.session.as_ref().unwrap().serving.lock().await.take(); // its line ends, and it with it
+        if let Some(p) = s.session.as_ref().unwrap().serving.lock().await.take() { p.end().await; }
         account::withdraw(&bus).await;
         r
     })

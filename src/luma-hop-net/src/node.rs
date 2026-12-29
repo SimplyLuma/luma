@@ -315,6 +315,12 @@ impl Node {
         Ok(Node { inner })
     }
 
+    /// This device goes: every connection ends now, and the other side hears it instead of waiting for it in vain.
+    pub async fn close(&self) {
+        self.inner.endpoint.close(0u32.into(), b"gone");
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.inner.endpoint.wait_idle()).await;
+    }
+
     pub fn key(&self) -> PeerKey {
         self.inner.id.public()
     }

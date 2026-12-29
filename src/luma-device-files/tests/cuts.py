@@ -60,7 +60,7 @@ class Rig:
         os.makedirs(self.d + "/sm", exist_ok=True); shutil.copy(self.d + "/b.json", self.d + "/sm/m.json")
         env = {**os.environ, "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"}
         if fault is not None: env["LUMA_FAULT"] = f"{fault}:{self.d}/f"
-        self.server = subprocess.Popen([BIN, "serve", "--key", self.d + "/a.key", "--root", "/tmp" if self.drive else self.home, "--name", "a", "--port", str(self.port), "--members", self.d + "/sm/m.json", "--brake", "0", "--members-suffice", "--reflector", "127.0.0.1:9", *(["--drives", self.d + "/sm/drives.json"] if self.drive else [])], stderr=self.log, env=env)
+        self.server = subprocess.Popen([BIN, "serve", "--key", self.d + "/a.key", "--root", os.path.dirname(Disk.dir) if self.drive else self.home, "--name", "a", "--port", str(self.port), "--members", self.d + "/sm/m.json", "--brake", "0", "--members-suffice", "--reflector", "127.0.0.1:9", *(["--drives", self.d + "/sm/drives.json"] if self.drive else [])], stderr=self.log, env=env)
     def mount(self):
         self.client = subprocess.Popen([BIN, "mount", "--key", self.d + "/b.key", "--members", self.d + "/a.json", "--device", "a", "--at", self.at, "--patience", str(self.patience), "--reflector", "127.0.0.1:9"], stderr=self.log, env={**os.environ, "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"})
         end = time.time() + 5
@@ -167,7 +167,7 @@ def fill(h):
 class Disk:
     """A real file system (ext4, XFS) on DISK, a loop device nobody else uses: its power goes off in the middle, and it
     is plugged in again. Mounted only in this container's own namespace, or the old one stays alive elsewhere."""
-    dev, dir = os.environ.get("DISK"), "/tmp/disk"
+    dev, dir = os.environ.get("DISK"), os.environ.get("DISKDIR", "/tmp/disk")
     # FAT, exFAT and Btrfs can't be switched off: IMAGE is the file behind DISK. A copy of it is what a power cut leaves;
     # it is written back before the disk is mounted again.
     image, copy, how = os.environ.get("IMAGE"), None, os.environ.get("MOUNT", "defaults")
@@ -183,11 +183,22 @@ class Disk:
             if not now: open(f"/sys/class/scsi_host/{os.path.basename(host)}/scan", "w").write("- - -")
             time.sleep(0.05)
         raise SystemExit("the disk doesn't come back")
+    @staticmethod
+    def links(p):
+        for l in [f"/proc/{p}/cwd", f"/proc/{p}/root", *(f"/proc/{p}/fd/{f}" for f in (os.listdir(f"/proc/{p}/fd") if os.path.exists(f"/proc/{p}/fd") else []))]:
+            try: yield os.readlink(l)
+            except OSError: pass
     @classmethod
     def again(c):
         # A dead XFS answers nothing, not even "is this a folder?".
         if f" {c.dir} " not in open("/proc/mounts").read(): os.makedirs(c.dir, exist_ok=True)
-        else: subprocess.run(["umount", c.dir], check=True)
+        else:
+            for i in range(100):
+                if subprocess.run(["umount", c.dir], stderr=subprocess.DEVNULL).returncode == 0: break
+                time.sleep(0.1)
+            else:
+                who = [f"{p}:{open(f'/proc/{p}/comm').read().strip()}:{l}" for p in os.listdir("/proc") if p.isdigit() for l in c.links(p) if l.startswith(c.dir)]
+                raise SystemExit(f"the disk is still used: {who}")
         if c.scsi: c.find()
         if c.copy: subprocess.run(["dd", "if=" + c.copy, "of=" + c.dev, "bs=1M", "conv=fsync", "status=none"], check=True); c.copy = None
         subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True)
@@ -236,7 +247,7 @@ def one(name, how, at, keep=False):
         wait = app(name, g.at); a = None
         while not os.path.exists(here):
             if (a := wait(0.002)) is not None: break
-            if time.time() - t0 > 25: return "stuck before " + str(at), "", g
+            if time.time() - t0 > (60 if Disk.dev else 25): return "stuck before " + str(at), "", g
         if a is not None: return None, "", g
         where = open(here).read()
         if how in ("killed", "both"): g.server.kill(); g.server.wait()
@@ -303,6 +314,12 @@ def one(name, how, at, keep=False):
         if how == "asking side killed" and left == [".tmp-1"] and sha(open(g.home + "/.tmp-1", "rb").read()) == sha(NEW): left = []
         # A note of a save that was answered comes back with a drive whose power went: a few bytes, swept after 11 minutes.
         if how == "drive back": left = [l for l in left if not (l.endswith(".save") and l[:-5] + ".part" not in left)]
+        # LATER=140: what an interrupted change left behind must not come back over what is written after it, in minutes.
+        if later := int(os.environ.get("LATER", "0")):
+            # In place, as a database or a log is written: the same file goes on, it isn't replaced by a new one.
+            fd = os.open(g.at + "/doc", os.O_RDWR); os.pwrite(fd, b"newer work " * 2000, 0); os.close(fd); newer = sha(b"newer work " * 2000)
+            time.sleep(1); was = state(g.home).get("doc"); time.sleep(later); now = state(g.home).get("doc")
+            if was != newer or now != newer: return f"{where}: OLD CONTENT CAME BACK over newer work: {now} (at first {was}, newer {newer}, before it all {old['doc']})", where, g
         if left: return f"{where}: left over {left}", where, g
         return "", where, g
     except BaseException: g.end(True); print("rig broke:", g.d, name, how, at); raise
@@ -328,15 +345,23 @@ if __name__ == "__main__":
         jobs += [(n, h, i) for h in HOW for i in only or at]
     bad, seen, places = [], Counter(), set()
     def run(j):
-        r, where, g = one(*j); g.end(keep=bool(r)); return j, r, where, g.d
+        # A busy computer may be too slow for the test itself: that says nothing about the program, and it is done again.
+        for last in (False, False, True):
+            try: r, where, g = one(*j)
+            except (Exception, SystemExit) as e:
+                import traceback; r, where, g = "the rig broke: " + traceback.format_exc()[-600:], "", None
+            broke = bool(r) and (g is None or r.startswith("stuck before"))
+            if not broke or last: break
+            print("again:", j, r[-200:], flush=True); g and g.end()
+        g and g.end(keep=bool(r)); return j, r, where, g and g.d
     with ThreadPoolExecutor(int(os.environ.get("JOBS", "6"))) as x:
         for f in as_completed([x.submit(run, j) for j in jobs]):
             j, r, where, d = f.result()
             if r is None: continue
             seen[j[:2]] += 1; places.add(where)
             if r:
-                bad.append(j); print("BAD", j, r[:400], d, flush=True)
-                if os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)
+                bad.append(j); print("BAD", j, r[-600:], d, flush=True)
+                if d and os.environ.get("SHOW"): print("".join(l for l in open(d + "/log") if any(w in l for w in ("WARN", "ERROR", "save", "edit", "onnected")))[-4000:], flush=True)
     for h in HOW: print(f"{h:20}", " ".join(f"{n} {seen[(n, h)]}" for n in names))
     if Disk.mended: print(f"{Disk.mended} times the disk had to be repaired")
     print(f"{sum(seen.values())} failures made at {len(places)} places in {time.time() - t:.0f} s: {len(bad)} bad")

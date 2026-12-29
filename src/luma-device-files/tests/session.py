@@ -51,7 +51,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "--fakes":  # one stand-in Connect or po
     GLib.MainLoop().run()
 
 bad = []; T0 = time.time()
-def is_(what, ok, more=""): print("ok " if ok else "BAD", f"{time.time() - T0:5.0f} s", what, "" if ok else more, flush=True); ok or bad.append(what)
+def is_(what, ok, more=""): print("ok " if ok else "BAD", f"{time.time() - T0:5.0f} s", what, "" if ok else f"[{time.monotonic():.1f}] {more}", flush=True); ok or bad.append(what)
 def sh(*a, **k): return subprocess.run(a, capture_output=True, text=True, **k)
 def until(f, t=15):
     end = time.time() + t
@@ -71,7 +71,7 @@ class Computer:
         self.name = name; sh("useradd", "-m", name); self.password(password)
         u = pwd.getpwnam(name); self.uid, self.gid, self.home = u.pw_uid, u.pw_gid, u.pw_dir
         self.run = f"{T}/{name}"; os.makedirs(self.run); os.chown(self.run, self.uid, self.gid)
-        self.env = {"HOME": self.home, "USER": name, "PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": self.run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={self.run}/system", "LUMA_FILES_ANY_SYNC": "1", "LUMA_FILES_KEY": self.run + "/key", "LUMA_FILES_START": "1", "RUST_LOG": "info,quinn=error,zbus=warn,tracing=warn"}
+        self.env = {"HOME": self.home, "USER": name, "PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": self.run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.run}/bus", "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={self.run}/system", "LUMA_FILES_ANY_SYNC": "1", "LUMA_FILES_KEY": self.run + "/key", "LUMA_FILES_START": "1", "RUST_LOG": os.environ.get("RUST_LOG", "info,quinn=error,zbus=warn,tracing=warn")}
         self.log = open(self.run + "/log", "w"); self.p = None
         for b in ("bus", "system"): self.start(["dbus-daemon", "--session", f"--address=unix:path={self.run}/{b}", "--nofork"])
         until(lambda: os.path.exists(self.run + "/system") and os.path.exists(self.run + "/bus"))
@@ -110,6 +110,8 @@ while True: threading.Thread(target=d.serve_client, args=(s.accept()[0],)).start
 """], stderr=open(T + "/hop.log", "a"))
 hop = hopd(); until(lambda: os.path.exists("/run/luma-hop/auth.sock"))
 def logs(*a):
+    if d := os.environ.get("LOGS"):  # all of them, for looking closely
+        for c in ("maya", "sam"): shutil.copy(f"{T}/{c}/log", f"{d}/{c}.log")
     a and sys.__excepthook__(*a)
     for f in (T + "/maya/log", T + "/sam/log", T + "/hop.log"): print("--", f, "\n", open(f).read()[-9000:], flush=True)
 sys.excepthook = logs
@@ -135,6 +137,8 @@ def stick(name, uuid, more=None):
     dev = next(l.split()[2] for l in open("/proc/self/mountinfo") if l.split()[4] == at); d = f"/sys/class/block/{name.lower()}1"
     os.makedirs(d); [open(f"{d}/{f}", "w").write(v) for f, v in (("dev", dev), ("size", "2000000"), ("removable", "1"))]
     record(name, dev, {"ID_FS_TYPE": "exfat", "ID_FS_USAGE": "filesystem", "ID_FS_UUID": uuid, "ID_FS_LABEL": name, "ID_BUS": "usb", **(more or {})})
+    # A real one is known to udev before it is mounted. Here the record comes after it, so something else is mounted for a moment.
+    os.makedirs("/tmp/two/poke", exist_ok=True); sh("mount", "-t", "tmpfs", "poke", "/tmp/two/poke"); sh("umount", "/tmp/two/poke")
     return at
 sh("mount", "-t", "tmpfs", "sys", "/sys"); os.makedirs("/sys/class/block"); os.makedirs("/run/udev/data", exist_ok=True); os.makedirs("/run/media/maya/devices", exist_ok=True); sh("chown", "-R", "maya:maya", "/run/media/maya")
 def pull(name): sh("umount", "-l", f"/run/media/maya/{name}"); shutil.rmtree(f"/sys/class/block/{name.lower()}1"); os.rmdir(f"/run/media/maya/{name}")
@@ -148,7 +152,8 @@ is_("told once, with the way out", until(lambda: told() == ["Films is on your ot
 local = lambda n: next((d for d in maya.list()[1] if d["name"] == n), {})
 is_("and Filer there has its tick", local("Films").get("shared") is True and local("Films").get("path") == p, str(maya.list()[1]))
 pull("Films"); is_("pulled out: not plugged in, not forgotten", opened(lambda d: "Films" in d and not d["Films"]["here"]), str(seen()))
-p = stick("Films", "1111-2222"); is_("plugged in again: there, and nobody is told twice", opened(lambda d: d.get("Films", {}).get("here")) and len(told()) == 1, f"{seen()} {told()}")
+p = stick("Films", "1111-2222"); is_("plugged in again: there, and nobody is told twice", opened(lambda d: d.get("Films", {}).get("here")) and len(told()) == 1, f"{seen()} {told()} {maya.list()[1]} {open(maya.run + chr(47) + 'log').read()[-500:]!r}")
+if "STOP" in os.environ: logs(); sys.exit()
 stick("Phone", "3333-4444", {"ID_MTP_DEVICE": "1"})
 is_("a gadget isn't shared by itself", until(lambda: local("Phone").get("why") == "gadget") and local("Phone")["shared"] is False and "Phone" not in seen(), str(maya.list()[1]))
 is_("but when Maya says so", maya.call("SetShared", local("Phone")["id"], True) == [] and opened(lambda d: d.get("Phone", {}).get("here")), str(seen()))

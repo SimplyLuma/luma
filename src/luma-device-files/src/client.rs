@@ -53,12 +53,14 @@ pub struct Link {
     made: Mutex<std::collections::HashSet<(u64, u64)>>,
     /// Folders that somebody has in front of them: they want to hear of changes, so the connection stays.
     pub looks: Mutex<Vec<Path>>,
-    pub up: Notify,
+    pub up: Arc<Notify>,
     /// It says that it is somewhere else: a call to the old place needn't end first.
     moved: Notify,
     /// Somebody saves while the device is away, or a save is over.
     pub waits: Arc<Notify>,
     fresh: Arc<Notify>,
+    /// What an app only hears as an error number, for the person: what happened, and to which file.
+    pub says: std::sync::OnceLock<Box<dyn Fn(&'static str, String) + Send + Sync>>,
     pub times: AtomicU64,
 }
 
@@ -69,10 +71,10 @@ fn refused(c: &Conn) -> bool {
 }
 fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 
-impl Drop for Link { fn drop(&mut self) { self.fresh.notify_one(); self.waits.notify_one(); } }
+impl Drop for Link { fn drop(&mut self) { self.up.notify_waiters(); self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Notify::new(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), times: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), times: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -98,6 +100,9 @@ impl Link {
     async fn look_until(&self, end: Instant) -> Res<Conn> {
         let away = *self.away.lock().unwrap();
         if away.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) && !self.connected() { return Err(libc::EHOSTUNREACH); }
+        // It said that it goes: started anew it is there again in a moment, switched off it isn't.
+        let said = self.conn.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| matches!(c.conn.close_reason(), Some(luma_hop_net::quinn::ConnectionError::ApplicationClosed(a)) if a.error_code == 0u32.into() && a.reason[..] == *b"gone")));
+        let end = if said { end.min(Instant::now() + Duration::from_secs(3)) } else { end };
         self.conn_until(if away.is_some() { end.min(Instant::now() + Duration::from_secs(1)) } else { end }).await
     }
     async fn conn_until(&self, end: Instant) -> Res<Conn> {
@@ -131,7 +136,7 @@ impl Link {
     }
     /// It said that it ends: whoever waits for it finds out now.
     pub async fn leave(&self) { if let Some(c) = self.conn.lock().await.take() { c.conn.close(0u32.into(), b"gone"); } }
-    pub fn moved_to(&self, addrs: Vec<SocketAddr>) { let mut a = self.addrs.lock().unwrap(); if !addrs.is_empty() && *a != addrs { *a = addrs; self.moved.notify_waiters(); } }
+    pub fn moved_to(&self, addrs: Vec<SocketAddr>) { let mut a = self.addrs.lock().unwrap(); if !addrs.is_empty() && *a != addrs { *a = addrs; *self.away.lock().unwrap() = None; self.moved.notify_waiters(); } }
     /// The connection if there is one. Nobody is called.
     pub async fn live(&self) -> Option<Conn> { self.conn.lock().await.as_ref().filter(|c| c.conn.close_reason().is_none()).cloned() }
     async fn dial(&self) -> io::Result<Conn> {
@@ -185,7 +190,7 @@ impl Link {
         loop {
             let c = if patient { self.conn_until(end).await? } else { self.look_until(end).await? };
             match self.once(&c, &req).await {
-                Ok(Rsp::Err(libc::ENODEV)) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(500)).await, // its drive isn't plugged in
+                Ok(Rsp::Err(libc::ENODEV)) if Instant::now() < end => { if let Req::Change { change: Change::Create { path, .. } | Change::Set { path, .. }, .. } = &req { self.say(libc::ENODEV, path); } tokio::time::sleep(Duration::from_millis(500)).await } // its drive isn't plugged in
                 Ok(Rsp::Err(e)) => return Err(e),
                 Ok(r) => return Ok(r),
                 Err(e) if !gone(&e) => return Err(libc::EIO),
@@ -193,6 +198,18 @@ impl Link {
                 Err(_) => { if let Req::Change { again, .. } = &mut req { *again = true; } tokio::time::sleep(Duration::from_millis(50)).await }
             }
         }
+    }
+    fn say(&self, e: i32, path: &[u8]) {
+        let part = |mut p: std::slice::Split<'_, u8, fn(&u8) -> bool>, last: bool| String::from_utf8_lossy(if last { p.next_back() } else { p.next() }.unwrap_or(path)).into_owned();
+        let parts = || path.split((|b| *b == b'/') as fn(&u8) -> bool);
+        let (what, name) = match e {
+            libc::EPERM if crate::jail::fixed(path) => ("starts-programs", part(parts(), true)),
+            libc::EPERM => ("many-changes", String::new()),
+            libc::ENOSPC | libc::EDQUOT => ("full", part(parts(), true)),
+            libc::ENODEV => ("unplugged", part(parts(), false)),
+            _ => return,
+        };
+        if let Some(f) = self.says.get() { f(what, name); }
     }
     /// `was`: the file meant, as it was last seen here.
     pub async fn change(&self, change: Change, was: Option<Attr>) -> Res<Option<Attr>> {
@@ -205,6 +222,11 @@ impl Link {
             (Err(libc::EHOSTUNREACH), Change::Remove { path, dir: false }, Some(w)) if self.made.lock().unwrap().contains(&w) => self.litter.lock().unwrap().push((path.clone(), w)),
             (Err(_), Change::Create { save, .. }, _) => self.let_go(*save),
             _ => {}
+        }
+        if let Err(e) = r {
+            let (Change::Mkdir { path, .. } | Change::Symlink { path, .. } | Change::Remove { path, .. } | Change::Set { path, .. } | Change::Create { path, .. } | Change::Rename { from: path, .. }) = &change;
+            let to = if let Change::Rename { to, .. } = &change { Some(to) } else { None };
+            self.say(e, to.filter(|_| !crate::jail::fixed(path)).unwrap_or(path));
         }
         match r? { Rsp::Attr(a) => Ok(Some(a)), _ => Ok(None) }
     }
@@ -272,6 +294,8 @@ impl Link {
         let mut r = self.once(&c, &hello).await?;
         if matches!(r, Rsp::Door(_)) { r = self.once(&c, &match password { Some(password) => Req::Password { password }, None => Req::Confirmed }).await?; }
         c.conn.close(0u32.into(), b"done");
+        // The connection that was thrown out is history now, and whoever asks next needn't believe that nobody is there.
+        if matches!(r, Rsp::Door(crate::grants::Door::Open) | Rsp::Hello { .. }) { *self.away.lock().unwrap() = None; self.leave().await; }
         match r { Rsp::Door(d) => Ok(d), Rsp::Hello { .. } => Ok(crate::grants::Door::Open), Rsp::Err(e) => Err(io::Error::from_raw_os_error(e)), _ => Err(bad("answer")) }
     }
     pub fn connected(&self) -> bool { self.conn.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.conn.close_reason().is_none())) }
@@ -430,6 +454,7 @@ impl Writer {
         link.live.lock().unwrap().insert(id, path.clone());
         tokio::spawn(async move {
             if let Err(e) = push(&link, id, &path, whole, &s).await {
+                link.say(e, &path);
                 let e = { let mut q = s.0.lock().unwrap(); q.ops.clear(); q.bytes = 0; *q.err.get_or_insert(e) };
                 log::warn!("a save ended without being complete: {}", io::Error::from_raw_os_error(e));
             }
@@ -518,7 +543,7 @@ async fn push(link: &Link, id: u64, path: &Path, whole: bool, st: &Arc<(Mutex<Qu
                 for (op, data) in &some { let mut f = encode(op); f.extend_from_slice(data); tx.write_all(&f).await.map_err(io::Error::other)?; early = op.seq; }
             }
             let first = recv::<Rsp>(&mut rx).await?.ok_or_else(|| io::Error::other("no answer"))?;
-            let mut sent = match &first { Rsp::Done { seq, .. } => (*seq).max(early), Rsp::Err(libc::ENODEV) => { tokio::time::sleep(Duration::from_millis(500)).await; return Err(io::Error::other("its drive isn't plugged in")) } Rsp::Err(e) => return Ok(Err(*e)), _ => return Ok(Err(libc::EIO)) };
+            let mut sent = match &first { Rsp::Done { seq, .. } => (*seq).max(early), Rsp::Err(libc::ENODEV) => { link.say(libc::ENODEV, path); tokio::time::sleep(Duration::from_millis(500)).await; return Err(io::Error::other("its drive isn't plugged in")) } Rsp::Err(e) => return Ok(Err(*e)), _ => return Ok(Err(libc::EIO)) };
             { // what the other side no longer has must still be here
                 let mut q = st.0.lock().unwrap();
                 if sent < from { log::debug!("save {id:x}: safe up to {from} here, {sent} there"); return Ok(Err(libc::ESTALE)); }

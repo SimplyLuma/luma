@@ -19,6 +19,8 @@ pub struct Facts {
     pub removable: bool,
     /// Where it is mounted, if it is; "" when not.
     pub at: String,
+    /// Which time it was mounted: pulled out and plugged in again within a moment it looks the same otherwise.
+    pub mounted: u32,
     /// Mounted for writing, closed by the system since: its tables are damaged.
     pub hurt: bool,
     /// File system type from the mount table: network places have no udev record.
@@ -162,7 +164,7 @@ impl Known { fn kind(&self) -> &'static str { match self.kind.as_str() { "usb" =
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive { pub id: String, pub name: String, pub at: String, pub shared: bool, pub locked: bool, /// Its icon: usb, card or disk.
-                   pub kind: &'static str, pub hurt: bool, pub node: String, pub here: bool, pub off: Option<Why>, pub size: u64 }
+                   pub kind: &'static str, pub hurt: bool, pub node: String, pub here: bool, pub off: Option<Why>, pub size: u64, pub mounted: u32 }
 
 /// Every drive this computer has seen, by identity; a small file in the person's own settings.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -201,7 +203,7 @@ impl Book {
             let mut name = k.name.clone();
             let mut n = 2;
             while out.iter().any(|o| o.name.eq_ignore_ascii_case(&name)) { name = format!("{} {n}", k.name); n += 1; }
-            let d = Drive { id, name, at: f.at.clone(), shared, locked, kind: kind(f), hurt: f.hurt, node: f.node.clone(), here: true, off: k.off, size: f.size };
+            let d = Drive { id, name, at: f.at.clone(), shared, locked, kind: kind(f), hurt: f.hurt, node: f.node.clone(), here: true, off: k.off, size: f.size, mounted: f.mounted };
             if shared && !k.told && k.share.is_none() && can_be_pulled(f) && !f.at.is_empty() { k.told = true; tell.push(d.clone()); }
             let _ = new;
             out.push(d);
@@ -209,7 +211,7 @@ impl Book {
         self.drives.retain(|_, k| now.saturating_sub(k.seen) < REMEMBER || k.share.is_some());
         for (id, k) in &self.drives {
             if out.iter().any(|o| o.id == *id) || now.saturating_sub(k.seen) >= REMEMBER { continue; }
-            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, kind: k.kind(), hurt: false, node: String::new(), here: false, off: k.off, size: k.size });
+            out.push(Drive { id: id.clone(), name: k.name.clone(), at: String::new(), shared: k.share.unwrap_or(k.off.is_none()), locked: false, kind: k.kind(), hurt: false, node: String::new(), here: false, off: k.off, size: k.size, mounted: 0 });
         }
         (out, tell)
     }

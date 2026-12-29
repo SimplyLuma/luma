@@ -75,7 +75,7 @@ impl Watch {
             }).unwrap_or_default();
             let mut f = Facts { own, usb, below, removable: word(parent.join("removable")) == "1", size: word(real.join("size")).parse::<u64>().unwrap_or(0) * 512, node, ..Default::default() };
             if let Some(m) = m {
-                (f.at, f.mounted_as, f.hurt) = (m.at.clone(), m.kind.clone(), m.hurt);
+                (f.at, f.mounted_as, f.hurt, f.mounted) = (m.at.clone(), m.kind.clone(), m.hurt, m.id);
                 if !crate::drives::system_place(&m.at) { let k = (m.id, m.at.clone()); f.top = self.tops.remove(&k).unwrap_or_else(|| top(&m.at)); tops.insert(k, f.top.clone()); }
             }
             out.push(f);
