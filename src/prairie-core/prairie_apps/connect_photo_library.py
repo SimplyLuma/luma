@@ -383,6 +383,13 @@ def catalog_path(environment: dict[str, str] | None = None) -> Path:
     return _data_home(environment) / "luma-photos" / "library.sqlite3"
 
 
+def photos_data(environment: dict[str, str] | None = None) -> Path:
+    """Where Photos keeps what it deletes: from its sandbox it can't open, restore or empty the person's own Trash."""
+    env = os.environ if environment is None else environment
+    own = Path(env.get("HOME", str(Path.home()))) / ".var" / "app" / "org.projectluma.Photos" / "data"
+    return own if own.is_dir() else _data_home(environment)
+
+
 def trash_folders(environment: dict[str, str] | None = None) -> tuple[Path, ...]:
     """Where a deleted photo waits: the person's Trash and Photos' own (its Flatpak data folder)."""
     env = os.environ if environment is None else environment
@@ -568,8 +575,10 @@ class Library:
                     sha = entry[2]
                 elif binned:
                     sha = self.known.get(copy["id"]) or _hash(binned[1])   # deleted in Files since the last scan
+                elif copy["id"] in self.known:
+                    sha = _hash(real) if present else self.known[copy["id"]]        # present: just restored here
                 else:
-                    sha = self.known.get(copy["id"]) if not present else None
+                    sha = None
                 if sha is None:
                     continue  # not hashed yet: the next pass, after connect_photos scanned it
                 if binned or not present:
@@ -759,7 +768,7 @@ class Library:
                 continue
             try:
                 if copy["id"] and catalog is not None:
-                    catalog.trash_copy(copy["id"], _data_home(self.environment))
+                    catalog.trash_copy(copy["id"], photos_data(self.environment))
                 else:
                     _trash_file(copy["path"], self.environment)
             except (OSError, ValueError, KeyError) as error:

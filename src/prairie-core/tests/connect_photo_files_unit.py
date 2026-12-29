@@ -257,6 +257,20 @@ class PhotoFiles(unittest.TestCase):
         self.assertIn(sha(png(1)), self.a.here())
         self.assertTrue((self.b.pictures / "again.png").exists())
 
+    def test_deleted_elsewhere_lies_where_photos_in_its_sandbox_can_restore_it(self):
+        self.begin(range(3))
+        self.rounds(2)
+        own = self.b.home / ".var/app/org.projectluma.Photos/data"
+        own.mkdir(parents=True)
+        self.a.trash(1)
+        self.rounds(2)
+        self.assertEqual(len(list((own / "Trash/files").iterdir())), 1)
+        (copy,) = self.b.catalog.trashed_copy_ids()
+        self.b.catalog.restore_copy(copy)
+        self.b.sync(), self.a.sync()
+        self.assertIn(sha(png(1)), self.a.here())
+        self.assertIn(sha(png(1)), self.b.here())
+
     def test_deleted_and_emptied_before_any_pass_saw_it(self):
         self.begin(range(5))
         self.rounds(2)
