@@ -44,6 +44,13 @@ def human_size(size):
 REFUSAL_HUE = 230
 
 
+CHOOSE = 'valet:choose-options'
+
+
+def terms_sentence(report):
+    return 'By installing you accept the terms of ' + (report.publisher or 'its maker') + '.'
+
+
 def valet_menu(window, extra=()):
     """The ticket's application menu, using installed owner records."""
     records = [r for r in iter_records() if r.get('application_id')]
@@ -119,6 +126,7 @@ class InstallerWindow(AppWindow):
         # Keep the named actions for shortcuts and automation, while routing a
         # pointer click explicitly through the same action on this overlay.
         self.card.primary.connect('clicked', lambda *_: self.activate_action('win.transaction-confirm', None))
+        self.card.phase_label.connect('activate-link', self.link_opened)
         self.card.secondary.connect('clicked', lambda *_: self.activate_action('win.transaction-secondary', None))
         self.set_default_widget(self.card.primary)
         self.card.advanced.connect('toggled', self.advanced_changed)
@@ -402,11 +410,24 @@ class InstallerWindow(AppWindow):
             verb = self.install_verb() if self.report else 'Install'
             if advice:
                 self.card.set_phase('ready', verb, message or advice, warning=True)
+            elif self.report and self.report.terms and not message:
+                # Installed without its own questions: say what the person agrees to, and leave them the questions.
+                sentence, escape = terms_sentence(self.report), GLib.markup_escape_text
+                self.card.set_phase('ready', verb, f'<a href="{escape(self.report.terms)}">{escape(sentence)}</a>\n'
+                                    f'<a href="{CHOOSE}">Choose options</a>', links=True, phone_text=sentence)
             else:
                 self.card.set_phase('ready', verb, message)
             self.card.primary.set_sensitive(self.report is not None and self.eligible)
         self.offer_next()
         self.update_foot()
+
+    def link_opened(self, _label, address):
+        if address != CHOOSE:
+            return False
+        if self.report is not None and not self.busy:
+            self.report = replace(self.report, choose=True)
+            self.primary_clicked()
+        return True
 
     def update_foot(self):
         if self.report is None or self.review_key: return

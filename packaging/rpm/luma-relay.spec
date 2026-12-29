@@ -47,6 +47,8 @@ cp %{SOURCE1} LICENSE.md
 %build
 # Figtree as four files, which is how Windows programs know a typeface.
 python3 fonts/windows-faces.py "fonts/Figtree[wght].ttf" "fonts/Figtree-Italic[wght].ttf" faces
+# The installers Luma knows, as a small database.
+python3 known/build-relay-known.py database known/installers.tsv.xz known.db
 # Runs inside Wine on x86; luma-wine (ARM) does this itself.
 x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--entry=start \
   windows/luma-start.c -o luma-start.exe -lkernel32 -ladvapi32
@@ -55,6 +57,7 @@ x86_64-w64-mingw32-gcc -Os -s -municode -mwindows -nostdlib -Wall -Werror -Wl,--
 install -d %{buildroot}%{python3_sitelib}/luma_relay
 install -m 0644 luma_relay/*.py %{buildroot}%{python3_sitelib}/luma_relay/
 install -D -m 0644 -t %{buildroot}%{_datadir}/luma-relay/fonts faces/*.ttf
+install -D -m 0644 known.db %{buildroot}%{_datadir}/luma-relay/known.db
 install -D -m 0644 luma-start.exe %{buildroot}%{_datadir}/luma-relay/windows/luma-start.exe
 install -D -m 0755 bin/luma-relay %{buildroot}%{_bindir}/luma-relay
 install -D -m 0755 bin/luma-relay-installer %{buildroot}%{_bindir}/luma-relay-installer
@@ -103,6 +106,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_datadir}/luma-relay
 %{_datadir}/luma-relay/fonts/
 %{_datadir}/luma-relay/windows/
+%{_datadir}/luma-relay/known.db
 %config(noreplace) %{_sysconfdir}/luma/relay.conf
 %{_bindir}/luma-relay
 %{_bindir}/luma-relay-installer

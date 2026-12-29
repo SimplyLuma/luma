@@ -17,7 +17,7 @@ from typing import Any
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import base, fex, icons, identify
+from . import base, fex, icons, identify, known
 from .look import set_up
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
@@ -380,7 +380,13 @@ class WineEngine:
         os.replace(temporary, path)
         return path
 
-    def install(self, package: WindowsPackage, *, launch_portable: bool = True) -> dict[str, Any]:
+    def install(
+        self, package: WindowsPackage, *, launch_portable: bool = True, choose: bool = False,
+    ) -> dict[str, Any]:
+        """Install a program without questions where that works, else through its installer's own window.
+
+        ``choose``: the person wants that window.
+        """
         self._supported(package)
         app_id = _app_id(package)
         root = self._prepare_capsule(app_id)
@@ -396,11 +402,21 @@ class WineEngine:
                        if package.package_format == "msi"
                        else ["/usr/bin/wine", "start", "/wait", "/unix", f"/source/{package.filename}"])
             base.open_for_installer(root)
-            status = self._run_installer(root, command, staged, network)
-            base.close_after_installer(root)
-            if status not in INSTALLED:
-                raise RelayError("The installer stopped before it was finished.", "installer-stopped")
-            program = self._find_program(root, package)
+            quiet = () if choose else known.plan(package).quiet
+            try:
+                program = None
+                if quiet:
+                    try:
+                        if self._run_installer(root, [*command, *quiet], staged, network) in INSTALLED:
+                            program = self._find_program(root, package)
+                    except RelayError:
+                        pass  # its own window says more than we could
+                if program is None:
+                    if self._run_installer(root, command, staged, network) not in INSTALLED:
+                        raise RelayError("The installer stopped before it was finished.", "installer-stopped")
+                    program = self._find_program(root, package)
+            finally:
+                base.close_after_installer(root)
             staged.unlink(missing_ok=True)  # the installer itself is not needed again
         executable = program["executable"]
         self._sync_grant_drives(app_id, grants)

@@ -34,7 +34,8 @@ mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir
 cp -R "$repo_root/src/luma-relay/luma_relay" "$repo_root/src/luma-relay/tests" "$source_dir/"
 cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" \
   "$repo_root/src/luma-relay/systemd" "$repo_root/src/luma-relay/fonts" \
-  "$repo_root/src/luma-relay/windows" "$source_dir/"
+  "$repo_root/src/luma-relay/windows" "$repo_root/src/luma-relay/known" "$source_dir/"
+cp "$repo_root/scripts/packages/build-relay-known.py" "$source_dir/known/"
 cp "$repo_root/tools/luma-port/mac/fonts/"{Figtree*.ttf,OFL.txt} "$source_dir/fonts/"
 cp "$repo_root/config/relay/relay.conf" "$source_dir/config/"
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/luma-relay.tar.gz" luma-relay

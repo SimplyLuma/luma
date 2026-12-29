@@ -3,6 +3,7 @@ import os
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -294,6 +295,46 @@ class Reach(Files):
         arguments, _environment = sandbox.sandbox_command(self.folder / "capsule", ["x"], source=self.home / "s.exe")
         self.assertEqual([word for word in arguments if str(self.home) in word], [str(self.home / "s.exe")])
         self.assertEqual(arguments[arguments.index(str(self.home / "s.exe")) - 1], "--ro-bind")
+
+
+class Install(Files):
+    """Without questions where it works, else the installer's own window."""
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.folder), "XDG_DATA_HOME": str(self.folder / "data")}))
+        self.relay = engine.WineEngine(load_config(self.folder / "none"))
+        for name in ("prepare", "_supported", "_write_launcher"):
+            self.enterContext(mock.patch.object(engine.WineEngine, name))
+        self.enterContext(mock.patch.object(engine.WineEngine, "version", return_value="x"))
+        self.enterContext(mock.patch.object(engine, "set_up"))
+        self.enterContext(mock.patch.object(engine.base, "person_grants", return_value=[]))
+
+    def install(self, answers, *, quiet=("/S",), found=True, **more):
+        path = self.folder / "setup.exe"; path.write_bytes(program())
+        package_ = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install")
+        commands = []
+
+        def run(_self, _root, command, *_more):
+            commands.append(command[-1])
+            return answers.pop(0)
+        result = {"name": "Ink", "executable": "C:\\ink.exe"} if found else RelayError("nothing", "installer-nothing")
+        with mock.patch.object(engine.WineEngine, "_run_installer", run), \
+             mock.patch.object(engine.WineEngine, "_find_program", side_effect=[result, result]), \
+             mock.patch.object(engine.known, "plan", return_value=engine.known.Plan(quiet, "https://ink.example")):
+            try:
+                self.relay.install(package_, **more)
+            except RelayError as error:
+                commands.append(error.code)
+        return commands
+
+    def test_ways_to_install(self):
+        self.assertEqual(self.install([0]), ["/S"])
+        self.assertEqual(self.install([3010 & 0xFF]), ["/S"])
+        self.assertEqual(self.install([2, 0]), ["/S", "/source/setup.exe"])
+        self.assertEqual(self.install([0], choose=True), ["/source/setup.exe"])
+        self.assertEqual(self.install([0], quiet=()), ["/source/setup.exe"])
+        self.assertEqual(self.install([0, 0], found=False), ["/S", "/source/setup.exe", "installer-nothing"])
+        self.assertEqual(self.install([1, 1]), ["/S", "/source/setup.exe", "installer-stopped"])
 
 
 def msi_file(subject, author):

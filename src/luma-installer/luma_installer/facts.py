@@ -300,7 +300,7 @@ def compatibility_report(path, kind, size, digest):
                                  icon=icon, details=details, version=version, warnings=(notice,) if notice else ())
         from luma_relay.package import inspect_windows_package, host_supports
         from luma_relay.config import load_config
-        from luma_relay import fex, icons
+        from luma_relay import fex, icons, known
         import platform
         value = inspect_windows_package(path, load_config().max_package_bytes)
         supported, message = host_supports(value, platform.machine().lower(), fex_available=fex.available())
@@ -313,6 +313,6 @@ def compatibility_report(path, kind, size, digest):
         return PackageReport(path, kind, value.name or path.stem, "Windows program", size, digest,
                              "runtime-selected", destination="Applications", details=details,
                              version=value.version, publisher=value.publisher,
-                             icon=icons.preview(path, digest))
+                             icon=icons.preview(path, digest), terms=known.plan(value).terms)
     except ImportError as error:
         raise InstallerError(f"The {kind.title()} runtime is not installed.") from error

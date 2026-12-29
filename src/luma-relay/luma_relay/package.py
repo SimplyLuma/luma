@@ -39,6 +39,7 @@ class WindowsPackage:
     version: str = ""
     publisher: str = ""
     blocked_by: str = ""
+    maker: str = ""
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -137,6 +138,7 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
             version=what.version,
             publisher=what.publisher,
             blocked_by=what.blocked_by,
+            maker="msi" if package_format == "msi" else what.maker,
         )
     finally:
         os.close(fd)
