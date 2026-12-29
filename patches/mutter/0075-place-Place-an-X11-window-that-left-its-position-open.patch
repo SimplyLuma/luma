@@ -1,0 +1,91 @@
+From 4d19c43e98841d821b086038902b3b3fb97d236d Mon Sep 17 00:00:00 2001
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 13:32:54 -0600
+Subject: [PATCH] place: Place an X11 window that left its position open
+
+Wine turns CW_USEDEFAULT into a program position of 0,0, and Mutter honours
+it, so most Windows programs opened in the corner of the display. A normal X11
+window that wants exactly a display's corner, and isn't as large as the
+display, now goes through the placement algorithm.
+---
+ src/core/place.c | 50 ++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/src/core/place.c b/src/core/place.c
+index b506ec2..cf8da99 100644
+--- a/src/core/place.c
++++ b/src/core/place.c
+@@ -348,8 +348,6 @@ find_most_freespace (MetaWindow *window,
+ 
+   meta_window_get_work_area_current_monitor (focus_window, &work_area);
+   meta_window_get_frame_rect (focus_window, &avoid);
+-  meta_window_get_frame_rect (window, &frame_rect);
+-
+   /* Find the areas of choosing the various sides of the focus window */
+   max_width  = MIN (avoid.width, frame_rect.width);
+   max_height = MIN (avoid.height, frame_rect.height);
+@@ -869,6 +867,49 @@ keep_on_parent_monitor (MetaWindow *window,
+               window->desc, parent->desc, *x, *y);
+ }
+ 
++/* How far a title bar and border can move a window that asked for 0,0. */
++#define CORNER_TOLERANCE 40
++
++/*
++ * A window that leaves its place to the system arrives with 0,0 as its wish
++ * from toolkits that don't pass on that there is none: Wine, for every program
++ * that uses CW_USEDEFAULT, and some old ones. Nobody wants a new window in the
++ * very corner of a display, so it is placed like any other. A window as large
++ * as the display, a game for example, does mean the corner.
++ */
++static gboolean
++is_position_left_open (MetaWindow *window,
++                       int         x,
++                       int         y)
++{
++  MetaContext *context = meta_display_get_context (window->display);
++  MetaBackend *backend = meta_context_get_backend (context);
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (backend);
++  GList *l;
++
++  if (window->client_type != META_WINDOW_CLIENT_TYPE_X11 ||
++      window->type != META_WINDOW_NORMAL ||
++      window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)
++    return FALSE;
++
++  for (l = meta_monitor_manager_get_logical_monitors (monitor_manager);
++       l;
++       l = l->next)
++    {
++      MetaLogicalMonitor *logical_monitor = l->data;
++      MtkRectangle layout =
++        meta_logical_monitor_get_layout (logical_monitor);
++
++      if (ABS (x - layout.x) <= CORNER_TOLERANCE &&
++          ABS (y - layout.y) <= CORNER_TOLERANCE)
++        return window->size_hints.width < layout.width &&
++               window->size_hints.height < layout.height;
++    }
++
++  return FALSE;
++}
++
+ void
+ meta_window_place (MetaWindow        *window,
+                    MetaPlaceFlag      flags,
+@@ -971,8 +1012,9 @@ meta_window_place (MetaWindow        *window,
+     {
+       /* workarounds enabled */
+ 
+-      if ((window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION) ||
+-          (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION))
++      if (((window->size_hints.flags & META_SIZE_HINTS_PROGRAM_POSITION) ||
++           (window->size_hints.flags & META_SIZE_HINTS_USER_POSITION)) &&
++          !is_position_left_open (window, x, y))
+         {
+           meta_topic (META_DEBUG_PLACEMENT,
+                       "Not placing window with PROGRAM_POSITION or USER_POSITION set");
+-- 
+2.54.0 (Apple Git-157)
+
