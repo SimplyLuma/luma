@@ -172,6 +172,7 @@ class DesktopGallery(Gtk.Widget):
         self.once = self.prepared = False
         self.progress: float | None = None
         self.trouble = ""
+        self.unsaved: list[str] = []  # apps with work that would be gone, where the next one signs out
         self._looking: str | None = None
         self._looked = 0.0
         self.likely: int | None = None  # what gets ready as soon as the gallery is open, before anything is pointed at
@@ -299,6 +300,14 @@ class DesktopGallery(Gtk.Widget):
             self._keep()
         else:
             self.browse(self.here)
+
+    def not_saved(self, names: list[str]) -> None:
+        self.unsaved = names
+        self._say()
+
+    def _named(self) -> str:
+        names = self.unsaved if len(self.unsaved) < 4 else [*self.unsaved[:2], f"{len(self.unsaved) - 2} more"]
+        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
     def was_prepared(self, error: str = "") -> None:
         """From the next sign-in on the apps stay open; `error` where that can't be."""
@@ -438,6 +447,9 @@ class DesktopGallery(Gtk.Widget):
                 if self.once and not item.signs_out:
                     line = "From your next sign-in on, your apps stay open. To switch now they close: save your work first." \
                         if self.prepared else "Now, your apps close: save your work first. From your next sign-in on, they stay open."
+                if self.unsaved:
+                    line = f"Not saved yet: {self._named()}. Switching now closes your apps." \
+                        + (" From your next sign-in on, they stay open." if self.once and not item.signs_out else "")
         elif not self.live and len(self.items) > 1:
             line = f"{here.line} You’re using it now."
         self.title.set_label(title)

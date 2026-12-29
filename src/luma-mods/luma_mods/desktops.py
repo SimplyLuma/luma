@@ -329,6 +329,29 @@ class DesktopsClient:
         from gi.repository import GLib
         self._call("UseDesktop", GLib.Variant("(s)", (name,)), reply, returns="()")
 
+    def unsaved(self, reply) -> None:
+        """The names of the apps with work that isn't saved, as reply(list): empty where nobody knows."""
+        from gi.repository import GLib, Gio
+        from .profile_host import BUS, OBJECT
+
+        def answered(bus, result) -> None:
+            try:
+                value = json.loads(bus.call_finish(result).unpack()[0])["unsaved"]
+                reply([_string(name)[:90] for name in value if _string(name)])
+            except (GLib.Error, ValueError, KeyError, TypeError):
+                reply([])
+
+        def got(_source, result) -> None:
+            try:
+                bus = Gio.bus_get_finish(result)
+            except GLib.Error:
+                reply([])
+                return
+            bus.call(BUS, OBJECT, BUS, "Call", GLib.Variant("(s)", ('{"operation": "unsaved"}',)), GLib.VariantType.new("(s)"),
+                     Gio.DBusCallFlags.NONE, 10_000, self.cancellable, answered)
+
+        Gio.bus_get(Gio.BusType.SESSION, self.cancellable, got)
+
     def keep_apps(self, reply: Reply) -> None:
         """From the next sign-in on, desktops change under open apps. This session goes on as it is."""
         self._call("KeepApps", None, reply, returns="()")

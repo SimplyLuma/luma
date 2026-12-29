@@ -32,7 +32,8 @@ ASK = "/run/luma-swap/ask"
 PICTURES = Path(__file__).parent / "pictures"
 # The Mod's name here, and the desktop's name for the controller.
 NAMES = {"kde-plasma": "kde"}
-SIGN_OUT = 15  # seconds; a sign-out that is asked about is over by then or was called off
+SIGN_OUT = 15  # seconds; without a question the session is over by then
+CALLED_OFF = 4  # after a question: so long after it is gone, they said no
 TRY_AGAIN = "You’re still in {here}, and nothing was closed."
 
 
@@ -147,6 +148,9 @@ class GalleryWindow(Gtk.ApplicationWindow):
         for item in self.view.items:
             self._stored(item.name)
         self.set_child(self.view)
+        self.asked_since = 0
+        if any(item.signs_out for item in self.view.items) or self.view.once:
+            self.connect("notify::is-active", lambda *_a: self.is_active() and self.client.unsaved(self.view.not_saved))
         self.connect("notify::default-width", lambda *_a: self._size())
         self.view.connect("map", lambda _v: self._size())
         if self.door is not None:
@@ -178,11 +182,17 @@ class GalleryWindow(Gtk.ApplicationWindow):
         else:
             self.client.use(name, lambda _value, error: error is not None and self._failed(error.message))
             # this window ends with the session. Still here: an app asked to stay, or the person called it off
-            GLib.timeout_add_seconds(SIGN_OUT, self._still_here, name)
+            self.asked_since = 0
+            GLib.timeout_add_seconds(1, self._still_here, name)
 
     def _still_here(self, name: str) -> bool:
-        if self.chosen == name:
-            self._failed("You’re still signed in.", "Nothing was closed. You can try again.")
+        if self.chosen != name:
+            return False
+        # while the question of an app that isn't saved is in front, this window isn't the active one
+        self.asked_since = self.asked_since + 1 if self.is_active() else SIGN_OUT - CALLED_OFF
+        if self.asked_since < SIGN_OUT:
+            return True
+        self._failed("You’re still signed in.", "Nothing was closed. You can try again.")
         return False
 
     def _failed(self, why: str = "", then: str = "") -> None:

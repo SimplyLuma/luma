@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src/luma-mods"))
 try:
     import gi
     gi.require_version("Gtk", "4.0")
-    from luma_mods import desktop_change as change, desktop_gallery as gallery, desktops
+    from luma_mods import desktop_change as change, desktop_gallery as gallery, desktops, unsaved
 except (ImportError, ValueError):
     gallery = None
 
@@ -63,6 +63,24 @@ class Gallery(unittest.TestCase):
             door.close()
             thread.join()
             server.close()
+
+    def test_apps_that_are_not_saved_are_named(self):
+        known = {"org.example.Letters": "Letters"}
+        name = lambda identifier: known.get(identifier, "")
+        self.assertEqual(unsaved.words("org.example.Letters", "x", name), "Letters")
+        self.assertEqual(unsaved.words("", "Letter to\n Mum", name), "an app (“Letter to Mum”)")
+        self.assertEqual(unsaved.app_name("../../etc/passwd"), "")
+        apps = {"/i/1": (1, "org.example.Letters", ""), "/i/2": (8, "org.example.Film", ""), "/i/3": (5, "org.example.Letters", "")}
+
+        class Bus:
+            def call_sync(self, _service, path, _interface, method, *_rest):
+                value = list(apps) if method == "GetInhibitors" else apps[path][("GetFlags", "GetAppId", "GetReason").index(method)]
+                return type("V", (), {"unpack": lambda _self: (value,)})()
+        self.assertEqual(unsaved.unsaved(Bus(), name), ["Letters"])
+        named = gallery.DesktopGallery._named
+        self.assertEqual(named(type("G", (), {"unsaved": ["A"]})()), "A")
+        self.assertEqual(named(type("G", (), {"unsaved": ["A", "B", "C"]})()), "A, B and C")
+        self.assertEqual(named(type("G", (), {"unsaved": ["A", "B", "C", "D"]})()), "A, B and 2 more")
 
 
 if __name__ == "__main__":
