@@ -38,6 +38,7 @@ OBJECT_PATH = "/org/projectluma/HopAuth1"
 MAX_PACKET = 4096
 IDLE_EXIT = 600
 OWNER_STATE = "auth-state.json"
+NOTES = 20
 
 ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 ROUTES = ("local", "direct", "relayed")
@@ -117,6 +118,17 @@ class Daemon:
         self.loop = GLib.MainLoop()
         self.config = self._load("config.json", {"enabled": False})
         self.state = self._load_state(OWNER_STATE)   # of the account that turned Hop on
+        self.noted: dict[int, tuple[float, int]] = {}
+
+    def _note(self, uid: int, event: str, **fields):
+        """An audit line that any account can cause: at most NOTES a minute for each, so nobody fills the disk."""
+        since, lines = self.noted.get(uid, (0.0, 0))
+        now = time.monotonic()
+        if now - since >= 60:
+            since, lines = now, 0
+        self.noted[uid] = (since, lines + 1)
+        if lines < NOTES:
+            self.audit.write(event, **fields)
 
     # -- files -------------------------------------------------------------
     def _load(self, name, default):
@@ -274,30 +286,33 @@ class Daemon:
         device = header.get("device", "")
         if not ID_RE.match(device):
             return format_reply(result="error", detail="bad request")
-        ids = {"device": device, "name": clean_name(header.get("name", ""))}
+        ids = {"device": device, "name": clean_name(header.get("name", "")), "detail": f"uid {uid}"}
         try:
             user = pwd.getpwuid(uid).pw_name
         except KeyError:
             user = ""
         if not user or uid < 1000 or uid == 65534:
-            self.audit.write("check-refused", result="account", **ids)
+            self._note(uid, "check-refused", result="account", **ids)
             return format_reply(result="error", detail="not a person's account")
         state, name = self._account_state(uid)
         now = time.time()
+        if state.paused and now - state.paused_at >= policy.TARGET_WINDOW and \
+                not (self.config.get("enabled") and state is self.state):
+            state.resume()   # Settings has a button only for Hop; without Hop the pause ends by itself, after a day
         verdict, retry = state.check(device, now)
         if verdict != "ok":
-            self.audit.write("check-refused", result=verdict, **ids)
+            self._note(uid, "check-refused", result=verdict, **ids)
             return format_reply(result=verdict, retry_after=retry)
         if self.checker(PAM_SERVICE, user, secret):
             state.record_success(device)
             self._save_state(state, name)
-            self.audit.write("check-ok", **ids)
+            self._note(uid, "check-ok", **ids)
             return format_reply(result="ok")
         verdict, retry = state.record_failure(device, now)
         self._save_state(state, name)
         self.audit.write("check-failed", result=verdict, **ids)
         if verdict == "paused":
-            self.audit.write("paused", detail=f"{policy.TARGET_FAILURES} wrong passwords in 24 hours", **ids)
+            self.audit.write("paused", **ids | {"detail": f"uid {uid}: {policy.TARGET_FAILURES} wrong passwords in 24 hours"})
             self._emit_properties()
         return format_reply(result=verdict, retry_after=retry)
 
@@ -395,7 +410,7 @@ class Daemon:
             pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             borrow = gid == self.borrow_gid()
             if not borrow and uid not in self.allowed_uids():
-                self.audit.write("caller-refused", detail=f"uid {uid}")
+                self._note(uid, "caller-refused", detail=f"uid {uid}")
                 return
             length = conn.recv_into(buffer, MAX_PACKET + 1)
             view = memoryview(buffer)[:length]

@@ -335,6 +335,32 @@ class DaemonTest(unittest.TestCase):
         header, secret = daemon.parse_request(request("check", CANARY.encode(), device="new"))
         self.assertIn(b"result=ok", d.check(header, secret, 1001))
 
+    def test_a_pause_without_hop_ends_after_a_day(self):
+        uid = self.as_person()
+        for enabled, expected in ((False, b"result=ok"), (True, b"result=paused")):
+            d = self.make()
+            d.config = {"enabled": enabled, "owner_uid": uid}
+            for i in range(20):
+                header, secret = daemon.parse_request(request("check", b"nope", device=f"d{i}"))
+                d.check(header, secret, uid)
+            header, secret = daemon.parse_request(request("check", CANARY.encode(), device="new"))
+            self.assertIn(b"result=paused", d.check(header, secret, uid))
+            d.state.paused_at -= 86400
+            self.assertIn(expected, d.check(header, secret, uid))
+
+    def test_no_account_fills_the_disk_with_notes(self):
+        uid = self.as_person()
+        d = self.make()
+        header, secret = daemon.parse_request(request("check", CANARY.encode(), device="mac"))
+        for _ in range(200):
+            self.assertIn(b"result=ok", d.check(header, secret, uid))
+        lines = d.audit.recent(500)
+        self.assertEqual(len(lines), daemon.NOTES)
+        self.assertEqual((lines[0]["event"], lines[0]["detail"]), ("check-ok", f"uid {uid}"))
+        # Another account's are written all the same.
+        d.check(header, secret, uid + 1)
+        self.assertEqual(d.audit.recent(500)[-1]["detail"], f"uid {uid + 1}")
+
     def test_check_refuses_accounts_that_are_no_persons(self):
         d = self.make()
         for uid in (0, 999, 65534, 4_000_000_000):

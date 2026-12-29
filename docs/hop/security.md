@@ -145,7 +145,9 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
     of the account that luma-borrowd runs as: same PAM service, same counts per device and per target,
     also while Hop is off. It unlocks and signs in nothing. Only the setgid program luma-borrowd may
     ask it (group `luma-borrow` in `SO_PEERCRED`), and it may ask nothing else. An account that did not
-    turn Hop on has its own `auth-state-<uid>.json`, so it can't pause Hop.
+    turn Hop on has its own `auth-state-<uid>.json`, so it can't pause Hop. Without Hop such a
+    pause ends after 24 hours: there is no button for it. Audit lines that any account can cause are
+    limited to 20 a minute for each account, and name the account's uid.
 - **L-2.** The Hop host rate-limits tunnel handshakes: unauthenticated attempts per source address,
   and at most 10 connections a minute per device key.
 - **L-3.** Lockout answers do not reveal whether the password was right.
