@@ -1,0 +1,103 @@
+From: Project Luma
+Subject: [PATCH] gsk: Blur a scaled-down node at the size it is drawn
+
+The cairo drawing of a blur node makes its surface in the node's own pixels.
+An SVG icon with a 1024 px drawing area therefore blurs a megapixel three
+times for each filter, also when it is shown at 22 px, and GTK draws every
+icon file that is an SVG this way. Luma's application icons have two or three
+filters: 80-110 ms for one icon, in each application's first frame, because
+the window's title row shows it.
+
+Take the scale of the target into account when it is smaller than 1. The
+surface keeps two pixels for each one drawn and a blur radius stays a whole
+number of pixels, so the blur is as wide as before: over 84 icons at 16, 32
+and 64 px the difference to the same icon drawn at 256 px and scaled down is
+the same with and without the change. The same 22 px icon takes 5-9 ms.
+
+GTK's main branch creates this surface at the target's scale
+(gdk_cairo_create_similar_image); drop this patch with GTK 4.24.
+
+--- a/gsk/gskblurnode.c
++++ b/gsk/gskblurnode.c
+@@ -26,6 +26,8 @@
+ 
+ #include "gskcairoblurprivate.h"
+ 
++#include <math.h>
++
+ /**
+  * GskBlurNode:
+  *
+@@ -200,6 +202,33 @@
+   cairo_surface_destroy (tmp);
+ }
+ 
++/* How large the node's own pixels are on the surface cr draws to, never more
++ * than 1, and *radius at that size. A radius stays whole, so the blur is as wide
++ * as before; the surface keeps two pixels for each one drawn.
++ */
++static double
++get_blur_scale (cairo_t *cr,
++                int     *radius)
++{
++  cairo_matrix_t matrix;
++  double x_scale, y_scale, scale;
++  int scaled_radius;
++
++  cairo_surface_get_device_scale (cairo_get_target (cr), &x_scale, &y_scale);
++  cairo_get_matrix (cr, &matrix);
++  x_scale *= hypot (matrix.xx, matrix.yx);
++  y_scale *= hypot (matrix.xy, matrix.yy);
++
++  scaled_radius = MAX (1, (int) ceil (2 * MAX (x_scale, y_scale) * *radius));
++  if (scaled_radius >= *radius)
++    return 1.0;
++
++  scale = scaled_radius / (double) *radius;
++  *radius = scaled_radius;
++
++  return scale;
++}
++
+ static void
+ gsk_blur_node_draw (GskRenderNode *node,
+                     cairo_t       *cr,
+@@ -209,7 +238,8 @@
+   cairo_surface_t *surface;
+   cairo_t *cr2;
+   graphene_rect_t blur_bounds;
+-  double clip_radius;
++  double clip_radius, scale;
++  int radius;
+ 
+   clip_radius = gsk_cairo_blur_compute_pixels (0.5 * self->radius);
+ 
+@@ -220,19 +250,23 @@
+   if (!gsk_rect_intersection (&blur_bounds, &node->bounds, &blur_bounds))
+     return;
+ 
++  radius = ceil (0.5 * self->radius);
++  scale = get_blur_scale (cr, &radius);
++
+   surface = cairo_surface_create_similar_image (cairo_get_target (cr),
+                                                 CAIRO_FORMAT_ARGB32,
+-                                                ceil (blur_bounds.size.width),
+-                                                ceil (blur_bounds.size.height));
++                                                ceil (scale * blur_bounds.size.width),
++                                                ceil (scale * blur_bounds.size.height));
++  cairo_surface_set_device_scale (surface, scale, scale);
+   cairo_surface_set_device_offset (surface,
+-                                   - blur_bounds.origin.x,
+-                                   - blur_bounds.origin.y);
++                                   - scale * blur_bounds.origin.x,
++                                   - scale * blur_bounds.origin.y);
+ 
+   cr2 = cairo_create (surface);
+   gsk_render_node_draw_full (self->child, cr2, data);
+   cairo_destroy (cr2);
+ 
+-  blur_image_surface (surface, (int) ceil (0.5 * self->radius), 3);
++  blur_image_surface (surface, radius, 3);
+   cairo_surface_mark_dirty (surface);
+ 
+   cairo_set_source_surface (cr, surface, 0, 0);
