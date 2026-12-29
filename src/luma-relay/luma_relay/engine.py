@@ -21,6 +21,7 @@ from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_win
 from .registry import (
     applications_directory,
     capsule_root,
+    list_manifests,
     read_manifest,
     windows_apps_root,
     write_manifest,
@@ -158,6 +159,34 @@ class WineEngine:
             close_fds=True,
         )
 
+    def _refresh(self, root: Path) -> None:
+        """Follow the installed Wine, unless a program is running here: then it is the next start's work."""
+        with (root / "run/lock").open("w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            base.refresh(root)
+            base.update(root)
+
+    def prepare_all(self) -> None:
+        """Ahead of time: what the first program needs, and after an update of Wine every environment."""
+        if base.ensure() is None:
+            return
+        for manifest in list_manifests():
+            root = capsule_root(str(manifest["app_id"]))
+            if manifest.get("engine") == "wine" and base.outdated(root):
+                (root / "run").mkdir(mode=0o700, exist_ok=True)
+                try:
+                    self._refresh(root)
+                except (OSError, RelayError, subprocess.SubprocessError) as error:
+                    print(f"luma-relay: {manifest['app_id']}: {error}", file=sys.stderr)
+
+    def takes_longer(self, package: WindowsPackage) -> bool:
+        """The first program of this account, or the first start after Wine was updated."""
+        root = windows_apps_root() / _app_id(package)
+        return not base.ready() or base.outdated(root)
+
     def _run_installer(self, root: Path, command: list[str], source: Path, network: bool) -> int:
         """Run an installer; its answer once it is done and what it wrote is on disk.
 
@@ -192,7 +221,7 @@ class WineEngine:
             marker.write_text("schema=1\n", encoding="utf-8")
             marker.chmod(0o600)
         if marker.exists():
-            base.refresh(root)
+            self._refresh(root)
             look.apply(root / "prefix")
             sync_relay_bridge(root)
             return

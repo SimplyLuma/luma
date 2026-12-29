@@ -222,8 +222,44 @@ def ensure() -> Path | None:
     return base
 
 
-def _make(making: Path, stamp: str) -> None:
+def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
+    """Let Wine write an environment's registry, or bring it up to date, out of sight."""
     from .sandbox import sandbox_command
+    # Wine does it by itself before the first program runs; asking wineboot
+    # would do it a second time. The registry is on disk when the server has
+    # ended, not when the program has.
+    argv, environment = sandbox_command(
+        root, ["/bin/sh", "-c", "/usr/bin/wine cmd.exe /c exit; status=$?; /usr/bin/wineserver -w; exit $status"],
+        network=False)
+    at = argv.index("--chdir")
+    argv[at:at] = ["--ro-bind", str(inf), str(WINE_DATA / "wine.inf")]
+    # Nothing to show and nobody to ask.
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+        environment.pop(name, None)
+    environment["XDG_RUNTIME_DIR"] = "/tmp"
+    return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
+
+
+def outdated(root: Path) -> bool:
+    """Whether Wine would first bring this environment up to date, in a window of its own."""
+    if not (root / "prefix/system.reg").is_file():
+        return False
+    try:
+        done = (root / "prefix/.update-timestamp").read_text(encoding="ascii").strip()
+        return done != str(int((_bases() / version() / "wine.inf").stat().st_mtime))
+    except (OSError, ValueError):
+        return available()
+
+
+def update(root: Path) -> None:
+    if layered(root) and outdated(root):
+        _settle(root, _bases() / version() / "wine.inf")
+        for folder in SYSTEM_FOLDERS:  # it copies what it registers
+            if _sources(folder):
+                _link_unchanged(root / "prefix/drive_c/windows" / folder, folder, builtin=True)
+
+
+def _make(making: Path, stamp: str) -> None:
     for name in ("prefix", "run", "cache", "logs"):
         (making / name).mkdir(mode=0o700)
     copied = _registered()
@@ -232,19 +268,7 @@ def _make(making: Path, stamp: str) -> None:
     for folder in SYSTEM_FOLDERS:
         if _sources(folder):
             _link_all(windows / folder, folder, leave=copied)
-    # Wine makes an empty environment by itself before the first program runs;
-    # asking wineboot would do it a second time. The registry is on disk when
-    # the server has ended, not when the program has.
-    argv, environment = sandbox_command(
-        making, ["/bin/sh", "-c", "/usr/bin/wine cmd.exe /c exit; status=$?; /usr/bin/wineserver -w; exit $status"],
-        network=False)
-    at = argv.index("--chdir")
-    argv[at:at] = ["--ro-bind", str(making / "wine.inf"), str(WINE_DATA / "wine.inf")]
-    # Nothing to show and nobody to ask.
-    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
-        environment.pop(name, None)
-    environment["XDG_RUNTIME_DIR"] = "/tmp"
-    result = subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
+    result = _settle(making, making / "wine.inf")
     if result.returncode or not (making / "prefix/system.reg").is_file():
         raise RelayError(f"Windows support could not be prepared. {result.stderr[-400:]}".strip())
     for folder in SYSTEM_FOLDERS:

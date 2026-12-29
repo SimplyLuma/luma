@@ -93,7 +93,15 @@ def run(app_id: str) -> int:
     lock = _claim(root)
     if lock is None:
         return 0
+    waiting = 0
+    if not base.ready() or base.outdated(root):
+        from .open import say_it_takes_longer
+        waiting = say_it_takes_longer(str(manifest["name"]))
     base.refresh(root)
+    base.update(root)
+    if waiting:
+        from .open import close_note
+        close_note(waiting)
     look.apply(root / "prefix")
     sync_relay_bridge(root)
     notifications_enabled = bool(manifest.get("notifications", True))

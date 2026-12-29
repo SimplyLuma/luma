@@ -5,7 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-from . import base
 from .config import load_config
 from .engine import COMPONENTS, WineEngine
 from .errors import RelayError
@@ -58,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.command == "doctor":
             print(json.dumps(engine.doctor(), indent=2, sort_keys=True))
         elif arguments.command == "prepare":
-            base.ensure()
+            engine.prepare_all()
         elif arguments.command == "list":
             print(json.dumps(list_manifests(), indent=2, sort_keys=True))
         elif arguments.command == "inspect":

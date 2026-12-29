@@ -103,8 +103,9 @@ class Words(Files):
 
 
 class DoubleClick(Files):
-    def click(self, name, content, available=True):
+    def click(self, name, content, available=True, longer=False):
         relay = mock.Mock(available=available)
+        relay.takes_longer.return_value = longer
         relay.open_program.return_value = ({"app_id": "a", "name": "A"}, mock.Mock())
         path = self.make(name, content)
         with mock.patch("luma_relay.engine.WineEngine", return_value=relay), \
@@ -129,10 +130,9 @@ class DoubleClick(Files):
 
 
     def test_the_first_time_is_said_at_once_and_only_then(self):
-        for ready, said in ((False, 1), (True, 0)):
-            with mock.patch.object(base, "ready", return_value=ready), \
-                    mock.patch.object(opening, "_first_time", return_value=7) as first:
-                self.click("tool.exe", program())
+        for longer, said in ((True, 1), (False, 0)):
+            with mock.patch.object(opening, "say_it_takes_longer", return_value=7) as first:
+                self.click("tool.exe", program(), longer=longer)
                 self.assertEqual(first.call_count, said)
 
     def test_an_installer_gets_the_account_ready_while_its_sheet_is_read(self):
@@ -385,6 +385,21 @@ class Base(Files):
             base._link_all(own, "system32")
         self.assertEqual(os.readlink(own / "a.dll"), str(tree / "a.dll"))
         self.assertEqual((own / "msvcp140.dll").read_bytes(), b"brought along")
+
+    def test_an_environment_of_another_wine_is_brought_up_to_date_out_of_sight(self):
+        root, stamp = self.folder / "app", self.folder / "base/one"
+        (root / "prefix").mkdir(parents=True); stamp.mkdir(parents=True)
+        (stamp / "wine.inf").write_text("x"); os.utime(stamp / "wine.inf", (1234, 1234))
+        with mock.patch.object(base, "_bases", return_value=self.folder / "base"), \
+                mock.patch.object(base, "version", return_value="one"), mock.patch.object(base, "available", return_value=True), \
+                mock.patch.object(base, "_settle") as settle:
+            self.assertFalse(base.outdated(root))  # nothing there yet
+            (root / "prefix/system.reg").write_text(""); (root / "prefix/.luma-base").write_text("one\n")
+            self.assertTrue(base.outdated(root))
+            base.update(root); settle.assert_called_once()
+            (root / "prefix/.update-timestamp").write_text("1234\n")
+            self.assertFalse(base.outdated(root))
+            base.update(root); settle.assert_called_once()
 
     def test_registry_values(self):
         text = '[Control Panel\\\\Desktop] 1\n#time=1\n"FontSmoothing"="0"\n\n[Other] 1\n'

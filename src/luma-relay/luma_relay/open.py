@@ -137,13 +137,20 @@ def _stay(engine, manifest: dict, process: subprocess.Popen, waiting: int = 0) -
     loop.run()
 
 
-def _first_time(name: str) -> int:
-    """The very first Windows program waits some seconds; say so at once instead of nothing."""
+def say_it_takes_longer(name: str) -> int:
+    """The very first Windows program, or the first after an update, waits some seconds; say so at once."""
     try:
         return _Notes().send("io.luma.Valet", _("Opening {name}").format(name=name),
-                             _("The first Windows program takes a few seconds longer."), [])
+                             _("This takes a few seconds longer the first time."), [])
     except Exception:  # noqa: BLE001 - it opens without the message too
         return 0
+
+
+def close_note(identity: int) -> None:
+    try:
+        _Notes().close(identity)
+    except Exception:  # noqa: BLE001 - it goes by itself
+        pass
 
 
 def _prepare_meanwhile() -> None:
@@ -183,7 +190,7 @@ def main_for_open(values: list[str]) -> int | None:
             return None
         if not _may_start(package):
             return 0
-        waiting = 0 if base.ready() else _first_time(package.name)
+        waiting = say_it_takes_longer(package.name) if engine.takes_longer(package) else 0
         manifest, process = engine.open_program(package)
     except (RelayError, OSError, subprocess.SubprocessError) as error:
         print(f"luma-install: {error}", file=sys.stderr)
