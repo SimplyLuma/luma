@@ -2,9 +2,7 @@
 [Unit]
 Description=Windows of one computer on another
 Documentation=https://github.com/SimplyLuma/luma/tree/main/docs/borrow
-# The feature switch (docs/borrow/README.md): released, or on for development.
-ConditionPathExists=|/usr/lib/luma/features.d/borrow
-ConditionPathExists=|/etc/luma/features.d/borrow
+# Started when somebody needs it, and ends by itself (docs/borrow/README.md, "When it runs").
 After=graphical-session.target
 PartOf=graphical-session.target
 # It ends when Mutter's connection does: only a new start has the group to connect again. The windows are home by then,
@@ -21,6 +19,3 @@ Restart=on-failure
 RestartSec=2
 LimitCORE=0
 LimitMEMLOCK=1M
-
-[Install]
-WantedBy=graphical-session.target

@@ -41,8 +41,8 @@ Requires:       luma-hop-auth
 %description
 luma-borrowd shows a window that runs on one of a person's computers on
 another one: there it is a window like every other, and it goes back whenever
-the person likes. Both computers run the same service. It is off until the
-file /etc/luma/features.d/borrow exists.
+the person likes. Both computers run the same service, and only while somebody
+uses it.
 
 %prep
 %autosetup -n luma-borrow
@@ -63,7 +63,9 @@ install -D -m 0755 $r/luma-borrow-picture %{buildroot}%{_libexecdir}/luma-borrow
 (cd src/luma-borrow && %meson_install)
 d=src/luma-borrow/data
 install -D -m 0644 $d/luma-borrowd.service %{buildroot}%{_userunitdir}/luma-borrowd.service
-install -D -m 0644 $d/85-luma-borrowd.preset %{buildroot}%{_userpresetdir}/85-luma-borrowd.preset
+install -D -m 0644 $d/luma-borrow-login.service %{buildroot}%{_userunitdir}/luma-borrow-login.service
+install -D -m 0644 $d/85-luma-borrow.preset %{buildroot}%{_userpresetdir}/85-luma-borrow.preset
+install -D -m 0644 $d/org.projectluma.Borrow1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Borrow1.service
 install -D -m 0644 $d/luma-borrow.sysusers %{buildroot}%{_sysusersdir}/luma-borrow.conf
 install -D -m 0644 src/luma-borrow/dbus/org.projectluma.Borrow1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.Borrow1.xml
 (cd src/luma-borrow/daemon/vendor && find . -mindepth 2 -maxdepth 2 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' -o -iname 'UNLICENSE*' \) -print0 |
@@ -77,7 +79,7 @@ cd src/luma-borrow
 %meson_test
 
 %post
-systemctl --no-reload --global preset luma-borrowd.service >/dev/null 2>&1 || :
+systemctl --no-reload --global preset luma-borrow-login.service >/dev/null 2>&1 || :
 
 %files
 %license LICENSE.md licenses
@@ -86,7 +88,9 @@ systemctl --no-reload --global preset luma-borrowd.service >/dev/null 2>&1 || :
 %{_libexecdir}/luma-borrow-view
 %{_libexecdir}/luma-borrow-picture
 %{_userunitdir}/luma-borrowd.service
-%{_userpresetdir}/85-luma-borrowd.preset
+%{_userunitdir}/luma-borrow-login.service
+%{_userpresetdir}/85-luma-borrow.preset
+%{_datadir}/dbus-1/services/org.projectluma.Borrow1.service
 %{_sysusersdir}/luma-borrow.conf
 %{_datadir}/dbus-1/interfaces/org.projectluma.Borrow1.xml
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Who the account's devices are and where they listen, as luma-connect-syncd says (it checks the signed member
 //! list and the signed offers), and what this computer is: its key, its screen lock, its keyboard.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use luma_borrow_proto as wire;
@@ -21,7 +21,8 @@ pub struct Offer { pub device: String, pub name: String, pub class: String, pub 
 pub struct News {
     /// This device's id and name; "" when signed out. None: no answer.
     pub me: Option<(String, String)>,
-    pub members: Option<HashSet<String>>,
+    /// Id: name and class.
+    pub members: Option<HashMap<String, (String, String)>>,
     pub offers: Option<Vec<Offer>>,
 }
 
@@ -54,6 +55,11 @@ pub async fn publish(bus: &zbus::Connection, port: u16, key: &PeerKey) {
     if let Err(e) = bus.call_method(Some(SYNC), SYNC_PATH, Some(SYNC), "PublishBorrowOffer", &(port as u32, key.0.to_vec())).await { log::warn!("offer: {e}"); }
 }
 
+pub async fn withdraw(bus: &zbus::Connection) {
+    let call = bus.call_method(Some(SYNC), SYNC_PATH, Some(SYNC), "WithdrawBorrowOffer", &());
+    if let Ok(Err(e)) = tokio::time::timeout(std::time::Duration::from_secs(10), call).await { log::warn!("offer: {e}"); }
+}
+
 fn me(json: &str) -> Option<(String, String)> {
     #[derive(Deserialize)]
     struct S { #[serde(default)] signed_out: bool, #[serde(default)] this_device: String, #[serde(default)] device_name: String, attention: Option<A> }
@@ -65,12 +71,12 @@ fn me(json: &str) -> Option<(String, String)> {
 }
 
 /// None: it doesn't say. A list this device isn't in says nothing either.
-fn members(json: &str) -> Option<HashSet<String>> {
+fn members(json: &str) -> Option<HashMap<String, (String, String)>> {
     #[derive(Deserialize)]
-    struct D { device: String, state: String, #[serde(default)] this_device: bool }
+    struct D { device: String, state: String, #[serde(default)] name: String, #[serde(default)] class: String, #[serde(default)] this_device: bool }
     let v: Vec<D> = serde_json::from_str(json).ok()?;
     let all: Vec<_> = v.into_iter().filter(|d| d.state == "member").collect();
-    all.iter().any(|d| d.this_device).then(|| all.into_iter().map(|d| d.device).collect())
+    all.iter().any(|d| d.this_device).then(|| all.into_iter().map(|d| (d.device, (d.name, if d.class.is_empty() { "computer".into() } else { d.class }))).collect())
 }
 
 fn offers(json: &str) -> Option<Vec<Offer>> {
@@ -126,6 +132,14 @@ async fn keyring_open(bus: &zbus::Connection) -> bool {
 async fn gsetting(schema: &str, key: &str) -> Option<String> {
     let o = tokio::process::Command::new("/usr/bin/gsettings").args(["get", schema, key]).output().await.ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+/// Whether a change in dconf (`Notify`: the common part of the paths, the rest of each, a tag) is one of the settings read here.
+pub fn ours(m: &zbus::Message) -> bool {
+    const PATHS: [&str; 3] = ["/org/gnome/desktop/input-sources/", "/org/gnome/desktop/screensaver/", "/org/gnome/desktop/lockdown/"];
+    let Ok((prefix, changes, _)) = m.body().deserialize::<(String, Vec<String>, String)>() else { return true };
+    let hit = |p: &str| PATHS.iter().any(|o| p.starts_with(o) || p.ends_with('/') && o.starts_with(p));
+    if changes.is_empty() { hit(&prefix) } else { changes.iter().any(|c| hit(&format!("{prefix}{c}"))) }
 }
 
 /// This computer's screen lock. What can't be found out counts as none.
@@ -186,11 +200,17 @@ mod tests {
         assert_eq!(me(r#"{"this_device":"pc","attention":{"reason":"revoked"}}"#), Some(Default::default()));
         assert_eq!(me(r#"{"signed_out":true}"#), Some(Default::default()));
         assert_eq!(me("{}"), None);
-        let list = r#"[{"device":"pc","state":"member","this_device":true},{"device":"tv","state":"member"},{"device":"x","state":"pending"}]"#;
-        assert_eq!(members(list).unwrap(), HashSet::from(["pc".to_owned(), "tv".to_owned()]));
+        let list = r#"[{"device":"pc","state":"member","this_device":true},{"device":"tv","state":"member","name":"Den","class":"tv"},{"device":"x","state":"pending"}]"#;
+        assert_eq!(members(list).unwrap(), HashMap::from([("pc".to_owned(), (String::new(), "computer".to_owned())), ("tv".to_owned(), ("Den".to_owned(), "tv".to_owned()))]));
         assert!(members("[]").is_none() && members(r#"[{"device":"tv","state":"member"}]"#).is_none());
         let o = offers(r#"[{"device":"d","name":"S","addresses":["10.0.0.2","x"],"port":4,"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},{"device":"e","name":"","addresses":[],"port":1,"key":"AA=="}]"#).unwrap();
         assert_eq!((o.len(), o[0].key.0[31], o[0].addrs[0].to_string()), (1, 31, "10.0.0.2:4".into()));
+    }
+    #[test]
+    fn settings_that_count() {
+        let m = |prefix: &str, changes: &[&str]| ours(&zbus::Message::signal("/", "ca.desrt.dconf.Writer", "Notify").unwrap().build(&(prefix, changes, "t")).unwrap());
+        assert!(m("/org/gnome/desktop/input-sources/mru-sources", &[]) && m("/org/gnome/desktop/", &["interface/clock", "lockdown/disable-lock-screen"]) && m("/org/", &[]));
+        assert!(!m("/org/gnome/desktop/interface/clock", &[]) && !m("/org/gnome/shell/", &["app-picker-layout"]));
     }
     #[test]
     fn layouts() {

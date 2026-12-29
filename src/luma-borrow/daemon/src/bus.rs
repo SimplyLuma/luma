@@ -34,6 +34,11 @@ pub enum Ask {
     Asking { window: u64, asking: bool },
 }
 
+impl Ask {
+    /// Somebody at this computer wants something. The rest the Shell says by itself.
+    pub fn person(&self) -> bool { !matches!(self, Ask::Asking { .. } | Ask::Allow { .. } | Ask::Revoke { .. }) }
+}
+
 #[derive(Default, Clone, PartialEq)]
 pub struct Shown {
     pub available: bool,

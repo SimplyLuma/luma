@@ -6,6 +6,7 @@ mod auth;
 mod bus;
 mod grants;
 mod host;
+mod idle;
 mod keymap;
 mod line;
 mod serve;
@@ -13,7 +14,7 @@ mod shell;
 mod view;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,9 +30,6 @@ fn secure() -> bool { unsafe { libc::getauxval(libc::AT_SECURE) != 0 } }
 
 /// A development setting. Never read in the installed, setgid program.
 pub fn dev(name: &str) -> Option<String> { if secure() { None } else { std::env::var(name).ok() } }
-
-/// Released, or on for development.
-fn feature() -> bool { ["/usr/lib/luma/features.d/borrow", "/etc/luma/features.d/borrow"].iter().any(|f| Path::new(f).exists()) || dev("LUMA_BORROW_FEATURE").is_some() }
 
 struct Paths { runtime: PathBuf, state: PathBuf, config: PathBuf }
 
@@ -80,7 +78,6 @@ fn main() {
         for v in ["RUST_LOG", "DBUS_SYSTEM_BUS_ADDRESS"] { std::env::remove_var(v); }
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn,quinn=warn,tracing=warn")).format_timestamp(None).init();
-    if !feature() { log::info!("the feature is off"); return; }
     let r = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap().block_on(run(paths, doors));
     if let Err(e) = r { log::error!("{e}"); std::process::exit(1); }
 }
@@ -89,6 +86,8 @@ struct Main {
     grants: Arc<Grants>,
     around: Arc<view::Around>,
     offers: HashMap<String, account::Offer>,
+    /// Name and class of each of the account's devices, also of one that isn't there.
+    members: HashMap<String, (String, String)>,
     remotes: HashMap<String, (watch::Sender<view::Where>, mpsc::Sender<view::Do>)>,
     borrowed: BTreeMap<String, Vec<view::Info>>,
     lent: watch::Receiver<Vec<host::Info>>,
@@ -143,30 +142,25 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
     // Everything slow or outside goes on beside the loop and arrives as news.
     let (news_tx, mut news) = mpsc::channel(4);
     tokio::spawn(watch_account(session.clone(), node.clone(), port, news_tx));
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let e = environment(system.as_ref()).await;
-            env_tx.send_if_modified(|o| *o != e && { *o = e; true });
-        }
-    });
+    tokio::spawn(watch_environment(session.clone(), system, env_tx));
 
-    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
+    let mut m = Main { grants: grants.clone(), around, offers: HashMap::new(), members: HashMap::new(), remotes: HashMap::new(), borrowed: BTreeMap::new(), lent, requests: VecDeque::new(), host: to_host, mutter: has_mutter, allowed: !off.exists(), off, sent: VecDeque::new() };
     grants.set_on(m.allowed);
     let mut changed = grants.changed();
     let mut awake: Option<u32> = None;
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut idle = idle::Idle::new(paths.state.join("used"));
+    let mut tick = tokio::time::interval(Duration::from_secs(30));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
     loop {
         tokio::select! {
-            _ = tick.tick() => { m.allow(!m.off.exists()).await; if !feature() { return Ok(()); } }
+            _ = tick.tick() => {}
             Some(n) = news.recv() => {
                 let n: account::News = n;
                 if let Some(me) = n.me { grants.set_account(&me.0); me_tx.send_if_modified(|o| *o != me && { *o = me; true }); }
-                if let Some(all) = &n.members { grants.set_members(all, boottime()); }
+                if let Some(all) = n.members { grants.set_members(&all.keys().cloned().collect(), boottime()); m.members = all; }
                 if let Some(o) = n.offers { m.offers(o); }
             }
-            Some(a) = ask.recv() => m.ask(a, &session).await,
+            Some(a) = ask.recv() => { if a.person() { idle.asked(); } m.ask(a, &session).await }
             Some(i) = invites.recv() => {
                 let i: serve::Invite = i;
                 let r = if m.around.env.borrow().lock != ScreenLock::Unlocked { Err(Problem::ViewerLocked) } else { m.borrow(0, &i.device, view::Do::Borrow { request: 0, session: None, window: i.window, force: false, size: (0, 0) }) };
@@ -185,6 +179,12 @@ async fn run(paths: Paths, (stream, bus): (Stream, Stream)) -> Result<(), String
         let out = m.lent.borrow_and_update().iter().any(|s| s.state == State::Shown);
         if out && awake.is_none() { awake = account::inhibit(&session).await; } else if !out { if let Some(c) = awake.take() { account::uninhibit(&session, c).await; } }
         if let Err(e) = bus::update(&session, m.shown()).await { log::warn!("D-Bus: {e}"); }
+        idle.look(!m.borrowed.is_empty() || !m.lent.borrow().is_empty(), !m.offers.is_empty());
+        if idle.over() {
+            log::info!("nobody needs it: it ends");
+            account::withdraw(&session).await;
+            return Ok(());
+        }
     }
 }
 
@@ -195,6 +195,38 @@ async fn emit(bus: &zbus::Connection, request: u32, reason: &str) {
 
 async fn environment(system: Option<&zbus::Connection>) -> wire::Environment {
     wire::Environment { input: 1 | 8, text_percent: 100, keymap: account::keymap().await, lock: account::lock(system).await, ..Default::default() }
+}
+
+/// The keyboard and the screen lock, when they change: programs that only sleep are no load.
+async fn watch_environment(session: zbus::Connection, system: Option<zbus::Connection>, tx: watch::Sender<wire::Environment>) {
+    use futures_util::StreamExt;
+    let rule = || zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
+    let dconf = rule().interface("ca.desrt.dconf.Writer").unwrap().member("Notify").unwrap().build();
+    let mut settings = zbus::MessageStream::for_match_rule(dconf, &session, None).await.ok();
+    let mut lock = match &system {
+        Some(bus) => {
+            let r = rule().sender("org.freedesktop.login1").unwrap().interface("org.freedesktop.DBus.Properties").unwrap().path_namespace("/org/freedesktop/login1/session").unwrap().build();
+            zbus::MessageStream::for_match_rule(r, bus, None).await.ok()
+        }
+        None => None,
+    };
+    // A file says it in a rig, and a file doesn't call. Without the signals it is asked for as well.
+    let every = Duration::from_secs(if dev("LUMA_BORROW_LOCK").is_some() || lock.is_none() || settings.is_none() { 1 } else { 300 });
+    loop {
+        let e = environment(system.as_ref()).await;
+        tx.send_if_modified(|o| *o != e && { *o = e; true });
+        if tx.is_closed() { return; }
+        let wait = tokio::time::sleep(every);
+        tokio::pin!(wait);
+        loop {
+            let (s, l) = (async { match &mut settings { Some(s) => s.next().await, None => std::future::pending().await } }, async { match &mut lock { Some(s) => s.next().await, None => std::future::pending().await } });
+            tokio::select! {
+                _ = &mut wait => break,
+                m = s => match m { Some(Ok(m)) => if account::ours(&m) { break } else { continue }, Some(Err(_)) => continue, None => { settings = None; wait.as_mut().await; break } },
+                m = l => { if m.is_none() { lock = None; wait.as_mut().await; } break }
+            }
+        }
+    }
 }
 
 /// Tells the viewers that this computer goes to sleep, while the line is still there.
@@ -231,7 +263,7 @@ async fn watch_account(bus: zbus::Connection, node: Node, port: u16, tx: mpsc::S
         let at = node.local().candidates;
         if offered.as_ref().map_or(true, |(t, a)| t.elapsed() > Duration::from_secs(290) || *a != at) { account::publish(&bus, port, &node.key()).await; offered = Some((Instant::now(), at)); }
         if tx.send(account::read(&bus).await).await.is_err() { return; }
-        let wait = tokio::time::sleep(Duration::from_secs(if quick { 1 } else { 60 }));
+        let wait = tokio::time::sleep(Duration::from_secs(if quick { 1 } else { 120 }));
         match &mut signals { Some(s) => { tokio::select! { _ = wait => {} _ = s.next() => tokio::time::sleep(Duration::from_millis(200)).await } } None => wait.await }
     }
 }
@@ -324,11 +356,15 @@ impl Main {
     }
 
     fn shown(&self) -> bus::Shown {
-        let name = |d: &str| self.offers.get(d).map(|o| o.name.clone()).unwrap_or_default();
+        let name = |d: &str| self.members.get(d).map(|m| m.0.clone()).or_else(|| self.offers.get(d).map(|o| o.name.clone())).unwrap_or_default();
         let lent = self.lent.borrow().iter().map(|i| bus::Row { id: i.id, device: i.device.clone(), name: name(&i.device), borrowed: false, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: i.windows.clone(), line: "good", pid: 0,
             request: self.sent.iter().rev().find(|s| s.1 == i.device && i.windows.contains(&s.2)).map_or(0, |s| s.0), why: i.why, asking: false }).collect::<Vec<_>>();
         let borrowed = self.borrowed.iter().flat_map(|(d, v)| v.iter().map(move |i| (d, i))).map(|(d, i)| bus::Row { id: i.id, device: d.clone(), name: name(d), borrowed: true, app_id: i.app_id.clone(), title: i.title.clone(), state: i.state, windows: vec![], line: i.line, pid: i.pid, request: i.request, why: i.why, asking: i.asking });
-        let devices = self.grants.devices().into_iter().map(|(d, granted)| { let o = self.offers.get(&d); (d.clone(), name(&d), o.map(|o| o.class.clone()).unwrap_or_default(), o.is_some(), granted) }).collect();
+        let devices = self.grants.devices().into_iter().filter_map(|(d, granted)| {
+            // A window is for a computer: phones and televisions come later.
+            let class = self.members.get(&d).map(|m| m.1.clone()).filter(|c| c == "computer")?;
+            Some((d.clone(), name(&d), class, self.offers.contains_key(&d), granted))
+        }).collect();
         bus::Shown { available: true, allowed: self.allowed, sessions: lent.into_iter().chain(borrowed).collect(), devices }
     }
 }
