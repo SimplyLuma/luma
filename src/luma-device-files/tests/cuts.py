@@ -209,7 +209,7 @@ class Disk:
     @classmethod
     def mend(c):
         if os.environ.get("SHOW"): print("before the repair:", subprocess.run(f"cd {c.dir}; find . -path '*saves*' -type f -printf '%f %s\n' -exec sh -c 'head -c 200 \"$0\" | od -An -tx1 | head -9' {{}} ';'", shell=True, capture_output=True, text=True).stdout, flush=True)
-        subprocess.run(["umount", c.dir], check=True); r = subprocess.run(["fsck.vfat", "-a", "-v", c.dev], capture_output=True, text=True)
+        subprocess.run(["umount", c.dir], check=True); r = subprocess.run(["fsck.vfat", "-a", "-v", c.dev] if c.how.startswith("utf8") else ["fsck.exfat", "-y", c.dev], capture_output=True, text=True)
         if os.environ.get("SHOW"): print("the repair:", r.stdout, flush=True)
         if r.returncode > 1: raise SystemExit("not repaired: " + r.stdout + r.stderr)
         subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True); c.mended += 1
@@ -236,7 +236,8 @@ def one(name, how, at, keep=False):
     g = Rig(patience=3 if long else 120 if Disk.image or Disk.scsi else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
     if how in ("pulled", "drive back"):
         Disk.again()
-        if (Disk.how + Disk.dev).startswith("utf8"): subprocess.run(["umount", Disk.dir]); subprocess.run(["fsck.vfat", "-a", Disk.dev], stdout=subprocess.DEVNULL); Disk.again()  # each run begins on a sound disk
+        kind = subprocess.run(["findmnt", "-no", "FSTYPE", Disk.dir], capture_output=True, text=True).stdout.strip()
+        if kind in ("vfat", "exfat"): subprocess.run(["umount", Disk.dir]); subprocess.run(["fsck.vfat", "-a", Disk.dev] if kind == "vfat" else ["fsck.exfat", "-y", Disk.dev], stdout=subprocess.DEVNULL); Disk.again()  # each run begins on a sound disk
         os.makedirs(g.home, exist_ok=True)
     if how == "disk full": subprocess.run(["mount", "-t", "tmpfs", "-o", "size=9m", "none", g.home], check=True)
     try:
