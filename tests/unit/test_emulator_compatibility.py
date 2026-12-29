@@ -20,11 +20,11 @@ class CompatibilityBundleTests(unittest.TestCase):
         self.assertIn("luma-relay", arm)
         self.assertNotIn("wine-luma-relay-explorer", arm)
         self.assertIn("wine-luma-relay-explorer", x86)
-        self.assertNotIn("luma-relay-fex", arm)
+        self.assertNotIn("luma-wine", arm)
 
     def test_arm_translation_requires_its_explicit_profile(self):
         arm = {role[2] for role in exporter["compatibility_roles"]("aarch64", arm_windows=True)}
-        self.assertIn("luma-relay-fex", arm)
+        self.assertTrue({"luma-wine", "fex-emu-wine"} <= arm)
         with self.assertRaises(SystemExit):
             exporter["compatibility_roles"]("x86_64", arm_windows=True)
 

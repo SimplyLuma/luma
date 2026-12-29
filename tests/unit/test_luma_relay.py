@@ -111,6 +111,14 @@ class RegistryTests(unittest.TestCase):
 
 
 class SandboxTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Wine's shared extra parts live in the cache; nothing else of the home is bound.
+        cache = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": temporary.name})
+        cache.start()
+        self.addCleanup(cache.stop)
+
     @mock.patch("luma_relay.sandbox.shutil.which", return_value="/usr/bin/bwrap")
     def test_home_is_not_exposed(self, _which: mock.Mock) -> None:
         with tempfile.TemporaryDirectory() as temporary:

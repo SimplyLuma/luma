@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import platform
@@ -14,7 +15,7 @@ from typing import Any
 
 from .config import RelayConfig, shared_cache_root
 from .errors import RelayError
-from . import fex
+from . import fex, prefix as environments
 from .package import INSTALLER_WORDS, WindowsPackage, host_supports, inspect_windows_package
 from .registry import (
     applications_directory,
@@ -23,11 +24,14 @@ from .registry import (
     windows_apps_root,
     write_manifest,
 )
+from .display import display_scale
 from .sandbox import sandbox_command
+from .shortcuts import start_menu_programs
 from .wine_integration import (
     WINE_RUNTIME_ROOTS,
     native_notification_files_available,
     sync_relay_bridge,
+    wine_runtime_root,
 )
 
 
@@ -70,11 +74,9 @@ class WineEngine:
 
     @property
     def available(self) -> bool:
-        return bool((fex.available() or shutil.which("wine")) and shutil.which("bwrap"))
+        return bool(shutil.which("wine") and shutil.which("bwrap"))
 
     def version(self) -> str:
-        if fex.available():
-            return "Wine via FEX · runtime version unavailable"
         wine = shutil.which("wine")
         if not wine:
             return "not installed"
@@ -95,10 +97,10 @@ class WineEngine:
                 for root in dxvk_roots
             )
         return {
-            "backend": "Wine / FEX (ARM preview)" if fex.available() else "Wine",
+            "backend": "Wine",
             "wine": self.version(),
-            "wine_available": bool(fex.available() or shutil.which("wine")),
-            "translated_windows_processors": ["x86", "x86_64"] if fex.available() else [],
+            "wine_available": bool(shutil.which("wine")),
+            "translated_windows_processors": fex.translated_processors(),
             "sandbox_available": bool(shutil.which("bwrap")),
             "winetricks_available": bool(shutil.which("winetricks")),
             "dxvk_available": dxvk_available,
@@ -128,9 +130,10 @@ class WineEngine:
         wait: bool,
     ) -> subprocess.CompletedProcess[str] | subprocess.Popen[str]:
         if not self.available:
-            raise RelayError("The Relay Windows runtime is not installed on this device.")
+            raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
         argv, environment = sandbox_command(
-            root, command, source=source, network=network, grants=grants
+            root, command, source=source, network=network, grants=grants,
+            folders=environments.person_folders().values(),
         )
         if wait:
             return subprocess.run(
@@ -148,19 +151,37 @@ class WineEngine:
             close_fds=True,
         )
 
-    def _initialize(self, root: Path, network: bool) -> None:
-        marker = root / "prefix" / ".luma-initialized"
-        if marker.exists():
-            sync_relay_bridge(root)
-            return
+    def _wineboot(self, root: Path, *arguments: str) -> None:
+        # appwiz.cpl would ask about .NET and web parts before any program needs them.
         result = self._run(
-            root, ["/usr/bin/wineboot", "--init"], network=network, wait=True
+            root,
+            ["/usr/bin/env", "WINEDLLOVERRIDES=winemenubuilder.exe=d;appwiz.cpl=d",
+             "/usr/bin/wineboot", *arguments],
+            network=False, wait=True,
         )
         assert isinstance(result, subprocess.CompletedProcess)
-        if result.returncode != 0:
-            raise RelayError("Relay could not create the private Windows environment.")
-        marker.write_text("schema=1\n", encoding="utf-8")
-        marker.chmod(0o600)
+        if result.returncode == 0:
+            self._run(root, ["/usr/bin/wineserver", "-w"], network=False, wait=True)
+            return
+        (root / "logs/last-prepare.log").write_text(
+            (result.stdout or "") + (result.stderr or ""), encoding="utf-8")
+        raise RelayError(
+            "The program's private Windows environment could not be made.", "prepare-failed")
+
+    def prepare(self, root: Path) -> None:
+        """Make the environment of one program, or bring it up to date with this Wine."""
+        home = root / "prefix"
+        version = environments.runtime_version(wine_runtime_root())
+        try:
+            environments.create(home, version, lambda _path: self._wineboot(root, "--init"))
+            if environments.outdated(home, version):
+                self._wineboot(root, "--update")
+                environments.finish(home, version)
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                raise RelayError("There is not enough free space for this program.", "no-space") from error
+            raise RelayError(
+                "The program's private Windows environment could not be made.", "prepare-failed") from error
         sync_relay_bridge(root)
 
     def _stage(self, package: WindowsPackage, root: Path) -> Path:
@@ -171,7 +192,7 @@ class WineEngine:
         try:
             input_fd = os.open(source, flags)
         except OSError as error:
-            raise RelayError(f"The selected package changed before installation: {error}.") from error
+            raise RelayError("This file changed while it was being opened.", "file-changed") from error
         try:
             temporary_fd, temporary_name = tempfile.mkstemp(
                 prefix=f".{destination.name}.", suffix=".partial", dir=destination.parent
@@ -195,7 +216,7 @@ class WineEngine:
             os.close(input_fd)
         if digest.hexdigest() != package.sha256:
             temporary.unlink(missing_ok=True)
-            raise RelayError("The selected package changed after it was inspected.")
+            raise RelayError("This file changed while it was being opened.", "file-changed")
         os.replace(temporary, destination)
         return destination
 
@@ -204,33 +225,43 @@ class WineEngine:
         relative = executable.relative_to(root / "prefix" / "drive_c")
         return "C:\\" + "\\".join(relative.parts)
 
-    def _find_program(self, root: Path, package: WindowsPackage) -> tuple[str, str]:
-        if package.suggested_action == "open":
-            return f"/relay/payload/{package.filename}", _display_name(package.filename)
-        candidates: list[tuple[int, Path]] = []
+    def _find_program(self, root: Path, package: WindowsPackage) -> dict[str, Any]:
+        """What the installer put in: from the Start menu it filled, else from its program folder."""
         wanted = set(_slug(Path(package.filename).stem).split("-")) - set(INSTALLER_WORDS)
-        for base_name in ("Program Files", "Program Files (x86)"):
-            base = root / "prefix" / "drive_c" / base_name
+        menu = start_menu_programs(root / "prefix")
+        if menu:
+            def rank(item: dict[str, Any]) -> tuple[int, int]:
+                words = set(_slug(item["name"]).split("-")) | set(
+                    _slug(item["executable"].rsplit("\\", 1)[-1].rsplit(".", 1)[0]).split("-"))
+                return len(words & wanted), -menu.index(item)
+            return max(menu, key=rank)
+        candidates: list[tuple[int, Path]] = []
+        drive = root / "prefix" / "drive_c"
+        roots = [drive / name for name in ("Program Files", "Program Files (x86)")]
+        roots += sorted(drive.glob("users/*/AppData/Local/Programs"))
+        for base in roots:
             if not base.is_dir():
                 continue
             for executable in base.rglob("*.exe"):
+                relative = executable.relative_to(base)
                 lower = executable.name.lower()
+                # Wine's own programs, in every environment.
+                if relative.parts[0].lower() in {"internet explorer", "windows media player", "windows nt", "common files"}:
+                    continue
                 if lower in IGNORED_PROGRAMS or any(
                     word in lower for word in ("unins", "uninstall", "updater", "crash")
                 ):
                     continue
                 words = set(_slug(executable.stem).split("-"))
-                score = 20 * len(words & wanted) - len(executable.relative_to(base).parts)
+                score = 20 * len(words & wanted) - len(relative.parts)
                 if lower.endswith("launcher.exe"):
                     score += 3
                 candidates.append((score, executable))
         if not candidates:
             raise RelayError(
-                "The Windows installer finished, but Relay could not identify its main application. "
-                "The environment has been kept so it can be completed from Relay Settings."
-            )
+                "The installer finished, but it left no program to open.", "installer-nothing")
         executable = max(candidates, key=lambda item: (item[0], -len(str(item[1]))))[1]
-        return self._windows_path(root, executable), _display_name(executable.name)
+        return {"name": _display_name(executable.name), "executable": self._windows_path(root, executable)}
 
     def _write_launcher(self, manifest: dict[str, Any]) -> Path:
         app_id = manifest["app_id"]
@@ -242,7 +273,7 @@ class WineEngine:
                 "Type=Application",
                 "Version=1.5",
                 f"Name={_desktop_escape(manifest['name'])}",
-                f"Comment=Windows application managed by Luma Relay",
+                "Comment=Windows program",
                 f"Exec=/usr/bin/luma-relay launch {app_id}",
                 f"Icon={manifest.get('icon', 'application-x-executable')}",
                 "Terminal=false",
@@ -259,36 +290,24 @@ class WineEngine:
         os.replace(temporary, path)
         return path
 
-    def install(self, package: WindowsPackage, *, launch_portable: bool = True) -> dict[str, Any]:
-        supported, explanation = host_supports(package, platform.machine().lower(), fex_available=fex.available())
+    def _supported(self, package: WindowsPackage) -> None:
+        if package.package_format == "msi":
+            return
+        host = platform.machine().lower()
+        native = {"x86_64": {"x86", "x86_64"}, "aarch64": {"arm64"}, "arm64": {"arm64"}}.get(host, set())
+        if package.processor in native or package.processor in fex.translated_processors():
+            return
+        supported, explanation = host_supports(package, host, fex_available=fex.available())
         if not supported:
-            raise RelayError(explanation)
-        app_id = _app_id(package)
-        root = self._prepare_capsule(app_id)
-        staged = self._stage(package, root)
-        network = self.config.network_default
-        self._initialize(root, network)
-        if package.suggested_action == "open":
-            executable, name = self._find_program(root, package)
-        else:
-            if package.package_format == "msi":
-                command = ["/usr/bin/wine", "msiexec", "/i", "Z:\\source\\input"]
-            else:
-                command = [
-                    "/usr/bin/wine", "start", "/wait", "Z:\\source\\input"
-                ]
-            result = self._run(root, command, source=staged, network=network, wait=True)
-            assert isinstance(result, subprocess.CompletedProcess)
-            if result.returncode != 0:
-                log = root / "logs" / "last-install.log"
-                log.write_text((result.stdout or "") + (result.stderr or ""), encoding="utf-8")
-                raise RelayError(
-                    "The Windows installer did not complete. Relay kept its private environment and diagnostic log."
-                )
-            executable, name = self._find_program(root, package)
+            raise RelayError(
+                explanation,
+                "translator-missing" if host != "x86_64" and package.processor in fex.LIBRARIES
+                else "wrong-processor",
+            )
+
+    def _record(self, app_id: str, package: WindowsPackage, program: dict[str, Any], **extra: Any) -> dict[str, Any]:
         manifest = {
             "app_id": app_id,
-            "name": name,
             "platform": "windows",
             "engine": "wine",
             "engine_version": self.version(),
@@ -297,18 +316,98 @@ class WineEngine:
             "source_sha256": package.sha256,
             "source_authenticode_present": package.authenticode_present,
             "installed_at": datetime.now(timezone.utc).isoformat(),
-            "executable": executable,
-            "network": network,
+            "network": self.config.network_default,
             "notifications": self.config.notifications_default,
             "grants": [],
-            "components": ["wine-mono"] if package.dotnet_metadata_present else [],
+            "components": [],
+            "dotnet": package.dotnet_metadata_present,
             "icon": "application-x-executable",
+            **program,
+            **extra,
         }
         write_manifest(app_id, manifest)
-        self._write_launcher(manifest)
-        if package.suggested_action == "open" and launch_portable:
-            self.launch(app_id)
         return manifest
+
+    def open_program(self, package: WindowsPackage) -> tuple[dict[str, Any], subprocess.Popen[str]]:
+        """Open a program that needs no installation, where it lies, without keeping it.
+
+        It runs from its own folder, beside its own files, and is not in
+        Applications until ``keep`` puts it there. The same file again finds its
+        settings again.
+        """
+        if not self.available:
+            raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
+        self._supported(package)
+        app_id = _app_id(package)
+        root = self._prepare_capsule(app_id)
+        self.prepare(root)
+        path = Path(package.path)
+        try:
+            manifest = read_manifest(app_id)
+        except RelayError:
+            manifest = {}
+        if manifest.get("executable") != str(path):
+            manifest = self._record(
+                app_id, package, {"name": _display_name(package.filename), "executable": str(path)},
+                portable=True, kept=bool(manifest.get("kept")),
+            )
+        return manifest, self.launch(app_id)
+
+    def keep(self, app_id: str) -> dict[str, Any]:
+        """Put an opened program into Applications, with a copy that outlives the download."""
+        manifest = read_manifest(app_id)
+        source = Path(str(manifest["executable"]))
+        if manifest.get("portable") and source.is_absolute() and source.is_file():
+            payload = capsule_root(app_id) / "payload"
+            shutil.copy2(source, payload / source.name)
+            manifest["executable"] = f"/relay/payload/{source.name}"
+        manifest["kept"] = True
+        write_manifest(app_id, manifest)
+        self._write_launcher(manifest)
+        return manifest
+
+    def install(self, package: WindowsPackage, *, launch_portable: bool = True) -> dict[str, Any]:
+        """Run an installer to its end, or put a portable program into Applications."""
+        if not self.available:
+            raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
+        self._supported(package)
+        app_id = _app_id(package)
+        root = self._prepare_capsule(app_id)
+        staged = self._stage(package, root)
+        self.prepare(root)
+        if package.suggested_action == "open":
+            manifest = self._record(
+                app_id, package,
+                {"name": _display_name(package.filename), "executable": f"/relay/payload/{package.filename}"},
+                portable=True, kept=True,
+            )
+            self._write_launcher(manifest)
+            if launch_portable:
+                self.launch(app_id)
+            return manifest
+        self._start_settings(root)
+        path = f"Z:\\source\\{package.filename}"
+        command = (
+            ["/usr/bin/wine", "msiexec", "/i", path] if package.package_format == "msi"
+            else ["/usr/bin/wine", "start", "/wait", "/unix", f"/source/{package.filename}"]
+        )
+        result = self._run(root, command, source=staged, network=self.config.network_default, wait=True)
+        assert isinstance(result, subprocess.CompletedProcess)
+        if result.returncode != 0:
+            log = root / "logs" / "last-install.log"
+            log.write_text((result.stdout or "") + (result.stderr or ""), encoding="utf-8")
+            raise RelayError("The installer stopped before it was finished.", "installer-stopped")
+        program = self._find_program(root, package)
+        staged.unlink(missing_ok=True)
+        manifest = self._record(app_id, package, program, portable=False, kept=True)
+        self._write_launcher(manifest)
+        return manifest
+
+    def _start_settings(self, root: Path) -> None:
+        environments.prepare_start(
+            root / "prefix", scale=display_scale(), folders=environments.person_folders(),
+            wayland=bool(os.environ.get("WAYLAND_DISPLAY")),
+        )
 
     def launch(self, app_id: str) -> subprocess.Popen[str]:
         read_manifest(app_id)

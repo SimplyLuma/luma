@@ -2,7 +2,7 @@
 
 Name:           luma-relay
 Version:        0.1.0
-Release:        1.luma.14%{?dist}
+Release:        1.luma.15%{?dist}
 Summary:        Project Luma application compatibility integration
 License:        Apache-2.0
 URL:            https://projectluma.org/relay
@@ -37,19 +37,6 @@ surface, safe package inspection, per-application Windows environments,
 sandbox policy, application records, and desktop integration. Wine, Waydroid,
 and optional translation components retain their upstream identities.
 
-%package fex
-Summary:        Optional ARM Windows preview backend for Luma Relay
-Requires:       %{name} = %{version}-%{release}
-Requires:       fex-emu = 2604-1.fc44
-Requires:       fex-emu-rootfs-fedora = 44^20260410.n.0-1.fc44
-Requires:       erofs-utils >= 1.9
-
-%description fex
-Explicitly enables Relay's FEX/Wine preview on ARM systems with 4 KiB pages.
-Uses Fedora's pinned runtime filesystem as a shared read-only cache inside
-Relay's existing per-application sandbox. Physical-device acceptance is open.
-Removing this companion disables translation without removing application data.
-
 %prep
 %autosetup -n luma-relay
 cp %{SOURCE1} LICENSE.md
@@ -74,7 +61,6 @@ install -D -m 0644 data/org.projectluma.Relay.metainfo.xml \
 install -D -m 0644 data/org.projectluma.Relay.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Relay.svg
 install -D -m 0644 config/relay.conf %{buildroot}%{_sysconfdir}/luma/relay.conf
-install -D -m 0644 config/fex.json %{buildroot}%{_datadir}/luma-relay/backends/fex.json
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
@@ -108,10 +94,14 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/metainfo/org.projectluma.Relay.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Relay.svg
 
-%files fex
-%{_datadir}/luma-relay/backends/fex.json
-
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.15
+- Programs start from a prepared Windows environment, sharp at the display's
+  scale, with the person's own folders, and open in place without installing
+- ARM: Wine runs natively and FEX translates only the program (luma-wine,
+  fex-emu-wine); the whole-Wine-in-FEX companion package is gone
+- Installed programs are found through the Start menu their installer filled
+
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12
 - Ship the approved 6 September canvas artwork as the bundled application icon
   instead of the superseded flat 128px tile. The icon generator owns this file

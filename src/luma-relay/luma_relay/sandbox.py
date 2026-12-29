@@ -3,10 +3,10 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
+from . import dotnet
 from .errors import RelayError
-from . import fex
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -44,10 +44,11 @@ def sandbox_command(
     notification_socket: str | None = None,
     notification_socket_host: Path | None = None,
     notifications_enabled: bool = True,
+    folders: Iterable[Path] = (),
 ) -> tuple[list[str], dict[str, str]]:
     bwrap = shutil.which("bwrap")
     if not bwrap:
-        raise RelayError("Relay's application sandbox is not installed.")
+        raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
     uid = os.getuid()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
     capsule = capsule.absolute()
@@ -78,6 +79,18 @@ def sandbox_command(
             "--bind", str(capsule), "/relay",
         )
     )
+    # Names on the network, printers and game controllers.
+    for path in ("/run/systemd/resolve", "/run/cups/cups.sock"):
+        if Path(path).exists():
+            arguments.extend(("--ro-bind", path, path))
+    for path in ("/dev/input", *sorted(str(node) for node in Path("/dev").glob("video[0-9]*"))):
+        if Path(path).exists():
+            arguments.extend(("--dev-bind", path, path))
+    # The person's own folders (Documents, Downloads, ...) where they really are.
+    for folder in dict.fromkeys(str(item) for item in folders):
+        arguments.extend(("--bind", folder, folder))
+    # Wine looks here for the parts it adds on demand; every program shares them.
+    arguments.extend(("--bind", str(dotnet.shared_folder()), "/relay/cache/wine"))
     bridge_bindings = relay_bridge_bindings(capsule)
     wine_root = wine_runtime_root()
     if wine_root is not None:
@@ -112,7 +125,8 @@ def sandbox_command(
 
     if source is not None:
         arguments.extend(("--dir", "/source"))
-        arguments.extend(("--ro-bind", str(source.absolute()), "/source/input"))
+        # Under its own name: installers look at it.
+        arguments.extend(("--ro-bind", str(source.absolute()), f"/source/{source.name}"))
 
     if grants:
         arguments.extend(("--dir", "/shared"))
@@ -124,11 +138,6 @@ def sandbox_command(
         arguments.extend(("--dir", f"/shared/{index}"))
         arguments.extend((option, str(host_path), f"/shared/{index}"))
 
-    translated = fex.available()
-    if translated:
-        rootfs = fex.prepare_rootfs()
-        arguments.extend(("--ro-bind", str(rootfs), fex.SANDBOX_ROOTFS))
-        command = [str(fex.INTERPRETER), *command]
     arguments.extend(("--chdir", "/relay", "--"))
     arguments.extend(command)
     environment = {
@@ -147,8 +156,6 @@ def sandbox_command(
     }
     if notification_socket:
         environment["LUMA_RELAY_NOTIFY_SOCKET"] = notification_socket
-    if translated:
-        environment.update(fex.environment())
     if xauthority is not None:
         environment["XAUTHORITY"] = str(xauthority)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER"):

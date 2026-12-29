@@ -146,7 +146,7 @@ luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
 luma-application-installer-0.1.0-1.luma.130.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
-luma-relay-0.1.0-1.luma.14.fc44.noarch
+luma-relay-0.1.0-1.luma.15.fc44.noarch
 wine-luma-relay-explorer-11.0-3.luma.2.fc44.x86_64
 
 # Luma applications and desktop utilities
@@ -191,6 +191,11 @@ libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 # Call audio routing on phones (earpiece, speaker, headset), ARM images only
 # (config/os/desktop-targets.json hardware_packages). Idle without a phone card.
 callaudiod-0.1.99-3.luma.1.fc44.aarch64
+
+# Windows programs on ARM (config/os/desktop-targets.json hardware_packages):
+# Fedora has no aarch64 Wine. x86_64 takes Fedora's (config/os/fedora-packages.txt).
+luma-wine-12.0~rc3-1.luma.1.fc44.aarch64
+fex-emu-wine-2612.1-1.luma.1.fc44.aarch64
 
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json
 # hardware_targets): the Luma Pi kernel replaces Fedora's, platform support,

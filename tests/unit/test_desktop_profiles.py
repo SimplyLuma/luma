@@ -29,6 +29,10 @@ class DesktopProfiles(unittest.TestCase):
         self.assertTrue({'luma-relay', 'luma-application-installer', 'luma-apk-metadata', 'prairie-core-apps'}.issubset(names))
         self.assertTrue({'luma-android-runtime', 'luma-android-images'}.issubset(names))
         self.assertNotIn('wine-luma-relay-explorer', names)
+        # Windows programs: Luma's own Wine and translator, on ARM only.
+        self.assertTrue({'luma-wine', 'fex-emu-wine'}.issubset(names))
+        x86 = {t.package_name(p) for p in t.packages(ROOT, 'x86_64')}
+        self.assertFalse({'luma-wine', 'fex-emu-wine'} & x86)
         # Casting is a preview capability on ARM too: every Luma Cast backend is selected.
         self.assertTrue({'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna',
                          'luma-cast-miracast'}.issubset(names))
