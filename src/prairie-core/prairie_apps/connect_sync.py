@@ -714,10 +714,10 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         for line in disconnect_earlier(state, scope, libraries, environment, lambda: _save_state(state, environment)):
             print(line, file=stream)
         _save_state(state, environment)
-    if undecided:
-        enabled = {service: False for service in enabled}
         from . import connect_notice
         connect_notice.tell(libraries, stopped, environment)
+    if undecided:
+        enabled = {service: False for service in enabled}
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
