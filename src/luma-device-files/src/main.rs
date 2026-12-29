@@ -2,6 +2,8 @@
 //! Proof: `serve` shows one folder to the account's devices, `mount` shows it here. Who is in the account comes from
 //! Connect Sync's HopPeers answer (`--members FILE`, read again when it changes).
 mod client;
+#[allow(dead_code)] // the daemon that feeds it comes with step 5
+mod drives;
 mod fault;
 mod fs;
 mod jail;
@@ -77,7 +79,15 @@ fn main() -> std::io::Result<()> {
             let ok: server::Allowed = Arc::new(move |k| m.lock().unwrap().contains_key(k));
             let s = server::Server::new(need("--name"), ok.clone());
             let brake = opt("--brake").and_then(|s| s.parse().ok()).unwrap_or(500);
-            s.add(save::Volume::new(&root, String::new(), brake)?);
+            if let Some(f) = opt("--drives") {
+                // Until the daemon that feeds `drives::Book` is there: the list from a file, looked at twice a second.
+                let read = move || -> Option<Vec<(String, PathBuf)>> { Some(serde_json::from_slice::<Vec<serde_json::Value>>(&std::fs::read(&f).ok()?).ok()?.iter().filter_map(|v| Some((v["name"].as_str()?.to_string(), v["path"].as_str()?.into()))).collect()) };
+                s.drives(&read().unwrap_or_default(), brake);
+                let s = s.clone();
+                std::thread::spawn(move || loop { std::thread::sleep(Duration::from_millis(500)); if let Some(l) = read() { s.drives(&l, brake); } });
+            } else { s.add(save::Volume::new(&root, String::new(), brake)?); }
+            // With `--drives`, `root` is the folder in which disks are mounted: one plugged in later is a new mount, which a
+            // rule for the old one doesn't cover.
             // The threads of the runtime are made after this and inherit it.
             match confine(&root, &[file.parent().unwrap(), std::path::Path::new("/proc"), std::path::Path::new("/etc"), std::path::Path::new("/dev/null"), std::path::Path::new("/sys/dev/block")]) {
                 Ok(true) => log::info!("confined to {}", root.display()), r => log::warn!("NOT confined: {r:?}") }
