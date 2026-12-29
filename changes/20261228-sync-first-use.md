@@ -3,5 +3,5 @@ type: fix
 component: Sync
 packages: [luma-connect-sync, gnome-control-center, luma-continuity]
 ---
-Summary: Turning on Sync is clear from the first sign-in
-Details: Luma Connect says when Sync is off and turns it on from there. A second computer that another one approved is in only once you have compared the code on it, and says so until then. Settings opens from Luma Connect again.
+Summary: A second computer joins Sync in clear steps
+Details: A computer you approved on another one is in only once you have compared the code on it, and says so until then. Settings no longer closes as the joining ends, and its Sync page has a button to sign in.
