@@ -67,9 +67,17 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
-    dnf5 -y install rpm-build dnf5-plugins cpio python3
+    dnf5 -y install rpm-build dnf5-plugins cpio python3 util-linux
     dnf5 -y builddep SPECS/'"$package"'.spec
-    rpmbuild -ba --define "_topdir $PWD" SPECS/'"$package"'.spec
+    # The tests of SQLite refuse to run as root. A folder of its own: the mounted
+    # one is below folders only root may enter.
+    id conform >/dev/null 2>&1 || useradd --system --create-home --shell /bin/bash conform
+    work=$(mktemp -d /var/tmp/sqlite.XXXXXX)
+    cp -a SPECS SOURCES "$work/"
+    chown -R conform: "$work"
+    ( cd "$work" && runuser -u conform -- rpmbuild -ba --define "_topdir $work" SPECS/'"$package"'.spec )
+    cp -r --no-preserve=ownership "$work/RPMS" "$work/SRPMS" .
+    rm -rf "$work"
     # The Luma patches are in the source package and the binaries were built.
     srpm=$(find SRPMS -name "*.luma.*.src.rpm" -print -quit)
     test -n "$srpm"
