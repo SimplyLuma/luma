@@ -6,6 +6,9 @@ from gi.repository import Gio, GLib
 from .host_wire import BUS, OBJECT, TRANSACTIONS, dumps, loads, request
 from .providers import Progress, Result, ProviderError
 
+UPDATES='org.projectluma.ApplicationUpdates1'
+UPDATES_OBJECT='/org/projectluma/ApplicationUpdates1'
+
 class Client:
     def __init__(self):
         self.connection=Gio.bus_get_sync(Gio.BusType.SESSION,None)
@@ -16,6 +19,21 @@ class Client:
         self.firmware=None
         self.subscription=self.connection.signal_subscribe(BUS,BUS,None,OBJECT,None,
             Gio.DBusSignalFlags.NONE,self._signal)
+        #: Updates asked for from the Dock or Filer (the host's ApplicationUpdates1, on the same connection).
+        self.elsewhere=None
+        self.connection.signal_subscribe(BUS,UPDATES,'Changed',UPDATES_OBJECT,None,
+            Gio.DBusSignalFlags.NONE,lambda *_:self._ask_elsewhere())
+
+    def _ask_elsewhere(self):
+        if self.closed or self.elsewhere is None:return
+        def listed(connection,result):
+            try:rows,=connection.call_finish(result).unpack()
+            except GLib.Error:return
+            if not self.closed and self.elsewhere:
+                self.elsewhere({row['depot']:(row['state'],row.get('progress',0.)) for row in rows.values()
+                                if row.get('depot') and row.get('state') in ('queued','updating')})
+        self.connection.call(BUS,UPDATES_OBJECT,UPDATES,'List',None,GLib.VariantType.new('(a{sa{sv}})'),
+            Gio.DBusCallFlags.NONE,30000,None,listed)
 
     def _signal(self,_connection,_sender,_path,_interface,name,parameters):
         if self.closed:return
@@ -199,6 +217,10 @@ class Installation:
         self.client.call('Revert',{'app_id':app_id,'commit':commit},callback,on_progress,cancellable)
     def remove(self,app_id,*,keep_data,callback,cancellable=None):
         self.client.call('Remove',{'app_id':app_id,'keep_data':keep_data},callback,cancellable=cancellable)
+    def removal_question(self,app_id,callback):
+        # An older host service does not know this question: nothing is said then.
+        self.client.call('RemovalQuestion',{'app_id':app_id},
+            lambda r:callback(r.value if r.ok and type(r.value) is str else ''))
     def system_change(self,app,action,on_progress,callback,cancellable=None):
         self.client.call('SystemChange',{'app_id':app.app_id,'action':action},callback,on_progress,cancellable)
     def launch(self,app_id,_context):self._intent('Launch',app_id)

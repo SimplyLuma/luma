@@ -1,7 +1,7 @@
 # Titan Mobile experience hotfix source
 
 `../prepare-titan2e-experience.py` combines the exact Titan Phosh 83.1 source RPM
-with the merged Mobile patches 0044–0051 and the shared Home widget library.
+with the merged Mobile patches 0044–0053 and the shared Home widget library.
 It preserves the shipped phone's output sizing, fold/pocket handling, audio,
 gesture and cached-shadow changes. It rejects a different input RPM, unexpected
 patch results or an existing output directory.

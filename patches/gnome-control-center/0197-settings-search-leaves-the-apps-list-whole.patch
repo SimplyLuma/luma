@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 04:00:00 +0000
+Subject: [PATCH] Settings: a search leaves the list of apps whole
+
+From 40 apps on, Apps recycles its rows: the list keeps every row it made and
+binds it again. A search draws that page into its results and moves the rows it
+finds out of it, so the list went on with rows that had been freed with the
+results: Settings crashed when Apps was opened afterwards, or showed gaps. Only
+the rows made so far were searched as well.
+
+In a search the page has plain rows, made for the apps that match.
+
+---
+ .../shell/cc-luma-view-application-options.c     | 16 ++++++-
+ shell/test-luma-apps-list.c             | 47 ++++++++++++++++++++
+ 2 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
+index a0aff93..3e83537 100644
+--- a/shell/cc-luma-view-application-options.c
++++ b/shell/cc-luma-view-application-options.c
+@@ -530,6 +530,14 @@ void cc_luma_view_apps_render (View *v)
+   perf_render_us += g_get_monotonic_time () - t0;
+   if (g_getenv ("LUMA_SETTINGS_PERF")) g_printerr ("PERF render=%.1fms\n", (g_get_monotonic_time () - t0) / 1000.0);
+ }
++/* Whether the search on screen is found in this app's name. */
++#define SEARCH_PAGE_ROWS 3
++static gboolean name_matches (View *v, const char *app)
++{
++  g_autofree char *needle = g_utf8_casefold (v->query, -1);
++  g_autofree char *name = g_utf8_casefold (cc_luma_fixture_app_name (v->model, app), -1);
++  return strstr (name, needle) != NULL;
++}
+ static void apps_render (View *v)
+ {
+   JsonObject *data = cc_luma_fixture_get_data (v->model);
+@@ -554,7 +562,12 @@ static void apps_render (View *v)
+   openh264_rows (v);
+   JsonNode *category_node = json_object_get_member (data, "CFAPPCATS");
+   JsonObject *categories = category_node && JSON_NODE_HOLDS_OBJECT (category_node) ? json_node_get_object (category_node) : NULL;
+-  if (json_array_get_length (apps) >= RECYCLE_FROM)
++  /* A search takes the rows it finds out of the page and keeps them. The
++   * recycling list owns its rows and has made only those on screen, so a
++   * search gets plain rows: the matching apps, and as many as it shows when
++   * it's the page's own name that matches. */
++  gboolean searching = v->query && *v->query;
++  if (json_array_get_length (apps) >= RECYCLE_FROM && !searching)
+     {
+       recycled_apps (v, apps, categories);
+       return;
+@@ -563,6 +576,7 @@ static void apps_render (View *v)
+   for (guint i = 0; i < json_array_get_length (apps); i++)
+     {
+       const char *app = json_array_get_string_element (apps, i);
++      if (searching && i >= SEARCH_PAGE_ROWS && !name_matches (v, app)) continue;
+       JsonNode *category = categories ? json_object_get_member (categories, app) : NULL;
+       app_row (v, rows, app, category && json_node_get_value_type (category) == G_TYPE_STRING ? json_node_get_string (category) : NULL);
+     }
+diff --git a/shell/test-luma-apps-list.c b/shell/test-luma-apps-list.c
+index acff916..fedc38f 100644
+--- a/shell/test-luma-apps-list.c
++++ b/shell/test-luma-apps-list.c
+@@ -103,6 +103,52 @@ static void recycles (void)
+   gtk_window_destroy (GTK_WINDOW (window));
+ }
+ 
++static void search_for (View *v, const char *text)
++{
++  g_free (v->query);
++  v->query = g_strdup (text);
++  cc_luma_view_queue_refresh (v);
++  drain_for (150);
++}
++
++/* A search finds every app, also those the list has made no row for, and
++ * takes none of the list's own rows: the page draws and scrolls after it. */
++static void search_leaves_the_list (void)
++{
++  g_autoptr (CcLumaFixture) model = load_many (150);
++  GtkWidget *window = gtk_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (window), 1180, 740);
++  GtkWidget *view = cc_luma_view_new (model, "apps", NULL);
++  gtk_window_set_child (GTK_WINDOW (window), view);
++  gtk_window_present (GTK_WINDOW (window));
++  drain_for (300);
++  View *v = g_object_get_data (G_OBJECT (view), "cf-view");
++  JsonArray *apps = json_object_get_array_member (cc_luma_fixture_get_data (model), "CFAPPS");
++  for (guint round = 0; round < 3; round++)
++    {
++      const char *id = json_array_get_string_element (apps, 149 - round);
++      g_autofree char *row = g_strconcat ("cf-go-app:", id, NULL);
++      search_for (v, cc_luma_fixture_app_name (model, id));
++      g_assert_nonnull (find_name (view, row));
++      g_assert_null (find_name (view, "cf-apps-list"));
++      /* One the list has a row for: that row is the list's. */
++      search_for (v, cc_luma_fixture_app_name (model, json_array_get_string_element (apps, round)));
++      g_assert_null (find_name (view, "cf-apps-list"));
++      search_for (v, "");
++      g_assert_nonnull (find_name (view, "cf-apps-list"));
++      GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (
++        gtk_widget_get_ancestor (find_name (view, "cf-apps-list"), GTK_TYPE_SCROLLED_WINDOW)));
++      for (double y = 0; y <= gtk_adjustment_get_upper (adj); y += 200)
++        { gtk_adjustment_set_value (adj, y); drain_for (2); }
++      drain_for (50);
++      g_assert_nonnull (find_name (view, row));
++      gtk_adjustment_set_value (adj, 0);
++      drain_for (50);
++      g_assert_nonnull (find_name (view, "cf-go-app:filer"));
++    }
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
+ /* v70's 18 apps keep the plain rows (the conformed anatomy). */
+ static void few_apps_plain (void)
+ {
+@@ -118,6 +164,7 @@ int main (int argc, char **argv)
+   g_test_init (&argc, &argv, NULL);
+   gtk_init ();
+   g_test_add_func ("/luma-settings/apps/recycles", recycles);
++  g_test_add_func ("/luma-settings/apps/search-leaves-the-list", search_leaves_the_list);
+   g_test_add_func ("/luma-settings/apps/few-apps-plain", few_apps_plain);
+   return g_test_run ();
+ }
+-- 
+2.52.0
+

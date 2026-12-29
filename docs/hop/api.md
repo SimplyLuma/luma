@@ -41,7 +41,7 @@ may appear; readers ignore them.
 | `Stop(s id)` | End one session. The host indicator's "Stop" calls this. Unknown ids are ignored. |
 | `StopAll()` | End every session. |
 | `Approve(s request, b allow)` | Answer an `ApprovalRequested` signal. Only the first answer counts; a late one is ignored. |
-| `Peers() → aa{sv}` | The account's devices that offer Hop: `device` s, `name` s, `class` s (`computer`, `handheld`, `tv`), `same_network` b. |
+| `Peers() → aa{sv}` | The account's devices that offer Hop (not one that only told its key to Hop out: port 0 in Connect Sync's offer): `device` s, `name` s, `class` s (`computer`, `handheld`, `tv`), `same_network` b. |
 | `Connect(s device) → s id` | Open an outgoing session. luma-hop runs it: it dials, then waits in `authenticating` for `Authenticate`. Returns at once; progress arrives as `SessionChanged`. Once in, it starts the RDP client window and the session turns `active`. |
 | `Authenticate(s id, s password)` | The target account's password for an outgoing session in `authenticating`, from the Shell's auth box. It goes only into the tunnel, and on the target only to luma-hop-auth. A wrong one keeps the session in `authenticating` with `error` and `attempts_left`; the third wrong one ends it with `auth-failed`. Fails for an unknown id or when no password is being asked for. |
 

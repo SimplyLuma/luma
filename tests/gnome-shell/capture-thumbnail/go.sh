@@ -5,8 +5,7 @@ TAG=$1; TH=$2; shift 2
 C=${CT_CONTAINER:-luma-oracle-114}
 WORK=${CT_WORK:-/root/luma-shell-oracle/si114/capture-work}
 H=/oracle/si114/capture-work/tests/gnome-shell/capture-thumbnail
-envs=(-e CT_TAG=$TAG -e CT_THEME=$TH -e CT_OVERLAY=${CT_OVERLAY:-/oracle/si114/capture-work/overlay}
-  -e CT_HELPER=${CT_HELPER:-/oracle/si114/capture-work/overlay/data/luma-capture-drag.js})
+envs=(-e CT_TAG=$TAG -e CT_THEME=$TH -e CT_OVERLAY=${CT_OVERLAY:-/oracle/si114/capture-work/overlay})
 for kv in "$@"; do envs+=(-e "$kv"); done
 podman exec "${envs[@]}" $C python3 /oracle/dock-parity/reaper.py bash $H/run.sh
 D=$WORK/out-$TAG

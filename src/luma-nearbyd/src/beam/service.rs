@@ -11,6 +11,7 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
+use super::codes::{Codes, Verdict};
 use super::routes::{self, Descriptor, ROUTE_IFACE, ROUTE_PATH};
 use super::screens::{Caps, Entry, RouteMeta, Table, View};
 use crate::core::Core;
@@ -84,6 +85,7 @@ struct Inner {
     links: BTreeMap<String, Link>,
     /// Beam approvals waiting for Respond (or the timeout).
     waiters: BTreeMap<String, tokio::sync::oneshot::Sender<String>>,
+    codes: Codes,
 }
 
 /// A built-in `beam` cast: its nearby session, its engine once started, and the code channel while it waits
@@ -608,7 +610,7 @@ impl BeamIface {
             peer.insert("device_id".to_string(), entry.endpoint_id.clone());
         }
         let cast_id = if entry.route == "beam" {
-            format!("beam-{}", crate::core::now())
+            format!("beam-{}", crate::discovery::random_instance())
         } else {
             self.beam.ensure_route(&entry.route).await?;
             let p = self.beam.route_proxy(&entry.route).await?;
@@ -928,7 +930,8 @@ impl Beam {
             _ => (String::new(), String::new()),
         };
         let device_id = self.core.state.lock().await.devices.iter().find(|(_, d)| d.key == Some(key)).map(|(id, _)| id.clone()).unwrap_or_default();
-        let mut wrong = 0;
+        // Whose wrong codes these are: a stranger's key can be a new one each time, its address less easily.
+        let who = if trust == Trust::Everyone { conn.remote_address().ip().to_string() } else { format!("{key:?}") };
         let (mode, audio, input) = loop {
             let req = match tokio::time::timeout(Duration::from_secs(120), crate::proto::recv(&mut recv)).await {
                 Ok(Ok(crate::proto::Msg::BeamRequest { mode, audio, input, code })) => (mode, audio, input, code),
@@ -950,20 +953,22 @@ impl Beam {
                 Self::reply(&mut send, "busy").await;
                 return;
             }
-            if code_required && req.3 != room_code {
-                if !req.3.is_empty() {
-                    wrong += 1;
-                }
-                if wrong >= 5 {
+            let verdict = match code_required {
+                true => self.inner.lock().await.codes.check(&who, &req.3, &room_code, std::time::Instant::now()),
+                false => Verdict::Right,
+            };
+            let again = match verdict {
+                Verdict::Right => break (req.0, req.1, req.2),
+                Verdict::Wait => {
                     Self::reply(&mut send, "declined").await;
                     return;
                 }
-                if !Self::reply(&mut send, if req.3.is_empty() { "needs-code" } else { "wrong-code" }).await {
-                    return;
-                }
-                continue;
+                Verdict::Missing => "needs-code",
+                Verdict::Wrong => "wrong-code",
+            };
+            if !Self::reply(&mut send, again).await {
+                return;
             }
-            break (req.0, req.1, req.2);
         };
         // Once more where it counts: the connection came in before this request, the sign-in may have ended since.
         if conn.close_reason().is_some() {

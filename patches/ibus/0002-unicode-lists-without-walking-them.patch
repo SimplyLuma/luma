@@ -1,0 +1,44 @@
+From: Project Luma <builds@project-luma.local>
+Date: Sun, 27 Dec 2026 21:00:00 +0000
+Subject: [PATCH] unicode: Build the lists without walking them for every item
+
+ibus_unicode_data_list_deserialize() called g_slist_append() for each of the
+40,000 characters, and every call walks the list built so far. Prepend and
+reverse once: the same list.
+---
+--- a/src/ibusunicode.c
++++ b/src/ibusunicode.c
+@@ -426,7 +426,8 @@
+         IBusUnicodeData *data =
+                 IBUS_UNICODE_DATA (ibus_serializable_deserialize (
+                         unicode_variant));
+-        list = g_slist_append (list, data);
++        /* Appending walks the whole list for every item. */
++        list = g_slist_prepend (list, data);
+         g_clear_pointer (&unicode_variant, g_variant_unref);
+         if (has_signal && (i == 0 || ((i + 1) % 100) == 0)) {
+             g_signal_emit_by_name (source_object,
+@@ -441,7 +442,7 @@
+                                i, size);
+     }
+ 
+-    return list;
++    return g_slist_reverse (list);
+ }
+ 
+ void
+@@ -940,11 +941,12 @@
+         IBusUnicodeBlock *data =
+                 IBUS_UNICODE_BLOCK (ibus_serializable_deserialize (
+                         unicode_variant));
+-        list = g_slist_append (list, data);
++        /* Appending walks the whole list for every item. */
++        list = g_slist_prepend (list, data);
+         g_clear_pointer (&unicode_variant, g_variant_unref);
+     }
+ 
+-    return list;
++    return g_slist_reverse (list);
+ }
+ 
+ void

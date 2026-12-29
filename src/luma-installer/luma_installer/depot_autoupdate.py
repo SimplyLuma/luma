@@ -61,6 +61,11 @@ def _key(pending: Pending) -> str:
     return 'v3:' + json.dumps([pending.app_id, pending.release, pending.commit, pending.installed_commit], separators=(',', ':'))
 
 
+def widens(changes) -> bool:
+    """Whether an update asks for more. Files the person picks (the portal) ask each time by themselves."""
+    return any(change.change in ('added', 'widened') and change.key != 'files.portal' for change in changes)
+
+
 def load(environment=None) -> dict:
     try:
         with state_path(environment).open('rb') as stream:

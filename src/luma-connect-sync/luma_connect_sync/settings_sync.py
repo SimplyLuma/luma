@@ -244,7 +244,16 @@ class Backend:
         folders = (home / ".local/share/applications", home / ".local/share/flatpak/exports/share/applications",
                    Path("/var/lib/flatpak/exports/share/applications"), Path("/run/luma/live-exports/share/applications"),
                    Path("/usr/local/share/applications"), Path("/usr/share/applications"))
-        return "/" not in app_id and any((folder / app_id).is_file() for folder in folders)
+        if "/" in app_id:
+            return False
+        for folder in folders:
+            try:
+                # An entry whose TryExec is missing is an app that isn't installed: it doesn't load.
+                if (folder / app_id).is_file() and info_type.new_from_filename(str(folder / app_id)) is not None:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        return False
 
     def write(self, schema: str, key: str, kind: str, text: str) -> bool:
         found = self.schema(schema)

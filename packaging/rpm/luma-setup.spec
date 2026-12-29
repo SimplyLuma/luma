@@ -2,7 +2,7 @@
 
 Name:           luma-setup
 Version:        0.2.0
-Release:        1.luma.13%{?dist}
+Release:        1.luma.16%{?dist}
 Summary:        Set up this Luma: language, network, your account and the device's name
 License:        Apache-2.0
 URL:            https://projectluma.org/setup
@@ -28,7 +28,7 @@ Requires:       gnome-session
 Requires:       polkit
 # The system services Finish applies through, and what the pages read.
 Requires:       accountsservice
-# The Luma Connect sign-in QR code (connect.qr_modules).
+# The QR codes: Luma Connect's sign-in and the last page (connect.qr_modules).
 Requires:       qrencode-libs
 Requires:       systemd
 Requires:       shadow-utils

@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep Luma's records from every Flatpak before the desktop starts, if anything changed
+Documentation=https://simplyluma.com/apps
+Before=graphical-session-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-flatpak-guard-signin signin
+
+[Install]
+WantedBy=default.target
