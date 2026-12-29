@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def _library() -> Path | None:
-    """What tells the desktop that a program draws at the display's scale itself (patches/mutter/0076)."""
+    """What tells the desktop that a program draws at the display's scale itself (patches/mutter/0078)."""
     return next(iter(sorted(Path("/usr/lib64").glob("mutter-*/libluma-x11-scale.so"))), None)
 
 

@@ -29,6 +29,8 @@ class PackageReport:
     icon: str = "application-x-executable"
     #: A Windows installer that runs without its questions: where the maker's terms are.
     terms: str = ""
+    #: Only the file's own words say whose terms these are: it is another version than those that are known.
+    terms_claimed: bool = False
     #: The person wants the installer's own window all the same.
     choose: bool = False
     # The permission part of the install transaction (package_access.plan_for_report):

@@ -1,0 +1,13 @@
+A program that shows web pages needs Wine Gecko. Wine asks before it fetches it;
+the person has already said what they want by opening the program.
+
+--- a/dlls/appwiz.cpl/addons.c
++++ b/dlls/appwiz.cpl/addons.c
+@@ -735,6 +735,7 @@
+     case WM_INITDIALOG:
+         ShowWindow(GetDlgItem(hwnd, ID_DWL_PROGRESS), SW_HIDE);
+         install_dialog = hwnd;
++        PostMessageW(hwnd, WM_COMMAND, ID_DWL_INSTALL, 0);
+         return TRUE;
+ 
+     case WM_NOTIFY:

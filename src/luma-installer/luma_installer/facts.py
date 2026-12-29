@@ -310,9 +310,11 @@ def compatibility_report(path, kind, size, digest):
                                 else "None",
                    "Permissions": "Not declared — Windows programs do not say",
                    "Updates": "Not declared — the program may have its own updater"}
+        plan = known.plan(value)
         return PackageReport(path, kind, value.name or path.stem, "Windows program", size, digest,
                              "runtime-selected", destination="Applications", details=details,
                              version=value.version, publisher=value.publisher,
-                             icon=icons.preview(path, digest), terms=known.plan(value).terms)
+                             icon=icons.preview(path, digest), terms=plan.terms,
+                             terms_claimed=not plan.exact)
     except ImportError as error:
         raise InstallerError(f"The {kind.title()} runtime is not installed.") from error

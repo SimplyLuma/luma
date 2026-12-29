@@ -26,6 +26,9 @@
     "luma-wine": [
       "aarch64"
     ],
+    "luma-wine-mono": [
+      "aarch64"
+    ],
     "fex-emu-wine": [
       "aarch64"
     ],

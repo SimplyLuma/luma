@@ -243,6 +243,11 @@
         "aarch64": "715c043a84d22c162a8500661d0784efe045a011a503c117eb8c412da9e31c8a",
         "x86_64": "e9742370765b0c7b211f6a84a014cfdf16432aaf528ca66c1d0bd53a1e20ecbd"
       },
+      "pending": {
+        "expires": "2027-01-05",
+        "reason": "Opening one photo after another no longer stops the window; the installed app works as before; rebuild and reseal with its next release",
+        "source_sha256": "6430e2e63e481b21c77c4673efe963f3ab613d8bd810b5fcd852cb3698078a70"
+      },
       "source_sha256": "691fb3c537a8b0b4db61b6ada952932f5614da1a212a2054399c3cfbf9196dc5",
       "version": "0.1.5"
     },

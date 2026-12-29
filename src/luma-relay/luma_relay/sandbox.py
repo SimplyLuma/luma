@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 from pathlib import Path
 from typing import Any
 
-from . import dotnet
 from .errors import RelayError
-from . import base, display, fonts
+from . import base, display, fex, fonts, inside
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -49,7 +49,16 @@ def sandbox_command(
     notification_socket: str | None = None,
     notification_socket_host: Path | None = None,
     notifications_enabled: bool = True,
+    ours: Path | None = None,
+    held: list[int] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
+    """bwrap and what goes before a program.
+
+    The program's folder is shown with only its own parts writable, so it can't
+    put a link in their place. ``ours``: a folder of ours for it to read, at
+    /relay-run. ``held``: gets the descriptors of the shared folders, for
+    ``pass_fds``; to be closed by the caller. Without it nothing is shared.
+    """
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise RelayError("Windows programs cannot run on this device.", "runtime-missing")
@@ -80,9 +89,15 @@ def sandbox_command(
             "--dir", "/run",
             "--dir", "/run/user",
             "--dir", f"/run/user/{uid}",
-            "--bind", str(capsule), "/relay",
+            "--ro-bind", str(capsule), "/relay",
         )
     )
+    inside.check(capsule)
+    for name in inside.WRITABLE:
+        if (capsule / name).is_dir():
+            arguments.extend(("--bind", str(capsule / name), f"/relay/{name}"))
+    if ours is not None:
+        arguments.extend(("--ro-bind", str(ours), "/relay-run"))
     arguments.extend(base.mounts(capsule))
     arguments.extend(fonts.mounts())
     # Names on the network, printers and game controllers.
@@ -92,10 +107,6 @@ def sandbox_command(
     for path in ("/dev/input", *sorted(str(node) for node in Path("/dev").glob("video[0-9]*"))):
         if Path(path).exists():
             arguments.extend(("--dev-bind", path, path))
-    # Wine looks here for the parts it adds on demand; all programs read the same ones.
-    parts = dotnet.shared_folder()
-    if parts.is_dir():
-        arguments.extend(("--ro-bind", str(parts), "/relay/cache/wine"))
     bridge_bindings = relay_bridge_bindings(capsule)
     wine_root = wine_runtime_root()
     if wine_root is not None:
@@ -135,15 +146,21 @@ def sandbox_command(
 
     # Folders are where they really are, so a path the program shows means the
     # same everywhere. A folder comes before those inside it.
-    # Whatever was written down earlier: decided again at each start, for the folder it is now.
-    shared = {Path(str(grant.get("path", ""))).resolve(): grant for grant in grants or []
-              if base.may_share(Path(str(grant.get("path", ""))))}
-    for folder in sorted(shared, key=lambda path: len(path.parts)):
-        option = "--bind" if shared[folder].get("mode") == "read-write" else "--ro-bind"
-        arguments.extend((option, str(folder), str(folder)))
-        for name, is_folder in base.hidden_in(folder):
-            place = str(folder / name)
-            arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
+    if held is not None:
+        # Whatever was written down earlier: decided again at each start, for the folder it is now.
+        shared = {}
+        for grant in grants or []:
+            opened = base.open_shared(Path(str(grant.get("path", ""))))
+            if opened is not None:
+                held.append(opened[1])
+                shared[opened[0]] = grant, opened[1]
+        for folder in sorted(shared, key=lambda path: len(path.parts)):
+            grant, descriptor = shared[folder]
+            option = "--bind-fd" if grant.get("mode") == "read-write" else "--ro-bind-fd"
+            arguments.extend((option, str(descriptor), str(folder)))
+            for name, is_folder in base.hidden_in(descriptor):
+                place = str(folder / name)
+                arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
 
     # /home is a link to /var/home: files dropped or pasted from other windows name the short path.
     home = Path.home()
@@ -163,9 +180,15 @@ def sandbox_command(
         "WINEPREFIX": "/relay/prefix",
         "WINEARCH": "win64",
         "WINEDEBUG": "-all",
-        "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
+        # On ARM the part for web pages (Wine Gecko) isn't in the image, and
+        # Wine would fetch it by itself, in a window of its own.
+        "WINEDLLOVERRIDES": "winemenubuilder.exe=d" + ("" if platform.machine() == "x86_64" else ";appwiz.cpl=d"),
         "LUMA_RELAY_NOTIFICATIONS": "1" if notifications_enabled else "0",
     }
+    if fex.translated_processors():
+        # Smaller pieces are translated sooner: a .NET program opens in 4 s
+        # instead of 8, and a long calculation is as fast as before.
+        environment["FEX_MAXINST"] = "300"
     if notification_socket:
         environment["LUMA_RELAY_NOTIFY_SOCKET"] = notification_socket
     if xauthority is not None:

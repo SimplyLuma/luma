@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import base
+from . import base, inside
 
 PERSON = ".luma-person"
 #: Windows folder of a person: the name in user-dirs.dirs, the folder in a new home.
@@ -130,40 +130,40 @@ def link_folders(prefix: Path, folders: dict[str, Path]) -> None:
 
     A folder the program already keeps files in stays what it is.
     """
-    home = prefix / "drive_c/users" / person_name()
-    if not home.is_dir():
+    try:
+        home = inside.enter(prefix, f"drive_c/users/{person_name()}")
+    except FileNotFoundError:
         return
-    for name in FOLDERS:
-        path = home / name
-        target = folders.get(name)
-        if path.is_symlink():
-            if target is not None and path.readlink() == target:
-                continue
-            path.unlink()
-        elif path.is_dir():
-            if any(names for _folder, _folders, names in os.walk(path)):
-                continue
-            shutil.rmtree(path)  # Wine makes some, with empty folders inside
-        if target is not None:
-            path.symlink_to(target)
-        else:
-            path.mkdir(mode=0o700)
-    # The first thing in the list beside a file dialog, under the names the person knows.
-    favourites = home / "Favorites"
-    if favourites.is_dir() and not favourites.is_symlink():
-        wanted = {folder.name: folder for folder in folders.values()}
-        for path in favourites.iterdir():
-            if path.is_symlink() and path.readlink() != wanted.get(path.name):
-                path.unlink()
-        for name, folder in wanted.items():
-            if not os.path.lexists(favourites / name):
-                (favourites / name).symlink_to(folder)
+    with home:
+        for name in FOLDERS:
+            target = folders.get(name)
+            if home.link_target(name) is not None:
+                if target is not None and home.link_target(name) == str(target):
+                    continue
+                home.remove(name)
+            elif home.is_folder(name):
+                with home.sub(name) as own:
+                    if any(names for _folder, _folders, names, _descriptor in os.fwalk(".", dir_fd=own.descriptor)):
+                        continue
+                shutil.rmtree(name, dir_fd=home.descriptor)  # Wine makes some, with empty folders inside
+            if target is not None:
+                home.link(name, target)
+            else:
+                home.sub(name, make=True).close()
+        # The first thing in the list beside a file dialog, under the names the person knows.
+        if home.is_folder("Favorites"):
+            wanted = {folder.name: str(folder) for folder in folders.values()}
+            with home.sub("Favorites") as favourites:
+                for name in favourites.names():
+                    if favourites.link_target(name) not in (None, wanted.get(name)):
+                        favourites.remove(name)
+                for name, folder in wanted.items():
+                    if not favourites.mode(name):
+                        favourites.link(name, folder)
 
 
 def link_drives(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
     """A drive for every shared folder that is not one of the usual ones: those are in the person's home."""
-    drives = prefix / "dosdevices"
-    drives.mkdir(mode=0o700, parents=True, exist_ok=True)
     letters = iter("defghijklmnopqrstuvwxy")
     usual = {str(folder) for folder in person_folders().values()}
     wanted = {}
@@ -173,12 +173,14 @@ def link_drives(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
             letter = next(letters)
             grant["drive"] = f"{letter.upper()}:"
             wanted[letter] = grant["path"]
-    for letter in "defghijklmnopqrstuvwxy":
-        link = drives / f"{letter}:"
-        if link.is_symlink() and str(link.readlink()) != wanted.get(letter):
-            link.unlink()
-        if letter in wanted and not link.is_symlink():
-            link.symlink_to(wanted[letter])
+    with inside.enter(prefix.parent, f"{prefix.name}/dosdevices", make=True) as drives:
+        for letter in "defghijklmnopqrstuvwxy":
+            name = f"{letter}:"
+            target = drives.link_target(name)
+            if target is not None and target != wanted.get(letter):
+                drives.remove(name)
+            if letter in wanted and target != wanted[letter]:
+                drives.link(name, wanted[letter])
 
 
 def set_folders(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:

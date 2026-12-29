@@ -2,13 +2,14 @@
 import os
 import re
 import struct
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, commands, engine, fonts, icons, identify, msi, open as opening, package, prefix, registry,
+from luma_relay import (base, commands, engine, fonts, icons, identify, inside, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -201,11 +202,23 @@ class Reach(Files):
 
     def shared(self, manifest):
         """What the sandbox really shows of the computer, besides the system."""
+        held = []
         arguments, _environment = sandbox.sandbox_command(
-            self.folder / "capsule", ["x"], grants=manifest["grants"])
-        return arguments, [Path(arguments[at + 1]) for at, word in enumerate(arguments)
-                           if word == "--bind" and arguments[at + 1] == arguments[at + 2]
-                           and arguments[at + 1].startswith(str(self.home.parent.parent))]
+            self.folder / "capsule", ["x"], grants=manifest["grants"], held=held)
+        places = [self.really(int(arguments[at + 1])) for at, word in enumerate(arguments) if word == "--bind-fd"]
+        self.assertEqual([str(path) for path in places],
+                         [arguments[at + 2] for at, word in enumerate(arguments) if word == "--bind-fd"])
+        for descriptor in held:
+            os.close(descriptor)
+        return arguments, places
+
+    @staticmethod
+    def really(descriptor):
+        """Where an open folder is."""
+        if sys.platform == "linux":
+            return Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        import fcntl
+        return Path(fcntl.fcntl(descriptor, 50, bytes(1024)).split(b"\0", 1)[0].decode())  # F_GETPATH
 
     def safe(self, manifest):
         arguments, folders = self.shared(manifest)
@@ -304,9 +317,9 @@ class Commands(Files):
         found = commands.read_commands(path)
         self.assertEqual((found.name, found.console, found.suggested_action), ("start here.BAT", True, "open"))
         self.assertTrue(session._console_script(self.folder, str(path), found.name))
-        self.assertIn(b'@call "Z:', (self.folder / "run/console.cmd").read_bytes())
+        self.assertIn(b'@call "Z:', (self.folder / "console.cmd").read_bytes())
         session._console_script(self.folder, "/relay/payload/tool.exe", "tool")
-        self.assertNotIn(b"call", (self.folder / "run/console.cmd").read_bytes())
+        self.assertNotIn(b"call", (self.folder / "console.cmd").read_bytes())
         other = self.folder / "a.txt"; other.write_text("x")
         self.assertRaises(RelayError, commands.read_commands, other)
 
@@ -358,10 +371,11 @@ class IconFiles(Files):
         folder = self.folder / "prefix/drive_c/Ink"; folder.mkdir(parents=True)
         (folder / "ink.exe").write_bytes(program()); (folder / "inkscape.ico").write_bytes(ico)
         (folder / "other.ico").write_bytes(ico)
-        places = icons.places(self.folder / "prefix", "", folder / "ink.exe")
+        ink = inside.File(self.folder / "prefix", "drive_c/Ink/ink.exe")
+        places = icons.places(self.folder / "prefix", "", ink)
         self.assertEqual([path.name for path in places], ["ink.exe"])
         (folder / "ink.ico").write_bytes(ico)
-        places = icons.places(self.folder / "prefix", "C:\\Ink\\other.ico,0", folder / "ink.exe")
+        places = icons.places(self.folder / "prefix", "C:\\Ink\\other.ico,0", ink)
         self.assertEqual([path.name for path in places], ["other.ico", "ink.exe", "ink.ico"])
         self.assertEqual(identify.icon(places[0]), (32, picture))
 
@@ -387,11 +401,11 @@ class Versions(Files):
         path = self.folder / f"ink-{version}-setup.exe"; path.write_bytes(program(body=version.encode()))
         found = replace(package.inspect_windows_package(path, 1 << 20), suggested_action="install", name=name, publisher=publisher)
 
-        def run(_self, root, _command, *_more):
+        def run(_self, app_id, _command, *_more):
             for title, file in programs.items():
                 for place, content in (("Program Files/Ink/" + file, program(subsystem=3 if file == "cli.exe" else 2)),
                                        (self.MENU + title + ".lnk", shortcut("C:\\Program Files\\Ink\\" + file))):
-                    target = root / "prefix/drive_c" / place
+                    target = engine.capsule_root(app_id) / "prefix/drive_c" / place
                     target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(content)
             return 0
         with mock.patch.object(engine.WineEngine, "_run_installer", run):
@@ -406,9 +420,8 @@ class Versions(Files):
         launch = f"/usr/bin/luma-relay launch {app['app_id']}"
         self.assertEqual(self.launchers(), {"Ink": launch, "Ink Draw": launch + " --entry 1"})
         draw = session._entry(app, "1")
-        root = engine.capsule_root(app["app_id"])
-        session._write_start(root, draw, "entry1")
-        self.assertIn("draw.exe", (root / "run/start-entry1").read_text())
+        session._write_start(app["app_id"], draw, "entry1")
+        self.assertIn("draw.exe", (registry.state_root(app["app_id"]) / "run/start-entry1").read_text())
         with self.assertRaises(RelayError):
             session._entry(app, "7")
         self.relay.remove(app["app_id"])
@@ -432,7 +445,7 @@ class Versions(Files):
 
     def test_not_while_the_old_version_is_open(self):
         old = self.install("1", {"Ink": "ink.exe"})
-        lock = session._claim(engine.capsule_root(old["app_id"]))
+        lock = session._claim(old["app_id"])
         with self.assertRaisesRegex(RelayError, "Ink is open"):
             self.install("2", {"Ink": "ink.exe"})
         lock.close()
@@ -526,14 +539,16 @@ class Installed(Files):
             self.found()
 
     def test_a_second_start_goes_to_the_first(self):
-        lock = session._claim(self.folder)
-        reader = os.open(self.folder / "run/again", os.O_RDONLY | os.O_NONBLOCK)
-        self.assertIsNone(session._claim(self.folder))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.folder)}))
+        name = "tool-123456789abc"
+        lock = session._claim(name)
+        reader = os.open(registry.state_root(name) / "run/again", os.O_RDONLY | os.O_NONBLOCK)
+        self.assertIsNone(session._claim(name))
         self.assertEqual(os.read(reader, 9), b"main\n")
-        self.assertIsNone(session._claim(self.folder, "entry2"), "another program of the same application")
+        self.assertIsNone(session._claim(name, "entry2"), "another program of the same application")
         self.assertEqual(os.read(reader, 9), b"entry2\n")
         os.close(reader); lock.close()
-        session._claim(self.folder).close()
+        session._claim(name).close()
 
 
 class Fonts(Files):
@@ -594,8 +609,9 @@ class Base(Files):
         (own / "a.dll").write_bytes(builtin + b"old"); (own / "msvcp140.dll").write_bytes(b"brought along")
         with mock.patch.object(base, "wine_runtime_root", return_value=self.folder / "wine"), \
                 mock.patch.object(base, "WINE_DATA", self.folder / "none"):
-            base._link_unchanged(own, "system32", builtin=True)
-            base._link_all(own, "system32")
+            with inside.enter(self.folder, "system32") as folder:
+                base._link_unchanged(folder, "system32", builtin=True)
+                base._link_all(folder, "system32")
         self.assertEqual(os.readlink(own / "a.dll"), str(tree / "a.dll"))
         self.assertEqual((own / "msvcp140.dll").read_bytes(), b"brought along")
 
@@ -613,6 +629,18 @@ class Base(Files):
             (root / "prefix/.update-timestamp").write_text("1234\n")
             self.assertFalse(base.outdated(root))
             base.update(root); settle.assert_called_once()
+
+    def test_side_by_side_links_of_another_wine_are_replaced(self):
+        new = self.folder / "base/new/prefix/drive_c/windows/winsxs/arm64_msxml3"
+        prefix_ = self.folder / "app/prefix"
+        old = prefix_ / "drive_c/windows/winsxs/arm64_msxml3"
+        new.mkdir(parents=True); old.mkdir(parents=True)
+        (new / "msxml3.dll").symlink_to("/usr/new"); (old / "msxml3.dll").symlink_to("/usr/old")
+        (prefix_ / "system.reg").write_text(""); (prefix_ / ".luma-base").write_text("old\n")
+        with mock.patch.object(base, "ensure", return_value=self.folder / "base/new"), \
+                mock.patch.object(base, "wine_runtime_root", return_value=None):
+            base.refresh(self.folder / "app")
+        self.assertEqual(os.readlink(old / "msxml3.dll"), "/usr/new")
 
     def test_registry_values(self):
         text = '[Control Panel\\\\Desktop] 1\n#time=1\n"FontSmoothing"="0"\n\n[Other] 1\n'

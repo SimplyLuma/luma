@@ -60,9 +60,8 @@ def make(destination: Path | None = None) -> bool:
         home.mkdir()
         copied = base._registered()
         base._short_inf(work / "wine.inf", stamp, copied)
-        for folder in base.SYSTEM_FOLDERS:
-            if base._sources(folder):
-                base._link_all(windows / folder, folder, leave=copied)
+        for folder, own in base._system_folders(work, make=True):
+            base._link_all(own, folder, leave=copied)
         wine = _wine_beside(work / "wine.inf", work / "wine")
         result = subprocess.run(
             ["/bin/sh", "-c", '"$0" cmd.exe /c exit; status=$?; /usr/bin/wineserver -w; exit $status', str(wine)],
@@ -72,10 +71,9 @@ def make(destination: Path | None = None) -> bool:
             check=False, capture_output=True, text=True, timeout=600)
         if result.returncode or not (prefix / "system.reg").is_file():
             raise RelayError(f"The Windows environment could not be made. {result.stderr[-400:]}".strip())
-        for folder in base.SYSTEM_FOLDERS:
-            if base._sources(folder):
-                base._link_unchanged(windows / folder, folder)
-                base._link_all(windows / folder, folder)
+        for folder, own in base._system_folders(work):
+            base._link_unchanged(own, folder)
+            base._link_all(own, folder)
         base.link_copies(windows)
         # Links into this home folder become plain ones; each person's own are made later.
         for path in (prefix / "drive_c/users").rglob("*"):

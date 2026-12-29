@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import re
 import struct
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+from . import inside
 
 LINK_MAGIC = b"L\0\0\0\x01\x14\x02\0\0\0\0\0\xc0\0\0\0\0\0\0F"
 NOT_THE_PROGRAM = re.compile(
@@ -12,10 +14,11 @@ NOT_THE_PROGRAM = re.compile(
     r"license|website|web site|home ?page|support|reset|repair|modify|changelog|what'?s new)\b", re.I)
 
 
-def read_link(path: Path) -> dict[str, str] | None:
+def read_link(path: Path | inside.File) -> dict[str, str] | None:
     """Target, arguments and icon of a Windows shortcut (MS-SHLLINK), or None."""
     try:
-        data = path.read_bytes()[:65536]
+        with path.open("rb") as stream:
+            data = stream.read(65536)
         if data[:20] != LINK_MAGIC:
             return None
         flags = struct.unpack_from("<I", data, 20)[0]
@@ -53,38 +56,50 @@ def read_link(path: Path) -> dict[str, str] | None:
         return None
 
 
-def host_path(prefix: Path, windows: str) -> Path | None:
-    """The file behind C:\\...; Windows does not care about upper and lower case."""
-    if not windows.lower().startswith("c:\\"):
+def place(prefix: Path, windows: str) -> PurePosixPath | None:
+    """Where C:\\... is below ``prefix``; Windows does not care about upper and lower case."""
+    if not windows.lower().startswith("c:\\") or not inside.one_line(windows):
         return None
-    path = prefix / "drive_c"
-    for part in windows[3:].split("\\"):
-        if not part or part in {".", ".."}:
-            return None
-        candidate = path / part
-        if not candidate.exists():
-            try:
-                candidate = next(item for item in path.iterdir() if item.name.lower() == part.lower())
-            except (OSError, StopIteration):
-                return None
-        path = candidate
-    return path
+    found = PurePosixPath("drive_c")
+    parts = windows[3:].split("\\")
+    if any(not part or part in {".", ".."} or "/" in part for part in parts):
+        return None
+    try:
+        for part in parts:
+            with inside.enter(prefix, found) as folder:
+                if not folder.mode(part):
+                    part = next(name for name in folder.names() if name.lower() == part.lower())
+            found /= part
+    except (OSError, StopIteration):
+        return None
+    return found
+
+
+def host_path(prefix: Path, windows: str) -> Path | None:
+    """The file behind C:\\..., for its name and place; to read it use ``inside``."""
+    found = place(prefix, windows)
+    return prefix / found if found else None
+
+
+def people(prefix: Path) -> list[str]:
+    try:
+        with inside.enter(prefix, "drive_c/users") as folder:
+            return sorted(folder.names())
+    except OSError:
+        return []
 
 
 def start_menu_programs(prefix: Path) -> list[dict[str, Any]]:
     """Programs with a Start menu or desktop entry, the likeliest first."""
-    drive = prefix / "drive_c"
-    menus = [drive / "ProgramData/Microsoft/Windows/Start Menu"]
-    menus += sorted(drive.glob("users/*/AppData/Roaming/Microsoft/Windows/Start Menu"))
-    menus.append(drive / "users/Public/Desktop")
+    menus = ["drive_c/ProgramData/Microsoft/Windows/Start Menu"]
+    menus += [f"drive_c/users/{name}/AppData/Roaming/Microsoft/Windows/Start Menu" for name in people(prefix)]
+    menus.append("drive_c/users/Public/Desktop")
     found: dict[str, dict[str, Any]] = {}
     for menu in menus:
-        if not menu.is_dir():
-            continue
-        for path in sorted(menu.rglob("*"), key=lambda item: (len(item.parts), item.name.lower())):
-            if path.suffix.lower() != ".lnk" or NOT_THE_PROGRAM.search(path.stem):
+        for path in sorted(inside.files(prefix, menu, ".lnk"), key=lambda item: (len(item.parts), item.name.lower())):
+            if NOT_THE_PROGRAM.search(path.stem):
                 continue
-            link = read_link(path)
+            link = read_link(inside.File(prefix, path))
             if link is None or not link["target"].lower().endswith(".exe"):
                 continue
             program = host_path(prefix, link["target"])

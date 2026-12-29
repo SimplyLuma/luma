@@ -97,4 +97,34 @@ class RecentTests(unittest.TestCase):
             self.assertFalse((root/'recents.json.before-lumaui').exists())
             self.assertEqual(list(root.glob('.recents-backup-*')),[])
 
+
+    def test_background_writes_in_order_and_ends_with_the_last(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)/'v';r=Recents(root,root/'cache',background=True)
+            for n in range(20):r.record(f'/photo-{n}.jpg',size=n);r.remember_position(f'/photo-{n}.jpg',page=n)
+            r._writer.shutdown(wait=True)
+            kept=Recents(root,root/'cache').entries
+            self.assertEqual([(e.path,e.page) for e in kept],[(f'/photo-{n}.jpg',n) for n in reversed(range(20))])
+
+    def test_drawing_the_list_asks_no_file(self):
+        """A file may be on another device: every look takes a moment, and rows are drawn many times."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)/'v';here=Path(folder)/'here.jpg';here.write_bytes(b'x')
+            r=Recents(root,root/'cache',background=True);r.record(str(here),size=1);r.record(str(here)+'.gone',size=1)
+            r.record('/away.jpg',size=1)
+            real=os.stat;asked=[]
+            def stat(path,*a,**k):
+                asked.append(str(path))
+                if str(path)=='/away.jpg':raise OSError(113,'No route to host')
+                return real(path,*a,**k)
+            with mock.patch.object(os,'stat',stat):
+                self.assertTrue(all(r.there(e) for e in r.entries))
+                for e in r.entries:r.cached_thumbnail(e.path)
+                self.assertFalse([p for p in asked if 'cache' not in p])
+                import threading;done=threading.Event();r.look_again(done.set)
+                self.assertTrue(done.wait(5))
+            self.assertEqual([r.there(e) for e in r.entries],[True,False,True],'a device that is off says nothing about its files')
+            r._writer.shutdown(wait=True)
+
 if __name__=='__main__':unittest.main()

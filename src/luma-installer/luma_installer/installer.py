@@ -410,7 +410,9 @@ class InstallerWindow(AppWindow):
                 # Installed without its own questions: say what the person agrees to, and leave them the questions.
                 escape, maker = GLib.markup_escape_text, self.report.publisher or 'its maker'
                 before = 'By installing you accept the '
-                self.card.set_phase('ready', verb, f'{before}<a href="{escape(self.report.terms)}">terms of {escape(maker)}'
+                if self.report.terms_claimed and self.report.publisher:
+                    before = f'This file says it is from {maker}. {before}'
+                self.card.set_phase('ready', verb, f'{escape(before)}<a href="{escape(self.report.terms)}">terms of {escape(maker)}'
                                     f'</a>.\n<a href="{CHOOSE}">Choose options</a>', links=True,
                                     phone_text=f'{before}terms of {maker}.')
             else:

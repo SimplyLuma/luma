@@ -135,6 +135,7 @@ rebuild inputs after Fedora's rolling repositories retire those versions.
 - **Phosh / Phoc** — [Phosh upstream](https://gitlab.gnome.org/World/Phosh/phosh); [Phoc upstream](https://gitlab.gnome.org/World/Phosh/phoc). Recorded revision: `0254669ff329754471a468d2674341d4871a92b3`. License: GPL-3.0-or-later.
 - **Plymouth** — [upstream](https://gitlab.freedesktop.org/plymouth/plymouth). Recorded revision: See linked source and build recipe. License: Apache-2.0, GPL-2.0-or-later.
 - **Wine** — [Wine 11.0](https://www.winehq.org/news/2026011301). Recorded revision: See linked source and build recipe. License: LGPL-2.1-or-later.
+- **Wine for ARM, FEX and Wine Mono** — [Wine 12.0-rc3](https://dl.winehq.org/wine/source/12.0/); [FEX 2612.1](https://github.com/FEX-Emu/FEX); [Wine Mono 11.3.0](https://gitlab.winehq.org/mono/wine-mono). Recorded revision: `patches/luma-wine/sources.txt`. License: LGPL-2.1-or-later; MIT; GPL-2.0-or-later, LGPL-2.1-only, MIT and MS-PL.
 - **DXVK** — [upstream](https://github.com/doitsujin/dxvk). Recorded revision: See linked source and build recipe. License: MIT.
 - **Winetricks** — [upstream](https://github.com/Winetricks/winetricks). Recorded revision: See linked source and build recipe. License: LGPL-2.1-or-later.
 - **Bubblewrap** — [upstream](https://github.com/containers/bubblewrap). Recorded revision: See linked source and build recipe. License: LGPL-2.0-or-later.

@@ -183,7 +183,7 @@ class StartMenu(unittest.TestCase):
             (menu / "Gone.lnk").write_bytes(link("C:\\Program Files\\Paint\\gone.exe"))
             (menu / "Broken.lnk").write_bytes(b"L\0\0\0")
             self.assertEqual(start_menu_programs(root), [{
-                "name": "Paint", "executable": "C:\\Program Files\\PAINT\\paint.exe", "arguments": '-n "a b"'}])
+                "name": "Paint", "executable": "C:\\Program Files\\PAINT\\paint.exe", "arguments": '-n "a b"', "icon": ""}])
             self.assertIsNone(read_link(menu / "Broken.lnk"))
         self.assertEqual(split_arguments('-n "a b" /x:"c d"'), ["-n", "a b", "/x:c d"])
 

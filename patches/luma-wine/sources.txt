@@ -10,3 +10,5 @@ aa68d77ef88475db710bf647017f5ccb13ceec6f55f3defa37e995b043eb990b unordered_dense
 34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162 xxhash.tar.gz https://github.com/Cyan4973/xxHash/archive/e626a72bc2321cd320e953a0ccf1584cad60f363.tar.gz
 2c168a83fc9f67c5abec287fde50d2b016757f159db8bf46aac138126d504edc zydis.tar.gz https://github.com/zyantific/zydis/archive/9bfadd6a55fc92dbd37fa3ba089bf8b36622df4f.tar.gz
 4741e8d302e6f700a23e05f2271424bee9f701488376a552021c0c8b5cab993e tracy.tar.gz https://github.com/wolfpld/tracy/archive/650c98ece70da9e155e7ba1c2b3ee16004aae118.tar.gz
+68e6b500890270517d226abbc3610135de1600ddde29f44c9b68cca5e2a17f60 cpp-optparse.tar.gz https://github.com/Sonicadvance1/cpp-optparse/archive/9f94388a339fcbb0bc95c17768eb786c85988f6e.tar.gz
+54a1b0111c3fe4b785eae688af94d27e64995707ad648b6fee8000381b80d298 wine-mono-11.3.0-x86.tar.xz https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.tar.xz

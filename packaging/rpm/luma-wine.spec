@@ -4,6 +4,8 @@
 # two libraries of fex-emu-wine. patches/luma-wine/README.md has the reasons.
 
 %global srcver 12.0-rc3
+# WINE_MONO_VERSION in dlls/mscoree/mscoree_private.h
+%global monover 11.3.0
 # The tree of Fedora's x86_64 package, so config/desktop/selinux/luma_wine.cil
 # and luma-relay find it in the same place.
 %global winelib %{_libdir}/wine-wow64
@@ -29,11 +31,16 @@ ExclusiveArch:  aarch64
 
 Source0:        https://dl.winehq.org/wine/source/12.0/wine-%{srcver}.tar.xz
 Source1:        make-template.py
+# The same file luma-relay builds for x86_64.
+Source2:        luma-start.c
+Source3:        https://dl.winehq.org/wine/wine-mono/%{monover}/wine-mono-%{monover}-x86.tar.xz
 
 Patch1:         0001-luma-relay-native-notifications.patch
 Patch2:         0002-arm64ec-fex-support.patch
 Patch3:         0003-ntdll-load-the-translator-before-the-first-translated-call.patch
 Patch4:         0004-ntdll-bounds-check-RtlIsEcCode.patch
+Patch5:         0005-winegcc-pack-the-arm-libraries.patch
+Patch6:         0006-appwiz-fetch-the-web-part-without-asking.patch
 
 BuildRequires:  autoconf
 BuildRequires:  bison
@@ -44,6 +51,7 @@ BuildRequires:  lld
 BuildRequires:  llvm
 BuildRequires:  make
 BuildRequires:  python3
+BuildRequires:  systemd-rpm-macros
 BuildRequires:  fex-emu-wine
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  cups-devel
@@ -115,6 +123,19 @@ only their own code translated. No binfmt rule, no menu entries: Luma Relay
 opens programs and keeps each in its own environment, which it copies from the
 prepared one in this package.
 
+%package mono
+Summary:        .NET Framework programs in Wine
+# As Fedora's wine-mono, which exists for x86_64 only.
+License:        GPL-2.0-or-later AND LGPL-2.1-only AND MIT AND BSD-4-Clause-UC AND MS-PL AND MPL-1.1
+URL:            https://gitlab.winehq.org/mono/wine-mono
+BuildArch:      noarch
+Requires:       luma-wine
+Provides:       bundled(wine-mono) = %{monover}
+
+%description mono
+Wine's own .NET Framework, in place for every program that is written in it.
+The release of the Wine project, unpacked.
+
 %prep
 %autosetup -p1 -n wine-%{srcver}
 
@@ -124,6 +145,8 @@ prepared one in this package.
 export CFLAGS="-O2 -pipe -fno-omit-frame-pointer"
 export CROSSCFLAGS="-O2 -pipe"
 export LDFLAGS=""
+# No symbol tables: a quarter of the size.
+export CROSSLDFLAGS="-s"
 unset CXXFLAGS
 autoreconf -f
 %{_configure} \
@@ -137,6 +160,11 @@ autoreconf -f
   --without-capi --without-ffmpeg --without-gphoto --without-opencl \
   --without-oss --without-pcap --without-sane --without-usb
 %make_build
+# Starts a program as an ordinary user instead of as an administrator.
+clang --target=aarch64-windows -Os -Wall -Werror -DUNICODE -fuse-ld=lld -nostdlib \
+  -fshort-wchar -Iinclude/msvcrt -Iinclude %{SOURCE2} -o luma-start.exe \
+  -Wl,/entry:start -Wl,/subsystem:windows \
+  dlls/kernel32/aarch64-windows/libkernel32.a dlls/advapi32/aarch64-windows/libadvapi32.a
 
 %install
 %make_build install-lib DESTDIR=%{buildroot} LDCONFIG=/bin/true UPDATE_DESKTOP_DATABASE=/bin/true
@@ -148,11 +176,21 @@ rm -rf %{buildroot}%{_datadir}/applications %{buildroot}%{_mandir}
 # Import libraries and 16-bit helpers nobody can run on ARM.
 find %{buildroot}%{winelib} -name '*.a' -delete
 
+install -D -m 0644 luma-start.exe %{buildroot}%{_datadir}/luma-relay/windows/luma-start-arm64.exe
+
+# Fedora's ntsync-autoload comes with its x86_64 Wine. A kernel without it is fine.
+install -d %{buildroot}%{_modulesloaddir}
+echo ntsync >%{buildroot}%{_modulesloaddir}/luma-wine-ntsync.conf
+
+install -d %{buildroot}%{_datadir}/wine/mono
+tar -xf %{SOURCE3} -C %{buildroot}%{_datadir}/wine/mono --no-same-owner
+
 # The environment every program starts from.
 python3 -I %{SOURCE1} %{buildroot} %{template} %{winelib}/wine
 
 %check
 test -s %{buildroot}%{template}/system.reg
+grep -qF 'WINE_MONO_VERSION "%{monover}"' dlls/mscoree/mscoree_private.h
 test -f %{buildroot}%{winelib}/wine/aarch64-windows/luma_relay.dll
 test -f %{buildroot}%{winelib}/wine/i386-windows/luma_relay.dll
 test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
@@ -164,9 +202,16 @@ test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
 %{_bindir}/wineserver
 %{_bindir}/wineboot
 %{winelib}/
+%{_modulesloaddir}/luma-wine-ntsync.conf
 %{_datadir}/wine/
+%exclude %{_datadir}/wine/mono
 %dir %{_datadir}/luma-relay
+%dir %{_datadir}/luma-relay/windows
+%{_datadir}/luma-relay/windows/luma-start-arm64.exe
 %{template}/
+
+%files mono
+%{_datadir}/wine/mono/
 
 %changelog
 * Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 12.0~rc3-1.luma.1

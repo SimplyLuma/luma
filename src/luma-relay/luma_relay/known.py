@@ -122,6 +122,8 @@ class Plan:
     """How a file is installed: ``quiet`` switches when it can go without questions, and the terms to name."""
     quiet: tuple[str, ...] = ()
     terms: str = ""
+    #: The file itself is known. Otherwise it only says it is this program, by this maker.
+    exact: bool = False
 
 
 def plan(package: Any) -> Plan:
@@ -135,7 +137,7 @@ def plan(package: Any) -> Plan:
     if found is None or not found.terms:
         return Plan()
     quiet = quiet_arguments(package.maker, found) if found.exact else QUIET.get(package.maker, ())
-    return Plan(quiet, found.terms) if quiet else Plan()
+    return Plan(quiet, found.terms, found.exact) if quiet else Plan()
 
 
 def quiet_arguments(kind: str, known: Known | None = None) -> tuple[str, ...]:

@@ -81,7 +81,7 @@
       ],
       "paths": [
         "patches/luma-wine/",
-        "patches/wine/0001-luma-relay-native-notifications.patch",
+        "src/luma-relay/windows/",
         "packaging/rpm/luma-wine.spec",
         "packaging/rpm/fex-emu-wine.spec"
       ]
