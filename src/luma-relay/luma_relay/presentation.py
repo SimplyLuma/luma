@@ -6,6 +6,7 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from . import inside, registry
 from .registry import capsule_root, read_manifest
 from .sandbox import sandbox_command
 from .errors import RelayError
@@ -28,14 +29,9 @@ def bounded_size(root: Path, limit: int = 50000, seconds: float = .4) -> int | N
     except OSError: return None
 
 
-def read_bounded(path: Path, limit: int = 8 * 1024 * 1024) -> str:
+def read_bounded(prefix: Path, name: str, limit: int = 8 * 1024 * 1024) -> str:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > limit: return ''
-            raw = stream.read(limit + 1)
-            return raw.decode('utf-8', errors='replace') if len(raw) <= limit else ''
+        return inside.read(prefix, name, limit).decode('utf-8', errors='replace')
     except OSError: return ''
 
 
@@ -52,14 +48,14 @@ def registry_values(text: str, section: str) -> dict[str, str]:
 
 def installed_components(prefix: Path) -> set[str]:
     # Winetricks itself writes this log after a completed verb.
-    return {line.strip() for line in read_bounded(prefix / 'winetricks.log', 1024*1024).splitlines()
+    return {line.strip() for line in read_bounded(prefix, 'winetricks.log', 1024*1024).splitlines()
             if re.fullmatch('[a-zA-Z0-9_-]{1,80}', line.strip())}
 
 
 def capsule_facts(app_id: str) -> dict:
     manifest = read_manifest(app_id)
     prefix = capsule_root(app_id) / 'prefix'
-    user = read_bounded(prefix / 'user.reg')
+    user = read_bounded(prefix, 'user.reg')
     wine = registry_values(user, r'Software\Wine')
     desktop = registry_values(user, r'Control Panel\Desktop')
     overrides = registry_values(user, r'Software\Wine\DllOverrides')
@@ -77,10 +73,13 @@ def apply_registry_setting(app_id: str, kind: str, value: str) -> None:
         if value not in {'96','120','144','192'}: raise RelayError('Unsupported display scale.')
         path, field, typ, data = r'HKCU\Control Panel\Desktop', 'LogPixels', 'REG_DWORD', value
     else: raise RelayError('Unsupported runtime setting.')
-    command, environment = sandbox_command(capsule_root(app_id),
-        ['/usr/bin/wine','reg','add',path,'/v',field,'/t',typ,'/d',data,'/f'], network=False)
+    lock = registry.lock(app_id)
+    if lock is None: raise RelayError('Close the app first, then try again.')
     try:
-        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
+        with lock:
+            command, environment = sandbox_command(capsule_root(app_id),
+                ['/usr/bin/wine','reg','add',path,'/v',field,'/t',typ,'/d',data,'/f'], network=False)
+            result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as error:
         raise RelayError('The application settings could not be updated. Close the app and try again.') from error
     if result.returncode: raise RelayError('Wine could not apply this setting. Close the app and try again.')

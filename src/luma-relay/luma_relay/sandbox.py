@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import RelayError
-from . import base, fex, fonts
+from . import base, fex, fonts, inside
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -44,7 +44,16 @@ def sandbox_command(
     notification_socket: str | None = None,
     notification_socket_host: Path | None = None,
     notifications_enabled: bool = True,
+    ours: Path | None = None,
+    held: list[int] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
+    """bwrap and what goes before a program.
+
+    The program's folder is shown with only its own parts writable, so it can't
+    put a link in their place. ``ours``: a folder of ours for it to read, at
+    /relay-run. ``held``: gets the descriptors of the shared folders, for
+    ``pass_fds``; to be closed by the caller. Without it nothing is shared.
+    """
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise RelayError("Relay's application sandbox is not installed.")
@@ -75,9 +84,15 @@ def sandbox_command(
             "--dir", "/run",
             "--dir", "/run/user",
             "--dir", f"/run/user/{uid}",
-            "--bind", str(capsule), "/relay",
+            "--ro-bind", str(capsule), "/relay",
         )
     )
+    inside.check(capsule)
+    for name in inside.WRITABLE:
+        if (capsule / name).is_dir():
+            arguments.extend(("--bind", str(capsule / name), f"/relay/{name}"))
+    if ours is not None:
+        arguments.extend(("--ro-bind", str(ours), "/relay-run"))
     arguments.extend(base.mounts(capsule))
     arguments.extend(fonts.mounts())
     bridge_bindings = relay_bridge_bindings(capsule)
@@ -116,20 +131,20 @@ def sandbox_command(
         arguments.extend(("--dir", "/source"))
         arguments.extend(("--ro-bind", str(source.absolute()), "/source/input"))
 
-    if grants:
+    if grants and held is not None:
         arguments.extend(("--dir", "/shared"))
-    for index, grant in enumerate(grants or [], start=1):
-        host_path = Path(str(grant.get("path", ""))).expanduser().absolute()
-        # Whatever was written down earlier: decided again at each start, for the folder it is now.
-        if not base.may_share(host_path):
-            continue
-        host_path = host_path.resolve()
-        option = "--bind" if grant.get("mode") == "read-write" else "--ro-bind"
-        arguments.extend(("--dir", f"/shared/{index}"))
-        arguments.extend((option, str(host_path), f"/shared/{index}"))
-        for name, is_folder in base.hidden_in(host_path):
-            place = f"/shared/{index}/{name}"
-            arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
+        for index, grant in enumerate(grants, start=1):
+            # Whatever was written down earlier: decided again at each start, for the folder it is now.
+            folder = base.open_shared(Path(str(grant.get("path", ""))))
+            if folder is None:
+                continue
+            held.append(folder)
+            option = "--bind-fd" if grant.get("mode") == "read-write" else "--ro-bind-fd"
+            arguments.extend(("--dir", f"/shared/{index}"))
+            arguments.extend((option, str(folder), f"/shared/{index}"))
+            for name, is_folder in base.hidden_in(folder):
+                place = f"/shared/{index}/{name}"
+                arguments.extend(("--tmpfs", place) if is_folder else ("--ro-bind", "/dev/null", place))
 
     translated = fex.available()
     if translated:

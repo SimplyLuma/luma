@@ -6,9 +6,9 @@ Settings is there the next time it opens.
 from __future__ import annotations
 
 import math
-import os
 from pathlib import Path
 
+from . import inside
 from .fonts import SUBSTITUTES
 from .prefix_registry import set_values
 
@@ -36,21 +36,22 @@ def _desktop() -> tuple[bool, float]:
     return dark, scale
 
 
-def _write(path: Path, changes: list[tuple[str, dict[str, str]]]) -> None:
-    old = text = path.read_text(encoding="utf-8", errors="surrogateescape")
+LARGEST_REGISTRY = 256 * 1024 * 1024
+
+
+def _write(prefix: Path, name: str, changes: list[tuple[str, dict[str, str]]]) -> None:
+    old = text = inside.read(prefix, name, LARGEST_REGISTRY).decode("utf-8", "surrogateescape")
     for section, values in changes:
         text = set_values(text, section, values)
     if text != old:
-        temporary = path.with_name(f".{path.name}.luma")
-        temporary.write_text(text, encoding="utf-8", errors="surrogateescape")
-        os.replace(temporary, path)
+        inside.write(prefix, name, text.encode("utf-8", "surrogateescape"))
 
 
 def apply(prefix: Path) -> None:
     dark, scale = _desktop()
     light = f"dword:{0 if dark else 1:08x}"
     try:
-        _write(prefix / "user.reg", [
+        _write(prefix, "user.reg", [
             (r"Control Panel\Desktop", {
                 "FontSmoothing": '"2"', "FontSmoothingType": "dword:00000001",
                 "FontSmoothingGamma": "dword:00000578", "FontSmoothingOrientation": "dword:00000001",
@@ -61,7 +62,7 @@ def apply(prefix: Path) -> None:
             (r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
              {"AppsUseLightTheme": light, "SystemUsesLightTheme": light}),
         ])
-        _write(prefix / "system.reg", [
+        _write(prefix, "system.reg", [
             (r"Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
              {name: f'"{font}"' for name, font in SUBSTITUTES.items()}),
         ])

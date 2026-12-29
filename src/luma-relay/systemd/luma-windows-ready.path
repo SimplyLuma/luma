@@ -9,3 +9,4 @@ PathExistsGlob=%h/Downloads/*.[eE][xX][eE]
 PathExistsGlob=%h/Downloads/*.[mM][sS][iI]
 # Programs that are there already follow an update of Wine before they are opened.
 PathExistsGlob=%h/.local/share/luma-relay/windows/apps/*/manifest.json
+PathExistsGlob=%h/.local/share/luma-relay/windows/state/*/manifest.json

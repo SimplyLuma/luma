@@ -89,7 +89,7 @@ class RegistryTests(unittest.TestCase):
                 payload = read_manifest("sample-app-12345678")
                 self.assertEqual(payload["name"], "Sample")
                 self.assertEqual(len(list_manifests()), 1)
-                mode = (Path(temporary) / "luma-relay/windows/apps/sample-app-12345678/manifest.json").stat().st_mode
+                mode = (Path(temporary) / "luma-relay/windows/state/sample-app-12345678/manifest.json").stat().st_mode
                 self.assertEqual(mode & 0o777, 0o600)
 
     def test_folder_grant_can_be_revoked(self) -> None:

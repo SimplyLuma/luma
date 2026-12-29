@@ -24,10 +24,12 @@ class RemovalTests(unittest.TestCase):
              patch('luma_relay.engine.capsule_root', return_value=root), \
              patch('luma_relay.engine.windows_apps_root', return_value=apps), \
              patch('luma_relay.engine.applications_directory', return_value=desktop), \
+             patch('luma_relay.engine.forget') as forget, \
              patch.object(engine, '_run', side_effect=stop):
             engine.remove('example-app', keep_data=keep)
         self.assertFalse(root.exists())
         self.assertFalse(launcher.exists())
+        forget.assert_called_once_with('example-app')
         return base / 'retained/example-app'
 
     def test_retention_preserves_unknown_data_without_active_launcher(self):

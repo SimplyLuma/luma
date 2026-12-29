@@ -13,7 +13,6 @@ environment starts as a small copy of it.
 from __future__ import annotations
 
 import fcntl
-import filecmp
 import hashlib
 import os
 import re
@@ -23,10 +22,12 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable
+from typing import BinaryIO, Iterable, Iterator
 
+from . import inside
 from .config import relay_root
 from .errors import RelayError
+from .inside import Folder
 from .wine_integration import wine_runtime_root
 
 WINE_DATA = Path("/usr/share/wine")
@@ -47,6 +48,11 @@ _REGISTERED = tuple(name.encode("utf-16-le") for name in ("WINE_MANIFEST", "WINE
 BROUGHT_ALONG = re.compile(
     r"(msvc[pr]\d+|vcruntime\d+|concrt\d+|vccorlib\d+|vcomp\d+|mfc\d+|mfcm\d+|atl\d*|ucrtbase|api-ms-win-"
     r"|d3dx\d+|d3dcompiler_|xinput|xaudio2|x3daudio|xactengine|xapofx|msxml\d|gdiplus|openal32)[^/]*\.dll$", re.I)
+
+
+SYSTEM_PLACES = tuple(Path(place) for place in (
+    "/usr", "/etc", "/sys", "/proc", "/dev", "/run/user", "/relay", "/source"))
+SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
 
 
 def _wine_tree() -> Path | None:
@@ -90,13 +96,6 @@ def _sources(folder: str) -> list[Path]:
     return sources
 
 
-def _link(folder: Path, name: str, target: Path) -> None:
-    temporary = folder / f".{name}.luma-link"
-    temporary.unlink(missing_ok=True)
-    temporary.symlink_to(target)
-    os.replace(temporary, folder / name)
-
-
 def _extras(folder: str) -> list[Path]:
     """Fedora's Wine Mono looks for this library in the system folder and doesn't bring it."""
     maker = {"system32": "x86_64", "syswow64": "i686"}[folder]
@@ -104,10 +103,9 @@ def _extras(folder: str) -> list[Path]:
     return [library] if library.is_file() and _sources(folder) else []
 
 
-def _link_all(own: Path, folder: str, leave: Iterable[str] = ()) -> None:
+def _link_all(own: Folder, folder: str, leave: Iterable[str] = ()) -> None:
     """Link everything Wine has and this environment does not have itself."""
-    own.mkdir(mode=0o755, parents=True, exist_ok=True)
-    present = {entry.name for entry in os.scandir(own)} | set(leave)
+    present = set(own.names()) | set(leave)
     for source in _sources(folder):
         try:
             entries = list(os.scandir(source))
@@ -115,32 +113,55 @@ def _link_all(own: Path, folder: str, leave: Iterable[str] = ()) -> None:
             continue
         for entry in entries:
             if entry.name not in present and entry.is_file():
-                (own / entry.name).symlink_to(entry.path)
+                os.symlink(entry.path, entry.name, dir_fd=own.descriptor)
                 present.add(entry.name)
     for path in _extras(folder):
         if path.name not in present:
-            (own / path.name).symlink_to(path)
+            own.link(path.name, path)
 
 
-def _link_unchanged(own: Path, folder: str, *, builtin: bool = False) -> None:
+def _link_unchanged(own: Folder, folder: str, *, builtin: bool = False) -> None:
     """Turn copies of the system's files back into links.
 
     ``builtin``: also Wine's own files of another version, which must not stay.
     """
-    if own.is_symlink() or not own.is_dir():
-        return
-    for path in list(own.iterdir()):
-        if path.is_symlink() or not path.is_file():
+    for name in own.names():
+        if not own.is_file(name):
             continue
         for source in _sources(folder):
-            same = source / path.name
-            if same.is_file() and (filecmp.cmp(same, path, shallow=False) or (builtin and _is_builtin_copy(path))):
-                _link(own, path.name, same)
+            same = source / name
+            if same.is_file():
+                with own.open(name) as copy:
+                    unchanged = _same(same, copy) or (builtin and _is_builtin_copy(copy))
+                if unchanged:
+                    own.link(name, same)
                 break
 
 
+def _same(path: Path, copy: BinaryIO) -> bool:
+    if path.stat().st_size != os.fstat(copy.fileno()).st_size:
+        return False
+    with path.open("rb") as original:
+        while block := original.read(1024 * 1024):
+            if copy.read(len(block)) != block:
+                return False
+    return True
+
+
+def _system_folders(root: Path, *, make: bool = False) -> Iterator[tuple[str, Folder]]:
+    """The environment's own folders for Wine's libraries, those that this Wine fills."""
+    for folder in SYSTEM_FOLDERS:
+        if _sources(folder):
+            try:
+                own = inside.enter(root, f"prefix/drive_c/windows/{folder}", make=make)
+            except FileNotFoundError:
+                continue
+            with own:
+                yield folder, own
+
+
 def layered(root: Path) -> bool:
-    return (root / "prefix/.luma-base").is_file()
+    return inside.is_file(root, "prefix/.luma-base")
 
 
 def mounts(root: Path) -> list[str]:
@@ -242,10 +263,10 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
 
 def outdated(root: Path) -> bool:
     """Whether Wine would first bring this environment up to date, in a window of its own."""
-    if not (root / "prefix/system.reg").is_file():
+    if not inside.is_file(root, "prefix/system.reg"):
         return False
     try:
-        done = (root / "prefix/.update-timestamp").read_text(encoding="ascii").strip()
+        done = inside.read(root, "prefix/.update-timestamp", 64).decode("ascii").strip()
         return done != str(int((_bases() / version() / "wine.inf").stat().st_mtime))
     except (OSError, ValueError):
         return available()
@@ -254,9 +275,8 @@ def outdated(root: Path) -> bool:
 def update(root: Path) -> None:
     if layered(root) and outdated(root):
         _settle(root, _bases() / version() / "wine.inf")
-        for folder in SYSTEM_FOLDERS:  # it copies what it registers
-            if _sources(folder):
-                _link_unchanged(root / "prefix/drive_c/windows" / folder, folder, builtin=True)
+        for folder, own in _system_folders(root):  # it copies what it registers
+            _link_unchanged(own, folder, builtin=True)
 
 
 def _make(making: Path, stamp: str) -> None:
@@ -264,17 +284,14 @@ def _make(making: Path, stamp: str) -> None:
         (making / name).mkdir(mode=0o700)
     copied = _registered()
     _short_inf(making / "wine.inf", stamp, copied)
-    windows = making / "prefix/drive_c/windows"
-    for folder in SYSTEM_FOLDERS:
-        if _sources(folder):
-            _link_all(windows / folder, folder, leave=copied)
+    for folder, own in _system_folders(making, make=True):
+        _link_all(own, folder, leave=copied)
     result = _settle(making, making / "wine.inf")
     if result.returncode or not (making / "prefix/system.reg").is_file():
         raise RelayError(f"Windows support could not be prepared. {result.stderr[-400:]}".strip())
-    for folder in SYSTEM_FOLDERS:
-        _link_unchanged(windows / folder, folder)
-        if _sources(folder):
-            _link_all(windows / folder, folder)
+    for folder, own in _system_folders(making, make=True):
+        _link_unchanged(own, folder)
+        _link_all(own, folder)
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
     (making / "complete").write_text("", encoding="utf-8")
@@ -304,12 +321,22 @@ def hold() -> int | None:
     return descriptor
 
 
-def _is_builtin_copy(path: Path) -> bool:
-    try:
-        with path.open("rb") as stream:
-            return stream.read(96)[64:80] == BUILTIN
-    except OSError:
-        return False
+def _is_builtin_copy(stream: BinaryIO) -> bool:
+    stream.seek(0)
+    return stream.read(96)[64:80] == BUILTIN
+
+
+def _put(source: Path, target: Folder) -> None:
+    """Copy a folder of the base over one of an environment."""
+    for item in source.iterdir():
+        if item.is_symlink():
+            target.link(item.name, item.readlink())
+        elif item.is_dir():
+            with target.sub(item.name, make=True) as inner:
+                _put(item, inner)
+        else:
+            with item.open("rb") as stream:
+                target.write(item.name, stream, 0o644)
 
 
 def refresh(root: Path) -> None:
@@ -319,55 +346,46 @@ def refresh(root: Path) -> None:
     Only Wine's own files are replaced, never one a program brought.
     """
     base = ensure()
-    prefix = root / "prefix"
-    if base is None or not (prefix / "system.reg").is_file():
+    if base is None or not inside.is_file(root, "prefix/system.reg"):
         return
-    marker = prefix / ".luma-base"
-    if layered(root) and marker.read_text(encoding="utf-8").strip() == base.name:
-        return
-    for folder in SYSTEM_FOLDERS:
-        own = prefix / "drive_c/windows" / folder
-        if not _sources(folder) or own.is_symlink() or not own.is_dir():
-            continue
-        for path in list(own.iterdir()):
-            if path.is_symlink() and not path.exists():
-                path.unlink()
+    try:
+        if inside.read(root, "prefix/.luma-base", 64).decode("ascii", "replace").strip() == base.name:
+            return
+    except FileNotFoundError:
+        pass
+    for folder, own in _system_folders(root):
+        for name in own.names():
+            target = own.link_target(name)
+            if target is not None and target.startswith("/usr/") and not os.path.exists(target):
+                own.remove(name)
         _link_unchanged(own, folder, builtin=True)
         _link_all(own, folder)
     # Side-by-side libraries of the new Wine; those a program brought have other names.
-    for part in ("winsxs", "winsxs/manifests"):
-        source, target = base / "prefix/drive_c/windows" / part, prefix / "drive_c/windows" / part
-        if source.is_dir() and not target.is_symlink():
-            target.mkdir(parents=True, exist_ok=True)
-            for item in source.iterdir():
-                if item.name == "manifests":
-                    continue
-                if item.is_dir():
-                    shutil.copytree(item, target / item.name, dirs_exist_ok=True, symlinks=True)
-                else:
-                    shutil.copyfile(item, target / item.name)
-    marker.write_text(base.name + "\n", encoding="utf-8")
+    source = base / "prefix/drive_c/windows/winsxs"
+    if source.is_dir():
+        with inside.enter(root, "prefix/drive_c/windows/winsxs", make=True) as target:
+            _put(source, target)
+    inside.write(root, "prefix/.luma-base", f"{base.name}\n".encode())
 
 
 def open_for_installer(root: Path) -> None:
     """Real files where an installer may write; ``close_after_installer`` undoes it."""
     if not layered(root):
         return
-    for folder in SYSTEM_FOLDERS:
-        own = root / "prefix/drive_c/windows" / folder
-        if own.is_symlink() or not own.is_dir():
-            continue
-        for path in list(own.iterdir()):
-            if path.is_symlink() and BROUGHT_ALONG.match(path.name) and path.is_file():
-                temporary = path.with_name(f".{path.name}.luma-copy")
-                shutil.copyfile(path, temporary)
-                os.replace(temporary, path)
+    for folder, own in _system_folders(root):
+        sources = _sources(folder)
+        for name in own.names():
+            target = own.link_target(name) if BROUGHT_ALONG.match(name) else None
+            # Only what we linked: a link of the program's leads to nothing we would copy for it.
+            if target is not None and Path(target).parent in sources and Path(target).is_file():
+                with open(target, "rb") as stream:
+                    own.write(name, stream, 0o644)
 
 
 def close_after_installer(root: Path) -> None:
     if layered(root):
-        for folder in SYSTEM_FOLDERS:
-            _link_unchanged(root / "prefix/drive_c/windows" / folder, folder)
+        for folder, own in _system_folders(root):
+            _link_unchanged(own, folder)
 
 
 def create(root: Path) -> bool:
@@ -382,6 +400,16 @@ def create(root: Path) -> bool:
     return True
 
 
+def _allowed(folder: Path) -> bool:
+    """Whether a place, written without links, is one a program may see."""
+    home = Path.home().resolve()
+    if home.is_relative_to(folder) or any(part.startswith(".") for part in folder.parts):
+        return False
+    # Nor the system's own places, which the program has already, its own way.
+    return not any(folder.is_relative_to(place) for place in SYSTEM_PLACES) and not any(
+        place.is_relative_to(folder) for place in SESSION_PLACES)
+
+
 def may_share(folder: Path) -> bool:
     """Whether a Windows program may be given this folder.
 
@@ -390,11 +418,34 @@ def may_share(folder: Path) -> bool:
     judged by where it really is, so a link or ".." changes nothing.
     """
     try:
-        folder, home = folder.resolve(strict=True), Path.home().resolve()
+        folder = folder.resolve(strict=True)
+        return folder.is_dir() and _allowed(folder)
     except (OSError, RuntimeError):
         return False
-    return folder.is_dir() and not home.is_relative_to(folder) and not any(
-        part.startswith(".") for part in folder.parts)
+
+
+def open_shared(folder: Path) -> int | None:
+    """A folder the person shared, held open for the sandbox, or None when it isn't shared any more.
+
+    It was written down as it really is. A link that is there now is followed
+    only where no program can have put it: not in a folder that could be
+    shared itself. What is open in the end was reached without any link.
+    """
+    folder = Path(os.path.normpath(folder))
+    for _turn in range(20):
+        try:
+            with inside.enter(Path("/"), folder.relative_to("/")) as opened:
+                return os.dup(opened.descriptor) if _allowed(folder) else None
+        except (OSError, ValueError, RuntimeError):
+            pass
+        try:
+            link = next((path for path in (*reversed(folder.parents), folder) if path.is_symlink()), None)
+            if link is None or may_share(link.parent):
+                return None
+            folder = Path(os.path.normpath(link.parent / link.readlink() / folder.relative_to(link)))
+        except OSError:
+            return None
+    return None
 
 
 def may_share_program_folder(folder: Path) -> bool:
@@ -406,7 +457,7 @@ def may_share_program_folder(folder: Path) -> bool:
     return not folder.is_mount() and not folder.stat().st_mode & stat.S_ISVTX
 
 
-def hidden_in(folder: Path) -> list[tuple[str, bool]]:
+def hidden_in(folder: int) -> list[tuple[str, bool]]:
     """(name, is a folder) of what is hidden at the top of a shared folder; links lead nowhere inside."""
     try:
         with os.scandir(folder) as entries:
