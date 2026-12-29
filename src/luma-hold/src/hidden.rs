@@ -108,7 +108,8 @@ unsafe fn sys<T>(fd: c_int, nr: u64, v: *mut T) -> c_int {
     libc::syscall(libc::SYS_ioctl, fd, nr, v) as c_int
 }
 fn dbg() -> bool {
-    std::env::var_os("LUMA_HIDDEN_DEBUG").is_some()
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::path::Path::new("/run/luma-swap/debug").exists())
 }
 unsafe fn errno() -> c_int {
     *libc::__errno_location()
@@ -215,7 +216,12 @@ impl Screen {
                 WAITS.fetch_add(1, SeqCst);
             }
         }
+        eye::open(fd);
         for (o, p, v) in l {
+            if self.is(fd, *p, b"IN_FENCE_FD") && *v as i32 >= 0 {
+                let mut f = libc::pollfd { fd: *v as i32, events: libc::POLLIN, revents: 0 }; // nobody waits for a hidden desktop: what the eye sees is finished
+                libc::poll(&mut f, 1, 100);
+            }
             if self.is(fd, *p, b"OUT_FENCE_PTR") {
                 if *v != 0 {
                     *(*v as *mut i32) = -1
@@ -230,9 +236,13 @@ impl Screen {
         true
     }
 }
+const SETCRTC: u64 = 0xC068_64A2;
+const PAGE_FLIP: u64 = 0xC018_64B0;
 const RMFB: u64 = 0xC004_64AF;
+const ADDFB2: u64 = 0xC068_64B8;
 /// A compositor that lets go of its pictures when it leaves the screen would leave it black: the last one stays until the next desktop shows its own.
 unsafe fn closefb(fd: c_int, id: *mut u32) -> c_int {
+    eye::gone(*id);
     let mut c = [*id, 0];
     let r = sys(fd, 0xC008_64D0, &mut c);
     if r == 0 {
@@ -305,6 +315,7 @@ unsafe fn atomic(fd: c_int, arg: *mut Atomic) -> c_int {
     if r >= 0 {
         SHOWN.store(true, SeqCst);
         s.want.clear();
+        eye::close();
         return r;
     }
     if errno() == libc::EACCES {
@@ -323,7 +334,37 @@ pub unsafe extern "C" fn ioctl(fd: c_int, nr: c_ulong, arg: P) -> c_int {
     if nr as u32 as u64 == RMFB {
         return closefb(fd, arg as *mut u32);
     }
-    libc::syscall(libc::SYS_ioctl, fd, nr, arg) as c_int
+    if nr as u32 as u64 == ADDFB2 && !SHOWN.load(SeqCst) {
+        return eye::add(fd, arg as *mut eye::Fb);
+    }
+    let r = libc::syscall(libc::SYS_ioctl, fd, nr, arg) as c_int;
+    if nr >> 8 & 0xff == 0x64 && dbg() && !SHOWN.load(SeqCst) {
+        let e = errno();
+        eprintln!("hidden: {:x} on {fd}: {r} {}", nr as u32, if r < 0 { e } else { 0 });
+        *libc::__errno_location() = e
+    }
+    if matches!(nr as u32 as u64, SETCRTC | PAGE_FLIP) && !SHOWN.load(SeqCst) {
+        plainly(fd, nr as u32 as u64, arg, r)
+    }
+    r
+}
+/// The older way to show a picture, which Mutter takes with some drivers. It asks again by itself once it has the screen, so the kernel's "not your turn"
+/// stays as it is; only the eye is told which picture it would have been.
+unsafe fn plainly(fd: c_int, nr: u64, arg: P, r: c_int) {
+    let e = errno();
+    if r == 0 {
+        SHOWN.store(true, SeqCst);
+        eye::close()
+    } else if e == libc::EACCES {
+        let w = std::slice::from_raw_parts(arg as *const u32, if nr == SETCRTC { 13 } else { 2 });
+        if nr == SETCRTC {
+            eye::plain(w[3], w[4], Some((w[10] & 0xffff, w[12] >> 16)).filter(|_| w[8] != 0)) // the mode: a clock, then two bytes each
+        } else {
+            eye::plain(w[0], w[1], None)
+        }
+        eye::open(fd)
+    }
+    *libc::__errno_location() = e
 }
 #[no_mangle]
 pub unsafe extern "C" fn read(fd: c_int, buf: P, n: usize) -> isize {
@@ -417,6 +458,201 @@ static COSMIC: AtomicBool = AtomicBool::new(false);
 
 /// cosmic-comp talks to the kernel without the C library, so its requests can't be answered by name. The kernel itself stops this one request
 /// (SIGSYS, a few microseconds, only for changing the screen and for reading its events) and the answer is given here.
+/// Lets the person's own program look at the picture a hidden desktop would show: on LUMA_DESK.eye in the hold's folder every connection gets one, the planes of
+/// each screen as lines of text and the memory they lie in as files. Whoever may connect there is the person already; once the desktop is on the screen it closes.
+mod eye {
+    use super::*;
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct Fb {
+        id: u32,
+        w: u32,
+        h: u32,
+        format: u32,
+        flags: u32,
+        handles: [u32; 4],
+        pitches: [u32; 4],
+        offsets: [u32; 4],
+        modifier: [u64; 4],
+    }
+    static FBS: Mutex<BTreeMap<u32, (Fb, Vec<c_int>)>> = Mutex::new(BTreeMap::new());
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    /// Screens whose picture is asked for the older way: the picture, width and height.
+    static PLAIN: Mutex<BTreeMap<u32, (u32, u32, u32)>> = Mutex::new(BTreeMap::new());
+    pub fn plain(crtc: u32, fb: u32, size: Option<(u32, u32)>) {
+        let Ok(mut m) = PLAIN.lock() else { return };
+        match (fb, size.or(m.get(&crtc).map(|o| (o.1, o.2)))) {
+            (0, _) => drop(m.remove(&crtc)),
+            (_, Some((w, h))) => drop(m.insert(crtc, (fb, w, h))),
+            _ => {}
+        }
+    }
+    fn path() -> Option<String> {
+        Some(format!("{}/luma-hold/{}.eye", std::env::var("XDG_RUNTIME_DIR").ok()?, std::env::var("LUMA_DESK").ok()?))
+    }
+    /// The memory of a picture is kept as a file from the start: some compositors forget its number as soon as the picture has one.
+    pub unsafe fn add(fd: c_int, a: *mut Fb) -> c_int {
+        let r = sys(fd, ADDFB2, a);
+        if r != 0 {
+            return r;
+        }
+        let f = *a;
+        let mut l = vec![];
+        for h in f.handles.iter().filter(|h| **h != 0) {
+            let mut p = [*h, libc::O_CLOEXEC as u32, u32::MAX];
+            if sys(fd, 0xC00C_642D, &mut p) != 0 {
+                break;
+            }
+            l.push(p[2] as c_int)
+        }
+        if let Ok(mut m) = FBS.lock() {
+            if let Some(o) = m.insert(f.id, (f, l)) {
+                shut(&o.1)
+            }
+        }
+        *libc::__errno_location() = 0;
+        r
+    }
+    fn shut(l: &[c_int]) {
+        for f in l {
+            unsafe { libc::close(*f) };
+        }
+    }
+    pub fn gone(id: u32) {
+        if let Some(o) = FBS.lock().ok().and_then(|mut m| m.remove(&id)) {
+            shut(&o.1)
+        }
+    }
+    pub fn close() {
+        if let Ok(mut m) = FBS.lock() {
+            for (_, o) in std::mem::take(&mut *m) {
+                shut(&o.1)
+            }
+        }
+        if let Some(p) = path().filter(|_| OPEN.load(SeqCst)) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    pub fn open(fd: c_int) {
+        if OPEN.swap(true, SeqCst) {
+            return;
+        }
+        let Some(p) = path() else { return };
+        let _ = std::fs::remove_file(&p);
+        let l = match UnixListener::bind(&p) {
+            Ok(l) => l,
+            Err(e) => return eprintln!("hidden: {p}: {e}"),
+        };
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                if SHOWN.load(SeqCst) {
+                    return;
+                }
+                unsafe { give(fd, s) }
+            }
+        });
+    }
+    unsafe fn props(fd: c_int, id: u32) -> BTreeMap<String, u64> {
+        #[repr(C)]
+        struct L {
+            p: u64,
+            v: u64,
+            n: u32,
+            id: u32,
+            kind: u32,
+        }
+        let (mut p, mut v) = ([0u32; 128], [0u64; 128]);
+        let mut l = L { p: p.as_mut_ptr() as u64, v: v.as_mut_ptr() as u64, n: 128, id, kind: 0xeeee_eeee };
+        if sys(fd, 0xC020_64B9, &mut l) != 0 {
+            return BTreeMap::new();
+        }
+        let Ok(mut s) = SCREEN.lock() else { return BTreeMap::new() };
+        (0..l.n.min(128) as usize).map(|k| (text(&s.name(fd, p[k])), v[k])).collect()
+    }
+    fn text(n: &[u8; 32]) -> String {
+        String::from_utf8_lossy(n).trim_end_matches('\0').into()
+    }
+    /// crtc zpos | width height format modifier (or -) | pitches | offsets | source, in 1/65536 | place | number of files
+    unsafe fn give(fd: c_int, mut s: UnixStream) {
+        let mut on: BTreeMap<u32, BTreeMap<String, u64>> = BTreeMap::new();
+        {
+            let Ok(mut c) = SCREEN.lock() else { return };
+            let l: Vec<_> = c.want.iter().map(|(k, v)| (*k, *v)).collect();
+            for ((o, p), v) in l {
+                let n = text(&c.name(fd, p));
+                on.entry(o).or_default().insert(n, v);
+            }
+        }
+        let (mut t, mut files) = (String::new(), vec![]);
+        for (id, w) in on.iter().filter(|w| w.1.get("FB_ID").map(|f| *f != 0).unwrap_or(false)) {
+            let mut p = props(fd, *id);
+            p.extend(w.iter().map(|(k, v)| (k.clone(), *v)));
+            if p.get("type") == Some(&2) {
+                continue;
+            } // the pointer
+            let Ok(m) = FBS.lock() else { return };
+            let Some((f, l)) = m.get(&(p["FB_ID"] as u32)) else { continue };
+            let n = |k: &str| p.get(k).copied().unwrap_or(0);
+            let z = p.get("zpos").copied().unwrap_or((n("type") != 1) as u64);
+            let md = if f.flags & 2 != 0 { f.modifier[0].to_string() } else { "-".into() };
+            t += &format!(
+                "{} {z} {} {} {} {md} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+                n("CRTC_ID"),
+                f.w,
+                f.h,
+                f.format,
+                f.pitches[0],
+                f.pitches[1],
+                f.pitches[2],
+                f.pitches[3],
+                f.offsets[0],
+                f.offsets[1],
+                f.offsets[2],
+                f.offsets[3],
+                n("SRC_X"),
+                n("SRC_Y"),
+                n("SRC_W"),
+                n("SRC_H"),
+                n("CRTC_X") as i32,
+                n("CRTC_Y") as i32,
+                n("CRTC_W"),
+                n("CRTC_H"),
+                l.len()
+            );
+            files.extend(l.iter().map(|f| libc::dup(*f)).filter(|f| *f >= 0));
+        }
+        for (crtc, (fb, w, h)) in PLAIN.lock().map(|m| m.clone()).unwrap_or_default() {
+            let Ok(m) = FBS.lock() else { return };
+            let Some((f, l)) = m.get(&fb) else { continue };
+            let md = if f.flags & 2 != 0 { f.modifier[0].to_string() } else { "-".into() };
+            let four = |v: [u32; 4]| v.map(|x| x.to_string()).join(" ");
+            t += &format!("{crtc} 0 {} {} {} {md} {} {} 0 0 {} {} 0 0 {w} {h} {}\n", f.w, f.h, f.format, four(f.pitches), four(f.offsets), (w as u64) << 16, (h as u64) << 16, l.len());
+            files.extend(l.iter().map(|f| libc::dup(*f)).filter(|f| *f >= 0));
+        }
+        let mut b = [b'\n'; 1];
+        let len = std::mem::size_of_val(&files[..]).min(28 * 4);
+        let mut io = libc::iovec { iov_base: b.as_mut_ptr() as P, iov_len: 1 };
+        let mut c = [0u64; 32];
+        let mut h: libc::msghdr = std::mem::zeroed();
+        h.msg_iov = &mut io;
+        h.msg_iovlen = 1;
+        if len > 0 {
+            h.msg_control = c.as_mut_ptr() as P;
+            h.msg_controllen = libc::CMSG_SPACE(len as u32) as _;
+            let k = libc::CMSG_FIRSTHDR(&h);
+            (*k).cmsg_level = libc::SOL_SOCKET;
+            (*k).cmsg_type = libc::SCM_RIGHTS;
+            (*k).cmsg_len = libc::CMSG_LEN(len as u32) as _;
+            std::ptr::copy_nonoverlapping(files.as_ptr() as *const u8, libc::CMSG_DATA(k), len);
+        }
+        libc::sendmsg(s.as_raw_fd(), &h, libc::MSG_NOSIGNAL);
+        shut(&files);
+        let _ = s.write_all(t.as_bytes());
+    }
+}
 mod trap {
     use super::*;
     static FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
@@ -469,6 +705,8 @@ mod trap {
             let keep = errno();
             let r = if nr == libc::SYS_ioctl && b as u32 as u64 == RMFB {
                 closefb(a, c as *mut u32) as isize
+            } else if nr == libc::SYS_ioctl && b as u32 as u64 == ADDFB2 {
+                (if SHOWN.load(SeqCst) { sys(a, ADDFB2, c) } else { eye::add(a, c as *mut eye::Fb) }) as isize
             } else if nr == libc::SYS_ioctl {
                 let r = if SHOWN.load(SeqCst) { sys(a, ATOMIC, c) } else { atomic(a, c as *mut Atomic) };
                 if WAITS.load(SeqCst) > 0 && FD.swap(a, SeqCst) != a {
@@ -497,5 +735,6 @@ mod trap {
         libc::sigaction(libc::SIGSYS, &s, std::ptr::null_mut());
         filter(libc::SYS_ioctl, 1, ATOMIC as u32);
         filter(libc::SYS_ioctl, 1, RMFB as u32);
+        filter(libc::SYS_ioctl, 1, ADDFB2 as u32);
     }
 }
