@@ -1572,3 +1572,11 @@ began 8 px later with another picture, and only a mouse could throw.
 `lumaFlick.js` knows nothing of the Shell and is meant for whatever else can be
 flicked away. Tests: `tests/gnome-shell/flick.js` in %check (440 made-up hands;
 `--compare` shows the rule before), `tests/gnome-shell/capture-thumbnail/`.
+
+`0485-flicks-that-never-counted.patch`: a flick down on the Continue drawer puts
+it away, and a flick up on a card in the window switcher asks its app to close
+(`lumaPresentation/switcherDrag.js`, no patch). Both compared
+`Clutter.PanGesture.get_velocity()`, which is pixels per millisecond, with 600,
+so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
+screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
+comparison in both files.

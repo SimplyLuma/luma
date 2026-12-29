@@ -5,11 +5,13 @@
 // with events missing, most as the compositor hands them on (once a frame), by mouse and by finger, at 100 to 200 percent, on one
 // monitor, two monitors and a phone. The rule before 0484 is asked too, for the
 // table `--compare` prints; it isn't judged.
-// Run: gjs -m flick.js js/ui/lumaFlick.js [--compare]   (node works as well)
+// Run: gjs -m flick.js js/ui/lumaFlick.js [FILE...] [--compare]   (node works as well)
+// Each further FILE moves something with a Clutter.PanGesture: it may not take
+// the gesture's speed for pixels per second.
 const args = globalThis.ARGV ?? globalThis.process.argv.slice(2);
 const say = globalThis.print ?? console.log;
 const compare = args.includes('--compare');
-const path = args.find(a => !a.startsWith('--'));
+const [path, ...users] = args.filter(a => !a.startsWith('--'));
 const base = path.startsWith('/') ? path
     : `${globalThis.process?.cwd() ?? globalThis.imports.gi.GLib.get_current_dir()}/${path}`;
 const Flick = await import(`file://${base}`);
@@ -334,6 +336,51 @@ for (let i = 0; i < 200; i++) {
     const h = new Flick.FlickHand({screens: () => DESKTOP.screens});
     h.press({t: 0, x: 900, y: 400, rect: {x: 800, y: 300, width: 212, height: 184}, caught: true});
     check(h.release({t: 300}).outcome === 'home', 'caught and let go, it goes home');
+}
+
+// A card thrown upwards, a drawer thrown downwards (FlickAway), from the events
+// a Clutter.PanGesture hands on.
+const CARD = {way: -1, screens: [{x: 0, y: 0, width: 1600, height: 1000}], rect: {x: 600, y: 330, width: 400, height: 300}};
+const DRAWER = {way: 1, screens: [{x: 0, y: 0, width: 412, height: 915}], rect: {x: 0, y: 455, width: 412, height: 460}};
+function thrownOut({way, screens, rect}, {speed, length, across = 0, rest = 0, hz = 120, scale = 1}) {
+    const by = r => ({x: r.x * scale, y: r.y * scale, width: r.width * scale, height: r.height * scale});
+    const event = (ms, along) => ({
+        get_time_us: () => 5e9 + ms * 1000,
+        get_coords: () => [(rect.x + rect.width / 2 + across * along) * scale, (rect.y + 60 + along) * scale],
+    });
+    const pan = new Flick.FlickAway({way, screens: () => screens.map(by), scale});
+    pan.begin(event(0, 0), by(rect));
+    const time = length / Math.abs(speed), far = Math.sign(speed) * length;
+    for (let ms = 1000 / hz; ms < time; ms += 1000 / hz)
+        pan.move(event(ms, speed * ms));
+    pan.move(event(time, far));
+    return pan.end(event(time + rest, far));
+}
+for (const [what, thing] of [['a card', CARD], ['a drawer', DRAWER]]) {
+    const {way} = thing;
+    for (const scale of SCALES) {
+        for (const hz of [60, 120, 1000]) {
+            const at = `${what} at ${scale * 100} %, ${hz} Hz`;
+            for (const speed of [1, 1.6, 4]) {
+                check(thrownOut(thing, {speed: way * speed, length: 60, scale, hz}), `${at}: thrown at ${speed} px/ms, it stays`);
+                check(!thrownOut(thing, {speed: -way * speed, length: 60, scale, hz}), `${at}: thrown the other way, it goes`);
+                check(!thrownOut(thing, {speed: way * speed, length: 60, rest: 500, scale, hz}), `${at}: stopped and let go, it goes`);
+            }
+            check(thrownOut(thing, {speed: way * 1.6, length: 60, across: 0.8, scale, hz}), `${at}: thrown aslant, it stays`);
+            check(!thrownOut(thing, {speed: way * 0.2, length: 70, scale, hz}), `${at}: moved slowly, it goes`);
+            check(!thrownOut(thing, {speed: way * 0.05, length: 30, across: 60, scale, hz}), `${at}: moved across, it goes`);
+        }
+    }
+}
+
+// Clutter's PanGesture gives its speed in pixels per millisecond.
+if (users.length) {
+    const read = globalThis.process ? (await import('node:fs')).readFileSync
+        : file => new TextDecoder().decode(globalThis.imports.gi.GLib.file_get_contents(file)[1]);
+    for (const user of users) {
+        const [wrong] = String(read(user, 'utf8')).match(/get_velocity\(\)[^;{]*?[<>]=?\s*-?\d{2,}.*/) ?? [];
+        check(!wrong, `${user}: this speed is px/ms and is never reached: ${wrong}`);
+    }
 }
 
 const rows = [...table.values()];
