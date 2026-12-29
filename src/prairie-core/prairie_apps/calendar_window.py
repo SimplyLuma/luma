@@ -21,6 +21,7 @@ from .calendar_backend import CalendarUnavailable, list_sources, list_events, sa
 from .calendar_data import CalendarAttendee, Event, EventDraft, sms_uri, participant_rows, contact_for_person
 from .calendar_meeting import save_meeting, reply_to_event, CalendarDeliveryError
 from .calendar_backup import ensure_backup
+from . import off_here
 from . import calendar_backend as backend
 from zoneinfo import ZoneInfo
 from .calendar_fixture import CalendarFixture, ParsedEvent, duration_text, events_on, free_gaps, minute_text, parse_event, resolve_calendar
@@ -188,6 +189,11 @@ class CalendarWindow(AppWindow):
         self.panel_control = self.corner.controls["states.0"]
         self.panel_control.set_name("cal-panel")
         self.overlay.add_overlay(self.corner)
+        if not self.fixture:
+            self.off_here = off_here.over(self.overlay, "calendar")
+            if self.off_here:           # over the days, not on them: the month ends above the line
+                self.off_here.connect("notify::visible", lambda *_a: self._room_for_line())
+                self._room_for_line()
         self.pane.connect("notify::shown", self._sync_panel)
         self.flow_at = None
         self.scroll.get_vadjustment().connect("value-changed", self._flow_scrolled)
@@ -246,12 +252,19 @@ class CalendarWindow(AppWindow):
         self.add_breakpoint(compact)
         self.add_breakpoint(narrow)
 
+    def _room_for_line(self):
+        line = getattr(self, "off_here", None)
+        if line is not None:
+            line.set_margin_bottom(168 if self.narrow else 84)      # clear of the bar, which has two rows when narrow
+            self.scroll.set_margin_bottom(62 if line.get_visible() else 0)
+
     def _set_narrow(self, narrow):
         """Crossing 560 redraws in the other shape (v71 ResizeObserver on the window body)."""
         if narrow == self.narrow:
             return
         self.narrow = narrow
         (self.add_css_class if narrow else self.remove_css_class)("calendar-narrow")
+        self._room_for_line()
         # The conform harness and tests find the visible head by these names.
         # The head is "cal-head" and its month button "cal-jump" at both tiers (the conform pairs and actions).
         self.heading_island.set_name("cal-head-desktop" if narrow else "cal-head")

@@ -478,7 +478,7 @@ def _check_item_count(service: str, items: list) -> None:
 
 
 def enrol(*, code: str, hub: str, name: str = "", environment: dict[str, str] | None = None,
-          transport=send_json, force: bool = False, out=None) -> DeviceIdentity:
+          transport=send_json, force: bool = False, asked: bool = False, out=None) -> DeviceIdentity:
     """Register this device once and store the returned bearer token privately."""
     stream = sys.stdout if out is None else out
     # Hub codes use A-Z and 2-7 only, so the digits people mistake for letters
@@ -512,13 +512,70 @@ def enrol(*, code: str, hub: str, name: str = "", environment: dict[str, str] | 
     )
     path = save_identity(identity, environment)
     print(f"Enrolled as {identity.device_id} with {address}.", file=stream)
+    _decide_start(identity, environment, asked=asked)
+    _start_units()
+    print(f"The device token is stored in {path} (mode 0600).", file=stream)
+    return identity
+
+
+def _start_units() -> None:
     for unit in ("luma-connect-sync.path", "luma-connect-sync.timer", "luma-connect-sync-watch.service"):
         try:
             subprocess.run(["systemctl", "--user", "start", unit], capture_output=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
             pass
-    print(f"The device token is stored in {path} (mode 0600).", file=stream)
-    return identity
+
+
+def _decide_start(identity: DeviceIdentity, environment: dict[str, str] | None, http=None, *, asked: bool = True) -> None:
+    """What this sign-in's services start as, before Luma Connect asks about them and before the first pass (which does it
+    where this can't: nothing is sent until then). ``asked``: somebody will ask (Luma Connect's page or a notification)."""
+    from .connect_start import first, settle
+    http, address = http or HubClient(), hub_url(identity.hub)
+
+    def report(service: str, on: bool) -> None:
+        try:
+            http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": on}, token=identity.token)
+        except ConnectError:
+            pass
+    try:
+        with _sync_lock(environment):
+            state = _load_state(environment)
+            how = {"environment": environment, "report": report, "save": lambda: _save_state(state, environment)}
+            place = (state, f"{address}|{identity.device_id}", connect_data_directory(environment))
+            if asked and not state:             # nobody ever signed in here
+                first(*place, **how)
+            else:
+                settle(*place, account=lambda: _account(http, identity, address), **how)
+    except (ConnectError, ValueError, OSError):
+        pass
+
+
+def register(*, hub: str, access_token: str, device_id: str, name: str, environment: dict[str, str] | None = None,
+             http=None, start=_start_units) -> bool:
+    """This device's place in the person's own list, after a NEW sign-in on it. The Hub is told a name and a random id,
+    nothing else; what syncs is asked afterwards (connect_start). True when it was made now, False when it is there.
+
+    ``access_token``: the sign-in's own. The same ``device_id`` asked again (an answer that got lost) is the same device.
+    A registration from before that still works stays as it is; one that was removed gives way to the new sign-in.
+    """
+    http, address = http or HubClient(), hub_url(hub)
+    existing = load_identity(environment)
+    if existing is not None:
+        try:
+            _account(http, existing, hub_url(existing.hub))
+            return False
+        except AuthorisationError:
+            pass
+    reply = http.post_json(f"{address}/api/hub/connect/devices/self", {"name": name, "device_id": device_id}, token=access_token)
+    token = str(reply.get("token") or "")
+    if not token:
+        raise ConnectError("The hub registered this device but returned no device token.")
+    identity = DeviceIdentity(str(reply.get("device_id") or device_id), token, address, name,
+                              datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    save_identity(identity, environment)
+    _decide_start(identity, environment, http)
+    start()
+    return True
 
 
 def _summarise(payload: dict[str, object], service: str, fields: tuple[str, ...], out) -> None:
@@ -684,8 +741,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 pass        # only what the Hub shows of this device; nothing is sent either way
         try:
             settle(state, scope, connect_data_directory(environment), environment=environment, report=report,
-                   account=lambda: _account(http, identity, address), save=lambda: _save_state(state, environment),
-                   tell=_tell_start)
+                   account=lambda: _account(http, identity, address), save=lambda: _save_state(state, environment))
         except (ConnectError, ValueError) as error:
             if isinstance(error, HubResponseError) and error.status == 401:
                 raise _reauthorise(address) from None
@@ -948,11 +1004,6 @@ def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, acco
     finally:
         store.close()
     return "notes folders: in step"
-
-
-def _tell_start(title: str, text: str) -> None:
-    from .connect_notice import show
-    show(title, text, "start")
 
 
 def _snapshot_ids(service: str, payload: dict) -> set[str]:
@@ -1300,13 +1351,17 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
     from .connect_start import question as start_question
     result["start_question"] = (start_question(_load_state(environment), f"{result['hub']}|{identity.device_id}")
                                 if identity is not None and result["signed_in"] else None)
+    from .connect_start import decided
+    result["start_pending"] = bool(identity is not None and result["signed_in"]
+                                   and not decided(_load_state(environment), f"{result['hub']}|{identity.device_id}"))
     return result
 
 
 def answer_start(on: bool, *, environment: dict[str, str] | None = None, http=None, out=None) -> int:
-    """The answer to "Bring your things to your other devices?": everything it names, on or left off, once."""
+    """The answer to "Bring your things to your other devices?": everything it names, on or left off. Asked for later
+    (Turn On, after a Not Now), on is the same; left off is an answer only while there is a question."""
     from .connect_services import enabled_services, save_enabled
-    from .connect_start import answered, question
+    from .connect_start import ASKED, answered, question
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
     if identity is None:
@@ -1317,18 +1372,28 @@ def answer_start(on: bool, *, environment: dict[str, str] | None = None, http=No
     with _sync_lock(environment):
         state = _load_state(environment)
         asked = question(state, scope)
-        if asked is None:
+        if asked is None and not on:
             raise ConnectError("That was answered already. The switches are in Luma Connect.")
         if on:
             enabled = enabled_services(connect_data_directory(environment))
-            for service in asked["services"]:
+            for service in ASKED:
                 http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": True}, token=identity.token)
                 enabled[service] = True
             save_enabled(connect_data_directory(environment), enabled)
         answered(state, scope)
         _save_state(state, environment)
     print("start: " + ("on" if on else "not now"), file=stream)
-    return push(environment=environment, http=http, out=stream) if on else 0
+    if on:
+        # What it brings along takes its time and can fail for one service: neither belongs to the answer.
+        sync_soon()
+    return 0
+
+
+def sync_soon() -> None:
+    try:
+        subprocess.run(["systemctl", "--user", "--no-block", "start", "luma-connect-sync.service"], capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass            # its timer comes
 
 
 # The account profile. The hub validates and normalizes every field (a phone
@@ -1449,6 +1514,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
     identity = load_identity(environment)
     if identity is None:
         raise ConnectError("This device is not signed in to Luma Connect.")
+    first = sync_soon if http is None else lambda: push(environment=environment, http=http, out=stream)
     http = http or HubClient()
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
@@ -1488,7 +1554,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
     message = f"{service}: {'on' if on else 'off'}" + (f" ({detail})" if detail else "")
     print(message, file=stream)
     if on:
-        push(environment=environment, http=http, out=stream)
+        first()         # its first sync takes its time and says itself what is wrong with it: the switch is on
     return message
 
 
@@ -1558,6 +1624,8 @@ def build_parser() -> argparse.ArgumentParser:
     enrolment.add_argument("--code", required=True, help="enrolment code shown by the hub")
     enrolment.add_argument("--hub", required=True, help="hub base URL, https:// unless local")
     enrolment.add_argument("--name", default="", help="device name to show in the hub")
+    enrolment.add_argument("--asks", action="store_true",
+                           help="the caller asks the person what this device sends, so nothing is on before that")
     enrolment.add_argument("--force", action="store_true",
                            help="replace an existing registration")
     for name, text in (("adopt", "merge libraries of no known account into the account signed in now"),
@@ -1610,7 +1678,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command == "enrol":
             enrol(code=arguments.code, hub=arguments.hub, name=arguments.name,
-                  force=arguments.force)
+                  force=arguments.force, asked=arguments.asks)
             return 0
         if arguments.command in ("adopt", "keep"):
             from .connect_adopt import answer

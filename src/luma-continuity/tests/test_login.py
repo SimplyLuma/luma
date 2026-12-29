@@ -45,6 +45,7 @@ class LoginTests(unittest.TestCase):
         class Tokens:
             def set(self,token): saved.append(token)
         flow=BrowserLogin(config,API(),Tokens(),http_transport=httpx.MockTransport(server))
+        noted=[];flow.new_sign_in=lambda who:noted.append((who['subject'],len(saved)))     # before it is stored
         url=flow.prepare('fixture@example.test');auth.update(parse_qs(urlsplit(url).query))
         self.assertEqual(auth['code_challenge_method'],['S256'])
         self.assertEqual(auth['scope'], ['openid profile email offline_access'])
@@ -66,7 +67,7 @@ class LoginTests(unittest.TestCase):
             good=client.get(flow.redirect_uri+'?'+urlencode({'code':'fixture','state':auth['state'][0],'iss':config.issuer}))
             self.assertEqual(good.status_code,200)
         worker.join(5);self.assertFalse(worker.is_alive());self.assertEqual(failures,[])
-        self.assertEqual(results,[identity]);self.assertEqual(len(saved),1)
+        self.assertEqual(results,[identity]);self.assertEqual(len(saved),1);self.assertEqual(noted,[('fixture',0)])
         self.assertIsNone(flow.server);self.assertIsNone(flow.verifier)
 
     def test_wrong_nonce_audience_issuer_and_expiry_rejected(self):

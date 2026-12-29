@@ -17,6 +17,7 @@ import re
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from .i18n import _
 from . import connect_overview as V
 from .connect_pages import TOGETHER, ic
 
@@ -387,7 +388,10 @@ class TvPagesMixin:
         if hero["line"]:
             words.append(_label(hero["line"], "cn-tv-hero-sub", wrap=True))
         line.append(words)
-        self.tv_sync_button = self._tv_button("Sync now", "refresh-cw", self._ov_sync_now, sensitive=not self.syncing_now)
+        if hero.get("action"):          # Sync is off here, or waits for an answer: the button is what goes on from there
+            self.tv_sync_button = self._tv_button(hero["action"][0], "cloud", self.show_welcome)
+        else:
+            self.tv_sync_button = self._tv_button("Sync now", "refresh-cw", self._ov_sync_now, sensitive=not self.syncing_now)
         line.append(self.tv_sync_button)
         card.append(line)
         if storage["quota"] != "0 MB":
@@ -470,7 +474,8 @@ class TvPagesMixin:
     def tv_home_page(self) -> Gtk.Widget:
         scroller, box = self._tv_page_box()
         self._tv_hero(box)
-        self._tv_heading(box, "Devices")
+        if self.ov["devices"]:
+            self._tv_heading(box, "Devices")
         box.append(self._tv_grid([self._tv_device_card(d) for d in self.ov["devices"]], 4, "cn-tv-devices"))
         found = self._ov_issues()
         if found:
@@ -581,11 +586,12 @@ class TvPagesMixin:
         self._tv_row(card, _tile("cn-tv-lead", "cloud"), f"{storage['used']} of {storage['quota']}", kinds)
         self._tv_heading(box, "Recovery key")
         card = self._tv_card(box)
-        saved = (state.get("recovery") or {}).get("saved_at")
-        self._tv_row(card, _tile("cn-tv-lead", "key-round"), "Recovery key",
-                     f"Saved {V.ago(saved)}" if saved else "Not saved yet · the only way back if you lose every device",
-                     tone="" if saved else "wait", trail=[_label("Show…" if saved else "Save key…", "cn-tv-val")],
-                     activate=lambda: self._ov_settings("recovery"))
+        saved, owed = (state.get("recovery") or {}).get("saved_at"), (state.get("recovery") or {}).get("owed")
+        self._tv_row(card, _tile("cn-tv-lead", "key-round"), _("Recovery key"),
+                     _("Not kept yet · the only way back if you lose every device") if owed else f"Saved {V.ago(saved)}" if saved
+                     else "The words you saved when you first turned on Sync", tone="wait" if owed else "",
+                     trail=[_label(_("Show Key…") if owed else "Show…", "cn-tv-val")],
+                     activate=lambda: self.show_welcome("key") if owed else self._ov_settings("recovery"))
         self._tv_heading(box, "This TV" if self.ov_tv() else "This device")
         card = self._tv_card(box)
         chevron = Gtk.Image(icon_name=ic("chevron-right"))

@@ -17,6 +17,7 @@
     "--socket=fallback-x11",
     "--device=dri",
     "--share=network",
+    "--talk-name=org.projectluma.ConnectSync1",
     "--talk-name=org.projectluma.AppData1",
     "--talk-name=org.gnome.evolution.dataserver.Sources5",
     "--talk-name=org.gnome.evolution.dataserver.Calendar8",

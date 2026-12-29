@@ -33,10 +33,10 @@ class OverviewWords(unittest.TestCase):
 
     def test_signed_in_with_sync_off_never_says_up_to_date(self):
         off = V.hero({"state": "off", "member": False}, {}, 0, NOW)
-        self.assertEqual((off["title"], off["action"]), ("Sync is off", ("Turn On…", "join")))
+        self.assertEqual((off["title"], off["action"]), ("Sync is off", ("Turn On", "welcome")))
         waiting = {"state": "joining", "member": False, "join": "waiting"}
         self.assertEqual(V.hero(waiting, {}, 0, NOW)["title"], "Waiting for approval")
-        self.assertEqual(V.hero({**waiting, "join": "compare"}, {}, 0, NOW, "this laptop")["action"], ("Compare…", "join"))
+        self.assertEqual(V.hero({**waiting, "join": "compare"}, {}, 0, NOW, "this laptop")["action"], ("Compare…", "welcome"))
         self.assertNotIn("action", V.hero({"state": "up_to_date", "member": True}, {}, 0, NOW))
 
     def test_issues_and_hero(self):

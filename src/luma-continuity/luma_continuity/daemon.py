@@ -125,6 +125,10 @@ class Daemon:
         self.relay_runtime=relay_runtime
         self.relay_busy=False
         self.relay_worker=ThreadPoolExecutor(max_workers=1,thread_name_prefix='luma-relay')
+        from .new_sign_in import NewSignIn
+        handoff=getattr(model,'handoff',None)
+        self.sign_in=NewSignIn(config.api_origin) if config else None
+        if self.sign_in is not None and handoff is not None:handoff.new_sign_in=self.sign_in.begin
         self.latest=model.snapshot();self.latest['login_available']=bool(config and model.tokens)
         self.worker=ThreadPoolExecutor(max_workers=1,thread_name_prefix='luma-connect')
         self.busy=False;self.closed=False;self.login=None;self.started=0
@@ -626,6 +630,9 @@ class Daemon:
             except AccountError as failure: error=failure.code
             except Exception: error='service_unavailable'
             state=self.model.snapshot()
+            if self.sign_in is not None and self.sign_in.owed and authorization_current(state):
+                try:self.sign_in.settle(state['identity'],self.model.authority_token)
+                except Exception as failure:logging.getLogger(__name__).warning('New sign-in: %s',type(failure).__name__)
             if self.enabled and authorization_current(state):
                 import socket
                 try:state['device_registration']=self.device_registration.ensure(socket.gethostname()[:80])
@@ -882,6 +889,7 @@ class Daemon:
             def work():
                 if self.relay_runtime:self.relay_runtime.pause()
                 self.devices.stop();self.calls.stop();self.model.sign_out(*values)
+                if values[0]=='current' and self.sign_in is not None:self.sign_in.forget()
         elif method in ('BeginLogin','UpgradeSession'):
             upgrade=method=='UpgradeSession'
             if (not self.config or not self.model.tokens or self.latest['account_status']=='locked'
@@ -896,6 +904,7 @@ class Daemon:
             def work():
                 from .login import BrowserLogin
                 self.login=BrowserLogin(self.config,self.model.api,self.model.tokens)
+                if self.sign_in is not None:self.login.new_sign_in=self.sign_in.begin
                 try:
                     url=self.login.prepare(email)
                     self.GLib.idle_add(lambda:(self.Gio.AppInfo.launch_default_for_uri(url,None),False)[1])

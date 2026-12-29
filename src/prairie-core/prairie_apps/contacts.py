@@ -70,6 +70,7 @@ from luma_appkit.action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from luma_appkit.bar_share import PANEL_TARGETS  # noqa: E402
 from .contacts_data import ContactsSource, Me, source_from_environment  # noqa: E402
 from .contacts_import import MAX_VCARD_BYTES  # noqa: E402
+from . import off_here  # noqa: E402
 from .qr_code import QUIET_ZONE, matrix as qr_matrix  # noqa: E402
 from .contacts_together import TogetherItem  # noqa: E402
 from .eds_backend import (  # noqa: E402
@@ -513,6 +514,10 @@ class ContactsWindow(AppWindow):
         self.search = self.foot.entry
         self.search.set_text(search_text)
         self.sidebar.append_header(self.foot.heading)
+        if not getattr(self, "fixture", None) and not os.environ.get("LUMA_CONTACTS_FIXTURE"):
+            self.off_here = off_here.in_sidebar(self.sidebar, "contacts")
+            if self.off_here is not None and self.off_here.has_css_class("row"):
+                self.off_here.set_margin_end(25)        # a phone's list ends before the letters at its edge
         self.sidebar.append_footer(self.foot)
 
     def _sync_foot_controls(self) -> None:

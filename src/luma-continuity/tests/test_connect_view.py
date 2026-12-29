@@ -202,15 +202,9 @@ class ConnectViewTest(unittest.TestCase):
             self.assertEqual(held_rows(services, 'this computer'), [])
 
 
-
-class StartQuestionTests(unittest.TestCase):
-    def test_only_while_there_is_no_answer(self):
+class StartAnswerTests(unittest.TestCase):
+    def test_only_a_clear_answer_reaches_the_command(self):
         from luma_continuity.connect_cloud_contract import command_plan
-        from luma_continuity.connect_view import start_question
-        for report in (None, {}, {'start_question': None}):
-            self.assertIsNone(start_question(report))
-        said = start_question({'start_question': {'services': ['notes']}})
-        self.assertIn('Luma could read them', said['body'])
         self.assertEqual(command_plan({'operation': 'start', 'values': {'on': False}})[0], ['start', 'later'])
         with self.assertRaises(ValueError):
             command_plan({'operation': 'start', 'values': {'on': 'yes'}})

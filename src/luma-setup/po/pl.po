@@ -448,6 +448,10 @@ msgstr "i wpisz ten kod"
 msgid "Waiting for you to approve it"
 msgstr "Oczekiwanie na Twoje potwierdzenie"
 
+#: luma_setup/sheet.py:1699
+msgid "This device then appears in your list of devices."
+msgstr "Potem to urządzenie pojawi się na liście Twoich urządzeń."
+
 #: luma_setup/sheet.py:1700
 msgid "Sign in with a code"
 msgstr "Zaloguj się kodem"
