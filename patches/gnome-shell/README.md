@@ -1580,3 +1580,37 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0488-seal-says-what-my-devices-asks-for.patch`: Seal's table (0146) has the two
+questions of My devices (`org.projectluma.files.*`, luma-device-files): showing
+this computer's files on the person's other devices, and opening theirs after a
+restart. They asked for "administrator access". Independent of 0486. Test:
+`tests/gnome-shell/seal-conversations.js`.
+
+`0490-my-devices-who-uses-files-here.patch`: while another device of the person
+uses files here (`org.projectluma.Files1`, luma-device-files), the lip says which
+one, with Stop; `js/ui/lumaDeviceFiles.js`. On a phone it is a card that becomes
+a tab after six seconds. Nothing is drawn without the service, and the Shell
+never starts it.
+`0489-the-wallpaper-at-the-size-of-the-screens.patch`: needs Mutter 0079, which
+loads a background at the size the monitors can show. `background.js` waits for
+the image its `Meta.Background` uses (`load_image`) instead of loading the file
+through the cache; `layout.js` makes the background actors for changed monitors
+before it destroys the old ones, so the picture in memory stays on screen until
+the one for the new monitors is there. Test: `tests/gnome-shell/wallpaper-size/`
+(sizes per style, SVG, broken and transparent files, a 4K monitor that comes
+and goes with a colour check all the while, a file that changes).
+
+`0495-an-automation-script-is-there-before-the-start-up.patch`: only for tests.
+The script of `--automation-script` is loaded before the start-up begins. It was
+loaded during it, and a start-up that was over first left the script waiting for
+`startup-complete` for ever (seen in half the runs of `wallpaper-size`).
+`0494-every-app-in-sight-on-a-small-screen.patch`: where the dock and what is
+beside it don't fit on their edge, the dock's icons and folders get smaller
+together, from 40 px to 32 at the least (`Shelf._fitDock`). From there the pinned
+apps scroll and the open ones that aren't pinned stay at the end
+(`_syncDockTail`); a pinned app that comes to the front is scrolled to, once. The
+status, the clock and the dock's depth keep their size, so no window moves.
+Nothing changes under the pointer. The button for all apps
+(`src/luma-shell-presentation/launcherFolders.js`) is before the scrolling row
+now, not in it. Test: `tests/gnome-shell/dock-scroll/`.

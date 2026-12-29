@@ -99,6 +99,21 @@ class Devices(unittest.TestCase):
         for other in ("/usr/bin/python3", "/tmp/luma-hop", "/usr/libexec/luma-hop-viewer", ""):
             self.assertEqual(coedit.host_app(other), "")
 
+    def test_borrow_and_my_devices_have_signals_rooms_of_their_own(self):
+        for app in (coedit.BORROW_APP, coedit.FILES_APP):
+            coedit.check_doc(app, coedit.HOP_DOC)
+            with self.assertRaises(ValueError):
+                coedit.check_doc(app, "6407837d")
+
+    def test_programs_that_hide_themselves_are_known_by_their_group(self):
+        from unittest import mock
+        from luma_connect_sync import coedit_service as service
+        pid = mock.Mock(); pid.call_sync.return_value.unpack.return_value = (4242,)
+        for group, app in (("luma-borrow", coedit.BORROW_APP), ("luma-files", coedit.FILES_APP), ("", "")):
+            with mock.patch.object(service.Path, "read_text", side_effect=PermissionError), \
+                 mock.patch.object(service.callers, "is_borrowd", side_effect=lambda c, s, group="luma-borrow", g=group: group == g):
+                self.assertEqual(service.caller_app(pid, ":1.5"), app)
+
     def test_durable_copy_refuses_a_stale_write(self):
         da, db = coedit.Durable(self.a.engine), coedit.Durable(self.b.engine)
         self.assertEqual(da.fetch(APP, "note-1"), (0, None))

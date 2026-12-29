@@ -751,3 +751,8 @@ argument), the new ones are shown and count already.
 Bluetooth page, so nothing after it was tested. The test waits for the page's
 100 ms, for the lock screen's record to reach the disk, and knows Dark before
 Light. In the sample data a device being paired says so again.
+
+`0208-settings-my-devices.patch`: Sync › My devices, for luma-device-files
+(`org.projectluma.Files1`): the switch, one for every drive, the devices that
+were let in with Remove Access and Take Back All, and how much room earlier
+versions take with Clear. Without the service there is no row and no page.

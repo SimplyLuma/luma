@@ -1,0 +1,55 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: an automation script is there before the start-up begins
+
+The Shell loaded the script of --automation-script after it had begun its
+start-up, and only then connected to startup-complete. A start-up that was over
+before the file was read had nobody waiting for it: the script never ran and
+the Shell stayed up. Luma's start-up shows no overview and is quick enough for
+that. The script is loaded first now; its init() runs where it did.
+
+Only for tests: without --automation-script nothing changes.
+---
+ js/ui/main.js | 20 +++++++++++---------
+ 1 file changed, 11 insertions(+), 9 deletions(-)
+
+diff --git a/js/ui/main.js b/js/ui/main.js
+index bd156e4..4d6b1f4 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -366,6 +366,16 @@ async function _initializeUI() {
+         }
+     }
+ 
++    // Loaded before the start-up begins: it can be over before the script is
++    // there, which then never runs.
++    let Scripting;
++    let perfModule;
++    const {automationScript} = global;
++    if (automationScript) {
++        Scripting = await import('./scripting.js');
++        perfModule = await import(automationScript.get_uri());
++    }
++
+     layoutManager.init();
+     if (!sessionMode.isGreeter)
+         LumaLayerShell.init();
+@@ -533,15 +543,7 @@ async function _initializeUI() {
+         });
+     }
+ 
+-    let Scripting;
+-    let perfModule;
+-    const {automationScript} = global;
+-    if (automationScript) {
+-        Scripting = await import('./scripting.js');
+-        perfModule = await import(automationScript.get_uri());
+-        if (perfModule.init)
+-            perfModule.init();
+-    }
++    perfModule?.init?.();
+ 
+     layoutManager.connect('startup-complete', () => {
+         if (actionMode === Shell.ActionMode.NONE)
+-- 
+2.51.0

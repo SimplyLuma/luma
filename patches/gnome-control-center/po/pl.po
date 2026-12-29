@@ -6421,3 +6421,117 @@ msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
 #: shell/cc-luma-view-sync.c
 msgid "Change your Luma password too: it may be saved on the lost device."
 msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Your other devices can open your folders and drives here"
+msgstr "Inne Twoje urządzenia mogą tu otwierać Twoje foldery i dyski"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Phone, camera, player or reader"
+msgstr "Telefon, aparat, odtwarzacz lub czytnik"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Installs a system"
+msgstr "Instaluje system"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Has another person’s files"
+msgstr "Ma pliki innej osoby"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "On the network"
+msgstr "W sieci"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Disc"
+msgstr "Płyta"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Disk image"
+msgstr "Obraz dysku"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "On your other devices once you’ve opened it here"
+msgstr "Na innych urządzeniach, gdy otworzysz go tutaj"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Not plugged in"
+msgstr "Niepodłączony"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Locked: on your other devices while it’s unlocked here"
+msgstr "Zablokowany: na innych urządzeniach, gdy jest tu odblokowany"
+
+#: shell/cc-luma-view-my-devices.c
+#, c-format
+msgid "%s of %s free"
+msgstr "%s z %s wolne"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Remove Access"
+msgstr "Odbierz dostęp"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Using files here now"
+msgstr "Używa teraz tutejszych plików"
+
+#: shell/cc-luma-view-my-devices.c
+#, c-format
+msgid "Since %s"
+msgstr "Od %s"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Only your own devices, and each one needs this computer’s password the first time. Saved passwords and sign-in keys always stay here."
+msgstr "Tylko Twoje urządzenia, a każde potrzebuje za pierwszym razem hasła tego komputera. Zapisane hasła i klucze logowania zawsze zostają tutaj."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Open this computer’s files from my other devices"
+msgstr "Otwieraj pliki tego komputera z innych moich urządzeń"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Files go straight between your devices. Luma never sees them."
+msgstr "Pliki idą prosto między Twoimi urządzeniami. Luma nigdy ich nie widzi."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "A drive you plug in is on your other devices too."
+msgstr "Podłączony dysk jest też na innych Twoich urządzeniach."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Not shared by themselves"
+msgstr "Nieudostępniane same z siebie"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Devices that were let in"
+msgstr "Urządzenia z dostępem"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Without access a device needs this computer’s password again."
+msgstr "Bez dostępu urządzenie znów potrzebuje hasła tego komputera."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Your other devices can open this computer’s files"
+msgstr "Inne Twoje urządzenia mogą otwierać pliki tego komputera"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Off: this computer’s files stay on it"
+msgstr "Wyłączone: pliki tego komputera zostają na nim"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "What your other devices change or delete here is kept on the same drive for up to 30 days, and gives way when the drive gets full."
+msgstr "To, co inne Twoje urządzenia tu zmienią lub usuną, zostaje na tym samym dysku do 30 dni i ustępuje miejsca, gdy dysk się zapełnia."
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Earlier versions"
+msgstr "Wcześniejsze wersje"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "All of them"
+msgstr "Wszystkie"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "After you changed this computer’s password, for example"
+msgstr "Na przykład po zmianie hasła tego komputera"
+
+#: shell/cc-luma-view-my-devices.c
+msgid "Take Back All"
+msgstr "Odbierz wszystkim"

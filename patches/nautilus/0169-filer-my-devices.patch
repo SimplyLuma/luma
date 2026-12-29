@@ -1,0 +1,2722 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Filer: My devices, over org.projectluma.Files1
+
+The person's other devices in the sidebar, their drives above their folders,
+the first opening with that device's password, and a page of its own for one
+that is asleep, off or can't be reached. Drives here get On My Other Devices.
+Filer watches the name and never starts it; without the service nothing
+changes.
+---
+diff --git a/data/org.gnome.nautilus.gschema.xml b/data/org.gnome.nautilus.gschema.xml
+index d5f1c56..1b8786d 100644
+--- a/data/org.gnome.nautilus.gschema.xml
++++ b/data/org.gnome.nautilus.gschema.xml
+@@ -91,6 +91,10 @@
+       <default>[]</default>
+       <summary>Order of device entries</summary>
+     </key>
++    <key type="as" name="sidebar-my-devices-order">
++      <default>[]</default>
++      <summary>Order of the person’s other devices</summary>
++    </key>
+     <key type="as" name="sidebar-cloud-order">
+       <default>[]</default>
+       <summary>Order of cloud entries</summary>
+diff --git a/po/pl.po b/po/pl.po
+index 767c84a..ac9832f 100644
+--- a/po/pl.po
++++ b/po/pl.po
+@@ -5950,3 +5950,341 @@ msgstr "Wyświetlenie pomocy"
+ msgctxt "shortcuts dialog"
+ msgid "Quit"
+ msgstr "Zakończenie działania"
++
++#. My devices
++#, c-format
++msgid "%s didn’t answer"
++msgstr "%s nie odpowiada"
++
++#. My devices
++msgid "It didn’t answer. Try again."
++msgstr "Brak odpowiedzi. Spróbuj ponownie."
++
++#. My devices
++msgid "Too many wrong passwords. Try again in 15 minutes."
++msgstr "Za dużo błędnych haseł. Spróbuj ponownie za 15 minut."
++
++#. My devices
++msgid "That’s not the password there."
++msgstr "To nie jest hasło tamtego urządzenia."
++
++#. My devices
++#, c-format
++msgid "Enter the password you use on %s. You only need it once."
++msgstr "Wpisz hasło, którego używasz na urządzeniu %s. Wystarczy raz."
++
++#. My devices
++#, c-format
++msgid "Password for %s"
++msgstr "Hasło: %s"
++
++#. My devices
++msgid "Hop in"
++msgstr "Przejmij ekran"
++
++#. My devices
++msgid "Use one of its apps here"
++msgstr "Użyj tutaj jednej z jego aplikacji"
++
++#. My devices
++msgid "Show my screen on it"
++msgstr "Pokaż na nim mój ekran"
++
++#. My devices
++msgid "Send a file"
++msgstr "Wyślij plik"
++
++#. My devices
++msgid "Wake up"
++msgstr "Obudź"
++
++#. My devices
++msgid "Open files"
++msgstr "Otwórz pliki"
++
++#. My devices
++msgid "Information"
++msgstr "Informacje"
++
++#. My devices
++msgid "Stop sharing its files…"
++msgstr "Przestań udostępniać jego pliki…"
++
++#. My devices
++#, c-format
++msgid "Stop sharing the files on %s?"
++msgstr "Przestać udostępniać pliki urządzenia %s?"
++
++#. My devices
++#, c-format
++msgid "None of your devices can open them any more. To share them again, turn it on in Settings on %s."
++msgstr "Żadne z Twoich urządzeń nie będzie mogło ich otworzyć. Aby znów je udostępnić, włącz to w Ustawieniach na urządzeniu %s."
++
++#. My devices
++msgid "Stop Sharing"
++msgstr "Nie udostępniaj"
++
++#. My devices
++msgid "On this network"
++msgstr "W tej sieci"
++
++#. My devices
++msgid "Slow connection. Big files take longer."
++msgstr "Wolne połączenie. Duże pliki potrwają dłużej."
++
++#. My devices
++msgid "Over the internet"
++msgstr "Przez internet"
++
++#. My devices
++msgid "Close"
++msgstr "Zamknij"
++
++#. My devices
++msgid "Drives"
++msgstr "Dyski"
++
++#. My devices
++#, c-format
++msgid "%s’s folders"
++msgstr "Foldery: %s"
++
++#. My devices
++#, c-format
++msgid "%s went away while saving “%s”"
++msgstr "%s zniknęło podczas zapisywania „%s”"
++
++#. My devices
++msgid "Nothing is lost. The old version is still there, and saving goes on when it’s back."
++msgstr "Nic nie przepadło. Stara wersja nadal tam jest, a zapis ruszy dalej, gdy urządzenie wróci."
++
++#. My devices
++#, c-format
++msgid "%s was unplugged from %s"
++msgstr "Odłączono: %s (%s)"
++
++#. My devices
++msgid "Plug it back in and copying goes on."
++msgstr "Podłącz z powrotem, a kopiowanie ruszy dalej."
++
++#. My devices
++#, c-format
++msgid "%s is full"
++msgstr "Brak miejsca: %s"
++
++#. My devices
++#, c-format
++msgid "“%s” wasn’t saved there. What was there before hasn’t changed."
++msgstr "„%s” nie zapisano. To, co tam było, się nie zmieniło."
++
++#. My devices
++#, c-format
++msgid "%s can only be read from here"
++msgstr "%s można stąd tylko odczytać"
++
++#. My devices
++#, c-format
++msgid "Its files can be opened and copied. To change them, use %s itself."
++msgstr "Pliki można otwierać i kopiować. Aby je zmienić, użyj urządzenia %s."
++
++#. My devices
++#, c-format
++msgid "“%s” can only be changed on %s"
++msgstr "„%s” można zmienić tylko na urządzeniu %s"
++
++#. My devices
++msgid "It starts things when you sign in there."
++msgstr "Ten plik uruchamia coś przy logowaniu na tamtym urządzeniu."
++
++#. My devices
++#, c-format
++msgid "Too many files on %s changed at once"
++msgstr "Zbyt wiele plików zmieniono naraz: %s"
++
++#. My devices
++msgid "If that wasn’t you, put everything back there. Nothing has been lost."
++msgstr "Jeśli to nie Ty, przywróć je na tamtym urządzeniu. Nic nie przepadło."
++
++#. My devices
++msgid "Drive"
++msgstr "Dysk"
++
++#. My devices
++msgid "Unnamed device"
++msgstr "Urządzenie bez nazwy"
++
++#. My devices
++msgid "A drive with the older FAT format can only be read from another device"
++msgstr "Dysk w starszym formacie FAT można z innego urządzenia tylko odczytać"
++
++#. My devices
++msgid "This drive can only be read"
++msgstr "Ten dysk można tylko odczytać"
++
++#. My devices
++msgid "Locked. Unlock it on that device."
++msgstr "Zablokowany. Odblokuj go na tamtym urządzeniu."
++
++#. My devices
++msgid "Open it once on that device."
++msgstr "Otwórz go raz na tamtym urządzeniu."
++
++#. My devices
++msgid "Damaged. Repair it on that device."
++msgstr "Uszkodzony. Napraw go na tamtym urządzeniu."
++
++#. My devices
++msgid "Not plugged in"
++msgstr "Niepodłączony"
++
++#. My devices
++msgid "Wearing out. Copy what matters off it soon."
++msgstr "Zużywa się. Skopiuj z niego wkrótce to, co ważne."
++
++#. My devices
++msgid "Full"
++msgstr "Pełny"
++
++#. My devices
++msgid "Can only be read"
++msgstr "Tylko do odczytu"
++
++#. My devices
++#, c-format
++msgid "%s of %s free"
++msgstr "%s z %s wolne"
++
++#. My devices
++#, c-format
++msgid "Last here: %s"
++msgstr "Ostatnio tutaj: %s"
++
++#. My devices
++msgid "Turn it on to open its files."
++msgstr "Włącz je, aby otworzyć jego pliki."
++
++#. My devices
++#, c-format
++msgid "%s is asleep. Wake it?"
++msgstr "%s śpi. Obudzić?"
++
++#. My devices
++#, c-format
++msgid "%s is asleep"
++msgstr "%s śpi"
++
++#. My devices
++msgid "This can take a moment."
++msgstr "To może chwilę potrwać."
++
++#. My devices
++msgid "Its files are here as soon as it’s awake."
++msgstr "Pliki pojawią się, gdy tylko się obudzi."
++
++#. My devices
++#, c-format
++msgid "%s is off"
++msgstr "Wyłączone: %s"
++
++#. My devices
++msgid "Try again"
++msgstr "Spróbuj ponownie"
++
++#. My devices
++#, c-format
++msgid "Can’t reach %s from this network"
++msgstr "Z tej sieci nie można połączyć się z: %s"
++
++#. My devices
++msgid "This network blocks direct connections. Another Wi-Fi may work."
++msgstr "Ta sieć blokuje bezpośrednie połączenia. W innej sieci Wi-Fi może się udać."
++
++#. My devices
++#, c-format
++msgid "Can’t reach %s right now"
++msgstr "Nie można teraz połączyć się z: %s"
++
++#. My devices
++msgid "It may be off or asleep, or this network blocks direct connections."
++msgstr "Urządzenie może być wyłączone lub uśpione albo ta sieć blokuje bezpośrednie połączenia."
++
++#. My devices
++#, c-format
++msgid "%s is locked for a while"
++msgstr "Zablokowane na chwilę: %s"
++
++#. My devices
++msgid "The first time it needs the password you use there."
++msgstr "Za pierwszym razem potrzebne jest hasło, którego używasz na tamtym urządzeniu."
++
++#. My devices
++msgid "Confirm that it’s you."
++msgstr "Potwierdź, że to Ty."
++
++#. My devices
++#, c-format
++msgid "Opening %s"
++msgstr "Otwieranie: %s"
++
++#. My devices
++msgid "Looking for the shortest way to it."
++msgstr "Szukanie najkrótszej drogi."
++
++#. My devices
++msgid "Devices"
++msgstr "Urządzenia"
++
++#. My devices
++msgid "On this phone"
++msgstr "Na tym telefonie"
++
++#. My devices
++msgid "On this computer"
++msgstr "Na tym komputerze"
++
++#. My devices
++msgid "My devices"
++msgstr "Moje urządzenia"
++
++#. My devices
++msgid "Asleep"
++msgstr "Uśpione"
++
++#. My devices
++msgid "Off"
++msgstr "Wyłączone"
++
++#. My devices
++msgid "Can’t be reached"
++msgstr "Nieosiągalne"
++
++#. My devices
++msgid "On My Other Devices"
++msgstr "Na moich innych urządzeniach"
++
++#. My devices
++msgid "There isn’t enough room. What was there before hasn’t changed."
++msgstr "Za mało miejsca. To, co tam było, się nie zmieniło."
++
++#. My devices
++msgid "The other device can’t be reached right now."
++msgstr "Drugie urządzenie jest teraz nieosiągalne."
++
++#. My devices
++msgid "This place can only be read from here."
++msgstr "To miejsce można stąd tylko odczytać."
++
++#. My devices
++#, c-format
++msgid "Copy %s Now?"
++msgstr "Skopiować teraz %s?"
++
++#. My devices
++#, c-format
++msgid "Your connection has limited data, and %s is reached over the internet."
++msgstr "Twoje połączenie ma limit danych, a %s jest dostępne przez internet."
++
++#. My devices
++#, c-format
++msgid "Open %s Now?"
++msgstr "Otworzyć teraz %s?"
+diff --git a/src/meson.build b/src/meson.build
+index 4844676..5dd1d08 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -93,6 +93,10 @@ libnautilus_sources = [
+   'nautilus-file.h',
+   'nautilus-filer-fixture.c',
+   'nautilus-filer-fixture.h',
++  'nautilus-filer-devices.c',
++  'nautilus-filer-devices.h',
++  'nautilus-filer-devices-ui.c',
++  'nautilus-filer-devices-ui.h',
+   'nautilus-filer-nearby.c',
+   'nautilus-filer-nearby.h',
+   'nautilus-file-changes-queue.c',
+diff --git a/src/nautilus-dnd.c b/src/nautilus-dnd.c
+index 13d7f59..16ae5d2 100644
+--- a/src/nautilus-dnd.c
++++ b/src/nautilus-dnd.c
+@@ -12,6 +12,7 @@
+ #include <glib/gstdio.h>
+ #include <sys/stat.h>
+ 
++#include "nautilus-filer-devices.h"
+ #include "nautilus-directory.h"
+ #include "nautilus-dnd.h"
+ #include "nautilus-file.h"
+@@ -180,6 +181,19 @@ nautilus_dnd_get_preferred_action (NautilusFile *target_file,
+         return 0;
+     }
+ 
++    /* Another device of the person's, dropped on its name in the sidebar: what is known of its folder may be from before
++     * it was opened. */
++    FilerDevice *device = filer_devices_at (filer_devices_get (), target_location, FALSE);
++    if (device != NULL)
++    {
++        return !filer_device_open (device) ? 0
++               : dropped != NULL && g_file_has_prefix (dropped, device->location) ? GDK_ACTION_MOVE : GDK_ACTION_COPY;
++    }
++    if (filer_devices_cant_change (filer_devices_get (), target_location) != NULL)
++    {
++        return 0;
++    }
++
+     /* First check target imperatives */
+     directory = nautilus_directory_get_for_file (target_file);
+ 
+@@ -261,8 +275,11 @@ is_application_file (GFile *file)
+         if (g_str_has_suffix (lower_path, application_suffixes[i]))
+         {
+             /* A folder or a link can carry the name. A path that isn't seen
+-             * from in here is the installer's to judge. */
+-            return g_lstat (path, &info) != 0 || S_ISREG (info.st_mode);
++             * from in here is the installer's to judge, and so is one in
++             * another device: asking for it would take a moment. */
++            g_autoptr (GFile) location = g_file_new_for_path (path);
++            return filer_devices_far (filer_devices_get (), location) ||
++                   g_lstat (path, &info) != 0 || S_ISREG (info.st_mode);
+         }
+     }
+ 
+diff --git a/src/nautilus-enums.h b/src/nautilus-enums.h
+index 3b2b25d..171a9ea 100644
+--- a/src/nautilus-enums.h
++++ b/src/nautilus-enums.h
+@@ -117,6 +117,7 @@ typedef enum {
+   NAUTILUS_SIDEBAR_SECTION_FAVORITES,
+   NAUTILUS_SIDEBAR_SECTION_BOOKMARKS,
+   NAUTILUS_SIDEBAR_SECTION_CLOUD,
++  NAUTILUS_SIDEBAR_SECTION_DEVICES,
+   NAUTILUS_SIDEBAR_SECTION_MOUNTS,
+   NAUTILUS_SIDEBAR_N_SECTION_TYPES
+ } NautilusSidebarSectionType;
+diff --git a/src/nautilus-file-operations.c b/src/nautilus-file-operations.c
+index cb51989..cbc00bd 100644
+--- a/src/nautilus-file-operations.c
++++ b/src/nautilus-file-operations.c
+@@ -48,6 +48,7 @@
+ #include "nautilus-dialog-utilities.h"
+ #include "nautilus-error-reporting.h"
+ #include "nautilus-fd-holder.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-changes-queue.h"
+ #include "nautilus-file-conflict-dialog.h"
+ #include "nautilus-file-operations-dbus-data.h"
+@@ -100,6 +101,7 @@ typedef struct
+     gchar *target_name;
+     NautilusCopyCallback done_callback;
+     gpointer done_callback_data;
++    char *costs; /* The device this comes from, over a connection with limited data. */
+ } CopyMoveJob;
+ 
+ typedef struct
+@@ -4557,6 +4559,19 @@ get_target_file_from_source_display_name (CopyMoveJob *copy_job,
+     return dest;
+ }
+ 
++/* A copy that waits for another device of the person's is inside a write, where a GCancellable can't reach it. */
++static void
++filer_give_up (GCancellable *cancellable,
++               gpointer      user_data)
++{
++    GFile **files = user_data;
++
++    if (g_main_context_is_owner (g_main_context_default ()))
++    {
++        filer_devices_give_up (filer_devices_get (), files[0]);
++        filer_devices_give_up (filer_devices_get (), files[1]);
++    }
++}
+ /**
+  * @debuting_files: only non-NULL for toplevel items
+  * Returns: Whether file was copied/moved.
+@@ -4697,6 +4712,9 @@ copy_move_file (CopyMoveJob   *copy_job,
+         pdata.source_info = source_info;
+         pdata.transfer_info = transfer_info;
+ 
++        GFile *far_away[2] = { src, dest };
++        gulong give_up = g_cancellable_connect (job->cancellable, G_CALLBACK (filer_give_up), far_away, NULL);
++
+         if (copy_job->is_move)
+         {
+             res = g_file_move (src, dest,
+@@ -4716,6 +4734,20 @@ copy_move_file (CopyMoveJob   *copy_job,
+                                &error);
+         }
+ 
++        g_cancellable_disconnect (job->cancellable, give_up);
++        if (!res && g_cancellable_is_cancelled (job->cancellable))
++        {
++            /* What the other device's file system says to a cancelled write is an error like any other. */
++            g_clear_error (&error);
++            g_cancellable_set_error_if_cancelled (job->cancellable, &error);
++            if (pdata.last_size > 0 && !overwrite && !copy_job->is_move &&
++                filer_devices_cancelled (filer_devices_get (), dest))
++            {
++                /* Begun here and not whole: half a film under its name looks like the film. */
++                g_file_delete (dest, NULL, NULL);
++            }
++        }
++
+         if (res)
+         {
+             GFile *real;
+@@ -4981,6 +5013,21 @@ copy_move_file (CopyMoveJob   *copy_job,
+                                                           filename);
+             const char *details = error->message;
+ 
++            /* Another device of the person's: what it means, instead of a place in this computer and the system's words. */
++            if (filer_devices_far (filer_devices_get (), dest) || filer_devices_far (filer_devices_get (), src))
++            {
++                const char *words = IS_IO_ERROR (error, NO_SPACE) ? _("There isn’t enough room. What was there before hasn’t changed.")
++                                    : IS_IO_ERROR (error, HOST_UNREACHABLE) || IS_IO_ERROR (error, NOT_MOUNTED) || IS_IO_ERROR (error, NETWORK_UNREACHABLE)
++                                        ? _("The other device can’t be reached right now.")
++                                    : IS_IO_ERROR (error, PERMISSION_DENIED) || IS_IO_ERROR (error, READ_ONLY) ? _("This place can only be read from here.") : NULL;
++                if (words != NULL)
++                {
++                    g_free (secondary);
++                    secondary = g_strdup (words);
++                    details = NULL;
++                }
++            }
++
+             show_skip_dialog (job,
+                               primary,
+                               secondary,
+@@ -5097,6 +5144,7 @@ copy_task_done (GObject      *source_object,
+         g_object_unref (job->destination);
+     }
+     g_hash_table_unref (job->debuting_files);
++    g_free (job->costs);
+     g_free (job->target_name);
+ 
+     g_clear_object (&job->fake_display_source);
+@@ -5120,6 +5168,7 @@ copy_job_setup (GList                          *files,
+     job->done_callback = done_callback;
+     job->done_callback_data = done_callback_data;
+     job->files = g_list_copy_deep (files, (GCopyFunc) g_object_ref, NULL);
++    job->costs = files != NULL ? g_strdup (filer_devices_costs (filer_devices_get (), files->data)) : NULL;
+     job->destination = g_object_ref (target_dir);
+     /* Need to indicate the destination for the operation notification open
+      * button. */
+@@ -5174,6 +5223,19 @@ nautilus_file_operations_copy (GTask        *task,
+         return;
+     }
+ 
++    if (job->costs != NULL && source_info.num_bytes > FILER_COSTS_FROM)
++    {
++        g_autofree char *size = g_format_size (source_info.num_bytes);
++        g_autofree char *title = g_strdup_printf (_("Copy %s Now?"), size);
++        g_autofree char *body = g_strdup_printf (_("Your connection has limited data, and %s is reached over the internet."), job->costs);
++
++        if (run_dialog (common, title, body, NULL, RESPONSE_COPY_FORCE) != RESPONSE_COPY_FORCE)
++        {
++            abort_job (common);
++            return;
++        }
++    }
++
+     if (job->destination)
+     {
+         dest = g_object_ref (job->destination);
+diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
+index 1900ad9..dcb924e 100644
+--- a/src/nautilus-file-utilities.c
++++ b/src/nautilus-file-utilities.c
+@@ -25,6 +25,7 @@
+ #include "nautilus-application.h"
+ #include "nautilus-applications-directory.h"
+ #include "nautilus-file.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-operations.h"
+ #include "nautilus-filename-utilities.h"
+ #include "nautilus-global-preferences.h"
+@@ -67,6 +68,12 @@ nautilus_compute_title_for_location (GFile *location)
+         return g_strdup (_("Home"));
+     }
+ 
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, FALSE);
++    if (device != NULL)
++    {
++        return g_strdup (device->name);
++    }
++
+     mount = nautilus_get_mounted_mount_for_root (location);
+     if (mount != NULL)
+     {
+@@ -1167,9 +1174,9 @@ nautilus_location_is_autofs_mountpoint (GFile *location)
+     struct statfs buf;
+     gint fd;
+ 
+-    if (path == NULL)
++    if (path == NULL || filer_devices_far (filer_devices_get (), location))
+     {
+-        return FALSE;
++        return FALSE; /* what is in another device is asked for in a thread, never here */
+     }
+ 
+     fd = g_open (path, O_PATH | O_NOFOLLOW, 0);
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index 787f42f..830fa5a 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -21,6 +21,7 @@
+ #define G_LOG_DOMAIN "nautilus-file"
+ 
+ #include <luma-1/luma-ui/luma-application-icon.h>
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file.h"
+ #include "nautilus-filer-fixture.h"
+ 
+@@ -4603,6 +4604,16 @@ nautilus_file_should_show_thumbnail (NautilusFile *file)
+         return FALSE;
+     }
+ 
++    /* A folder of photos on another device would use up limited data by being looked at. */
++    if (!nautilus_file_has_thumbnail (file) && nautilus_file_get_size (file) > 300 * 1000)
++    {
++        g_autoptr (GFile) location = nautilus_file_get_location (file);
++        if (filer_devices_costs (filer_devices_get (), location) != NULL)
++        {
++            return FALSE;
++        }
++    }
++
+     if (show_file_thumbs != NAUTILUS_SPEED_TRADEOFF_NEVER &&
+         file->details->has_preview_icon)
+     {
+@@ -7318,6 +7329,9 @@ char *
+ nautilus_file_get_volume_name (NautilusFile *file)
+ {
+     g_autoptr (GFile) location = nautilus_file_get_location (file);
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device != NULL)
++        return g_strdup (device->name);
+     g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
+ 
+     return mount != NULL ? g_mount_get_name (mount) : NULL;
+diff --git a/src/nautilus-filer-devices-ui.c b/src/nautilus-filer-devices-ui.c
+new file mode 100644
+index 0000000..caf0be3
+--- /dev/null
++++ b/src/nautilus-filer-devices-ui.c
+@@ -0,0 +1,462 @@
++/* My devices: what Filer shows and asks. SPDX-License-Identifier: GPL-3.0-or-later */
++#include "nautilus-filer-devices-ui.h"
++
++#include <glib/gi18n.h>
++#include <luma-ui.h>
++
++typedef struct
++{
++    AdwDialog *dialog; /* weak */
++    GtkWidget *entry, *hint, *over;
++    char *id;
++    gboolean trying;
++} Ask;
++
++static void
++ask_free (gpointer data)
++{
++    Ask *ask = data;
++    g_clear_weak_pointer (&ask->over);
++    g_free (ask->id);
++    g_free (ask);
++}
++
++static void
++show_failed (GtkWidget *over, const char *id)
++{
++    FilerDevice *device = filer_devices_find (filer_devices_get (), id);
++    if (over == NULL || device == NULL)
++        return;
++    g_autofree char *said = g_strdup_printf (_("%s didn’t answer"), device->name);
++    luma_toast_show (over, said, "warning");
++}
++
++static void
++answered (GObject *source, GAsyncResult *result, gpointer user_data)
++{
++    AdwDialog *dialog = user_data;
++    Ask *ask = g_object_get_data (G_OBJECT (dialog), "filer-ask");
++    g_autoptr (GError) error = NULL;
++    g_autofree char *needs = filer_devices_finish (FILER_DEVICES (source), result, &error);
++    if (g_strcmp0 (needs, "none") == 0)
++    {
++        adw_dialog_force_close (dialog);
++    }
++    else
++    {
++        gtk_widget_set_sensitive (ask->entry, TRUE);
++        adw_alert_dialog_set_response_enabled (ADW_ALERT_DIALOG (dialog), "open", TRUE);
++        gtk_label_set_label (GTK_LABEL (ask->hint), needs == NULL ? _("It didn’t answer. Try again.")
++                                                   : g_str_equal (needs, "wait") ? _("Too many wrong passwords. Try again in 15 minutes.")
++                                                   : _("That’s not the password there."));
++        gtk_widget_set_visible (ask->hint, TRUE);
++        gtk_accessible_announce (GTK_ACCESSIBLE (dialog), gtk_label_get_label (GTK_LABEL (ask->hint)),
++                                 GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
++        gtk_editable_set_text (GTK_EDITABLE (ask->entry), "");
++        gtk_widget_grab_focus (ask->entry);
++    }
++    g_object_unref (dialog);
++}
++
++static void
++try_password (AdwDialog *dialog)
++{
++    Ask *ask = g_object_get_data (G_OBJECT (dialog), "filer-ask");
++    const char *password = gtk_editable_get_text (GTK_EDITABLE (ask->entry));
++    if (*password == '\0')
++        return;
++    gtk_widget_set_sensitive (ask->entry, FALSE);
++    adw_alert_dialog_set_response_enabled (ADW_ALERT_DIALOG (dialog), "open", FALSE);
++    filer_devices_authenticate (filer_devices_get (), ask->id, password, answered, g_object_ref (dialog));
++}
++
++static void
++open_clicked (AdwAlertDialog *dialog, const char *response, gpointer user_data)
++{
++    Ask *ask = g_object_get_data (G_OBJECT (dialog), "filer-ask");
++    ask->trying = g_str_equal (response, "open");
++    if (ask->trying)
++        try_password (ADW_DIALOG (dialog));
++    else
++        adw_dialog_force_close (ADW_DIALOG (dialog));
++}
++
++static gboolean
++close_unless_trying (gpointer user_data)
++{
++    Ask *ask = g_object_get_data (user_data, "filer-ask");
++    if (!ask->trying)
++        adw_dialog_force_close (user_data);
++    ask->trying = FALSE;
++    return G_SOURCE_REMOVE;
++}
++
++/* It stays until the other device has said yes. Escape and Cancel close it. */
++static void
++close_attempt (AdwDialog *dialog, gpointer user_data)
++{
++    g_idle_add_full (G_PRIORITY_DEFAULT, close_unless_trying, g_object_ref (dialog), g_object_unref);
++}
++
++static void
++ask_password (GtkWidget *over, FilerDevice *device)
++{
++    g_autofree char *title = g_strdup_printf (_("Open %s"), device->name);
++    g_autofree char *body = g_strdup_printf (_("Enter the password you use on %s. You only need it once."), device->name);
++    g_autofree char *label = g_strdup_printf (_("Password for %s"), device->name);
++    AdwDialog *dialog = adw_alert_dialog_new (title, body);
++    Ask *ask = g_new0 (Ask, 1);
++    ask->id = g_strdup (device->id);
++    g_set_weak_pointer (&ask->over, over);
++    g_object_set_data_full (G_OBJECT (dialog), "filer-ask", ask, ask_free);
++    gtk_widget_set_name (GTK_WIDGET (dialog), "filer-device-password");
++    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 7);
++    GtkWidget *caption = gtk_label_new (label);
++    gtk_label_set_xalign (GTK_LABEL (caption), 0);
++    gtk_label_set_ellipsize (GTK_LABEL (caption), PANGO_ELLIPSIZE_END);
++    gtk_widget_add_css_class (caption, "filer-field-label");
++    ask->entry = gtk_password_entry_new ();
++    gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (ask->entry), TRUE);
++    gtk_accessible_update_property (GTK_ACCESSIBLE (ask->entry), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
++    ask->hint = gtk_label_new (NULL);
++    gtk_label_set_xalign (GTK_LABEL (ask->hint), 0);
++    gtk_label_set_wrap (GTK_LABEL (ask->hint), TRUE);
++    gtk_widget_add_css_class (ask->hint, "error");
++    gtk_widget_set_visible (ask->hint, FALSE);
++    gtk_box_append (GTK_BOX (box), caption);
++    gtk_box_append (GTK_BOX (box), ask->entry);
++    gtk_box_append (GTK_BOX (box), ask->hint);
++    adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), box);
++    adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "cancel", _("Cancel"), "open", _("Open"), NULL);
++    adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "open", ADW_RESPONSE_SUGGESTED);
++    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++    g_signal_connect_swapped (ask->entry, "activate", G_CALLBACK (try_password), dialog);
++    g_signal_connect (dialog, "response", G_CALLBACK (open_clicked), NULL);
++    g_signal_connect (dialog, "close-attempt", G_CALLBACK (close_attempt), NULL);
++    adw_dialog_set_can_close (dialog, FALSE);
++    adw_dialog_set_focus (dialog, ask->entry);
++    adw_dialog_present (dialog, over);
++}
++
++typedef struct { GtkWidget *over; char *id; } Acted;
++
++static void
++acted (GObject *source, GAsyncResult *result, gpointer user_data)
++{
++    Acted *data = user_data;
++    g_autoptr (GError) error = NULL;
++    g_autofree char *needs = filer_devices_finish (FILER_DEVICES (source), result, &error);
++    if (needs == NULL)
++    {
++        g_debug ("My devices: %s", error->message);
++        show_failed (data->over, data->id);
++    }
++    g_clear_weak_pointer (&data->over);
++    g_free (data->id);
++    g_free (data);
++}
++
++void
++filer_device_act (GtkWidget *over, FilerDevice *device, const char *what)
++{
++    if (g_str_equal (what, "password"))
++    {
++        ask_password (over, device);
++        return;
++    }
++    Acted *data = g_new0 (Acted, 1);
++    g_set_weak_pointer (&data->over, over);
++    data->id = g_strdup (device->id);
++    filer_devices_call (filer_devices_get (), device->id, what, acted, data);
++}
++
++static void
++menu_item (GMenu *menu, FilerDevice *device, const char *label, const char *what, const char *glyph)
++{
++    g_autoptr (GMenuItem) item = g_menu_item_new (label, NULL);
++    g_autofree char *name = luma_ui_icon_name (glyph);
++    g_autoptr (GIcon) icon = g_themed_icon_new (name);
++    g_menu_item_set_action_and_target (item, "row.device", "(ss)", device->id, what);
++    g_menu_item_set_icon (item, icon);
++    g_menu_append_item (menu, item);
++}
++
++GMenu *
++filer_device_menu (FilerDevice *device)
++{
++    static const struct { const char *what, *label, *glyph; } things[] = {
++        { "hop", N_("Hop in"), "monitor" },
++        { "borrow", N_("Use one of its apps here"), "app-window" },
++        { "beam", N_("Show my screen on it"), "cast" },
++        { "send", N_("Send a file"), "send" },
++        { "wake", N_("Wake up"), "power" },
++    };
++    GMenu *menu = g_menu_new ();
++    g_autoptr (GMenu) now = g_menu_new ();
++    g_autoptr (GMenu) about = g_menu_new ();
++    if (g_str_equal (device->state, "here") || g_str_equal (device->state, "idle"))
++        menu_item (now, device, _("Open files"), "files", "folder-open");
++    for (guint i = 0; i < G_N_ELEMENTS (things); i++)
++        if (filer_device_can (device, things[i].what))
++            menu_item (now, device, _(things[i].label), things[i].what, things[i].glyph);
++    menu_item (about, device, _("Information"), "info", "info");
++    if (filer_device_can (device, "stop-sharing"))
++        menu_item (about, device, _("Stop sharing its files…"), "stop-sharing", "lock");
++    g_menu_append_section (menu, device->name, G_MENU_MODEL (now));
++    g_menu_append_section (menu, NULL, G_MENU_MODEL (about));
++    return menu;
++}
++
++static void
++stop_answered (AdwAlertDialog *dialog, const char *response, gpointer user_data)
++{
++    Ask *ask = g_object_get_data (G_OBJECT (dialog), "filer-ask");
++    FilerDevice *device = filer_devices_find (filer_devices_get (), ask->id);
++    if (g_str_equal (response, "stop") && device != NULL && ask->over != NULL)
++        filer_device_act (ask->over, device, "stop-sharing");
++}
++
++void
++filer_device_confirm_stop (GtkWidget *over, FilerDevice *device)
++{
++    g_autofree char *title = g_strdup_printf (_("Stop sharing the files on %s?"), device->name);
++    g_autofree char *body = g_strdup_printf (_("None of your devices can open them any more. To share them again, turn it on in Settings on %s."), device->name);
++    AdwDialog *dialog = adw_alert_dialog_new (title, body);
++    Ask *ask = g_new0 (Ask, 1);
++    ask->id = g_strdup (device->id);
++    g_set_weak_pointer (&ask->over, over);
++    g_object_set_data_full (G_OBJECT (dialog), "filer-ask", ask, ask_free);
++    adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "cancel", _("Cancel"), "stop", _("Stop Sharing"), NULL);
++    adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "stop", ADW_RESPONSE_DESTRUCTIVE);
++    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++    g_signal_connect (dialog, "response", G_CALLBACK (stop_answered), NULL);
++    adw_dialog_present (dialog, over);
++}
++
++static const char *
++way (FilerDevice *device)
++{
++    return g_str_equal (device->way, "near") ? _("On this network") : g_str_equal (device->way, "slow") ? _("Slow connection. Big files take longer.")
++           : g_str_equal (device->way, "internet") ? _("Over the internet") : NULL;
++}
++
++void
++filer_device_present_info (GtkWidget *over, FilerDevice *device)
++{
++    g_autoptr (GString) body = g_string_new (NULL);
++    g_autofree char *title = NULL, *line = NULL;
++    const char *glyph, *action, *what;
++    if (filer_device_page (device, &glyph, &title, &line, &action, &what) && !g_str_equal (device->state, "here"))
++        g_string_append (body, line);
++    else if (way (device) != NULL)
++        g_string_append (body, way (device));
++    for (guint i = 0; i < device->drives->len; i++)
++    {
++        FilerDrive *drive = device->drives->pdata[i];
++        g_autofree char *room = filer_drive_line (drive);
++        g_string_append_printf (body, "\n%s: %s", drive->name, room);
++    }
++    AdwDialog *dialog = adw_alert_dialog_new (device->name, body->str);
++    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
++    adw_dialog_present (dialog, over);
++}
++
++typedef struct { FilerDriveOpened opened; FilerDriveDropped dropped; gpointer user_data; GFile *location; } Tile;
++
++static void
++tile_free (gpointer data, GClosure *closure)
++{
++    Tile *tile = data;
++    g_clear_object (&tile->location);
++    g_free (tile);
++}
++
++static void
++tile_clicked (GtkButton *button, gpointer user_data)
++{
++    Tile *tile = user_data;
++    tile->opened (tile->location, tile->user_data);
++}
++
++/* Asked for all that a drag may be: which of it a drag says at first isn't what it can do in the end. */
++static GdkDragAction
++tile_entered (GtkDropTarget *target, double x, double y, gpointer user_data)
++{
++    return GDK_ACTION_COPY;
++}
++
++static gboolean
++tile_dropped (GtkDropTarget *target, const GValue *files, double x, double y, gpointer user_data)
++{
++    Tile *tile = user_data;
++    return tile->dropped (files, tile->location, tile->user_data);
++}
++
++static GtkWidget *
++tile_new (FilerDrive *drive, FilerDriveOpened opened, FilerDriveDropped dropped, gpointer user_data)
++{
++    GtkWidget *button = gtk_button_new ();
++    GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
++    GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++    GtkWidget *name = gtk_label_new (drive->name);
++    g_autofree char *room = filer_drive_line (drive);
++    GtkWidget *free_ = gtk_label_new (room);
++    gtk_widget_add_css_class (button, "filer-drive");
++    gtk_box_append (GTK_BOX (line), luma_ui_icon_new (filer_drive_glyph (drive)));
++    gtk_label_set_xalign (GTK_LABEL (name), 0);
++    gtk_label_set_xalign (GTK_LABEL (free_), 0);
++    gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
++    gtk_label_set_ellipsize (GTK_LABEL (free_), PANGO_ELLIPSIZE_END);
++    gtk_widget_add_css_class (name, "filer-drive-name");
++    gtk_widget_add_css_class (free_, "filer-drive-room");
++    gtk_widget_set_hexpand (words, TRUE);
++    gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
++    gtk_box_append (GTK_BOX (words), name);
++    gtk_box_append (GTK_BOX (words), free_);
++    if (drive->here && drive->size > 0)
++    {
++        double used = 1.0 - (double) MIN (drive->free, drive->size) / (double) drive->size;
++        GtkWidget *bar = luma_progress_line_new (used, "meter", used > 0.95 ? "warning" : "neutral");
++        gtk_widget_set_margin_top (bar, 7);
++        gtk_accessible_update_state (GTK_ACCESSIBLE (bar), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
++        gtk_box_append (GTK_BOX (words), bar);
++    }
++    gtk_box_append (GTK_BOX (line), words);
++    gtk_button_set_child (GTK_BUTTON (button), line);
++    g_autofree char *said = g_strdup_printf ("%s, %s", drive->name, room);
++    gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, said, -1);
++    gtk_widget_set_sensitive (button, drive->here && drive->location != NULL);
++    Tile *tile = g_new0 (Tile, 1);
++    *tile = (Tile) { opened, dropped, user_data, drive->location != NULL ? g_object_ref (drive->location) : NULL };
++    g_signal_connect_data (button, "clicked", G_CALLBACK (tile_clicked), tile, tile_free, 0);
++    if (drive->here && drive->location != NULL && filer_devices_cant_change (filer_devices_get (), drive->location) == NULL)
++    {
++        GtkDropTarget *target = gtk_drop_target_new (GDK_TYPE_FILE_LIST, GDK_ACTION_ALL);
++        g_signal_connect (target, "drop", G_CALLBACK (tile_dropped), tile);
++        g_signal_connect (target, "enter", G_CALLBACK (tile_entered), NULL);
++        g_signal_connect (target, "motion", G_CALLBACK (tile_entered), NULL);
++        gtk_widget_add_controller (button, GTK_EVENT_CONTROLLER (target));
++    }
++    return button;
++}
++
++static GtkWidget *
++heading (const char *said)
++{
++    GtkWidget *label = g_object_new (GTK_TYPE_LABEL, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING, "label", said, "xalign", 0.0, NULL);
++    gtk_widget_add_css_class (label, "luma-navigation-heading");
++    gtk_widget_add_css_class (label, "filer-group-heading");
++    return label;
++}
++
++GtkWidget *
++filer_device_drives_new (FilerDevice *device, gboolean phone, FilerDriveOpened opened, FilerDriveDropped dropped, gpointer user_data)
++{
++    if (device->drives->len == 0)
++        return NULL;
++    GtkWidget *all = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++    GtkWidget *grid = gtk_grid_new ();
++    guint columns = phone ? 1 : 3;
++    gtk_widget_set_name (all, "filer-device-drives");
++    if (phone)
++        gtk_widget_set_margin_top (all, 44); /* under the title island */
++    gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
++    gtk_grid_set_column_spacing (GTK_GRID (grid), 10);
++    gtk_grid_set_row_spacing (GTK_GRID (grid), 10);
++    for (guint i = 0; i < device->drives->len; i++)
++    {
++        GtkWidget *tile = tile_new (device->drives->pdata[i], opened, dropped, user_data);
++        gtk_widget_set_hexpand (tile, TRUE);
++        gtk_grid_attach (GTK_GRID (grid), tile, i % columns, i / columns, 1, 1);
++    }
++    for (guint i = device->drives->len; i < columns; i++)
++        gtk_grid_attach (GTK_GRID (grid), gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), i, 0, 1, 1);
++    /* Many drives scroll among themselves; the folders keep their room. */
++    GtkWidget *scroll = gtk_scrolled_window_new ();
++    gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++    gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scroll), TRUE);
++    gtk_scrolled_window_set_max_content_height (GTK_SCROLLED_WINDOW (scroll), phone ? 270 : 230);
++    gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), grid);
++    gtk_box_append (GTK_BOX (all), heading (_("Drives")));
++    gtk_box_append (GTK_BOX (all), scroll);
++    /* Translators: %s is a first name: "Maya’s folders" */
++    g_autofree char *folders = *device->owner != '\0' ? g_strdup_printf (_("%s’s folders"), device->owner) : g_strdup (_("Folders"));
++    gtk_box_append (GTK_BOX (all), heading (folders));
++    return all;
++}
++
++static void
++page_clicked (GtkButton *button, gpointer user_data)
++{
++    FilerDevice *device = filer_devices_find (filer_devices_get (), g_object_get_data (G_OBJECT (button), "filer-device"));
++    if (device != NULL)
++        filer_device_act (GTK_WIDGET (button), device, user_data);
++}
++
++void
++filer_device_configure_page (AdwStatusPage *page, FilerDevice *device)
++{
++    const char *glyph = NULL, *action = NULL, *what = NULL;
++    g_autofree char *title = NULL, *line = NULL;
++    if (!filer_device_page (device, &glyph, &title, &line, &action, &what))
++        return;
++    g_autofree char *icon = luma_ui_icon_name (glyph);
++    luma_empty_state_configure (page, FALSE);
++    adw_status_page_set_icon_name (page, icon);
++    adw_status_page_set_title (page, title);
++    adw_status_page_set_description (page, line);
++    GtkWidget *button = NULL;
++    if (action != NULL)
++    {
++        button = gtk_button_new_with_label (action);
++        gtk_widget_set_halign (button, GTK_ALIGN_CENTER);
++        if (!g_str_equal (what, "open"))
++            gtk_widget_add_css_class (button, "suggested-action");
++        g_object_set_data_full (G_OBJECT (button), "filer-device", g_strdup (device->id), g_free);
++        g_signal_connect (button, "clicked", G_CALLBACK (page_clicked), (gpointer) what);
++    }
++    adw_status_page_set_child (page, button);
++}
++
++/* What happened, and what it means for the person: two lines, as long as it takes to read them. */
++AdwToast *
++filer_device_trouble_toast (const char *device, const char *what, const char *file)
++{
++    g_autofree char *title = NULL, *line = NULL;
++    if (g_str_equal (what, "away-saving"))
++        title = g_strdup_printf (_("%s went away while saving “%s”"), device, file), line = g_strdup (_("Nothing is lost. The old version is still there, and saving goes on when it’s back."));
++    else if (g_str_equal (what, "unplugged"))
++        title = g_strdup_printf (_("%s was unplugged from %s"), file, device), line = g_strdup (_("Plug it back in and copying goes on."));
++    else if (g_str_equal (what, "full"))
++    {
++        /* The path there: its first part may be a drive. */
++        g_auto (GStrv) parts = g_strsplit (file, "/", 2);
++        g_autofree char *name = g_path_get_basename (file);
++        gboolean drive = parts[0] != NULL && parts[1] != NULL && filer_devices_drive_named (filer_devices_get (), device, parts[0]);
++        title = g_strdup_printf (_("%s is full"), drive ? parts[0] : device);
++        line = g_strdup_printf (_("“%s” wasn’t saved there. What was there before hasn’t changed."), name);
++    }
++    else if (g_str_equal (what, "read-only"))
++        title = g_strdup_printf (_("%s can only be read from here"), file), line = g_strdup_printf (_("Its files can be opened and copied. To change them, use %s itself."), device);
++    else if (g_str_equal (what, "starts-programs"))
++        title = g_strdup_printf (_("“%s” can only be changed on %s"), file, device), line = g_strdup (_("It starts things when you sign in there."));
++    else if (g_str_equal (what, "many-changes"))
++        title = g_strdup_printf (_("Too many files on %s changed at once"), device), line = g_strdup (_("If that wasn’t you, put everything back there. Nothing has been lost."));
++    else
++        return NULL;
++    GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++    const char *said[] = { title, line };
++    for (guint i = 0; i < G_N_ELEMENTS (said); i++)
++    {
++        GtkWidget *label = gtk_label_new (said[i]);
++        gtk_label_set_xalign (GTK_LABEL (label), 0);
++        gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++        gtk_widget_add_css_class (label, i == 0 ? "filer-drive-name" : "filer-drive-room");
++        gtk_box_append (GTK_BOX (words), label);
++    }
++    AdwToast *toast = adw_toast_new (title);
++    adw_toast_set_custom_title (toast, words);
++    adw_toast_set_timeout (toast, 12);
++    adw_toast_set_priority (toast, ADW_TOAST_PRIORITY_HIGH);
++    return toast;
++}
+diff --git a/src/nautilus-filer-devices-ui.h b/src/nautilus-filer-devices-ui.h
+new file mode 100644
+index 0000000..8dcf096
+--- /dev/null
++++ b/src/nautilus-filer-devices-ui.h
+@@ -0,0 +1,23 @@
++/* My devices: what Filer shows and asks. SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <adwaita.h>
++
++#include "nautilus-filer-devices.h"
++
++G_BEGIN_DECLS
++
++/* Does what the button of its page says: asks for the password, wakes it, tries again. */
++void filer_device_act (GtkWidget *over, FilerDevice *device, const char *what);
++GMenu *filer_device_menu (FilerDevice *device);
++void filer_device_confirm_stop (GtkWidget *over, FilerDevice *device);
++void filer_device_present_info (GtkWidget *over, FilerDevice *device);
++
++typedef void (*FilerDriveOpened) (GFile *location, gpointer user_data);
++typedef gboolean (*FilerDriveDropped) (const GValue *files, GFile *location, gpointer user_data);
++/* The drives of a device as tiles above its folders; NULL when it has none. */
++GtkWidget *filer_device_drives_new (FilerDevice *device, gboolean phone, FilerDriveOpened opened, FilerDriveDropped dropped, gpointer user_data);
++void filer_device_configure_page (AdwStatusPage *page, FilerDevice *device);
++AdwToast *filer_device_trouble_toast (const char *device, const char *what, const char *file);
++
++G_END_DECLS
+diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
+new file mode 100644
+index 0000000..69ee804
+--- /dev/null
++++ b/src/nautilus-filer-devices.c
+@@ -0,0 +1,606 @@
++/* My devices: a client of org.projectluma.Files1.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "nautilus-filer-devices.h"
++
++#include <errno.h>
++#include <gio/gunixfdlist.h>
++#include <glib-unix.h>
++#include <glib/gi18n.h>
++#include <string.h>
++#include <unistd.h>
++
++struct _FilerDevices
++{
++    GObject parent_instance;
++    GDBusConnection *connection;
++    GCancellable *cancellable;
++    guint watch, signal, later;
++    GPtrArray *devices; /* FilerDevice */
++    GPtrArray *local;   /* FilerDrive */
++    GPtrArray *places;  /* GFile, where devices are or were */
++    gboolean sharing;
++};
++
++G_DEFINE_FINAL_TYPE (FilerDevices, filer_devices, G_TYPE_OBJECT)
++
++enum { CHANGED, TROUBLE, LAST_SIGNAL };
++static guint signals[LAST_SIGNAL];
++
++static void
++drive_free (FilerDrive *drive)
++{
++    g_free (drive->id);
++    g_free (drive->name);
++    g_free (drive->kind);
++    g_free (drive->note);
++    g_clear_object (&drive->location);
++    g_free (drive);
++}
++
++static void
++device_free (FilerDevice *device)
++{
++    g_free (device->id);
++    g_free (device->name);
++    g_free (device->owner);
++    g_free (device->kind);
++    g_free (device->state);
++    g_free (device->needs);
++    g_free (device->way);
++    g_strfreev (device->can);
++    g_clear_object (&device->location);
++    g_ptr_array_unref (device->drives);
++    g_free (device);
++}
++
++static char *
++text (GVariant *dict, const char *key, const char *fallback)
++{
++    const char *value = NULL;
++    g_variant_lookup (dict, key, "&s", &value);
++    return g_strdup (value != NULL && *value != '\0' ? value : fallback);
++}
++
++static GFile *
++place (GVariant *dict)
++{
++    const char *path = NULL;
++    return g_variant_lookup (dict, "path", "&s", &path) && g_path_is_absolute (path) ? g_file_new_for_path (path) : NULL;
++}
++
++static GPtrArray *
++read_drives (GVariant *array)
++{
++    GPtrArray *drives = g_ptr_array_new_with_free_func ((GDestroyNotify) drive_free);
++    for (gsize i = 0; array != NULL && i < g_variant_n_children (array); i++)
++    {
++        g_autoptr (GVariant) dict = g_variant_get_child_value (array, i);
++        FilerDrive *drive = g_new0 (FilerDrive, 1);
++        drive->id = text (dict, "id", "");
++        drive->name = text (dict, "name", _("Drive"));
++        drive->kind = text (dict, "kind", "disk");
++        drive->note = text (dict, "note", "");
++        drive->location = place (dict);
++        g_variant_lookup (dict, "size", "t", &drive->size);
++        g_variant_lookup (dict, "free", "t", &drive->free);
++        g_variant_lookup (dict, "here", "b", &drive->here);
++        g_variant_lookup (dict, "shared", "b", &drive->shared);
++        g_ptr_array_add (drives, drive);
++    }
++    return drives;
++}
++
++static void
++read_all (FilerDevices *self, GVariant *reply)
++{
++    g_autoptr (GVariant) devices = g_variant_get_child_value (reply, 0);
++    g_autoptr (GVariant) local = g_variant_get_child_value (reply, 1);
++    g_ptr_array_set_size (self->devices, 0);
++    for (gsize i = 0; i < g_variant_n_children (devices); i++)
++    {
++        g_autoptr (GVariant) dict = g_variant_get_child_value (devices, i);
++        g_autoptr (GVariant) drives = g_variant_lookup_value (dict, "drives", G_VARIANT_TYPE ("aa{sv}"));
++        FilerDevice *device = g_new0 (FilerDevice, 1);
++        device->id = text (dict, "id", "");
++        device->name = text (dict, "name", _("Unnamed device"));
++        device->owner = text (dict, "owner", "");
++        device->kind = text (dict, "kind", "computer");
++        device->state = text (dict, "state", "off");
++        device->needs = text (dict, "needs", "none");
++        device->way = text (dict, "way", "");
++        g_variant_lookup (dict, "can", "^as", &device->can);
++        g_variant_lookup (dict, "seen", "x", &device->seen);
++        device->location = place (dict);
++        if (device->location != NULL && !filer_devices_far (self, device->location))
++            g_ptr_array_add (self->places, g_object_ref (device->location));
++        device->drives = read_drives (drives);
++        g_ptr_array_add (self->devices, device);
++    }
++    g_ptr_array_unref (self->local);
++    self->local = read_drives (local);
++    g_variant_get_child (reply, 2, "b", &self->sharing);
++    g_signal_emit (self, signals[CHANGED], 0);
++}
++
++static void
++got_all (GObject *source, GAsyncResult *result, gpointer user_data)
++{
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    if (reply != NULL)
++        read_all (user_data, reply);
++    else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        g_debug ("My devices: %s", error->message);
++}
++
++static gboolean
++ask (gpointer user_data)
++{
++    FilerDevices *self = user_data;
++    self->later = 0;
++    g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                            "List", NULL, G_VARIANT_TYPE ("(aa{sv}aa{sv}b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, -1,
++                            self->cancellable, got_all, self);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_signal (GDBusConnection *connection, const char *sender, const char *path, const char *interface,
++           const char *signal, GVariant *parameters, gpointer user_data)
++{
++    FilerDevices *self = user_data;
++    if (g_str_equal (signal, "Changed") && self->later == 0)
++        self->later = g_timeout_add (50, ask, self); /* several at once are one */
++    else if (g_str_equal (signal, "Trouble") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(sss)")))
++    {
++        const char *device, *what, *file;
++        g_variant_get (parameters, "(&s&s&s)", &device, &what, &file);
++        g_signal_emit (self, signals[TROUBLE], 0, device, what, file);
++    }
++}
++
++static void
++appeared (GDBusConnection *connection, const char *name, const char *owner, gpointer user_data)
++{
++    ask (user_data);
++}
++
++static void
++vanished (GDBusConnection *connection, const char *name, gpointer user_data)
++{
++    FilerDevices *self = user_data;
++    gboolean any = self->devices->len + self->local->len > 0 || self->sharing;
++    g_ptr_array_set_size (self->devices, 0);
++    g_ptr_array_set_size (self->local, 0);
++    self->sharing = FALSE;
++    if (any)
++        g_signal_emit (self, signals[CHANGED], 0);
++}
++
++static void
++filer_devices_finalize (GObject *object)
++{
++    FilerDevices *self = FILER_DEVICES (object);
++    g_cancellable_cancel (self->cancellable);
++    g_clear_handle_id (&self->later, g_source_remove);
++    g_clear_handle_id (&self->watch, g_bus_unwatch_name);
++    if (self->signal != 0)
++        g_dbus_connection_signal_unsubscribe (self->connection, self->signal);
++    g_clear_object (&self->connection);
++    g_clear_object (&self->cancellable);
++    g_ptr_array_unref (self->devices);
++    g_ptr_array_unref (self->local);
++    g_ptr_array_unref (self->places);
++    G_OBJECT_CLASS (filer_devices_parent_class)->finalize (object);
++}
++
++static void
++filer_devices_class_init (FilerDevicesClass *klass)
++{
++    G_OBJECT_CLASS (klass)->finalize = filer_devices_finalize;
++    signals[CHANGED] = g_signal_new ("changed", FILER_TYPE_DEVICES, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++    signals[TROUBLE] = g_signal_new ("trouble", FILER_TYPE_DEVICES, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                                     G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
++}
++
++static void
++filer_devices_init (FilerDevices *self)
++{
++    self->cancellable = g_cancellable_new ();
++    self->devices = g_ptr_array_new_with_free_func ((GDestroyNotify) device_free);
++    self->local = g_ptr_array_new_with_free_func ((GDestroyNotify) drive_free);
++    self->places = g_ptr_array_new_with_free_func (g_object_unref);
++    self->connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++    if (self->connection == NULL)
++        return;
++    self->signal = g_dbus_connection_signal_subscribe (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_INTERFACE,
++                                                       NULL, FILER_DEVICES_OBJECT_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                       on_signal, self, NULL);
++    self->watch = g_bus_watch_name_on_connection (self->connection, FILER_DEVICES_BUS_NAME, G_BUS_NAME_WATCHER_FLAGS_AUTO_START,
++                                                  appeared, vanished, self, NULL);
++}
++
++FilerDevices *
++filer_devices_get (void)
++{
++    static FilerDevices *self;
++    if (self == NULL)
++        self = g_object_new (FILER_TYPE_DEVICES, NULL);
++    return self;
++}
++
++GPtrArray *
++filer_devices_list (FilerDevices *self)
++{
++    return self->devices;
++}
++
++gboolean
++filer_devices_sharing (FilerDevices *self)
++{
++    return self->sharing;
++}
++
++FilerDevice *
++filer_devices_find (FilerDevices *self, const char *id)
++{
++    for (guint i = 0; id != NULL && i < self->devices->len; i++)
++        if (g_str_equal (((FilerDevice *) self->devices->pdata[i])->id, id))
++            return self->devices->pdata[i];
++    return NULL;
++}
++
++FilerDevice *
++filer_devices_at (FilerDevices *self, GFile *location, gboolean within)
++{
++    for (guint i = 0; location != NULL && i < self->devices->len; i++)
++    {
++        FilerDevice *device = self->devices->pdata[i];
++        if (device->location != NULL &&
++            (g_file_equal (device->location, location) || (within && g_file_has_prefix (location, device->location))))
++            return device;
++    }
++    return NULL;
++}
++
++gboolean
++filer_devices_far (FilerDevices *self, GFile *location)
++{
++    for (guint i = 0; location != NULL && i < self->places->len; i++)
++        if (g_file_equal (self->places->pdata[i], location) || g_file_has_prefix (location, self->places->pdata[i]))
++            return TRUE;
++    return FALSE;
++}
++
++const char *
++filer_devices_costs (FilerDevices *self, GFile *location)
++{
++    if (!g_network_monitor_get_network_metered (g_network_monitor_get_default ()) || !filer_devices_far (self, location))
++        return NULL;
++    FilerDevice *device = filer_devices_at (self, location, TRUE);
++    return device != NULL && !g_str_equal (device->way, "near") ? device->name : NULL;
++}
++
++gboolean
++filer_devices_drive_named (FilerDevices *self, const char *device, const char *drive)
++{
++    for (guint i = 0; i < self->devices->len; i++)
++    {
++        FilerDevice *d = self->devices->pdata[i];
++        for (guint k = 0; g_str_equal (d->name, device) && k < d->drives->len; k++)
++            if (g_str_equal (((FilerDrive *) d->drives->pdata[k])->name, drive))
++                return TRUE;
++    }
++    return FALSE;
++}
++
++FilerDrive *
++filer_device_drive_at (FilerDevice *device, GFile *location)
++{
++    for (guint i = 0; device != NULL && location != NULL && i < device->drives->len; i++)
++    {
++        FilerDrive *drive = device->drives->pdata[i];
++        if (drive->location != NULL && g_file_equal (drive->location, location))
++            return drive;
++    }
++    return NULL;
++}
++
++FilerDrive *
++filer_devices_local_drive (FilerDevices *self, GFile *location, const char *node)
++{
++    for (guint i = 0; self->sharing && i < self->local->len; i++)
++    {
++        FilerDrive *drive = self->local->pdata[i];
++        if (drive->location != NULL && location != NULL && g_file_equal (drive->location, location))
++            return drive;
++        if (node != NULL && g_str_equal (drive->id, node))
++            return drive;
++    }
++    return NULL;
++}
++
++gboolean
++filer_device_can (FilerDevice *device, const char *what)
++{
++    return device->can != NULL && g_strv_contains ((const char * const *) device->can, what);
++}
++
++gboolean
++filer_device_open (FilerDevice *device)
++{
++    return g_str_equal (device->state, "here") && g_str_equal (device->needs, "none");
++}
++
++static void
++called (GObject *source, GAsyncResult *result, gpointer user_data)
++{
++    g_autoptr (GTask) task = user_data;
++    GError *error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_with_unix_fd_list_finish (G_DBUS_CONNECTION (source), NULL, result, &error);
++    if (reply == NULL)
++    {
++        g_dbus_error_strip_remote_error (error);
++        g_task_return_error (task, error);
++        return;
++    }
++    char *needs = NULL;
++    g_variant_get (reply, "(s)", &needs);
++    g_task_return_pointer (task, needs, g_free);
++}
++
++static void
++call (FilerDevices *self, const char *method, GVariant *parameters, GUnixFDList *fds, GAsyncReadyCallback done, gpointer user_data)
++{
++    GTask *task = g_task_new (self, NULL, done, user_data);
++    if (self->connection == NULL)
++    {
++        g_variant_unref (g_variant_ref_sink (parameters));
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "no session bus");
++        g_object_unref (task);
++        return;
++    }
++    /* Waking or asking for a finger takes as long as it takes. */
++    g_dbus_connection_call_with_unix_fd_list (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH,
++                                              FILER_DEVICES_INTERFACE, method, parameters, G_VARIANT_TYPE ("(s)"),
++                                              G_DBUS_CALL_FLAGS_NO_AUTO_START | G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION,
++                                              180000, fds, NULL, called, task);
++}
++
++void
++filer_devices_call (FilerDevices *self, const char *id, const char *what, GAsyncReadyCallback done, gpointer user_data)
++{
++    call (self, "Do", g_variant_new ("(ss)", id, what), NULL, done, user_data);
++}
++
++/* The password goes through a pipe, so that nobody who watches the bus sees it. */
++void
++filer_devices_authenticate (FilerDevices *self, const char *id, const char *password, GAsyncReadyCallback done, gpointer user_data)
++{
++    int ends[2];
++    gsize length = strlen (password);
++    if (length > 1024 || !g_unix_open_pipe (ends, FD_CLOEXEC, NULL))
++    {
++        g_task_report_new_error (self, done, user_data, NULL, G_IO_ERROR, G_IO_ERROR_FAILED, "no pipe");
++        return;
++    }
++    gboolean written = write (ends[1], password, length) == (gssize) length;
++    close (ends[1]);
++    g_autoptr (GUnixFDList) fds = g_unix_fd_list_new_from_array (&ends[0], 1);
++    if (written)
++        call (self, "Authenticate", g_variant_new ("(sh)", id, 0), fds, done, user_data);
++    else
++        g_task_report_new_error (self, done, user_data, NULL, G_IO_ERROR, G_IO_ERROR_FAILED, "no pipe");
++}
++
++char *
++filer_devices_finish (FilerDevices *self, GAsyncResult *result, GError **error)
++{
++    return g_task_propagate_pointer (G_TASK (result), error);
++}
++
++void
++filer_devices_set_shared (FilerDevices *self, const char *drive, gboolean shared)
++{
++    if (self->connection != NULL)
++        g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                                "SetShared", g_variant_new ("(sb)", drive, shared), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                -1, NULL, NULL, NULL);
++}
++
++/* What waits for the other device with this file ends now: the person cancelled it. */
++void
++filer_devices_give_up (FilerDevices *self, GFile *file)
++{
++    const char *path = g_file_peek_path (file);
++
++    if (self->connection != NULL && path != NULL && filer_devices_far (self, file))
++        g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                                "GiveUp", g_variant_new ("(s)", path), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                -1, NULL, NULL, NULL);
++}
++
++/* Why nothing can be changed in this folder of another device's drive, or NULL. */
++const char *
++filer_devices_cant_change (FilerDevices *self, GFile *location)
++{
++    FilerDevice *device = filer_devices_at (self, location, TRUE);
++    for (guint i = 0; device != NULL && i < device->drives->len; i++)
++    {
++        FilerDrive *drive = device->drives->pdata[i];
++        if (drive->location == NULL || (!g_file_equal (drive->location, location) && !g_file_has_prefix (location, drive->location)))
++            continue;
++        if (g_str_equal (drive->note, "old-format"))
++            return _("A drive with the older FAT format can only be read from another device");
++        return g_str_equal (drive->note, "read-only") ? _("This drive can only be read") : NULL;
++    }
++    return NULL;
++}
++
++/* In a job's thread, after a cancelled copy to `file`: whether what is there of it is to be deleted. A device that is
++ * away keeps nothing of it by itself, and asking it now would take minutes. */
++gboolean
++filer_devices_cancelled (FilerDevices *self, GFile *file)
++{
++    const char *path = g_file_peek_path (file);
++    g_autoptr (GVariant) reply = NULL;
++    gboolean here = TRUE;
++
++    if (self->connection == NULL || path == NULL)
++        return TRUE;
++    reply = g_dbus_connection_call_sync (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                                         "GiveUp", g_variant_new ("(s)", path), G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                         2000, NULL, NULL);
++    if (reply != NULL)
++        g_variant_get (reply, "(b)", &here);
++    return here;
++}
++
++void
++filer_devices_look (FilerDevices *self, GFile *folder, gboolean on)
++{
++    const char *path = g_file_peek_path (folder);
++    if (self->connection != NULL && path != NULL && g_utf8_validate (path, -1, NULL))
++        g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                                "Look", g_variant_new ("(sb)", path, on), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                -1, NULL, NULL, NULL);
++}
++
++const char *
++filer_device_glyph (FilerDevice *device)
++{
++    static const char *const glyphs[][2] = { { "laptop", "laptop" }, { "storage", "hard-drive" }, { "tv", "tv" },
++                                             { "phone", "smartphone" }, { "tablet", "tablet" } };
++    for (guint i = 0; i < G_N_ELEMENTS (glyphs); i++)
++        if (g_str_equal (device->kind, glyphs[i][0]))
++            return glyphs[i][1];
++    return "monitor";
++}
++
++const char *
++filer_drive_glyph (FilerDrive *drive)
++{
++    return g_str_equal (drive->kind, "usb") ? "usb" : g_str_equal (drive->kind, "card") ? "memory-stick" : "hard-drive";
++}
++
++/* "2 TB", not "2.0 TB"; @unit gets where the unit begins. */
++static char *
++short_size (guint64 bytes, char **unit)
++{
++    char *said = g_format_size_full (bytes, G_FORMAT_SIZE_DEFAULT);
++    char *space = strstr (said, "\302\240");
++    if (space == NULL)
++        space = strchr (said, ' ');
++    if (space != NULL && space - said > 2 && space[-1] == '0' && !g_ascii_isdigit (space[-2]))
++    {
++        memmove (space - 2, space, strlen (space) + 1);
++        space -= 2;
++    }
++    *unit = space;
++    return said;
++}
++
++char *
++filer_drive_line (FilerDrive *drive)
++{
++    if (g_str_equal (drive->note, "locked"))
++        return g_strdup (_("Locked. Unlock it on that device."));
++    if (g_str_equal (drive->note, "closed"))
++        return g_strdup (_("Open it once on that device."));
++    if (g_str_equal (drive->note, "damaged"))
++        return g_strdup (_("Damaged. Repair it on that device."));
++    if (!drive->here)
++        return g_strdup (_("Not plugged in"));
++    if (g_str_equal (drive->note, "failing"))
++        return g_strdup (_("Wearing out. Copy what matters off it soon."));
++    if (g_str_equal (drive->note, "full"))
++        return g_strdup (_("Full"));
++    if (g_str_equal (drive->note, "read-only") || g_str_equal (drive->note, "old-format"))
++        return g_strdup (_("Can only be read"));
++    if (drive->size == 0)
++        return g_strdup ("");
++    char *unit, *free_unit;
++    g_autofree char *size = short_size (drive->size, &unit);
++    g_autofree char *free_ = short_size (drive->free, &free_unit);
++    if (unit != NULL && free_unit != NULL && g_str_equal (unit, free_unit))
++        *free_unit = '\0';
++    /* Translators: free room on a drive: "412 GB of 1 TB free", "2.9 of 8 TB free" */
++    return g_strdup_printf (_("%s of %s free"), free_, size);
++}
++
++static char *
++last_here (FilerDevice *device)
++{
++    g_autoptr (GDateTime) then = device->seen > 0 ? g_date_time_new_from_unix_local (device->seen) : NULL;
++    g_autofree char *when = then != NULL ? g_date_time_format (then, g_get_real_time () / G_USEC_PER_SEC - device->seen < 6 * 86400 ? "%A %X" : "%x") : NULL;
++    /* Translators: %s is a day and time, "Sunday 18:12:00" */
++    return when != NULL ? g_strdup_printf (_("Last here: %s"), when) : g_strdup (_("Turn it on to open its files."));
++}
++
++gboolean
++filer_device_page (FilerDevice *device, const char **glyph, char **title, char **line, const char **action, const char **call_)
++{
++    *action = *call_ = NULL;
++    if (g_str_equal (device->state, "asleep"))
++    {
++        gboolean wake = filer_device_can (device, "wake");
++        *glyph = "moon";
++        *title = g_strdup_printf (wake ? _("%s is asleep. Wake it?") : _("%s is asleep"), device->name);
++        *line = g_strdup (wake ? _("This can take a moment.") : _("Its files are here as soon as it’s awake."));
++        if (wake)
++            *action = _("Wake up"), *call_ = "wake";
++        return TRUE;
++    }
++    if (g_str_equal (device->state, "off"))
++    {
++        *glyph = "power";
++        *title = g_strdup_printf (_("%s is off"), device->name);
++        *line = last_here (device);
++        *action = _("Try again"), *call_ = "open";
++        return TRUE;
++    }
++    if (g_str_equal (device->state, "no-route"))
++    {
++        *glyph = "wifi-off";
++        *title = g_strdup_printf (_("Can’t reach %s from this network"), device->name);
++        *line = g_strdup (_("This network blocks direct connections. Another Wi-Fi may work."));
++        *action = _("Try again"), *call_ = "open";
++        return TRUE;
++    }
++    if (g_str_equal (device->state, "away"))
++    {
++        *glyph = "wifi-off";
++        *title = g_strdup_printf (_("Can’t reach %s right now"), device->name);
++        *line = g_strdup (_("It may be off or asleep, or this network blocks direct connections."));
++        *action = _("Try again"), *call_ = "open";
++        return TRUE;
++    }
++    if (g_str_equal (device->needs, "wait"))
++    {
++        *glyph = "lock";
++        *title = g_strdup_printf (_("%s is locked for a while"), device->name);
++        *line = g_strdup (_("Too many wrong passwords. Try again in 15 minutes."));
++        *action = _("Try again"), *call_ = "open";
++        return TRUE;
++    }
++    if (!g_str_equal (device->needs, "none"))
++    {
++        *glyph = "lock";
++        *title = g_strdup_printf (_("Open %s"), device->name);
++        *line = g_strdup (g_str_equal (device->needs, "password") ? _("The first time it needs the password you use there.")
++                                                                  : _("Confirm that it’s you."));
++        *action = _("Open"), *call_ = g_str_equal (device->needs, "password") ? "password" : "confirm";
++        return TRUE;
++    }
++    /* idle: nobody has opened it yet. */
++    if (g_str_equal (device->state, "connecting") || g_str_equal (device->state, "idle"))
++    {
++        *glyph = filer_device_glyph (device);
++        *title = g_strdup_printf (_("Opening %s"), device->name);
++        *line = g_strdup (_("Looking for the shortest way to it."));
++        return TRUE;
++    }
++    return FALSE;
++}
+diff --git a/src/nautilus-filer-devices.h b/src/nautilus-filer-devices.h
+new file mode 100644
+index 0000000..3faea36
+--- /dev/null
++++ b/src/nautilus-filer-devices.h
+@@ -0,0 +1,87 @@
++/* My devices: the files of the person's other devices, by org.projectluma.Files1.
++ * Filer watches the name and never starts it; without the service nothing of this is shown.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define FILER_DEVICES_BUS_NAME "org.projectluma.Files1"
++#define FILER_DEVICES_OBJECT_PATH "/org/projectluma/Files1"
++#define FILER_DEVICES_INTERFACE "org.projectluma.Files1"
++
++typedef struct
++{
++    char *id;
++    char *name;
++    char *owner;     /* first name of the person, for "Maya’s folders", or "" */
++    char *kind;      /* laptop | computer | storage | tv | phone | tablet */
++    char *state;     /* idle | here | connecting | away | asleep | off | no-route */
++    char *needs;     /* none | password | confirm | wait */
++    char *way;       /* near | internet | slow | "" */
++    char **can;      /* what it can do right now: hop borrow beam send wake stop */
++    GFile *location; /* its files, or NULL while there is no place for them */
++    GPtrArray *drives; /* FilerDrive */
++    gint64 seen;     /* when it was last here (seconds), 0: unknown */
++} FilerDevice;
++
++/* A drive in another device of the person's, or one in this computer. */
++typedef struct
++{
++    char *id;
++    char *name;
++    char *kind;      /* disk | usb | card */
++    char *note;      /* full | failing | slow | "" */
++    GFile *location;
++    guint64 size, free;
++    gboolean here;   /* plugged in */
++    gboolean shared; /* one in this computer: the person's other devices have it */
++} FilerDrive;
++
++#define FILER_TYPE_DEVICES (filer_devices_get_type ())
++G_DECLARE_FINAL_TYPE (FilerDevices, filer_devices, FILER, DEVICES, GObject)
++
++/* Signals: "changed"; "trouble" (device name, what, file name): away-saving | away | unplugged | full | starts-programs | many-changes. */
++FilerDevices *filer_devices_get (void);
++GPtrArray *filer_devices_list (FilerDevices *self);
++gboolean filer_devices_sharing (FilerDevices *self);
++FilerDevice *filer_devices_find (FilerDevices *self, const char *id);
++/* The device whose own page @location is; with @within also any folder of it. */
++FilerDevice *filer_devices_at (FilerDevices *self, GFile *location, gboolean within);
++/* Asking for anything there may take as long as the other device takes: never in the main thread. Also true when the
++ * service has just ended. */
++gboolean filer_devices_far (FilerDevices *self, GFile *location);
++/* The device's name when what is read from @location comes over the internet while this computer has only so much data. */
++const char *filer_devices_costs (FilerDevices *self, GFile *location);
++#define FILER_COSTS_FROM (50 * 1000 * 1000)
++FilerDrive *filer_device_drive_at (FilerDevice *device, GFile *location);
++FilerDrive *filer_devices_local_drive (FilerDevices *self, GFile *location, const char *node);
++gboolean filer_device_can (FilerDevice *device, const char *what);
++gboolean filer_device_open (FilerDevice *device);
++
++/* open | confirm | wake | stop-sharing | hop | borrow | beam */
++void filer_devices_call (FilerDevices *self, const char *id, const char *what,
++                         GAsyncReadyCallback done, gpointer user_data);
++void filer_devices_authenticate (FilerDevices *self, const char *id, const char *password,
++                                 GAsyncReadyCallback done, gpointer user_data);
++/* The device's `needs` afterwards, or NULL with an error. */
++char *filer_devices_finish (FilerDevices *self, GAsyncResult *result, GError **error);
++void filer_devices_set_shared (FilerDevices *self, const char *drive, gboolean shared);
++/* A folder is in front of the person, or no longer: the service hears of what changes there meanwhile. */
++void filer_devices_give_up (FilerDevices *self, GFile *file);
++gboolean       filer_devices_drive_named (FilerDevices *self, const char *device, const char *drive);
++const char *filer_devices_cant_change (FilerDevices *self, GFile *location);
++gboolean filer_devices_cancelled (FilerDevices *self, GFile *file);
++void filer_devices_look (FilerDevices *self, GFile *folder, gboolean on);
++
++const char *filer_device_glyph (FilerDevice *device);
++const char *filer_drive_glyph (FilerDrive *drive);
++char *filer_drive_line (FilerDrive *drive);
++/* What its page says while its files can't be shown; FALSE: they can. @action: the button and @call what it does. */
++gboolean filer_device_page (FilerDevice *device, const char **glyph, char **title, char **line,
++                            const char **action, const char **call);
++
++G_END_DECLS
+diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
+index 97bd688..b073b73 100644
+--- a/src/nautilus-files-view.c
++++ b/src/nautilus-files-view.c
+@@ -55,6 +55,8 @@
+ #include "nautilus-file-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-file.h"
++#include "nautilus-filer-devices.h"
++#include "nautilus-filer-devices-ui.h"
+ #include "nautilus-filename-utilities.h"
+ #include "nautilus-floating-bar.h"
+ #include "nautilus-global-preferences.h"
+@@ -1003,7 +1005,11 @@ nautilus_files_view_supports_creating_files (NautilusFilesView *view)
+ {
+     g_return_val_if_fail (NAUTILUS_IS_FILES_VIEW (view), FALSE);
+ 
+-    return !nautilus_files_view_is_read_only (view)
++    /* What is made while a device is closed would stay here, under its page. */
++    FilerDevice *device = view->location != NULL ? filer_devices_at (filer_devices_get (), view->location, TRUE) : NULL;
++
++    return (device == NULL || filer_device_open (device))
++           && !nautilus_files_view_is_read_only (view)
+            && !showing_trash_directory (view)
+            && !showing_recent_directory (view)
+            && !showing_starred_directory (view)
+@@ -3970,6 +3976,15 @@ static void
+ nautilus_files_view_update_status_overlay (NautilusFilesView *self)
+ {
+     AdwStatusPage *status_page = ADW_STATUS_PAGE (self->empty_view_page);
++    FilerDevice *device = filer_devices_at (filer_devices_get (), self->location, TRUE);
++
++    /* Another device of the person's that isn't there, or wants to know who asks: its page says so. */
++    if (device != NULL && !filer_device_open (device))
++    {
++        filer_device_configure_page (status_page, device);
++        gtk_widget_set_visible (self->empty_view_page, TRUE);
++        return;
++    }
+ 
+     if (!self->loading &&
+         nautilus_files_view_is_empty (self))
+@@ -4949,6 +4964,12 @@ load_error_callback (NautilusDirectory *directory,
+      */
+     nautilus_files_view_stop_loading (view);
+ 
++    FilerDevice *device = filer_devices_at (filer_devices_get (), view->location, TRUE);
++    if (device != NULL && !filer_device_open (device))
++    {
++        return; /* its page says why */
++    }
++
+     nautilus_report_error_loading_directory (view->directory_as_file,
+                                              error,
+                                              GTK_WIDGET (view));
+@@ -9304,6 +9325,18 @@ nautilus_files_view_is_read_only (NautilusFilesView *self)
+         return TRUE;
+     }
+ 
++    if (filer_devices_cant_change (filer_devices_get (), self->location) != NULL)
++    {
++        return TRUE;
++    }
++
++    FilerDevice *device = filer_devices_at (filer_devices_get (), self->location, TRUE);
++    if (device != NULL && !filer_device_open (device))
++    {
++        /* Its page says that it can't be reached. */
++        return TRUE;
++    }
++
+     if (self->directory_as_file != NULL)
+     {
+         return !nautilus_file_can_write (self->directory_as_file);
+@@ -9321,6 +9354,17 @@ static gboolean
+ nautilus_files_view_should_show_file (NautilusFilesView *self,
+                                       NautilusFile      *file)
+ {
++    FilerDevice *device = filer_devices_at (filer_devices_get (), self->location, FALSE);
++    if (device != NULL && device->drives->len > 0 && nautilus_window_slot_get_mode (self->slot) == NAUTILUS_MODE_BROWSE)
++    {
++        /* Its drives have their tiles above. */
++        g_autoptr (GFile) location = nautilus_file_get_location (file);
++        if (filer_device_drive_at (device, location) != NULL)
++        {
++            return FALSE;
++        }
++    }
++
+     return nautilus_file_should_show (file,
+                                       self->show_hidden_files);
+ }
+@@ -10054,6 +10098,10 @@ nautilus_files_view_init (NautilusFilesView *self)
+     self->empty_view_page = g_object_ref_sink (adw_status_page_new ());
+     /* Ensure opaque background, to hide the view underneath it. */
+     gtk_widget_add_css_class (self->empty_view_page, "view");
++    g_signal_connect_object (filer_devices_get (), "changed",
++                             G_CALLBACK (nautilus_files_view_update_status_overlay), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (filer_devices_get (), "changed",
++                             G_CALLBACK (schedule_update_context_menus), self, G_CONNECT_SWAPPED);
+ 
+     /* Toolbar menu */
+     builder = gtk_builder_new_from_resource ("/org/gnome/nautilus/menu/nautilus-toolbar-view-menu.ui");
+diff --git a/src/nautilus-mime-actions.c b/src/nautilus-mime-actions.c
+index db5fe78..7fea6fc 100644
+--- a/src/nautilus-mime-actions.c
++++ b/src/nautilus-mime-actions.c
+@@ -34,6 +34,7 @@
+ #include "nautilus-file.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-file-operations.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-program-choosing.h"
+ #include "nautilus-scheme.h"
+@@ -2327,6 +2328,93 @@ activation_start_mountables (ActivateParameters *parameters)
+     }
+ }
+ 
++/* A film on another device plays at once, but over a connection with limited data that is the person's to decide. */
++typedef struct
++{
++    GtkWindow *window;
++    NautilusWindowSlot *slot;
++    GList *files;
++    char *directory;
++    NautilusOpenFlags flags;
++    gboolean confirmation;
++} FilerCosts;
++
++static gboolean filer_costs_agreed = FALSE;
++
++static void
++filer_costs_free (gpointer data)
++{
++    FilerCosts *costs = data;
++
++    g_clear_weak_pointer (&costs->window);
++    g_clear_weak_pointer (&costs->slot);
++    nautilus_file_list_free (costs->files);
++    g_free (costs->directory);
++    g_free (costs);
++}
++
++static void
++filer_costs_answered (AdwAlertDialog *dialog,
++                      const char     *response,
++                      FilerCosts     *costs)
++{
++    if (g_str_equal (response, "open") && costs->window != NULL && costs->slot != NULL)
++    {
++        filer_costs_agreed = TRUE;
++        nautilus_mime_activate_files (costs->window, costs->slot, costs->files, costs->directory, costs->flags, costs->confirmation);
++        filer_costs_agreed = FALSE;
++    }
++}
++
++static gboolean
++filer_ask_costs (GtkWindow          *window,
++                 NautilusWindowSlot *slot,
++                 GList              *files,
++                 const char         *directory,
++                 NautilusOpenFlags   flags,
++                 gboolean            confirmation)
++{
++    const char *device = NULL;
++    goffset bytes = 0;
++
++    for (GList *l = files; l != NULL && window != NULL && slot != NULL && !filer_costs_agreed; l = l->next)
++    {
++        g_autoptr (GFile) location = nautilus_file_get_location (l->data);
++        const char *from = nautilus_file_is_directory (l->data) ? NULL : filer_devices_costs (filer_devices_get (), location);
++
++        if (from != NULL)
++        {
++            device = from;
++            bytes += nautilus_file_get_size (l->data);
++        }
++    }
++    if (device == NULL || bytes <= FILER_COSTS_FROM)
++    {
++        return FALSE;
++    }
++
++    FilerCosts *costs = g_new0 (FilerCosts, 1);
++    g_autofree char *size = g_format_size (bytes);
++    g_autofree char *title = g_strdup_printf (_("Open %s Now?"), size);
++    g_autofree char *body = g_strdup_printf (_("Your connection has limited data, and %s is reached over the internet."), device);
++    AdwAlertDialog *dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (title, body));
++
++    g_set_weak_pointer (&costs->window, window);
++    g_set_weak_pointer (&costs->slot, slot);
++    costs->files = nautilus_file_list_copy (files);
++    costs->directory = g_strdup (directory);
++    costs->flags = flags;
++    costs->confirmation = confirmation;
++    adw_alert_dialog_add_responses (dialog, "cancel", _("Cancel"), "open", _("Open"), NULL);
++    adw_alert_dialog_set_default_response (dialog, "open");
++    adw_alert_dialog_set_close_response (dialog, "cancel");
++    g_object_set_data_full (G_OBJECT (dialog), "filer-costs", costs, filer_costs_free);
++    g_signal_connect (dialog, "response", G_CALLBACK (filer_costs_answered), costs);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (window));
++
++    return TRUE;
++}
++
+ /**
+  * nautilus_mime_activate_files:
+  *
+@@ -2355,6 +2443,11 @@ nautilus_mime_activate_files (GtkWindow          *parent_window,
+         return;
+     }
+ 
++    if (filer_ask_costs (parent_window, slot, files, launch_directory, flags, user_confirmation))
++    {
++        return;
++    }
++
+     g_debug ("Calling activate_files() with files:");
+     nautilus_file_list_debug (files);
+ 
+diff --git a/src/nautilus-monitor.c b/src/nautilus-monitor.c
+index c3a8a52..a433942 100644
+--- a/src/nautilus-monitor.c
++++ b/src/nautilus-monitor.c
+@@ -26,12 +26,14 @@
+ #include <config.h>
+ #include "nautilus-monitor.h"
+ #include "nautilus-file-changes-queue.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-utilities.h"
+ 
+ #include <gio/gio.h>
+ 
+ struct NautilusMonitor
+ {
++    gboolean starting, gone;
+     GFileMonitor *monitor;
+     GVolumeMonitor *volume_monitor;
+     GFile *location;
+@@ -153,6 +155,36 @@ dir_changed (GFileMonitor      *monitor,
+     schedule_call_consume_changes ();
+ }
+ 
++/* The kernel looks the folder up when a watch is set, and in another device of the person's that is a question to that
++ * device: a thread waits for the answer, never the window. Its signals come to the main loop all the same. */
++static void
++watch_thread (GTask        *task,
++              gpointer      source,
++              gpointer      location,
++              GCancellable *cancellable)
++{
++    GFileMonitor *monitor = g_file_monitor_directory (location, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
++    if (monitor != NULL)
++        g_signal_connect (monitor, "changed", G_CALLBACK (dir_changed), NULL);
++    g_task_return_pointer (task, monitor, g_object_unref);
++}
++
++static void
++watch_done (GObject      *source,
++            GAsyncResult *result,
++            gpointer      user_data)
++{
++    NautilusMonitor *self = user_data;
++    g_autoptr (GFileMonitor) monitor = g_task_propagate_pointer (G_TASK (result), NULL);
++    if (self->gone)
++        g_slice_free (NautilusMonitor, self);
++    else
++    {
++        self->starting = FALSE;
++        g_set_object (&self->monitor, monitor);
++    }
++}
++
+ NautilusMonitor *
+ nautilus_monitor_directory (GFile *location)
+ {
+@@ -160,6 +192,14 @@ nautilus_monitor_directory (GFile *location)
+     NautilusMonitor *ret;
+ 
+     ret = g_slice_new0 (NautilusMonitor);
++    if (filer_devices_far (filer_devices_get (), location))
++    {
++        g_autoptr (GTask) task = g_task_new (NULL, NULL, watch_done, ret);
++        g_task_set_task_data (task, g_object_ref (location), g_object_unref);
++        ret->starting = TRUE;
++        g_task_run_in_thread (task, watch_thread);
++        return ret;
++    }
+     dir_monitor = g_file_monitor_directory (location,
+                                             G_FILE_MONITOR_WATCH_MOUNTS | G_FILE_MONITOR_WATCH_MOVES,
+                                             NULL, NULL);
+@@ -200,7 +240,7 @@ nautilus_monitor_cancel (NautilusMonitor *monitor)
+ {
+     if (monitor->monitor != NULL)
+     {
+-        g_signal_handlers_disconnect_by_func (monitor->monitor, dir_changed, monitor);
++        g_signal_handlers_disconnect_matched (monitor->monitor, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, dir_changed, NULL);
+         g_file_monitor_cancel (monitor->monitor);
+         g_object_unref (monitor->monitor);
+     }
+@@ -212,5 +252,10 @@ nautilus_monitor_cancel (NautilusMonitor *monitor)
+     }
+ 
+     g_clear_object (&monitor->location);
++    if (monitor->starting)
++    {
++        monitor->gone = TRUE; /* the thread's answer frees it */
++        return;
++    }
+     g_slice_free (NautilusMonitor, monitor);
+ }
+diff --git a/src/nautilus-properties.c b/src/nautilus-properties.c
+index 62fa76d..0d60c9b 100644
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -2478,22 +2478,41 @@ should_show_volume_usage (NautilusPropertiesWidget *self)
+     return is_volume_properties (self);
+ }
+ 
++/* A file system can be far away: its answer is waited for elsewhere, and is nothing to a window that was closed. */
+ static void
+-setup_volume_information (NautilusPropertiesWidget *self)
++ask_filesystem (NautilusPropertiesWidget *self,
++                const char               *attributes,
++                GAsyncReadyCallback       done)
+ {
+-    NautilusFile *file;
+-    const char *fs_type;
+-    g_autofree gchar *uri = NULL;
+-    g_autoptr (GFile) location = NULL;
+-    g_autoptr (GFileInfo) info = NULL;
++    g_autofree char *uri = nautilus_file_get_activation_uri (get_file (self));
++    g_autoptr (GFile) location = g_file_new_for_uri (uri);
++    GWeakRef *weak = g_new0 (GWeakRef, 1);
++    g_weak_ref_init (weak, self);
++    g_file_query_filesystem_info_async (location, attributes, G_PRIORITY_DEFAULT, NULL, done, weak);
++}
+ 
+-    file = get_file (self);
++static NautilusPropertiesWidget *
++answered (gpointer weak)
++{
++    NautilusPropertiesWidget *self = g_weak_ref_get (weak);
++    g_weak_ref_clear (weak);
++    g_free (weak);
++    if (self != NULL && gtk_widget_get_root (GTK_WIDGET (self)) == NULL)
++        g_clear_object (&self);
++    return self;
++}
+ 
+-    uri = nautilus_file_get_activation_uri (file);
++static void
++got_filesystem_type (GObject      *source,
++                     GAsyncResult *result,
++                     gpointer      user_data)
++{
++    const char *fs_type;
++    g_autoptr (NautilusPropertiesWidget) self = answered (user_data);
++    g_autoptr (GFileInfo) info = g_file_query_filesystem_info_finish (G_FILE (source), result, NULL);
+ 
+-    location = g_file_new_for_uri (uri);
+-    info = g_file_query_filesystem_info (location, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE,
+-                                         NULL, NULL);
++    if (self == NULL)
++        return;
+     if (info)
+     {
+         fs_type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE);
+@@ -2525,17 +2544,24 @@ setup_volume_information (NautilusPropertiesWidget *self)
+ }
+ 
+ static void
+-setup_volume_usage_widget (NautilusPropertiesWidget *self)
++setup_volume_information (NautilusPropertiesWidget *self)
+ {
+-    NautilusFile *file = get_file (self);
+-    g_autofree gchar *uri = nautilus_file_get_activation_uri (file);
+-    g_autoptr (GFile) location = g_file_new_for_uri (uri);
+-    g_autoptr (GFileInfo) info = NULL;
++    ask_filesystem (self, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE, got_filesystem_type);
++}
++
++static void
++got_volume_usage (GObject      *source,
++                  GAsyncResult *result,
++                  gpointer      user_data)
++{
++    g_autoptr (NautilusPropertiesWidget) self = answered (user_data);
++    g_autoptr (GFileInfo) info = g_file_query_filesystem_info_finish (G_FILE (source), result, NULL);
+     guint64 volume_capacity = 0;
+     guint64 volume_free = 0;
+     guint64 volume_used = 0;
+ 
+-    info = g_file_query_filesystem_info (location, "filesystem::*", NULL, NULL);
++    if (self == NULL)
++        return;
+     if (info != NULL)
+     {
+         volume_capacity = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+@@ -2566,6 +2592,12 @@ setup_volume_usage_widget (NautilusPropertiesWidget *self)
+     }
+ }
+ 
++static void
++setup_volume_usage_widget (NautilusPropertiesWidget *self)
++{
++    ask_filesystem (self, "filesystem::*", got_volume_usage);
++}
++
+ static void
+ open_parent_folder (NautilusPropertiesWidget *self)
+ {
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 5831766..56295b9 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -31,6 +31,8 @@
+ #include "nautilus-dnd.h"
+ #include "nautilus-dbus-launcher.h"
+ #include "nautilus-file.h"
++#include "nautilus-filer-devices.h"
++#include "nautilus-filer-devices-ui.h"
+ #include "nautilus-file-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-global-preferences.h"
+@@ -335,6 +337,7 @@ sidebar_order_key (NautilusSidebarSectionType section)
+         case NAUTILUS_SIDEBAR_SECTION_DEFAULT_LOCATIONS: return "sidebar-places-order";
+         case NAUTILUS_SIDEBAR_SECTION_FAVORITES: return "sidebar-favorites-order";
+         case NAUTILUS_SIDEBAR_SECTION_MOUNTS: return "sidebar-devices-order";
++        case NAUTILUS_SIDEBAR_SECTION_DEVICES: return "sidebar-my-devices-order";
+         case NAUTILUS_SIDEBAR_SECTION_CLOUD: return "sidebar-cloud-order";
+         default: return NULL;
+     }
+@@ -445,7 +448,14 @@ list_box_header_func (GtkListBoxRow *row,
+     else if (row_section_type == NAUTILUS_SIDEBAR_SECTION_MOUNTS &&
+              before_section_type != row_section_type)
+     {
+-        heading = _("Devices");
++        /* Beside "My devices" the drives here need their own name. */
++        heading = filer_devices_list (filer_devices_get ())->len == 0 ? _("Devices")
++                  : luma_ui_get_tier (GTK_WIDGET (user_data)) == LUMA_TIER_PHONE ? _("On this phone") : _("On this computer");
++    }
++    else if (row_section_type == NAUTILUS_SIDEBAR_SECTION_DEVICES &&
++             before_section_type != row_section_type)
++    {
++        heading = _("My devices");
+     }
+ 
+     if ((row_section_type == NAUTILUS_SIDEBAR_SECTION_FAVORITES ||
+@@ -997,6 +1007,29 @@ update_places (NautilusSidebar *sidebar)
+     }
+ #endif
+ 
++    GPtrArray *my_devices = filer_devices_list (filer_devices_get ());
++    for (guint i = 0; i < my_devices->len; i++)
++    {
++        FilerDevice *device = my_devices->pdata[i];
++        if (device->location == NULL)
++            continue;
++        g_autofree char *device_uri = g_file_get_uri (device->location);
++        g_autofree char *glyph = luma_ui_icon_name (filer_device_glyph (device));
++        g_autofree char *moon = luma_ui_icon_name ("moon");
++        g_autoptr (GIcon) device_icon = g_themed_icon_new (glyph);
++        gboolean asleep = g_str_equal (device->state, "asleep");
++        g_autoptr (GIcon) state_icon = asleep ? g_themed_icon_new (moon) : NULL;
++        const char *state = asleep ? _("Asleep") : g_str_equal (device->state, "off") ? _("Off")
++                            : g_str_equal (device->state, "away") || g_str_equal (device->state, "no-route") ? _("Can’t be reached") : NULL;
++        g_autofree char *said = state != NULL ? g_strdup_printf ("%s, %s", device->name, state) : g_strdup (device->name);
++        GtkWidget *device_row = add_place (sidebar, NAUTILUS_SIDEBAR_ROW_BUILT_IN, NAUTILUS_SIDEBAR_SECTION_DEVICES,
++                                           device->name, device_icon, state_icon, device_uri,
++                                           NULL, NULL, NULL, NULL, i, said);
++        gtk_accessible_update_property (GTK_ACCESSIBLE (device_row), GTK_ACCESSIBLE_PROPERTY_LABEL, said, -1);
++        if (state != NULL)
++            gtk_widget_add_css_class (device_row, "filer-device-away");
++    }
++
+     gboolean personal_storage_only =
+         g_settings_get_boolean (nautilus_preferences,
+                                 NAUTILUS_PREFERENCES_PERSONAL_STORAGE_ONLY);
+@@ -1223,6 +1256,14 @@ update_places (NautilusSidebar *sidebar)
+         }
+         root = g_mount_get_default_location (mount);
+ 
++        /* A device that is open is in the list above already, and isn't on this computer. */
++        if (filer_devices_at (filer_devices_get (), root, FALSE) != NULL)
++        {
++            g_object_unref (root);
++            g_object_unref (mount);
++            continue;
++        }
++
+         if (!g_file_is_native (root))
+         {
+             network_mounts = g_list_prepend (network_mounts, mount);
+@@ -2999,6 +3040,50 @@ restore_favorites (GSimpleAction *action, GVariant *parameter, gpointer data)
+     g_settings_reset (nautilus_preferences, "hidden-default-favorites");
+ }
+ 
++static void
++device_cb (GSimpleAction *action,
++           GVariant      *parameter,
++           gpointer       data)
++{
++    NautilusSidebar *sidebar = data;
++    const char *id, *what;
++    g_variant_get (parameter, "(&s&s)", &id, &what);
++    FilerDevice *device = filer_devices_find (filer_devices_get (), id);
++    if (device == NULL)
++        return;
++    if (g_str_equal (what, "files"))
++        call_open_location (sidebar, device->location, NULL, NAUTILUS_OPEN_FLAG_NORMAL);
++    else if (g_str_equal (what, "info"))
++        filer_device_present_info (GTK_WIDGET (sidebar), device);
++    else if (g_str_equal (what, "stop-sharing"))
++        filer_device_confirm_stop (GTK_WIDGET (sidebar), device);
++    else
++        filer_device_act (GTK_WIDGET (sidebar), device, what);
++}
++
++static FilerDrive *
++row_drive (NautilusSidebarRow *row)
++{
++    g_autofree char *uri = NULL, *node = NULL;
++    g_autoptr (GVolume) volume = NULL;
++    g_object_get (row, "uri", &uri, "volume", &volume, NULL);
++    g_autoptr (GFile) location = uri != NULL ? g_file_new_for_uri (uri) : NULL;
++    if (volume != NULL)
++        node = g_volume_get_identifier (volume, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
++    return filer_devices_local_drive (filer_devices_get (), location, node);
++}
++
++static void
++on_my_devices_cb (GSimpleAction *action,
++                  GVariant      *parameter,
++                  gpointer       data)
++{
++    NautilusSidebar *sidebar = data;
++    FilerDrive *drive = sidebar->context_row != NULL ? row_drive (sidebar->context_row) : NULL;
++    if (drive != NULL)
++        filer_devices_set_shared (filer_devices_get (), drive->id, !drive->shared);
++}
++
+ static GActionEntry entries[] =
+ {
+     { .name = "move-up", .activate = move_sidebar_row },
+@@ -3015,6 +3100,8 @@ static GActionEntry entries[] =
+     { .name = "start", .activate = start_shortcut_cb},
+     { .name = "stop", .activate = stop_shortcut_cb},
+     { .name = "properties", .activate = properties_cb},
++    { .name = "device", .activate = device_cb, .parameter_type = "(ss)"},
++    { .name = "on-my-devices", .activate = on_my_devices_cb, .state = "false"},
+     { .name = "empty-trash", .activate = empty_trash_cb},
+     { .name = "history-trash-settings", .activate = action_history_trash_settings},
+     { .name = "format", .activate = format_cb},
+@@ -3160,6 +3247,18 @@ create_row_popover (NautilusSidebar    *sidebar,
+     if (uri != NULL)
+     {
+         file = g_file_new_for_uri (uri);
++        FilerDevice *device = filer_devices_at (filer_devices_get (), file, FALSE);
++        if (device != NULL)
++        {
++            g_autoptr (GMenu) device_menu = filer_device_menu (device);
++            sidebar->popover = gtk_popover_menu_new_from_model (G_MENU_MODEL (device_menu));
++            gtk_widget_set_parent (sidebar->popover, GTK_WIDGET (sidebar));
++            gtk_widget_set_halign (sidebar->popover, GTK_ALIGN_START);
++            gtk_popover_set_has_arrow (GTK_POPOVER (sidebar->popover), FALSE);
++            g_signal_connect (sidebar->popover, "destroy", G_CALLBACK (on_row_popover_destroy), sidebar);
++            setup_popover_shadowing (sidebar->popover, sidebar);
++            return;
++        }
+         trash = g_file_new_for_uri (SCHEME_TRASH ":///");
+         is_trash = g_file_equal (trash, file);
+         is_recent = g_file_has_uri_scheme (file, SCHEME_RECENT);
+@@ -3371,6 +3470,16 @@ create_row_popover (NautilusSidebar    *sidebar,
+     g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
+     g_object_unref (section);
+ 
++    FilerDrive *own_drive = row_drive (row);
++    if (own_drive != NULL)
++    {
++        g_autoptr (GMenu) others = g_menu_new ();
++        g_simple_action_set_state (G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (sidebar->row_actions), "on-my-devices")),
++                                   g_variant_new_boolean (own_drive->shared));
++        g_menu_append (others, _("On My Other Devices"), "row.on-my-devices");
++        g_menu_insert_section (menu, 1, NULL, G_MENU_MODEL (others));
++    }
++
+     if (show_properties)
+     {
+         section = g_menu_new ();
+@@ -3831,6 +3940,10 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+                              G_CALLBACK (update_places), sidebar,
+                              G_CONNECT_SWAPPED);
+ 
++    g_signal_connect_object (filer_devices_get (), "changed",
++                             G_CALLBACK (update_places), sidebar,
++                             G_CONNECT_SWAPPED);
++
+     if (g_getenv ("LUMA_FILER_FIXTURE") == NULL)
+     {
+         g_signal_connect_object (nautilus_trash_monitor_get (), "trash-state-changed",
+diff --git a/src/nautilus-window-slot.c b/src/nautilus-window-slot.c
+index 4f76d9f..e0e2a7a 100644
+--- a/src/nautilus-window-slot.c
++++ b/src/nautilus-window-slot.c
+@@ -46,6 +46,7 @@
+ #include <adwaita.h>
+ 
+ #include "nautilus-file.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-module.h"
+@@ -1893,7 +1894,13 @@ viewed_file_changed_callback (NautilusFile       *file,
+              * jumping into the runtime dir.
+              */
+ 
+-            if (!nautilus_file_has_been_unmounted (file))
++            FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++            if (device != NULL)
++            {
++                /* Which parent is still there only the other device knows: its first page, without asking. */
++                go_to_file = g_object_ref (device->location);
++            }
++            else if (!nautilus_file_has_been_unmounted (file))
+             {
+                 /* Verify also the current location to prevent jumps to parent
+                  * in case of autofs.
+diff --git a/src/nautilus-window.c b/src/nautilus-window.c
+index cfdfe86..2909767 100644
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -58,6 +58,8 @@
+ #include "nautilus-file-undo-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-filer-fixture.h"
++#include "nautilus-filer-devices.h"
++#include "nautilus-filer-devices-ui.h"
+ #include "nautilus-filer-nearby.h"
+ #include "nautilus-files-view.h"
+ #include "nautilus-global-preferences.h"
+@@ -158,6 +160,11 @@ struct _NautilusWindow
+     GtkWidget *nearby_panel; /* weak */
+     LumaTitleIsland *title_island;
+     GtkWidget *location_box;
++    GtkWidget *device_drives; /* the drives of another device of the person's, or NULL */
++    char *device_asked;       /* the device whose password was asked for by itself */
++    char *device_tried;
++    GFile *looked;            /* the folder of another device in front of the person */
++    gboolean device_was_open;
+     NautilusFile *count_file;
+ 
+     GtkWidget *network_address_bar;
+@@ -562,6 +569,90 @@ on_location_count_ready (NautilusFile *file,
+         update_location_header (window);
+ }
+ 
++static gboolean
++on_device_drive_dropped (const GValue *files, GFile *location, gpointer user_data)
++{
++    NautilusWindow *window = user_data;
++    NautilusFilesView *view = window->active_slot != NULL ? nautilus_window_slot_get_current_view (window->active_slot) : NULL;
++
++    return view != NULL && nautilus_dnd_perform_drop (view, files, GDK_ACTION_COPY, location);
++}
++
++static void
++on_device_drive_opened (GFile    *location,
++                        gpointer  user_data)
++{
++    NautilusWindow *window = user_data;
++    nautilus_window_slot_open_location_full (window->active_slot, location, NULL);
++}
++
++/* The page of another device: its drives above its folders, and the question for its password the moment it's opened. */
++static FilerDevice *
++filer_update_device_page (NautilusWindow *window,
++                          GFile          *location,
++                          gboolean        searching)
++{
++    FilerDevice *device = searching ? NULL : filer_devices_at (filer_devices_get (), location, FALSE);
++    if (window->location_box == NULL)
++        return device;
++    if (window->device_drives != NULL)
++        gtk_box_remove (GTK_BOX (window->location_box), window->device_drives);
++    window->device_drives = NULL;
++    if (device == NULL)
++    {
++        g_clear_pointer (&window->device_asked, g_free);
++        g_clear_pointer (&window->device_tried, g_free);
++        return NULL;
++    }
++    if (filer_device_open (device))
++        window->device_drives = filer_device_drives_new (device, luma_ui_get_tier (GTK_WIDGET (window)) == LUMA_TIER_PHONE,
++                                                         on_device_drive_opened, on_device_drive_dropped, window);
++    if (window->device_drives != NULL)
++        gtk_box_append (GTK_BOX (window->location_box), window->device_drives);
++    /* Going to a device is asking for it: also for one that couldn't be reached a while ago, once each time. */
++    if ((g_str_equal (device->state, "idle") ||
++         (g_str_equal (device->state, "away") && g_strcmp0 (window->device_tried, device->id) != 0)) &&
++        gtk_widget_get_mapped (GTK_WIDGET (window)))
++    {
++        g_set_str (&window->device_tried, device->id);
++        filer_devices_call (filer_devices_get (), device->id, "open", NULL, NULL);
++    }
++    if (g_str_equal (device->needs, "none") || g_str_equal (device->state, "here") == FALSE)
++        g_clear_pointer (&window->device_asked, g_free);
++    else if (!g_str_equal (device->needs, "wait") && g_strcmp0 (window->device_asked, device->id) != 0 &&
++             gtk_widget_get_mapped (GTK_WIDGET (window)))
++    {
++        g_set_str (&window->device_asked, device->id);
++        filer_device_act (GTK_WIDGET (window), device, g_str_equal (device->needs, "password") ? "password" : "confirm");
++    }
++    return device;
++}
++
++static void
++on_devices_changed (NautilusWindow *window)
++{
++    GFile *location = window->active_slot != NULL ? nautilus_window_slot_get_location (window->active_slot) : NULL;
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    gboolean open = device != NULL && filer_device_open (device);
++    /* It has just come: what is shown was read while it was away. */
++    if (open && !window->device_was_open)
++        nautilus_window_slot_queue_reload (window->active_slot);
++    window->device_was_open = open;
++    update_location_header (window);
++}
++
++static void
++on_devices_trouble (NautilusWindow *window,
++                    const char     *device,
++                    const char     *what,
++                    const char     *file)
++{
++    AdwToast *toast = gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ())) == GTK_WINDOW (window)
++                      ? filer_device_trouble_toast (device, what, file) : NULL;
++    if (toast != NULL)
++        adw_toast_overlay_add_toast (window->toast_overlay, toast);
++}
++
+ static void
+ update_location_header (NautilusWindow *window)
+ {
+@@ -628,7 +719,27 @@ update_location_header (NautilusWindow *window)
+     {
+         gtk_box_remove (GTK_BOX (window->location_meta), child);
+     }
+-    if (!searching && parent != NULL && (g_file_equal (parent, home) || relative != NULL))
++    FilerDevice *device = filer_update_device_page (window, location, searching);
++    if (device != NULL)
++    {
++        window->device_was_open = filer_device_open (device);
++        if (!window->device_was_open)
++        {
++            const char *line = g_str_equal (device->state, "asleep") ? _("Asleep") : g_str_equal (device->state, "off") ? _("Off") : NULL;
++            filer_update_title_island (window, title, line, FALSE);
++            return;
++        }
++        g_autofree char *about = device->drives->len > 0
++                                 ? g_strdup_printf (ngettext ("%u drive", "%u drives", device->drives->len), device->drives->len)
++                                 : g_str_equal (device->way, "near") ? g_strdup (_("On this network"))
++                                 : g_str_equal (device->way, "slow") ? g_strdup (_("Slow connection. Big files take longer."))
++                                 : g_str_equal (device->way, "internet") ? g_strdup (_("Over the internet")) : NULL;
++        if (about != NULL)
++            gtk_box_append (GTK_BOX (window->location_meta), gtk_label_new (about));
++    }
++    else if (filer_devices_cant_change (filer_devices_get (), location) != NULL)
++        gtk_box_append (GTK_BOX (window->location_meta), gtk_label_new (filer_devices_cant_change (filer_devices_get (), location)));
++    else if (!searching && parent != NULL && (g_file_equal (parent, home) || relative != NULL))
+     {
+         append_location_crumb (window, _("Home"), home);
+         if (relative != NULL && *relative != '\0')
+@@ -1820,6 +1931,11 @@ filer_is_place_root (GFile *location,
+         if (g_file_equal (parent, root))
+             return TRUE;
+     }
++    if (filer_devices_at (filer_devices_get (), location, FALSE) != NULL)
++        return TRUE;
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device != NULL)
++        return filer_device_drive_at (device, location) != NULL;
+     g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
+     if (mount != NULL)
+     {
+@@ -1903,9 +2019,29 @@ on_window_tier_changed (LumaWidthWatch *watch,
+     update_action_center (window);
+ }
+ 
++/* The folder this window shows, while anybody can see it. */
++static void
++filer_sync_look (NautilusWindow *window)
++{
++    GFile *location = window->active_slot != NULL && gtk_widget_get_mapped (GTK_WIDGET (window)) &&
++                      !gtk_window_is_suspended (GTK_WINDOW (window))
++                      ? nautilus_window_slot_get_location (window->active_slot) : NULL;
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device == NULL || !filer_device_open (device))
++        location = NULL;
++    if (location == window->looked || (location != NULL && window->looked != NULL && g_file_equal (location, window->looked)))
++        return;
++    if (location != NULL)
++        filer_devices_look (filer_devices_get (), location, TRUE);
++    if (window->looked != NULL)
++        filer_devices_look (filer_devices_get (), window->looked, FALSE);
++    g_set_object (&window->looked, location);
++}
++
+ static void
+ on_location_changed (NautilusWindow *window)
+ {
++    filer_sync_look (window);
+     nautilus_window_sync_location_widgets (window);
+     update_location_header (window);
+     update_information (window);
+@@ -3071,6 +3207,11 @@ nautilus_window_finalize (GObject *object)
+     g_clear_object (&window->action_more_item);
+     g_clear_pointer (&window->search_placeholder, g_free);
+     g_clear_pointer (&window->nearby, filer_nearby_free);
++    g_clear_pointer (&window->device_asked, g_free);
++    g_clear_pointer (&window->device_tried, g_free);
++    if (window->looked != NULL)
++        filer_devices_look (filer_devices_get (), window->looked, FALSE);
++    g_clear_object (&window->looked);
+     filer_drop_hold (window);
+     filer_cancel_count (window);
+ 
+@@ -3665,6 +3806,13 @@ nautilus_window_init (NautilusWindow *window)
+                             g_object_ref (window), g_object_unref);
+     }
+ 
++    g_signal_connect_object (filer_devices_get (), "changed", G_CALLBACK (on_devices_changed), window, G_CONNECT_SWAPPED);
++    g_signal_connect_object (filer_devices_get (), "trouble", G_CALLBACK (on_devices_trouble), window, G_CONNECT_SWAPPED);
++    g_signal_connect_object (filer_devices_get (), "changed", G_CALLBACK (filer_sync_look), window, G_CONNECT_SWAPPED);
++    g_signal_connect (window, "notify::suspended", G_CALLBACK (filer_sync_look), NULL);
++    g_signal_connect (window, "map", G_CALLBACK (filer_sync_look), NULL);
++    g_signal_connect_after (window, "unmap", G_CALLBACK (filer_sync_look), NULL);
++
+     luma_layer_host_install (GTK_WINDOW (window));
+     window->sidebar_toggle = LUMA_SIDEBAR_TOGGLE (
+         luma_sidebar_toggle_new (window->split_view, TRUE));
+diff --git a/src/resources/style.css b/src/resources/style.css
+index a62af32..9f86c62 100644
+--- a/src/resources/style.css
++++ b/src/resources/style.css
+@@ -1379,3 +1379,25 @@ window.luma-files-window .nautilus-column-view .luma-column-island:last-child {
+ }
+ 
+ .filer-picker-responses > flowboxchild { padding: 0; background: none; }
++
++/* ── My devices: another device of the person's (its drives, one that is away) ── */
++.luma-files-window row.filer-device-away .lumaui-row-line { opacity: 0.55; }
++.luma-files-window #filer-device-drives { margin-top: 8px; }
++.luma-files-window .filer-group-heading { padding: 0; margin: 10px 0 10px 0; font-size: 13px; font-weight: 600; color: @luma_muted; }
++.luma-files-window button.filer-drive {
++  padding: 12px 14px;
++  border-radius: 12px;
++  background: alpha(@luma_ink, 0.07);
++  box-shadow: none;
++  border: none;
++}
++.luma-files-window button.filer-drive:hover { background: alpha(@luma_ink, 0.1); }
++.luma-files-window button.filer-drive:drop(active) { color: @luma_ink; background: alpha(@luma_ink, 0.13); box-shadow: inset 0 0 0 2px @accent_color; }
++.luma-files-window button.filer-drive:active { background: alpha(@luma_ink, 0.13); }
++.luma-files-window button.filer-drive:disabled { background: alpha(@luma_ink, 0.03); }
++.luma-files-window button.filer-drive image { -gtk-icon-size: 22px; }
++.luma-files-window .filer-drive-name { font-size: 14px; font-weight: 600; }
++.luma-files-window .filer-drive-room { font-size: var(--lumaui-t-meta-size); color: @luma_muted; }
++.filer-field-label { font-size: 12.5px; font-weight: 600; }
++/* What just happened is said above the action bar, not on it. */
++.luma-files-window:not(.luma-native-file-chooser) toast { margin-bottom: 76px; }

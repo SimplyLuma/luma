@@ -798,6 +798,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-device-files.spec",
+      "package_names": [
+        "luma-device-files"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-hop-auth.spec",
       "package_names": [
         "luma-hop-auth"

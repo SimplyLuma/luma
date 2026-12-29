@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Tue, 29 Dec 2026 12:00:00 -0600
+Subject: [PATCH] clutter/blur: Do without a blur the driver has no framebuffer
+ for
+
+The framebuffers of the two blur passes were allocated with the first
+drawing, where nobody asks whether that worked. When the driver refuses one,
+cogl_driver_gl_flush_framebuffer_state() goes on without it and crashes. Seen
+once in about 200 starts of the shell with llvmpipe, from the shadow of an
+icon (st_icon_paint_node), the texture of 48x48 itself was fine.
+
+Allocate them when they are created. clutter_blur_new() then returns NULL,
+which its callers already handle: that shadow is drawn sharp.
+---
+ clutter/clutter/clutter-blur.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/clutter/clutter/clutter-blur.c b/clutter/clutter/clutter-blur.c
+--- a/clutter/clutter/clutter-blur.c
++++ b/clutter/clutter/clutter-blur.c
+@@ -226,6 +226,7 @@
+             CoglContext *ctx,
+             BlurPass    *pass)
+ {
++  g_autoptr (GError) error = NULL;
+   float scaled_height;
+   float scaled_width;
+   float height;
+@@ -253,6 +254,14 @@
+       return FALSE;
+     }
+ 
++  /* Allocate it here, where a failure can still be handled: the driver may
++   * refuse the framebuffer, and drawing to it later would crash. */
++  if (!cogl_framebuffer_allocate (pass->framebuffer, &error))
++    {
++      g_warning ("Unable to allocate a blur framebuffer: %s", error->message);
++      return FALSE;
++    }
++
+   cogl_framebuffer_orthographic (pass->framebuffer,
+                                  0.0, 0.0,
+                                  scaled_width,
+-- 
+2.54.0
+
