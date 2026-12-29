@@ -54,9 +54,9 @@
       "source_sha256": "6704a13500fe5ad3b6892d1d23e80461708f7a6a7be5a706ba21b328b9958b26",
       "version": "0.1.13",
       "pending": {
-        "reason": "Wording for one event; the installed app works unchanged; rebuild with its next release",
+        "reason": "Wording for one event, and an icon without a painted date; the installed app works unchanged; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "ccf98a1b4ab90b05b0ce2369d17b032c46278a8d8c8952a949fa3ac5b835dcf5"
+        "source_sha256": "99e58ff85aefff3d23cec0a21d4951af038a478fbdb5f0654b9d4fcb6d267ef4"
       }
     },
     "org.projectluma.Camera": {
