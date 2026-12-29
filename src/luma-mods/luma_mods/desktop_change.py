@@ -3,7 +3,9 @@
 
 Where that controller runs (`Door.open()` finds it) a desktop changes under open apps. The talk, one line each:
   we:   look NAME | leave | to NAME growing APP | grown
-  they: picture SCREEN:WIDTH:HEIGHT:OFFSET ..   with a file: what that desktop shows by now, more than once
+        now
+  they: now NAME LIST..                         the desktop in use, and those it can change to
+        picture SCREEN:WIDTH:HEIGHT:OFFSET ..   with a file: what that desktop shows by now, more than once
         shown | error SENTENCE
 Everywhere else the person signs out and in again, through the Mods service (desktops.py), and is told so first.
 """
@@ -13,6 +15,7 @@ import mmap
 import os
 import socket
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import gi
@@ -58,6 +61,17 @@ class Door:
             connection.close()
             return None
         return cls(connection, heard)
+
+    def ask(self, line: str) -> list[str]:
+        """Its answer's words. Before anything else is said, and not for long: it may be in the middle of a change."""
+        self.say(line)
+        self.socket.settimeout(1.5)
+        try:
+            return self.socket.recv(4096).decode(errors="replace").split()
+        except OSError:
+            return []
+        finally:
+            self.socket.settimeout(None)
 
     def say(self, line: str) -> None:
         try:
@@ -110,9 +124,23 @@ class GalleryWindow(Gtk.ApplicationWindow):
         self.client = client
         self.door = Door.open(self._heard, door)
         current = next((desktop.name for desktop in found if desktop.current()), "prairie")
-        self.view = DesktopGallery(items_of(found), current, live=self.door is not None, use=self._use, look=self._look, get=self._get)
+        items = items_of(found)
+        if self.door is not None:
+            answer = self.door.ask("now")
+            if answer[:1] == ["now"] and len(answer) > 1:
+                # asked, not read from the surroundings: those are of the desktop Mods was opened in
+                current = next((item.name for item in items if NAMES.get(item.name, item.name) == answer[1]), current)
+                items = [replace(item, signs_out=NAMES.get(item.name, item.name) not in answer[1:]) for item in items]
+            else:
+                self.door.close()
+                self.door = None
+        else:
+            keeps = {desktop.name for desktop in found if desktop.keeps_apps}
+            items = [replace(item, signs_out=item.name != "prairie" and item.name not in keeps) for item in items]
+        self.view = DesktopGallery(items, current, live=self.door is not None, use=self._use, look=self._look, get=self._get)
         self.view.connect("leave", lambda _v: self.close())
         self.view.connect("grown", lambda _v: self.door and self.door.say("grown"))
+        self.view.once = self.door is None and any(not item.signs_out for item in items if item.name != "prairie")
         self.chosen = ""
         for item in self.view.items:
             self._stored(item.name)
@@ -142,7 +170,7 @@ class GalleryWindow(Gtk.ApplicationWindow):
 
     def _use(self, name: str) -> None:
         self.chosen = name
-        if self.door is not None:
+        if self.door is not None and not next(item.signs_out for item in self.view.items if item.name == name):
             self.door.say(f"to {NAMES.get(name, name)} growing {APP_ID}")
         else:
             self.client.use(name, lambda _value, error: error is not None and self._failed(error.message))

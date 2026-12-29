@@ -44,6 +44,7 @@ class Item:
     colors: tuple[str, str]
     state: str = READY
     note: str = ""          # why it is broken, or its size when it is missing
+    signs_out: bool = False  # even where others change under open apps, this one doesn't
 
 
 COLORS = {"prairie": ("#ff7a4d", "#b06bff"), "kde-plasma": ("#3daee9", "#8be0ff"), "gnome": ("#3584e4", "#99c1f1"),
@@ -165,6 +166,7 @@ class DesktopGallery(Gtk.Widget):
         self.chosen: int | None = None
         self.chosen_at = self.ready_at = 0.0
         self.told_grown = False
+        self.once = False  # only the first change signs out: see _say
         self.progress: float | None = None
         self.trouble = ""
         self._looking: str | None = None
@@ -228,13 +230,17 @@ class DesktopGallery(Gtk.Widget):
     def narrow(self) -> bool:
         return self.get_width() < 700
 
+    def _keeps(self, index: int) -> bool:
+        """The change to that desktop leaves the apps open."""
+        return self.live and not self.items[index].signs_out
+
     def look_at(self, index: int | None) -> None:
         """Interest: that desktop may start where nobody sees it."""
         if self.busy:
             return
         if index is None and self.front != self.here:
             index = self.front
-        name = self.items[index].name if index not in (None, self.here) and self.items[index].state == READY else None
+        name = self.items[index].name if index not in (None, self.here) and self.items[index].state == READY and self._keeps(index) else None
         for i, card in enumerate(self.cards):
             card.ring_goal = float(i == index and i != self.front)
         if name != self._looking:
@@ -263,7 +269,7 @@ class DesktopGallery(Gtk.Widget):
             else:
                 self.browse(index)
             return
-        if self.live and self.items[index].state == READY:
+        if self._keeps(index) and self.items[index].state == READY:
             if self.front != index:
                 self.browse(index)
             self._begin(index)
@@ -381,8 +387,8 @@ class DesktopGallery(Gtk.Widget):
                 title, line = f"Getting {item.title}", f"{item.note}. You can keep working." if item.note else "You can keep working."
             elif waited >= self.m.say:
                 title = f"Switching to {item.title}"
-                line = "Your apps stay open." if self.live else "You’ll sign in again in a moment."
-                if self.live and waited >= self.m.late:
+                line = "Your apps stay open." if self._keeps(self.front) else "You’ll sign in again in a moment."
+                if self._keeps(self.front) and waited >= self.m.late:
                     line = "Your apps stay open. This is taking a little longer."
         elif self.trouble:
             line = self.trouble
@@ -393,11 +399,13 @@ class DesktopGallery(Gtk.Widget):
                 line = f"{item.line} {item.note + ' download.' if item.note else 'It has to be downloaded first.'}"
             elif item.state == BROKEN:
                 line, back = item.note, False
-            elif self.live:
+            elif self._keeps(self.front):
                 act = f"Use {item.title}"
             else:
                 act = "Sign out and switch"
                 line = f"To change to {item.title}, you sign out and in again. Your apps will close."
+                if self.once and not item.signs_out:
+                    line = "This first time you sign out and in again, and your apps will close. After that, they stay open."
         elif not self.live and len(self.items) > 1:
             line = f"{here.line} You’re using it now."
         self.title.set_label(title)

@@ -51,6 +51,7 @@ class Desktop:
     held: bool = False
     download: bool = False
     paused: bool = False
+    keeps_apps: bool = False
 
     def current(self, environ=os.environ) -> bool:
         """Whether this window's own session is this desktop: by XDG_SESSION_DESKTOP, the session file's
@@ -148,6 +149,7 @@ def parse_listing(text: str) -> Listing:
             summary=_string(entry.get("summary")), on=state == "installed", needs_repair=state == "needs-repair",
             in_use=entry.get("in_use") is True, size=_count(entry.get("code_bytes")),
             held=state == "held", download=entry.get("download") is True, paused=state == "paused",
+            keeps_apps=entry.get("keeps_apps") is True,
             sessions=tuple(item for item in entry.get("sessions") or () if isinstance(item, str)),
             desktop_names=tuple(item for item in entry.get("desktop_names") or () if isinstance(item, str))))
     desktops.sort(key=lambda desktop: desktop.title.casefold())

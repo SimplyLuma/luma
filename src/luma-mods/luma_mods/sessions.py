@@ -22,6 +22,10 @@ import sys
 from pathlib import Path
 
 PRAIRIE = "gnome"
+# luma-hold: desktops change under open apps. The Mod's name here, and the desktop's name there.
+HOLD = Path(os.environ.get("LUMA_HOLD_DESKTOPS", "/usr/share/luma/desktops"))
+HOLD_CONTROLLER = "/usr/libexec/luma-swap/swapd"
+HELD = {"prairie": "prairie", "kde-plasma": "kde", "gnome": "gnome", "hyprland": "hyprland", "cosmic": "cosmic"}
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
 
@@ -117,10 +121,24 @@ def log_out(user: str | None) -> None:
         raise SessionError("Luma could not end this session. Sign out to switch")
 
 
+def held_name(name: str) -> str:
+    """What luma-hold calls that desktop; "" where it can't change to it (not installed, or no computer)."""
+    from . import builtin_engine as engine
+    held = HELD.get(name.casefold(), "")
+    if not held or not (HOLD / held / "conf").is_file() or engine.device_presentation() != "desktop":
+        return ""
+    return held
+
+
 def use(name: str, uid: int) -> None:
     """From the Mods service (root), for the person who asked: their next sign-in is NAME ("prairie" or a
     turned-on desktop Mod). end_session() then ends the session they are in."""
-    set_session(uid, session_name(name))
+    session, held = session_name(name), held_name(name)
+    # From this sign-in on the desktop changes under open apps. That is what this session is for, so nobody
+    # who never changed desktops runs it.
+    if held and run("systemctl", "start", f"luma-hold-on@{uid}:{held}.service", check=False).returncode == 0:
+        return
+    set_session(uid, session)
 
 
 def end_session(uid: int) -> bool:
@@ -128,6 +146,8 @@ def end_session(uid: int) -> bool:
     manager ends Prairie and the shells gnome-session started (no prompt); any other session is ended by
     logind."""
     from . import builtin_engine as engine
+    if os.path.exists("/run/luma-swap/seat") and run(HOLD_CONTROLLER, "signout", check=False).returncode == 0:
+        return True
     try:
         user = pwd.getpwuid(uid).pw_name
     except KeyError:
