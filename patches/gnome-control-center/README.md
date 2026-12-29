@@ -746,3 +746,8 @@ sheet was read after closing had freed it.
 `0203-settings-remove-a-lost-device.patch`: Remove… on the Sync page has "It's
 lost or stolen": the old recovery words end at once (`RemoveDevice`'s second
 argument), the new ones are shown and count already.
+
+`0205-settings-signed-out-by-a-changed-password.patch`: a device that the Hub
+signed out because the account's password changed (attention `revoked`, `why`
+`password`) says so instead of "Removed from Sync", and its Sign in again…
+opens no join sheet: luma-connect-sync goes on by itself after the sign-in.

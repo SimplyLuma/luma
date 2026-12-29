@@ -6421,3 +6421,11 @@ msgstr "Zgubione lub skradzione: klucz odzyskiwania zmieni się od razu"
 #: shell/cc-luma-view-sync.c
 msgid "Change your Luma password too: it may be saved on the lost device."
 msgstr "Zmień też hasło do konta Luma. Mogło być zapisane na zgubionym urządzeniu."
+
+#: shell/cc-luma-view-sync.c
+msgid "Your Luma password changed"
+msgstr "Zmieniono hasło do konta Luma"
+
+#: shell/cc-luma-view-sync.c
+msgid "Sign in again with the new one. Everything on this device stays."
+msgstr "Zaloguj się ponownie nowym hasłem. Wszystko na tym urządzeniu zostaje."
