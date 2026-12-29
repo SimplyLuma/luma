@@ -316,7 +316,7 @@ pub async fn device(around: Arc<Around>, mut to: watch::Receiver<Where>, mut rx:
                 log::info!("connection to {} ended: {end:?}", r.device);
                 if t.elapsed() > Duration::from_secs(30) { pause = Duration::from_millis(500); }
                 // Said no: trying again changes nothing. The windows wait on the host.
-                if let Err(p) = end { if p != Problem::HostFailed { r.fail_all(over(p)); r.views.clear(); } }
+                if let Err(p) = end { if p != Problem::HostFailed { r.fail_all(over(p)); r.forget(); } }
             }
             Err(e) => {
                 log::info!("{}: {e}", r.device);
@@ -358,6 +358,9 @@ impl Remote {
         }
         self.tell();
     }
+
+    /// Every view, and which window was whose: the host keeps the session, and its windows come again with the same numbers.
+    fn forget(&mut self) { self.views.clear(); self.windows.clear(); self.surfaces.clear(); }
 
     /// Nothing borrowed, nothing asked for.
     fn idle(&self) -> bool { self.views.is_empty() && self.wants.is_empty() && self.first.is_empty() && self.lists.is_empty() }
