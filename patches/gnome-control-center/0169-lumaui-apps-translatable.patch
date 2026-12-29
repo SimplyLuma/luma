@@ -1,0 +1,454 @@
+From e2a52c9f410e35e69dda0804de6442df9e7ca0a9 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:57:48 +0100
+Subject: [PATCH] Settings: mark Apps, Default apps and Removable media
+
+---
+ shell/cc-luma-application-options.c      |   2 +-
+ shell/cc-luma-applications.c             |   2 +-
+ shell/cc-luma-live-app-options.c         |   5 +-
+ shell/cc-luma-live-applications.c        |  15 +--
+ shell/cc-luma-live-openh264.c            |   7 +-
+ shell/cc-luma-view-application-options.c | 113 ++++++++++++-----------
+ 6 files changed, 74 insertions(+), 70 deletions(-)
+
+diff --git a/shell/cc-luma-application-options.c b/shell/cc-luma-application-options.c
+index 462fead..422ad04 100644
+--- a/shell/cc-luma-application-options.c
++++ b/shell/cc-luma-application-options.c
+@@ -57,5 +57,5 @@ gboolean cc_luma_application_option_set (CcLumaFixture *model, const char *key,
+       if (g_str_equal (key, fields[i].key) && (cc_luma_fixture_is_live (model) ? live_allowed (model, i, value) : allowed (i, value)))
+         return cc_luma_fixture_set (model, key, value, error);
+   }
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings application option"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings application option"); return FALSE; /* i18n: ignore */
+ }
+diff --git a/shell/cc-luma-applications.c b/shell/cc-luma-applications.c
+index f087d87..f783c04 100644
+--- a/shell/cc-luma-applications.c
++++ b/shell/cc-luma-applications.c
+@@ -63,7 +63,7 @@ void cc_luma_applications_read_async (GCancellable *cancel, GAsyncReadyCallback
+   g_autoptr(GTask) task = g_task_new (NULL, cancel, callback, data);
+   g_task_set_source_tag (task, cc_luma_applications_read_async);
+   if (g_getenv ("LUMA_SETTINGS_FIXTURE") != NULL) {
+-    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture Settings cannot read the native application registry"); return;
++    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Fixture Settings cannot read the native application registry"); return; /* i18n: ignore */
+   }
+   if (g_task_return_error_if_cancelled (task)) return;
+   g_task_run_in_thread (task, read_thread);
+diff --git a/shell/cc-luma-live-app-options.c b/shell/cc-luma-live-app-options.c
+index f971b7b..1c8b8f8 100644
+--- a/shell/cc-luma-live-app-options.c
++++ b/shell/cc-luma-live-app-options.c
+@@ -13,6 +13,7 @@
+ #include "cc-luma-application-options.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define MEDIA "org.gnome.desktop.media-handling"
+ 
+@@ -181,7 +182,7 @@ set_lists (Options *self, const char *type, gboolean start, gboolean ignore, gbo
+   for (guint i = 0; i < G_N_ELEMENTS (lists); i++)
+     if (!g_settings_is_writable (self->media, lists[i].key))
+       {
+-        g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Removable media settings are locked by policy");
++        g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Removable media settings are locked by policy"));
+         return FALSE;
+       }
+   /* The three lists change together, on a transaction of their own. */
+@@ -228,7 +229,7 @@ options_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       }
+   return FALSE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-live-applications.c b/shell/cc-luma-live-applications.c
+index 56ce885..a6a2a8f 100644
+--- a/shell/cc-luma-live-applications.c
++++ b/shell/cc-luma-live-applications.c
+@@ -19,6 +19,7 @@
+ #include "cc-luma-live-apps.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define NOTIF_SCHEMA "org.gnome.desktop.notifications.application"
+ #define NOTIF_PREFIX "/org/gnome/desktop/notifications/application/"
+@@ -87,8 +88,8 @@ category_of (GDesktopAppInfo *info)
+   if (!categories) return NULL;
+   g_auto (GStrv) split = g_strsplit (categories, ";", -1);
+   const struct { const char *category, *pill; } map[] = {
+-    { "Game", "play" }, { "Graphics", "create" }, { "AudioVideo", "media" }, { "Audio", "media" }, { "Video", "media" },
+-    { "Office", "work" }, { "Development", "tools" }, { "Utility", "tools" }, { "System", "tools" },
++    { "Game", "play" }, { "Graphics", "create" }, { "AudioVideo", "media" }, { "Audio", "media" }, { "Video", "media" }, /* i18n: ignore */
++    { "Office", "work" }, { "Development", "tools" }, { "Utility", "tools" }, { "System", "tools" }, /* i18n: ignore */
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (map); i++)
+     if (g_strv_contains ((const char * const *) split, map[i].category)) return map[i].pill;
+@@ -117,7 +118,7 @@ flatpak_bytes (const char *app_id)
+   g_strstrip (out);
+   const struct { const char *suffix; double factor; } units[] = {
+     { "kB", 1e3 }, { "kb", 1e3 }, { "MB", 1e6 }, { "Mb", 1e6 }, { "GB", 1e9 }, { "Gb", 1e9 },
+-    { "KiB", 1024 }, { "Kib", 1024 }, { "MiB", 1048576 }, { "Mib", 1048576 }, { "GiB", 1073741824 }, { "Gib", 1073741824 },
++    { "KiB", 1024 }, { "Kib", 1024 }, { "MiB", 1048576 }, { "Mib", 1048576 }, { "GiB", 1073741824 }, { "Gib", 1073741824 }, /* i18n: ignore */
+   };
+   double factor = 1;
+   for (guint i = 0; i < G_N_ELEMENTS (units); i++) if (g_str_has_suffix (out, units[i].suffix)) factor = units[i].factor;
+@@ -465,7 +466,7 @@ set_search (Apps *self, App *a, gboolean on, GError **error)
+   g_ptr_array_add (next, NULL);
+   if (!g_settings_is_writable (self->search, key))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Search results are locked by policy");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Search results are locked by policy"));
+       return FALSE;
+     }
+   return g_settings_set_strv (self->search, key, (const char * const *) next->pdata);
+@@ -490,7 +491,7 @@ apps_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (!a) return FALSE;
+   if (!JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+       return FALSE;
+     }
+   gboolean on = json_node_get_boolean (value);
+@@ -499,7 +500,7 @@ apps_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       GSettings *child = g_hash_table_lookup (self->notif, a->id);
+       if (!child || !g_settings_is_writable (child, "enable"))
+         {
+-          g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s is locked by policy", key);
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("%s is locked by policy"), key);
+           return FALSE;
+         }
+       return g_settings_set_boolean (child, "enable", on);
+@@ -518,7 +519,7 @@ apps_write (gpointer state, const char *key, JsonNode *value, GError **error)
+                                 NULL, G_DBUS_CALL_FLAGS_NONE, 5000, self->cancel, store_set, g_object_ref (self->model));
+         return TRUE;
+       }
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "%s has no owner", key);
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "%s has no owner", key); /* i18n: ignore */
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-live-openh264.c b/shell/cc-luma-live-openh264.c
+index 948257d..4e2343f 100644
+--- a/shell/cc-luma-live-openh264.c
++++ b/shell/cc-luma-live-openh264.c
+@@ -8,6 +8,7 @@
+  * wait for this adapter. */
+ #include "cc-luma-live.h"
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define ADAPTER "openh264"
+ #define TOOL "/usr/bin/luma-openh264"
+@@ -42,7 +43,7 @@ status_done (GObject *source, GAsyncResult *result, gpointer data)
+   const char *line = out ? strstr (out, "\nSetting:") : NULL;
+   if (line && g_subprocess_get_successful (G_SUBPROCESS (source)))
+     {
+-      line += strlen ("\nSetting:");
++      line += strlen ("\nSetting:"); /* i18n: ignore */
+       while (*line == ' ') line++;
+       cc_luma_fixture_publish_boolean (s->model, "h264", g_str_has_prefix (line, "enabled"));
+     }
+@@ -89,12 +90,12 @@ openh264_write (gpointer state, const char *key, JsonNode *value, GError **error
+   if (!g_str_equal (key, "h264")) return FALSE;
+   if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "OpenH264 is on or off");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "OpenH264 is on or off"); /* i18n: ignore */
+       return FALSE;
+     }
+   if (s->busy)
+     {
+-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_BUSY, "OpenH264 is still changing");
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_BUSY, _("OpenH264 is still changing"));
+       return FALSE;
+     }
+   gboolean on = json_node_get_boolean (value);
+diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
+index a9e2ae7..f40f931 100644
+--- a/shell/cc-luma-view-application-options.c
++++ b/shell/cc-luma-view-application-options.c
+@@ -6,6 +6,7 @@
+ #include <errno.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#include <glib/gi18n.h>
+ 
+ static gboolean system_app (const char *app)
+ {
+@@ -423,7 +424,7 @@ recycler_new (View *v)
+   gtk_widget_add_css_class (r->section, "cf-group");
+   GtkWidget *h6 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   gtk_widget_add_css_class (h6, "cf-h6");
+-  GtkWidget *label = cf_text ("Installed", NULL);
++  GtkWidget *label = cf_text (_("Installed"), NULL);
+   luma_ui_apply_type_full (label, "group-heading", TRUE);
+   gtk_widget_set_hexpand (label, TRUE);
+   gtk_box_append (GTK_BOX (h6), label);
+@@ -511,8 +512,8 @@ static void openh264_rows (View *v)
+   JsonNode *on = cc_luma_fixture_get (v->model, "h264");
+   if (!on || !JSON_NODE_HOLDS_VALUE (on)) return;
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  cf_sw (v, rows, "h264", "OpenH264 video codec", "OpenH264 Video Codec provided by Cisco Systems, Inc.", cf_lead_icon ("film"));
+-  GtkWidget *terms = cf_row (rows, cf_lead_icon ("file-text"), "Cisco’s license terms", NULL,
++  cf_sw (v, rows, "h264", _("OpenH264 video codec"), "OpenH264 Video Codec provided by Cisco Systems, Inc.", cf_lead_icon ("film")); /* i18n: ignore */
++  GtkWidget *terms = cf_row (rows, cf_lead_icon ("file-text"), _("Cisco’s license terms"), NULL,
+                              luma_ui_icon_new ("square-arrow-out-up-right"), TRUE);
+   gtk_widget_set_tooltip_text (terms, OPENH264_TERMS);
+   g_signal_connect (terms, "clicked", G_CALLBACK (openh264_terms), v);
+@@ -542,12 +543,12 @@ static void apps_render (View *v)
+     }
+   g_autofree char *size = cc_luma_fixture_format_size (total);
+   /* Live: a total only when every app's size is known. */
+-  g_autofree char *meta = sized ? g_strdup_printf ("%u apps · %s with their data", json_array_get_length (apps), size)
+-                                : g_strdup_printf ("%u apps", json_array_get_length (apps));
+-  cf_header (v, "Apps", meta, NULL);
++  g_autofree char *meta = sized ? g_strdup_printf (ngettext ("%u app · %s with its data", "%u apps · %s with their data", json_array_get_length (apps)), json_array_get_length (apps), size)
++                                : g_strdup_printf (ngettext ("%u app", "%u apps", json_array_get_length (apps)), json_array_get_length (apps));
++  cf_header (v, _("Apps"), meta, NULL);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  cf_nv (v, rows, "defaults", "Default apps", "Which app opens links, mail, music and photos", NULL, cf_lead_icon ("app-window"));
+-  cf_nv (v, rows, "media", "Removable media", "What happens when you plug in a drive or phone", NULL, cf_lead_icon ("usb"));
++  cf_nv (v, rows, "defaults", _("Default apps"), _("Which app opens links, mail, music and photos"), NULL, cf_lead_icon ("app-window"));
++  cf_nv (v, rows, "media", _("Removable media"), _("What happens when you plug in a drive or phone"), NULL, cf_lead_icon ("usb"));
+   cc_luma_view_overlay_apps_row (v, rows);
+   cc_luma_view_all_files_row (v, rows);
+   openh264_rows (v);
+@@ -558,7 +559,7 @@ static void apps_render (View *v)
+       recycled_apps (v, apps, categories);
+       return;
+     }
+-  rows = cf_group (v, "Installed", NULL);
++  rows = cf_group (v, _("Installed"), NULL);
+   for (guint i = 0; i < json_array_get_length (apps); i++)
+     {
+       const char *app = json_array_get_string_element (apps, i);
+@@ -589,7 +590,7 @@ static void app_open (GtkButton *button, View *v)
+   g_autoptr (GDesktopAppInfo) info = id ? g_desktop_app_info_new (id) : NULL;
+   g_autoptr (GError) error = NULL;
+   if (!info)
+-    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "This app is no longer installed");
++    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("This app is no longer installed"));
+   else
+     {
+       g_autoptr (GdkAppLaunchContext) context = gdk_display_get_app_launch_context (gtk_widget_get_display (v->root));
+@@ -638,7 +639,7 @@ static gboolean clear_cache_fd (int fd, GCancellable *cancel, GError **error)
+   closedir (dir);
+   return TRUE;
+ failed:
+-  g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "Could not clear the app cache: %s", g_strerror (errno));
++  g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), _("Could not clear the app cache: %s"), g_strerror (errno));
+   return FALSE;
+ }
+ 
+@@ -660,7 +661,7 @@ static void cache_thread (GTask *task, gpointer source, gpointer data, GCancella
+     {
+       if (errno == ENOENT) { g_task_return_boolean (task, TRUE); return; }
+       g_task_return_new_error (task, G_IO_ERROR, g_io_error_from_errno (errno),
+-                              "Could not open the app cache: %s", g_strerror (errno));
++                              _("Could not open the app cache: %s"), g_strerror (errno));
+       return;
+     }
+   gboolean ok = clear_cache_fd (fd, cancel, &error);
+@@ -677,7 +678,7 @@ static void cache_done (GObject *source, GAsyncResult *result, gpointer data)
+   if (!ok) cc_luma_view_report_error (v, error);
+   else
+     {
+-      luma_toast_show (GTK_WIDGET (source), "Cache cleared", "done");
++      luma_toast_show (GTK_WIDGET (source), _("Cache cleared"), "done");
+       void (*refresh_apps) (gpointer) = g_object_get_data (G_OBJECT (v->model), "cc-luma-apps-refresh");
+       gpointer apps = g_object_get_data (G_OBJECT (v->model), "cc-luma-apps-state");
+       if (refresh_apps && apps) refresh_apps (apps); /* resample actual storage; never manufacture a size */
+@@ -687,7 +688,7 @@ static void cache_done (GObject *source, GAsyncResult *result, gpointer data)
+ 
+ static void app_clear_cache (GtkButton *button, View *v)
+ {
+-  if (!cc_luma_fixture_is_live (v->model)) { luma_toast_show (v->root, "Cache cleared", "done"); return; }
++  if (!cc_luma_fixture_is_live (v->model)) { luma_toast_show (v->root, _("Cache cleared"), "done"); return; }
+   JsonObject *entry = app_info (v);
+   const char *id = entry ? json_object_get_string_member_with_default (entry, "flatpakId", NULL) : NULL;
+   gboolean valid = id && *id && strlen (id) <= 255 && strstr (id, "..") == NULL;
+@@ -695,7 +696,7 @@ static void app_clear_cache (GtkButton *button, View *v)
+     valid = g_ascii_isalnum (*c) || *c == '.' || *c == '-' || *c == '_';
+   if (!valid)
+     {
+-      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "This app does not expose a separate cache");
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("This app does not expose a separate cache"));
+       cc_luma_view_report_error (v, error);
+       return;
+     }
+@@ -712,7 +713,7 @@ static void app_manage_in_depot (View *v)
+   g_autoptr (GDesktopAppInfo) depot = g_desktop_app_info_new ("org.projectluma.Depot.desktop");
+   g_autoptr (GError) error = NULL;
+   if (!id || !depot)
+-    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Depot is not available to manage this app");
++    error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, _("Depot is not available to manage this app"));
+   else
+     {
+       g_autofree char *escaped = g_uri_escape_string (id, NULL, FALSE);
+@@ -732,7 +733,7 @@ static void app_uninstall_confirmed (LumaDestructiveDialog *dialog, gboolean dat
+       g_strcmp0 (v->page, page) || !g_str_has_prefix (page, "app:") || system_app (page + 4)) return;
+   const char *name = cc_luma_fixture_app_name (v->model, page + 4);
+   g_autofree char *message = g_strdup_printf ("%s uninstalled%s", name,
+-    data ? " with its data" : ". Its data is kept");
++    data ? " with its data" : ". Its data is kept"); /* i18n: ignore */
+   /* The mock navigates and reports the outcome; it does not mutate CFAPPS or
+    * remove real applications/data. Keep the fixture equally contained. */
+   cc_luma_view_navigate (v, "apps");
+@@ -743,10 +744,10 @@ static void app_uninstall (GtkButton *button, View *v)
+   if (cc_luma_fixture_is_live (v->model)) { app_manage_in_depot (v); return; }
+   if (!g_str_has_prefix (v->page, "app:") || system_app (v->page + 4)) return;
+   const char *name = cc_luma_fixture_app_name (v->model, v->page + 4);
+-  g_autofree char *title = g_strdup_printf ("Uninstall %s?", name);
+-  g_autofree char *body = g_strdup_printf ("%s is removed from this computer. You can get it again from Depot.", name);
++  g_autofree char *title = g_strdup_printf ("Uninstall %s?", name); /* i18n: ignore */
++  g_autofree char *body = g_strdup_printf ("%s is removed from this computer. You can get it again from Depot.", name); /* i18n: ignore */
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body,
+-    "Uninstall", "trash-2", "Also remove its data");
++    "Uninstall", "trash-2", "Also remove its data"); /* i18n: ignore */
+   g_object_set_data_full (G_OBJECT (dialog), "cf-app-page", g_strdup (v->page), g_free);
+   guint64 *generation = g_new (guint64, 1);
+   *generation = v->generation;
+@@ -769,7 +770,7 @@ void cc_luma_view_app_render (View *v)
+                      JSON_NODE_HOLDS_OBJECT (json_object_get_member (json_node_get_object (infos), app))
+                      ? json_object_get_object_member (json_node_get_object (infos), app) : NULL;
+   const char *version = info ? json_object_get_string_member_with_default (info, "version", "1.0") : "1.0";
+-  g_autofree char *meta = !live ? g_strdup_printf ("Version %s · from Depot · %s", version, size) : g_strdup (size ? size : "");
++  g_autofree char *meta = !live ? g_strdup_printf ("Version %s · from Depot · %s", version, size) : g_strdup (size ? size : ""); /* i18n: ignore */
+   cf_header (v, name, meta, NULL);
+   /* v70 .cfid: the app's icon, name and source, and Open. */
+   GtkWidget *identity = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+@@ -780,7 +781,7 @@ void cc_luma_view_app_render (View *v)
+   gtk_widget_set_hexpand (words, TRUE);
+   gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
+   GtkWidget *title = cf_text (name, "cf-now-title");
+-  const char *about = live ? app_description (v, app) : "From Depot · updates with Luma";
++  const char *about = live ? app_description (v, app) : "From Depot · updates with Luma"; /* i18n: ignore */
+   GtkWidget *source = cf_text (about ? about : "", "cf-now-sub");
+   gtk_widget_set_visible (source, about != NULL);
+   luma_ui_apply_type (title, "hero-title");
+@@ -789,7 +790,7 @@ void cc_luma_view_app_render (View *v)
+   gtk_box_append (GTK_BOX (words), title);
+   gtk_box_append (GTK_BOX (words), source);
+   gtk_box_append (GTK_BOX (identity), words);
+-  GtkWidget *open = cc_luma_view_command_style (v, "Open", G_CALLBACK (app_open), "fill");
++  GtkWidget *open = cc_luma_view_command_style (v, C_("App", "Open"), G_CALLBACK (app_open), "fill");
+   luma_text_button_set_hero (GTK_BUTTON (open), TRUE);
+   gtk_widget_set_name (open, "cf-app-open");
+   gtk_widget_set_valign (open, GTK_ALIGN_CENTER);
+@@ -808,7 +809,7 @@ void cc_luma_view_app_render (View *v)
+     {
+       const char *permission = cc_luma_fixture_app_permission (v->model, app, i);
+       if (on_screen && (g_strcmp0 (permission, "wall") == 0 || g_strcmp0 (permission, "inh") == 0)) continue;
+-      if (!rows) rows = cf_group (v, "Allowed to", NULL);
++      if (!rows) rows = cf_group (v, _("Allowed to"), NULL);
+       JsonArray *words_ = json_object_get_array_member (labels, permission);
+       g_autofree char *key = g_strconcat ("perm_", app, permission, NULL);
+       cf_sw (v, rows, key, json_array_get_string_element (words_, 0), json_array_get_string_element (words_, 1), NULL);
+@@ -818,29 +819,29 @@ void cc_luma_view_app_render (View *v)
+   GtkWidget *row;
+   if (sizes)
+     {
+-      rows = cf_group (v, "Storage", NULL);
++      rows = cf_group (v, _("Storage"), NULL);
+       gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (rows)), "cf-app-storage");
+-      const char * const titles[] = { "App", "Documents and data", "Cache" };
++      const char * const titles[] = { _("App"), _("Documents and data"), _("Cache") };
+       for (guint i = 0; i < 3; i++)
+         {
+           g_autofree char *value = cc_luma_fixture_format_size (json_array_get_int_element (sizes, i));
+           cf_vl (v, rows, titles[i], value, NULL, FALSE, NULL, NULL);
+         }
+-      row = cf_bt (v, rows, "Clear cache", "It fills up again as you use the app", "Clear", FALSE, G_CALLBACK (app_clear_cache));
++      row = cf_bt (v, rows, _("Clear cache"), _("It fills up again as you use the app"), C_("Cache", "Clear"), FALSE, G_CALLBACK (app_clear_cache));
+       gtk_widget_set_name (row_button (row), "cf-app-clear-cache");
+     }
+   rows = cf_group (v, NULL, NULL);
+   gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (rows)), "cf-app-remove");
+   if (!live && system_app (app))
+     {
+-      g_autofree char *subtitle = g_strdup_printf ("%s comes with the system and updates with it, so it can’t be uninstalled", name);
+-      cf_vl (v, rows, "Part of Luma", "", subtitle, FALSE, NULL, cf_lead_icon ("lock"));
++      g_autofree char *subtitle = g_strdup_printf ("%s comes with the system and updates with it, so it can’t be uninstalled", name); /* i18n: ignore */
++      cf_vl (v, rows, "Part of Luma", "", subtitle, FALSE, NULL, cf_lead_icon ("lock")); /* i18n: ignore */
+     }
+   else
+     {
+-      g_autofree char *title = g_strdup_printf ("Uninstall %s", name);
+-      row = cf_bt (v, rows, title, live ? "Depot confirms removal and whether to keep its data" : "Keeps your documents unless you choose otherwise",
+-                   live ? "Open Depot…" : "Uninstall…", TRUE, G_CALLBACK (app_uninstall));
++      g_autofree char *title = g_strdup_printf (_("Uninstall %s"), name);
++      row = cf_bt (v, rows, title, live ? _("Depot confirms removal and whether to keep its data") : "Keeps your documents unless you choose otherwise", /* i18n: ignore */
++                   live ? _("Open Depot…") : "Uninstall…", TRUE, G_CALLBACK (app_uninstall)); /* i18n: ignore */
+       gtk_widget_set_name (row_button (row), "cf-app-uninstall");
+     }
+ }
+@@ -873,38 +874,38 @@ static void option_pk (View *v, GtkBox *card, const char *key, const char *title
+ }
+ void cc_luma_view_defaults_render (View *v)
+ {
+-  cf_header (v, "Default apps", "Opens links, files and media", NULL);
++  cf_header (v, _("Default apps"), _("Opens links, files and media"), NULL);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  const char * const web[] = { "viola", "Viola", NULL };
+-  const char * const mail[] = { "charlie", "Charlie", NULL };
+-  const char * const calendar[] = { "calendar", "Calendar", NULL };
+-  const char * const music[] = { "tide", "Tide", NULL };
+-  const char * const video[] = { "viewer", "Viewer", "reel", "Reel", NULL };
+-  const char * const photo[] = { "photos", "Photos", "viewer", "Viewer", "darkroom", "Darkroom", NULL };
+-  option_pk (v, rows, "def.web", "Web", web, NULL);
+-  option_pk (v, rows, "def.mail", "Mail", mail, NULL);
+-  option_pk (v, rows, "def.cal", "Calendar", calendar, NULL);
+-  option_pk (v, rows, "def.music", "Music", music, NULL);
+-  option_pk (v, rows, "def.video", "Video", video, NULL);
+-  option_pk (v, rows, "def.photo", "Photos", photo, NULL);
++  const char * const web[] = { "viola", "Viola", NULL }; /* i18n: ignore */
++  const char * const mail[] = { "charlie", "Charlie", NULL }; /* i18n: ignore */
++  const char * const calendar[] = { "calendar", "Calendar", NULL }; /* i18n: ignore */
++  const char * const music[] = { "tide", "Tide", NULL }; /* i18n: ignore */
++  const char * const video[] = { "viewer", "Viewer", "reel", "Reel", NULL }; /* i18n: ignore */
++  const char * const photo[] = { "photos", "Photos", "viewer", "Viewer", "darkroom", "Darkroom", NULL }; /* i18n: ignore */
++  option_pk (v, rows, "def.web", C_("Default app", "Web"), web, NULL);
++  option_pk (v, rows, "def.mail", C_("Default app", "Mail"), mail, NULL);
++  option_pk (v, rows, "def.cal", C_("Default app", "Calendar"), calendar, NULL);
++  option_pk (v, rows, "def.music", C_("Default app", "Music"), music, NULL);
++  option_pk (v, rows, "def.video", C_("Default app", "Video"), video, NULL);
++  option_pk (v, rows, "def.photo", C_("Default app", "Photos"), photo, NULL);
+ }
+ void cc_luma_view_media_render (View *v)
+ {
+-  cf_header (v, "Removable media", cc_luma_view_flag (v, "neverMedia") ?
+-    "Nothing opens on its own" : "When you plug in a drive, phone or disc", NULL);
++  cf_header (v, _("Removable media"), cc_luma_view_flag (v, "neverMedia") ?
++    _("Nothing opens on its own") : _("When you plug in a drive, phone or disc"), NULL);
+   GtkBox *rows = cf_group (v, NULL, NULL);
+-  cf_sw (v, rows, "neverMedia", "Never open anything on its own", NULL, NULL);
++  cf_sw (v, rows, "neverMedia", _("Never open anything on its own"), NULL, NULL);
+   if (cc_luma_view_flag (v, "neverMedia")) return;
+   rows = cf_group (v, NULL, NULL);
+-  const char * const audio[] = { "ask", "Ask what to do", "folder", "Open the folder", "nothing", "Do nothing", "tide", "Play in Tide", NULL };
+-  const char * const photos[] = { "ask", "Ask what to do", "folder", "Open the folder", "nothing", "Do nothing", "photos", "Import into Photos", NULL };
+-  const char * const video[] = { "ask", "Ask what to do", "folder", "Open the folder", "nothing", "Do nothing", "viewer", "Play in Viewer", NULL };
+-  const char * const software[] = { "ask", "Ask what to do", "folder", "Open the folder", "nothing", "Do nothing", NULL };
++  const char * const audio[] = { "ask", C_("Removable media", "Ask what to do"), "folder", C_("Removable media", "Open the folder"), "nothing", C_("Removable media", "Do nothing"), "tide", "Play in Tide", NULL }; /* i18n: ignore */
++  const char * const photos[] = { "ask", C_("Removable media", "Ask what to do"), "folder", C_("Removable media", "Open the folder"), "nothing", C_("Removable media", "Do nothing"), "photos", "Import into Photos", NULL }; /* i18n: ignore */
++  const char * const video[] = { "ask", C_("Removable media", "Ask what to do"), "folder", C_("Removable media", "Open the folder"), "nothing", C_("Removable media", "Do nothing"), "viewer", "Play in Viewer", NULL }; /* i18n: ignore */
++  const char * const software[] = { "ask", C_("Removable media", "Ask what to do"), "folder", C_("Removable media", "Open the folder"), "nothing", C_("Removable media", "Do nothing"), NULL };
+   const char * const * const fixed = software;
+-  option_pk (v, rows, "media.audio", "Music", audio, fixed);
+-  option_pk (v, rows, "media.photos", "Photos", photos, fixed);
+-  option_pk (v, rows, "media.video", "Videos", video, fixed);
+-  option_pk (v, rows, "media.software", "Software", software, fixed);
++  option_pk (v, rows, "media.audio", C_("Removable media", "Music"), audio, fixed);
++  option_pk (v, rows, "media.photos", C_("Removable media", "Photos"), photos, fixed);
++  option_pk (v, rows, "media.video", C_("Removable media", "Videos"), video, fixed);
++  option_pk (v, rows, "media.software", C_("Removable media", "Software"), software, fixed);
+ }
+ 
+ /* ── LUMA_SETTINGS_PERF=1: the Apps page's timings (development) ───── */

@@ -1,0 +1,46 @@
+From 70a5ee163a00774dd0190091f3556051efdd387a Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 17:49:26 -0600
+Subject: [PATCH] Connect Sync: the approval card steps aside for the password
+ it asks for
+
+On a 1280x800 desktop the card lay over the password dialog's field, which it
+had opened itself. It is gone while the question is open and comes back when
+that was cancelled. "the %s" was written for a kind of device but gets a name.
+---
+ js/ui/lumaConnectSync.js      | 3 +++
+ js/ui/lumaConnectSyncModel.js | 4 ++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
+index 86e8a9e..fb9e497 100644
+--- a/js/ui/lumaConnectSync.js
++++ b/js/ui/lumaConnectSync.js
+@@ -469,6 +469,9 @@ class ApprovalCard {
+             button.reactive = !busy;
+         if (!busy)
+             this._setEarly(this._early);
++        // Approve asks for the password in the middle of the screen, on a small one right under this card.
++        if (this._where !== 'tv')
++            this.actor.visible = !busy;
+     }
+ 
+     show() {
+diff --git a/js/ui/lumaConnectSyncModel.js b/js/ui/lumaConnectSyncModel.js
+index 096bf90..a5e4835 100644
+--- a/js/ui/lumaConnectSyncModel.js
++++ b/js/ui/lumaConnectSyncModel.js
+@@ -249,8 +249,8 @@ export function card(request) {
+         title: `Approve ${name}?`,
+         sub: `${c.word} · wants to sync with your devices`,
+         body: early
+-            ? `Its code appears here in a moment. Only approve if the ${name} shows the same code.`
+-            : `Only approve if the ${name} shows this code. It will get your passwords, apps and settings.`,
++            ? `Its code appears here in a moment. Only approve if ${name} shows the same code.`
++            : `Only approve if ${name} shows this code. It will get your passwords, apps and settings.`,
+         code, early, waiting: 'Waiting for its code',
+         buttons: ['Not me', 'Approve'],
+         // On a TV the remote's focus starts on Not me: an OK pressed by
+-- 
+2.54.0 (Apple Git-157)
+

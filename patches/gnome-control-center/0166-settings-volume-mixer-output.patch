@@ -1,0 +1,21 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Settings: Volume mixer switches to the output that is pressed
+
+The sound adapter publishes each output's id as text under its node name. The
+page looked for an object there, so pressing another output did nothing.
+
+diff --git a/shell/cc-luma-view-mixer.c b/shell/cc-luma-view-mixer.c
+--- a/shell/cc-luma-view-mixer.c
++++ b/shell/cc-luma-view-mixer.c
+@@ -175,9 +175,8 @@ tile_clicked (GtkButton *button, Mixer *m)
+ {
+   const char *node = g_object_get_data (G_OBJECT (button), "cf-mix-node");
+   JsonNode *sinks = json_object_get_member (cc_luma_fixture_get_data (m->v->model), "CFSINKS");
+-  JsonObject *known = sinks && JSON_NODE_HOLDS_OBJECT (sinks) && json_object_has_member (json_node_get_object (sinks), node) ?
+-    json_object_get_object_member (json_node_get_object (sinks), node) : NULL;
+-  const char *id = known && json_object_has_member (known, "id") ? json_object_get_string_member (known, "id") : NULL;
++  const char *id = sinks && JSON_NODE_HOLDS_OBJECT (sinks) ?
++    json_object_get_string_member_with_default (json_node_get_object (sinks), node, NULL) : NULL;
+   g_autoptr (GError) error = NULL;
+   if (!id) return;
+   if (!cc_luma_sound_set_choice (m->v->model, "out", id, &error)) { report (m, error); return; }

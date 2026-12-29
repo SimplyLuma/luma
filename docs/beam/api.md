@@ -158,7 +158,9 @@ screen for 24 hours and refreshed in the background when the panel opens.
 `connecting` → (`needs-code`) → (`waiting-approval`) → `starting` → `active` ⇄ `paused` →
 `stopping` → `ended`. Fallback for unknown values: `connecting` before `active` was seen,
 `ended` after. `needs-code` asks the person for the receiver's pairing code or room code;
-`SubmitCode` continues, a wrong code stays in `needs-code` with reason `wrong-code`.
+`SubmitCode` continues, a wrong code stays in `needs-code` with reason `wrong-code`. After five
+wrong room codes, over all its casts, a device is answered `declined` for 30 seconds, and twice as
+long after each further one (an hour at most).
 
 **End reasons** (`EndReason`, and `reason` of the `ended` transition):
 `stopped` (this side), `stopped-by-peer`, `declined`, `blocked`, `reach-denied`,
@@ -190,11 +192,11 @@ The receiver's person enables sending with nothing: input flows only while the s
 | `Enabled` | Receive casts. Default on for TVs, off for phones; computers and tablets on with reach ≥ `my-devices` |
 | `Name` | Shown to senders (the Nearby device name) |
 | `Reach` | The Nearby reach; `SetReach` here and on Nearby1 change the same setting |
-| `RoomMode` | TVs: *everyone* with no approval (ADR-059 §2.6) |
-| `RoomCodeRequired`, `RoomCode` | Gate room mode with a 4-digit code shown on the receiver; `NewRoomCode` rotates it |
+| `RoomMode` | TVs: the home screen shows the room code while nothing is beamed. Meant to admit *everyone* with no approval (ADR-059 §2.6); luma-nearbyd still asks |
+| `RoomCodeRequired`, `RoomCode` | Every device, this person's own too, gives a 4-digit code shown on the receiver; `NewRoomCode` rotates it |
 | `ReceiverModes` | Modes this device accepts (from its hardware and the engine) |
 
-**Approval.** A sender that is not one of my devices, and not admitted by room mode, makes
+**Approval.** A sender that is not one of my devices, (room mode admits nobody yet), makes
 the receiver emit `ApprovalRequested(request_id, request)`. The Shell shows the approval
 card and answers with `Respond(request_id, response, {})`: `allow`, `allow-always` (saves
 the sender as `known` and stops asking for it), `deny`, `block`. Unanswered requests time

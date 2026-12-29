@@ -1,0 +1,23 @@
+[Unit]
+Description=Let an enrolled finger sign in
+ConditionPathExists=!/etc/luma/fingerprint-sign-in
+ConditionPathExists=/var/lib/fprint
+# A new template for PAM's files comes first; the login screen comes after.
+After=local-fs.target authselect-apply-changes.service
+Before=gdm.service
+# People add and remove fingers a few times in a row.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# "no": fingers enrolled before this first ran keep doing nothing until one more
+# is enrolled.
+Environment=EARLIER_FINGERS=yes
+# authselect ends with `dconf update`, which tells every open session that all
+# its settings changed. Only the login screen reads what changed here, and it
+# reads it when it starts.
+InaccessiblePaths=/run/dbus
+ExecStart=/usr/libexec/luma-fingerprint-sign-in
+
+[Install]
+WantedBy=multi-user.target

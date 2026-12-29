@@ -49,6 +49,7 @@
         "mv /app/lib/viola/browser/chrome-sandbox.packaged /app/lib/viola/browser/chrome-sandbox",
         "chmod 755 /app/lib/viola/browser/chrome-sandbox",
         "cp -a src/external/viola/chromium-linux/appkit-spike/. /app/share/viola-browser/luma-host/",
+        "python3 -m compileall -q -f -j0 --invalidation-mode checked-hash /app/share/viola-browser/luma-host",
         "for command in viola-browser viola-engine; do install -m755 packaging/viola/$command /app/bin/$command; done",
         "install -m755 src/external/viola/chromium-linux/luma-package/viola-browser /app/bin/viola-browser-real",
         "install -d /app/share/applications /app/share/dbus-1/services",
