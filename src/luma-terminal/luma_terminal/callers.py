@@ -16,7 +16,8 @@ person. GApplication does not tell do_open who called, so:
   another filesystem namespace, or one that can't be read) is refused;
 * a program that came from the internet (a browser's user.xdg.origin.url, or
   the person's Downloads folder) is typed at the prompt and not run: Return
-  runs it.
+  runs it;
+* a program for Windows is never typed or run here: it goes to Valet.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from __future__ import annotations
 import configparser
 import os
 import shlex
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -182,6 +185,40 @@ def resolve(connection: Gio.DBusConnection, sender: str) -> Caller:
     finally:
         if pidfd >= 0:
             os.close(pidfd)
+
+
+def is_windows_program(path: str) -> bool:
+    """A program, installer or batch file for Windows.
+
+    Its execute bit says nothing (USB sticks and archives set it), and in a
+    shell it only gives an error. Such a file belongs to Valet. A script for
+    this computer that is merely called build.cmd stays one.
+    """
+    name = Path(path).name.lower()
+    if name.endswith((".exe", ".msi")):
+        return True
+    try:
+        with open(path, "rb") as stream:
+            head = stream.read(64)
+            if head[:2] == b"MZ" and len(head) == 64:
+                stream.seek(int.from_bytes(head[60:64], "little"))
+                return stream.read(4) == b"PE\0\0"
+    except OSError:
+        return False
+    return name.endswith((".bat", ".cmd")) and head[:2] != b"#!"
+
+
+def open_windows_program(path: str) -> bool:
+    """Hand the file to Valet, as a double click in Files does. False when it isn't there."""
+    installer = shutil.which("luma-install")
+    if installer is None:
+        return False
+    try:
+        subprocess.Popen([installer, path], start_new_session=True, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
 
 
 def came_from_internet(path: str, downloads: str | None = None) -> bool:

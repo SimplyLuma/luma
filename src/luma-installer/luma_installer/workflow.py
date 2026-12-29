@@ -77,7 +77,8 @@ def install(report):
                 phase("Register", 2/3)
                 name = str(manifest["name"])
                 record = {"application_id": safe_id("windows-" + manifest["app_id"]), "format": "windows",
-                          "relay_id": manifest["app_id"], "name": name, "sha256": report.sha256}
+                          "relay_id": manifest["app_id"], "name": name, "sha256": report.sha256,
+                          "icon": str(manifest.get("icon") or "application-x-executable")}
     record = {**record, "version": report.version, "publisher": report.publisher,
               "source": str(report.path), "source_bytes": report.byte_size,
               "icon": record.get("icon", report.icon), "reviewed_details": report.details,

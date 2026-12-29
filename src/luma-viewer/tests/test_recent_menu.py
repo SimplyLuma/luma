@@ -38,7 +38,8 @@ class RecentMenuTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('Actual Recents menu or command did not settle')
 
-    def right_click(self, window, row):
+    def right_click(self, window, find):
+        """`find` gives the row: the list may be drawn again while it settles, as after a thumbnail was made."""
         # Feed a real XTest pointer press through GTK's production GestureClick.
         self.assertIsInstance(window.get_display(), GdkX11.X11Display)
         x11 = ctypes.CDLL(ctypes.util.find_library('X11'))
@@ -62,9 +63,12 @@ class RecentMenuTests(unittest.TestCase):
             last = None
             stable = 0
             deadline = time.monotonic()+3
+            row = None
             while time.monotonic() < deadline:
                 while GLib.MainContext.default().pending():
                     GLib.MainContext.default().iteration(False)
+                now = find()
+                if now is not row: row, stable = now, 0
                 ok, bounds = row.compute_bounds(window)
                 current = (round(bounds.get_x(), 2), round(bounds.get_y(), 2),
                            round(bounds.get_width(), 2), round(bounds.get_height(), 2)) if ok else None
@@ -120,10 +124,9 @@ class RecentMenuTests(unittest.TestCase):
                         window.set_default_size(width, 740)
                         self.settle(lambda: window.get_surface().get_width() == width)
                         window.commands.invoke('viewer.recents')
-                        row = window.file_rows[str(document)]
-                        self.settle(lambda: row.get_mapped())
+                        self.settle(lambda: window.file_rows[str(document)].get_mapped())
                         before = len(captured)
-                        self.right_click(window, row)
+                        self.right_click(window, lambda: window.file_rows[str(document)])
                         self.settle(lambda: len(captured) == before+1)
                         menu = captured[-1]
                         shown = drawers[-1] if width < 560 else menu
