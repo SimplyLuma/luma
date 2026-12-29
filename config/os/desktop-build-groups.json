@@ -7,6 +7,12 @@
         "patches/libhandy/"
       ]
     },
+    "xwayland": {
+      "recipe": "scripts/packages/build-xwayland.sh",
+      "paths": [
+        "patches/xwayland/"
+      ]
+    },
     "ibus": {
       "recipe": "scripts/packages/build-ibus.sh",
       "paths": [
