@@ -26,11 +26,11 @@ is dimmed.
 ---
  data/theme/luma-borrow.css    |  15 +-
  js/js-resources.gresource.xml |   1 +
- js/ui/lumaBorrow.js           | 248 ++++++++++++++-
+ js/ui/lumaBorrow.js           | 272 +++++++++++++++-
  js/ui/lumaBorrowDrag.js       | 686 ++++++++++++++++++++++++++++++++++++++++
  js/ui/lumaBorrowEdge.js       |  32 +-
  js/ui/lumaBorrowStrings.js    |   3 +
- 6 files changed, 963 insertions(+), 22 deletions(-)
+ 6 files changed, 984 insertions(+), 25 deletions(-)
 
 diff --git a/data/theme/luma-borrow.css b/data/theme/luma-borrow.css
 index 412e553642..8e3ebf2afc 100644
@@ -85,7 +85,7 @@ index df4c607de4..d0c1123fdf 100644
      <file>ui/lumaBorrowStrings.js</file>
      <file>ui/lumaGlide.js</file>
 diff --git a/js/ui/lumaBorrow.js b/js/ui/lumaBorrow.js
-index ca1f28be81..b0e6504ccc 100644
+index ca1f28be81..156ec4016a 100644
 --- a/js/ui/lumaBorrow.js
 +++ b/js/ui/lumaBorrow.js
 @@ -32,12 +32,13 @@ import * as ModalDialog from './modalDialog.js';
@@ -121,7 +121,15 @@ index ca1f28be81..b0e6504ccc 100644
  const SEAL_STYLESHEET = 'resource:///org/gnome/shell/theme/luma-seal.css';
  
  // A computer that has just been told to listen needs this long to say where.
-@@ -87,6 +97,7 @@ export class Borrow extends Signals.EventEmitter {
+@@ -66,6 +76,7 @@ export class Borrow extends Signals.EventEmitter {
+         this._pictures = new Map();      // window id -> Picture taken before ShowOn
+         this._lookingUntil = 0;
+         this._requests = new Map();      // request -> {device, lend}
++        this._cancelled = new Set();     // requests whose box the person closed
+         this._questions = new Map();     // a dialog of this Shell -> the app it asks for
+         this._asked = new Set();         // window ids luma-borrowd knows to be waiting for an answer here
+         this._signals = [];
+@@ -87,6 +98,7 @@ export class Borrow extends Signals.EventEmitter {
  
      _start() {
          this._checker = new DBusSenderChecker([NAME]);
@@ -129,15 +137,22 @@ index ca1f28be81..b0e6504ccc 100644
          this._exported = Gio.DBusExportedObject.wrapJSObject(SHELL_INTERFACE, this);
          this._exported.export(Gio.DBus.session, SHELL_PATH);
          const subscribe = (iface, member, arg0, callback) => this._signals.push(
-@@ -131,6 +142,7 @@ export class Borrow extends Signals.EventEmitter {
+@@ -131,8 +143,13 @@ export class Borrow extends Signals.EventEmitter {
          this.devices = [];
          this.sessions.clear();
          this._requests.clear();
++        this._cancelled.clear();
 +        this._lift?.goBack();
          [...this._pictures.keys()].forEach(id => this._forget(id));
-         this._card?.close();
+-        this._card?.close();
++        if (this._card) {
++            this._card.over = true;
++            this._card.close();
++        }
          this._sync();
-@@ -181,6 +193,191 @@ export class Borrow extends Signals.EventEmitter {
+     }
+ 
+@@ -181,6 +198,191 @@ export class Borrow extends Signals.EventEmitter {
          invocation.return_value(new GLib.Variant(`(${type})`, [value(!Main.sessionMode.isLocked)]));
      }
  
@@ -329,7 +344,7 @@ index ca1f28be81..b0e6504ccc 100644
      WindowsAsync(_params, invocation) {
          this._answer(invocation, 'aa{sv}', open => open ? this._lendable().map(w => this._describeWindow(w)) : []);
      }
-@@ -242,10 +439,15 @@ export class Borrow extends Signals.EventEmitter {
+@@ -242,10 +444,15 @@ export class Borrow extends Signals.EventEmitter {
          const live = this.available ? [...this.sessions.values()] : [];
          if (this.available && !this._watching) {
              this._watching = true;
@@ -345,7 +360,7 @@ index ca1f28be81..b0e6504ccc 100644
              global.display.disconnectObject(this);
              for (const actor of global.get_window_actors()) {
                  actor.meta_window.disconnectObject(this);
-@@ -272,12 +474,17 @@ export class Borrow extends Signals.EventEmitter {
+@@ -272,12 +479,17 @@ export class Borrow extends Signals.EventEmitter {
              if (!edge) {
                  // A dialog wears the edge; the tab is on the window it belongs to.
                  const parent = window.get_transient_for();
@@ -364,7 +379,7 @@ index ca1f28be81..b0e6504ccc 100644
              }
              edge.setState(session);
          }
-@@ -300,6 +507,31 @@ export class Borrow extends Signals.EventEmitter {
+@@ -300,6 +512,31 @@ export class Borrow extends Signals.EventEmitter {
          this._syncQuestions();
      }
  
@@ -396,7 +411,7 @@ index ca1f28be81..b0e6504ccc 100644
      // luma-borrow-view names its windows "borrow:<session>:<window>" before
      // they show (xdg-toplevel tag), so the edge comes up with the window. Any
      // app can set such a tag; it counts only from the process luma-borrowd
-@@ -335,7 +567,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -335,7 +572,8 @@ export class Borrow extends Signals.EventEmitter {
      _addPlace(session, byId) {
          const id = session.windows?.find(w => this._pictures.has(w) || byId.has(w));
          const window = byId.get(id);
@@ -406,16 +421,41 @@ index ca1f28be81..b0e6504ccc 100644
          for (const w of session.windows ?? [])
              this._pictures.delete(w);
          const frame = picture?.frame ?? window?.get_frame_rect();
-@@ -471,6 +704,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -451,6 +689,8 @@ export class Borrow extends Signals.EventEmitter {
+     // ── What went wrong ──────────────────────────────────────────────────
+ 
+     _failed(request, reason) {
++        if (this._cancelled.has(request))
++            return;
+         const asked = this._requests.get(request);
+         // The signal may overtake the reply that names the request.
+         if (!asked && !this._late?.has(request)) {
+@@ -464,6 +704,8 @@ export class Borrow extends Signals.EventEmitter {
+         }
+         const device = this.device(asked?.device) ?? {id: '', name: Strings.anotherDevice()};
+         if (reason === 'need-password') {
++            if (this._card?.request === request)
++                return;
+             this._card?.close();
+             this._card = new PasswordCard({
+                 device, lend: !!asked?.lend,
+@@ -471,6 +713,15 @@ export class Borrow extends Signals.EventEmitter {
                  closed: card => {
                      if (this._card === card)
                          this._card = null;
++                    if (!card.succeeded && !card.over) {
++                        this._requests.delete(request);
++                        this._cancelled.add(request);
++                        this._try('Cancel', new GLib.Variant('(u)', [request]));
++                        if (asked?.window)
++                            this._forget(asked.window);
++                    }
 +                    if (!card.succeeded && asked?.lift)
 +                        this._refuseLift(asked.lift);
                  },
              });
              this._card.request = request;
-@@ -481,6 +716,8 @@ export class Borrow extends Signals.EventEmitter {
+@@ -481,9 +732,14 @@ export class Borrow extends Signals.EventEmitter {
              return;
          }
          this._requests.delete(request);
@@ -423,8 +463,15 @@ index ca1f28be81..b0e6504ccc 100644
 +            this._refuseLift(asked.lift);
          if (asked?.window)
              this._forget(asked.window);
-         this._card?.close();
-@@ -741,7 +978,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+-        this._card?.close();
++        if (this._card?.request === request) {
++            this._card.over = true;
++            this._card.close();
++        }
+         this._say(reason, device, !!asked?.lend);
+     }
+ 
+@@ -741,7 +997,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
              this._closeId = 0;
              if (this.active)
                  this._open();
@@ -433,7 +480,7 @@ index ca1f28be81..b0e6504ccc 100644
              return;
          }
          this._closeId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
-@@ -780,7 +1017,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
+@@ -780,7 +1036,7 @@ class BorrowFlyoutMenuItem extends PopupMenu.PopupBaseMenuItem {
      }
  
      _shut() {
@@ -442,7 +489,15 @@ index ca1f28be81..b0e6504ccc 100644
          this._panel.hide();
      }
  
-@@ -917,6 +1154,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+@@ -876,7 +1132,6 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
+         this.connect('closed', () => {
+             this._entry.set_text('');
+             closed(this);
+-            this.destroy();
+         });
+         this.open();
+         scrim.ease({opacity: 255, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+@@ -917,6 +1172,7 @@ class BorrowPasswordCard extends ModalDialog.ModalDialog {
      }
  
      succeed() {
