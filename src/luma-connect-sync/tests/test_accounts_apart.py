@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import os
+import sqlite3
 import threading
 import time
 import unittest
@@ -12,9 +14,10 @@ from unittest import mock
 
 from apps_harness import APP, value_of
 from luma_connect_sync import service as service_module
-from luma_connect_sync.apps_api import accounts
+from luma_connect_sync.apps_api import accounts, assets
 from luma_connect_sync.apps_api.accounts import OTHER_ACCOUNT_MS
 from luma_connect_sync.apps_api.limits import ApiError
+from luma_connect_sync.engine import LocalState
 from luma_connect_sync.hub import Hub, HubError, SignIn
 from test_account_change import RunningService
 from test_service import Gio, GLib
@@ -190,7 +193,92 @@ class InTheGap(Case):
         self.assertEqual(mine, {"rom/before": b"x", "rom/gap": b"answered"})
 
 
+class FullDisk:
+    """From the ``after``th write on, the disk is full: databases and renames say so, until ``with`` ends."""
+
+    def __init__(self, after: int) -> None:
+        self.left, self.hit = after, False
+        full = sqlite3.OperationalError("database or disk is full"), OSError(errno.ENOSPC, "No space left on device")
+        self.patches = [mock.patch.object(owner, name, self._write(getattr(owner, name), error)) for owner, name, error in (
+            (LocalState, "put", full[0]), (LocalState, "delete", full[0]), (accounts.AppStore, "put_row", full[0]),
+            (accounts.AppStore, "add_file", full[0]), (accounts.os, "rename", full[1]))]
+
+    def _write(self, real, error):
+        def write(*args, **kwargs):
+            if self.left <= 0:
+                self.hit = True
+                raise error
+            self.left -= 1
+            return real(*args, **kwargs)
+        return write
+
+    def __enter__(self) -> "FullDisk":
+        for patch in self.patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *_error) -> None:
+        for patch in self.patches:
+            patch.stop()
+
+
 class Keeps(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        room = mock.patch.object(assets, "RESERVE", 0)      # these are about whose a file is, not about this disk
+        room.start()
+        self.addCleanup(room.stop)
+
+    def test_a_full_disk_while_the_account_changes_loses_and_mixes_nothing(self) -> None:
+        """Full from the first write on, from the second, and so on; then there is room, in this process or the next one."""
+        for restarts in (False, True):
+            after, hit = 0, True
+            while hit and after < 80:
+                with self.subTest(after=after, restarts=restarts):
+                    first, second = self.new_account(), self.new_account()
+                    self.enrol(self.a, first)
+                    self.assertEqual(self.seen(self.a), {})
+                    self.save(self.a, "rom/first", b"1")
+                    self.a.api.put_asset(self.a.ctx(), "saves", "rom/file", "x", self.memfd(b"only here"), "", {"on_demand": True})
+                    here = self.a.dev
+                    dev = self.enrol(self.a, second, setup=False)
+                    self.a.api.get_status(self.a.ctx())
+                    self.save(self.a, "rom/second", b"2")
+                    self.join(dev)
+                    with FullDisk(after) as disk:
+                        for _ in range(2):
+                            try:
+                                self.assertLessEqual(set(self.seen(self.a)), {"rom/second"}, "another account's data")
+                            except (sqlite3.OperationalError, OSError, ApiError):
+                                pass
+                    if restarts:
+                        self.next_process(self.a)
+                    self.assertEqual(self.seen(self.a), {"rom/second": b"2"})
+                    with FullDisk(after) as back:
+                        try:
+                            self.attach(self.a, here)
+                            self.assertLessEqual(set(self.seen(self.a)), {"rom/first", "rom/file"}, "another account's data")
+                        except (sqlite3.OperationalError, OSError, ApiError):
+                            pass
+                    if restarts:
+                        self.next_process(self.a)
+                    self.attach(self.a, here)
+                    self.assertEqual(self.seen(self.a), {"rom/first": b"1", "rom/file": b""})
+                    self.assertEqual(self.a.api.open_asset(self.a.ctx(), "saves", "rom/file", "x", "")[0], "here")
+                    hit, after = disk.hit or back.hit, after + 1
+                    self.a.api.detach()
+            self.assertFalse(hit, "still writing after eighty")
+            self.assertGreater(after, 5)
+
+    def test_no_room_for_a_new_file_is_said_and_everything_else_goes_on(self) -> None:
+        self.save(self.a, "rom/before", b"1")
+        with mock.patch.object(assets, "RESERVE", 1 << 60):
+            self.fails("quota", lambda: self.a.api.put_asset(self.a.ctx(), "saves", "rom/f", "x", self.memfd(b"new"), "", {}))
+            self.save(self.a, "rom/after", b"2")
+            self.assertEqual(self.seen(self.a), {"rom/before": b"1", "rom/after": b"2"})
+            self.enrol(self.a, self.other)
+            self.assertEqual(self.seen(self.a), {})
+
     def test_a_crash_between_the_file_and_its_row_is_survived(self) -> None:
         """_merge: "Doing it twice changes nothing"."""
         self.save(self.a, "rom/old", b"x")                      # this account already has a store here
