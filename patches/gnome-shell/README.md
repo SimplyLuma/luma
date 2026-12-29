@@ -1580,3 +1580,14 @@ it away, and a flick up on a card in the window switcher asks its app to close
 so only the distance counted. They ask `lumaFlick.js` now (`FlickAway`), as the
 screenshot preview does. `tests/gnome-shell/flick.js` tests it and refuses that
 comparison in both files.
+
+`0492-the-dash-in-the-first-frame.patch`: the Dash is measured, placed and shown
+in one go before the first frame, while a thread reads the wallpaper (`layout.js`
+calls `shelf.js` `prepareFirstFrame`); `_presentAtOnce` makes good what changed
+until the start-up is complete. Before, its width was measured in an idle source and it was
+shown after four equal looks, a second after the desktop on a slow computer.
+Layouts asked for during the start-up wait for that one. Status icons that need
+a service (network, sound, battery, Bluetooth) keep an empty cell from the
+start if they were there in the last session (`luma-status-slots`, Shell's
+persistent state), 15 s at most. Test: `tests/gnome-shell/dash-first-frame/`
+(screens, edges, 3 to 60 apps, text size: in frame 1, nothing moves after).

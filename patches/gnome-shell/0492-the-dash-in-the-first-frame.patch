@@ -1,0 +1,368 @@
+From: Project Luma <builds@project-luma.local>
+Date: Tue, 29 Dec 2026 10:00:00 -0600
+Subject: [PATCH] luma: the Dash in the first frame
+
+The Dash was shown a second after the rest of the desktop on a slow computer.
+Its dock was measured in an idle source, which every frame and every other
+start-up task goes before, and it was shown once its layout had been the same
+in four looks, 16 ms or a slow frame apart.
+
+The Shelf now has the dock make its items and measures and places everything in
+one go, while a thread reads the wallpaper and the main loop has nothing to do.
+When the start-up is complete it only makes good what changed since, and is in
+the first frame. Layouts that are asked for in between wait for that. The old
+wait stays for a session that starts as a tablet and for apps that aren't known
+yet.
+
+The network, sound, battery and Bluetooth icons need their services and come
+later. Their cells are kept free from the start, by what was there in the last
+session (luma-status-slots in the Shell's state directory), so that nothing
+moves when they arrive. A cell is empty until its service has answered, for 15
+seconds at most.
+---
+ js/ui/dash.js   |   5 +++
+ js/ui/layout.js |   9 ++++-
+ js/ui/main.js   |  12 +++++++
+ js/ui/panel.js  |  89 +++++++++++++++++++++++++++++++++++++++++-----
+ js/ui/shelf.js  | 103 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 209 insertions(+), 9 deletions(-)
+
+diff --git a/js/ui/dash.js b/js/ui/dash.js
+index 355502d..d6cb1dd 100644
+--- a/js/ui/dash.js
++++ b/js/ui/dash.js
+@@ -718,6 +718,11 @@ export const Dash = GObject.registerClass({
+         return ids;
+     }
+ 
++    // The items the dock is about to get, now rather than when it is mapped.
++    finishRedisplay() {
++        Main.runDeferredWorkNow(this._workId);
++    }
++
+     _queueRedisplay() {
+         Main.queueDeferredWork(this._workId);
+     }
+diff --git a/js/ui/layout.js b/js/ui/layout.js
+index 2ce402e..affefb1 100644
+--- a/js/ui/layout.js
++++ b/js/ui/layout.js
+@@ -821,7 +821,14 @@ export const LayoutManager = GObject.registerClass({
+ 
+             global.window_group.set_clip(monitor.x, monitor.y, monitor.width, monitor.height);
+ 
+-            await this._updateBackgrounds();
++            const backgrounds = this._updateBackgrounds();
++            // While a thread reads the wallpaper
++            try {
++                Main.shelf?.prepareFirstFrame?.();
++            } catch (e) {
++                logError(e, 'Failed to lay out the Dash before the first frame');
++            }
++            await backgrounds;
+         }
+ 
+         // Hack: Work around grab issue when testing greeter UI in nested
+diff --git a/js/ui/main.js b/js/ui/main.js
+index bd156e4..aeafe4c 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -1223,6 +1223,18 @@ export function queueDeferredWork(workId) {
+     }
+ }
+ 
++/**
++ * runDeferredWorkNow:
++ *
++ * @param {string} workId work identifier
++ *
++ * Run the work identified by @workId now, if it is queued. For an actor that
++ * is measured before it is mapped.
++ */
++export function runDeferredWorkNow(workId) {
++    _runDeferredWork(workId);
++}
++
+ class AnimationsSettings {
+     constructor() {
+         this._animationsEnabled = true;
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 3874f78..24dbeda 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -1173,6 +1173,17 @@ class UnsafeModeIndicator extends SystemIndicator {
+ // Shared St border radii clip their own fill, not descendants. Joined/flush
+ // frames need one small native paint mask, using the same Shell GLSL boundary
+ // as Dash artwork. The unframed default has no offscreen effect.
++// The status slots of things a computer has or hasn't: what was there last time
++// is most likely there again, but says so only seconds after the session is up.
++// Their cells are kept free until then, so the Dash is as long from its first
++// frame as it will be. A kept cell is empty; it never shows a guessed state.
++const LASTING_SLOTS = ['wifi', 'bluetooth', 'volume', 'battery'];
++const LASTING_SLOTS_STATE = 'luma-status-slots';
++const LASTING_SLOTS_WAIT = 15;
++// A change counts once it has held, so that the services which end before the
++// Shell at sign-out don't.
++const LASTING_SLOTS_SETTLE = 60;
++
+ const StatusFrameClip = GObject.registerClass(
+ class StatusFrameClip extends Shell.GLSLEffect {
+     vfunc_build_pipeline() {
+@@ -1602,9 +1613,65 @@ class QuickSettings extends PanelMenu.Button {
+         this._statusMore._lumaMore = true;
+         this._statusSlots._lumaMore = this._statusMore;
+         this._statusSlots.add_child(this._statusMore);
++        this._expectLastingSlots();
+         this._syncStatusSlots();
+     }
+ 
++    _expectLastingSlots() {
++        if (this._lastingSlots !== undefined)
++            return;
++        this._lastingSlots = global.get_persistent_state('a{si}', LASTING_SLOTS_STATE)?.deepUnpack() ??
++            {wifi: 1, volume: 1};
++        this._expectedSlots = {...this._lastingSlots};
++        this._lastingSlotsId = GLib.timeout_add_seconds_once(GLib.PRIORITY_DEFAULT, LASTING_SLOTS_WAIT, () => {
++            this._lastingSlotsId = 0;
++            this._expectedSlots = null;
++            this._syncStatusSlots();
++        });
++        this.connect('destroy', () => {
++            if (this._lastingSlotsId)
++                GLib.source_remove(this._lastingSlotsId);
++            this._lastingSlotsId = 0;
++        });
++    }
++
++    // Shows a slot, or keeps its cell free while it is still expected. Returns
++    // whether it is only expected.
++    _showLastingSlot(name, there) {
++        const slot = this._slots[name], cells = this._expectedSlots?.[name];
++        if (there && cells)
++            delete this._expectedSlots[name];
++        const expected = !there && Boolean(cells);
++        if (expected) {
++            slot.opacity = 0;
++            if (name === 'battery')
++                slot._lumaCells = cells;
++        }
++        slot.visible = there || expected;
++        return expected;
++    }
++
++    _rememberLastingSlots() {
++        if (this._expectedSlots)
++            return;
++        const slots = {};
++        for (const name of LASTING_SLOTS) {
++            if (this._slots[name].visible)
++                slots[name] = this._slots[name]._lumaCells ?? 1;
++        }
++        const same = LASTING_SLOTS.every(name => slots[name] === this._lastingSlots[name]);
++        if (this._lastingSlotsId)
++            GLib.source_remove(this._lastingSlotsId);
++        this._lastingSlotsId = 0;
++        if (same)
++            return;
++        this._lastingSlotsId = GLib.timeout_add_seconds_once(GLib.PRIORITY_DEFAULT, LASTING_SLOTS_SETTLE, () => {
++            this._lastingSlotsId = 0;
++            this._lastingSlots = slots;
++            global.set_persistent_state(LASTING_SLOTS_STATE, new GLib.Variant('a{si}', slots));
++        });
++    }
++
+     _watchSlotSources() {
+         if (this._slotSourcesWatched || !this._system)
+             return;
+@@ -1649,8 +1716,11 @@ class QuickSettings extends PanelMenu.Button {
+             slot.icon.icon_name = iconName;
+             slot.opacity = on ? 255 : 89;
+         };
++        const lasting = (name, there, iconName, on) => {
++            set(name, iconName, on);
++            this._showLastingSlot(name, there);
++        };
+         // Show real device capabilities and active privacy states only.
+-        this._slots.bluetooth.visible = Boolean(this._bluetooth?._indicator?.visible);
+         const camera = this._camera?._indicator;
+         this._slots.camera.visible = Boolean(camera?.visible);
+         set('camera', 'lumaui-camera-active-symbolic', true);
+@@ -1665,12 +1735,12 @@ class QuickSettings extends PanelMenu.Button {
+         this._slots.dnd.visible = Boolean(dnd?.checked);
+         set('dnd', 'luma-moon-symbolic', true);
+         const wifi = this._network?._primaryIndicator;
+-        this._slots.wifi.visible = Boolean(wifi?.visible);
+-        set('wifi', (wifi?.icon_name ?? '').includes('wired') ? 'lumaui-globe-symbolic' : 'luma-wifi-symbolic', true);
+-        set('bluetooth', 'luma-bluetooth-symbolic', Boolean(this._bluetooth?._indicator?.visible));
+-        this._slots.volume.visible = Boolean(this._volumeOutput?._indicator?.visible);
++        lasting('wifi', Boolean(wifi?.visible), (wifi?.icon_name ?? '').includes('wired') ? 'lumaui-globe-symbolic' : 'luma-wifi-symbolic', true);
++        const bluetooth = Boolean(this._bluetooth?._indicator?.visible);
++        lasting('bluetooth', bluetooth, 'luma-bluetooth-symbolic', bluetooth);
+         const volume = this._volumeOutput?._indicator?.icon_name ?? 'audio-volume-high-symbolic';
+-        set('volume', 'luma-volume-2-symbolic', !volume.includes('muted'));
++        lasting('volume', Boolean(this._volumeOutput?._indicator?.visible), 'luma-volume-2-symbolic',
++            !volume.includes('muted'));
+         set('power', 'luma-power-symbolic', true);
+         const stream = this._volumeInput?._input?.stream;
+         const muted = Boolean(stream?.is_muted);
+@@ -1691,15 +1761,18 @@ class QuickSettings extends PanelMenu.Button {
+         this._statusMore.visible = more > 0;
+         this._statusMore.text = more > 0 ? `+${more}` : '';
+         this._statusMore.accessible_name = more > 0 ? _('%d more indicators').format(more) : '';
++        this._rememberLastingSlots();
+         this._syncStatusControlWidth();
+     }
+ 
+     _syncStatusBattery() {
+         const slot = this._slots?.battery;
+         const toggle = this._system?._systemItem?.powerToggle;
+-        if (!slot?.percentage || !toggle)
++        if (!slot?.percentage)
++            return;
++        if (this._showLastingSlot('battery', Boolean(toggle?.visible)) || !toggle)
+             return;
+-        slot.visible = toggle.visible;
++        slot.opacity = 255;
+         slot.icon.icon_name = statusGlyph(toggle.gicon?.get_names()[0]) ?? 'lumaui-battery-medium-symbolic';
+         if (toggle.low)
+             slot.add_style_class_name('luma-status-low');
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 071491f..3d69ad8 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -976,6 +976,7 @@ export const Shelf = GObject.registerClass({
+             this._foldersLaterId = 0;
+             if (this._initialPresentationId) GLib.source_remove(this._initialPresentationId);
+             this._initialPresentationId = 0;
++            Main.layoutManager.disconnectObject(this);
+             this._arrange?.destroy();
+             this._arrange = null;
+             // At shutdown the layout manager destroys uiGroup's children, the
+@@ -1034,9 +1035,103 @@ export const Shelf = GObject.registerClass({
+             'child-added', () => this._queueDockWidth(),
+             'child-removed', () => this._queueDockWidth(), this);
+         this._sync();
++        this._initialSyncDone = true;
++        Main.layoutManager.connectObject('startup-complete', () => this._presentAtOnce(), this);
+         this._queueInitialPresentation();
+     }
+ 
++    // Whether a layout asked for now can wait for the one before the first
++    // frame: nobody sees the Shelf yet.
++    _layoutCanWait() {
++        return this._initialSyncDone && !this._initialLayoutReady && !this._settling &&
++            Main.layoutManager._startingUp && this._isDesktopSession();
++    }
++
++    // The Shelf is in the first frame of the desktop: everything in it is
++    // measured and placed in one go. Its width used to be measured when the
++    // main loop had nothing else to do, and shown once four looks in a row
++    // were the same, which took a second on a slow computer. Everything is
++    // measured in this session: other apps, monitors or scale than last time
++    // make no difference.
++    //
++    // The layout manager calls this while a thread reads the wallpaper and the
++    // main loop has nothing to do, so the first frame isn't later for it.
++    // What changes until then is made good in _presentAtOnce.
++    prepareFirstFrame() {
++        if (!this._initialLayoutReady && this._isDesktopSession() && Main.layoutManager.primaryMonitor)
++            this._settledLayout = this._settleLayout(true);
++    }
++
++    _presentAtOnce() {
++        if (this._initialLayoutReady || !this._isDesktopSession() ||
++            !Main.layoutManager.primaryMonitor)
++            return;
++        if (this._settledLayout && !this._syncWaits && !this._widthWaits)
++            this._present();
++        else if (this._settleLayout(!this._settledLayout || this._syncWaits))
++            this._present();
++    }
++
++    // Measures and places until nothing moves. Returns whether it came to that.
++    _settleLayout(sync) {
++        this._settling = true;
++        try {
++            this._syncWaits = this._widthWaits = false;
++            this._dash.finishRedisplay();
++            const expected = AppFavorites.getAppFavorites().getFavorites().length;
++            if (this._dash._box.get_children().length < expected) {
++                // _queueInitialPresentation waits for the rest.
++                this._sync();
++                this._queueDockWidth();
++                return false;
++            }
++            // Placing an island can change what the next one needs (the clock's
++            // rows, a dock that gives way): once more until nothing moves.
++            let key = null;
++            for (let pass = 0; pass < 5; pass++) {
++                this._finishLayout(sync && pass === 0);
++                const placed = this._layoutKey();
++                if (placed === key)
++                    return true;
++                key = placed;
++            }
++            console.log('[luma-shelf] the first layout did not settle at once');
++            return false;
++        } finally {
++            this._settling = false;
++        }
++    }
++
++    // Every layout that is queued, now.
++    _finishLayout(sync) {
++        for (const id of ['_syncAgainId', '_adoptLaterId', '_foldersLaterId']) {
++            if (this[id])
++                GLib.source_remove(this[id]);
++            sync ||= !!this[id];
++            this[id] = 0;
++        }
++        if (sync)
++            this._sync();
++        if (this._widthLaterId)
++            GLib.source_remove(this._widthLaterId);
++        this._widthLaterId = 0;
++        this._syncDockWidth();
++    }
++
++    _layoutKey() {
++        const sizes = [this._dockScroll, this._actionsScroll].map(a => [a.width, a.height]);
++        return JSON.stringify([sizes, this._thickness, this._groups.map(group =>
++            [group.x, group.y, group.width, group.height])]);
++    }
++
++    _present() {
++        if (this._initialPresentationId)
++            GLib.source_remove(this._initialPresentationId);
++        this._initialPresentationId = 0;
++        this._initialLayoutReady = true;
++        this.opacity = 255;
++    }
++
+     _queueInitialPresentation() {
+         // Wait for the real items and allocations before painting the Shelf.
+         // Only a presented Shelf can settle: Tablet and Mobile hide it, so the
+@@ -1812,6 +1907,10 @@ export const Shelf = GObject.registerClass({
+     // clutter_actor_remove_all_children. A nested request now waits for the
+     // running sync to finish and then runs once, on the next idle.
+     _sync() {
++        if (this._layoutCanWait()) {
++            this._syncWaits = true;
++            return;
++        }
+         if (this._syncing) {
+             this._syncAgain = true;
+             return;
+@@ -3419,6 +3518,10 @@ export const Shelf = GObject.registerClass({
+     _queueDockWidth() {
+         if (this._destroyed || this._widthLaterId)
+             return;
++        if (this._layoutCanWait()) {
++            this._widthWaits = true;
++            return;
++        }
+         this._widthLaterId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+             this._widthLaterId = 0;
+             this._syncDockWidth();
+-- 
+2.51.0
