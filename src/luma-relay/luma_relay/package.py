@@ -8,7 +8,7 @@ import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import identify
+from . import identify, msi
 from .errors import RelayError
 
 
@@ -93,7 +93,9 @@ def inspect_windows_package(path: Path, max_bytes: int) -> WindowsPackage:
         suffix = path.suffix.lower()
         if first.startswith(OLE_MAGIC) and suffix == ".msi":
             package_format = "msi"
-            what = identify.Program(kind="installer", name=identify.name_from_file(path))
+            name, version, maker = msi.describe(path)
+            what = identify.Program(kind="installer", name=name or identify.name_from_file(path), version=version,
+                                    publisher=maker)
             processor = "determined by Windows Installer"
             signed = False
         else:

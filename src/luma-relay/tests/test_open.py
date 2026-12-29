@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, engine, fonts, icons, identify, open as opening, package, prefix_registry, registry,
+from luma_relay import (base, engine, fonts, icons, identify, msi, open as opening, package, prefix_registry, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -279,6 +279,47 @@ class Reach(Files):
         arguments, _environment = sandbox.sandbox_command(self.folder / "capsule", ["x"], source=self.home / "s.exe")
         self.assertEqual([word for word in arguments if str(self.home) in word], [str(self.home / "s.exe")])
         self.assertEqual(arguments[arguments.index(str(self.home / "s.exe")) - 1], "--ro-bind")
+
+
+def msi_file(subject, author):
+    """The smallest .msi with a summary: header, table, directory, small table, small streams."""
+    texts = {3: subject.encode() + b"\0", 4: author.encode() + b"\0"}
+    body, index = b"", b""
+    for key, text in texts.items():
+        index += struct.pack("<II", key, 8 + 8 * len(texts) + len(body))
+        value = struct.pack("<II", 30, len(text)) + text
+        body += value + bytes(-len(value) % 4)
+    section = struct.pack("<II", 8 + len(index) + len(body), len(texts)) + index + body
+    stream = struct.pack("<HHI16sI16sI", 0xFFFE, 0, 2, bytes(16), 1, bytes(16), 48) + section
+    small = -(-len(stream) // 64)
+
+    def entry(name, kind, start, size):
+        raw = name.encode("utf-16-le") + b"\0\0"
+        return raw.ljust(64, b"\0") + struct.pack("<HBB", len(raw), kind, 1) + bytes(48) + struct.pack("<III", start, size, 0)
+    end, free = 0xFFFFFFFE, 0xFFFFFFFF
+    head = msi.MAGIC + bytes(16) + struct.pack("<HHHHH", 62, 3, 0xFFFE, 9, 6) + bytes(10)
+    head += struct.pack("<8I", 1, 1, 0, 4096, 2, 1, end, 0) + struct.pack("<109I", 0, *[free] * 108)
+    table = struct.pack("<128I", 0xFFFFFFFD, end, end, end, *[free] * 124)
+    folder = entry("Root Entry", 5, 3, small * 64) + entry(msi.SUMMARY, 2, 0, len(stream)) + bytes(256)
+    chain = struct.pack("<128I", *range(1, small), end, *[free] * (128 - small))
+    return head + table + folder + chain + stream.ljust(512, b"\0")
+
+
+class Msi(Files):
+    def test_name_version_and_maker(self):
+        for subject, expected in (("7-Zip (x64 edition) Package", ("7-Zip", "")), ("Tool release 0.85 installer", ("Tool", "0.85")),
+                                  ("Blank Project Template", ("7z2606", "")), ("Setup", ("7z2606", ""))):
+            found = package.inspect_windows_package(self.make("7z2606-x64.msi", msi_file(subject, "Ann (MSI installer)")), 1 << 20)
+            self.assertEqual(((found.name, found.version), found.publisher), (expected, "Ann"))
+            self.assertEqual(found.suggested_action, "install")
+
+    def test_a_damaged_one_never_raises(self):
+        whole = msi_file("Tool", "Ann")
+        for at in range(24, len(whole), 5):
+            broken = bytearray(whole)
+            broken[at:at + 4] = b"\xf0\xff\xff\x7f"
+            msi.describe(self.make("broken.msi", bytes(broken)))
+            msi.describe(self.make("short.msi", whole[:at]))
 
 
 def shortcut(target, arguments=""):
