@@ -1,5 +1,23 @@
 # Viola Linux changes
 
+## 2026-12-29
+
+- A command that fails in a running browser is one feature that did nothing: it
+  goes to the journal, the person is told when it was their own, and the windows
+  stay. A new window keeps the first frame that was captured before its tab had
+  an id.
+- On an x86 computer without a graphics driver that can hold frames, such as a
+  virtual machine without 3D, the host asks for shared memory, as on ARM.
+- A window over a still page, or minimised, no longer runs GTK's frame clock.
+  Host release native63; engines unchanged.
+
+## 2026-12-28
+
+- Synced tabs stay with the Luma account they were synced with. While another
+  account is signed in, tab sync is paused, the browser says so once, and the
+  person can start again with the new account. Host release native62; engines
+  unchanged.
+
 ## 2026-12-14
 
 - A frame from another site (a sign-in check, a payment field, a player, a

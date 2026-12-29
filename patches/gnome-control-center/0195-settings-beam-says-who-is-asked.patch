@@ -1,0 +1,1040 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 27 Dec 2026 18:00:00 +0000
+Subject: [PATCH] Settings: Beam says who is asked, and finds screens
+
+Compared with luma-nearbyd, which does the beaming:
+
+- With Nobody chosen in Nearby the switch couldn't be turned on, it went back
+  without a word. It says why now, and who can beam can be chosen first.
+- Turned off, what someone was beaming here went on. The page says who beams
+  here and that it goes on, and has a button that stops it.
+- "Everyone nearby can beam without asking" (Room mode) wasn't so: everyone but
+  the person's own devices is asked about, with it too. What it does is keep the
+  room code on a TV's home screen. The row says that on a TV, and elsewhere it's
+  there only to be turned off.
+- The room code is asked of the person's own devices as well; "never ask" was
+  wrong with it.
+- Everyone: anyone nearby can ask, saved or not. The page says so.
+- Your contacts: only devices saved with a code count, and there's no place to
+  save one yet. The page says that nobody is saved.
+- Everyone goes back after ten minutes on a phone and a laptop, and stays
+  elsewhere. The page says which.
+- Screens stayed empty unless the Shell's Beam panel was open, as nobody looked
+  for them. The page looks while it's shown. It said "Sound here" for each TV,
+  since none had been asked what it can do.
+- A long name in one word widened the page and the question before Forget on a
+  phone, and so did the room code at 360 px; the line under the title was cut.
+  "This Studio laptop as a screen" is "Studio laptop as a screen".
+---
+ shell/cc-luma-live-beam.c       | 330 ++++++++++++++++++++++++++++++++++++++--
+ shell/cc-luma-live.c            |   4 +-
+ shell/cc-luma-view-beam.c       | 115 ++++++++++++--
+ shell/luma-settings-devices.css |   3 +
+ shell/test-luma-live-beam.c     | 184 ++++++++++++++++++++--
+ 5 files changed, 590 insertions(+), 46 deletions(-)
+
+diff --git a/shell/cc-luma-live-beam.c b/shell/cc-luma-live-beam.c
+index 7abe1f7..e248794 100644
+--- a/shell/cc-luma-live-beam.c
++++ b/shell/cc-luma-live-beam.c
+@@ -2,11 +2,15 @@
+ /* Live Beam (ADR-060, docs/beam/api.md §5): Settings › Displays › Beam from luma-nearbyd.
+  *   org.projectluma.Beam1.Receiver  Enabled, Reach, RoomMode, RoomCodeRequired, RoomCode, Name
+  *   org.projectluma.Beam1           GetScreens, again on ScreensChanged
+- * published as beamOwned, beamOn, beamReach, beamRoom, beamCode, beamCodeText, beamName and
+- * CFBEAM { screens }. Silence notifications is org.projectluma.cast silence-notifications, the
++ *   org.projectluma.Beam1.Session   Role, State and Peer of what runs: who is beaming here
++ *   org.projectluma.Nearby1         ReachRevertsAt, GetTrusted (is anybody else's device saved)
++ * published as beamOwned, beamOn, beamReach, beamLeft, beamSaved, beamHere, beamRoom, beamCode, beamCodeText,
++ * beamName and CFBEAM { screens }. Silence notifications is org.projectluma.cast silence-notifications, the
+  * key the Shell already reads while a cast or beam runs.
+- * Writes: beamOn SetEnabled, beamReach SetReach, beamRoom SetRoomMode, beamCode
+- * SetRoomCodeRequired, beamNewCode NewRoomCode, beamPin SetScreenPreferences {pinned},
++ * The service knows only the screens it can see while someone looks for them: the open page renews
++ * beamLook, and what a new screen can do (its sound) is asked for once (ProbeScreen).
++ * Writes: beamOn SetEnabled (a running beam goes on), beamStop Stop for what others beam here, beamReach SetReach,
++ * beamRoom SetRoomMode, beamCode SetRoomCodeRequired, beamNewCode NewRoomCode, beamPin SetScreenPreferences {pinned},
+  * beamForget ForgetScreen. Without Beam1 on the bus beamOwned is false and Displays offers
+  * the Cast page (gcc 0016) instead. */
+ #include "cc-luma-live-gsettings.h"
+@@ -18,6 +22,11 @@
+ #define BEAM_PATH "/org/projectluma/Beam1"
+ #define BEAM_IFACE "org.projectluma.Beam1"
+ #define RECEIVER_IFACE "org.projectluma.Beam1.Receiver"
++#define SESSION_IFACE "org.projectluma.Beam1.Session"
++#define NEARBY_BUS "org.projectluma.Nearby1"
++#define NEARBY_PATH "/org/projectluma/Nearby1"
++#define PROPERTIES_IFACE "org.freedesktop.DBus.Properties"
++#define LOOK_SECONDS 12  /* the page renews every 5 */
+ 
+ static const char * const pages[] = { "display-beam", NULL };
+ 
+@@ -29,10 +38,14 @@ typedef struct {
+   CcLumaFixture *model;
+   GCancellable *cancel;
+   GDBusConnection *bus;
+-  GDBusProxy *receiver;
++  GDBusProxy *receiver, *nearby;
+   CcLumaGsTable *table;
+-  guint watch, screens_signal;
+-  gboolean ready, owned;
++  GHashTable *probed;  /* screen id → "yes" once the service has answered, "" while it is asked */
++  GPtrArray *here;  /* the sessions others beam here with, and the device behind the newest */
++  char *who;
++  guint watch, screens_signal, sessions_signal, look, tick, asked;
++  guint screens_round, round;  /* the newest question about the screens, and about who beams here: an older answer may come later */
++  gboolean ready, owned, stopping;
+ } Beam;
+ 
+ static void
+@@ -43,6 +56,22 @@ mark_ready (Beam *s)
+   cc_luma_live_ready (s->model, ADAPTER);
+ }
+ 
++/* "9:41" while Everyone is counting down to the choice before it; "" where it stays. */
++static gboolean
++publish_left (gpointer data)
++{
++  Beam *s = data;
++  g_autoptr (GVariant) at = s->nearby ? g_dbus_proxy_get_cached_property (s->nearby, "ReachRevertsAt") : NULL;
++  gint64 left = at && g_variant_is_of_type (at, G_VARIANT_TYPE_INT64) && g_variant_get_int64 (at) ?
++                g_variant_get_int64 (at) - g_get_real_time () / G_USEC_PER_SEC : 0;
++  g_autofree char *text = left > 0 ? g_strdup_printf ("%d:%02d", (int) (left / 60), (int) (left % 60)) : g_strdup ("");
++  cc_luma_fixture_publish_string (s->model, "beamLeft", text);
++  if (left > 0 && !s->tick) s->tick = g_timeout_add_seconds (1, publish_left, s);
++  if (left > 0) return G_SOURCE_CONTINUE;
++  s->tick = 0;
++  return G_SOURCE_REMOVE;
++}
++
+ static void
+ publish_receiver (Beam *s)
+ {
+@@ -66,9 +95,50 @@ publish_receiver (Beam *s)
+     }
+ }
+ 
++static void read_screens (Beam *s);
++
++typedef struct { Beam *s; guint round; char *id; } Ask;
++
++static void
++probed (GObject *source, GAsyncResult *result, gpointer data)
++{
++  Ask *p = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) && !reply) g_hash_table_remove (p->s->probed, p->id);
++  if (reply && g_hash_table_contains (p->s->probed, p->id))
++    {
++      g_hash_table_insert (p->s->probed, g_strdup (p->id), "yes");
++      read_screens (p->s);
++    }
++  g_free (p->id);
++  g_free (p);
++}
++
++/* Until a screen has been asked what it can do, the service says it takes no sound. */
++static void
++ask_screens (Beam *s, JsonArray *screens)
++{
++  for (guint i = 0; i < json_array_get_length (screens); i++)
++    {
++      JsonObject *screen = json_array_get_object_element (screens, i);
++      const char *id = json_object_get_string_member_with_default (screen, "id", "");
++      const char *known = g_hash_table_lookup (s->probed, id);
++      json_object_set_boolean_member (screen, "asked", known && *known);
++      if (known || !s->look || !json_object_get_boolean_member_with_default (screen, "available", FALSE)) continue;
++      g_hash_table_insert (s->probed, g_strdup (id), "");
++      Ask *p = g_new0 (Ask, 1);
++      p->s = s;
++      p->id = g_strdup (id);
++      g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, BEAM_IFACE, "ProbeScreen", g_variant_new ("(sb)", id, FALSE), NULL,
++                              G_DBUS_CALL_FLAGS_NO_AUTO_START, 20000, s->cancel, probed, p);
++    }
++}
++
+ static void
+ publish_screens (Beam *s, JsonNode *screens)
+ {
++  if (screens && JSON_NODE_HOLDS_ARRAY (screens)) ask_screens (s, json_node_get_array (screens));
+   g_autoptr (JsonObject) beam = json_object_new ();
+   json_object_set_member (beam, "screens", screens ? screens : json_node_init_array (json_node_alloc (), json_array_new ()));
+   g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), beam);
+@@ -80,8 +150,9 @@ got_screens (GObject *source, GAsyncResult *result, gpointer data)
+ {
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+-  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+-  Beam *s = data;
++  g_autofree Ask *ask = data;
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || ask->round != ask->s->screens_round) return;
++  Beam *s = ask->s;
+   JsonNode *screens = NULL;
+   if (reply)
+     {
+@@ -94,15 +165,157 @@ got_screens (GObject *source, GAsyncResult *result, gpointer data)
+ static void
+ read_screens (Beam *s)
+ {
++  Ask *ask = g_new0 (Ask, 1);
++  ask->s = s;
++  ask->round = ++s->screens_round;
+   g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, BEAM_IFACE, "GetScreens", NULL,
+-                          G_VARIANT_TYPE ("(aa{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_screens, s);
++                          G_VARIANT_TYPE ("(aa{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_screens, ask);
+ }
+ 
+ static void
+ screens_changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *signal,
+                  GVariant *parameters, gpointer data)
+ {
+-  read_screens (data);
++  Beam *s = data;
++  /* A screen that went away is asked again when it's back: the service has forgotten what it can do. */
++  g_autoptr (GVariant) removed = g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(aa{sv}as)")) ? g_variant_get_child_value (parameters, 1) : NULL;
++  for (gsize i = 0; removed && i < g_variant_n_children (removed); i++)
++    {
++      const char *id;
++      g_variant_get_child (removed, i, "&s", &id);
++      g_hash_table_remove (s->probed, id);
++    }
++  read_screens (s);
++}
++
++static void
++got_saved (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Beam *s = data;
++  gboolean saved = FALSE;
++  g_autoptr (GVariant) list = reply ? g_variant_get_child_value (reply, 0) : NULL;
++  for (gsize i = 0; list && i < g_variant_n_children (list); i++)
++    {
++      g_autoptr (GVariant) device = g_variant_get_child_value (list, i);
++      const char *trust = "";
++      g_variant_lookup (device, "trust", "&s", &trust);
++      saved |= g_str_equal (trust, "contact") || g_str_equal (trust, "known");
++    }
++  cc_luma_fixture_publish_boolean (s->model, "beamSaved", saved);
++}
++
++static void
++read_saved (Beam *s)
++{
++  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, NEARBY_BUS, "GetTrusted", NULL, G_VARIANT_TYPE ("(aa{sv})"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_saved, s);
++}
++
++/* Who beams here. A session tells its own role, state and peer; it's kept for a while after its end. */
++
++static void
++got_session (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autofree Ask *ask = data;
++  g_autofree char *path = ask->id;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || ask->round != ask->s->round) return;
++  Beam *s = ask->s;
++  g_autoptr (GVariant) all = reply ? g_variant_get_child_value (reply, 0) : NULL, peer = NULL;
++  const char *role = "", *state = "", *name = "";
++  if (all) g_variant_lookup (all, "Role", "&s", &role);
++  if (all) g_variant_lookup (all, "State", "&s", &state);
++  if (g_str_equal (role, "receiver") && !g_str_equal (state, "ended"))
++    {
++      if (g_variant_lookup (all, "Peer", "@a{sv}", &peer)) g_variant_lookup (peer, "name", "&s", &name);
++      g_free (s->who);
++      s->who = g_strdup (*name ? name : _("Unnamed device"));
++      g_ptr_array_add (s->here, g_steal_pointer (&path));
++    }
++  if (--s->asked == 0) cc_luma_fixture_publish_string (s->model, "beamHere", s->here->len ? s->who : "");
++}
++
++static void
++got_sessions (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  g_autofree Ask *first = data;
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || first->round != first->s->round) return;
++  Beam *s = first->s;
++  g_autoptr (GVariant) sessions = NULL;
++  if (reply) g_variant_get (reply, "(v)", &sessions);
++  g_ptr_array_set_size (s->here, 0);
++  gsize n = sessions && g_variant_is_of_type (sessions, G_VARIANT_TYPE_OBJECT_PATH_ARRAY) ? g_variant_n_children (sessions) : 0;
++  s->asked = n;
++  if (!n) cc_luma_fixture_publish_string (s->model, "beamHere", "");
++  for (gsize i = 0; i < n; i++)
++    {
++      Ask *ask = g_new0 (Ask, 1);
++      ask->s = s;
++      ask->round = s->round;
++      g_variant_get_child (sessions, i, "o", &ask->id);
++      g_dbus_connection_call (s->bus, BEAM_BUS, ask->id, PROPERTIES_IFACE, "GetAll", g_variant_new ("(s)", SESSION_IFACE),
++                              G_VARIANT_TYPE ("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_session, ask);
++    }
++}
++
++static void
++read_sessions (Beam *s)
++{
++  Ask *ask = g_new0 (Ask, 1);
++  ask->s = s;
++  ask->round = ++s->round;
++  g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, PROPERTIES_IFACE, "Get", g_variant_new ("(ss)", BEAM_IFACE, "Sessions"),
++                          G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, got_sessions, ask);
++}
++
++static void
++sessions_changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *signal,
++                  GVariant *parameters, gpointer data)
++{
++  Beam *s = data;
++  const char *of = "";
++  if (g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(sa{sv}as)"))) g_variant_get_child (parameters, 0, "&s", &of);
++  if (s->owned && (g_str_equal (of, BEAM_IFACE) || g_str_equal (of, SESSION_IFACE))) read_sessions (s);
++}
++
++static void
++stopped (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Beam *s = data;
++  if (!reply)
++    {
++      g_dbus_error_strip_remote_error (error);
++      cc_luma_fixture_report_write_error (s->model, error);
++    }
++  read_sessions (s);
++}
++
++static void
++nearby_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated, gpointer data)
++{
++  publish_left (data);
++}
++
++static void
++got_nearby (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusProxy *proxy = g_dbus_proxy_new_finish (result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Beam *s = data;
++  g_clear_object (&s->nearby);
++  s->nearby = proxy;
++  if (proxy) g_signal_connect (proxy, "g-properties-changed", G_CALLBACK (nearby_changed), s);
++  publish_left (s);
+ }
+ 
+ static void
+@@ -133,6 +346,10 @@ appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer da
+   s->owned = TRUE;
+   g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, BEAM_BUS, BEAM_PATH, RECEIVER_IFACE,
+                     s->cancel, got_receiver, s);
++  g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, NULL, NEARBY_BUS, NEARBY_PATH, NEARBY_BUS,
++                    s->cancel, got_nearby, s);
++  read_saved (s);
++  read_sessions (s);
+   read_screens (s);
+ }
+ 
+@@ -142,6 +359,15 @@ vanished (GDBusConnection *bus, const char *name, gpointer data)
+   Beam *s = data;
+   s->owned = FALSE;
+   g_clear_object (&s->receiver);
++  g_clear_object (&s->nearby);
++  g_clear_handle_id (&s->look, g_source_remove);
++  g_clear_handle_id (&s->tick, g_source_remove);
++  g_hash_table_remove_all (s->probed);
++  publish_left (s);
++  s->round++;
++  s->screens_round++;
++  g_ptr_array_set_size (s->here, 0);
++  cc_luma_fixture_publish_string (s->model, "beamHere", "");
+   cc_luma_fixture_publish_boolean (s->model, "beamOwned", FALSE);
+   publish_receiver (s);
+   publish_screens (s, NULL);
+@@ -157,12 +383,50 @@ call_done (GObject *source, GAsyncResult *result, gpointer data)
+   Beam *s = data;
+   if (!reply)
+     {
++      g_autofree char *remote = g_dbus_error_get_remote_error (error);
+       g_dbus_error_strip_remote_error (error);
++      if (g_strcmp0 (remote, "org.projectluma.Beam1.Error.NotFound") == 0)
++        {
++          g_free (error->message);
++          error->message = g_strdup (_("That screen isn’t nearby any more"));
++        }
+       cc_luma_fixture_report_write_error (s->model, error);
+     }
+   read_screens (s);
+ }
+ 
++static void
++look_for_screens (Beam *s, gboolean on)
++{
++  g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, BEAM_IFACE, on ? "StartDiscovery" : "StopDiscovery",
++                          on ? g_variant_new ("(a{sv})", NULL) : NULL, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, NULL, NULL, NULL);
++}
++
++static void
++look_ended (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Beam *s = data;
++  s->stopping = FALSE;
++  if (!s->look || !s->owned) return;
++  look_for_screens (s, TRUE);
++  read_screens (s);
++}
++
++static gboolean
++look_over (gpointer data)
++{
++  Beam *s = data;
++  s->look = 0;
++  s->stopping = TRUE;
++  g_hash_table_remove_all (s->probed);
++  g_dbus_connection_call (s->bus, BEAM_BUS, BEAM_PATH, BEAM_IFACE, "StopDiscovery", NULL, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          10000, s->cancel, look_ended, s);
++  return G_SOURCE_REMOVE;
++}
++
+ static gboolean
+ value_bool (JsonNode *value, gboolean *out)
+ {
+@@ -185,6 +449,26 @@ beam_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   GVariant *args = NULL;
+   gboolean on;
+   if (cc_luma_gs_table_covers (s->table, key)) return cc_luma_gs_table_write (s->table, key, value, error);
++  if (g_str_equal (key, "beamLook"))
++    {
++      if (!s->owned) return FALSE;
++      gboolean first = !s->look;
++      if (s->look) g_source_remove (s->look);
++      s->look = g_timeout_add_seconds (LOOK_SECONDS, look_over, s);
++      if (first && !s->stopping)  /* sent right behind the stop, the service may take the start first: look_ended starts */
++        {
++          look_for_screens (s, TRUE);
++          read_screens (s);  /* those the service knows already are asked now, too */
++        }
++      return TRUE;
++    }
++  if (g_str_equal (key, "beamStop"))
++    {
++      for (guint i = 0; i < s->here->len; i++)
++        g_dbus_connection_call (s->bus, BEAM_BUS, s->here->pdata[i], SESSION_IFACE, "Stop", NULL, NULL,
++                                G_DBUS_CALL_FLAGS_NO_AUTO_START, 10000, s->cancel, stopped, s);
++      return s->here->len > 0;
++    }
+   if (g_str_equal (key, "beamOn") && value_bool (value, &on)) { method = "SetEnabled"; args = g_variant_new ("(b)", on); }
+   else if (g_str_equal (key, "beamRoom") && value_bool (value, &on)) { method = "SetRoomMode"; args = g_variant_new ("(b)", on); }
+   else if (g_str_equal (key, "beamCode") && value_bool (value, &on)) { method = "SetRoomCodeRequired"; args = g_variant_new ("(b)", on); }
+@@ -193,7 +477,7 @@ beam_write (gpointer state, const char *key, JsonNode *value, GError **error)
+     { method = "SetReach"; args = g_variant_new ("(s)", text); }
+   else if (g_str_equal (key, "beamNewCode")) { method = "NewRoomCode"; args = NULL; }
+   else if (g_str_equal (key, "beamForget") && (text = value_string (value)))
+-    { iface = BEAM_IFACE; method = "ForgetScreen"; args = g_variant_new ("(s)", text); }
++    { iface = BEAM_IFACE; method = "ForgetScreen"; args = g_variant_new ("(s)", text); g_hash_table_remove (s->probed, text); }
+   else if (g_str_equal (key, "beamPin") && value && JSON_NODE_HOLDS_OBJECT (value))
+     {
+       JsonObject *o = json_node_get_object (value);
+@@ -224,18 +508,25 @@ beam_start (CcLumaFixture *model)
+   Beam *s = g_new0 (Beam, 1);
+   s->model = model;
+   s->cancel = g_cancellable_new ();
++  s->probed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  s->here = g_ptr_array_new_with_free_func (g_free);
+   s->table = cc_luma_gs_table_new (model, beam_rows, G_N_ELEMENTS (beam_rows));
+   cc_luma_fixture_publish_boolean (model, "beamSilenceOwned", cc_luma_gs_table_covers (s->table, "beamSilence"));
+   cc_luma_gs_table_verify (s->table, (const char * const[]) { "beamSilence", NULL });
+   cc_luma_fixture_publish_boolean (model, "beamOwned", FALSE);
+   publish_receiver (s);
+   publish_screens (s, NULL);
+-  for (guint i = 0; i < 7; i++)
+-    cc_luma_fixture_own_key (model, (const char * const[]) { "beamOn", "beamReach", "beamRoom", "beamCode", "beamNewCode", "beamPin", "beamForget" }[i]);
++  publish_left (s);
++  cc_luma_fixture_publish_boolean (model, "beamSaved", FALSE);
++  cc_luma_fixture_publish_string (model, "beamHere", "");
++  for (guint i = 0; i < 9; i++)
++    cc_luma_fixture_own_key (model, (const char * const[]) { "beamOn", "beamReach", "beamRoom", "beamCode", "beamNewCode", "beamPin", "beamForget", "beamLook", "beamStop" }[i]);
+   s->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+   if (!s->bus) { mark_ready (s); return s; }
+   s->screens_signal = g_dbus_connection_signal_subscribe (s->bus, BEAM_BUS, BEAM_IFACE, "ScreensChanged", BEAM_PATH, NULL,
+                                                           G_DBUS_SIGNAL_FLAGS_NONE, screens_changed, s, NULL);
++  s->sessions_signal = g_dbus_connection_signal_subscribe (s->bus, BEAM_BUS, PROPERTIES_IFACE, "PropertiesChanged", NULL, NULL,
++                                                           G_DBUS_SIGNAL_FLAGS_NONE, sessions_changed, s, NULL);
+   s->watch = g_bus_watch_name_on_connection (s->bus, BEAM_BUS, G_BUS_NAME_WATCHER_FLAGS_NONE, appeared, vanished, s, NULL);
+   return s;
+ }
+@@ -247,7 +538,18 @@ beam_stop (gpointer state)
+   g_cancellable_cancel (s->cancel);
+   if (s->watch) g_bus_unwatch_name (s->watch);
+   if (s->screens_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->screens_signal);
++  if (s->sessions_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->sessions_signal);
+   g_clear_object (&s->receiver);
++  g_clear_object (&s->nearby);
++  g_clear_handle_id (&s->tick, g_source_remove);
++  if (s->look)
++    {
++      g_clear_handle_id (&s->look, g_source_remove);
++      look_for_screens (s, FALSE);
++    }
++  g_hash_table_unref (s->probed);
++  g_ptr_array_unref (s->here);
++  g_free (s->who);
+   g_clear_object (&s->bus);
+   g_clear_object (&s->cancel);
+   g_clear_pointer (&s->table, cc_luma_gs_table_free);
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index 0e80565..cab65c8 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -245,8 +245,8 @@ cc_luma_live_model_new (GError **error)
+   /* Beam and Nearby (luma-nearbyd): every row against a stand-in Beam1/Nearby1 on a private bus
+    * (test-luma-live-beam, test-luma-live-nearby: switch or choice → the call → the property read
+    * back); the VM run against luma-nearbyd itself is still owed. */
+-  for (guint i = 0; i < 12; i++)
+-    cc_luma_fixture_verify_key (model, (const char * const[]) { "beamOn", "beamReach", "beamRoom", "beamCode", "beamNewCode",
++  for (guint i = 0; i < 13; i++)
++    cc_luma_fixture_verify_key (model, (const char * const[]) { "beamLook", "beamOn", "beamReach", "beamRoom", "beamCode", "beamNewCode",
+       "beamPin", "beamForget", "nearbyReach", "nearbyAsk", "nearbyForget", "nearbyUnblock", "nearbyShowCode" }[i]);
+   /* Join and mirror with two displays: Mirror then Revert Settings goes back
+    * (VM run 20260930T230328-dp13-heads2-mirror), Mirror kept and kept on
+diff --git a/shell/cc-luma-view-beam.c b/shell/cc-luma-view-beam.c
+index 58f99fe..7dfe991 100644
+--- a/shell/cc-luma-view-beam.c
++++ b/shell/cc-luma-view-beam.c
+@@ -7,6 +7,39 @@
+ 
+ #include <glib/gi18n.h>
+ 
++/* Screens are found only while someone looks for them: the page does, as long as it's open and shown. */
++static gboolean look (gpointer data)
++{
++  GtkWidget *card = data;
++  GtkRoot *root = gtk_widget_get_root (card);
++  GdkSurface *surface = GTK_IS_NATIVE (root) ? gtk_native_get_surface (GTK_NATIVE (root)) : NULL;
++  View *v = g_object_get_data (G_OBJECT (card), "bm-view");
++  if (gtk_widget_get_mapped (card) && GDK_IS_TOPLEVEL (surface) &&
++      !(gdk_toplevel_get_state (GDK_TOPLEVEL (surface)) & (GDK_TOPLEVEL_STATE_MINIMIZED | GDK_TOPLEVEL_STATE_SUSPENDED)))
++    {
++      g_autoptr (JsonNode) on = json_node_init_boolean (json_node_alloc (), TRUE);
++      cc_luma_fixture_write (v->model, "beamLook", on, NULL);
++    }
++  return G_SOURCE_CONTINUE;
++}
++
++static void look_first (GtkWidget *card, gpointer data)
++{
++  look (card);
++}
++
++static void look_stop (gpointer id)
++{
++  g_source_remove (GPOINTER_TO_UINT (id));
++}
++
++static void keep_looking (View *v, GtkWidget *card)
++{
++  g_object_set_data (G_OBJECT (card), "bm-view", v);
++  g_object_set_data_full (G_OBJECT (card), "bm-look", GUINT_TO_POINTER (g_timeout_add_seconds (5, look, card)), look_stop);
++  g_signal_connect (card, "map", G_CALLBACK (look_first), NULL);
++}
++
+ gboolean cc_luma_view_beam_page (const char *page)
+ {
+   return g_strcmp0 (page, "display-beam") == 0;
+@@ -41,6 +74,14 @@ static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, G
+   if (v) act (v, "beamForget", json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (dialog), "cf-screen")));
+ }
+ 
++/* A name is whatever its owner typed: one long word breaks rather than widen a phone's page. */
++static void break_words (GtkWidget *w, const char *text)
++{
++  if (GTK_IS_LABEL (w) && g_str_equal (gtk_label_get_text (GTK_LABEL (w)), text))
++    gtk_label_set_wrap_mode (GTK_LABEL (w), PANGO_WRAP_WORD_CHAR);
++  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c)) break_words (c, text);
++}
++
+ static void forget_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+@@ -48,6 +89,7 @@ static void forget_clicked (GtkButton *button, GtkWidget *root)
+   g_autofree char *title = g_strdup_printf (C_("Screen", "Forget %s?"), (char *) g_object_get_data (G_OBJECT (button), "cf-name"));
+   LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title,
+     _("It stays in the list while it’s nearby, without its choices."), _("Forget"), "trash-2", NULL);
++  break_words (GTK_WIDGET (dialog), title);
+   g_object_set_data_full (G_OBJECT (dialog), "cf-screen", g_strdup (g_object_get_data (G_OBJECT (button), "cf-screen")), g_free);
+   g_signal_connect_object (dialog, "confirmed", G_CALLBACK (forget_confirmed), v->root, 0);
+ }
+@@ -79,9 +121,15 @@ static char *screen_line (JsonObject *s)
+     if (g_str_equal (mode, modes[i])) label = modes[i + 1];
+   const char *sound = !json_object_get_boolean_member_with_default (s, "audio", FALSE) ? _("Sound here")
+                     : g_str_equal (kind, "tv") ? _("Sound on the TV") : _("Sound on the screen");
++  if (label && !json_object_get_boolean_member_with_default (s, "asked", TRUE)) return g_strdup (label);
+   return label ? g_strdup_printf ("%s · %s", label, sound) : g_strdup (sound);
+ }
+ 
++static void stop_here (GtkButton *button, View *v)
++{
++  act (v, "beamStop", json_node_init_boolean (json_node_alloc (), TRUE));
++}
++
+ static GtkWidget *code_wells (const char *code)
+ {
+   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+@@ -108,25 +156,55 @@ static void beam_page (View *v)
+   JsonArray *screens = beam && json_object_has_member (beam, "screens") ? json_object_get_array_member (beam, "screens") : NULL;
+   const char *name = cc_luma_view_text (v, "beamName");
+   gboolean on = cc_luma_view_flag (v, "beamOn");
+-  cf_header (v, _("Beam"), _("Put your screen, a window or what’s playing on another screen"), NULL);
++  gboolean live = cc_luma_fixture_is_live (v->model), code = cc_luma_view_flag (v, "beamCode");
++  const char *who_reach = cc_luma_view_text (v, "beamReach"), *left = cc_luma_view_text (v, "beamLeft");
++  cf_header (v, _("Beam"), v->phone ? _("Put your screen on another screen") : _("Put your screen, a window or what’s playing on another screen"), NULL);
+ 
+   /* whole sentences: "this phone" and a name take different words around them in some languages */
+   g_autofree char *heading = v->phone ? g_strdup (_("This phone as a screen")) : *name ?
+-    g_strdup_printf (_("This %s as a screen"), name) :
++    g_strdup_printf (_("%s as a screen"), name) :
+     g_strdup (_("This computer as a screen"));
+   GtkBox *card = cf_group (v, heading, NULL);
+-  cf_sw (v, card, "beamOn", _("Let others beam here"), NULL, cf_lead_icon ("cast"));
+-  GtkWidget *who = cf_row (card, cf_lead_icon ("users"), _("Who can beam"), _("Your own devices never ask"), NULL, FALSE);
+-  gtk_widget_set_sensitive (who, on);
+-  const char * const reach[] = { "my-devices", _("Your devices"), "contacts", _("Your contacts"), "everyone", _("Everyone"), NULL };
+-  for (guint i = 0; reach[i]; i += 2)
++  /* Nobody, chosen in Nearby, keeps Beam off whatever this switch says; who can beam is chosen below. */
++  gboolean nobody = live && g_str_equal (who_reach, "nobody"), choose = on || nobody;
++  const char *here = cc_luma_view_text (v, "beamHere");
++  GtkWidget *others = cf_sw (v, card, "beamOn", _("Let others beam here"),
++                             nobody ? _("Nobody was chosen in Nearby. Choose who can beam first.") : NULL, cf_lead_icon ("cast"));
++  gtk_widget_add_css_class (others, "bm-why");
++  gtk_widget_set_sensitive (others, !nobody);
++  if (*here)
++    {
++      g_autofree char *line = g_strdup_printf (_("%s is beaming here"), here);
++      GtkWidget *stop = cf_button (_("Stop"), "fill", TRUE);
++      gtk_widget_set_name (stop, "cf-beamStop");
++      cc_luma_view_bind_command (v, stop, G_CALLBACK (stop_here));
++      break_words (cf_row (card, NULL, line, on ? NULL : _("It goes on until you stop it"), stop, FALSE), line);
++    }
++  GtkWidget *who = cf_row (card, cf_lead_icon ("users"), _("Who can beam"),
++                           code ? _("Your own devices only need the code. All others also wait for your OK.") :
++                                  _("Your own devices never ask. All others wait for your OK."), NULL, FALSE);
++  gtk_widget_set_sensitive (who, choose);
++  /* Everyone goes back by itself on a phone and a laptop; elsewhere it stays. The service says which once it's chosen. */
++  g_autofree char *counting = *left ? g_strdup_printf (_("%s left · then it goes back"), left) : NULL;
++  const char * const reach[] = {
++    "my-devices", _("Your devices"), NULL,
++    "contacts", _("Your contacts"), !live ? NULL : cc_luma_view_flag (v, "beamSaved") ? _("Only their devices you saved, and your own") :
++                                    _("You haven’t saved any of their devices, so only your own can"),
++    "everyone", _("Everyone"), !live ? NULL : counting ? counting : on && g_str_equal (who_reach, "everyone") ?
++                                 _("Anyone nearby can ask, until you choose something else") : _("Anyone nearby can ask, saved or not"),
++    NULL };
++  for (guint i = 0; reach[i]; i += 3)
+     {
+-      GtkWidget *row = cf_rd (v, card, "beamReach", reach[i], reach[i + 1], NULL);
++      GtkWidget *row = cf_rd (v, card, "beamReach", reach[i], reach[i + 1], reach[i + 2]);
+       gtk_widget_add_css_class (row, "bm-radio");
+-      gtk_widget_set_sensitive (row, on);
++      gtk_widget_set_sensitive (row, choose);
+     }
+-  gtk_widget_set_sensitive (cf_sw (v, card, "beamRoom", _("Room mode"), _("Everyone nearby can beam without asking"), cf_lead_icon ("tv")), on);
+-  gtk_widget_set_sensitive (cf_sw (v, card, "beamCode", _("Room code"), _("Ask for a 4-digit code"), cf_lead_icon ("lock")), on);
++  /* Room mode is meant to let everyone in without asking, but luma-nearbyd still asks. What it does is keep the
++   * room code on a TV's home screen, so it's there on a TV, and elsewhere only to turn it off. */
++  gboolean tv = luma_ui_tv_posture (), room = cc_luma_view_flag (v, "beamRoom");
++  if (!live)
++    gtk_widget_set_sensitive (cf_sw (v, card, "beamRoom", _("Room mode"), _("Everyone nearby can beam without asking"), cf_lead_icon ("tv")), on);
++  gtk_widget_set_sensitive (cf_sw (v, card, "beamCode", _("Room code"), _("Every device needs a 4-digit code, your own too"), cf_lead_icon ("lock")), on);
+   if (on && cc_luma_view_flag (v, "beamCode") && *cc_luma_view_text (v, "beamCodeText"))
+     {
+       GtkWidget *button = luma_text_button_new (_("New code"), "refresh-cw", "fill");
+@@ -136,19 +214,27 @@ static void beam_page (View *v)
+       cc_luma_view_bind_command (v, button, G_CALLBACK (new_code));
+       GtkWidget *row = cf_row (card, NULL, NULL, NULL, button, FALSE);
+       gtk_widget_add_css_class (row, "bm-coderow");
++      if (v->phone) gtk_widget_add_css_class (row, "bm-tight");
+       GtkWidget *words = gtk_widget_get_first_child (row);  /* the empty words column: the wells take its place */
+       if (words) gtk_widget_set_visible (words, FALSE);
+       gtk_widget_insert_after (code_wells (cc_luma_view_text (v, "beamCodeText")), row, NULL);
+     }
++  if (live && (tv || room))
++    gtk_widget_set_sensitive (cf_sw (v, card, "beamRoom", _("Room mode"), tv ? _("Shows the room code on this TV while nobody beams") :
++                                     _("Only of use on a TV. Others still wait for your OK."), cf_lead_icon ("tv")), on && (code || room));
+ 
+-  if (screens && json_array_get_length (screens))
++  if (live || (screens && json_array_get_length (screens)))
+     {
+       card = cf_group (v, _("Screens"), NULL);
+-      for (guint i = 0; i < json_array_get_length (screens); i++)
++      if (live) keep_looking (v, GTK_WIDGET (card));
++      if (!screens || !json_array_get_length (screens))
++        cf_row (card, NULL, _("No screens nearby yet"), _("Turn the screen on and connect it to the same network"), NULL, FALSE);
++      for (guint i = 0; screens && i < json_array_get_length (screens); i++)
+         {
+           JsonObject *s = json_array_get_object_element (screens, i);
+           const char *id = json_object_get_string_member_with_default (s, "id", "");
+           const char *screen = json_object_get_string_member_with_default (s, "name", "");
++          if (!*screen) screen = _("Unnamed device");
+           gboolean pinned = json_object_get_boolean_member_with_default (s, "pinned", FALSE);
+           g_autofree char *line = screen_line (s);
+           GtkWidget *controls = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+@@ -167,7 +253,8 @@ static void beam_page (View *v)
+           g_signal_connect_object (forget, "clicked", G_CALLBACK (forget_clicked), v->root, 0);
+           gtk_box_append (GTK_BOX (controls), pin);
+           gtk_box_append (GTK_BOX (controls), forget);
+-          cf_row (card, cf_lead_icon (screen_icon (json_object_get_string_member_with_default (s, "kind", NULL))), screen, line, controls, FALSE);
++          GtkWidget *row = cf_row (card, cf_lead_icon (screen_icon (json_object_get_string_member_with_default (s, "kind", NULL))), screen, line, controls, FALSE);
++          break_words (row, screen);
+         }
+     }
+ 
+diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
+index 6cd5e04..54cfaf7 100644
+--- a/shell/luma-settings-devices.css
++++ b/shell/luma-settings-devices.css
+@@ -125,6 +125,9 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
+ .bm-code label.cs-well { min-width: 34px; margin-right: 6px; padding: 7px 0; border-radius: 10px; font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 600; line-height: 20px;
+   background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
+ .bm-code label.cs-well:last-child { margin-right: 0; }
++.bm-tight .bm-code label.cs-well:not(:last-child) { margin-right: 3px; } /* 360 px: the code and New code in one row */
++.cf-row.bm-why:disabled .cf-t { opacity: 1; } /* the switch that can't be turned on: the line that says why stays readable */
++.cf-row.bm-why:disabled .cf-title { opacity: .5; }
+ button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
+ button.bm-pin image { -gtk-icon-size: 16px; }
+ button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
+diff --git a/shell/test-luma-live-beam.c b/shell/test-luma-live-beam.c
+index 0836ecc..bb65a48 100644
+--- a/shell/test-luma-live-beam.c
++++ b/shell/test-luma-live-beam.c
+@@ -2,9 +2,12 @@
+ /* Settings › Displays › Beam (0121) against a stand-in luma-nearbyd (org.projectluma.Beam1 and
+  * Beam1.Receiver) on a private bus. Each row is used as a person would (the switch or choice
+  * clicked) and must reach the service as its call, change the property there, and come back
+- * into the page: Let others beam here (SetEnabled), Who can beam (SetReach), Room mode
+- * (SetRoomMode), Room code (SetRoomCodeRequired), New code (NewRoomCode), a screen's pin
+- * (SetScreenPreferences {pinned}) and Forget… after its confirm (ForgetScreen). */
++ * into the page: Let others beam here (SetEnabled; what someone beams here goes on, and the page
++ * says so and stops it, but not what this device beams), Who can beam (SetReach; after Nobody it
++ * comes before the switch), Room mode where
++ * it's on (SetRoomMode), Room code (SetRoomCodeRequired), New code (NewRoomCode), a screen's pin
++ * (SetScreenPreferences {pinned}) and Forget… after its confirm (ForgetScreen). The open page looks
++ * for screens, and a screen's sound is named once the service has asked it. */
+ #include "cc-luma-live.h"
+ #include "cc-luma-view.h"
+ #include <gio/gio.h>
+@@ -22,6 +25,9 @@ void cc_luma_live_ready (CcLumaFixture *model, const char *adapter) { ready |= g
+ 
+ static const char xml[] =
+   "<node><interface name='org.projectluma.Beam1'>"
++  "<property name='Sessions' type='ao' access='read'/>"
++  "<method name='StartDiscovery'><arg type='a{sv}' direction='in'/></method><method name='StopDiscovery'/>"
++  "<method name='ProbeScreen'><arg type='s' direction='in'/><arg type='b' direction='in'/><arg type='a{sv}' direction='out'/></method>"
+   "<method name='GetScreens'><arg type='aa{sv}' direction='out'/></method>"
+   "<method name='SetScreenPreferences'><arg type='s' direction='in'/><arg type='a{sv}' direction='in'/></method>"
+   "<method name='ForgetScreen'><arg type='s' direction='in'/></method>"
+@@ -35,15 +41,24 @@ static const char xml[] =
+   "<method name='SetRoomMode'><arg type='b' direction='in'/></method>"
+   "<method name='SetRoomCodeRequired'><arg type='b' direction='in'/></method>"
+   "<method name='NewRoomCode'><arg type='s' direction='out'/></method>"
++  "</interface><interface name='org.projectluma.Beam1.Session'>"
++  "<property name='Role' type='s' access='read'/><property name='State' type='s' access='read'/>"
++  "<property name='Peer' type='a{sv}' access='read'/><method name='Stop'/>"
++  "</interface><interface name='org.projectluma.Nearby1'>"
++  "<property name='ReachRevertsAt' type='x' access='read'/>"
++  "<method name='GetTrusted'><arg type='aa{sv}' direction='out'/></method>"
+   "</interface></node>";
+ 
+ typedef struct {
+   GDBusConnection *bus;
+   GPtrArray *calls;
+-  gboolean enabled, room, code_required, pinned, forgotten;
++  gboolean enabled, room, code_required, pinned, forgotten, probed, beaming, hold;
+   char *reach, *code;
+ } Service;
+ 
++/* As luma-nearbyd: Nobody keeps receiving off. */
++static gboolean receives (Service *s) { return s->enabled && !g_str_equal (s->reach, "nobody"); }
++
+ static GVariant *
+ screens (Service *s)
+ {
+@@ -52,6 +67,9 @@ screens (Service *s)
+   g_variant_builder_open (&b, G_VARIANT_TYPE_VARDICT);
+   g_variant_builder_add (&b, "{sv}", "id", g_variant_new_string ("living"));
+   g_variant_builder_add (&b, "{sv}", "name", g_variant_new_string ("Living room TV"));
++  g_variant_builder_add (&b, "{sv}", "default_mode", g_variant_new_string ("mirror"));
++  g_variant_builder_add (&b, "{sv}", "available", g_variant_new_boolean (TRUE));
++  g_variant_builder_add (&b, "{sv}", "audio", g_variant_new_boolean (s->probed));
+   g_variant_builder_add (&b, "{sv}", "kind", g_variant_new_string ("tv"));
+   g_variant_builder_add (&b, "{sv}", "pinned", g_variant_new_boolean (TRUE));
+   g_variant_builder_close (&b);
+@@ -72,7 +90,19 @@ get_property (GDBusConnection *bus, const char *sender, const char *path, const
+               GError **error, gpointer data)
+ {
+   Service *s = data;
+-  if (g_str_equal (name, "Enabled")) return g_variant_new_boolean (s->enabled);
++  if (g_str_equal (name, "Enabled")) return g_variant_new_boolean (receives (s));
++  if (g_str_equal (name, "Role")) return g_variant_new_string (g_str_has_suffix (path, "/1") ? "sender" : "receiver");
++  if (g_str_equal (name, "State")) return g_variant_new_string (g_str_has_suffix (path, "/1") || s->beaming ? "active" : "ended");
++  if (g_str_equal (name, "Peer"))
++    {
++      GVariantDict peer;
++      g_variant_dict_init (&peer, NULL);
++      g_variant_dict_insert (&peer, "name", "s", g_str_has_suffix (path, "/1") ? "Living room TV" : "Pocket");
++      return g_variant_dict_end (&peer);
++    }
++  if (g_str_equal (name, "Sessions")) return g_variant_new_objv ((const char * const[]) { PATH "/sessions/1", PATH "/sessions/2" }, 2);
++  if (g_str_equal (name, "ReachRevertsAt"))
++    return g_variant_new_int64 (g_str_equal (s->reach, "everyone") ? g_get_real_time () / G_USEC_PER_SEC + 599 : 0);
+   if (g_str_equal (name, "Name")) return g_variant_new_string ("Nick’s XPS");
+   if (g_str_equal (name, "Reach")) return g_variant_new_string (s->reach);
+   if (g_str_equal (name, "RoomMode")) return g_variant_new_boolean (s->room);
+@@ -91,6 +121,38 @@ changed (Service *s, const char *name, GVariant *value)
+                                  g_variant_new ("(sa{sv}as)", "org.projectluma.Beam1.Receiver", &b, NULL), NULL);
+ }
+ 
++/* As luma-nearbyd: the session tells its new state. */
++static void
++beaming_changed (Service *s)
++{
++  GVariantBuilder b;
++  g_variant_builder_init (&b, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&b, "{sv}", "State", g_variant_new_string (s->beaming ? "active" : "ended"));
++  g_dbus_connection_emit_signal (s->bus, NULL, PATH "/sessions/2", "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}^as)", BUS ".Session", &b, (const char *[]) { NULL }), NULL);
++}
++
++/* The service answers its callers side by side: what was asked first may be answered last. */
++typedef struct { Service *s; GDBusMethodInvocation *invocation; GVariant *screens; } Late;
++
++static gboolean
++answer_late (gpointer data)
++{
++  g_autofree Late *late = data;
++  g_dbus_method_invocation_return_value (late->invocation, g_variant_new_tuple (&late->screens, 1));
++  g_variant_unref (late->screens);
++  return G_SOURCE_REMOVE;
++}
++
++static gboolean
++answer_probe (gpointer data)
++{
++  g_autofree Late *late = data;
++  late->s->probed = TRUE;
++  g_dbus_method_invocation_return_value (late->invocation, g_variant_new ("(a{sv})", NULL));
++  return G_SOURCE_REMOVE;
++}
++
+ static void
+ call (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
+       GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
+@@ -98,11 +160,40 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+   Service *s = data;
+   if (g_str_equal (method, "GetScreens"))
+     {
++      if (s->hold)
++        {
++          Late *late = g_new0 (Late, 1);
++          *late = (Late) { s, invocation, g_variant_ref_sink (screens (s)) };
++          s->hold = FALSE;
++          g_timeout_add (200, answer_late, late);
++          return;
++        }
+       g_dbus_method_invocation_return_value (invocation, g_variant_new_tuple ((GVariant *[]) { screens (s) }, 1));
+       return;
+     }
++  if (g_str_equal (method, "GetTrusted"))
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(aa{sv})", NULL));
++      return;
++    }
+   g_autofree char *args = g_variant_print (parameters, FALSE);
+-  g_ptr_array_add (s->calls, g_strdup_printf ("%s %s", method, args));
++  g_ptr_array_add (s->calls, g_str_equal (method, "Stop") ? g_strdup_printf ("Stop %s", path + strlen (PATH)) :
++                                                            g_strdup_printf ("%s %s", method, args));
++  if (g_str_equal (method, "ProbeScreen"))
++    {
++      Late *late = g_new0 (Late, 1);
++      *late = (Late) { s, invocation, NULL };
++      s->hold = TRUE;
++      g_dbus_connection_emit_signal (bus, NULL, PATH, "org.projectluma.Beam1", "ScreensChanged",
++                                     g_variant_new ("(@aa{sv}as)", screens (s), NULL), NULL);
++      g_timeout_add (100, answer_probe, late);
++      return;
++    }
++  if (g_str_equal (method, "Stop"))
++    {
++      s->beaming = FALSE;
++      beaming_changed (s);
++    }
+   if (g_str_equal (method, "NewRoomCode"))
+     {
+       g_free (s->code);
+@@ -114,7 +205,7 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+   if (g_str_equal (method, "SetEnabled"))
+     {
+       g_variant_get (parameters, "(b)", &s->enabled);
+-      changed (s, "Enabled", g_variant_new_boolean (s->enabled));
++      changed (s, "Enabled", g_variant_new_boolean (receives (s)));
+     }
+   else if (g_str_equal (method, "SetRoomMode"))
+     {
+@@ -132,6 +223,7 @@ call (GDBusConnection *bus, const char *sender, const char *path, const char *if
+       g_free (s->reach);
+       g_variant_get (parameters, "(s)", &s->reach);
+       changed (s, "Reach", g_variant_new_string (s->reach));
++      changed (s, "Enabled", g_variant_new_boolean (receives (s)));
+     }
+   else if (g_str_equal (method, "SetScreenPreferences") || g_str_equal (method, "ForgetScreen"))
+     {
+@@ -321,11 +413,19 @@ test_live (void)
+   g_autoptr (GDBusNodeInfo) info = g_dbus_node_info_new_for_xml (xml, NULL);
+   g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[0], &vtable, &s, NULL, NULL), >, 0);
+   g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[1], &vtable, &s, NULL, NULL), >, 0);
++  g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH "/sessions/1", info->interfaces[2], &vtable, &s, NULL, NULL), >, 0);
++  g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH "/sessions/2", info->interfaces[2], &vtable, &s, NULL, NULL), >, 0);
++  g_assert_cmpuint (g_dbus_connection_register_object (s.bus, "/org/projectluma/Nearby1", info->interfaces[3], &vtable, &s, NULL, NULL), >, 0);
+   g_autoptr (GVariant) owned = g_dbus_connection_call_sync (s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                                             "RequestName", g_variant_new ("(su)", BUS, 4), NULL,
+                                                             G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+   g_assert_nonnull (owned);
+ 
++  g_autoptr (GVariant) owned_too = g_dbus_connection_call_sync (s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                                                "RequestName", g_variant_new ("(su)", "org.projectluma.Nearby1", 4), NULL,
++                                                                G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++  g_assert_nonnull (owned_too);
++
+   g_autoptr (JsonNode) root = json_from_string (structure, NULL);
+   g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (root);
+   gpointer state = cc_luma_adapter_beam.start (model);
+@@ -345,16 +445,32 @@ test_live (void)
+   gtk_window_set_child (GTK_WINDOW (window), view);
+   gtk_window_present (GTK_WINDOW (window));
+   spin (300);
+-  g_assert_nonnull (label (view, "This Nick’s XPS as a screen"));
++  g_assert_nonnull (label (view, "Nick’s XPS as a screen"));
+   g_assert_false (switch_on (view, "beamOn"));
+-  g_assert_false (gtk_widget_is_sensitive (named (view, "cf-beamRoom")));
++  g_assert_false (gtk_widget_is_sensitive (named (view, "cf-beamCode")));
++  g_assert_nonnull (label (view, "Your own devices never ask. All others wait for your OK."));
++  g_assert_nonnull (label (view, "You haven’t saved any of their devices, so only your own can"));
++
++  /* The page looks for screens, and says where the sound plays once the screen was asked; an answer
++   * from before that, come late, changes nothing. */
++  wait_call (&s, "StartDiscovery ({},)");
++  wait_call (&s, "ProbeScreen ('living', false)");
++  g_assert_nonnull (label (view, "Mirror · Sound on the TV"));
++
++  /* It goes away and comes back: the service has to ask it again, so has the page. */
++  g_ptr_array_set_size (s.calls, 0);
++  s.probed = FALSE;
++  g_dbus_connection_emit_signal (s.bus, NULL, PATH, "org.projectluma.Beam1", "ScreensChanged",
++                                 g_variant_new ("(@aa{sv}^as)", screens (&s), (const char *[]) { "living", NULL }), NULL);
++  wait_call (&s, "ProbeScreen ('living', false)");
++  g_assert_nonnull (label (view, "Mirror · Sound on the TV"));
+ 
+   /* Let others beam here: SetEnabled, Enabled true at the service, the switch on and the rows live. */
+   toggle (view, "beamOn");
+   wait_call (&s, "SetEnabled (true,)");
+   g_assert_true (s.enabled);
+   g_assert_true (switch_on (view, "beamOn"));
+-  g_assert_true (gtk_widget_is_sensitive (named (view, "cf-beamRoom")));
++  g_assert_true (gtk_widget_is_sensitive (named (view, "cf-beamCode")));
+ 
+   /* Who can beam › Everyone: SetReach, read back into the choice. */
+   click (button_anywhere ("Everyone"));
+@@ -364,16 +480,24 @@ test_live (void)
+   g_assert_true (gtk_check_button_get_active (GTK_CHECK_BUTTON (check (button_anywhere ("Everyone")))));
+   g_assert_false (gtk_check_button_get_active (GTK_CHECK_BUTTON (check (button_anywhere ("Your contacts")))));
+ 
+-  /* Room mode, then Room code: the code's wells appear from RoomCode. */
+-  toggle (view, "beamRoom");
+-  wait_call (&s, "SetRoomMode (true,)");
+-  g_assert_true (s.room);
++  /* Room mode admits nobody by itself: away from a TV it's there only to be turned off. */
++  g_assert_null (named (view, "cf-beamRoom"));
++  s.room = TRUE;
++  changed (&s, "RoomMode", g_variant_new_boolean (TRUE));
++  spin (300);
+   g_assert_true (switch_on (view, "beamRoom"));
++  toggle (view, "beamRoom");
++  wait_call (&s, "SetRoomMode (false,)");
++  g_assert_false (s.room);
++  g_assert_null (named (view, "cf-beamRoom"));
++
++  /* Room code: the code's wells appear from RoomCode. */
+   toggle (view, "beamCode");
+   wait_call (&s, "SetRoomCodeRequired (true,)");
+   g_assert_true (s.code_required);
+   g_assert_true (switch_on (view, "beamCode"));
+   g_assert_cmpstr (text (model, "beamCodeText"), ==, "4817");
++  g_assert_nonnull (label (view, "Your own devices only need the code. All others also wait for your OK."));
+   g_assert_nonnull (label (view, "4"));
+   g_assert_nonnull (label (view, "7"));
+ 
+@@ -397,21 +521,49 @@ test_live (void)
+   g_ptr_array_set_size (s.calls, 0);
+   click (screen_control (view, "bedroom", FALSE));
+   spin (300);
+-  g_assert_cmpuint (s.calls->len, ==, 0);
++  for (guint i = 0; i < s.calls->len; i++) g_assert_false (g_str_has_prefix (s.calls->pdata[i], "ForgetScreen"));
+   click (button_anywhere ("Forget"));
+   wait_call (&s, "ForgetScreen ('bedroom',)");
+   g_assert_null (screen_control (view, "bedroom", TRUE));
+   g_assert_nonnull (screen_control (view, "living", TRUE));
+ 
+-  /* Turning receiving off again. */
++  /* Somebody beams here: the page names the device. Turned off it goes on, until stopped there. */
++  g_assert_null (named (view, "cf-beamStop"));
++  s.beaming = TRUE;
++  beaming_changed (&s);
++  spin (300);
++  g_assert_nonnull (label (view, "Pocket is beaming here"));
++  g_assert_null (label (view, "It goes on until you stop it"));
+   toggle (view, "beamOn");
+   wait_call (&s, "SetEnabled (false,)");
+   g_assert_false (s.enabled);
+   g_assert_false (switch_on (view, "beamOn"));
++  g_assert_nonnull (label (view, "It goes on until you stop it"));
++  g_assert_false (called (&s, "Stop /sessions/2"));
++  click (named (view, "cf-beamStop"));
++  wait_call (&s, "Stop /sessions/2");
++  g_assert_false (called (&s, "Stop /sessions/1"));
++  g_assert_null (named (view, "cf-beamStop"));
++
++  /* Nobody was chosen in Nearby: the switch says why it can't be turned on; the choice below opens it. */
++  toggle (view, "beamOn");
++  g_free (s.reach);
++  s.reach = g_strdup ("nobody");
++  changed (&s, "Reach", g_variant_new_string (s.reach));
++  changed (&s, "Enabled", g_variant_new_boolean (receives (&s)));
++  spin (300);
++  g_assert_false (gtk_widget_is_sensitive (named (view, "cf-beamOn")));
++  g_assert_nonnull (label (view, "Nobody was chosen in Nearby. Choose who can beam first."));
++  click (button_anywhere ("Your devices"));
++  wait_call (&s, "SetReach ('my-devices',)");
++  g_assert_true (gtk_widget_is_sensitive (named (view, "cf-beamOn")));
++  g_assert_true (switch_on (view, "beamOn"));
+ 
+   gtk_window_destroy (GTK_WINDOW (window));
+   spin (100);
++  g_assert_false (called (&s, "StopDiscovery ()"));
+   cc_luma_adapter_beam.stop (state);
++  wait_call (&s, "StopDiscovery ()");
+   g_ptr_array_unref (s.calls);
+   g_free (s.reach);
+   g_free (s.code);
+-- 
+2.54.0

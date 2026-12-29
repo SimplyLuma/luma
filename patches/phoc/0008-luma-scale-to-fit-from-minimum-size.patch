@@ -1,0 +1,163 @@
+From: Project Luma <maintainers@projectluma.org>
+Date: Fri, 25 Dec 2026 19:40:00 -0600
+Subject: [PATCH] view: let a scaled-to-fit window grow back
+
+scale-to-fit divided the usable area by the window's current size. A
+maximized window's size already contains the scale used so far, so every
+scale looked right: after rotating a phone, unfolding it or moving to a
+monitor the window kept its small scale until it was started again, and
+rounding could shrink it a little more each time.
+
+Go by the smallest size the client accepts, and look at it whenever the
+window is arranged. Within 1 % of fitting nothing is scaled: that would only
+blur the window.
+
+diff --git a/src/view.c b/src/view.c
+--- a/src/view.c
++++ b/src/view.c
+@@ -17,6 +17,7 @@
+ #include "timed-animation.h"
+ #include "view-child-private.h"
+ #include "view-private.h"
++#include "xdg-toplevel.h"
+ #include "workspace.h"
+ 
+ #include <wlr/types/wlr_subcompositor.h>
+@@ -831,6 +832,45 @@ phoc_view_get_maximized_box (PhocView *self, PhocOutput *output, struct wlr_box
+ }
+ 
+ 
++/* The scale at which the view fits the output's usable area, at most 1.0 */
++static float
++view_get_scale_for_output (PhocView *self, PhocOutput *output)
++{
++  PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
++  PhocViewPrivate *priv = phoc_view_get_instance_private (self);
++  int width = self->box.width, height = self->box.height;
++  float scale;
++
++  if (!priv->scale_to_fit && !phoc_desktop_get_scale_to_fit (desktop))
++    return 1.0f;
++
++  if (phoc_view_is_fullscreen (self))
++    return 1.0f;
++
++  /* A maximized view takes the size it's given down to its minimum. Its
++   * current size already includes the scale that was used so far: going by
++   * that a view could never grow back after rotation or on a larger output. */
++  if (phoc_view_is_maximized (self) && PHOC_IS_XDG_TOPLEVEL (self)) {
++    int min_width, min_height;
++
++    phoc_xdg_toplevel_get_min_size (PHOC_XDG_TOPLEVEL (self), &min_width, &min_height);
++    if (min_width > 0 || min_height > 0) {
++      width = min_width;
++      height = min_height;
++    }
++  }
++
++  scale = MIN (output->usable_area.width / (float)MAX (width, 1),
++               output->usable_area.height / (float)MAX (height, 1));
++
++  /* Rather cut a hair off the edge than resample the whole view */
++  if (scale > 0.99f)
++    return 1.0f;
++
++  return MAX (scale, 0.5f);
++}
++
++
+ static void
+ view_arrange_maximized (PhocView *self, PhocOutput *output)
+ {
+@@ -840,6 +880,19 @@ view_arrange_maximized (PhocView *self, PhocOutput *output)
+   g_assert (PHOC_IS_VIEW (self));
+   priv = phoc_view_get_instance_private (self);
+ 
++  if (!output)
++    output = phoc_view_get_output (self);
++
++  if (output && PHOC_VIEW_GET_CLASS (self)->want_scaling (self)) {
++    float scale = view_get_scale_for_output (self, output);
++
++    if (scale != priv->scale) {
++      phoc_view_damage_whole (self);
++      priv->scale = scale;
++      phoc_view_damage_whole (self);
++    }
++  }
++
+   if (!phoc_view_get_maximized_box (self, output, &box))
+     return;
+ 
+@@ -1349,7 +1402,6 @@ munge_app_id (const char *app_id)
+ static void
+ view_update_scale (PhocView *self)
+ {
+-  PhocDesktop *desktop = phoc_server_get_desktop (phoc_server_get_default ());
+   PhocViewPrivate *priv;
+ 
+   g_assert (PHOC_IS_VIEW (self));
+@@ -1362,24 +1414,9 @@ view_update_scale (PhocView *self)
+   if (!output)
+     return;
+ 
+-  float scalex = 1.0f, scaley = 1.0f, oldscale = priv->scale;
+-
+-  if (priv->scale_to_fit || phoc_desktop_get_scale_to_fit (desktop)) {
+-    scalex = output->usable_area.width / (float)self->box.width;
+-    scaley = output->usable_area.height / (float)self->box.height;
+-    if (scaley < scalex)
+-      priv->scale = scaley;
+-    else
+-      priv->scale = scalex;
+-
+-    if (priv->scale < 0.5f)
+-      priv->scale = 0.5f;
++  float oldscale = priv->scale;
+ 
+-    if (priv->scale > 1.0f || phoc_view_is_fullscreen (self))
+-      priv->scale = 1.0f;
+-  } else {
+-    priv->scale = 1.0;
+-  }
++  priv->scale = view_get_scale_for_output (self, output);
+ 
+   if (priv->scale != oldscale)
+     phoc_view_arrange (self, NULL, TRUE);
+diff --git a/src/xdg-toplevel.c b/src/xdg-toplevel.c
+--- a/src/xdg-toplevel.c
++++ b/src/xdg-toplevel.c
+@@ -817,3 +817,21 @@ phoc_xdg_toplevel_is_initialized (PhocXdgToplevel *self)
+ 
+   return !!self->xdg_toplevel->base->initialized;
+ }
++
++
++/**
++ * phoc_xdg_toplevel_get_min_size:
++ * @self: The toplevel
++ * @width: (out): The minimum width, 0 if the client didn't set one
++ * @height: (out): The minimum height, 0 if the client didn't set one
++ *
++ * Get the smallest size the client accepts.
++ */
++void
++phoc_xdg_toplevel_get_min_size (PhocXdgToplevel *self, int *width, int *height)
++{
++  g_assert (PHOC_IS_XDG_TOPLEVEL (self));
++
++  *width = self->xdg_toplevel ? self->xdg_toplevel->current.min_width : 0;
++  *height = self->xdg_toplevel ? self->xdg_toplevel->current.min_height : 0;
++}
+diff --git a/src/xdg-toplevel.h b/src/xdg-toplevel.h
+--- a/src/xdg-toplevel.h
++++ b/src/xdg-toplevel.h
+@@ -27,5 +27,8 @@ struct wlr_surface *phoc_xdg_toplevel_get_wlr_surface_at (PhocXdgToplevel *self,
+ 
+ void                phoc_handle_xdg_shell_toplevel (struct wl_listener *listener, void *data);
+ gboolean            phoc_xdg_toplevel_is_initialized (PhocXdgToplevel *self);
++void                phoc_xdg_toplevel_get_min_size (PhocXdgToplevel *self,
++                                                    int             *width,
++                                                    int             *height);
+ 
+ G_END_DECLS

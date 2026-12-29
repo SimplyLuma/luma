@@ -48,7 +48,7 @@ _STYLE = """
 .valet-phone-head.access .valet-phone-sub { font-size: 13.5px; }
 .valet-phone-sub, .valet-phone-status { color: @luma_ink_secondary; }
 .valet-phone-mark { color: @luma_good; }
-.valet-phone-mark.warn, .valet-phone-sig.warn { color: @luma_warning_ink; }
+.valet-phone-mark.broken { color: @luma_danger_ink; }
 .valet-phone-status.done { color: @luma_good; }
 .valet-phone-status.error { color: @luma_danger_ink; }
 .valet-phone-hero.gone { filter: grayscale(1); }
@@ -64,7 +64,6 @@ _STYLE = """
 .valet-phone-fact-key, .valet-phone-file, .valet-phone-hint, .valet-phone-row-sub, .valet-phone-row-state { color: @luma_muted; }
 .valet-phone-sig { padding: 10px 14px 12px; border-radius: 0 0 16px 16px;
   box-shadow: inset 0 1px 0 @luma_hairline, inset 0 0 0 1px @luma_well_ring, 0 1px 0 @luma_well_lip; }
-.valet-phone-sig.ok image { color: @luma_good; }
 .valet-phone-warning { margin-top: 12px; padding: 12px 14px; border-radius: 16px;
   background: alpha(@luma_warning_ink, .12); color: @luma_warning_ink; }
 /* v71 h6 margin 22 4 8 meets the list's 10: the margins collapse to 10. */
@@ -342,17 +341,14 @@ class ValetPhone(Gtk.Box):
         name.set_ellipsize(Pango.EllipsizeMode.END)
         name.set_margin_top(8)
         head.append(name)
-        description, publisher, verified = t.subtitle
-        line = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
-        line.append(_label(description + (" ·" if publisher else ""), "lead", weight=400, css="valet-phone-sub"))
-        if publisher:
-            mark = icons.image("shield-check" if verified else "triangle-alert", pixel_size=15)
-            mark.add_css_class("valet-phone-mark")
-            if not verified:
-                mark.add_css_class("warn")
-            line.append(mark)
-            line.append(_label(publisher, "lead", weight=400, css="valet-phone-sub"))
+        line = Gtk.Box(halign=Gtk.Align.CENTER)
+        line.append(_label(t.subtitle, "lead", weight=400, css="valet-phone-sub"))
         head.append(line)
+        if t.origin is not None and t.access is not None and not t.removing:
+            # The permission sheet has no facts card to carry it.
+            origin = self._origin_line(t.origin)
+            origin.set_halign(Gtk.Align.CENTER)
+            head.append(origin)
         status, done, error = t.phone_status()
         if status:
             row = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
@@ -371,10 +367,27 @@ class ValetPhone(Gtk.Box):
             head.append(row)
         self.column.append(head)
 
+    @staticmethod
+    def _origin_line(origin) -> Gtk.Box:
+        """Who made it, in a sentence: the shield only for a signature that was checked."""
+        line = Gtk.Box(spacing=8, accessible_role=Gtk.AccessibleRole.GROUP)
+        line.set_name("vl-phone-origin")
+        line.update_property([Gtk.AccessibleProperty.LABEL], [origin.sentence])
+        if origin.signed or origin.broken:
+            mark = icons.image("shield-check" if origin.signed else "triangle-alert", pixel_size=16)
+            mark.add_css_class("valet-phone-mark")
+            if origin.broken:
+                mark.add_css_class("broken")
+            line.append(mark)
+        checked = origin.signed or origin.broken
+        words = _label(origin.text, "body", weight=600 if checked else 400, css=None if checked else "valet-phone-sub")
+        words.set_ellipsize(Pango.EllipsizeMode.END)
+        line.append(words)
+        return line
+
     def _draw_facts_card(self, facts) -> None:
         t = self.ticket
-        strip_facts = [fact for fact in facts if fact[0] != "Signed by"][:4]
-        signer = next((fact[1] for fact in facts if fact[0] == "Signed by"), "")
+        strip_facts = facts[:4]
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         card.set_name("vl-phone-facts")
         card.add_css_class("valet-phone-card")
@@ -392,20 +405,17 @@ class ValetPhone(Gtk.Box):
             cell.append(_label(key, "caption", weight=400, xalign=0.5, css="valet-phone-fact-key"))
             strip.append(cell)
         card.append(strip)
-        signed = signer not in {"", "Not signed", "Not declared"}
         sig = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         sig.set_name("vl-phone-signature")
         sig.add_css_class("valet-phone-sig")
-        sig.add_css_class("ok" if signed else "warn")
-        who = Gtk.Box(spacing=8)
-        who.append(icons.image("shield-check" if signed else "triangle-alert", pixel_size=16))
-        who.append(_label(f"Signed by {signer}" if signed else "Not signed", "body", weight=600))
-        sig.append(who)
+        origin = t.origin
+        if origin is not None:
+            sig.append(self._origin_line(origin))
         file_name = t.file_label.get_text()
         if file_name:
             file_label = _label(file_name, "mono-small", css="valet-phone-file")
             file_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            file_label.set_margin_start(24)
+            file_label.set_margin_start(24 if origin is not None and (origin.signed or origin.broken) else 0)
             sig.append(file_label)
         card.append(sig)
         self.column.append(card)
@@ -474,7 +484,7 @@ class ValetPhone(Gtk.Box):
         strip.set_name("vl-phone-strip")
         strip.add_css_class("valet-phone-strip")
         strip.set_margin_top(0)
-        for key, value, *_ in [fact for fact in facts if fact[0] != "Signed by"][:4]:
+        for key, value, *_ in facts[:4]:
             cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             value_label = Gtk.Label(label=value, xalign=0.5)
             value_label.add_css_class("valet-phone-strip-value")

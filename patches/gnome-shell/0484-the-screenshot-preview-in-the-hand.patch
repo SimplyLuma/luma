@@ -1,0 +1,1806 @@
+From: Project Luma <builds@project-luma.local>
+Date: Mon, 28 Dec 2026 17:20:00 -0500
+Subject: [PATCH] luma: the screenshot preview is in the hand
+
+A throw counted only to the right, mostly level, 40 px or more and at
+0.6 px/ms, and only by mouse; everything else sprang back. It began as a
+drag by a helper window over the thumbnail (0144), so the first 8 px
+belonged to a threshold and what moved then was another, smaller picture.
+
+The Shell moves the thumbnail itself now, under the hand from the first
+pixel and held where it was taken. js/ui/lumaFlick.js says what letting go
+means, with one rule for every direction: speed times the time constant of
+a scrolling list is where momentum would bring it. Mostly off the screen,
+or further than its own size, it was thrown: it goes on that way at the
+hand's speed until it is gone. Anything else springs back with that speed.
+Speed is the slope through the last 80 ms and fades while the hand rests;
+where the screen's edge stopped the pointer, it fades later. A press that
+hardly moves opens the file. It can be taken out of the air. With reduced
+motion it fades out in the direction it was thrown.
+
+Slow, past its own place and over a window or a dock tile, it is offered
+as a file through lumaFileDrag.js, with the thumbnail as the picture; fast
+again or off the edge, it is taken back. So a throw across a window isn't
+a drop, and a slow drag isn't a throw. The helper is removed.
+
+lumaFlick.js uses nothing of the Shell, for whatever else can be flicked
+away. tests/gnome-shell/flick.js runs it with 440 made-up hands.
+---
+ data/luma-capture-drag.js     | 277 --------------
+ data/meson.build              |   3 -
+ js/js-resources.gresource.xml |   1 +
+ js/ui/lumaCapture.js          | 848 +++++++++++++++++++++---------------------
+ js/ui/lumaFileDrag.js         |  36 +-
+ js/ui/lumaFlick.js            | 398 ++++++++++++++++++++
+ 6 files changed, 850 insertions(+), 713 deletions(-)
+
+diff --git a/data/luma-capture-drag.js b/data/luma-capture-drag.js
+deleted file mode 100644
+index 765e41a..0000000
+--- a/data/luma-capture-drag.js
++++ /dev/null
+@@ -1,277 +0,0 @@
+-#!/usr/bin/gjs -m
+-// SPDX-License-Identifier: GPL-2.0-or-later
+-//
+-// Luma Capture's thumbnail, as something that can be dragged into apps.
+-//
+-// The Shell draws the floating thumbnail, but a Wayland drag can only start
+-// from a client surface. The Shell starts this helper as its own Wayland
+-// client (Meta.WaylandClient: hidden from the dock, the app switcher and the
+-// overviews) and lays its window, transparent and undecorated, exactly over
+-// the thumbnail. The window takes the pointer: a click opens the capture, a
+-// drag carries it into another app as a file (text/uri-list and the portal's
+-// file transfer) and as GNOME's copied-files target.
+-//
+-// Commands arrive on stdin, one JSON object per line:
+-//   {"cmd": "show", "serial": n, "file": path, "preview": path|null,
+-//    "mime": type, "width": px, "height": px}
+-//   {"cmd": "hide"}   {"cmd": "quit"}
+-// Events leave on stdout, one JSON object per line:
+-//   {"event": "ready"}  {"event": "mapped", "serial": n}
+-//   {"event": "hover", "value": bool}  {"event": "click", "serial": n}
+-//   {"event": "menu", "serial": n}  (the secondary button)
+-//   {"event": "drag-begin", "serial": n, "x": px, "y": px}  (where it was pressed)
+-//   {"event": "drag-end", "serial": n, "dropped": bool, "reason": string|null}
+-// With no thumbnail for a while the helper exits; the Shell starts it again.
+-
+-import Gdk from 'gi://Gdk?version=4.0';
+-import GdkPixbuf from 'gi://GdkPixbuf';
+-import Gio from 'gi://Gio';
+-import GioUnix from 'gi://GioUnix';
+-import GLib from 'gi://GLib';
+-import GObject from 'gi://GObject';
+-import Gtk from 'gi://Gtk?version=4.0';
+-
+-const APP_ID = 'org.project_luma.CaptureDrag';
+-const IDLE_EXIT_SECONDS = 120;
+-const ICON_WIDTH = 120;
+-
+-const emit = event => {
+-    print(JSON.stringify(event));
+-};
+-
+-// A window that draws nothing never gets a buffer and is never shown, so it
+-// is filled with an alpha too faint to see; the Shell's thumbnail is drawn over
+-// it anyway.
+-const CSS = `
+-window.luma-capture-drag {
+-    background-color: rgba(0, 0, 0, 0.004);
+-    box-shadow: none;
+-    border: none;
+-}
+-window.luma-capture-drag > * {
+-    background: none;
+-}
+-`;
+-
+-class DragHelper {
+-    constructor() {
+-        this._app = new Gtk.Application({
+-            application_id: APP_ID,
+-            flags: Gio.ApplicationFlags.NON_UNIQUE,
+-        });
+-        this._app.connect('startup', () => this._startup());
+-        this._app.connect('activate', () => {});
+-        this._current = null;
+-        this._idleId = 0;
+-        this._mappedId = 0;
+-    }
+-
+-    run() {
+-        return this._app.run([]);
+-    }
+-
+-    _startup() {
+-        this._app.hold();
+-        const provider = new Gtk.CssProvider();
+-        provider.load_from_string(CSS);
+-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
+-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+-
+-        this._window = new Gtk.Window({
+-            application: this._app,
+-            decorated: false,
+-            resizable: false,
+-            title: 'Capture',
+-            css_classes: ['luma-capture-drag'],
+-        });
+-        this._area = new Gtk.Box({hexpand: true, vexpand: true});
+-        this._window.set_child(this._area);
+-        this._window.connect('close-request', () => true);
+-
+-        const motion = new Gtk.EventControllerMotion();
+-        motion.connect('enter', () => emit({event: 'hover', value: true}));
+-        motion.connect('leave', () => emit({event: 'hover', value: false}));
+-        this._area.add_controller(motion);
+-
+-        const click = new Gtk.GestureClick({button: Gdk.BUTTON_PRIMARY});
+-        click.connect('released', (gesture, nPress) => {
+-            if (this._dragging || !this._current)
+-                return;
+-            if (nPress === 1)
+-                emit({event: 'click', serial: this._current.serial});
+-        });
+-        this._area.add_controller(click);
+-
+-        // The secondary button opens the Shell's menu for the thumbnail.
+-        const menu = new Gtk.GestureClick({button: Gdk.BUTTON_SECONDARY});
+-        menu.connect('pressed', () => {
+-            if (!this._dragging && this._current)
+-                emit({event: 'menu', serial: this._current.serial});
+-        });
+-        this._area.add_controller(menu);
+-
+-        const drag = new Gtk.DragSource({actions: Gdk.DragAction.COPY});
+-        drag.connect('prepare', (source, x, y) => this._prepare(source, x, y));
+-        drag.connect('drag-begin', () => {
+-            this._dragging = true;
+-            click.set_state(Gtk.EventSequenceState.DENIED);
+-            // The Shell tells a throw toward the screen edge from a drag into
+-            // an app by where the pointer went from here.
+-            emit({event: 'drag-begin', serial: this._current?.serial ?? 0,
+-                x: this._pressX, y: this._pressY});
+-        });
+-        drag.connect('drag-cancel', (_source, _drag, reason) => {
+-            this._cancelReason = Object.keys(Gdk.DragCancelReason)
+-                .find(key => Gdk.DragCancelReason[key] === reason) ?? `${reason}`;
+-            return false;
+-        });
+-        drag.connect('drag-end', () => {
+-            const dropped = this._cancelReason === null;
+-            emit({event: 'drag-end', serial: this._current?.serial ?? 0, dropped,
+-                reason: this._cancelReason});
+-            this._dragging = false;
+-            this._cancelReason = null;
+-        });
+-        this._area.add_controller(drag);
+-        this._dragging = false;
+-        this._cancelReason = null;
+-
+-        this._stdin = new Gio.DataInputStream({
+-            base_stream: new GioUnix.InputStream({fd: 0, close_fd: false}),
+-        });
+-        this._readLine();
+-        this._scheduleIdleExit();
+-        emit({event: 'ready'});
+-    }
+-
+-    _readLine() {
+-        this._stdin.read_line_async(GLib.PRIORITY_DEFAULT, null, (stream, result) => {
+-            let line;
+-            try {
+-                [line] = stream.read_line_finish_utf8(result);
+-            } catch (e) {
+-                logError(e, 'Luma Capture drag: stdin');
+-                line = null;
+-            }
+-            if (line === null) {
+-                this._app.quit();
+-                return;
+-            }
+-            try {
+-                this._command(JSON.parse(line));
+-            } catch (e) {
+-                logError(e, `Luma Capture drag: bad command ${line}`);
+-            }
+-            this._readLine();
+-        });
+-    }
+-
+-    _command(command) {
+-        switch (command.cmd) {
+-        case 'show':
+-            this._show(command);
+-            break;
+-        case 'hide':
+-            this._hide();
+-            break;
+-        case 'quit':
+-            this._app.quit();
+-            break;
+-        }
+-    }
+-
+-    _show(command) {
+-        this._current = {
+-            serial: command.serial,
+-            file: Gio.File.new_for_path(command.file),
+-            preview: command.preview ?? null,
+-            mime: command.mime ?? 'image/png',
+-        };
+-        this._icon = null;
+-        this._clearIdleExit();
+-        this._window.set_default_size(Math.max(1, command.width), Math.max(1, command.height));
+-        this._window.set_size_request(Math.max(1, command.width), Math.max(1, command.height));
+-        this._window.present();
+-        const surface = this._window.get_surface();
+-        if (this._mappedId) {
+-            surface?.disconnect(this._mappedId);
+-            this._mappedId = 0;
+-        }
+-        if (surface?.get_mapped()) {
+-            emit({event: 'mapped', serial: command.serial});
+-            return;
+-        }
+-        this._mappedId = surface?.connect('notify::mapped', s => {
+-            if (!s.get_mapped())
+-                return;
+-            s.disconnect(this._mappedId);
+-            this._mappedId = 0;
+-            emit({event: 'mapped', serial: this._current?.serial ?? command.serial});
+-        }) ?? 0;
+-    }
+-
+-    _hide() {
+-        if (this._dragging)
+-            return;
+-        this._current = null;
+-        this._window.set_visible(false);
+-        this._scheduleIdleExit();
+-    }
+-
+-    _prepare(source, x, y) {
+-        this._pressX = x;
+-        this._pressY = y;
+-        const current = this._current;
+-        if (!current || !current.file.query_exists(null))
+-            return null;
+-        const providers = [
+-            Gdk.ContentProvider.new_for_value(Gdk.FileList.new_from_array([current.file])),
+-            Gdk.ContentProvider.new_for_bytes('x-special/gnome-copied-files',
+-                new GLib.Bytes(new TextEncoder().encode(`copy\n${current.file.get_uri()}`))),
+-        ];
+-        // No image/png here, though the clipboard has one: GTK apps that take
+-        // both, Files among them, prefer the image data and would save
+-        // "Dropped Image.png" instead of the screenshot's own file.
+-        const icon = this._dragIcon(current);
+-        if (icon) {
+-            const scale = icon.get_width() / Math.max(1, this._window.get_width());
+-            source.set_icon(icon, Math.round(x * scale), Math.round(y * scale));
+-        }
+-        return Gdk.ContentProvider.new_union(providers);
+-    }
+-
+-    _dragIcon(current) {
+-        if (this._icon !== null)
+-            return this._icon || null;
+-        this._icon = false;
+-        const path = current.preview ?? (current.mime === 'image/png' ? current.file.get_path() : null);
+-        if (!path)
+-            return null;
+-        try {
+-            const pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, ICON_WIDTH, ICON_WIDTH * 4, true);
+-            this._icon = Gdk.Texture.new_for_pixbuf(pixbuf);
+-        } catch (e) {
+-            logError(e, 'Luma Capture drag: no drag icon');
+-        }
+-        return this._icon || null;
+-    }
+-
+-    _scheduleIdleExit() {
+-        this._clearIdleExit();
+-        this._idleId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, IDLE_EXIT_SECONDS, () => {
+-            this._idleId = 0;
+-            if (!this._current)
+-                this._app.quit();
+-            return GLib.SOURCE_REMOVE;
+-        });
+-    }
+-
+-    _clearIdleExit() {
+-        if (this._idleId)
+-            GLib.source_remove(this._idleId);
+-        this._idleId = 0;
+-    }
+-}
+-
+-GObject.type_ensure(Gdk.FileList.$gtype);
+-new DragHelper().run();
+diff --git a/data/meson.build b/data/meson.build
+index 56d3685..0008f8e 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -114,9 +114,6 @@ install_data('00_org.gnome.shell.gschema.override', install_dir: schemadir)
+ install_data('org.project_luma.capture.gschema.xml', install_dir: schemadir)
+ # Session snapshots and restore (ADR-055).
+ install_data('org.projectluma.session.gschema.xml', install_dir: schemadir)
+-# Luma Capture: the helper that lets the floating thumbnail be dragged into apps.
+-install_data('luma-capture-drag.js', install_dir: libexecdir, rename: 'luma-capture-drag',
+-  install_mode: 'rwxr-xr-x')
+ 
+ if have_systemd
+   unitconf = configuration_data()
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 6dd0a7e..43e25ac 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -111,6 +111,7 @@
+     <file>ui/lumaDockFolders.js</file>
+     <file>ui/lumaFileDrag.js</file>
+     <file>ui/lumaFileDragModel.js</file>
++    <file>ui/lumaFlick.js</file>
+     <file>ui/lumaDockWindows.js</file>
+     <file>ui/lumaNotificationBeacon.js</file>
+     <file>ui/lumaBeamApproval.js</file>
+diff --git a/js/ui/lumaCapture.js b/js/ui/lumaCapture.js
+index 1040fde..1b7b7c2 100644
+--- a/js/ui/lumaCapture.js
++++ b/js/ui/lumaCapture.js
+@@ -28,9 +28,10 @@ import Meta from 'gi://Meta';
+ import Shell from 'gi://Shell';
+ import St from 'gi://St';
+ 
+-import * as Config from '../misc/config.js';
+ import * as Signals from '../misc/signals.js';
+ import * as BoxPointer from './boxpointer.js';
++import * as FileDrag from './lumaFileDrag.js';
++import * as Flick from './lumaFlick.js';
+ import * as Main from './main.js';
+ import * as PopupMenu from './popupMenu.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+@@ -1177,289 +1178,23 @@ export const RecordingPill = GObject.registerClass({
+     }
+ });
+ 
+-// ── Dragging the thumbnail into apps ───────────────────────────────────────
+-
+-const DRAG_HELPER = 'luma-capture-drag';
+-
+-// The Shell cannot start a Wayland drag itself, so a small helper client
+-// (data/luma-capture-drag.js) puts a transparent window exactly over the
+-// thumbnail and does the drag. It is the Shell's own Wayland client, hidden
+-// from the window list, kept above other windows and on every workspace,
+-// and never given the keyboard. The Shell keeps drawing the thumbnail.
+-export class ThumbnailDragBridge {
+-    constructor(handlers) {
+-        this._handlers = handlers;
+-        this._client = null;
+-        this._stdin = null;
+-        this._window = null;
+-        this._rect = null;
+-        this._serial = 0;
+-        this._mappedSerial = -1;
+-        this._previousFocus = null;
+-    }
+-
+-    get available() {
+-        return GLib.file_test(this._helperPath(), GLib.FileTest.EXISTS);
+-    }
+-
+-    // Whether the helper's window is over the thumbnail now.
+-    get active() {
+-        return this._window !== null && this._mappedSerial === this._serial;
+-    }
+-
+-    _helperPath() {
+-        return GLib.getenv('LUMA_CAPTURE_DRAG_HELPER') ??
+-            GLib.build_filenamev([Config.LIBEXECDIR, DRAG_HELPER]);
+-    }
+-
+-    _ensure() {
+-        if (this._client)
+-            return true;
+-        try {
+-            const launcher = new Gio.SubprocessLauncher({
+-                flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
+-            });
+-            if (GLib.getenv('LUMA_CAPTURE_DEBUG') === 'wayland')
+-                launcher.setenv('WAYLAND_DEBUG', '1', true);
+-            this._client = Meta.WaylandClient.new_subprocess(global.context, launcher,
+-                ['gjs', '-m', this._helperPath()]);
+-        } catch (e) {
+-            logError(e, 'Luma Capture: the thumbnail drag helper did not start');
+-            this._client = null;
+-            return false;
+-        }
+-        const subprocess = this._client.get_subprocess();
+-        this._stdin = subprocess.get_stdin_pipe();
+-        this._stdout = new Gio.DataInputStream({base_stream: subprocess.get_stdout_pipe()});
+-        this._readEvent(this._stdout);
+-        subprocess.wait_async(null, () => this._onExited(subprocess));
+-        this._windowCreatedId = global.display.connect('window-created',
+-            (_display, window) => this._onWindowCreated(window));
+-        log('drag helper started', {pid: subprocess.get_identifier()});
+-        return true;
+-    }
+-
+-    _onExited(subprocess) {
+-        if (this._client?.get_subprocess() !== subprocess)
+-            return;
+-        log('drag helper exited', {status: subprocess.get_if_exited() ? subprocess.get_exit_status() : 'signal'});
+-        global.display.disconnect(this._windowCreatedId);
+-        this._client = null;
+-        this._stdin = null;
+-        this._stdout = null;
+-        this._window = null;
+-        this._mappedSerial = -1;
+-        this._handlers.inactive?.();
+-    }
+-
+-    _readEvent(stream) {
+-        stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (_stream, result) => {
+-            let line = null;
+-            try {
+-                [line] = stream.read_line_finish_utf8(result);
+-            } catch (e) {
+-                logError(e, 'Luma Capture: drag helper output');
+-            }
+-            if (line === null || stream !== this._stdout)
+-                return;
+-            try {
+-                this._onEvent(JSON.parse(line));
+-            } catch (e) {
+-                logError(e, `Luma Capture: drag helper said ${line}`);
+-            }
+-            this._readEvent(stream);
+-        });
+-    }
+-
+-    _onEvent(event) {
+-        if (GLib.getenv('LUMA_CAPTURE_DEBUG'))
+-            log('drag helper event', event);
+-        switch (event.event) {
+-        case 'mapped':
+-            this._mappedSerial = event.serial;
+-            this._place();
+-            if (this.active)
+-                this._handlers.active?.();
+-            break;
+-        case 'hover':
+-            this._handlers.hover?.(event.value);
+-            break;
+-        case 'click':
+-            if (event.serial === this._serial)
+-                this._handlers.click?.();
+-            break;
+-        case 'menu':
+-            if (event.serial === this._serial)
+-                this._handlers.menu?.();
+-            break;
+-        case 'drag-begin':
+-            log('drag begin', {serial: event.serial});
+-            this._handlers.dragBegin?.(event);
+-            break;
+-        case 'drag-end':
+-            log('drag end', {serial: event.serial, dropped: event.dropped, reason: event.reason});
+-            this._handlers.dragEnd?.(event.dropped);
+-            break;
+-        }
+-    }
+-
+-    _onWindowCreated(window) {
+-        if (!this._client?.owns_window(window))
+-            return;
+-        this._window = window;
+-        window.hide_from_window_list();
+-        const actor = window.get_compositor_private();
+-        if (actor)
+-            Main.wm.skipNextEffect(actor);
+-        window.connect('unmanaged', () => {
+-            if (this._window === window)
+-                this._window = null;
+-        });
+-        window.connect('focus', () => this._giveBackFocus(window));
+-        // Placed once it has a size of its own: moving a window that has not
+-        // drawn yet leaves it without one.
+-        window.connect('shown', () => {
+-            if (!window.is_above())
+-                window.make_above();
+-            if (!window.is_on_all_workspaces())
+-                window.stick();
+-            this._place();
+-        });
+-        window.connect('size-changed', () => this._placeIfMoved());
+-    }
+-
+-    _placeIfMoved() {
+-        const window = this._window;
+-        const rect = this._rect;
+-        if (!window || !rect)
+-            return;
+-        const frame = window.get_frame_rect();
+-        if (frame.width > 0 && (Math.abs(frame.x - rect.x) > 1 || Math.abs(frame.y - rect.y) > 1 ||
+-            Math.abs(frame.width - rect.width) > 1 || Math.abs(frame.height - rect.height) > 1))
+-            this._place();
+-    }
+-
+-    // The helper never keeps the keyboard: whoever had it gets it back.
+-    _giveBackFocus(window) {
+-        const previous = this._previousFocus;
+-        if (previous && previous !== window && !previous.minimized &&
+-            previous.get_compositor_private())
+-            previous.focus(global.get_current_time());
+-    }
+-
+-    _place() {
+-        const window = this._window;
+-        const rect = this._rect;
+-        if (!window || !rect)
+-            return;
+-        if (window.get_frame_rect().width <= 0)
+-            return;
+-        window.move_resize_frame(false, Math.round(rect.x), Math.round(rect.y),
+-            Math.round(rect.width), Math.round(rect.height));
+-        window.raise();
+-    }
+-
+-    _send(command) {
+-        if (!this._stdin)
+-            return;
+-        try {
+-            this._stdin.write_all(new TextEncoder().encode(`${JSON.stringify(command)}\n`), null);
+-        } catch (e) {
+-            logError(e, 'Luma Capture: drag helper input');
+-        }
+-    }
+-
+-    // The thumbnail's stage rectangle at rest, while the helper is over it.
+-    get rect() {
+-        return this._rect;
+-    }
+-
+-    // rect: the thumbnail's stage rectangle at rest.
+-    show({file, preview, mime, rect}) {
+-        if (!this.available || !this._ensure())
+-            return;
+-        const focus = global.display.focus_window;
+-        if (focus && !this._client.owns_window(focus))
+-            this._previousFocus = focus;
+-        this._serial++;
+-        this._rect = rect;
+-        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+-        this._send({cmd: 'show', serial: this._serial, file: file.get_path(), preview, mime,
+-            width: Math.round(rect.width / scale), height: Math.round(rect.height / scale)});
+-        this._place();
+-    }
+-
+-    hide() {
+-        this._rect = null;
+-        this._mappedSerial = -1;
+-        this._send({cmd: 'hide'});
+-    }
+-}
+-
+ // ── Floating thumbnail ─────────────────────────────────────────────────────
+ 
+-// Throwing the thumbnail toward the screen's right edge puts it away, as a
+-// flick does on a phone. A throw is a drag that ends moving right, fast and
+-// mostly level, far enough from where it started, and that no app took; any
+-// other drag that ends over nothing springs back. Distances are logical
+-// pixels, speeds logical pixels per millisecond.
+-export const FLING_MIN_DISTANCE = 40;
+-export const FLING_MIN_SPEED = 0.6;
+-const FLING_MAX_SLOPE = 0.8;
+-// The throw's speed is its fastest stretch of at least FLING_SPAN_US in the
+-// last FLING_WINDOW_US of movement: the thumbnail sits near the right edge,
+-// so a real throw is short and the pointer stops at the edge.
+-const FLING_SPAN_US = 24000;
+-const FLING_WINDOW_US = 150000;
+-// How long the pointer may rest before the release and still be throwing: a
+-// pointer thrown at the edge stops there, so it may rest longer.
+-const FLING_REST_US = 100000;
+-const FLING_EDGE_REST_US = 250000;
+-const FLING_SAMPLE_MS = 8;
+-const FLING_SAMPLES = 64;
+-
+-// samples: [{t (µs), x, y}] in stage pixels, oldest first; start: {x, y}
+-// where the drag was pressed. Returns the verdict and what it saw.
+-export function flingVerdict(samples, start, {scale = 1, rightEdge = Infinity, endTime = null} = {}) {
+-    if (!start || samples.length < 2)
+-        return {fling: false, reason: 'too few samples'};
+-    const last = samples.at(-1);
+-    const dx = (last.x - start.x) / scale;
+-    const dy = (last.y - start.y) / scale;
+-    // The last sample at which the pointer was still moving.
+-    let moved = samples.length - 1;
+-    while (moved > 0 && Math.abs(samples[moved].x - samples[moved - 1].x) < 0.5 &&
+-        Math.abs(samples[moved].y - samples[moved - 1].y) < 0.5)
+-        moved--;
+-    let speed = 0;
+-    for (let i = moved; i > 0 && samples[moved].t - samples[i].t <= FLING_WINDOW_US; i--) {
+-        let j = i - 1;
+-        while (j > 0 && samples[i].t - samples[j].t < FLING_SPAN_US)
+-            j--;
+-        const dt = (samples[i].t - samples[j].t) / 1000;
+-        if (dt > 0)
+-            speed = Math.max(speed, (samples[i].x - samples[j].x) / scale / dt);
+-    }
+-    const atEdge = last.x >= rightEdge - 2;
+-    const rest = (endTime ?? last.t) - samples[moved].t;
+-    const verdict = {
+-        dx: Math.round(dx),
+-        dy: Math.round(dy),
+-        speed: Math.round(speed * 100) / 100,
+-        restMs: Math.round(rest / 1000),
+-        atEdge,
+-    };
+-    let reason = null;
+-    if (dx < FLING_MIN_DISTANCE)
+-        reason = 'short';
+-    else if (Math.abs(dy) > dx * FLING_MAX_SLOPE)
+-        reason = 'not level';
+-    else if (speed < FLING_MIN_SPEED)
+-        reason = 'slow';
+-    else if (rest > (atEdge ? FLING_EDGE_REST_US : FLING_REST_US))
+-        reason = 'stopped';
+-    return {fling: reason === null, reason, ...verdict};
+-}
++// The thumbnail is a thing that lies on the screen. It is under the hand from
++// the first pixel, held where it was taken; lumaFlick.js says what letting go
++// means: thrown away, it flies on and is gone (the file stays where it was
++// saved); otherwise it springs back. It can be caught at any moment. Brought
++// slowly over a window or a dock tile it is offered there as a file, by the
++// Shell's own drag (lumaFileDrag.js) with the thumbnail itself as the picture.
++const LIFTED = 1.04;
++const OFFERED = 0.62;
++const LOOK_AGAIN_MS = 16;       // while the hand rests, for
++const LOOK_AGAIN_FOR_MS = 400;
++
++const eventMs = event => event.get_time_us() / 1000;
++const nowMs = () => GLib.get_monotonic_time() / 1000;
++const isTouch = event => [Clutter.EventType.TOUCH_BEGIN, Clutter.EventType.TOUCH_UPDATE,
++    Clutter.EventType.TOUCH_END].includes(event.type());
+ 
+ const trashAsync = file => new Promise((resolve, reject) =>
+     file.trash_async(GLib.PRIORITY_DEFAULT, null, (f, res) => {
+@@ -1619,18 +1354,19 @@ class CaptureThumbnail extends Surface {
+         this._file = null;
+         this._kind = null;
+         this._mime = null;
+-        this._showArgs = null;
+         this._place = null;
+         this._timeoutId = 0;
+-        this._helperHover = false;
+         this._dragging = false;
+         this._menuOpen = false;
+         this._renaming = false;
+         this._trashed = null;
+-        this._samples = [];
+-        this._pollId = 0;
+-        this._releaseTime = null;
+-        this._dragStart = null;
++        this._hand = new Flick.FlickHand({screens: () => this._screens(), scale: stageScale()});
++        this._grip = {x: 0, y: 0};
++        this._motion = null;
++        this._drop = null;
++        this._grab = null;
++        this._heldId = 0;
++        this._lookId = 0;
+         this._button.connect('clicked', () => this._open());
+         this._button.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
+         this._undoButton.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
+@@ -1646,55 +1382,36 @@ class CaptureThumbnail extends Surface {
+         // Ctrl+Alt+Tab reaches it, as it does the panel and the dash.
+         Main.ctrlAltTabManager.addGroup(this, _('Screenshot'), 'luma-capture-screen-symbolic');
+ 
+-        // Dragging the thumbnail into an app goes through a helper window laid
+-        // over it; while that window is there it takes the pointer.
+-        this._drag = new ThumbnailDragBridge({
+-            active: () => {
+-                if (!this.visible || this._leaving || this._renaming || this._trashed)
+-                    return;
+-                Shell.util_set_hidden_from_pick(this, true);
+-            },
+-            inactive: () => {
+-                Shell.util_set_hidden_from_pick(this, false);
+-                this._helperHover = false;
+-                this._dragging = false;
+-                this._stopSampling();
+-            },
+-            hover: value => {
+-                this._helperHover = value;
+-                this._syncHover();
+-            },
+-            click: () => this._open(),
+-            menu: () => this._openMenu(),
+-            dragBegin: event => {
+-                this._dragging = true;
+-                this._clearTimeout();
+-                this._startSampling(event);
+-                this.remove_all_transitions();
+-                this.ease({opacity: 110, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+-            },
+-            dragEnd: dropped => {
+-                this._dragging = false;
+-                const verdict = this._stopSampling();
+-                vitals('drag end', {dropped, ...verdict});
+-                if (dropped) {
+-                    // The file stays where it was saved; the thumbnail leaves.
+-                    this.dismiss();
+-                    return;
+-                }
+-                if (verdict.fling) {
+-                    this._fling();
+-                    return;
+-                }
+-                this.remove_all_transitions();
+-                this.ease({opacity: 255, duration: 160, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+-                this._syncHover();
+-            },
++        const pan = new Clutter.PanGesture({
++            begin_threshold: 0,
++            max_n_points: 1,
++            required_button: Clutter.BUTTON_PRIMARY,
++        });
++        pan.connect('may-recognize', () => this.visible && !this._renaming && !this._trashed);
++        pan.connect('recognize', () => this._pressed(pan.get_point_event(0)));
++        pan.connect('pan-update', () => this._moved(pan.get_point_event(0)));
++        pan.connect('end', () => this._released(pan.get_point_event(0)));
++        // The drag into an app takes the pointer over: that is no interruption.
++        pan.connect('cancel', () => {
++            if (!this._drop)
++                this._interrupted();
+         });
++        this.add_action_full('LumaThumbnailHold', Clutter.EventPhase.CAPTURE, pan);
++        // Nothing is held while the screen locks. (The drag ends by itself.)
++        Main.sessionMode.connectObject('updated', () => {
++            if (!this._drop)
++                this._interrupted();
++        }, this);
+     }
+ 
+-    get dragBridge() {
+-        return this._drag;
++    // Under the hand now, being moved or offered to an app.
++    get held() {
++        return this._dragging;
++    }
++
++    // Offered to what is under it, as a file.
++    get offered() {
++        return this._drop !== null;
+     }
+ 
+     get menu() {
+@@ -1717,7 +1434,7 @@ class CaptureThumbnail extends Surface {
+     // Held open while the pointer is over it, its menu is open, its name is
+     // being edited or it has the keyboard.
+     _held() {
+-        return this.hover || this._helperHover || this._dragging || this._menuOpen ||
++        return this.hover || this._dragging || this._menuOpen ||
+             this._renaming || this._hasKeyFocus();
+     }
+ 
+@@ -1747,6 +1464,7 @@ class CaptureThumbnail extends Surface {
+         this._clearTimeout();
+         this._menu?.close(BoxPointer.PopupAnimation.NONE);
+         this._endRename({resume: false});
++        this._letGo();
+         this._showPreview(true);
+         this._trashed = null;
+         this._file = file;
+@@ -1762,14 +1480,10 @@ class CaptureThumbnail extends Surface {
+         this._mime = kind === 'recording'
+             ? file?.get_basename().endsWith('.mp4') ? 'video/mp4' : 'video/webm'
+             : 'image/png';
+-        this._showArgs = file ? {preview, mime: this._mime} : null;
+         this.remove_all_transitions();
++        this._putBack();
+         this.show();
+-        const slot = this._placeNow();
+-        this._helperHover = false;
+-        this._dragging = false;
+-        if (slot)
+-            this._showHelper(slot);
++        this._placeNow();
+         const distance = reduceMotion() ? 0 : THUMBNAIL_DISTANCE * stageScale();
+         this.set({opacity: 0, translation_x: distance});
+         this.ease({
+@@ -1790,23 +1504,6 @@ class CaptureThumbnail extends Surface {
+         return slot ? {x: slot.x, y: slot.y, width, height} : null;
+     }
+ 
+-    // The drag helper over the thumbnail at rest (not while renaming or
+-    // offering Undo: the Shell takes the pointer then).
+-    _showHelper(rect = {x: this.x, y: this.y, width: this.width, height: this.height}) {
+-        Shell.util_set_hidden_from_pick(this, false);
+-        if (!this._file || !this._showArgs || this._renaming || this._trashed)
+-            return;
+-        if (rect.width <= 0)
+-            return;
+-        this._drag.show({file: this._file, rect, ...this._showArgs});
+-    }
+-
+-    _hideHelper() {
+-        this._drag.hide();
+-        Shell.util_set_hidden_from_pick(this, false);
+-        this._helperHover = false;
+-    }
+-
+     _scheduleHide() {
+         this._clearTimeout();
+         const seconds = this._trashed ? UNDO_SECONDS : THUMBNAIL_SECONDS;
+@@ -1826,93 +1523,391 @@ class CaptureThumbnail extends Surface {
+             return;
+         this._menu?.close(BoxPointer.PopupAnimation.NONE);
+         this._endRename({resume: false});
+-        this._drag.hide();
+-        Shell.util_set_hidden_from_pick(this, false);
+-        if (!this.visible)
++        if (!this.visible || this._motion?.away)
+             return;
++        this._stopMotion();
+         this._leave(reduceMotion() ? 0 : THUMBNAIL_DISTANCE * stageScale(), 200,
+             Clutter.AnimationMode.EASE_OUT_QUAD);
+     }
+ 
+     _leave(distance, duration, mode) {
+-        if (this._hasKeyFocus())
+-            global.stage.set_key_focus(null);
+-        this._leaving = true;
+-        this.remove_all_transitions();
++        this._startLeaving();
+         this.ease({
+             opacity: 0,
+             translation_x: distance,
+             duration: reduceMotion() ? 0 : duration,
+             mode,
+-            onComplete: () => {
+-                this.hide();
+-                this._leaving = false;
+-                this._trashed = null;
+-                this._showPreview(true);
+-            },
++            onComplete: () => this._gone(),
++        });
++    }
++
++    _startLeaving() {
++        if (this._hasKeyFocus())
++            global.stage.set_key_focus(null);
++        this._leaving = true;
++        this.remove_all_transitions();
++    }
++
++    _gone() {
++        this.hide();
++        this._leaving = false;
++        this._trashed = null;
++        this._showPreview(true);
++        this._putBack();
++    }
++
++    // At its place and its own size.
++    _putBack() {
++        this.set({translation_x: 0, translation_y: 0, scale_x: 1, scale_y: 1});
++        this.set_pivot_point(0, 0);
++    }
++
++    // ── In the hand ──
++
++    _screens() {
++        return Main.layoutManager.monitors.map(({x, y, width, height}) => ({x, y, width, height}));
++    }
++
++    _homeRect() {
++        return {x: this.x, y: this.y, width: this.width, height: this.height};
++    }
++
++    _pressed(event) {
++        const [x, y] = event.get_coords();
++        const {width, height} = this;
++        const caught = this._stopMotion();
++        this.remove_all_transitions();
++        this._clearTimeout();
++        this._leaving = false;
++        this._dragging = true;
++        this._takePointer();
++        // It grows and shrinks around the point the hand took hold of, which
++        // is under the hand wherever it is and however large it is now.
++        const [px, py] = this.get_pivot_point();
++        const grip = (at, place, moved, pivot, size, factor) =>
++            Math.min(1, Math.max(0, pivot + (at - place - moved - pivot * size) / (factor * size)));
++        const gx = grip(x, this.x, this.translation_x, px, width, this.scale_x);
++        const gy = grip(y, this.y, this.translation_y, py, height, this.scale_y);
++        this.set_pivot_point(gx, gy);
++        this._grip = {x: x - this.x - gx * width, y: y - this.y - gy * height};
++        this.set({translation_x: this._grip.x, translation_y: this._grip.y});
++        this._hand = new Flick.FlickHand({screens: () => this._screens(), scale: stageScale()});
++        this._hand.press({
++            t: eventMs(event), x, y, touch: isTouch(event), caught,
++            rect: {x: this.x + this._grip.x, y: this.y + this._grip.y, width, height},
+         });
++        this._size(LIFTED);
+     }
+ 
+-    // ── Throwing it away ──
++    _size(factor, opacity = 255, duration = 140) {
++        this.ease({scale_x: factor, scale_y: factor, opacity, duration,
++            mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
+ 
+-    _startSampling(event) {
+-        this._stopSampling();
+-        const rect = this._drag.rect;
+-        const scale = stageScale();
+-        this._dragStart = rect && Number.isFinite(event?.x)
+-            ? {x: rect.x + event.x * scale, y: rect.y + event.y * scale}
+-            : null;
+-        this._samples = [];
+-        this._releaseTime = null;
+-        const sample = () => {
+-            const [x, y, mods] = global.get_pointer();
+-            const t = GLib.get_monotonic_time();
+-            if (!(mods & Clutter.ModifierType.BUTTON1_MASK)) {
+-                this._releaseTime ??= t;
+-                return;
++    _carry(t, x, y) {
++        const {dx, dy} = this._hand.move({t, x, y});
++        this.set({translation_x: this._grip.x + dx, translation_y: this._grip.y + dy});
++    }
++
++    _moved(event) {
++        if (!this._dragging || this._drop)
++            return;
++        this._carry(eventMs(event), ...event.get_coords());
++        this._lastEvent = event;
++        this._lookUnder(eventMs(event));
++        // A hand that rests over something sends no more events.
++        this._stopLooking();
++        const until = nowMs() + LOOK_AGAIN_FOR_MS;
++        this._lookId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LOOK_AGAIN_MS, () => {
++            const t = nowMs();
++            if (this._dragging && !this._drop)
++                this._lookUnder(t);
++            if (this._dragging && !this._drop && t < until)
++                return GLib.SOURCE_CONTINUE;
++            this._lookId = 0;
++            return GLib.SOURCE_REMOVE;
++        });
++        GLib.Source.set_name_by_id(this._lookId, '[gnome-shell] Capture thumbnail over a target');
++    }
++
++    _stopLooking() {
++        if (this._lookId)
++            GLib.source_remove(this._lookId);
++        this._lookId = 0;
++    }
++
++    _released(event) {
++        if (!this._dragging || this._drop)
++            return;
++        const [x, y] = event.get_coords();
++        this._settle(this._hand.release({t: eventMs(event), x, y}));
++    }
++
++    // Something else took the pointer: the thumbnail goes home.
++    _interrupted() {
++        if (!this._dragging)
++            return;
++        this._hand.cancel();
++        this._settle({outcome: 'home', velocity: {x: 0, y: 0}});
++    }
++
++    _settle({outcome, velocity, restMs = 0}) {
++        this._stopLooking();
++        this._endGrab();
++        this._dragging = false;
++        const speed = Math.round(Math.hypot(velocity.x, velocity.y) / stageScale() * 100) / 100;
++        vitals('released', {outcome, speed, restMs,
++            dx: Math.round(this._hand.dx ?? 0), dy: Math.round(this._hand.dy ?? 0)});
++        if (outcome === 'click' && this._file) {
++            this._size(1);
++            this._open();
++        } else if (outcome === 'away') {
++            this._flyAway(velocity);
++        } else {
++            this._springHome(velocity);
++        }
++    }
++
++    // Everything at once, for a new capture in the same place.
++    _letGo() {
++        this._stopLooking();
++        this._endGrab();
++        this._stopMotion();
++        const drop = this._drop;
++        this._drop = null;
++        this._dragging = false;
++        this._hand.cancel();
++        Shell.util_set_hidden_from_pick(this, false);
++        drop?.drag.cancel();
++    }
++
++    // ── On its own ──
++
++    // Runs at(ms) on every frame, from the moment the hand let go, until it
++    // says it is done. Not an ease: those end at once with reduced motion.
++    _run(at, {away = false, done}) {
++        this._stopMotion();
++        const from = {x: this.translation_x, y: this.translation_y};
++        const start = nowMs();
++        const slow = St.Settings.get().slow_down_factor || 1;
++        const timeline = new Clutter.Timeline({actor: this, duration: 3000 * slow});
++        const motion = this._motion = {timeline, away, speed: Infinity};
++        let lead = null;
++        timeline.connect('new-frame', (_timeline, elapsed) => {
++            // The first frame is already some milliseconds after the release.
++            lead ??= Math.min(34, Math.max(0, nowMs() - start)) - elapsed;
++            if (at((elapsed + lead) / slow, from) && this._motion === motion) {
++                this._stopMotion();
++                done();
++            }
++        });
++        timeline.connect('completed', () => {
++            if (this._motion === motion) {
++                this._stopMotion();
++                done();
+             }
+-            this._dragStart ??= {x, y};
+-            this._samples.push({t, x, y});
+-            if (this._samples.length > FLING_SAMPLES)
+-                this._samples.shift();
+-        };
+-        sample();
+-        this._pollId = GLib.timeout_add(GLib.PRIORITY_HIGH, FLING_SAMPLE_MS, () => {
+-            if (this._releaseTime === null)
+-                sample();
+-            return GLib.SOURCE_CONTINUE;
+         });
+-        GLib.Source.set_name_by_id(this._pollId, '[gnome-shell] Capture thumbnail throw');
+-    }
+-
+-    _stopSampling() {
+-        if (!this._pollId)
+-            return {fling: false, reason: 'not dragging'};
+-        GLib.source_remove(this._pollId);
+-        this._pollId = 0;
+-        const monitor = Main.layoutManager.findMonitorForActor(this);
+-        return flingVerdict(this._samples, this._dragStart, {
+-            scale: stageScale(),
+-            rightEdge: monitor ? monitor.x + monitor.width : Infinity,
+-            endTime: this._releaseTime ?? GLib.get_monotonic_time(),
++        timeline.start();
++    }
++
++    // Stops where it is. Returns whether it was on its way.
++    _stopMotion() {
++        const motion = this._motion;
++        this._motion = null;
++        motion?.timeline.stop();
++        // It crosses its place at speed before it comes to rest there.
++        return motion !== null && (motion.speed > 0.1 * stageScale() ||
++            Math.hypot(this.translation_x, this.translation_y) > 3 * stageScale());
++    }
++
++    _flyAway(velocity) {
++        const rect = {...this._homeRect(), x: this.x + this.translation_x, y: this.y + this.translation_y};
++        const flight = new Flick.Flight({rect, velocity, screens: this._screens(), scale: stageScale()});
++        vitals('flung away', {path: this._file?.get_path() ?? null,
++            way: [flight.way.x, flight.way.y].map(v => Math.round(v * 100) / 100),
++            ms: Math.round(flight.duration)});
++        this._menu?.close(BoxPointer.PopupAnimation.NONE);
++        this._startLeaving();
++        const still = reduceMotion();
++        const FADE_MS = 160, FADE_WAY = 32 * stageScale();
++        this._run((ms, from) => {
++            const p = flight.at(ms);
++            const u = Math.min(1, ms / FADE_MS);
++            this.set(still ? {
++                translation_x: from.x + flight.way.x * FADE_WAY * u,
++                translation_y: from.y + flight.way.y * FADE_WAY * u,
++                opacity: 255 * (1 - u),
++            } : {
++                translation_x: from.x + p.dx,
++                translation_y: from.y + p.dy,
++                opacity: 255 * p.opacity,
++            });
++            return still ? u === 1 : p.done;
++        }, {away: true, done: () => this._gone()});
++        if (!still)
++            this.ease({scale_x: 1, scale_y: 1, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++    }
++
++    _springHome(velocity) {
++        this._size(1, 255, 200);
++        const home = () => {
++            this._putBack();
++            this._syncHover();
++        };
++        if (reduceMotion()) {
++            home();
++            return;
++        }
++        const spring = new Flick.Spring({dx: this.translation_x, dy: this.translation_y, velocity});
++        this._run(ms => {
++            const p = spring.at(ms);
++            this.set({translation_x: p.dx, translation_y: p.dy});
++            this._motion.speed = Math.hypot(p.vx, p.vy);
++            return p.done;
++        }, {done: home});
++        this._syncHover();
++    }
++
++    // ── Into an app ──
++
++    // Slow, and over something that takes files: from here on it is offered.
++    _lookUnder(t) {
++        if (!this._file || !this._lastEvent || !FileDrag.isSupported())
++            return;
++        const home = this._homeRect();
++        if (!this._hand.aiming(t, {home}))
++            return;
++        const [x, y] = this._lastEvent.get_coords();
++        Shell.util_set_hidden_from_pick(this, true);
++        const taker = FileDrag.takerAt(x, y);
++        Shell.util_set_hidden_from_pick(this, false);
++        if (taker && this._hand.aiming(t, {home: this._homeOver(taker.window)}))
++            this._offer(this._lastEvent);
++    }
++
++    // Pushing it off the screen passes over what is between its place and the
++    // edge, often a window; that isn't bringing it there.
++    _homeOver(window) {
++        const home = this._homeRect();
++        const screen = Main.layoutManager.findMonitorForActor(this);
++        return window && screen ? Flick.withEdges(home, screen) : home;
++    }
++
++    _offer(event) {
++        const drag = new FileDrag.FileDrag([this._file], {
++            kinds: [this._mime],
++            image: {
++                moveTo: (x, y) => this._offeredMoved(x, y),
++                setRefused: refused => this._refused(refused),
++                finish: () => {},
++            },
+         });
++        const drop = this._drop = {drag, refused: null, back: false};
++        drag.onEnded = result => this._offerEnded(drop, result);
++        this._endGrab();
++        // The drag is over what lies under the thumbnail, not over it.
++        Shell.util_set_hidden_from_pick(this, true);
++        if (drag.begin(event)) {
++            this._stopLooking();
++            vitals('offered', {path: this._file.get_path()});
++            return;
++        }
++        this._drop = null;
++        Shell.util_set_hidden_from_pick(this, false);
++        this._takePointer();
+     }
+ 
+-    _fling() {
+-        const monitor = Main.layoutManager.findMonitorForActor(this);
+-        const distance = monitor ? monitor.x + monitor.width - this.x + 24 * stageScale()
+-            : this.width * 1.5;
+-        // The picture being dragged goes on the way it was thrown instead of
+-        // gliding back to where the drag began.
+-        for (const actor of global.top_window_group.get_children()) {
+-            if (actor.constructor.$gtype.name === 'MetaDnDActor')
+-                actor.ease({translation_x: distance, duration: 220, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
++    _offeredMoved(x, y) {
++        const drop = this._drop;
++        if (!drop)
++            return;
++        const t = nowMs();
++        this._carry(t, x, y);
++        const home = this._homeOver(drop.drag.overClient);
++        if (!drop.back && !this._hand.aiming(t, {home, offered: true})) {
++            drop.back = true;
++            drop.drag.cancel();
+         }
+-        vitals('flung away', {path: this._file?.get_path() ?? null});
+-        this._drag.hide();
++    }
++
++    _refused(refused) {
++        if (!this._drop || this._drop.refused === refused)
++            return;
++        this._drop.refused = refused;
++        this._size(refused ? LIFTED : OFFERED, refused ? 255 : 235);
++    }
++
++    _offerEnded(drop, result) {
++        if (this._drop !== drop)
++            return;
++        this._drop = null;
+         Shell.util_set_hidden_from_pick(this, false);
+-        this._menu?.close(BoxPointer.PopupAnimation.NONE);
+-        this._leave(reduceMotion() ? 0 : distance, 240, Clutter.AnimationMode.EASE_OUT_CUBIC);
++        if (result !== Meta.DataDragResult.CANCELLED) {
++            // The app has it; the file also stays where it was saved.
++            vitals('dropped', {path: this._file?.get_path() ?? null});
++            this._dragging = false;
++            this._startLeaving();
++            this.ease({scale_x: 0.4, scale_y: 0.4, opacity: 0, duration: 160,
++                mode: Clutter.AnimationMode.EASE_OUT_QUAD, onComplete: () => this._gone()});
++            return;
++        }
++        const type = Clutter.get_current_event()?.type();
++        if (type === Clutter.EventType.BUTTON_RELEASE || type === Clutter.EventType.TOUCH_END)
++            this._settle(this._hand.release({t: nowMs()}));
++        else if (drop.back)
++            this._holdOn();
++        else
++            this._interrupted();
++    }
++
++    // A hand can be faster than the thumbnail follows: on a slow frame the
++    // pointer is over the window behind it already, and without a grab the
++    // window gets its movements and the gesture is cancelled.
++    _takePointer() {
++        this._endGrab();
++        this._grab = global.stage.grab(this);
++        this._revokedId = this._grab.connect('notify::revoked', () => {
++            if (this._grab?.is_revoked?.() ?? true)
++                this._interrupted();
++        });
++    }
++
++    // Taken back from the app while the hand still holds it: the gesture that
++    // began it is over, so the pointer is kept another way.
++    _holdOn() {
++        this._size(LIFTED);
++        this._takePointer();
++        this._heldId = this.connect('captured-event', (_actor, event) => {
++            switch (event.type()) {
++            case Clutter.EventType.MOTION:
++            case Clutter.EventType.TOUCH_UPDATE:
++                this._moved(event);
++                return Clutter.EVENT_STOP;
++            case Clutter.EventType.BUTTON_RELEASE:
++            case Clutter.EventType.TOUCH_END:
++                this._released(event);
++                return Clutter.EVENT_STOP;
++            case Clutter.EventType.TOUCH_CANCEL:
++                this._interrupted();
++                return Clutter.EVENT_STOP;
++            case Clutter.EventType.BUTTON_PRESS:
++            case Clutter.EventType.TOUCH_BEGIN:
++                return Clutter.EVENT_STOP;
++            }
++            return Clutter.EVENT_PROPAGATE;
++        });
++    }
++
++    _endGrab() {
++        const grab = this._grab;
++        if (!grab)
++            return;
++        this._grab = null;
++        grab.disconnect(this._revokedId);
++        if (this._heldId)
++            this.disconnect(this._heldId);
++        this._heldId = 0;
++        grab.dismiss();
+     }
+ 
+     // ── Keyboard ──
+@@ -2126,7 +2121,6 @@ class CaptureThumbnail extends Surface {
+             return;
+         this._renaming = true;
+         this._clearTimeout();
+-        this._hideHelper();
+         this._button.reactive = false;
+         const name = this._file.get_basename();
+         this._nameEntry.text = name;
+@@ -2189,10 +2183,8 @@ class CaptureThumbnail extends Surface {
+             else
+                 global.stage.set_key_focus(null);
+         }
+-        if (resume && this.visible && !this._leaving) {
+-            this._showHelper();
++        if (resume && this.visible && !this._leaving)
+             this._syncHover();
+-        }
+     }
+ 
+     // ── Trash and Undo ──
+@@ -2220,7 +2212,6 @@ class CaptureThumbnail extends Surface {
+         if (!this.visible || this._leaving)
+             return;
+         this._trashed = {path};
+-        this._hideHelper();
+         this._undoLabel.text = _('Moved to Trash');
+         this._showPreview(false);
+         this.surface.accessible_name = _('Moved to Trash');
+@@ -2254,7 +2245,6 @@ class CaptureThumbnail extends Surface {
+         this._placeNow();
+         if (focused)
+             this._button.grab_key_focus();
+-        this._showHelper();
+         this._scheduleHide();
+     }
+ 
+diff --git a/js/ui/lumaFileDrag.js b/js/ui/lumaFileDrag.js
+index ce7c11d..555651a 100644
+--- a/js/ui/lumaFileDrag.js
++++ b/js/ui/lumaFileDrag.js
+@@ -155,6 +155,21 @@ class PortalTransfer {
+     }
+ }
+ 
++// Whether something at x, y might take files: a client's window, or a place of
++// the Shell's own (a dock tile, a dock folder). {window: true | false} or null.
++export function takerAt(x, y) {
++    for (let actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
++        actor; actor = actor.get_parent()) {
++        if (actor instanceof Meta.WindowActor)
++            return {window: true};
++        const place = actor._delegate;
++        if (place?.getFileDropDirectory?.() || place?.takesApplicationFiles?.() ||
++            place?.getFileDropAppInfo?.())
++            return {window: false};
++    }
++    return null;
++}
++
+ // ── The drag image ──────────────────────────────────────────────────────────
+ 
+ class DragPreview {
+@@ -245,13 +260,17 @@ export function current() {
+ 
+ export class FileDrag {
+     // files: Gio.File[]; kinds: content types in the same order (for the
+-    // Shell's own targets); origin: the actor the drag left from.
+-    constructor(files, {kinds = [], origin = null, preview = null, hotspot = [0.5, 0.5]} = {}) {
++    // Shell's own targets); origin: the actor the drag left from. `image` is
++    // what is dragged when the surface shows it itself: moveTo(x, y),
++    // setRefused(refused) and finish(result), as DragPreview has them.
++    constructor(files, {kinds = [], origin = null, preview = null, hotspot = [0.5, 0.5],
++        image = null} = {}) {
+         this.files = draggable(files);
+         this.kinds = this.files.map(file => kinds[files.indexOf(file)] ?? 'application/octet-stream');
+         this._origin = origin;
+         this._previewActors = preview ?? [];
+         this._hotspot = hotspot;
++        this._image = image;
+         this.result = null;
+     }
+ 
+@@ -292,8 +311,12 @@ export class FileDrag {
+         _current = this;
+ 
+         const [x, y] = event.get_coords();
+-        this._preview = new DragPreview(this._previewActors, this.files.length, this._hotspot);
+-        this._preview.show(x, y);
++        if (this._image) {
++            this._preview = this._image;
++        } else {
++            this._preview = new DragPreview(this._previewActors, this.files.length, this._hotspot);
++            this._preview.show(x, y);
++        }
+ 
+         // Requested only once someone may ask for it, and answered as soon
+         // as the portal has it: a target that asks earlier waits.
+@@ -360,6 +383,11 @@ export class FileDrag {
+         this._drag = null;
+     }
+ 
++    // Whether a client's window is under it now.
++    get overClient() {
++        return this._drag?.over_client ?? false;
++    }
++
+     cancel() {
+         this._drag?.cancel();
+     }
+diff --git a/js/ui/lumaFlick.js b/js/ui/lumaFlick.js
+new file mode 100644
+index 0000000..5ef91ee
+--- /dev/null
++++ b/js/ui/lumaFlick.js
+@@ -0,0 +1,398 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Holding, throwing and catching something on the screen.
++//
++// One rule for anything a hand can pick up and flick away, as plain
++// arithmetic without the Shell, so it can be tested on its own:
++//
++//   While it is held it is under the hand. When it is let go, momentum says
++//   where it would come to rest, by the decay a list scrolls on with. If that
++//   is mostly off the screen, or if momentum alone carries it further than
++//   its own size, it was thrown: it goes on that way until it is gone.
++//   Anything else springs back to its place, starting with the hand's speed.
++//
++//   const hand = new FlickHand({screens: () => monitors, scale});
++//   hand.press({t, x, y, rect});       // rect: where it is now
++//   const {dx, dy} = hand.move({t, x, y});
++//   const verdict = hand.release({t}); // {outcome: 'click' | 'away' | 'home', velocity, ...}
++//   new Flight({rect, velocity, screens, scale}).at(ms)   // {dx, dy, opacity, done}
++//   new Spring({dx, dy, velocity}).at(ms)                 // {dx, dy, vx, vy, done}
++//
++// Times are milliseconds, places stage pixels, speeds stage pixels per
++// millisecond, rectangles {x, y, width, height}. Distances that belong to a
++// hand rather than to the thing it holds are logical pixels times `scale`.
++
++// Momentum dies away with this time constant, so what is let go at speed v
++// comes to rest v x MOMENTUM_MS further on.
++export const MOMENTUM_MS = 500;
++
++// Speed is the slope of a straight line through the last stretch of movement:
++// one late, early or lost event barely turns it.
++const SPEED_WINDOW_MS = 80;
++const SPEED_WINDOW_MAX_MS = 160;    // with too few events in the short one
++const SPEED_MIN_SAMPLES = 3;
++const SPEED_MIN_SPAN_MS = 8;
++const HISTORY_MS = 400;
++// The hand lay still when it pressed, and what moved it was reported at most a
++// frame later: a flick right after a pause isn't as slow as the pause was long.
++const FIRST_REPORT_MS = 17;
++const BRAKED = 0.4;                 // of its fastest: a hand that is arriving somewhere
++
++// A hand that stops before it lets go has less and less thrown it. The first
++// moments are only the gap between two events. A pointer that runs into the
++// edge of the screen was stopped by the edge, not by the hand.
++const REST_FREE_MS = 25;
++const REST_FREE_AT_EDGE_MS = 400;
++const REST_FADE_MS = 80;
++// Staying within this is resting: letting go of a button moves a mouse a little.
++const REST_SLOP = 2.5;
++
++// Less travel than this is a hand that trembles, not one that moves. A finger
++// rolls as it lands, so it may wander further, unless it is as fast as a throw.
++export const CLICK_SLOP = 6;
++export const TOUCH_SLOP = 10;
++const TOUCH_FLICK_SLOP = 4;
++
++const FLIGHT_MIN_SPEED = 0.5;       // logical px/ms, for what was only let go over the edge
++const FLIGHT_MS = 350;              // plus a fifth of a millisecond per pixel to go
++const FLIGHT_MAX_MS = 700;
++const FLIGHT_MARGIN = 28;           // logical px beyond the edge: its shadow is gone too
++const FLIGHT_FADE_FROM = 0.75;      // of the flight's time
++
++const SPRING_RESPONSE_MS = 380;     // of one undamped swing
++const SPRING_DAMPING = 0.82;        // of critical: the least overshoot that still looks alive
++
++const shifted = (rect, dx, dy) => ({...rect, x: rect.x + dx, y: rect.y + dy});
++
++// How much of `rect` is on the screens, 0 to 1. Screens never overlap.
++export function shareOnScreens(rect, screens) {
++    const area = rect.width * rect.height;
++    if (area <= 0)
++        return 0;
++    let seen = 0;
++    for (const s of screens) {
++        const w = Math.min(rect.x + rect.width, s.x + s.width) - Math.max(rect.x, s.x);
++        const h = Math.min(rect.y + rect.height, s.y + s.height) - Math.max(rect.y, s.y);
++        if (w > 0 && h > 0)
++            seen += w * h;
++    }
++    return Math.min(1, seen / area);
++}
++
++// The place something has at the side of a screen, with the strip between it
++// and the edges it stands at: a hand in there is putting it back or pushing it
++// off, not taking it anywhere.
++export function withEdges(rect, screen) {
++    const left = rect.x - screen.x < rect.width ? screen.x : rect.x;
++    const top = rect.y - screen.y < rect.height ? screen.y : rect.y;
++    const right = screen.x + screen.width - rect.x - rect.width < rect.width
++        ? screen.x + screen.width : rect.x + rect.width;
++    const bottom = screen.y + screen.height - rect.y - rect.height < rect.height
++        ? screen.y + screen.height : rect.y + rect.height;
++    return {x: left, y: top, width: right - left, height: bottom - top};
++}
++
++// Which edges of the whole desktop a point is stopped by: {x: -1 | 0 | 1, y: ..}.
++function edgesAt(x, y, screens) {
++    const on = (px, py) => screens.some(s =>
++        px >= s.x && px < s.x + s.width && py >= s.y && py < s.y + s.height);
++    const at = {x: 0, y: 0};
++    if (!screens.length || !on(x, y))
++        return at;
++    const near = 1.5;
++    if (!on(x + near, y))
++        at.x = 1;
++    else if (!on(x - near, y))
++        at.x = -1;
++    if (!on(x, y + near))
++        at.y = 1;
++    else if (!on(x, y - near))
++        at.y = -1;
++    return at;
++}
++
++// The slope of `axis` over time through samples (least squares).
++function slope(samples, axis) {
++    const n = samples.length;
++    if (n < 2)
++        return 0;
++    const span = samples[n - 1].t - samples[0].t;
++    if (span < SPEED_MIN_SPAN_MS)
++        return (samples[n - 1][axis] - samples[0][axis]) / SPEED_MIN_SPAN_MS;
++    let mt = 0, mv = 0;
++    for (const s of samples) {
++        mt += s.t / n;
++        mv += s[axis] / n;
++    }
++    let top = 0, bottom = 0;
++    for (const s of samples) {
++        top += (s.t - mt) * (s[axis] - mv);
++        bottom += (s.t - mt) ** 2;
++    }
++    return bottom > 0 ? top / bottom : 0;
++}
++
++function axisVelocity(samples, axis, now) {
++    // What an edge holds back on this axis stopped being the hand's movement
++    // when it got there.
++    let last = samples.length - 1;
++    const wall = samples[last].wall[axis];
++    if (wall) {
++        while (last > 0 && samples[last - 1].wall[axis] === wall &&
++            samples[last - 1][axis] === samples[last][axis])
++            last--;
++    }
++    const end = samples[last];
++    let first = last;
++    while (first > 0 && end.t - samples[first - 1].t <= SPEED_WINDOW_MS)
++        first--;
++    while (first > 0 && last - first + 1 < SPEED_MIN_SAMPLES &&
++        end.t - samples[first - 1].t <= SPEED_WINDOW_MAX_MS)
++        first--;
++    const v = slope(samples.slice(first, last + 1), axis);
++    const free = wall && Math.sign(v) === wall ? REST_FREE_AT_EDGE_MS : REST_FREE_MS;
++    const rest = Math.max(0, now - end.t - free);
++    return v * Math.exp(-rest / REST_FADE_MS);
++}
++
++// samples: [{t, x, y, wall: {x, y}}], oldest first. The hand's speed at `now`.
++export function handVelocity(samples, now, scale = 1) {
++    const end = samples.at(-1);
++    while (samples.length > 1 && Math.hypot(samples.at(-2).x - end.x, samples.at(-2).y - end.y) <= REST_SLOP * scale)
++        samples = samples.slice(0, -1);
++    if (samples.length < 2)
++        return {x: 0, y: 0};
++    return {x: axisVelocity(samples, 'x', now), y: axisVelocity(samples, 'y', now)};
++}
++
++// Where something let go at `rect` with `velocity` would come to rest.
++export function restingPlace(rect, velocity) {
++    return shifted(rect, velocity.x * MOMENTUM_MS, velocity.y * MOMENTUM_MS);
++}
++
++// The rule. `firmness` above 1 asks for that much more momentum, for a hand
++// that is known to be doing something else with it (over a drop target).
++export function thrownAway({rect, velocity, screens, firmness = 1}) {
++    const v = {x: velocity.x / firmness, y: velocity.y / firmness};
++    const reach = Math.hypot(v.x * MOMENTUM_MS / rect.width, v.y * MOMENTUM_MS / rect.height);
++    return reach > 1 || shareOnScreens(restingPlace(rect, v), screens) < 0.5;
++}
++
++export class FlickHand {
++    // screens(): the monitors' rectangles; scale: stage pixels per logical one.
++    constructor({screens, scale = 1}) {
++        this._screens = screens;
++        this._scale = scale;
++        this._samples = [];
++        this.held = false;
++    }
++
++    // `caught`: it was taken out of the air, so letting go is never a click.
++    press({t, x, y, rect, touch = false, caught = false}) {
++        this.held = true;
++        this._from = {x, y};
++        this._start = rect;
++        this._pointer = {x, y};
++        this._slop = (touch ? TOUCH_SLOP : CLICK_SLOP) * this._scale;
++        this._flickSlop = (touch ? TOUCH_FLICK_SLOP : CLICK_SLOP) * this._scale;
++        this._travel = caught ? Infinity : 0;
++        this._samples = [];
++        this._note(t);
++        return this;
++    }
++
++    // The hand is at x, y now. Returns how far it has carried it.
++    move({t, x, y}) {
++        if (this._samples.length === 1)
++            this._samples[0].t = Math.max(this._samples[0].t, t - FIRST_REPORT_MS);
++        this._pointer = {x, y};
++        this._note(t);
++        this._travel = Math.max(this._travel, Math.hypot(this.dx, this.dy));
++        return {dx: this.dx, dy: this.dy};
++    }
++
++    _note(t) {
++        const samples = this._samples;
++        const last = samples.at(-1);
++        if (last && t < last.t)
++            t = last.t;
++        samples.push({
++            t,
++            ...this._pointer,
++            wall: edgesAt(this._pointer.x, this._pointer.y, this._screens()),
++        });
++        while (samples.length > 2 && t - samples[0].t > HISTORY_MS)
++            samples.shift();
++    }
++
++    // How far the hand has carried it since the press.
++    get dx() {
++        return this._pointer.x - this._from.x;
++    }
++
++    get dy() {
++        return this._pointer.y - this._from.y;
++    }
++
++    // Where it is now, at its own size.
++    get rect() {
++        return shifted(this._start, this.dx, this.dy);
++    }
++
++    get travelled() {
++        return this._travel > this._slop;
++    }
++
++    velocity(now) {
++        return handVelocity(this._samples, now, this._scale);
++    }
++
++    // Whether letting go at `now` would throw it away.
++    throwing(now, firmness = 1) {
++        return this._travel > this._flickSlop && thrownAway({rect: this.rect, velocity: this.velocity(now),
++            screens: this._screens(), firmness});
++    }
++
++    // Whether the hand is bringing it to what is under it rather than moving or
++    // throwing it: past `home` (a rectangle), not over the edge, and not so
++    // fast that letting go would throw it. A hand that brakes is arriving, and
++    // once it is `offered`, it takes twice the momentum to take it back. A hand at rest says nothing, so ask again
++    // a moment after its last movement.
++    aiming(now, {home, offered = false}) {
++        const {x, y} = this._pointer;
++        const atHome = x >= home.x && x < home.x + home.width &&
++            y >= home.y && y < home.y + home.height;
++        return this.travelled && !atHome &&
++            shareOnScreens(this.rect, this._screens()) >= 0.5 &&
++            !this.throwing(now, offered || this._braking(now) ? 2 : 1);
++    }
++
++    _braking(now) {
++        const speed = v => Math.hypot(v.x, v.y);
++        let fastest = 0;
++        for (let i = this._samples.length - 1, t = Infinity; i > 0; i--) {
++            if (t - this._samples[i].t < SPEED_WINDOW_MS / 2)
++                continue;
++            t = this._samples[i].t;
++            fastest = Math.max(fastest, speed(handVelocity(this._samples.slice(0, i + 1), t, this._scale)));
++        }
++        return speed(this.velocity(now)) < fastest * BRAKED;
++    }
++
++    // `x`, `y`: where the release says the hand was, when it says so.
++    release({t, x = null, y = null}) {
++        if (x !== null && Math.hypot(x - this._pointer.x, y - this._pointer.y) >= 0.5)
++            this.move({t, x, y});
++        this.held = false;
++        const velocity = this.velocity(t);
++        const outcome = this.throwing(t) ? 'away' : this.travelled ? 'home' : 'click';
++        return {outcome, velocity, rect: this.rect,
++            restMs: Math.round(t - this._samples.at(-1).t)};
++    }
++
++    cancel() {
++        this.held = false;
++    }
++}
++
++// Which way it leaves: the way it was thrown, or, when it was only let go
++// over an edge, straight out over that edge.
++function wayOut(rect, velocity, screens) {
++    const speed = Math.hypot(velocity.x, velocity.y);
++    const carry = Math.hypot(velocity.x * MOMENTUM_MS / rect.width,
++        velocity.y * MOMENTUM_MS / rect.height);
++    if (carry > 0.25 || !screens.length)
++        return speed > 0 ? {x: velocity.x / speed, y: velocity.y / speed} : {x: 1, y: 0};
++    let nearest = null;
++    const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
++    for (const s of screens) {
++        const out = {
++            x: cx - Math.min(Math.max(cx, s.x), s.x + s.width),
++            y: cy - Math.min(Math.max(cy, s.y), s.y + s.height),
++        };
++        const far = Math.hypot(out.x, out.y);
++        if (!nearest || far < nearest.far)
++            nearest = {far, out};
++    }
++    const {far, out} = nearest;
++    if (far > 0)
++        return {x: out.x / far, y: out.y / far};
++    return speed > 0 ? {x: velocity.x / speed, y: velocity.y / speed} : {x: 1, y: 0};
++}
++
++// How far along `way` until nothing of `rect` is on any screen.
++function distanceOut(rect, way, screens, margin) {
++    let distance = 0;
++    for (const s of screens) {
++        let enter = -Infinity, leave = Infinity;
++        for (const [axis, size] of [['x', 'width'], ['y', 'height']]) {
++            const low = s[axis] - margin - rect[axis] - rect[size];
++            const high = s[axis] + s[size] + margin - rect[axis];
++            if (Math.abs(way[axis]) < 1e-6) {
++                if (low >= 0 || high <= 0)
++                    leave = -Infinity;
++                continue;
++            }
++            const a = low / way[axis], b = high / way[axis];
++            enter = Math.max(enter, Math.min(a, b));
++            leave = Math.min(leave, Math.max(a, b));
++        }
++        if (leave > enter && leave > 0)
++            distance = Math.max(distance, leave);
++    }
++    return distance;
++}
++
++// On its way off the screen. It starts with the speed it was thrown at and
++// keeps its direction; when that would take too long, it gathers speed.
++export class Flight {
++    constructor({rect, velocity, screens, scale = 1}) {
++        this.way = wayOut(rect, velocity, screens);
++        this.distance = distanceOut(rect, this.way, screens, FLIGHT_MARGIN * scale);
++        const along = velocity.x * this.way.x + velocity.y * this.way.y;
++        this.speed = Math.max(along, FLIGHT_MIN_SPEED * scale);
++        const longest = Math.min(FLIGHT_MAX_MS, FLIGHT_MS + this.distance / scale / 5);
++        this.duration = Math.max(1, Math.min(longest, this.distance / this.speed));
++        this._gain = 2 * Math.max(0, this.distance - this.speed * this.duration) / this.duration ** 2;
++    }
++
++    at(ms) {
++        const t = Math.min(Math.max(0, ms), this.duration);
++        const s = this.speed * t + this._gain * t * t / 2;
++        const v = this.speed + this._gain * t;
++        const fade = (t / this.duration - FLIGHT_FADE_FROM) / (1 - FLIGHT_FADE_FROM);
++        return {
++            dx: this.way.x * s, dy: this.way.y * s,
++            vx: this.way.x * v, vy: this.way.y * v,
++            opacity: 1 - Math.max(0, fade),
++            done: ms >= this.duration,
++        };
++    }
++}
++
++// Back to its place from dx, dy away, starting with the hand's velocity.
++export class Spring {
++    constructor({dx, dy, velocity = {x: 0, y: 0}}) {
++        this._from = {x: dx, y: dy};
++        this._velocity = velocity;
++        this._w0 = 2 * Math.PI / SPRING_RESPONSE_MS;
++        this._wd = this._w0 * Math.sqrt(1 - SPRING_DAMPING ** 2);
++    }
++
++    _axis(axis, t) {
++        const k = SPRING_DAMPING * this._w0;
++        const a = this._from[axis];
++        const b = (this._velocity[axis] + k * a) / this._wd;
++        const e = Math.exp(-k * t), c = Math.cos(this._wd * t), s = Math.sin(this._wd * t);
++        return [e * (a * c + b * s),
++            e * ((b * this._wd - k * a) * c - (a * this._wd + k * b) * s)];
++    }
++
++    at(ms) {
++        const t = Math.max(0, ms);
++        const [dx, vx] = this._axis('x', t);
++        const [dy, vy] = this._axis('y', t);
++        const done = Math.hypot(dx, dy) < 0.5 && Math.hypot(vx, vy) < 0.02;
++        return {dx: done ? 0 : dx, dy: done ? 0 : dy, vx, vy, done};
++    }
++}
+-- 
+2.52.0
+

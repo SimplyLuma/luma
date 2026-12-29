@@ -194,6 +194,11 @@ if depot_in_tools ostree --repo="$out/repo" refs | grep -Fxq "$debug_ref"; then
     --repo "$out/repo" --ref "$debug_ref" >"$out/access-modes-debug.json"
 fi
 
+depot_log "checking the app's own copies of SQLite"
+depot_in_tools python3 -B scripts/os/lib/sqlite_dirsync.py \
+  --repo "$out/repo" --ref "app/$app_id/$DEPOT_ARCH/$branch" ||
+  depot_die "$app_id carries a SQLite that can lose data in a power cut (patches/sqlite/README.md)"
+
 # The app runs on the published runtime, so every luma_appkit name it imports
 # must be in that runtime, and every module of its own packages it imports must
 # be installed; Python finds out only when the line runs.

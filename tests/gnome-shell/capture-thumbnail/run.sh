@@ -2,7 +2,7 @@
 # Capture thumbnail oracle run, inside a container with /oracle mounted and the
 # built Shell installed. The changed JS and CSS load from a resource overlay
 # (CT_OVERLAY, a directory with js/ui and data/theme; `none` tests the
-# installed packages) and the drag helper from CT_HELPER.
+# installed packages).
 # CT_TAG CT_THEME(light|dark|frost|glass) CT_ONLY CT_EVAL CT_TIMEOUT
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
@@ -45,7 +45,6 @@ done
 printf '[Default Applications]\nimage/png=oracle-Opener.desktop\nvideo/webm=oracle-Opener.desktop\n[Added Associations]\nimage/png=oracle-Opener.desktop;oracle-Viewer.desktop;\n' > $HOME/.config/mimeapps.list
 unset GSETTINGS_SCHEMA_DIR
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1
-export LUMA_CAPTURE_DRAG_HELPER=${CT_HELPER:-/usr/libexec/luma-capture-drag}
 export ORACLE_OUT=${CT_OUT:-/oracle/si114/capture-work/out-${CT_TAG:-a}} ORACLE_EVAL=${CT_EVAL:-$H/eval.js} ORACLE_SETTLE=${ORACLE_SETTLE:-9000}
 if [ "${CT_OVERLAY:-none}" != none ]; then
   export G_RESOURCE_OVERLAYS="/org/gnome/shell/ui=$CT_OVERLAY/js/ui:/org/gnome/shell/theme=$CT_OVERLAY/data/theme"

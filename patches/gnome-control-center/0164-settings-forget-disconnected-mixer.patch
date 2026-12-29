@@ -1,0 +1,78 @@
+Subject: [PATCH] Settings: clear the last mixer snapshot on disconnect
+
+Do not leave the previous volume and devices on screen while Gvc is
+disconnected. Keep the initial ready gate and independent settings
+intact. The next ready event repopulates the mixer as usual.
+
+diff --git a/shell/cc-luma-live-sound.c b/shell/cc-luma-live-sound.c
+--- a/shell/cc-luma-live-sound.c
++++ b/shell/cc-luma-live-sound.c
+@@ -28,6 +28,7 @@
+   GHashTable *outputs, *inputs; /* ui device ids */
+   GPtrArray *watched;
+   guint idle;
++  gboolean published;
+   CcLumaReadyGate *gate;
+ } Sound;
+
+@@ -176,6 +177,7 @@
+   if (gvc_mixer_control_get_state (self->control) != GVC_STATE_READY) return G_SOURCE_REMOVE;
+   clear_watches (self);
+
++  self->published = TRUE;
+   /* Outputs and microphones, as the panel's device rows list them. */
+   publish_devices (self, "CFOUT", self->outputs, gvc_mixer_control_lookup_output_id, TRUE);
+   publish_devices (self, "CFIN", self->inputs, gvc_mixer_control_lookup_input_id, FALSE);
+@@ -275,7 +277,38 @@
+ static void output_removed (GvcMixerControl *control, guint id, Sound *self) { g_hash_table_remove (self->outputs, GUINT_TO_POINTER (id)); schedule (self); }
+ static void input_added (GvcMixerControl *control, guint id, Sound *self) { g_hash_table_add (self->inputs, GUINT_TO_POINTER (id)); schedule (self); }
+ static void input_removed (GvcMixerControl *control, guint id, Sound *self) { g_hash_table_remove (self->inputs, GUINT_TO_POINTER (id)); schedule (self); }
+-static void state_changed (GvcMixerControl *control, guint state, Sound *self) { schedule (self); }
++
++static void
++state_changed (GvcMixerControl *control, guint state, Sound *self)
++{
++  if (state == GVC_STATE_FAILED || state == GVC_STATE_CLOSED)
++    {
++      /* Device ids belong to one mixer connection. Drop them even if
++       * discovery was interrupted before the first complete snapshot. */
++      clear_watches (self);
++      g_hash_table_remove_all (self->outputs);
++      g_hash_table_remove_all (self->inputs);
++      if (!self->published) return;
++      self->published = FALSE;
++
++      /* Only clear a previously published mixer. An initial connection
++       * failure must not make the Sound page pass its ready gate. */
++      const char *keys[] = { "out", "cfg", "vol", "mute", "bal", "inDev", "inVol" };
++      g_autoptr (JsonNode) devices = json_node_new (JSON_NODE_ARRAY);
++      g_autoptr (JsonNode) levels = json_node_new (JSON_NODE_OBJECT);
++      json_node_take_array (devices, json_array_new ());
++      json_node_take_object (levels, json_object_new ());
++      for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
++        publish_null (self, keys[i]);
++      cc_luma_fixture_publish_data (self->model, "CFOUT", devices);
++      cc_luma_fixture_publish_data (self->model, "CFIN", devices);
++      cc_luma_fixture_publish_data (self->model, "CFSINKS", levels);
++      cc_luma_fixture_publish (self->model, "lv", levels);
++      return;
++    }
++  schedule (self);
++}
++
+ static void sound_changed (GSettings *settings, const char *key, Sound *self) { schedule (self); }
+
+ static gpointer
+diff --git a/shell/cc-luma-view-sound.c b/shell/cc-luma-view-sound.c
+--- a/shell/cc-luma-view-sound.c
++++ b/shell/cc-luma-view-sound.c
+@@ -159,6 +159,9 @@
+         }
+       goto rows;
+     }
++  /* No volume and no selectable devices: leave out the empty output card. */
++  if (!json_array_get_length (outputs) && !cc_luma_dev_owned (v, "vol"))
++    goto rows;
+   GtkWidget *hero = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+   GtkWidget *outs = cc_luma_dev_card_grid (v);
+   gtk_widget_add_css_class (outs, "cf-outs");

@@ -1,0 +1,226 @@
+From 394d8501e2c49bca516164716118893ae50c9934 Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 10:52:14 +0100
+Subject: [PATCH] Settings: mark Nearby
+
+---
+ shell/cc-luma-live-nearby.c | 20 +++++++-----
+ shell/cc-luma-view-nearby.c | 65 +++++++++++++++++++++----------------
+ 2 files changed, 48 insertions(+), 37 deletions(-)
+
+diff --git a/shell/cc-luma-live-nearby.c b/shell/cc-luma-live-nearby.c
+index cf45a9b..fb18bb3 100644
+--- a/shell/cc-luma-live-nearby.c
++++ b/shell/cc-luma-live-nearby.c
+@@ -11,6 +11,8 @@
+  * nearbyShowCode ShowCode. */
+ #include "cc-luma-live-gsettings.h"
+ 
++#include <glib/gi18n.h>
++
+ #define ADAPTER "nearby"
+ #define NEARBY_BUS "org.projectluma.Nearby1"
+ #define NEARBY_PATH "/org/projectluma/Nearby1"
+@@ -48,7 +50,7 @@ static void
+ publish_folder (Nearby *s)
+ {
+   g_autofree char *path = s->settings ? g_settings_get_string (s->settings, "save-folder") : NULL;
+-  g_autofree char *name = path && *path ? g_path_get_basename (path) : g_strdup ("Downloads");
++  g_autofree char *name = path && *path ? g_path_get_basename (path) : g_strdup (_("Downloads"));
+   cc_luma_fixture_publish_string (s->model, "nearbyFolder", name);
+ }
+ 
+@@ -70,7 +72,7 @@ static gboolean
+ publish_left (gpointer data)
+ {
+   Nearby *s = data;
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+   g_autoptr (GVariant) at = prop (s, "ReachRevertsAt", G_VARIANT_TYPE_INT64);
+   gint64 left = at && reach && g_str_equal (g_variant_get_string (reach, NULL), "everyone") ?
+                 g_variant_get_int64 (at) - g_get_real_time () / G_USEC_PER_SEC : 0;
+@@ -85,9 +87,9 @@ publish_left (gpointer data)
+ static void
+ publish_props (Nearby *s)
+ {
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+   g_autoptr (GVariant) ask = prop (s, "AskFirst", G_VARIANT_TYPE_BOOLEAN);
+-  g_autoptr (GVariant) device = prop (s, "Device", G_VARIANT_TYPE_VARDICT);
++  g_autoptr (GVariant) device = prop (s, "Device", G_VARIANT_TYPE_VARDICT); /* i18n: ignore */
+   const char *name = NULL;
+   if (device) g_variant_lookup (device, "name", "&s", &name);
+   cc_luma_fixture_publish_string (s->model, "nearbyReach", reach ? g_variant_get_string (reach, NULL) : "");
+@@ -156,7 +158,7 @@ got_proxy (GObject *source, GAsyncResult *result, gpointer data)
+   g_clear_object (&s->proxy);
+   s->proxy = proxy;
+   if (proxy) g_signal_connect (proxy, "g-properties-changed", G_CALLBACK (props_changed), s);
+-  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING); /* i18n: ignore */
+   publish_props (s);
+   cc_luma_fixture_publish_boolean (s->model, "nearbyOwned", reach != NULL);
+   mark_ready (s);
+@@ -219,19 +221,19 @@ nearby_write (gpointer state, const char *key, JsonNode *value, GError **error)
+   if (cc_luma_gs_table_covers (s->table, key)) return cc_luma_gs_table_write (s->table, key, value, error);
+   if (g_str_equal (key, "nearbyFolder") && s->settings && text && g_path_is_absolute (text))
+     return g_settings_set_string (s->settings, "save-folder", text) ||
+-           (g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Couldn’t save the folder"), FALSE);
++           (g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Couldn’t save the folder")), FALSE);
+   if (g_str_equal (key, "nearbyAsk") && value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_BOOLEAN)
+     { method = "SetAskFirst"; args = g_variant_new ("(b)", json_node_get_boolean (value)); }
+   else if (g_str_equal (key, "nearbyReach") && text &&
+            (g_str_equal (text, "nobody") || g_str_equal (text, "my-devices") || g_str_equal (text, "contacts") || g_str_equal (text, "everyone")))
+     { method = "SetReach"; args = g_variant_new ("(s)", text); }
+-  else if (g_str_equal (key, "nearbyForget") && text) { method = "Forget"; args = g_variant_new ("(s)", text); }
+-  else if (g_str_equal (key, "nearbyUnblock") && text) { method = "Unblock"; args = g_variant_new ("(s)", text); }
++  else if (g_str_equal (key, "nearbyForget") && text) { method = "Forget"; args = g_variant_new ("(s)", text); } /* i18n: ignore */
++  else if (g_str_equal (key, "nearbyUnblock") && text) { method = "Unblock"; args = g_variant_new ("(s)", text); } /* i18n: ignore */
+   else if (g_str_equal (key, "nearbyShowCode")) { iface = HAND_IFACE; method = "ShowCode"; reply = G_VARIANT_TYPE ("(s)"); }
+   if (!method || !s->proxy)
+     {
+       if (args) g_variant_unref (g_variant_ref_sink (args));
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->proxy ? "Invalid Nearby setting: %s" : "Nearby isn’t running", key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->proxy ? _("Invalid Nearby setting: %s") : _("Nearby isn’t running"), key);
+       return FALSE;
+     }
+   g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, iface, method, args, reply, G_DBUS_CALL_FLAGS_NONE,
+diff --git a/shell/cc-luma-view-nearby.c b/shell/cc-luma-view-nearby.c
+index 7f0b9b0..11a4c99 100644
+--- a/shell/cc-luma-view-nearby.c
++++ b/shell/cc-luma-view-nearby.c
+@@ -5,6 +5,8 @@
+  * cc-luma-live-nearby.c keeps from luma-nearbyd's org.projectluma.Nearby1. */
+ #include "cc-luma-rows.h"
+ 
++#include <glib/gi18n.h>
++
+ gboolean cc_luma_view_nearby_page (const char *page)
+ {
+   return g_strcmp0 (page, "nearby") == 0 || g_strcmp0 (page, "nearby-blocked") == 0;
+@@ -55,7 +57,7 @@ static void folder_chosen (GObject *source, GAsyncResult *result, gpointer data)
+ static void choose_folder (GtkButton *button, View *v)
+ {
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+-  gtk_file_dialog_set_title (dialog, "Save received files to");
++  gtk_file_dialog_set_title (dialog, _("Save received files to"));
+   GtkRoot *window = gtk_widget_get_root (v->root);
+   gtk_file_dialog_select_folder (dialog, GTK_IS_WINDOW (window) ? GTK_WINDOW (window) : NULL, NULL, folder_chosen, g_object_ref (v->root));
+ }
+@@ -105,19 +107,24 @@ static GtkWidget *nav_value (View *v, GtkBox *card, const char *icon, const char
+ static void nearby_page (View *v)
+ {
+   const char *reach = cc_luma_view_text (v, "nearbyReach"), *left = cc_luma_view_text (v, "nearbyLeft");
+-  const char *device = v->phone ? "phone" : *cc_luma_view_text (v, "nearbyDevice") ? cc_luma_view_text (v, "nearbyDevice") : "computer";
++  const char *name = cc_luma_view_text (v, "nearbyDevice");
+   gboolean everyone = g_str_equal (reach, "everyone"), live = cc_luma_fixture_is_live (v->model);
+-  cf_header (v, "Nearby", "Send and receive files, links and text with devices around you.", NULL);
+-
+-  g_autofree char *heading = g_strdup_printf ("Who can see this %s", device);
+-  g_autofree char *nobody = g_strdup_printf ("This %s can’t be seen", device);
+-  g_autofree char *counting = *left ? g_strdup_printf ("%s left · then it goes back", left) : NULL;
++  cf_header (v, _("Nearby"), _("Send and receive files, links and text with devices around you."), NULL);
++
++  /* whole sentences: "this phone" and a name take different words around them in some languages */
++  g_autofree char *heading = v->phone ? g_strdup (_("Who can see this phone")) : *name ?
++    g_strdup_printf (_("Who can see this %s"), name) :
++    g_strdup (_("Who can see this computer"));
++  g_autofree char *nobody = v->phone ? g_strdup (_("This phone can’t be seen")) : *name ?
++    g_strdup_printf (_("This %s can’t be seen"), name) :
++    g_strdup (_("This computer can’t be seen"));
++  g_autofree char *counting = *left ? g_strdup_printf (_("%s left · then it goes back"), left) : NULL;
+   GtkBox *card = cf_group (v, heading, NULL);
+   const char *choices[][3] = {
+-    { "nobody", "Nobody", nobody },
+-    { "my-devices", "My devices", "Only devices signed in to your Luma account" },
+-    { "contacts", "Contacts", "People in your contacts, and your devices" },
+-    { "everyone", "Everyone for 10 minutes", counting ? counting : "Anyone nearby can ask to send you something, then it goes back" },
++    { "nobody", _("Nobody"), nobody },
++    { "my-devices", _("My devices"), _("Only devices signed in to your Luma account") },
++    { "contacts", _("Contacts"), _("People in your contacts, and your devices") },
++    { "everyone", _("Everyone for 10 minutes"), counting ? counting : _("Anyone nearby can ask to send you something, then it goes back") },
+   };
+   for (guint i = 0; i < G_N_ELEMENTS (choices); i++)
+     {
+@@ -133,30 +140,32 @@ static void nearby_page (View *v)
+       g_signal_connect_object (row, "clicked", G_CALLBACK (reach_clicked), v->root, 0);
+     }
+ 
+-  card = cf_group (v, "Receiving", NULL);
+-  GtkWidget *ask = cf_sw (v, card, "nearbyAsk", "Ask before receiving", "From contacts. From everyone, it always asks.", cf_lead_icon ("user-round"));
++  card = cf_group (v, _("Receiving"), NULL);
++  GtkWidget *ask = cf_sw (v, card, "nearbyAsk", _("Ask before receiving"), _("From contacts. From everyone, it always asks."), cf_lead_icon ("user-round"));
+   if (everyone) gtk_widget_set_sensitive (ask, FALSE);
+   if (!live || cc_luma_view_flag (v, "nearbyFolderOwned"))
+-    nav_value (v, card, "folder", "Save received files to", "Photos go to Photos, everything else here",
++    nav_value (v, card, "folder", _("Save received files to"), _("Photos go to Photos, everything else here"),
+                cc_luma_view_text (v, "nearbyFolder"), G_CALLBACK (choose_folder));
+ 
+   if (!live || cc_luma_view_flag (v, "nearbyBridgesOwned"))
+     {
+-      g_autofree char *found = g_strdup_printf ("They can find this %s when it’s set to Contacts or Everyone", device);
+-      card = cf_group (v, "Other devices", NULL);
+-      cf_sw (v, card, "nearbyBridges", "Phones and computers that aren’t Luma", found, cf_lead_icon ("smartphone"));
++      g_autofree char *found = v->phone ? g_strdup (_("They can find this phone when it’s set to Contacts or Everyone")) : *name ?
++        g_strdup_printf (_("They can find this %s when it’s set to Contacts or Everyone"), name) :
++        g_strdup (_("They can find this computer when it’s set to Contacts or Everyone"));
++      card = cf_group (v, _("Other devices"), NULL);
++      cf_sw (v, card, "nearbyBridges", _("Phones and computers that aren’t Luma"), found, cf_lead_icon ("smartphone"));
+       /* settable at any reach: the bridge runs only while reach is Everyone, as its line says */
+-      cf_sw (v, card, "nearbyExperimental", "More phones and tablets (experimental)", "Works with some Wi-Fi chips, and only with Everyone", cf_lead_icon ("sparkles"));
++      cf_sw (v, card, "nearbyExperimental", _("More phones and tablets (experimental)"), _("Works with some Wi-Fi chips, and only with Everyone"), cf_lead_icon ("sparkles"));
+     }
+ 
+-  card = cf_group (v, "Devices you saved", NULL);
++  card = cf_group (v, _("Devices you saved"), NULL);
+   JsonArray *saved = devices (v, "saved");
+   for (guint i = 0; saved && i < json_array_get_length (saved); i++)
+     {
+       JsonObject *d = json_array_get_object_element (saved, i);
+       cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
+-              json_object_get_string_member_with_default (d, "name", ""), json_object_get_string_member_with_default (d, "how", "Saved with a code"),
+-              device_button (v, "Forget", "nearbyForget", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++              json_object_get_string_member_with_default (d, "name", ""), json_object_get_string_member_with_default (d, "how", _("Saved with a code")),
++              device_button (v, _("Forget"), "nearbyForget", json_object_get_string_member_with_default (d, "id", "")), FALSE);
+     }
+   const char *code = cc_luma_view_text (v, "nearbyCode");
+   if (*code)
+@@ -173,21 +182,21 @@ static void nearby_page (View *v)
+           gtk_box_append (GTK_BOX (wells), well);
+         }
+       gtk_accessible_update_property (GTK_ACCESSIBLE (wells), GTK_ACCESSIBLE_PROPERTY_LABEL, code, -1);
+-      cf_row (card, cf_lead_icon ("hash"), "Use a code", "On the other device, open Nearby and type this code.", wells, FALSE);
++      cf_row (card, cf_lead_icon ("hash"), _("Use a code"), _("On the other device, open Nearby and type this code."), wells, FALSE);
+     }
+   else
+-    nav_value (v, card, "hash", "Use a code", "For a device that can’t see this one", NULL, G_CALLBACK (show_code));
++    nav_value (v, card, "hash", _("Use a code"), _("For a device that can’t see this one"), NULL, G_CALLBACK (show_code));
+   JsonArray *blocked = devices (v, "blocked");
+   guint n = blocked ? json_array_get_length (blocked) : 0;
+-  g_autofree char *count = n ? g_strdup_printf (n == 1 ? "%u device" : "%u devices", n) : NULL;
+-  GtkWidget *row = cf_row (card, cf_lead_icon ("ban"), "Blocked", NULL, nav_trail (count ? count : "None"), TRUE);
++  g_autofree char *count = n ? g_strdup_printf (ngettext ("%u device", "%u devices", n), n) : NULL;
++  GtkWidget *row = cf_row (card, cf_lead_icon ("ban"), _("Blocked"), NULL, nav_trail (count ? count : _("None")), TRUE);
+   gtk_widget_set_name (row, "cf-go-nearby-blocked");
+   cc_luma_view_bind_navigation (v, row, "nearby-blocked");
+ }
+ 
+ static void blocked_page (View *v)
+ {
+-  cf_header (v, "Blocked", "They can’t see this device or send it anything.", NULL);
++  cf_header (v, _("Blocked"), _("They can’t see this device or send it anything."), NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   JsonArray *blocked = devices (v, "blocked");
+   for (guint i = 0; blocked && i < json_array_get_length (blocked); i++)
+@@ -195,10 +204,10 @@ static void blocked_page (View *v)
+       JsonObject *d = json_array_get_object_element (blocked, i);
+       cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
+               json_object_get_string_member_with_default (d, "name", ""), NULL,
+-              device_button (v, "Unblock", "nearbyUnblock", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++              device_button (v, _("Unblock"), "nearbyUnblock", json_object_get_string_member_with_default (d, "id", "")), FALSE);
+     }
+   if (!blocked || !json_array_get_length (blocked))
+-    cf_row (card, NULL, "No blocked devices", NULL, NULL, FALSE);
++    cf_row (card, NULL, _("No blocked devices"), NULL, NULL, FALSE);
+ }
+ 
+ void cc_luma_view_nearby_render (View *v)

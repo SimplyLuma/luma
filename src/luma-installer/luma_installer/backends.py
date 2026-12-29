@@ -14,7 +14,7 @@ from . import appimage_payload, capsule_identity, capsule_runtime, network, stor
 from .desktop import (applications_root, capsule_declared_schemes, command_name, desktop_is_console,
                       desktop_mime_types, desktop_window_class, export_command, parse_desktop,
                       parse_desktop_entry, register_handlers, safe_id, write_launcher, write_record)
-from .errors import InstallerError
+from .errors import BackendError, InstallerError, tool_message
 from .progress import phase
 from .model import PackageReport
 from .safety import fingerprint, require_free_space, stage_user_copy, transaction_lock
@@ -49,8 +49,7 @@ def _run(arguments: list[str], *, timeout: int = 1800) -> subprocess.CompletedPr
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallerError(f"The installer backend could not complete: {error}") from error
     if result.returncode != 0:
-        message = next((line.strip() for line in reversed((result.stderr + result.stdout).splitlines()) if line.strip()), "Unknown backend error")
-        raise InstallerError(message)
+        raise BackendError(tool_message(result.stdout, result.stderr, "Unknown backend error"))
     return result
 
 
@@ -884,6 +883,8 @@ def _record_permissions(report: PackageReport, review: bool) -> None:
 
 def _install(report: PackageReport) -> str:
     phase("Check the file", 0, True)
+    if report.signature.broken:
+        raise InstallerError(report.signature.advice)
     with transaction_lock(report.sha256):
         if fingerprint(report.path)[1] != report.sha256:
             raise InstallerError("The package changed after review. Reopen it and review the new fingerprint.")

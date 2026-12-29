@@ -68,7 +68,7 @@ impl Hop {
     }
     async fn peers(&self, #[zbus(connection)] c: &zbus::Connection, #[zbus(header)] h: zbus::message::Header<'_>) -> zbus::fdo::Result<Vec<Dict>> {
         if sandboxed(c, &h).await { return Err(denied()); }
-        Ok(self.dir.list().into_iter().map(|p| {
+        Ok(self.dir.list().into_iter().filter(|p| p.hosts).map(|p| {
             let mut d = Dict::new();
             d.insert("device".into(), Value::from(p.device));
             d.insert("name".into(), Value::from(p.name));

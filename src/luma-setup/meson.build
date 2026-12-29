@@ -23,6 +23,7 @@ python.install_sources(
   'luma_setup/sheet.py',
   'luma_setup/sheet_tv.py',
   'luma_setup/system.py',
+  'luma_setup/textsize.py',
   'luma_setup/welcome.py',
   'luma_setup/setup.css',
   subdir: 'luma_setup',
