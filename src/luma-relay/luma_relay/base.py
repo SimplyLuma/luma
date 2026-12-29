@@ -13,6 +13,7 @@ environment starts as a small copy of it.
 from __future__ import annotations
 
 import fcntl
+import filecmp
 import hashlib
 import os
 import re
@@ -32,7 +33,7 @@ from .wine_integration import wine_runtime_root
 
 WINE_DATA = Path("/usr/share/wine")
 #: Raise it when the way a base is made changes.
-BASE_FORMAT = "6"
+BASE_FORMAT = "7"
 #: Folder in the environment -> folders of the Wine tree it links to, first one wins.
 SYSTEM_FOLDERS = {
     "system32": ("aarch64-windows", "x86_64-windows"),
@@ -53,7 +54,7 @@ BROUGHT_ALONG = re.compile(
 SYSTEM_PLACES = tuple(Path(place) for place in (
     "/usr", "/etc", "/sys", "/proc", "/dev", "/run/user", "/relay", "/source"))
 SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
-#: An environment that came with the system: luma-wine brings one on ARM.
+#: An environment that came with the system: luma-wine brings one, on x86 it is made with the image (ready_made.py).
 SHIPPED = Path("/usr/share/luma-relay/windows-template")
 MADE_FOR = ".luma-wine-version"
 
@@ -309,9 +310,11 @@ def _tidy(root: Path) -> None:
                 pass
 
 
-def takes_longer(root: Path) -> bool:
-    """Whether a start has more to do first than usual, and enough of it for a word."""
-    return available() and (outdated(root) or not ready() and not _shipped())
+def takes_longer(root: Path) -> str:
+    """How long a start gets ready first when that is worth a word: "seconds", "minute" or ""."""
+    if not available() or ready() and not outdated(root):
+        return ""
+    return "seconds" if ready() or _shipped() else "minute"
 
 
 def _shipped() -> bool:
@@ -356,7 +359,8 @@ def _make(making: Path, stamp: str) -> None:
         (making / name).mkdir(mode=0o700)
     copied = _registered()
     _short_inf(making / "wine.inf", stamp, copied)
-    if _shipped():
+    shipped = _shipped()
+    if shipped:
         _take_shipped(making)
     else:
         for folder, own in _system_folders(making, make=True):
@@ -367,7 +371,8 @@ def _make(making: Path, stamp: str) -> None:
     for folder, own in _system_folders(making, make=True):
         _link_unchanged(own, folder)
         _link_all(own, folder)
-    link_copies(making / "prefix/drive_c/windows")
+    if not shipped:
+        link_copies(making / "prefix/drive_c/windows")
     _tidy(making)
     shutil.rmtree(making / "run")
     (making / "prefix/.luma-base").write_text(stamp + "\n", encoding="utf-8")
@@ -471,10 +476,15 @@ def create(root: Path) -> bool:
     base = ensure()
     if base is None:
         return False
-    prefix = root / "prefix"
+    prefix, copying = root / "prefix", ".luma-copying"
+    if inside.is_file(root, f"prefix/{copying}"):
+        shutil.rmtree(prefix)  # the person had enough of waiting, or the power went
     if prefix.is_dir() and any(prefix.iterdir()):
         return False
+    prefix.mkdir(mode=0o700, exist_ok=True)
+    inside.write(root, f"prefix/{copying}", b"")
     shutil.copytree(base / "prefix", prefix, symlinks=True, dirs_exist_ok=True)
+    (prefix / copying).unlink()
     return True
 
 

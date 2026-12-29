@@ -220,6 +220,20 @@ class Wine(Home):
         self.assertEqual(self.secret.read_text(), "SECRET")
         self.work()
 
+    def test_copies_of_what_the_system_has_become_links(self):
+        self.sxs.joinpath("part").mkdir(parents=True)
+        (self.sxs / "part/other-name.dll").write_bytes(self.builtin); (self.sxs / "part/own.dll").write_bytes(b"own")
+        base.link_copies(self.root / "prefix/drive_c/windows")
+        self.assertEqual(os.readlink(self.sxs / "part/other-name.dll"), str(self.top / "wine/x86_64-windows/a.dll"))
+        self.assertFalse((self.sxs / "part/own.dll").is_symlink())
+
+    def test_a_copy_that_was_cut_short_is_made_again(self):
+        new = self.top / "data/new"; (new / "prefix").mkdir(parents=True)
+        (new / "prefix/.luma-copying").write_bytes(b""); (new / "prefix/half").write_bytes(b"")
+        self.assertTrue(base.create(new))
+        self.assertEqual([path.name for path in (new / "prefix").iterdir()], ["drive_c"])
+        self.assertFalse(base.create(new))
+
     def test_links_to_files(self):
         (self.sxs / "part").mkdir(parents=True)
         for name in ("winsxs/part/b.dll", "system32/msvcp140.dll", "system32/.msvcp140.dll.luma-copy"):
