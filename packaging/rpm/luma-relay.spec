@@ -103,7 +103,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 # An image gets its Windows environment for exactly the Wine it carries. Without
 # one the first program waits while it is made, so a failure stops nothing.
 %transfiletriggerin -- %{_datadir}/wine/wine.inf
-timeout 300 %{_bindir}/luma-relay ready-made >/dev/null 2>&1 || :
+timeout -k 5 120 %{_bindir}/luma-relay ready-made >/dev/null 2>&1 || :
 
 %postun
 if [ "$1" = 0 ]; then rm -rf %{_datadir}/luma-relay/windows-template; fi
