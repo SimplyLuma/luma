@@ -215,6 +215,9 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Tue Dec 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Signing in without a Mod no longer starts the recovery of Mods.
+
 * Sun Dec 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.35
 - The system caches are no longer rebuilt at every start: a desktop Mod the OS
   only offers made the image's own Mod set look changed.

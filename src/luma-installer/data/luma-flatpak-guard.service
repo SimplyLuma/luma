@@ -1,7 +1,7 @@
 [Unit]
 Description=Keep Luma's records and the session's controls from every Flatpak
 Documentation=https://simplyluma.com/apps
-Before=graphical-session-pre.target
+# The desktop waits for it through luma-flatpak-guard-signin.service, when something changed.
 # This person's global Flatpak override takes Luma's own folders, Flatpak's
 # overrides, autostart and user services away from every Flatpak, whatever its
 # bundle declares (luma_installer.flatpak_guard). Runs at sign-in and when
@@ -13,13 +13,12 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+ExecStartPre=-/usr/libexec/luma-flatpak-guard-signin note
 ExecStart=/usr/libexec/luma-flatpak-guard
+ExecStartPost=-/usr/libexec/luma-flatpak-guard-signin keep
 # An application it could not read is locked down and the run fails: tried again,
 # backing off from 30 s to 15 min, until every application is read and verified.
 Restart=on-failure
 RestartSec=30s
 RestartSteps=5
 RestartMaxDelaySec=15min
-
-[Install]
-WantedBy=default.target

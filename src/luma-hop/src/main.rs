@@ -61,7 +61,7 @@ async fn main() {
             let bus = zbus::Connection::session().await.ok();
             let d = peers::Directory::default();
             d.load(bus.as_ref()).await;
-            for p in d.list() {
+            for p in d.list().into_iter().filter(|p| p.hosts) {
                 println!("{}\t{}\t{}\t{}", p.device, p.name, p.addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(","), peers::hex(&p.key));
             }
         }
@@ -250,17 +250,25 @@ async fn lists(bus: zbus::Connection, state: Arc<host::State>, wanted: Arc<Wante
     }
 }
 
-/// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there.
+/// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there. Signed out it can't be:
+/// then nothing is asked until the account changes (each try would start luma-coeditd for a minute).
 async fn start_p2p(bus: zbus::Connection, key: Arc<keys::DeviceKey>, dir: peers::Directory, reload: Arc<tokio::sync::Notify>) {
+    use futures_util::StreamExt;
     let mut said = String::new();
+    let mut waiting = |e: String| if e != said { eprintln!("luma-hop: Hop across networks is waiting: {e}"); said = e; };
     loop {
-        match p2p::start(&bus, &key, dir.admit(reload.clone())).await {
-            Ok(_) => return,
-            Err(e) => {
-                if e != said { eprintln!("luma-hop: Hop across networks is waiting: {e}"); said = e; }
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            }
+        // Before the question, so a sign-in right after it is heard.
+        let signals = connect_signals(&bus).await;
+        if account::sign_in(account::ask(&bus, "GetState").await).is_ok_and(|device| device.is_empty()) {
+            waiting("signed out of Luma Connect".into());
+            // The five minutes are for a signal that was missed.
+            let missed = tokio::time::sleep(std::time::Duration::from_secs(300));
+            match signals { Some(mut s) => tokio::select! { _ = s.next() => {} _ = missed => {} }, None => missed.await }
+            continue;
         }
+        drop(signals);
+        match p2p::start(&bus, &key, dir.admit(reload.clone())).await { Ok(_) => return, Err(e) => waiting(e) }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }
 
@@ -372,13 +380,57 @@ async fn serve(ctx: &Ctx) -> Ended {
 }
 
 /// Connect Sync's answer ("unchanged" when it had nothing new to write), or the error.
-async fn publish(bus: &zbus::Connection, public: Vec<u8>) -> String {
+async fn publish(bus: &zbus::Connection, public: Vec<u8>) -> String { publish_at(bus, transport::PORT as u32, public).await }
+
+async fn publish_at(bus: &zbus::Connection, port: u32, public: Vec<u8>) -> String {
     match bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1", Some("org.projectluma.ConnectSync1"),
-                          "PublishHopOffer", &(transport::PORT as u32, public)).await {
+                          "PublishHopOffer", &(port, public)).await {
         Ok(reply) => reply.body().deserialize::<String>().unwrap_or_else(|e| e.to_string()),
         Err(e) => e.to_string(),
     }
 }
+
+/// Sessions from this device to others.
+static OUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While it lives, the account's other devices know this one by its Hop key. A device that serves offers it anyway; one
+/// whose incoming Hop is off tells its key with port 0 for as long as it Hops out: they admit only keys they know.
+pub struct Known { renew: tokio::task::JoinHandle<()>, bus: Option<zbus::Connection> }
+
+impl Known {
+    pub async fn new(key: &keys::DeviceKey) -> Known {
+        OUT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let bus = zbus::Connection::session().await.ok();
+        let public = key.public.to_vec();
+        if let Some(bus) = &bus { tell(bus, &public).await; }
+        let renew = tokio::spawn({
+            let bus = bus.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(offer::RENEW).await;
+                    if let Some(bus) = &bus { tell(bus, &public).await; }
+                }
+            }
+        });
+        Known { renew, bus }
+    }
+}
+
+impl Drop for Known {
+    fn drop(&mut self) {
+        self.renew.abort();
+        if OUT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) != 1 { return; }
+        let Some(bus) = self.bus.take() else { return };
+        tokio::spawn(async move { if !allowed().await { withdraw(&bus).await; } });   // else it runs out in ten minutes
+    }
+}
+
+async fn tell(bus: &zbus::Connection, public: &[u8]) {
+    if allowed().await { return; }
+    let said = publish_at(bus, 0, public.to_vec()).await;
+    if said != "published" && said != "unchanged" { eprintln!("luma-hop: this device's key wasn't told to the others: {said}"); }
+}
+
 async fn withdraw(bus: &zbus::Connection) {
     let _ = bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1", Some("org.projectluma.ConnectSync1"),
                             "WithdrawHopOffer", &()).await;

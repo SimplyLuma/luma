@@ -127,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     earlier = commands.add_parser("earlier", help="earlier states of an app that the account still has; fetch one as a version on this device")
     earlier.add_argument("app")
     earlier.add_argument("state", nargs="?", help="as the list names it; the app's data stays as it is until that version is used in Settings")
+    commands.add_parser("forget", help="delete the Sync keys of earlier sign-ins from this computer (they are kept for the same account to come back)")
     wipe = commands.add_parser("delete-account", help="delete everything synced, from the Hub (needs the recovery key)")
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
@@ -158,6 +159,14 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "daemon":
         from .service import main as service_main
         return service_main()
+
+    if arguments.command == "forget":           # also, and mostly, when signed out
+        from .hub import load_registration
+        from .keystore import forget_earlier, open_keystore
+        now = load_registration()
+        gone = forget_earlier(open_keystore(), now.device if now is not None else "")
+        print(f"Deleted the Sync keys of {gone} earlier sign-in{'' if gone == 1 else 's'}." if gone else "There are none.")
+        return 0
 
     from .sync import Sync
     try:
@@ -324,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
                     words_file.stream.close()
                     words_file.path.unlink(missing_ok=True)     # no new key was made: no empty file left behind
                     words_file.stream = None
+                if not words and (sync.account.recovery_due() or {}).get("why") == "removed":
+                    print("That device knew your recovery key. The key still works; luma-sync recovery-key --replace makes a new one.")
         elif arguments.command == "app":
             if arguments.action == "delete":
                 target = appdata.targets(sync.hub.device).get(arguments.app)
