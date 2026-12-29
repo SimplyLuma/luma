@@ -62,6 +62,10 @@ class Store:
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         raise NotImplementedError
 
+    def removal_question(self, item: Item, said: Callable[[str], None]) -> None:
+        """`said(line)` with what uninstalling does to the app as it runs now, '' when it does not run."""
+        said("")
+
     def update(self, item: Item, devices: tuple[str, ...], done: Done, *, approve: bool = False) -> None:
         raise NotImplementedError
 

@@ -61,9 +61,9 @@ for patch in "$repo_root"/patches/ibus/00[0-9][0-9]-*.patch; do
   install -m 0644 "$patch" "$rpmbuild_dir/SOURCES/"
   patch_count=$((patch_count + 1))
 done
-# 0000 (spec) and 0001 (picker names); a glob that matched nothing is a failure.
-[ "$patch_count" -ge 2 ] || {
-  printf 'error: expected at least 2 IBus patches, found %s\n' "$patch_count" >&2
+# 0000 (spec), 0001 (picker names) and 0002 (their list); a glob that matched nothing is a failure.
+[ "$patch_count" -ge 3 ] || {
+  printf 'error: expected at least 3 IBus patches, found %s\n' "$patch_count" >&2
   exit 1
 }
 (

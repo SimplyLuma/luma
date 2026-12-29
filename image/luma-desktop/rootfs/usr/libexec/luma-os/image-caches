@@ -1,0 +1,89 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Does this start need a cache rebuilt that the image already carries?
+# ExecCondition= of the units that rebuild it: status 0 runs the unit, 1 skips it.
+#
+#   ld      ldconfig.service. systemd-sysext gives the merged /usr the time of
+#           the merge, so ConditionNeedsUpdate=/etc holds at every start.
+#           The image's /usr/etc/ld.so.cache fits when what is merged and the
+#           linker's configuration are the image's own. A layered package's
+#           library is found without an entry (ld.so searches the default
+#           directories); one that adds a directory changes the configuration.
+#   ld-inputs      that configuration, for the image build to record.
+#   hwdb    systemd-hwdb-update.service. The image carries
+#           /usr/lib/udev/hwdb.bin; /etc needs one only for rules in
+#           /etc/udev/hwdb.d.
+#   once NAME      a unit with work to do once per deployment and set of merged
+#                  extensions; its ExecStartPost calls `done NAME`.
+#
+# Whatever is unclear runs the unit, as without this program.
+set -u
+shopt -s nullglob
+root=${LUMA_IMAGE_CACHES_ROOT:-}
+state=$root/var/lib/luma-image-caches
+
+links() {  # DIR: each entry and where it leads
+  local entry
+  for entry in "$1"/*; do printf '%s %s\n' "${entry##*/}" "$(readlink "$entry" || echo file)"; done
+}
+
+extensions_are_the_images() {
+  local further=("$root"/run/extensions/* "$root"/var/lib/extensions/* "$root"/run/confexts/* "$root"/var/lib/confexts/*)
+  [ "${#further[@]}" -eq 0 ] && [ "$(links "$root/etc/extensions")" = "$(links "$root/usr/etc/extensions")" ]
+}
+
+ld_inputs() {
+  local file
+  for file in "$root"/etc/ld.so.conf "$root"/etc/ld.so.conf.d/*; do
+    printf '%s\n' "== ${file#"$root"}"; cat "$file" || return 1
+  done
+}
+
+# Put the image's own file (or nothing) in /etc back, so that the next OS
+# update replaces it: OSTree keeps an /etc file that was changed here.
+restore() {
+  local image=$root/usr/etc/$1 here=$root/etc/$1
+  cmp -s "$image" "$here" && return 0
+  cp --preserve=mode,ownership,timestamps,context "$image" "$here.luma-new" 2>/dev/null ||
+    cp --preserve=mode,ownership,timestamps "$image" "$here.luma-new" || return 1
+  mv -f "$here.luma-new" "$here"
+}
+
+deployment() {
+  local word words
+  read -ra words <"$root/proc/cmdline" || return 1
+  for word in "${words[@]}"; do
+    case $word in ostree=*) readlink -e "$root/sysroot${word#ostree=}" && return ;; esac
+  done
+  return 1
+}
+
+key() {
+  deployment || return 1
+  local dir
+  for dir in etc/extensions run/extensions var/lib/extensions; do links "$root/$dir"; done
+}
+
+case "${1:-} ${2:-}" in
+  'ld ')
+    [ -s "$root/usr/etc/ld.so.cache" ] && extensions_are_the_images &&
+      [ "$(ld_inputs)" = "$(cat "$root/usr/lib/luma-os/ld.so.inputs" || echo missing)" ] 2>/dev/null &&
+      restore ld.so.cache || exit 0
+    exit 1 ;;
+  'ld-inputs ') ld_inputs; exit ;;
+  'hwdb ')
+    [ -s "$root/usr/lib/udev/hwdb.bin" ] || exit 0
+    rules=("$root"/etc/udev/hwdb.d/*)
+    [ "${#rules[@]}" -eq 0 ] && rm -f "$root/etc/udev/hwdb.bin" || exit 0
+    exit 1 ;;
+  'once '[a-z]*)
+    now=$(key) || exit 0
+    [ "$now" = "$(cat "$state/$2" 2>/dev/null)" ] && exit 1
+    exit 0 ;;
+  'done '[a-z]*)
+    now=$(key) || exit 0
+    mkdir -p "$state" && printf '%s\n' "$now" >"$state/$2.new" && mv -f "$state/$2.new" "$state/$2"
+    exit 0 ;;
+  *) echo "usage: image-caches ld|hwdb|once NAME|done NAME" >&2; exit 0 ;;
+esac

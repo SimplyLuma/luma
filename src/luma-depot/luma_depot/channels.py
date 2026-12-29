@@ -95,7 +95,8 @@ def presentation(entry, *, installable: bool) -> dict:
         out['source_label'] = 'From Fedora'
         out['update_note'] = 'With Luma’s system updates'
     elif channel.kind == 'luma':
-        out['source_label'] = 'From Luma'
+        # Luma's own apps say "Luma"; a developer's app that Luma hosts says "Luma Depot".
+        out['source_label'] = 'From Luma' if entry.tier == 'luma' else 'From Luma Depot'
         out['source_verified'] = True
         out['source_verifier'] = VERIFIERS['luma']
     elif channel.kind == 'publisher':
@@ -330,10 +331,11 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
     """
     import os
     from dataclasses import replace
-    from luma_installer import depot_deb_repository as apt, workflow
+    from luma_installer import depot_deb_repository as apt, running_app, workflow
     from luma_installer.depot_errors import explain, journal
     from luma_installer.errors import InstallerError
     from luma_installer.inspectors import inspect_package
+    from luma_installer.package_signature import Signature, State
     from luma_installer.progress import Transaction, current
 
     source = entry.deb_repository
@@ -346,6 +348,7 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
         if action == 'remove':
             say(0.1, 'Removing')
             for record in existing:
+                running_app.close(record, entry.name)
                 workflow.remove(record, keep_data=True)
             return 'removed' if existing else 'unchanged'
         say(0.02, 'Checking the publisher’s repository')
@@ -359,7 +362,8 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
         if report.kind != 'deb' or report.title != source.package:
             raise apt.RepositoryError('The downloaded file is not the package the listing names.')
         from luma_installer import depot_access
-        report = replace(report, access=depot_access.take(app_id) or report.access, verified=True,
+        report = replace(report, access=depot_access.take(app_id) or report.access,
+                         signature=Signature(State.SIGNED, source.name),
                          version=resolved.version,
                          publisher=entry.channel.publisher if entry.channel else source.name,
                          identity=f'Signed by {source.name}’s repository; checked by Depot')

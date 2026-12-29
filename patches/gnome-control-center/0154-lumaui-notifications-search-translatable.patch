@@ -1,0 +1,404 @@
+From 0a3630b80f3486ce90fef34d01ec72e58e00f0bd Mon Sep 17 00:00:00 2001
+From: Michal Wilkowski <86675144+m-wilkowski@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:44:38 +0100
+Subject: [PATCH] Settings: mark Notifications and Search
+
+---
+ shell/cc-luma-discovery.c          |  3 +-
+ shell/cc-luma-live-notifications.c |  9 ++---
+ shell/cc-luma-live-search.c        | 19 +++++-----
+ shell/cc-luma-search-locations.c   | 19 +++++-----
+ shell/cc-luma-view-discovery.c     | 57 +++++++++++++++---------------
+ 5 files changed, 56 insertions(+), 51 deletions(-)
+
+diff --git a/shell/cc-luma-discovery.c b/shell/cc-luma-discovery.c
+index 80ac672..4781d58 100644
+--- a/shell/cc-luma-discovery.c
++++ b/shell/cc-luma-discovery.c
+@@ -2,6 +2,7 @@
+ #include "cc-luma-discovery.h"
+ #include <gio/gio.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ const char *cc_luma_app_name (CcLumaFixture *model, const char *id)
+ {
+@@ -19,7 +20,7 @@ static gboolean is_flag (CcLumaFixture *model, const char *key)
+ }
+ static gboolean invalid (GError **error)
+ {
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid notification or search setting");
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Invalid notification or search setting"));
+   return FALSE;
+ }
+ static gboolean duration_allowed (gint64 seconds)
+diff --git a/shell/cc-luma-live-notifications.c b/shell/cc-luma-live-notifications.c
+index cdbbb06..0d929b3 100644
+--- a/shell/cc-luma-live-notifications.c
++++ b/shell/cc-luma-live-notifications.c
+@@ -9,6 +9,7 @@
+ #include "cc-luma-discovery.h"
+ #include <gio/gdesktopappinfo.h>
+ #include <string.h>
++#include <glib/gi18n.h>
+ 
+ #define MASTER_SCHEMA "org.gnome.desktop.notifications"
+ #define APP_SCHEMA MASTER_SCHEMA ".application"
+@@ -36,8 +37,8 @@ system_service (GDesktopAppInfo *app)
+   if (!categories || !*categories) return FALSE;
+   g_auto (GStrv) split = g_strsplit (categories, ";", -1);
+   return g_strv_contains ((const char * const *) split, "X-GNOME-Settings-Panel") ||
+-         g_strv_contains ((const char * const *) split, "Settings") ||
+-         g_strv_contains ((const char * const *) split, "System");
++         g_strv_contains ((const char * const *) split, "Settings") || /* i18n: ignore */
++         g_strv_contains ((const char * const *) split, "System"); /* i18n: ignore */
+ }
+ 
+ /* panels/notifications app_info_get_id + g_strcanon + lower case. */
+@@ -174,12 +175,12 @@ notifications_write (gpointer state, const char *key, JsonNode *value, GError **
+   if (!app) return FALSE;
+   if (!JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s can’t take that value", key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("%s can’t take that value"), key);
+       return FALSE;
+     }
+   if (!g_settings_is_writable (app, "enable"))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s is locked by policy", key);
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("%s is locked by policy"), key);
+       return FALSE;
+     }
+   return g_settings_set_boolean (app, "enable", json_node_get_boolean (value));
+diff --git a/shell/cc-luma-live-search.c b/shell/cc-luma-live-search.c
+index 6bd0365..d8e72a7 100644
+--- a/shell/cc-luma-live-search.c
++++ b/shell/cc-luma-live-search.c
+@@ -10,8 +10,9 @@
+ #include "cc-luma-discovery.h"
+ #include "cc-luma-search-locations.h"
+ #include <gio/gdesktopappinfo.h>
++#include <glib/gi18n.h>
+ 
+-#define PROVIDER_GROUP "Shell Search Provider"
++#define PROVIDER_GROUP "Shell Search Provider" /* i18n: ignore */
+ 
+ typedef struct {
+   char *id;               /* desktop id */
+@@ -198,15 +199,15 @@ set_list (Search *self, const char *key, GPtrArray *list, GError **error)
+   g_ptr_array_add (list, NULL);
+   if (!g_settings_is_writable (self->search, key))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Search results are locked by policy");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Search results are locked by policy"));
+       return FALSE;
+     }
+   if (!g_settings_set_strv (self->search, key, (const char * const *) list->pdata)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Search results could not be saved"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Search results could not be saved")); return FALSE;
+   }
+   g_auto (GStrv) saved = g_settings_get_strv (self->search, key);
+   if (!g_strv_equal ((const char * const *) saved, (const char * const *) list->pdata)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Search results did not remain saved"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Search results did not remain saved")); return FALSE;
+   }
+   return TRUE;
+ }
+@@ -218,7 +219,7 @@ write_providers (Search *self, JsonNode *value, GError **error)
+   JsonArray *list = JSON_NODE_HOLDS_ARRAY (value) ? json_node_get_array (value) : NULL;
+   if (!self->providers || !list || json_array_get_length (list) != self->providers->len)
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Search results can’t take that list");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Search results can’t take that list"));
+       return FALSE;
+     }
+   g_autoptr (GPtrArray) order = g_ptr_array_new ();
+@@ -232,7 +233,7 @@ write_providers (Search *self, JsonNode *value, GError **error)
+         if (g_str_equal (((Provider *) self->providers->pdata[j])->id, id)) p = self->providers->pdata[j];
+       if (!p || g_ptr_array_find_with_equal_func (order, p->id, g_str_equal, NULL))
+         {
+-          g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Search results can’t take that list");
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Search results can’t take that list"));
+           return FALSE;
+         }
+       g_ptr_array_add (order, p->id);
+@@ -241,7 +242,7 @@ write_providers (Search *self, JsonNode *value, GError **error)
+       if (off_all)
+         {
+           /* GNOME's own "App Search" switch is off: no app searches. */
+-          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Searching in apps is turned off");
++          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Searching in apps is turned off"));
+           return FALSE;
+         }
+       /* panels/search switch_settings_mapping_set_generic */
+@@ -288,7 +289,7 @@ write_places (Search *self, JsonNode *value, GError **error)
+   JsonNode *now = cc_luma_fixture_get (self->model, "sl");
+   if (!JSON_NODE_HOLDS_OBJECT (value) || !now || !JSON_NODE_HOLDS_OBJECT (now))
+     {
+-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Search folders can’t take that value");
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Search folders can’t take that value"));
+       return FALSE;
+     }
+   JsonObject *wanted = json_node_get_object (value), *current = json_node_get_object (now);
+@@ -316,7 +317,7 @@ write_places (Search *self, JsonNode *value, GError **error)
+     }
+   return TRUE;
+ invalid:
+-  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Search folders can’t take that value");
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("Search folders can’t take that value"));
+   return FALSE;
+ }
+ 
+diff --git a/shell/cc-luma-search-locations.c b/shell/cc-luma-search-locations.c
+index f600cc6..157d91b 100644
+--- a/shell/cc-luma-search-locations.c
++++ b/shell/cc-luma-search-locations.c
+@@ -8,6 +8,7 @@
+ #include <string.h>
+ #include <fcntl.h>
+ #include <unistd.h>
++#include <glib/gi18n.h>
+ 
+ #define RECURSIVE "index-recursive-directories"
+ #define SINGLE "index-single-directories"
+@@ -18,7 +19,7 @@ gboolean cc_luma_search_locations_check (GSettings *settings, GError **error)
+   if (G_IS_SETTINGS (settings)) g_object_get (settings, "settings-schema", &schema, "delay-apply", &delayed, NULL);
+   if (delayed) {
+     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PENDING,
+-                         "Search folder edits require committed native settings, not an unrelated delayed draft");
++                         "Search folder edits require committed native settings, not an unrelated delayed draft"); /* i18n: ignore */
+     return FALSE;
+   }
+   if (schema && g_settings_schema_has_key (schema, RECURSIVE) && g_settings_schema_has_key (schema, SINGLE)) {
+@@ -27,7 +28,7 @@ gboolean cc_luma_search_locations_check (GSettings *settings, GError **error)
+     if (g_variant_type_equal (g_settings_schema_key_get_value_type (recursive), G_VARIANT_TYPE_STRING_ARRAY) &&
+         g_variant_type_equal (g_settings_schema_key_get_value_type (single), G_VARIANT_TYPE_STRING_ARRAY)) return TRUE;
+   }
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid search indexer location schema"); return FALSE;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid search indexer location schema"); return FALSE; /* i18n: ignore */
+ }
+ GSettings *cc_luma_search_locations_new (GError **error)
+ {
+@@ -42,7 +43,7 @@ GSettings *cc_luma_search_locations_new (GError **error)
+         g_variant_type_equal (g_settings_schema_key_get_value_type (single), G_VARIANT_TYPE_STRING_ARRAY))
+       return g_settings_new_full (schema, NULL, NULL);
+   }
+-  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Search indexer location settings are unavailable"); return NULL;
++  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Search indexer location settings are unavailable")); return NULL;
+ }
+ char **cc_luma_search_locations_dup (GSettings *settings, gboolean recursive)
+ {
+@@ -95,7 +96,7 @@ static gboolean backup (GSettings *settings, const char *dir, const char *key, G
+   g_autoptr(GVariant) boxed = g_variant_get_child_value (saved, 2);
+   g_autoptr(GVariant) value = g_variant_get_variant (boxed);
+   if (!g_variant_is_of_type (value, G_VARIANT_TYPE_STRING_ARRAY)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Settings backup does not match the edited setting");
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Settings backup does not match the edited setting"); /* i18n: ignore */
+     return FALSE;
+   }
+   return TRUE;
+@@ -108,11 +109,11 @@ static void apply (GTask *task, gpointer source, gpointer task_data, GCancellabl
+   g_autoptr (GError) error = NULL;
+   if (!cc_luma_search_locations_check (settings, &error)) { g_task_return_error (task, g_steal_pointer (&error)); return; }
+   g_autofree char *path = g_file_get_path (edit->folder);
+-  if (!path || !g_path_is_absolute (path)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Search folders must be local folders"); return; }
++  if (!path || !g_path_is_absolute (path)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Search folders must be local folders")); return; }
+   const char *keys[] = { RECURSIVE, SINGLE };
+   guint count = edit->enabled ? 1 : 2;
+   for (guint k = 0; k < count; k++)
+-    if (!g_settings_is_writable (settings, keys[k])) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Search folder settings are locked"); return; }
++    if (!g_settings_is_writable (settings, keys[k])) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, _("Search folder settings are locked")); return; }
+   if (g_task_return_error_if_cancelled (task)) return;
+   for (guint k = 0; k < count; k++)
+     if (!backup (settings, edit->backup_dir, keys[k], cancel, &error)) { g_task_return_error (task, g_steal_pointer (&error)); return; }
+@@ -143,7 +144,7 @@ static void apply (GTask *task, gpointer source, gpointer task_data, GCancellabl
+     if (g_strv_equal ((const char * const *) current, (const char * const *) next->pdata)) continue;
+     if (!g_settings_set_strv (transaction, keys[k], (const char * const *) next->pdata)) {
+       g_settings_revert (transaction);
+-      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "Search indexer rejected the folder update (%s)", keys[k]); return;
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, _("Search indexer rejected the folder update (%s)"), keys[k]); return;
+     }
+   }
+   if (g_task_return_error_if_cancelled (task)) { g_settings_revert (transaction); return; }
+@@ -160,7 +161,7 @@ void cc_luma_search_locations_set_async (GSettings *settings, GFile *folder, gbo
+   g_task_set_source_tag (task, cc_luma_search_locations_set_async);
+   g_autoptr (GError) error = NULL;
+   if (!cc_luma_search_locations_check (settings, &error)) { g_task_return_error (task, g_steal_pointer (&error)); return; }
+-  if (!G_IS_FILE (folder) || !backup_dir || !g_path_is_absolute (backup_dir)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings folder edit"); return; }
++  if (!G_IS_FILE (folder) || !backup_dir || !g_path_is_absolute (backup_dir)) { g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings folder edit"); return; } /* i18n: ignore */
+   /* Test-store permission follows the actual injected backend, never an
+    * environment label that could disagree with that object. */
+   g_autoptr(GObject) backend = NULL;
+@@ -172,7 +173,7 @@ void cc_luma_search_locations_set_async (GSettings *settings, GFile *folder, gbo
+     g_autofree char *normalized = g_canonicalize_filename (backup_dir, NULL);
+     if (g_strcmp0 (expected, normalized) != 0) {
+       g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+-                              "Native Settings backups must stay in the documented app-local backup store");
++                              "Native Settings backups must stay in the documented app-local backup store"); /* i18n: ignore */
+       return;
+     }
+   }
+diff --git a/shell/cc-luma-view-discovery.c b/shell/cc-luma-view-discovery.c
+index 759151c..633c905 100644
+--- a/shell/cc-luma-view-discovery.c
++++ b/shell/cc-luma-view-discovery.c
+@@ -2,8 +2,9 @@
+ #include "cc-luma-rows.h"
+ #include "cc-luma-discovery.h"
+ #include "cc-luma-search-locations.h"
++#include <glib/gi18n.h>
+ 
+-static const char * const durations[] = { "4", "4 seconds", "6", "6 seconds", "10", "10 seconds", "0", "Until dismissed", NULL };
++static const char * const durations[] = { "4", "4 seconds", "6", "6 seconds", "10", "10 seconds", "0", "Until dismissed", NULL }; /* i18n: ignore */
+ 
+ /* A box of a set size whose children fill it (a negative size asks for
+  * nothing, like a CSS background-image); with shrink the width is a maximum. */
+@@ -212,20 +213,20 @@ void cc_luma_view_notifications_render (View *v)
+   g_autoptr (GList) ids = json_object_get_members (apps);
+   guint count = 0;
+   for (GList *i = ids; i; i = i->next) if (json_object_get_boolean_member (apps, i->data)) count++;
+-  g_autofree char *meta = cc_luma_view_flag (v, "dnd") ? g_strdup ("Do Not Disturb is on. Calls still come through.") : g_strdup_printf ("%u apps can notify you", count);
++  g_autofree char *meta = cc_luma_view_flag (v, "dnd") ? g_strdup (_("Do Not Disturb is on. Calls still come through.")) : g_strdup_printf (ngettext ("%u app can notify you", "%u apps can notify you", count), count);
+   GtkWidget *top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+   GtkWidget *dnd = cf_top_switch (v, "dnd");
+   gtk_widget_set_name (dnd, "cf-top-dnd");
+   gtk_widget_set_name (g_object_get_data (G_OBJECT (dnd), "cf-switch"), "cf-dnd");
+-  gtk_box_append (GTK_BOX (top), cf_text ("Do Not Disturb", "cf-topl"));
++  gtk_box_append (GTK_BOX (top), cf_text (_("Do Not Disturb"), "cf-topl"));
+   gtk_box_append (GTK_BOX (top), dnd);
+-  cf_header (v, "Notifications", meta, top);
++  cf_header (v, _("Notifications"), meta, top);
+   cf_hero (v, notification_preview (v), "cf-notifications-hero");
+   GtkBox *card = cf_group (v, NULL, NULL);
+-  key_row (v, card, "lockN", "cf-lockN", "On the lock screen", "Show who a notification is from while locked", NULL);
++  key_row (v, card, "lockN", "cf-lockN", _("On the lock screen"), _("Show who a notification is from while locked"), NULL);
+   if (cc_luma_fixture_get (v->model, "nshow"))
+-    cf_pk (v, card, "nshow", "Stay on screen for", "Then it tucks into the top edge", durations);
+-  card = ids ? cf_group (v, "Apps", NULL) : NULL;
++    cf_pk (v, card, "nshow", "Stay on screen for", "Then it tucks into the top edge", durations); /* i18n: ignore */
++  card = ids ? cf_group (v, _("Apps"), NULL) : NULL;
+   for (GList *i = ids; i; i = i->next)
+     {
+       const char *id = i->data;
+@@ -269,9 +270,9 @@ static gboolean provider_drop (GtkDropTarget *target, const GValue *value, doubl
+ }
+ void cc_luma_view_search_render (View *v)
+ {
+-  g_autofree char *meta = g_strdup_printf ("Searching %u apps and %u places", cc_luma_search_app_count (v->model), cc_luma_search_place_count (v->model));
+-  cf_header (v, "Search", meta, NULL);
+-  GtkBox *card = cf_group (v, "Results come from", "Drag to change the order results appear in.");
++  g_autofree char *meta = g_strdup_printf (_("Searching %u apps and %u places"), cc_luma_search_app_count (v->model), cc_luma_search_place_count (v->model));
++  cf_header (v, _("Search"), meta, NULL);
++  GtkBox *card = cf_group (v, _("Results come from"), _("Drag to change the order results appear in."));
+   JsonArray *apps = json_node_get_array (cc_luma_fixture_get (v->model, "sa"));
+   for (guint i = 0; i < json_array_get_length (apps); i++)
+     {
+@@ -303,15 +304,15 @@ void cc_luma_view_search_render (View *v)
+       GtkDropTarget *drop = gtk_drop_target_new (G_TYPE_STRING, GDK_ACTION_MOVE); g_object_set_data (G_OBJECT (drop), "cf-index", GUINT_TO_POINTER (i));
+       g_signal_connect_object (drop, "drop", G_CALLBACK (provider_drop), v->root, 0); gtk_widget_add_controller (row, GTK_EVENT_CONTROLLER (drop));
+     }
+-  card = cf_group (v, "Places", NULL);
++  card = cf_group (v, _("Places"), NULL);
+   guint places = cc_luma_search_place_count (v->model);
+-  g_autofree char *folders = places == 1 ? g_strdup ("1 folder") : g_strdup_printf ("%u folders", places);
+-  cf_nv (v, card, "search-places", "Folders to search", "Filer looks inside these", folders, NULL);
++  g_autofree char *folders = g_strdup_printf (ngettext ("%u folder", "%u folders", places), places);
++  cf_nv (v, card, "search-places", _("Folders to search"), _("Filer looks inside these"), folders, NULL);
+   /* Live: asking Ari has no owner yet; the row is left out. */
+   if (cc_luma_fixture_get (v->model, "askAri"))
+     {
+-      card = cf_group (v, "Ari", NULL);
+-      key_row (v, card, "askAri", "cf-askAri", "Offer to ask Ari", "When nothing matches what you typed", NULL);
++      card = cf_group (v, "Ari", NULL); /* i18n: ignore */
++      key_row (v, card, "askAri", "cf-askAri", "Offer to ask Ari", "When nothing matches what you typed", NULL); /* i18n: ignore */
+     }
+   if (!g_action_map_lookup_action (G_ACTION_MAP (v->actions), "provider-move"))
+     {
+@@ -341,10 +342,10 @@ gboolean cc_luma_view_bind_search_locations (GtkWidget *root, GSettings *setting
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   const char *fixture = g_getenv ("LUMA_SETTINGS_FIXTURE");
+   if (!v || !g_str_equal (v->page, "search-places") || !cc_luma_search_validate (v->model) || !G_IS_SETTINGS (settings) || !backup_dir || !g_path_is_absolute (backup_dir) || fixture) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid live Settings search binding (fixture mode is isolated)"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid live Settings search binding (fixture mode is isolated)"); return FALSE; /* i18n: ignore */
+   }
+   if (v->search_write_cancel) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PENDING, "A search folder write is still pending"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PENDING, _("A search folder write is still pending")); return FALSE;
+   }
+   if (!cc_luma_search_locations_check (settings, error)) return FALSE;
+   if (v->search_signal && g_signal_handler_is_connected (v->search_locations, v->search_signal)) g_signal_handler_disconnect (v->search_locations, v->search_signal);
+@@ -384,7 +385,7 @@ static void folder_written (GObject *source, GAsyncResult *result, gpointer data
+ static void write_live_place (View *v, GFile *folder, gboolean enabled)
+ {
+   if (v->search_write_cancel) {
+-    g_autoptr (GError) pending = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PENDING, "A search folder write is still pending");
++    g_autoptr (GError) pending = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PENDING, _("A search folder write is still pending"));
+     cc_luma_view_report_error (v, pending); sync_live_places (v); cc_luma_view_queue_refresh (v); return;
+   }
+   v->search_write_cancel = g_cancellable_new ();
+@@ -396,10 +397,10 @@ gboolean cc_luma_view_add_search_folder (GtkWidget *root, GFile *folder, GError
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   if (!v || !G_IS_FILE (folder)) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings folder selection"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid Settings folder selection"); return FALSE; /* i18n: ignore */
+   }
+   if (v->search_locations) {
+-    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "A live folder selection must use the asynchronous indexer adapter"); return FALSE;
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "A live folder selection must use the asynchronous indexer adapter"); return FALSE; /* i18n: ignore */
+   }
+   g_autofree char *uri = g_file_get_uri (folder);
+   if (!cc_luma_search_add_place (v->model, uri, error)) return FALSE;
+@@ -436,12 +437,12 @@ static void folder_root_unrealized (GtkWidget *root, gpointer unused)
+ static void add_place (GtkButton *button, View *v)
+ {
+   if (cc_luma_fixture_is_live (v->model) && !v->search_locations) {
+-    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "The search indexer is not available");
++    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, _("The search indexer is not available"));
+     cc_luma_view_report_error (v, error); return;
+   }
+   GtkRoot *parent = gtk_widget_get_root (v->root);
+   if (!GTK_IS_WINDOW (parent)) {
+-    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "Folder chooser needs a Settings window");
++    g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_INITIALIZED, "Folder chooser needs a Settings window"); /* i18n: ignore */
+     cc_luma_view_report_error (v, error); return;
+   }
+   if (v->folder_cancel) g_cancellable_cancel (v->folder_cancel);
+@@ -453,7 +454,7 @@ static void add_place (GtkButton *button, View *v)
+   FolderChoice *choice = g_new0 (FolderChoice, 1);
+   g_weak_ref_init (&choice->root, v->root); choice->cancel = g_object_ref (v->folder_cancel);
+   g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
+-  gtk_file_dialog_set_title (dialog, "Select Location"); gtk_file_dialog_set_modal (dialog, TRUE);
++  gtk_file_dialog_set_title (dialog, _("Select Location")); gtk_file_dialog_set_modal (dialog, TRUE);
+   gtk_file_dialog_select_folder (dialog, GTK_WINDOW (parent), v->folder_cancel, folder_chosen, choice);
+ }
+ static void place_toggled (GtkSwitch *button, GParamSpec *spec, GtkWidget *root)
+@@ -477,7 +478,7 @@ void cc_luma_view_search_places_render (View *v)
+       cc_luma_view_report_error (v, error);
+     }
+   }
+-  cf_header (v, "Folders to search", "Filer and search look inside these", NULL);
++  cf_header (v, _("Folders to search"), _("Filer and search look inside these"), NULL);
+   GtkBox *card = cf_group (v, NULL, NULL);
+   JsonObject *places = json_node_get_object (cc_luma_fixture_get (v->model, "sl"));
+   g_autoptr (GList) names = json_object_get_members (places);
+@@ -489,15 +490,15 @@ void cc_luma_view_search_places_render (View *v)
+       g_autoptr (GFile) file = g_str_has_prefix (name, "file:///") ? g_file_new_for_uri (name) : NULL;
+       g_autoptr (GFile) home_dir = g_file_new_for_path (g_get_home_dir ());
+       g_autofree char *inside = file ? g_file_get_relative_path (home_dir, file) : NULL;
+-      gboolean is_home = g_str_equal (name, "Home") || (file && g_file_equal (file, home_dir));
++      gboolean is_home = g_str_equal (name, "Home") || (file && g_file_equal (file, home_dir)); /* i18n: ignore */
+       /* Live folders read as v70's: Home, and folders in it by their place there. */
+-      g_autofree char *display = is_home ? g_strdup ("Home") : inside ? g_strdup (inside) : file ? g_file_get_parse_name (file) : g_strdup (name);
++      g_autofree char *display = is_home ? g_strdup (_("Home")) : inside ? g_strdup (inside) : file ? g_file_get_parse_name (file) : g_strdup (name);
+       GtkWidget *lead = cf_lead_icon (drive ? "hard-drive" : is_home ? "house" : "folder");
+-      GtkWidget *row = switch_row (v, card, lead, display, drive ? "External drive" : NULL, widget_name,
++      GtkWidget *row = switch_row (v, card, lead, display, drive ? "External drive" : NULL, widget_name, /* i18n: ignore */
+                                    json_object_get_boolean_member (places, name), G_CALLBACK (place_toggled));
+       g_object_set_data_full (G_OBJECT (g_object_get_data (G_OBJECT (row), "cf-switch")), "cf-place", g_strdup (name), g_free);
+     }
+-  GtkWidget *row = cf_bt (v, cf_group (v, NULL, NULL), "Another folder", NULL, "Add…", FALSE, G_CALLBACK (add_place));
++  GtkWidget *row = cf_bt (v, cf_group (v, NULL, NULL), _("Another folder"), NULL, _("Add…"), FALSE, G_CALLBACK (add_place));
+   GtkWidget *add = gtk_widget_get_first_child (gtk_widget_get_last_child (row));
+   gtk_widget_set_name (add, "cf-add-place");
+ }

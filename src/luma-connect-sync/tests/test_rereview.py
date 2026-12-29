@@ -13,7 +13,6 @@ from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
 from luma_connect_sync.crypto import b64, unb64
 from luma_connect_sync.hub import Hub, HubError, Registration
-from luma_connect_sync.sync import recovery_notice
 
 
 class N1ApproveFetchesTwice(Members):
@@ -115,21 +114,18 @@ class B3PersonConfirmsOnTheJoiningDevice(Members):
         self.assertIsNone(d.account.bundle())
 
 
-class S1NewRecoveryKeyIsShown(Members):
-    """S1: a background key change that replaces the recovery key leaves a notice and the new words, never silence."""
+class S1TheRecoveryKeyStays(Members):
+    """S1: a key change in the background never replaces the recovery key; that a device that is gone knew it is said."""
 
-    def test_removal_through_connect_leaves_a_notice(self) -> None:
+    def test_removal_through_connect_keeps_the_key(self) -> None:
         self.b.account.members()                          # a normal cycle on b
         self.b.hub.revoke(self.a.hub.device)              # the person removes the setup device on the web
         self.assertEqual(self.b.account.refresh(), "member")
-        notice = self.b.local.get("recovery_replaced")
-        self.assertTrue(notice, "the person is told to write down the new recovery key")
-        attention = recovery_notice(self.b.local.get("recovery_replaced"))
-        self.assertEqual((attention["reason"], attention["why"]), ("new_recovery_key", "removed"))
-        self.assertIn("when the device that kept it was removed", attention["detail"])
-        words = self.b.account.recovery_words()
-        self.assertEqual(len(words), 24)
-        self.assertNotEqual(words, self.pending.words)
+        self.assertIsNone(self.b.local.get("recovery_replaced"))
+        self.assertEqual(self.b.account.recovery_due()["why"], "left")
+        fresh = self.device("ThinkPad")
+        fresh.account.join_with_recovery(self.pending.words)
+        self.assertEqual(fresh.account.refresh(), "member")
 
 
 class S2NoOldWordsIntoTheNextEpoch(Members):

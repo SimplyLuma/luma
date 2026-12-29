@@ -8,6 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luma-installer-atlas\n"
 "Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"POT-Creation-Date: 2026-12-26 12:09-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -208,6 +209,22 @@ msgid ""
 "{apps} will download the first time Luma starts with an internet connection."
 msgid_plural ""
 "{apps} will download the first time Luma starts with an internet connection."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/model/bootloader.js:64
+msgid "{systems} will be in the menu when this computer starts."
+msgstr ""
+
+#: src/model/bootloader.js:67
+msgid ""
+"Luma replaces what starts this drive, and its menu has no safe way to start "
+"what was here before. The files stay where they are."
+msgstr ""
+
+#: src/model/bootloader.js:68
+msgid "{systems} will no longer start by itself."
+msgid_plural "{systems} will no longer start by themselves."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -528,19 +545,19 @@ msgstr ""
 msgid "Install Luma"
 msgstr ""
 
-#: src/model/review.js:123 src/steps/Destination.jsx:79
+#: src/model/review.js:123 src/steps/Destination.jsx:80
 msgid "Use the whole drive"
 msgstr ""
 
-#: src/model/review.js:124 src/steps/Destination.jsx:80
+#: src/model/review.js:124 src/steps/Destination.jsx:81
 msgid "Reinstall Luma"
 msgstr ""
 
-#: src/model/review.js:125 src/steps/Destination.jsx:81
+#: src/model/review.js:125 src/steps/Destination.jsx:82
 msgid "I will choose the partitions myself"
 msgstr ""
 
-#: src/model/review.js:126 src/steps/Destination.jsx:82
+#: src/model/review.js:126 src/steps/Destination.jsx:83
 msgid "Share with what is already there"
 msgstr ""
 
@@ -556,82 +573,84 @@ msgstr ""
 msgid "Windows has locked this drive; turn BitLocker off in Windows first"
 msgstr ""
 
-#: src/steps/Destination.jsx:55
-msgid "Not enough free space. Luma needs about {size}; {free} is free."
+#: src/steps/Destination.jsx:56
+msgid ""
+"Not enough free space. Luma needs about {size}; {free} is free. For a "
+"partition you made for Luma, choose the partitions yourself."
 msgstr ""
 
-#: src/steps/Destination.jsx:59
+#: src/steps/Destination.jsx:60
 msgid "Keeps {systems} and lets you pick which one to start"
 msgid_plural "Keeps {systems} and lets you pick which one to start"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/steps/Destination.jsx:60
+#: src/steps/Destination.jsx:61
 msgid "Keeps what is on it and uses the free space"
 msgstr ""
 
-#: src/steps/Destination.jsx:63
+#: src/steps/Destination.jsx:64
 msgid "Replaces the system but keeps your home folder"
 msgstr ""
 
-#: src/steps/Destination.jsx:66
+#: src/steps/Destination.jsx:67
 msgid "This drive has no partitions to assign yet"
 msgstr ""
 
-#: src/steps/Destination.jsx:71
+#: src/steps/Destination.jsx:72
 msgid "Assign mount points by hand"
 msgstr ""
 
-#: src/steps/Destination.jsx:200
+#: src/steps/Destination.jsx:201
 msgid "Luma could not select that drive."
 msgstr ""
 
-#: src/steps/Destination.jsx:223
+#: src/steps/Destination.jsx:224
 msgid "Luma could not look for drives again."
 msgstr ""
 
-#: src/steps/Destination.jsx:256
+#: src/steps/Destination.jsx:257
 msgid ""
 "Luma could not prepare a plan for this drive. Look for drives again, or pick "
 "another."
 msgstr ""
 
-#: src/steps/Destination.jsx:269 src/steps/Lock.jsx:150
-#: src/steps/MountPoints.jsx:170 src/steps/Review.jsx:153
+#: src/steps/Destination.jsx:270 src/steps/Lock.jsx:150
+#: src/steps/MountPoints.jsx:171 src/steps/Review.jsx:198
 msgid "Back"
 msgstr ""
 
-#: src/steps/Destination.jsx:271 src/steps/Installing.jsx:276
+#: src/steps/Destination.jsx:272 src/steps/Installing.jsx:276
 #: src/steps/Language.jsx:144 src/steps/Lock.jsx:152
-#: src/steps/MountPoints.jsx:172
+#: src/steps/MountPoints.jsx:173
 msgid "Continue"
 msgstr ""
 
-#: src/steps/Destination.jsx:276
+#: src/steps/Destination.jsx:277
 msgid "Pick a drive, then tell Luma how much of it to use."
 msgstr ""
 
-#: src/steps/Destination.jsx:278 src/steps/index.js:22
+#: src/steps/Destination.jsx:279 src/steps/index.js:22
 msgid "Where should Luma live?"
 msgstr ""
 
-#: src/steps/Destination.jsx:280
+#: src/steps/Destination.jsx:281
 msgid "Choose a drive"
 msgstr ""
 
-#: src/steps/Destination.jsx:303
+#: src/steps/Destination.jsx:304
 msgid "Looking for drives"
 msgstr ""
 
-#: src/steps/Destination.jsx:303
+#: src/steps/Destination.jsx:304
 msgid "Look for drives again"
 msgstr ""
 
-#: src/steps/Destination.jsx:307
+#: src/steps/Destination.jsx:308
 msgid "How should Luma use it?"
 msgstr ""
 
-#: src/steps/Destination.jsx:308
+#: src/steps/Destination.jsx:309
 msgid "Checking the drive"
 msgstr ""
 
@@ -647,7 +666,7 @@ msgstr ""
 msgid "The log could not be saved. Plug in a USB drive, then try again."
 msgstr ""
 
-#: src/steps/ErrorRoom.jsx:41 src/steps/MountPoints.jsx:234
+#: src/steps/ErrorRoom.jsx:41 src/steps/MountPoints.jsx:235
 msgid "Something went wrong."
 msgstr ""
 
@@ -838,138 +857,144 @@ msgid "Choose a partition for {mounts}."
 msgstr ""
 
 #: src/steps/MountPoints.jsx:130
+msgid ""
+"Luma cannot start from the partition you chose for / on its own. Choose a "
+"partition for /boot as well, or use an ext4 or XFS partition for /."
+msgstr ""
+
+#: src/steps/MountPoints.jsx:131
 msgid "{mounts} is assigned twice."
 msgid_plural "{mounts} are assigned twice."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/steps/MountPoints.jsx:131
+#: src/steps/MountPoints.jsx:132
 msgid ""
 "A partition you are formatting holds another partition you are keeping. "
 "Format both, or neither."
 msgstr ""
 
-#: src/steps/MountPoints.jsx:159
+#: src/steps/MountPoints.jsx:160
 msgid "The assignment could not be used."
 msgstr ""
 
-#: src/steps/MountPoints.jsx:177
+#: src/steps/MountPoints.jsx:178
 msgid ""
 "Say what each partition is for. Luma only formats the partitions you switch "
 "on, and never changes their size."
 msgstr ""
 
-#: src/steps/MountPoints.jsx:179
+#: src/steps/MountPoints.jsx:180
 msgid "Which partition goes where?"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:181
+#: src/steps/MountPoints.jsx:182
 msgid "Reading the partitions"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:184
+#: src/steps/MountPoints.jsx:185
 msgid "no file system"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:195
+#: src/steps/MountPoints.jsx:196
 msgid "Use it as"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:206
+#: src/steps/MountPoints.jsx:207
 msgid "Erases what is on this partition"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:206
+#: src/steps/MountPoints.jsx:207
 msgid "Keeps what is on this partition"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:207
+#: src/steps/MountPoints.jsx:208
 msgid "Format it"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:223
+#: src/steps/MountPoints.jsx:224
 msgid "Luma will not replace your current startup selection."
 msgstr ""
 
-#: src/steps/MountPoints.jsx:224
+#: src/steps/MountPoints.jsx:225
 msgid "Keep the current default operating system"
 msgstr ""
 
-#: src/steps/MountPoints.jsx:227
+#: src/steps/MountPoints.jsx:228
 msgid ""
 "This drive has no partitions Luma can use. Go back and pick another way."
 msgstr ""
 
-#: src/steps/MountPoints.jsx:230
+#: src/steps/MountPoints.jsx:231
 msgid "Luma cannot use this assignment."
 msgstr ""
 
-#: src/steps/Review.jsx:131
+#: src/steps/Review.jsx:176
 msgid "Not changed"
 msgstr ""
 
-#: src/steps/Review.jsx:132
+#: src/steps/Review.jsx:177
 msgid "Yes, with a passphrase"
 msgstr ""
 
-#: src/steps/Review.jsx:132
+#: src/steps/Review.jsx:177
 msgid "No"
 msgstr ""
 
-#: src/steps/Review.jsx:135 src/steps/index.js:25
+#: src/steps/Review.jsx:180 src/steps/index.js:25
 msgid "Installing"
 msgstr ""
 
-#: src/steps/Review.jsx:136 src/steps/index.js:21
+#: src/steps/Review.jsx:181 src/steps/index.js:21
 msgid "Language"
 msgstr ""
 
-#: src/steps/Review.jsx:137
+#: src/steps/Review.jsx:182
 msgid "Drive"
 msgstr ""
 
-#: src/steps/Review.jsx:138
+#: src/steps/Review.jsx:183
 msgid "Method"
 msgstr ""
 
-#: src/steps/Review.jsx:139
+#: src/steps/Review.jsx:184
 msgid "Locked"
 msgstr ""
 
-#: src/steps/Review.jsx:140
+#: src/steps/Review.jsx:185
 msgid "Layout"
 msgstr ""
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Startup"
 msgstr ""
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Keep the current default"
 msgstr ""
 
-#: src/steps/Review.jsx:141
+#: src/steps/Review.jsx:186
 msgid "Start Luma by default"
 msgstr ""
 
-#: src/steps/Review.jsx:162
+#: src/steps/Review.jsx:207
 msgid ""
 "Nothing has been changed yet. This is the last point where you can go back."
 msgstr ""
 
-#: src/steps/Review.jsx:164 src/steps/index.js:24
+#: src/steps/Review.jsx:209 src/steps/index.js:24
 msgid "Here is what will happen."
 msgstr ""
 
-#: src/steps/Review.jsx:166
+#: src/steps/Review.jsx:211
 msgid "Reading the plan"
 msgstr ""
 
-#: src/steps/Review.jsx:171
+#: src/steps/Review.jsx:219
 msgid "There is not enough room."
 msgstr ""
 
-#: src/steps/Review.jsx:172
+#: src/steps/Review.jsx:220
 msgid "Luma needs about {size}, and this plan leaves {free}."
 msgstr ""
 

@@ -26,8 +26,20 @@
 #     one. This rolls back whenever boot_counter is -1 and the booted
 #     deployment is not the default, then clears the counter and greenboot's
 #     triggers so greenboot does not roll back a second time.
+#     The opposite case too: armed, but the deployment was never finalized (the
+#     power went, or finalizing failed). The booted deployment is still the
+#     default, and greenboot, seeing another ID than the booted one, would
+#     take it for a fallback and make an even older deployment the default.
 #
-# Both do nothing where greenboot does not judge boots (its health check is
+#   luma-greenboot-counter charger
+#     luma-greenboot-charger.service, in a boot the phone's bootloader made
+#     because a charger was plugged in (luma-charger.target). greenboot does
+#     not run there, but the initramfs resolver counted the boot: plugging in
+#     three times with the phone off would roll back an update that is fine.
+#     This gives the try back. It is done here and not in the initramfs, which
+#     is part of each phone's boot image and does not come with an OS update.
+#
+# All do nothing where greenboot does not judge boots (its health check is
 # not enabled, or masked on the kernel command line): an armed counter that
 # nothing clears would fall back from a healthy deployment. Neither applies to
 # the native FP6 A/B backend, which permits no GRUB fallback.
@@ -118,42 +130,82 @@ luma_counter_arm() {
   luma_counter_log "armed: $staged boots up to $attempts times before the previous deployment"
 }
 
+luma_counter_clear() {
+  luma_counter_boot_rw luma_counter_editenv unset boot_counter greenboot_next_deployment_id fallback \
+    greenboot_rollback_trigger && return 0
+  luma_greenboot_error "cannot clear the boot counter in $(luma_greenboot_grubenv)"
+  return 1
+}
+
 luma_counter_fallback() {
-  local environment counter deployments first
+  local environment counter next deployments first booted
   luma_counter_applies || return 0
   if ! environment=$(luma_counter_editenv list 2>&1); then
     luma_greenboot_error "cannot read $(luma_greenboot_grubenv): $environment"
     return 1
   fi
   counter=$(printf '%s\n' "$environment" | sed -n 's/^boot_counter=//p' | tail -n 1)
-  [ "$counter" = -1 ] || return 0
+  next=$(printf '%s\n' "$environment" | sed -n 's/^greenboot_next_deployment_id=//p' | tail -n 1)
+  [ "$counter" = -1 ] || [ -n "$next" ] || return 0
   deployments=$(luma_counter_status) || return 1
   first=$(printf '%s\n' "$deployments" | head -n 1)
   case "$first" in
     '* '*)
-      luma_counter_log "boot counter ran out and the booted deployment is already the default"
+      booted=$(printf '%s\n' "$first" | sed -n -E 's/^\* [^ ]+ ([0-9a-f]{64})\.[0-9]+.*$/\1/p')
+      if [ -n "$next" ] && [ "$next" != "$booted" ]; then
+        luma_counter_clear || return 1
+        luma_counter_log "$next was armed but never became the default; the booted deployment stays"
+      elif [ "$counter" = -1 ]; then
+        luma_counter_log "boot counter ran out and the booted deployment is already the default"
+      fi
       return 0 ;;
     '')
       luma_greenboot_error "no deployments in ostree admin status"
       return 1 ;;
   esac
+  [ "$counter" = -1 ] || return 0
   if ! printf '%s\n' "$deployments" | grep -q '^\* '; then
     luma_greenboot_error "the booted deployment is not in ostree admin status"
     return 1
   fi
   luma_counter_log "boot counter ran out: the previous deployment booted; making it the default"
+  # The rollback swaps the boot entries, and -1 means "start the second one": a
+  # restart between it and the clearing below would start the failed deployment,
+  # forever. One try left is right for either order: it starts the default,
+  # which is this deployment once swapped, or fails once and leads back here.
+  luma_counter_boot_rw luma_counter_editenv set boot_counter=1 boot_success=0 ||
+    luma_greenboot_error "cannot prepare the boot counter; a restart during the rollback would undo it"
   if ! rpm-ostree rollback; then
+    luma_counter_boot_rw luma_counter_editenv set boot_counter=-1 || :
     luma_greenboot_error "rpm-ostree rollback failed; the failed deployment stays the default"
     return 1
   fi
-  luma_counter_boot_rw luma_counter_editenv unset boot_counter greenboot_next_deployment_id fallback \
-    greenboot_rollback_trigger ||
-    luma_greenboot_error "rolled back, but cannot clear the boot counter in $(luma_greenboot_grubenv)"
+  luma_counter_clear || :
   luma_counter_log "rolled back to the booted deployment"
+}
+
+luma_counter_charger() {
+  local environment counter
+  luma_counter_applies || return 0
+  if ! environment=$(luma_counter_editenv list 2>&1); then
+    luma_greenboot_error "cannot read $(luma_greenboot_grubenv): $environment"
+    return 1
+  fi
+  printf '%s\n' "$environment" | grep -q '^boot_success=1$' && return 0
+  counter=$(printf '%s\n' "$environment" | sed -n 's/^boot_counter=\([0-9][0-9]*\)$/\1/p' | tail -n 1)
+  # -1, no longer a number here: the tries are used up and the previous
+  # deployment runs; the next full boot makes that permanent.
+  [ -n "$counter" ] && [ "$counter" -lt "$(luma_counter_max_attempts)" ] || return 0
+  if ! luma_counter_boot_rw luma_counter_editenv set "boot_counter=$((counter + 1))"; then
+    luma_greenboot_error "cannot give back the try this charger boot used"
+    return 1
+  fi
+  luma_counter_log "charger boot: not a try, $((counter + 1)) left"
 }
 
 case "${1:-}" in
   arm) luma_counter_arm ;;
   fallback) luma_counter_fallback ;;
-  *) echo "usage: luma-greenboot-counter arm|fallback" >&2; exit 2 ;;
+  charger) luma_counter_charger ;;
+  *) echo "usage: luma-greenboot-counter arm|fallback|charger" >&2; exit 2 ;;
 esac

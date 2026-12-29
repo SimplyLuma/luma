@@ -63,6 +63,7 @@ const partition = parent => ({ parents: variant([parent]), formatData: { type: v
 const requests = [
     { "device-spec": "nvme0n1p1", "mount-point": "/boot/efi", "format-type": "efi", reformat: false },
     { "device-spec": "root", "mount-point": "/", "format-type": "btrfs", reformat: true },
+    { "device-spec": "nvme0n1p2", "mount-point": "/boot", "format-type": "ext4", reformat: true },
 ];
 for (const separateDisk of [false, true]) {
     for (const keepBootOrder of [false, true]) {
@@ -82,6 +83,7 @@ for (const separateDisk of [false, true]) {
             };
             const devices = {
                 nvme0n1: disk(), nvme1n1: disk(), nvme0n1p1: partition("nvme0n1"),
+                nvme0n1p2: partition("nvme0n1"),
                 root: partition(separateDisk ? "nvme1n1" : "nvme0n1"),
             };
             const result = await compiled.exports.continueManual(devices, requests, keepBootOrder);

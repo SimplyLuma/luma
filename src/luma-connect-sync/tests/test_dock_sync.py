@@ -124,6 +124,18 @@ class DockSyncTests(Base):
         entry = settings_sync.Entry("org.gnome.shell", "favorite-apps", "dock", False, settings_sync.CLASSES)
         self.assertEqual(entry.zone("handheld", "tablet"), "settings-dock-tablet")
 
+    def test_the_images_launcher_of_a_removed_app_is_not_the_app(self) -> None:
+        backend = settings_sync.Backend(self.schemas, Path(self.schemas) / "has-app")
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, {"HOME": home}):
+            program = Path(home) / "exports-bin-notes"
+            entry = Path(home) / ".local/share/applications/org.example.Notes.desktop"
+            entry.parent.mkdir(parents=True)
+            entry.write_text(f"[Desktop Entry]\nType=Application\nName=Notes\nExec=sh\nTryExec={program}\n")
+            self.assertFalse(backend.has_app(entry.name))
+            program.write_text("#!/bin/sh\n")
+            program.chmod(0o755)
+            self.assertTrue(backend.has_app(entry.name))
+
     def test_a_removal_follows_within_the_group_and_nowhere_else(self) -> None:
         phone = self.device("FP6")
         self.joined(self.dell, phone)

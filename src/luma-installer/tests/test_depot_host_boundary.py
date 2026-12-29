@@ -84,7 +84,7 @@ class Admission(unittest.TestCase):
     def setUp(self):
         self.b=host.Broker.__new__(host.Broker)
         self.b.jobs={};self.b.waiting=[];self.b.firmware=None;self.b.reviews={};self.b.last_request=0
-        self.b._watch=mock.Mock();self.b._dispatch=mock.Mock()
+        self.b._watch=mock.Mock();self.b._dispatch=mock.Mock();self.b.applications=mock.Mock()
         self.connection=mock.Mock()
     def call(self,rid=RID,op='Installed',values=None,sender=':1.7',app='org.projectluma.Depot'):
         inv=mock.Mock();args=GLib.Variant('(sss)',(rid,op,json.dumps(values if values is not None else {'refresh':False})))
@@ -326,7 +326,7 @@ class UpdateAllEndToEnd(unittest.TestCase):
         b=self.b=host.Broker.__new__(host.Broker)
         b.jobs={};b.waiting=[];b.firmware=None;b.reviews={};b.last_request=0;b.lifecycle_ids={}
         b.watches={};b._watch=mock.Mock();b.bus=mock.Mock()
-        b.installer=mock.Mock();b.catalogue=mock.Mock()
+        b.installer=mock.Mock();b.catalogue=mock.Mock();b.applications=mock.Mock()
         self.records=[InstalledApp(a,'1',1,update_version='2',app=App(a,a,''),commit=OLD,update_commit=NEW) for a in self.APPS]
         b.installer.installed.side_effect=lambda cb,cancel,**kw:cb(Result(value=tuple(self.records)))
         self.running=[]
