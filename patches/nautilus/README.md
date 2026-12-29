@@ -305,3 +305,7 @@ program in Terminal, where it only gave an error. Programs, installers and
 batch files for Windows are never launched; they open in the application that
 handles them, with or without the bit (`nautilus_file_is_windows_program`).
 `test-filer-windows-programs` checks every kind with both modes.
+
+`0171-filer-windows-icons.patch`: an .exe shows the icon it brings. A
+thumbnailer (`luma-windows-icon`, the same reader Luma Relay uses) takes it from
+the file without starting anything; no checkerboard is drawn behind it.

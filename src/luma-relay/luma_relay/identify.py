@@ -302,3 +302,17 @@ def icon(path: Path) -> tuple[int, bytes] | None:
     except (OSError, ValueError, struct.error, IndexError):
         pass
     return None
+
+
+def main(arguments: list[str]) -> int:
+    """For a file manager: write the program's own icon to a PNG file."""
+    found = icon(Path(arguments[0]))
+    if found is None:
+        return 1
+    Path(arguments[1]).write_bytes(found[1])
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(main(sys.argv[1:]))
