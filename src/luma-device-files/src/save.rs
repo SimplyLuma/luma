@@ -118,7 +118,12 @@ impl Volume {
         let root = root.canonicalize()?;
         let mut jail = Jail::new(&root)?;
         let mut kept = root.join(KEPT);
-        let keep = match (Keep::new(&kept, brake), SPARE.get()) {
+        // A FAT that was pulled out while it was written to needs a repair, and that may take what was safely on it from one
+        // file for another (seen: a save's own notes). exFAT doesn't do this. Until there is an answer to that nothing is
+        // written to a FAT for another device.
+        let fat = jail.old_format() && !(cfg!(feature = "faults") && std::env::var_os("LUMA_FILES_FAT").is_some());
+        let first = if fat { Err(io::Error::from_raw_os_error(libc::EROFS)) } else { Keep::new(&kept, brake) };
+        let keep = match (first, SPARE.get()) {
             // A card with its lock on, a Windows disk that wasn't shut down, a disk where this person may only look.
             (Err(e), Some(s)) if matches!(e.raw_os_error(), Some(libc::EROFS | libc::EACCES | libc::EPERM)) => { jail.fixed = true; kept = s.clone(); Keep::new(&kept, brake)? }
             (k, _) => k?,
@@ -173,8 +178,46 @@ impl Volume {
         self.touch();
         self.room(4096, || rfs::openat(d, n, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::from_raw_mode((mode & 0o777).into()))).map(|_| ())
     }
+    /// FAT has no "either the old one or the new one" when a file takes the name of another: pulled out in that moment it
+    /// has neither, or the old one again. There a save has two notes and writes them in turn, so the last whole one is
+    /// always there; a number at the end says which one that is.
+    fn last_note(&self, id: u64) -> Option<(Note, u64, usize)> {
+        (0..2).filter_map(|slot| {
+            let mut b = vec![];
+            File::from(rfs::openat(&self.saves, note_name(id, slot).as_str(), RD, Mode::empty()).ok()?).read_to_end(&mut b).ok()?;
+            let len = u32::from_le_bytes(*b.first_chunk::<4>()?) as usize;
+            let (rest, s) = b.get(..len.checked_add(20)?)?.split_last_chunk::<8>()?;
+            if sum(rest) != u64::from_le_bytes(*s) { return None; }
+            let (rest, turn) = rest.split_last_chunk::<8>()?;
+            Some((decode::<Note>(rest.get(4..)?).ok()?, u64::from_le_bytes(*turn), slot))
+        }).max_by_key(|(_, turn, _)| *turn)
+    }
+    fn note_in_turn(&self, n: &Note, sync: bool) -> Result<(), Errno> {
+        let (turn, slot) = self.last_note(n.id).map_or((0, 0), |(_, turn, slot)| (turn + 1, 1 - slot));
+        let mut b = encode(n);
+        b.extend(turn.to_le_bytes());
+        b.extend(sum(&b).to_le_bytes());
+        // Always written over the same clusters: none is given back that another file could take, which a FAT that was
+        // pulled out would then have in both, and a repair takes it from one of them.
+        b.resize(b.len().next_multiple_of(4096), 0);
+        self.room(4096, || {
+            let mut f = File::from(rfs::openat(&self.saves, note_name(n.id, slot).as_str(), OFlags::WRONLY | OFlags::CREATE | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?);
+            f.write_all(&b).map_err(io_errno)?;
+            if sync { rfs::fsync(&f)?; rfs::fsync(&self.saves)?; }
+            Ok(())
+        })
+    }
+    /// The save is over. Of two notes the older one goes first, and for good, or it would speak again after a restart.
+    fn no_note(&self, id: u64) {
+        if self.jail.loose {
+            let last = self.last_note(id).map_or(0, |(_, _, slot)| slot);
+            if rfs::unlinkat(&self.saves, note_name(id, 1 - last).as_str(), AtFlags::empty()).is_ok() { let _ = rfs::fsync(&self.saves); }
+            self.rm(&note_name(id, last));
+        } else { self.rm(&note_name(id, 0)); }
+    }
     fn note(&self, n: &Note, sync: bool) -> Result<(), Errno> {
-        let (name, new) = (format!("{:016x}.save", n.id), format!("{:016x}.new", n.id));
+        if self.jail.loose { return self.note_in_turn(n, sync); }
+        let (name, new) = (note_name(n.id, 0), format!("{:016x}.new", n.id));
         let r = self.room(4096, || {
             let mut f = File::from(rfs::openat(&self.saves, new.as_str(), OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC, Mode::from_raw_mode(0o600))?);
             f.write_all(&encode(n)).map_err(io_errno)?;
@@ -220,16 +263,17 @@ impl Volume {
         self.keep.put_back_moved(&self.jail);
         let Ok(d) = rfs::Dir::read_from(&self.saves) else { return out };
         let names: Vec<String> = d.filter_map(|e| e.ok()?.file_name().to_str().ok().map(str::to_owned)).filter(|n| !n.starts_with('.')).collect();
-        for n in names.iter().filter(|n| n.ends_with(".save")) {
-            let id = &n[..n.len() - 5];
-            let note = rfs::openat(&self.saves, n.as_str(), RD, Mode::empty()).ok().and_then(|f| { let mut b = vec![]; File::from(f).read_to_end(&mut b).ok()?; decode::<Note>(b.get(4..)?).ok() });
+        let ids: std::collections::BTreeSet<u64> = names.iter().filter_map(|n| n.split_once('.').filter(|(_, e)| *e == "save" || self.jail.loose && *e == "save2").and_then(|(id, _)| u64::from_str_radix(id, 16).ok())).collect();
+        for number in ids {
+            let (n, id) = (&note_name(number, 0), &format!("{number:016x}"));
+            let note = if self.jail.loose { self.last_note(number).map(|(note, ..)| note) } else { rfs::openat(&self.saves, n.as_str(), RD, Mode::empty()).ok().and_then(|f| { let mut b = vec![]; File::from(f).read_to_end(&mut b).ok()?; decode::<Note>(b.get(4..)?).ok() }) };
             match note.ok_or(Errno::INVAL).and_then(|note| Save::again(self, note)) {
                 // Another length for a file, in one go (server.rs, `Set`): nobody goes on with it, it is asked for anew. It goes
                 // back before anybody uses the file, or it would do so later, over what was written since.
-                Ok(mut s) if s.run == 0 => { s.drop_all(); if jail::stat_at(&self.saves, OsStr::new(n)).is_ok() { keep.push(id.to_string()); } }
+                Ok(mut s) if s.run == 0 => { s.drop_all(); if self.last_note(number).is_some() || jail::stat_at(&self.saves, OsStr::new(n)).is_ok() { keep.push(id.to_string()); } }
                 Ok(s) => out.push(s),
                 Err(e) if !matches!(e, Errno::CANCELED | Errno::NOENT | Errno::INVAL | Errno::ISDIR | Errno::LOOP | Errno::NOTDIR) => { log::error!("a save from before stays as it is for now: {e}"); keep.push(id.to_string()); }
-                Err(e) => { log::info!("a save from before can't go on ({e}): cleaned up"); self.rm(n); self.rm(&format!("{id}.part")); }
+                Err(e) => { log::info!("a save from before can't go on ({e}): cleaned up"); self.no_note(number); self.rm(&format!("{id}.part")); }
             }
         }
         for n in &names {
@@ -252,6 +296,7 @@ struct UndoHead { path: Path, attr: Attr }
 #[derive(Serialize, Deserialize)]
 struct UndoPiece { off: u64, len: u32, sum: u64 }
 
+fn note_name(id: u64, slot: usize) -> String { format!("{id:016x}.save{}", ["", "2"][slot]) }
 pub fn sum(b: &[u8]) -> u64 { b.iter().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ *c as u64).wrapping_mul(0x100_0000_01b3)) }
 fn frame<T: serde::de::DeserializeOwned>(f: &mut impl Read) -> Option<T> {
     let mut n = [0; 4];
@@ -614,7 +659,7 @@ impl Save {
         })
     }
 
-    pub fn deleted(&mut self) { self.gone = true; if self.part { let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty()); self.part = false; } self.vol.rm(&format!("{:016x}.save", self.id)); }
+    pub fn deleted(&mut self) { self.gone = true; if self.part { let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty()); self.part = false; } self.vol.no_note(self.id); }
 
     /// Nobody waits for it any more: the empty name goes, an edit in place goes back.
     pub fn let_go(&mut self) {
@@ -625,7 +670,7 @@ impl Save {
         }
         if let Some(u) = self.undo.take() {
             match u.back(&self.file) {
-                Ok(()) => { log::info!("an unfinished edit went back to the version before"); self.vol.rm(&u.name); self.vol.rm(&at_name(self.id)); self.vol.rm(&format!("{:016x}.save", self.id)); }
+                Ok(()) => { log::info!("an unfinished edit went back to the version before"); self.vol.rm(&u.name); self.vol.rm(&at_name(self.id)); self.vol.no_note(self.id); }
                 Err(e) => log::error!("an unfinished edit can't go back now ({e}): at the next start"),
             }
             self.err.get_or_insert(libc::ESTALE);
@@ -637,7 +682,7 @@ impl Save {
         let stuck = self.undo.is_some();
         self.let_go();
         if self.part { let _ = rfs::unlinkat(self.part_dir(), &self.part_name(), AtFlags::empty()); self.part = false; }
-        if !stuck { self.vol.rm(&at_name(self.id)); self.vol.rm(&format!("{:016x}.save", self.id)); }
+        if !stuck { self.vol.rm(&at_name(self.id)); self.vol.no_note(self.id); }
     }
     pub fn waiting(&self) -> bool { self.part }
     pub fn holds(&self) -> bool { self.hold.is_some() }

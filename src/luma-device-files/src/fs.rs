@@ -456,6 +456,9 @@ impl Filesystem for Fs {
                 let small = if write || w { None } else { s.small(i, &a) };
                 Ok((s.new_open_with(Source { path, dev: a.dev, ino: a.ino, save: None }, flags, small), if keep && !write { consts::FOPEN_KEEP_CACHE } else { 0 }))
             }.await;
+            // Known here and gone there, as the empty name of a save that was called off: the kernel then looks once more, and
+            // whoever wants to write gets a new file instead of "no such file".
+            let r = r.map_err(|e| if e == libc::ENOENT { if let Some(n) = s.tree.lock().unwrap().nodes.get_mut(&i) { (n.attr, n.cached) = (None, None); } libc::ESTALE } else { e });
             match r { Ok((fh, f)) => reply.opened(fh, f), Err(e) => reply.error(e) }
         })
     }

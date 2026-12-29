@@ -76,6 +76,8 @@ pub enum Req {
     /// complete. The same `save` on another stream goes on where the last one stopped. `base`: the file as it was when
     /// the save began. `from`: operations up to this one are no longer here. `fin`: the first `Finish` without an answer.
     Write { save: u64, path: Path, whole: bool, base: Option<Attr>, from: u64, fin: Option<u64> },
+    /// The person called this save off: nothing of it stays, at once.
+    Never { save: u64 },
     /// The server's `Changed` frames from now on, for every folder this connection lists.
     Events,
     /// The disks of that device: each is a folder at its top. Answered with `Drives`.

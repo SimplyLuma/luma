@@ -157,7 +157,7 @@ impl Server {
             let room = vols.iter().find(|v| v.name == d.name).and_then(|v| rfs::fstatvfs(v.jail.dir(b"").ok()?).ok());
             d.here = room.is_some();
             if let Some(s) = room { (d.size, d.free) = (s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize); if d.free < d.size / 1000 { d.note = "full".into(); } }
-            if vols.iter().any(|v| v.name == d.name && v.jail.fixed) { d.note = "read-only".into(); }
+            if vols.iter().any(|v| v.name == d.name && v.jail.fixed) { d.note = if vols.iter().any(|v| v.name == d.name && v.jail.old_format()) { "old-format" } else { "read-only" }.into(); }
         }
         all
     }
@@ -273,6 +273,7 @@ impl Server {
                 self.forget(peer, |s| s.run != run || !open.contains(&s.id)).await;
                 send(&mut tx, &Rsp::Hello { v: VERSION, name: self.name.clone() }).await
             }
+            Req::Never { save } => { self.forget(peer, |s| s.id == save).await; send(&mut tx, &Rsp::Ok).await }
             Req::Smalls { dir, names } => self.smalls(tx, dir, names).await,
             Req::Write { .. } => self.write(peer, tx, rx, req).await,
             Req::List { path } => self.list(tx, path, watch).await,

@@ -113,6 +113,8 @@ impl Jail {
         Ok(())
     }
     /// `split`, for a change.
+    /// FAT, which a repair after it was pulled out may take whole files from (save.rs). exFAT isn't one.
+    pub fn old_format(&self) -> bool { rfs::fstatfs(&self.root).is_ok_and(|s| s.f_type as u64 == 0x4d44) }
     pub fn split_to_change<'a>(&self, path: &'a [u8]) -> Res<(OwnedFd, &'a OsStr)> { if self.fixed { return Err(Errno::ROFS); } if fixed(path) { return Err(Errno::PERM); } self.split(path) }
     fn check(path: &[u8]) -> Res<()> {
         if path.is_empty() || (path.len() <= 4096 && path.split(|b| *b == b'/').all(good_name)) && !closed(path) { Ok(()) } else { Err(Errno::PERM) }

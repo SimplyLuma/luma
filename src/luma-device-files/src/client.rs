@@ -60,6 +60,8 @@ pub struct Link {
     pub waits: Arc<Notify>,
     fresh: Arc<Notify>,
     /// What an app only hears as an error number, for the person: what happened, and to which file.
+    /// The person called off what was going on with this file, or with everything in this folder.
+    quit: tokio::sync::watch::Sender<Path>,
     pub says: std::sync::OnceLock<Box<dyn Fn(&'static str, String) + Send + Sync>>,
     pub times: AtomicU64,
     /// Its signals get to the other device while the two aren't in one network (away.rs).
@@ -80,7 +82,7 @@ fn gone(e: &io::Error) -> bool { e.kind() != io::ErrorKind::InvalidData }
 impl Drop for Link { fn drop(&mut self) { self.up.notify_waiters(); self.fresh.notify_one(); self.waits.notify_one(); } }
 impl Link {
     pub fn new(node: Node, peer: PeerKey, addrs: Vec<SocketAddr>, patience: Duration, start: u64) -> Arc<Link> {
-        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), times: 0.into(), far: Default::default(), no_way: false.into(), pace: 0.into() });
+        let l = Arc::new(Link { node, peer, addrs: Mutex::new(addrs), conn: Default::default(), used: Mutex::new(Instant::now()), patience, away: Default::default(), run: rand::random(), start, door: Mutex::new(crate::grants::Door::Open), live: Default::default(), litter: Default::default(), made: Default::default(), looks: Default::default(), up: Default::default(), moved: Notify::new(), waits: Default::default(), fresh: Default::default(), says: Default::default(), quit: tokio::sync::watch::channel(vec![]).0, times: 0.into(), far: Default::default(), no_way: false.into(), pace: 0.into() });
         // Closes a connection nobody has used for a while; without one it sleeps.
         let w = Arc::downgrade(&l);
         tokio::spawn(async move {
@@ -172,6 +174,18 @@ impl Link {
     }
     pub fn made(&self, a: &Attr) { let mut m = self.made.lock().unwrap(); if m.len() > 4096 { m.clear(); } m.insert(a.id()); }
     pub fn made_here(&self, a: &Attr) -> bool { self.made.lock().unwrap().contains(&a.id()) }
+    /// Cancel: whoever waits with this file, or one in this folder, hears so at once instead of when patience ends.
+    pub fn give_up(&self, path: Path) { self.quit.send_replace(path); }
+    async fn given_up(&self, mut quit: tokio::sync::watch::Receiver<Path>, path: &[u8]) -> i32 {
+        loop {
+            if quit.changed().await.is_err() { return std::future::pending().await; }
+            let file = quit.borrow_and_update();
+            // GLib replaces a file by way of one beside it.
+            let beside = |p: &[u8]| p.iter().rposition(|b| *b == b'/').map_or(0, |i| i + 1);
+            let part = path[beside(path)..].starts_with(b".goutputstream-") && path[..beside(path)] == file[..beside(&file)];
+            if part || path.strip_prefix(file.as_slice()).is_some_and(|r| r.is_empty() || r[0] == b'/') { return libc::ECANCELED; }
+        }
+    }
     pub fn let_go(&self, save: u64) { self.live.lock().unwrap().remove(&save); self.waits.notify_one(); }
     fn lost<T>(&self) -> Res<T> { *self.away.lock().unwrap() = Some(Instant::now()); Err(libc::EHOSTUNREACH) }
     /// First thing on a connection: what the other side may forget.
@@ -203,6 +217,13 @@ impl Link {
     pub async fn ask(&self, req: Req) -> Res<Rsp> { let (long, patient) = (self.wait(&req), matches!(req, Req::Change { .. })); self.ask_for(req, long, patient).await }
     async fn ask_for(&self, req: Req, long: Duration, patient: bool) -> Res<Rsp> {
         let what = log::log_enabled!(log::Level::Debug).then(|| format!("{req:?}"));
+        // What a copy waits for before its first byte can be called off as well. A change that takes something away can't:
+        // whether it has happened must be known.
+        let path = match &req { Req::Stat { path } | Req::Change { change: Change::Create { path, .. } | Change::Set { path, .. } | Change::Mkdir { path, .. }, .. } if long > LOOK => path.clone(), _ => return self.asked_and_said(req, long, patient, what).await };
+        let quit = self.quit.subscribe();
+        tokio::select! { r = self.asked_and_said(req, long, patient, what) => r, e = self.given_up(quit, &path) => Err(e) }
+    }
+    async fn asked_and_said(&self, req: Req, long: Duration, patient: bool, what: Option<String>) -> Res<Rsp> {
         let r = self.asked(req, long, patient).await;
         if let (Some(what), Err(libc::EHOSTUNREACH)) = (what, &r) { log::debug!("no answer within {long:?}: {what}"); }
         r
@@ -229,6 +250,7 @@ impl Link {
             libc::EPERM => ("many-changes", String::new()),
             libc::ENOSPC | libc::EDQUOT => ("full", part(parts(), true)),
             libc::ENODEV => ("unplugged", part(parts(), false)),
+            libc::EROFS => ("read-only", part(parts(), false)),
             _ => return,
         };
         if let Some(f) = self.says.get() { f(what, name); }
@@ -371,9 +393,9 @@ impl Drop for Reader { fn drop(&mut self) { self.task.abort(); } }
 impl Reader {
     pub fn new(link: Arc<Link>, src: Source, off: u64) -> Reader {
         let st = Arc::new((Mutex::new(Ahead { from: off, to: off, pos: off, window: AHEAD_MIN, ..Default::default() }), Notify::new(), Notify::new()));
-        let s = st.clone();
+        let (s, quit) = (st.clone(), link.quit.subscribe());
         let task = tokio::spawn(async move {
-            let r = fill(&link, &src, &s).await;
+            let r = tokio::select! { r = fill(&link, &src, &s) => r, e = link.given_up(quit, &src.path) => Err(e) };
             let mut a = s.0.lock().unwrap();
             match r { Ok(()) => a.eof = true, Err(e) => a.err = Some(e) }
             drop(a);
@@ -478,14 +500,18 @@ impl Writer {
         let q = Arc::new((Mutex::new(Queue { ops: VecDeque::new(), bytes: 0, next: 0, acked: 0, safe: 0, err: None, closed: false, last: None, fin: 0, base, kept_as: None, done: 0, wrote: false }), Notify::new(), Notify::new()));
         let s = q.clone();
         link.live.lock().unwrap().insert(id, path.clone());
+        let quit = link.quit.subscribe();
         tokio::spawn(async move {
-            if let Err(e) = push(&link, id, &path, whole, &s).await {
+            if let Err(e) = tokio::select! { r = push(&link, id, &path, whole, &s) => r, e = link.given_up(quit, &path) => Err(e) } {
                 link.say(e, &path);
                 let e = { let mut q = s.0.lock().unwrap(); q.ops.clear(); q.bytes = 0; *q.err.get_or_insert(e) };
                 log::warn!("a save ended without being complete: {}", io::Error::from_raw_os_error(e));
             }
             link.let_go(id);
             s.2.notify_waiters();
+            // Away it hears so with the first words when it's back, which name the saves that go on.
+            let called_off = s.0.lock().unwrap().err == Some(libc::ECANCELED);
+            if called_off { let _ = link.ask_for(Req::Never { save: id }, LOOK, false).await; }
         });
         Writer { id, whole, q }
     }

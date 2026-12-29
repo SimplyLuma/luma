@@ -218,7 +218,7 @@ impl Keep {
     pub fn edited(&self, peer: PeerKey, saves: &OwnedFd, undo: &str, whole: bool, name: &OsStr, path: &[u8]) -> Result<(), Errno> {
         let id = format!("{}{}", new_id(name.as_bytes()), if whole { "" } else { ".undo" });
         self.line(&peer.to_hex(), "edit", path, &id);
-        rfs::renameat(saves, undo, &self.dir, id.as_str())
+        rfs::renameat(saves, undo, &self.dir, id.as_str()).inspect(|_| jail::settle(&self.dir, OsStr::new(&id)))
     }
 
     /// The newest earlier version of `path` goes back to its place, if that is empty.

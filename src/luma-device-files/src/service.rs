@@ -306,6 +306,18 @@ impl Files1 {
             _ => Err(zbus::fdo::Error::NotSupported(what.into())),
         }
     }
+    /// The person cancelled a copy of this file, or to it. An app that waits for a device that is away can't be told
+    /// otherwise: it is inside the write that waits. False: that device is away, and keeps nothing of it by itself.
+    async fn give_up(&self, path: &str) -> zbus::fdo::Result<bool> {
+        let s = &self.0;
+        s.asked();
+        let open = s.open.lock().unwrap();
+        let mut here = true;
+        for d in open.values() {
+            if let Ok(rest) = std::path::Path::new(path).strip_prefix(s.place.join(&d.name)) { d.link.give_up(std::os::unix::ffi::OsStrExt::as_bytes(rest.as_os_str()).to_vec()); here = d.link.connected(); }
+        }
+        Ok(here)
+    }
     /// Somebody has this folder in front of them, or no longer: what changes there is told at once, and nothing is asked
     /// again and again for it.
     async fn look(&self, path: &str, on: bool, #[zbus(header)] h: zbus::message::Header<'_>, #[zbus(connection)] bus: &zbus::Connection) -> zbus::fdo::Result<()> {

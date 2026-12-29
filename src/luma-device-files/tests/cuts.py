@@ -58,7 +58,7 @@ class Rig:
         json.dump([{"name": "T7", "path": self.home}] if yes else [], open(self.d + "/sm/new", "w")); os.rename(self.d + "/sm/new", self.d + "/sm/drives.json")
     def serve(self, fault=None):
         os.makedirs(self.d + "/sm", exist_ok=True); shutil.copy(self.d + "/b.json", self.d + "/sm/m.json")
-        env = {**os.environ, "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"}
+        env = {**os.environ, "LUMA_FILES_FAT": "1", "RUST_LOG": "debug,quinn=error,fuser=warn,luma_hop_net=info"}
         if fault is not None: env["LUMA_FAULT"] = f"{fault}:{self.d}/f"
         self.server = subprocess.Popen([BIN, "serve", "--key", self.d + "/a.key", "--root", os.path.dirname(Disk.dir) if self.drive else self.home, "--name", "a", "--port", str(self.port), "--members", self.d + "/sm/m.json", "--brake", "0", "--members-suffice", "--reflector", "127.0.0.1:9", *(["--drives", self.d + "/sm/drives.json"] if self.drive else [])], stderr=self.log, env=env)
     def mount(self):
@@ -208,7 +208,9 @@ class Disk:
     def closed(c): return os.statvfs(c.dir).f_flag & os.ST_RDONLY
     @classmethod
     def mend(c):
-        subprocess.run(["umount", c.dir], check=True); r = subprocess.run(["fsck.vfat", "-a", c.dev], capture_output=True, text=True)
+        if os.environ.get("SHOW"): print("before the repair:", subprocess.run(f"cd {c.dir}; find . -path '*saves*' -type f -printf '%f %s\n' -exec sh -c 'head -c 200 \"$0\" | od -An -tx1 | head -9' {{}} ';'", shell=True, capture_output=True, text=True).stdout, flush=True)
+        subprocess.run(["umount", c.dir], check=True); r = subprocess.run(["fsck.vfat", "-a", "-v", c.dev], capture_output=True, text=True)
+        if os.environ.get("SHOW"): print("the repair:", r.stdout, flush=True)
         if r.returncode > 1: raise SystemExit("not repaired: " + r.stdout + r.stderr)
         subprocess.run(["mount", "-o", c.how, c.dev, c.dir], check=True); c.mended += 1
     @classmethod

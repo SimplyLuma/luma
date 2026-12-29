@@ -127,7 +127,7 @@ class Computer:
         code = """import sys, json, os
 from gi.repository import Gio, GLib
 b = Gio.bus_get_sync(Gio.BusType.SESSION); m, a = json.loads(sys.argv[1])
-v = {"List": lambda: None, "Do": lambda: GLib.Variant("(ss)", a), "SetAllowed": lambda: GLib.Variant("(b)", a), "SetShared": lambda: GLib.Variant("(sb)", a), "Users": lambda: None, "Stop": lambda: GLib.Variant("(s)", a), "Authenticate": lambda: GLib.Variant("(sh)", (a[0], 0))}[m]()
+v = {"List": lambda: None, "Do": lambda: GLib.Variant("(ss)", a), "SetAllowed": lambda: GLib.Variant("(b)", a), "SetShared": lambda: GLib.Variant("(sb)", a), "Users": lambda: None, "Stop": lambda: GLib.Variant("(s)", a), "GiveUp": lambda: GLib.Variant("(s)", a), "Authenticate": lambda: GLib.Variant("(sh)", (a[0], 0))}[m]()
 l = None
 if m == "Authenticate": r, w = os.pipe(); os.write(w, a[1].encode()); os.close(w); l = Gio.UnixFDList.new_from_array([r])
 try: r, _ = b.call_with_unix_fd_list_sync("org.projectluma.Files1", "/org/projectluma/Files1", "org.projectluma.Files1", m, v, None, 1, 60000, l, None); print(json.dumps(r.unpack()))
@@ -228,6 +228,25 @@ is_("after a restart there it asks for the person", until(lambda: sam.call("Do",
 is_("not confirmed: shut", "error" in sam.call("Do", "maya", "confirm") and "Documents" not in ls())
 sam.person(True); is_("finger or PIN: open", sam.call("Do", "maya", "confirm") == ["none"] and "Documents" in ls())
 is_("the person was asked for that", "org.projectluma.files.open-device" in open(sam.run + "/asked").read())
+# Cancel, while the other device answers nothing: the copy is inside a write that would wait two minutes.
+import threading
+out = []; th = threading.Thread(target=lambda: out.append(sam.py(f"""
+try:
+    with open({at!r} + '/Documents/copy', 'wb') as f:
+        for i in range(150):
+            f.write(b'x' * 1000000)
+            if i == 5: open({T!r} + '/net/begun', 'w')
+            if i > 5: __import__('time').sleep(0.02)
+    print('written')
+except OSError as e: print(e)
+""")))
+th.start(); until(lambda: os.path.exists(T + "/net/begun"))
+pids = sh("pgrep", "-f", "serve --feed").stdout.split(); [os.kill(int(p), 19) for p in pids]
+time.sleep(5); was = th.is_alive(); t = time.time(); r = sam.call("GiveUp", at + "/Documents/copy"); th.join(20); t = time.time() - t
+[os.kill(int(p), 18) for p in pids]
+is_("cancelling a copy that waits for the other device ends it at once", was and "error" not in (r or {}) and "Errno 125" in (out or [""])[0] and t < 3, f"waited: {was}, {r}, after {t:.1f} s: {out}")
+is_("and nothing of it stays", until(lambda: "copy" not in os.listdir(maya.home + "/Documents"), 20) is not None, str(os.listdir(maya.home + "/Documents")))
+r = sam.py(f"open({at!r} + '/Documents/copy', 'w').write('again'); print(open({at!r} + '/Documents/copy').read())"); is_("the next one goes", r == "again", f"{r} {os.listdir(maya.home + '/Documents')} {sam.device('maya')}")
 maya.stop(); is_("the service there ends: off here", until(lambda: (sam.device("maya") or {}).get("state") in ("off", "away")) is not None, str(sam.device("maya")))
 maya.service(); is_("it comes back on by itself, and needs no password", until(lambda: sam.call("Do", "maya", "open") == ["none"]) is not None, str(sam.device("maya")))
 forget = lambda: maya.call("Stop", "sam")
@@ -242,7 +261,7 @@ maya.stop(); maya.service(); until(lambda: sam.call("Do", "maya", "open") == ["p
 is_("a restart there doesn't give five more", sam.call("Authenticate", "maya", "new horse") == ["wait"])
 # As if the quarter of an hour had passed.
 st = "/var/lib/luma-hop/auth-state-%d.json" % maya.uid; hop.kill(); hop.wait(); os.path.exists(st) and os.unlink(st); hop = hopd(); maya.stop(); maya.service()
-is_("later the right one opens it", until(lambda: sam.call("Do", "maya", "open") == ["password"]) and sam.call("Authenticate", "maya", "new horse") == ["none"])
+asks = until(lambda: sam.call("Do", "maya", "open") == ["password"]); r = sam.call("Authenticate", "maya", "new horse"); is_("later the right one opens it", asks and r == ["none"], f"{asks} {r} {sam.device('maya')}")
 maya.call("SetAllowed", False)
 is_("switched off: ends at once", until(lambda: "Documents" not in ls(), 5) and not sh("pgrep", "-f", "serve --feed").stdout)
 maya.call("SetAllowed", True); until(lambda: sam.call("Do", "maya", "open") == ["none"]) 
@@ -250,7 +269,7 @@ members("maya"); t = time.time()
 is_("a removed device is out", until(lambda: "Documents" not in ls(), 8), f"after {time.time() - t:.1f} s")
 until(lambda: maya.call("Users") == [], 8); members("maya", "sam")  # it comes back to the account: a stranger's laptop, for all anybody knows
 is_("a device that had left must give the password again", until(lambda: sam.call("Do", "maya", "open") == ["password"], 30) and "Documents" not in ls(), str(sam.device("maya")))
-is_("and with it, it is in", sam.call("Authenticate", "maya", "new horse") == ["none"] and "Documents" in ls())
+r = sam.call("Authenticate", "maya", "new horse"); is_("and with it, it is in", r == ["none"] and "Documents" in ls(), f"{r} {ls()} {sam.device('maya')}")
 for c in (maya, sam):
     rss = [l.split()[1] for l in open(f"/proc/{c.p.pid}/status") if l.startswith("VmRSS")]; print("memory", c.name, rss, "kB")
 print(len(bad), "bad"); hop.kill(); 
