@@ -18,6 +18,7 @@ import threading
 import time
 
 from . import device_data, profile, settings_sync
+from .files import FILE_ZONES
 from .keystore import KeystoreError
 
 PRAIRIE_TTL = 60
@@ -254,7 +255,8 @@ class Overview:
     def storage(self) -> dict:
         """{used, quota, kinds: [{kind, bytes}], measured: bool}. Kinds: app_data, app_sync (apps' own synced data,
         ADR-057), apps, settings, continue, devices, and things (everything the Hub holds outside these zones: Prairie's
-        photos, notes, contacts…). measured is false when the Hub doesn't report bytes per zone."""
+        photos, notes, contacts…). measured is false when the Hub doesn't report bytes per zone. photos: bytes of the
+        encrypted photos, which have room of their own and are in none of the others."""
         with self._lock:
             at, value = self._storage_cache
             if at and time.monotonic() - at < STORAGE_TTL:
@@ -267,7 +269,11 @@ class Overview:
             if zones and all(isinstance(z.get("bytes"), int) for z in zones.values()) and any(z.get("bytes") for z in zones.values()):
                 labels = self._labels()
                 sums: dict[str, int] = {}
+                apart = {self.sync.engine.zone_id(label) for label in FILE_ZONES}
+                result["photos"] = sum(int(info["bytes"]) for zone, info in zones.items() if zone in apart)
                 for zone, info in zones.items():
+                    if zone in apart:
+                        continue
                     kind = labels.get(zone) or ("app_sync" if info.get("owner") else "app_data")
                     sums[kind] = sums.get(kind, 0) + int(info["bytes"])
                 sums["things"] = max(0, used - sum(sums.values()))

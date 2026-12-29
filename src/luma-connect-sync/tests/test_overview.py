@@ -70,7 +70,12 @@ class OverviewTests(Base):
     def test_storage_and_progress(self) -> None:
         a, _b = self.members()
         storage = Overview(a, prairie=dict).storage()
-        self.assertEqual(set(storage), {"used", "quota", "kinds", "measured"})
+        self.assertEqual(set(storage), {"used", "quota", "kinds", "measured", "photos"} if storage["measured"] else {"used", "quota", "kinds", "measured"})
+        zones = {a.engine.zone_id("photos-files"): {"bytes": 2_000_000, "owner": ""}, a.engine.zone_id("apps"): {"bytes": 500, "owner": ""}}
+        with unittest.mock.patch.object(a.engine, "refresh_zones", return_value=zones):
+            storage = Overview(a, prairie=dict).storage()
+        self.assertEqual(storage["photos"], 2_000_000)
+        self.assertNotIn("app_data", {row["kind"] for row in storage["kinds"]}, "photos have room of their own")
         progress = Overview(a, prairie=dict).progress()
         self.assertEqual(progress["items"], [])
 
