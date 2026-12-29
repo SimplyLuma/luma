@@ -370,7 +370,7 @@ mod tests {
         k.write(&Line { at: now(), what: "is".into(), ..Default::default() });
         assert_eq!(lines(&p).unwrap().iter().filter(|l| l.what == "is").count(), 1, "written into the new log");
         let gb = 1_000_000_000;
-        assert_eq!([(1000 * gb, 400 * gb), (1000 * gb, 2 * gb), (100 * gb, 50 * gb), (10 * gb, 0)].map(|(s, f)| limits(s, f)), [(20 * gb, 0), (20 * gb, 3 * gb), (10 * gb, 0), (gb, gb / 2)]);
+        assert_eq!([(1000 * gb, 400 * gb), (1000 * gb, 2 * gb), (100 * gb, 50 * gb), (10 * gb, 0)].map(|(s, f)| super::limits(s, f)), [(20 * gb, 0), (20 * gb, 3 * gb), (10 * gb, 0), (gb, gb / 2)]);
         clear(&p).unwrap();
         assert!(size(&p) == 0 && p.join("log.jsonl").exists());
         std::fs::remove_dir_all(&root).unwrap();
