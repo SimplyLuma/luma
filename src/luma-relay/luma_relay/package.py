@@ -169,7 +169,7 @@ def host_supports(package: WindowsPackage, host_machine: str, *, fex_available: 
             return False, ("This program is for ARM computers. This one has an Intel or AMD processor. "
                            "Look for the version called x64 or 64-bit where you got it.")
     if host_machine in {"aarch64", "arm64"}:
-        if package.processor == "arm64" and not fex_available:
+        if package.processor == "arm64":
             return True, ""
         if package.processor in {"x86", "x86_64"} and fex_available:
             return True, ""

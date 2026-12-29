@@ -29,6 +29,16 @@ def wine_runtime_root() -> Path | None:
     return None
 
 
+def built_in_notifications() -> bool:
+    """Luma's own Wine (ARM) has the notification part in it: nothing to lay over it."""
+    root = wine_runtime_root()
+    return root is not None and all((root / relative).is_file() for relative in (
+        "aarch64-windows/luma_relay.dll",
+        "i386-windows/luma_relay.dll",
+        "aarch64-unix/luma_relay.so",
+    ))
+
+
 def relay_bridge_root() -> Path | None:
     for root in WINE_RUNTIME_ROOTS:
         if all((root / relative).is_file() for relative in (
@@ -41,6 +51,8 @@ def relay_bridge_root() -> Path | None:
 
 
 def native_notification_files_available() -> bool:
+    if built_in_notifications():
+        return True
     explorer_root = Path("/usr/libexec/luma-relay/wine")
     if not all(
         (explorer_root / architecture / "explorer.exe").is_file()

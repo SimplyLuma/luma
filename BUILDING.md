@@ -286,9 +286,8 @@ The explicit `arm-preview` desktop profile is available only for `aarch64`.
 Select it with `--profile arm-preview` on the desktop preflight, package collector
 and image builder, or set `LUMA_OS_PROFILE=arm-preview`. It uses the same source,
 Fedora kernel, package checks and signed application baseline as the full desktop.
-Windows applications are unavailable in this preview; their engine and provider
-packages are excluded. Relay, the application
-installer and the rest of the shared application baseline remain selected.
+Fedora has no Wine for ARM, so its Wine packages are excluded; Windows programs
+run on `luma-wine` and `fex-emu-wine` instead (`scripts/packages/build-luma-wine.sh`).
 
 The default profile is `full` for both architectures. The preview never changes
 that default or bypasses first-party bundle admission or image signing. Every

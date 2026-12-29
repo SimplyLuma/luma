@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_relay import (base, engine, fonts, icons, identify, msi, open as opening, package, prefix_registry, registry,
+from luma_relay import (base, engine, fonts, icons, identify, msi, open as opening, package, prefix, registry,
                         sandbox, session, shortcuts)
 from luma_relay.config import load_config
 from luma_relay.errors import RelayError
@@ -181,12 +181,12 @@ class Reach(Files):
         self.stick = self.folder / "media/STICK"; self.stick.mkdir(parents=True)
         self.enterContext(mock.patch.dict(os.environ, {
             "HOME": str(self.home), "XDG_DATA_HOME": str(self.folder / "data"), "XDG_RUNTIME_DIR": str(self.folder)}))
-        self.enterContext(mock.patch.object(base, "usual_folders", return_value=[
-            self.home / "Documents", self.home / "Downloads"]))
+        self.enterContext(mock.patch.object(prefix, "person_folders", return_value={
+            "Documents": self.home / "Documents", "Downloads": self.home / "Downloads"}))
         real = Path.is_mount
         self.enterContext(mock.patch.object(Path, "is_mount", lambda path: path == self.stick or real(path)))
         self.relay = engine.WineEngine(load_config(self.folder / "none"))
-        for name in ("_initialize", "launch"):
+        for name in ("prepare", "launch"):
             self.enterContext(mock.patch.object(engine.WineEngine, name))
         self.enterContext(mock.patch.object(engine.platform, "machine", return_value="x86_64"))
         self.enterContext(mock.patch.object(sandbox.shutil, "which", side_effect=lambda name: "/usr/bin/" + name))
@@ -202,7 +202,8 @@ class Reach(Files):
         arguments, _environment = sandbox.sandbox_command(
             self.folder / "capsule", ["x"], grants=manifest["grants"])
         return arguments, [Path(arguments[at + 1]) for at, word in enumerate(arguments)
-                           if word == "--bind" and arguments[at + 2].startswith("/shared/")]
+                           if word == "--bind" and arguments[at + 1] == arguments[at + 2]
+                           and arguments[at + 1].startswith(str(self.home.parent.parent))]
 
     def safe(self, manifest):
         arguments, folders = self.shared(manifest)
@@ -233,14 +234,27 @@ class Reach(Files):
                                        self.home / "Apps/../Apps")):
             folder.mkdir(exist_ok=True)
             manifest = self.open(folder, body=bytes([body + 50]) * 9)
-            self.assertEqual(manifest["executable"], "/shared/1/tool.exe")
-            self.assertEqual(self.safe(manifest)[1][0], folder.resolve())
+            self.assertEqual(manifest["executable"], str(folder.resolve() / "tool.exe"))
+            self.assertIn(folder.resolve(), self.safe(manifest)[1])
+
+    def test_a_folder_inside_a_shared_one_keeps_its_cover(self):
+        inside = self.home / "Documents/tool"; (inside / ".git").mkdir(parents=True)
+        arguments, folders = self.safe(self.open(inside))
+        self.assertEqual(folders, [self.home / "Documents", self.home / "Downloads", inside])
+        self.assertGreater(arguments.index(str(inside / ".git")), arguments.index(str(self.home / "Documents")))
+
+    def test_the_folders_of_the_last_nightly_are_still_found(self):
+        manifest = self.open(self.home / "Apps")
+        registry.write_manifest(manifest["app_id"], {**manifest, "executable": "/shared/1/tool.exe"})
+        self.assertEqual(engine.program_place(registry.read_manifest(manifest["app_id"])),
+                         str(self.home / "Apps/tool.exe"))
+        self.assertEqual(self.open(self.home / "Apps")["executable"], str(self.home / "Apps/tool.exe"))
 
     def test_hidden_things_in_a_shared_folder_are_covered(self):
         arguments, _folders = self.safe(self.open(self.home / "Downloads"))
         text = " ".join(arguments)
-        self.assertIn("--tmpfs /shared/2/.private", text)
-        self.assertIn("--ro-bind /dev/null /shared/2/.netrc", text)
+        self.assertIn(f"--tmpfs {self.home}/Documents/.private", text)
+        self.assertIn(f"--ro-bind /dev/null {self.home}/Documents/.netrc", text)
         self.assertNotIn(".link", text)
 
     def test_an_old_or_wrong_grant_is_never_followed(self):
@@ -269,7 +283,8 @@ class Reach(Files):
 
     def test_opened_from_another_folder_it_stays_in_applications(self):
         (self.home / "Apps/tool.dll").write_bytes(b"x")
-        self.assertEqual(self.relay.keep(self.open(self.home / "Apps")["app_id"])["executable"], "/shared/1/tool.exe")
+        self.assertEqual(self.relay.keep(self.open(self.home / "Apps")["app_id"])["executable"],
+                         str(self.home / "Apps/tool.exe"))
         again = self.open(self.home / "Downloads")
         self.assertTrue(again["kept"])
         self.assertNotIn("NoDisplay", (registry.applications_directory() /
@@ -444,7 +459,7 @@ class Base(Files):
 
     def test_registry_values(self):
         text = '[Control Panel\\\\Desktop] 1\n#time=1\n"FontSmoothing"="0"\n\n[Other] 1\n'
-        new = prefix_registry.set_values(text, "Control Panel\\Desktop", {"FontSmoothing": '"2"', "New": "dword:00000001"})
+        new = prefix.set_values(text, "Control Panel\\Desktop", {"FontSmoothing": '"2"', "New": "dword:00000001"})
         self.assertIn('"FontSmoothing"="2"', new); self.assertIn('"New"=dword:00000001', new)
         self.assertLess(new.index('"New"'), new.index("[Other]"))
 

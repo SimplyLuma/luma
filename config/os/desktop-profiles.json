@@ -23,7 +23,7 @@
       "capabilities": {
         "desktop": true,
         "android_apps": true,
-        "windows_apps": false,
+        "windows_apps": true,
         "casting": true,
         "phone": true
       },

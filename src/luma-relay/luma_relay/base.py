@@ -31,7 +31,7 @@ from .wine_integration import wine_runtime_root
 
 WINE_DATA = Path("/usr/share/wine")
 #: Raise it when the way a base is made changes.
-BASE_FORMAT = "4"
+BASE_FORMAT = "5"
 #: Folder in the environment -> folders of the Wine tree it links to, first one wins.
 SYSTEM_FOLDERS = {
     "system32": ("aarch64-windows", "x86_64-windows"),
@@ -47,6 +47,12 @@ _REGISTERED = tuple(name.encode("utf-16-le") for name in ("WINE_MANIFEST", "WINE
 BROUGHT_ALONG = re.compile(
     r"(msvc[pr]\d+|vcruntime\d+|concrt\d+|vccorlib\d+|vcomp\d+|mfc\d+|mfcm\d+|atl\d*|ucrtbase|api-ms-win-"
     r"|d3dx\d+|d3dcompiler_|xinput|xaudio2|x3daudio|xactengine|xapofx|msxml\d|gdiplus|openal32)[^/]*\.dll$", re.I)
+
+
+SYSTEM_PLACES = tuple(Path(place) for place in ("/usr", "/etc", "/sys", "/proc", "/dev", "/relay", "/source"))
+SESSION_PLACES = (Path("/tmp"), Path(f"/run/user/{os.getuid()}/bus"))
+#: luma-wine brings an environment that was made when it was built.
+SHIPPED = Path("/usr/share/luma-relay/windows-template")
 
 
 def _wine_tree() -> Path | None:
@@ -240,6 +246,23 @@ def _settle(root: Path, inf: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, env=environment, check=False, capture_output=True, text=True, timeout=300)
 
 
+def takes_longer(root: Path) -> bool:
+    """Whether a start has more to do first than usual, and enough of it for a word."""
+    return available() and (outdated(root) or not ready() and not _shipped())
+
+
+def _shipped() -> bool:
+    return (SHIPPED / "system.reg").is_file()
+
+
+def _take_shipped(making: Path) -> None:
+    from .prefix import give_to, person_name
+    prefix = making / "prefix"
+    shutil.copytree(SHIPPED, prefix, symlinks=True, dirs_exist_ok=True)
+    give_to(prefix, person_name())
+    (prefix / ".update-timestamp").write_text(f"{int((making / 'wine.inf').stat().st_mtime)}\n", encoding="ascii")
+
+
 def outdated(root: Path) -> bool:
     """Whether Wine would first bring this environment up to date, in a window of its own."""
     if not (root / "prefix/system.reg").is_file():
@@ -265,12 +288,15 @@ def _make(making: Path, stamp: str) -> None:
     copied = _registered()
     _short_inf(making / "wine.inf", stamp, copied)
     windows = making / "prefix/drive_c/windows"
-    for folder in SYSTEM_FOLDERS:
-        if _sources(folder):
-            _link_all(windows / folder, folder, leave=copied)
-    result = _settle(making, making / "wine.inf")
-    if result.returncode or not (making / "prefix/system.reg").is_file():
-        raise RelayError(f"Windows support could not be prepared. {result.stderr[-400:]}".strip())
+    if _shipped():
+        _take_shipped(making)
+    else:
+        for folder in SYSTEM_FOLDERS:
+            if _sources(folder):
+                _link_all(windows / folder, folder, leave=copied)
+        result = _settle(making, making / "wine.inf")
+        if result.returncode or not (making / "prefix/system.reg").is_file():
+            raise RelayError(f"Windows support could not be prepared. {result.stderr[-400:]}".strip(), "prepare-failed")
     for folder in SYSTEM_FOLDERS:
         _link_unchanged(windows / folder, folder)
         if _sources(folder):
@@ -393,8 +419,11 @@ def may_share(folder: Path) -> bool:
         folder, home = folder.resolve(strict=True), Path.home().resolve()
     except (OSError, RuntimeError):
         return False
-    return folder.is_dir() and not home.is_relative_to(folder) and not any(
-        part.startswith(".") for part in folder.parts)
+    if not folder.is_dir() or home.is_relative_to(folder) or any(part.startswith(".") for part in folder.parts):
+        return False
+    # Nor the system's own places, which the program has already, its own way.
+    return not any(folder.is_relative_to(place) for place in SYSTEM_PLACES) and not any(
+        place.is_relative_to(folder) for place in SESSION_PLACES)
 
 
 def may_share_program_folder(folder: Path) -> bool:
@@ -418,13 +447,8 @@ def hidden_in(folder: Path) -> list[tuple[str, bool]]:
 
 def usual_folders() -> list[Path]:
     """Documents, Downloads and the others, wherever this person has them."""
-    from gi.repository import GLib
-    found = []
-    for kind in ("DOCUMENTS", "DOWNLOAD", "DESKTOP", "PICTURES", "MUSIC", "VIDEOS"):
-        value = GLib.get_user_special_dir(getattr(GLib.UserDirectory, f"DIRECTORY_{kind}"))
-        if value and may_share(Path(value)) and Path(value).resolve() not in found:
-            found.append(Path(value).resolve())
-    return found
+    from .prefix import person_folders
+    return list(dict.fromkeys(person_folders().values()))
 
 
 def person_grants(program_folder: Path | None = None) -> list[dict[str, str]]:

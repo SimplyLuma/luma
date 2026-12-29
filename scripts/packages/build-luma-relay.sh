@@ -34,7 +34,7 @@ mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$source_dir
 cp -R "$repo_root/src/luma-relay/luma_relay" "$repo_root/src/luma-relay/tests" "$source_dir/"
 cp -R "$repo_root/src/luma-relay/bin" "$repo_root/src/luma-relay/data" \
   "$repo_root/src/luma-relay/systemd" "$source_dir/"
-cp "$repo_root/config/relay/relay.conf" "$repo_root/config/relay/fex.json" "$source_dir/config/"
+cp "$repo_root/config/relay/relay.conf" "$source_dir/config/"
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/luma-relay.tar.gz" luma-relay
 install -m 0644 "$repo_root/LICENSE.md" "$rpmbuild_dir/SOURCES/LICENSE.md"
 install -m 0644 "$repo_root/packaging/rpm/luma-relay.spec" "$rpmbuild_dir/SPECS/"

@@ -7,26 +7,21 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any, Iterable
 
 from .fonts import SUBSTITUTES
-from .prefix_registry import set_values
+from .display import display_scale
+from .prefix import set_folders, set_values
 
-def _desktop() -> tuple[bool, float]:
-    """(dark, scale of the primary display); light at 100 % when the desktop doesn't say."""
-    dark, scale = False, 1.0
+
+def _dark() -> bool:
     try:
         import gi
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
-        dark = Gio.Settings.new("org.gnome.desktop.interface").get_string("color-scheme") == "prefer-dark"
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        logical = bus.call_sync(
-            "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig",
-            "GetCurrentState", None, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None).unpack()[2]
-        scale = float(next((item for item in logical if item[4]), logical[0])[2]) or 1.0
+        return Gio.Settings.new("org.gnome.desktop.interface").get_string("color-scheme") == "prefer-dark"
     except Exception:  # noqa: BLE001 - a plain look is better than no program
-        pass
-    return dark, scale
+        return False
 
 
 def _write(path: Path, changes: list[tuple[str, dict[str, str]]]) -> None:
@@ -39,8 +34,10 @@ def _write(path: Path, changes: list[tuple[str, dict[str, str]]]) -> None:
         os.replace(temporary, path)
 
 
-def apply(prefix: Path) -> None:
-    dark, scale = _desktop()
+def set_up(prefix: Path, grants: Iterable[dict[str, Any]]) -> None:
+    """Everything about this start that isn't about the program: folders, look, scale."""
+    set_folders(prefix, grants)
+    dark, scale = _dark(), display_scale()
     light = f"dword:{0 if dark else 1:08x}"
     try:
         _write(prefix / "user.reg", [
@@ -48,6 +45,8 @@ def apply(prefix: Path) -> None:
                 "FontSmoothing": '"2"', "FontSmoothingType": "dword:00000001",
                 "FontSmoothingGamma": "dword:00000578", "FontSmoothingOrientation": "dword:00000001",
                 "LogPixels": f"dword:{max(96, min(480, round(96 * scale))):08x}"}),
+            # Wine's own Wayland windows have a title bar of Wine's, and it isn't ours.
+            (r"Software\Wine\Drivers", {"Graphics": '"x11"'}),
             (r"Software\Microsoft\Windows\CurrentVersion\ThemeManager", {"ThemeActive": '"1"'}),
             (r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
              {"AppsUseLightTheme": light, "SystemUsesLightTheme": light}),

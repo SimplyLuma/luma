@@ -38,19 +38,6 @@ surface, safe package inspection, per-application Windows environments,
 sandbox policy, application records, and desktop integration. Wine, Waydroid,
 and optional translation components retain their upstream identities.
 
-%package fex
-Summary:        Optional ARM Windows preview backend for Luma Relay
-Requires:       %{name} = %{version}-%{release}
-Requires:       fex-emu = 2604-1.fc44
-Requires:       fex-emu-rootfs-fedora = 44^20260410.n.0-1.fc44
-Requires:       erofs-utils >= 1.9
-
-%description fex
-Explicitly enables Relay's FEX/Wine preview on ARM systems with 4 KiB pages.
-Uses Fedora's pinned runtime filesystem as a shared read-only cache inside
-Relay's existing per-application sandbox. Physical-device acceptance is open.
-Removing this companion disables translation without removing application data.
-
 %prep
 %autosetup -n luma-relay
 cp %{SOURCE1} LICENSE.md
@@ -86,7 +73,6 @@ install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-windows-ready.path \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-windows-ready.path
 install -D -m 0644 config/relay.conf %{buildroot}%{_sysconfdir}/luma/relay.conf
-install -D -m 0644 config/fex.json %{buildroot}%{_datadir}/luma-relay/backends/fex.json
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
@@ -119,9 +105,6 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/mime/packages/luma-relay.xml
 %{_datadir}/metainfo/org.projectluma.Relay.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Relay.svg
-
-%files fex
-%{_datadir}/luma-relay/backends/fex.json
 
 %changelog
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12

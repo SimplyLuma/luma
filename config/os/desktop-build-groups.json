@@ -68,6 +68,18 @@
         "patches/sqlite/"
       ]
     },
+    "luma-wine": {
+      "recipe": "scripts/packages/build-luma-wine.sh",
+      "architectures": [
+        "aarch64"
+      ],
+      "paths": [
+        "patches/luma-wine/",
+        "patches/wine/0001-luma-relay-native-notifications.patch",
+        "packaging/rpm/luma-wine.spec",
+        "packaging/rpm/fex-emu-wine.spec"
+      ]
+    },
     "pygobject3": {
       "recipe": "scripts/packages/build-pygobject3.sh",
       "paths": [
