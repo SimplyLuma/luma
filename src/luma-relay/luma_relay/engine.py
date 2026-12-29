@@ -398,7 +398,7 @@ class WineEngine:
             "notifications": self.config.notifications_default,
             "grants": grants,
             "components": ["wine-mono"] if package.dotnet_metadata_present else [],
-            "icon": icons.save(app_id, icons.behind(root, executable, staged)),
+            "icon": icons.save(app_id, icons.behind(root, executable, inside.File(root, f"payload/{staged.name}"))),
         }
         write_manifest(app_id, manifest)
         self._write_launcher(manifest)

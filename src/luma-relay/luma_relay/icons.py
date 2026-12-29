@@ -22,7 +22,7 @@ def window_class(executable: str) -> str:
     return executable.replace("\\", "/").rsplit("/", 1)[-1].lower()
 
 
-def behind(root: Path, executable: str, installer: Path) -> Path | inside.File:
+def behind(root: Path, executable: str, installer: Path | inside.File) -> Path | inside.File:
     """The file on this computer behind the program's Windows path."""
     from .shortcuts import place
     if executable.lower().startswith("c:\\"):
