@@ -275,6 +275,7 @@ impl Server {
                     if let Err(e) = rfs::renameat(&fd, f, &td, t) { if free { v.keep.restore(&v.root, &td, t, to); } return Err(e); }
                     if free { rfs::fsync(&td)?; v.keep.moved_on(to); }
                 }
+                jail::settle(&td, t);
                 rfs::fsync(&td)?; // how most apps save: "done" is said once it survives a power cut
                 v.dirty.store(true, Relaxed);
                 let a = jail::stat_at(&td, t)?;

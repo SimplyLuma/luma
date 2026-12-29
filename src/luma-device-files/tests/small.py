@@ -22,7 +22,7 @@ class Slow(Relay):
                     if s is self.a: self.peer = frm
                     n += 1; heapq.heappush(q, (time.monotonic() + ms / 2000, n, s is self.a, d))
 Relay = Slow
-if disk: os.makedirs(disk, exist_ok=True)
+if disk: shutil.rmtree(disk, ignore_errors=True); os.makedirs(disk, exist_ok=True)
 g = Rig(patience=20, home=disk); N = 400; os.makedirs(g.home + "/in"); want = {f"p{rnd.randrange(10**9)}-{i}": rnd.randbytes(rnd.randrange(5000, 15000)) for i in range(N)}
 for n, b in want.items(): open(g.home + "/in/" + n, "wb").write(b)
 g.serve(); 

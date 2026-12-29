@@ -132,6 +132,13 @@ impl Jail {
     }
 }
 
+/// FAT gives a renamed file an entry of size 0 and fills it in when the file itself is written down: until then a power cut
+/// leaves it empty. So that follows the rename at once.
+pub fn settle(dir: impl AsFd, name: &OsStr) {
+    if !stat_at(&dir, name).is_ok_and(|a| a.kind == Kind::File && loose(a.dev)) { return; }
+    if let Ok(f) = rfs::openat(&dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) { let _ = rfs::fsync(&f); }
+}
+
 fn mask() -> StatxFlags { StatxFlags::BASIC_STATS | StatxFlags::BTIME }
 
 pub fn attr(s: rfs::Statx) -> Res<Attr> {

@@ -455,6 +455,7 @@ impl Save {
         point("whole: in its place");
         // "Saved" is said once it survives a power cut, also to an app that didn't ask.
         let _ = sync;
+        if jail::loose(self.last.dev) || v.jail.loose { rfs::fsync(&*self.file)?; }
         rfs::fsync(&self.dir)?;
         v.dirty.store(true, Ordering::Relaxed);
         self.last = jail::stat_fd(&*self.file)?;

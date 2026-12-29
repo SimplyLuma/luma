@@ -182,7 +182,7 @@ class Disk:
 def one(name, how, at, keep=False):
     fn, want = SCEN[name]
     long = how in ("long cut",)
-    g = Rig(patience=3 if long else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
+    g = Rig(patience=3 if long else 120 if Disk.image else 30, home=Disk.dir + "/home" if how in ("pulled", "drive back") else None)
     if how in ("pulled", "drive back"): Disk.again(); os.makedirs(g.home, exist_ok=True)
     if how == "disk full": subprocess.run(["mount", "-t", "tmpfs", "-o", "size=9m", "none", g.home], check=True)
     try:
@@ -224,7 +224,7 @@ def one(name, how, at, keep=False):
         if how in ("killed", "both", "pulled"): g.serve()
         g.relay.open = True
         if how == "asking side killed": wait(20); subprocess.run(["fusermount3", "-uz", g.at], stderr=subprocess.DEVNULL); mid = state(g.home); g.mount(); os.listdir(g.at); time.sleep(0.1)
-        elif a is None: a = wait(40)
+        elif a is None: a = wait(130 if Disk.image else 40)
         if a is None and how != "asking side killed": return f"{where}: the app never got an answer", where, g
         # the next look makes the connection again and lets both sides clean up
         for _ in range(60):

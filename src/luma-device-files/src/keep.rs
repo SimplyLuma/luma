@@ -156,7 +156,7 @@ impl Keep {
                 copy_to(&rfs::openat(dir, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?, &self.dir, &id, a.mode)?;
                 Ok(false)
             }
-            r => r.map(|_| true),
+            r => { r?; jail::settle(&self.dir, OsStr::new(&id)); Ok(true) }
         }
     }
 
@@ -179,7 +179,9 @@ impl Keep {
                 rfs::fsync(&t)?;
                 rfs::fsync(&self.dir)?;
                 point("replace: move written down");
-                rfs::renameat(dir, name, &self.dir, id.as_str()).map(|_| true)
+                rfs::renameat(dir, name, &self.dir, id.as_str())?;
+                jail::settle(&self.dir, OsStr::new(&id));
+                Ok(true)
             }
             r => r.map(|_| false),
         }
@@ -195,7 +197,7 @@ impl Keep {
             let f = rfs::openat(&self.dir, n.as_str(), OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty());
             if let Some(l) = f.ok().and_then(|f| serde_json::from_reader::<_, Line>(std::fs::File::from(f)).ok()) {
                 if let (Ok((dir, name)), true) = (jail.split(&l.path), good_id(&l.id)) {
-                    if jail::stat_at(&dir, name).is_err() && rfs::renameat_with(&self.dir, l.id.as_str(), &dir, name, rfs::RenameFlags::NOREPLACE).is_ok() { let _ = rfs::fsync(&dir); log::info!("a file whose place was free is back"); }
+                    if jail::stat_at(&dir, name).is_err() && rfs::renameat_with(&self.dir, l.id.as_str(), &dir, name, rfs::RenameFlags::NOREPLACE).is_ok() { jail::settle(&dir, name); let _ = rfs::fsync(&dir); log::info!("a file whose place was free is back"); }
                 }
             }
             let _ = rfs::unlinkat(&self.dir, n.as_str(), AtFlags::empty());
@@ -250,6 +252,7 @@ pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::i
     // How the device left each file; and those that have been through here already.
     let mut is: HashMap<&[u8], (u64, (i64, u32))> = HashMap::new();
     for l in all.iter().filter(|l| mine(l)) { if let Some(s) = l.is { is.insert(&l.path, s); } }
+    let mut there: HashMap<&[u8], Option<Attr>> = HashMap::new(); // as it will be, also when only looking
     let (mut out, mut ours, mut log) = (Undone::default(), std::collections::HashSet::<&[u8]>::new(), std::fs::OpenOptions::new().append(true).open(kept.join("log.jsonl"))?);
     let full = |p: &[u8]| root.join(OsString::from_vec(p.to_vec()));
     let keep_too = |p: &[u8], log: &mut std::fs::File| -> std::io::Result<()> {
@@ -261,19 +264,20 @@ pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::i
     };
     for l in all.iter().rev().filter(|l| mine(l)) {
         if l.path.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }
-        let now = jail.stat(&l.path).ok();
+        let now = there.get(&l.path[..]).copied().unwrap_or_else(|| jail.stat(&l.path).ok());
         // Unknown (an older log) counts as untouched only for a file that isn't there.
         let touched = !ours.contains(&l.path[..]) && now.is_some_and(|a| a.kind == Kind::File && is.get(&l.path[..]).is_none_or(|s| *s != (a.size, a.mtime)));
         let mut leave = |out: &mut Undone| { let p = String::from_utf8_lossy(&l.path).into_owned(); if !out.left.contains(&p) { out.left.push(p); } };
         match (l.what.as_str(), &l.from) {
             ("rename", Some(from)) => {
-                if now.is_none() || jail.stat(from).is_ok() || from.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }
+                if now.is_none() || there.get(&from[..]).copied().unwrap_or_else(|| jail.stat(from).ok()).is_some() || from.split(|b| *b == b'/').any(|p| !jail::good_name(p)) { continue; }
                 if touched { leave(&mut out); continue; }
                 if !look { if let Some(p) = full(from).parent() { std::fs::create_dir_all(p)?; } std::fs::rename(full(&l.path), full(from))?; }
                 if let Some(s) = is.get(&l.path[..]).copied() { is.insert(from, s); }
                 ours.insert(from); ours.remove(&l.path[..]);
+                there.insert(from, now); there.insert(&l.path, None);
             }
-            ("new", _) if now.is_some() => { if touched { leave(&mut out); } else { if !look { keep_too(&l.path, &mut log)?; } out.away += 1; } }
+            ("new", _) if now.is_some() => { if touched { leave(&mut out); } else { if !look { keep_too(&l.path, &mut log)?; } there.insert(&l.path, None); out.away += 1; } }
             ("replace" | "edit" | "remove", _) if good_id(&l.id) && kept.join(&l.id).exists() => {
                 if touched { leave(&mut out); continue; }
                 let (from, to) = (kept.join(&l.id), full(&l.path));
@@ -286,6 +290,7 @@ pub fn undo(root: &Path, since: u64, device: Option<&str>, look: bool) -> std::i
                     } else { if now.is_some() { keep_too(&l.path, &mut log)?; } std::fs::rename(from, &to)?; }
                 }
                 if ours.insert(&l.path) { out.back += 1; }
+                there.insert(&l.path, std::fs::symlink_metadata(if look { kept.join(&l.id) } else { full(&l.path) }).ok().and(Some(Attr { kind: Kind::File, mode: 0, size: 0, blocks: 0, mtime: (0, 0), dev: 0, ino: 0 })));
             }
             _ => {}
         }
