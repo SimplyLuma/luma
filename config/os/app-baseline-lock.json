@@ -129,7 +129,7 @@
       "pending": {
         "reason": "Seals follow the signed catalogue, it follows updates started from the Dock or Filer, and the shared luma_installer folder; the installed app works as before; rebuild with its next release",
         "expires": "2027-01-05",
-        "source_sha256": "71ff1ad703691ca64b7842eae225fd0457fb3a3ff0eefd44c17ddc903d017cc1"
+        "source_sha256": "262ed78fc0bb2be5ab4aeb3855802b8aff43d01e62df7376197c7fca4ffde295"
       }
     },
     "org.projectluma.Imager": {
