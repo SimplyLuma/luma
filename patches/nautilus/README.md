@@ -304,3 +304,8 @@ goes to the service through a pipe. Drives here get On My Other Devices in
 their menu. What goes wrong while saving is said above the action bar for 12
 seconds. Filer watches the name and never starts it: without the service
 nothing of this is there.
+Nothing about such a file is asked in the main thread (`filer_devices_far()`):
+the other device may take ten seconds to answer. The chip of a selected photo
+decoded the whole picture there, for local photos too; it wears the thumbnail
+now. The folder in front is told to the service (`Look`), which passes on what
+changes there; it arrives by inotify, as for any folder.

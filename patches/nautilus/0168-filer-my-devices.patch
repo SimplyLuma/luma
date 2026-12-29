@@ -37,6 +37,32 @@ index 19da9e9..e9f7f44 100644
    'nautilus-filer-nearby.c',
    'nautilus-filer-nearby.h',
    'nautilus-file-changes-queue.c',
+diff --git a/src/nautilus-dnd.c b/src/nautilus-dnd.c
+index 13d7f59..9e88fac 100644
+--- a/src/nautilus-dnd.c
++++ b/src/nautilus-dnd.c
+@@ -12,6 +12,7 @@
+ #include <glib/gstdio.h>
+ #include <sys/stat.h>
+ 
++#include "nautilus-filer-devices.h"
+ #include "nautilus-directory.h"
+ #include "nautilus-dnd.h"
+ #include "nautilus-file.h"
+@@ -261,8 +262,11 @@ is_application_file (GFile *file)
+         if (g_str_has_suffix (lower_path, application_suffixes[i]))
+         {
+             /* A folder or a link can carry the name. A path that isn't seen
+-             * from in here is the installer's to judge. */
+-            return g_lstat (path, &info) != 0 || S_ISREG (info.st_mode);
++             * from in here is the installer's to judge, and so is one in
++             * another device: asking for it would take a moment. */
++            g_autoptr (GFile) location = g_file_new_for_path (path);
++            return filer_devices_far (filer_devices_get (), location) ||
++                   g_lstat (path, &info) != 0 || S_ISREG (info.st_mode);
+         }
+     }
+ 
 diff --git a/src/nautilus-enums.h b/src/nautilus-enums.h
 index 3b2b25d..171a9ea 100644
 --- a/src/nautilus-enums.h
@@ -50,7 +76,7 @@ index 3b2b25d..171a9ea 100644
    NAUTILUS_SIDEBAR_N_SECTION_TYPES
  } NautilusSidebarSectionType;
 diff --git a/src/nautilus-file-utilities.c b/src/nautilus-file-utilities.c
-index 1900ad9..d193e95 100644
+index 1900ad9..dcb924e 100644
 --- a/src/nautilus-file-utilities.c
 +++ b/src/nautilus-file-utilities.c
 @@ -25,6 +25,7 @@
@@ -74,6 +100,40 @@ index 1900ad9..d193e95 100644
      mount = nautilus_get_mounted_mount_for_root (location);
      if (mount != NULL)
      {
+@@ -1167,9 +1174,9 @@ nautilus_location_is_autofs_mountpoint (GFile *location)
+     struct statfs buf;
+     gint fd;
+ 
+-    if (path == NULL)
++    if (path == NULL || filer_devices_far (filer_devices_get (), location))
+     {
+-        return FALSE;
++        return FALSE; /* what is in another device is asked for in a thread, never here */
+     }
+ 
+     fd = g_open (path, O_PATH | O_NOFOLLOW, 0);
+diff --git a/src/nautilus-file.c b/src/nautilus-file.c
+index 787f42f..8ea7cae 100644
+--- a/src/nautilus-file.c
++++ b/src/nautilus-file.c
+@@ -21,6 +21,7 @@
+ #define G_LOG_DOMAIN "nautilus-file"
+ 
+ #include <luma-1/luma-ui/luma-application-icon.h>
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file.h"
+ #include "nautilus-filer-fixture.h"
+ 
+@@ -7318,6 +7319,9 @@ char *
+ nautilus_file_get_volume_name (NautilusFile *file)
+ {
+     g_autoptr (GFile) location = nautilus_file_get_location (file);
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device != NULL)
++        return g_strdup (device->name);
+     g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
+ 
+     return mount != NULL ? g_mount_get_name (mount) : NULL;
 diff --git a/src/nautilus-filer-devices-ui.c b/src/nautilus-filer-devices-ui.c
 new file mode 100644
 index 0000000..960f5dd
@@ -541,10 +601,10 @@ index 0000000..97aebb3
 +G_END_DECLS
 diff --git a/src/nautilus-filer-devices.c b/src/nautilus-filer-devices.c
 new file mode 100644
-index 0000000..68897f7
+index 0000000..e87b35c
 --- /dev/null
 +++ b/src/nautilus-filer-devices.c
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,536 @@
 +/* My devices: a client of org.projectluma.Files1.
 + *
 + * SPDX-License-Identifier: GPL-3.0-or-later
@@ -566,6 +626,7 @@ index 0000000..68897f7
 +    guint watch, signal, later;
 +    GPtrArray *devices; /* FilerDevice */
 +    GPtrArray *local;   /* FilerDrive */
++    GPtrArray *places;  /* GFile, where devices are or were */
 +    gboolean sharing;
 +};
 +
@@ -659,6 +720,8 @@ index 0000000..68897f7
 +        g_variant_lookup (dict, "can", "^as", &device->can);
 +        g_variant_lookup (dict, "seen", "x", &device->seen);
 +        device->location = place (dict);
++        if (device->location != NULL && !filer_devices_far (self, device->location))
++            g_ptr_array_add (self->places, g_object_ref (device->location));
 +        device->drives = read_drives (drives);
 +        g_ptr_array_add (self->devices, device);
 +    }
@@ -736,6 +799,7 @@ index 0000000..68897f7
 +    g_clear_object (&self->cancellable);
 +    g_ptr_array_unref (self->devices);
 +    g_ptr_array_unref (self->local);
++    g_ptr_array_unref (self->places);
 +    G_OBJECT_CLASS (filer_devices_parent_class)->finalize (object);
 +}
 +
@@ -754,6 +818,7 @@ index 0000000..68897f7
 +    self->cancellable = g_cancellable_new ();
 +    self->devices = g_ptr_array_new_with_free_func ((GDestroyNotify) device_free);
 +    self->local = g_ptr_array_new_with_free_func ((GDestroyNotify) drive_free);
++    self->places = g_ptr_array_new_with_free_func (g_object_unref);
 +    self->connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
 +    if (self->connection == NULL)
 +        return;
@@ -805,6 +870,15 @@ index 0000000..68897f7
 +            return device;
 +    }
 +    return NULL;
++}
++
++gboolean
++filer_devices_far (FilerDevices *self, GFile *location)
++{
++    for (guint i = 0; location != NULL && i < self->places->len; i++)
++        if (g_file_equal (self->places->pdata[i], location) || g_file_has_prefix (location, self->places->pdata[i]))
++            return TRUE;
++    return FALSE;
 +}
 +
 +FilerDrive *
@@ -918,6 +992,16 @@ index 0000000..68897f7
 +    if (self->connection != NULL)
 +        g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
 +                                "SetShared", g_variant_new ("(sb)", drive, shared), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                -1, NULL, NULL, NULL);
++}
++
++void
++filer_devices_look (FilerDevices *self, GFile *folder, gboolean on)
++{
++    const char *path = g_file_peek_path (folder);
++    if (self->connection != NULL && path != NULL && g_utf8_validate (path, -1, NULL))
++        g_dbus_connection_call (self->connection, FILER_DEVICES_BUS_NAME, FILER_DEVICES_OBJECT_PATH, FILER_DEVICES_INTERFACE,
++                                "Look", g_variant_new ("(sb)", path, on), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
 +                                -1, NULL, NULL, NULL);
 +}
 +
@@ -1059,10 +1143,10 @@ index 0000000..68897f7
 +}
 diff --git a/src/nautilus-filer-devices.h b/src/nautilus-filer-devices.h
 new file mode 100644
-index 0000000..2fa5f7c
+index 0000000..b470288
 --- /dev/null
 +++ b/src/nautilus-filer-devices.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,80 @@
 +/* My devices: the files of the person's other devices, by org.projectluma.Files1.
 + * Filer watches the name and never starts it; without the service nothing of this is shown.
 + *
@@ -1116,6 +1200,9 @@ index 0000000..2fa5f7c
 +FilerDevice *filer_devices_find (FilerDevices *self, const char *id);
 +/* The device whose own page @location is; with @within also any folder of it. */
 +FilerDevice *filer_devices_at (FilerDevices *self, GFile *location, gboolean within);
++/* Asking for anything there may take as long as the other device takes: never in the main thread. Also true when the
++ * service has just ended. */
++gboolean filer_devices_far (FilerDevices *self, GFile *location);
 +FilerDrive *filer_device_drive_at (FilerDevice *device, GFile *location);
 +FilerDrive *filer_devices_local_drive (FilerDevices *self, GFile *location, const char *node);
 +gboolean filer_device_can (FilerDevice *device, const char *what);
@@ -1129,6 +1216,8 @@ index 0000000..2fa5f7c
 +/* The device's `needs` afterwards, or NULL with an error. */
 +char *filer_devices_finish (FilerDevices *self, GAsyncResult *result, GError **error);
 +void filer_devices_set_shared (FilerDevices *self, const char *drive, gboolean shared);
++/* A folder is in front of the person, or no longer: the service hears of what changes there meanwhile. */
++void filer_devices_look (FilerDevices *self, GFile *folder, gboolean on);
 +
 +const char *filer_device_glyph (FilerDevice *device);
 +const char *filer_drive_glyph (FilerDrive *drive);
@@ -1220,8 +1309,200 @@ index 97bd688..9f6f639 100644
  
      /* Toolbar menu */
      builder = gtk_builder_new_from_resource ("/org/gnome/nautilus/menu/nautilus-toolbar-view-menu.ui");
+diff --git a/src/nautilus-monitor.c b/src/nautilus-monitor.c
+index c3a8a52..a433942 100644
+--- a/src/nautilus-monitor.c
++++ b/src/nautilus-monitor.c
+@@ -26,12 +26,14 @@
+ #include <config.h>
+ #include "nautilus-monitor.h"
+ #include "nautilus-file-changes-queue.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-utilities.h"
+ 
+ #include <gio/gio.h>
+ 
+ struct NautilusMonitor
+ {
++    gboolean starting, gone;
+     GFileMonitor *monitor;
+     GVolumeMonitor *volume_monitor;
+     GFile *location;
+@@ -153,6 +155,36 @@ dir_changed (GFileMonitor      *monitor,
+     schedule_call_consume_changes ();
+ }
+ 
++/* The kernel looks the folder up when a watch is set, and in another device of the person's that is a question to that
++ * device: a thread waits for the answer, never the window. Its signals come to the main loop all the same. */
++static void
++watch_thread (GTask        *task,
++              gpointer      source,
++              gpointer      location,
++              GCancellable *cancellable)
++{
++    GFileMonitor *monitor = g_file_monitor_directory (location, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
++    if (monitor != NULL)
++        g_signal_connect (monitor, "changed", G_CALLBACK (dir_changed), NULL);
++    g_task_return_pointer (task, monitor, g_object_unref);
++}
++
++static void
++watch_done (GObject      *source,
++            GAsyncResult *result,
++            gpointer      user_data)
++{
++    NautilusMonitor *self = user_data;
++    g_autoptr (GFileMonitor) monitor = g_task_propagate_pointer (G_TASK (result), NULL);
++    if (self->gone)
++        g_slice_free (NautilusMonitor, self);
++    else
++    {
++        self->starting = FALSE;
++        g_set_object (&self->monitor, monitor);
++    }
++}
++
+ NautilusMonitor *
+ nautilus_monitor_directory (GFile *location)
+ {
+@@ -160,6 +192,14 @@ nautilus_monitor_directory (GFile *location)
+     NautilusMonitor *ret;
+ 
+     ret = g_slice_new0 (NautilusMonitor);
++    if (filer_devices_far (filer_devices_get (), location))
++    {
++        g_autoptr (GTask) task = g_task_new (NULL, NULL, watch_done, ret);
++        g_task_set_task_data (task, g_object_ref (location), g_object_unref);
++        ret->starting = TRUE;
++        g_task_run_in_thread (task, watch_thread);
++        return ret;
++    }
+     dir_monitor = g_file_monitor_directory (location,
+                                             G_FILE_MONITOR_WATCH_MOUNTS | G_FILE_MONITOR_WATCH_MOVES,
+                                             NULL, NULL);
+@@ -200,7 +240,7 @@ nautilus_monitor_cancel (NautilusMonitor *monitor)
+ {
+     if (monitor->monitor != NULL)
+     {
+-        g_signal_handlers_disconnect_by_func (monitor->monitor, dir_changed, monitor);
++        g_signal_handlers_disconnect_matched (monitor->monitor, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, dir_changed, NULL);
+         g_file_monitor_cancel (monitor->monitor);
+         g_object_unref (monitor->monitor);
+     }
+@@ -212,5 +252,10 @@ nautilus_monitor_cancel (NautilusMonitor *monitor)
+     }
+ 
+     g_clear_object (&monitor->location);
++    if (monitor->starting)
++    {
++        monitor->gone = TRUE; /* the thread's answer frees it */
++        return;
++    }
+     g_slice_free (NautilusMonitor, monitor);
+ }
+diff --git a/src/nautilus-properties.c b/src/nautilus-properties.c
+index 62fa76d..0d60c9b 100644
+--- a/src/nautilus-properties.c
++++ b/src/nautilus-properties.c
+@@ -2478,22 +2478,41 @@ should_show_volume_usage (NautilusPropertiesWidget *self)
+     return is_volume_properties (self);
+ }
+ 
++/* A file system can be far away: its answer is waited for elsewhere, and is nothing to a window that was closed. */
+ static void
+-setup_volume_information (NautilusPropertiesWidget *self)
++ask_filesystem (NautilusPropertiesWidget *self,
++                const char               *attributes,
++                GAsyncReadyCallback       done)
+ {
+-    NautilusFile *file;
+-    const char *fs_type;
+-    g_autofree gchar *uri = NULL;
+-    g_autoptr (GFile) location = NULL;
+-    g_autoptr (GFileInfo) info = NULL;
++    g_autofree char *uri = nautilus_file_get_activation_uri (get_file (self));
++    g_autoptr (GFile) location = g_file_new_for_uri (uri);
++    GWeakRef *weak = g_new0 (GWeakRef, 1);
++    g_weak_ref_init (weak, self);
++    g_file_query_filesystem_info_async (location, attributes, G_PRIORITY_DEFAULT, NULL, done, weak);
++}
+ 
+-    file = get_file (self);
++static NautilusPropertiesWidget *
++answered (gpointer weak)
++{
++    NautilusPropertiesWidget *self = g_weak_ref_get (weak);
++    g_weak_ref_clear (weak);
++    g_free (weak);
++    if (self != NULL && gtk_widget_get_root (GTK_WIDGET (self)) == NULL)
++        g_clear_object (&self);
++    return self;
++}
+ 
+-    uri = nautilus_file_get_activation_uri (file);
++static void
++got_filesystem_type (GObject      *source,
++                     GAsyncResult *result,
++                     gpointer      user_data)
++{
++    const char *fs_type;
++    g_autoptr (NautilusPropertiesWidget) self = answered (user_data);
++    g_autoptr (GFileInfo) info = g_file_query_filesystem_info_finish (G_FILE (source), result, NULL);
+ 
+-    location = g_file_new_for_uri (uri);
+-    info = g_file_query_filesystem_info (location, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE,
+-                                         NULL, NULL);
++    if (self == NULL)
++        return;
+     if (info)
+     {
+         fs_type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE);
+@@ -2525,17 +2544,24 @@ setup_volume_information (NautilusPropertiesWidget *self)
+ }
+ 
+ static void
+-setup_volume_usage_widget (NautilusPropertiesWidget *self)
++setup_volume_information (NautilusPropertiesWidget *self)
+ {
+-    NautilusFile *file = get_file (self);
+-    g_autofree gchar *uri = nautilus_file_get_activation_uri (file);
+-    g_autoptr (GFile) location = g_file_new_for_uri (uri);
+-    g_autoptr (GFileInfo) info = NULL;
++    ask_filesystem (self, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE, got_filesystem_type);
++}
++
++static void
++got_volume_usage (GObject      *source,
++                  GAsyncResult *result,
++                  gpointer      user_data)
++{
++    g_autoptr (NautilusPropertiesWidget) self = answered (user_data);
++    g_autoptr (GFileInfo) info = g_file_query_filesystem_info_finish (G_FILE (source), result, NULL);
+     guint64 volume_capacity = 0;
+     guint64 volume_free = 0;
+     guint64 volume_used = 0;
+ 
+-    info = g_file_query_filesystem_info (location, "filesystem::*", NULL, NULL);
++    if (self == NULL)
++        return;
+     if (info != NULL)
+     {
+         volume_capacity = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+@@ -2566,6 +2592,12 @@ setup_volume_usage_widget (NautilusPropertiesWidget *self)
+     }
+ }
+ 
++static void
++setup_volume_usage_widget (NautilusPropertiesWidget *self)
++{
++    ask_filesystem (self, "filesystem::*", got_volume_usage);
++}
++
+ static void
+ open_parent_folder (NautilusPropertiesWidget *self)
+ {
 diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
-index 5831766..18c83f8 100644
+index 5831766..56295b9 100644
 --- a/src/nautilus-sidebar.c
 +++ b/src/nautilus-sidebar.c
 @@ -31,6 +31,8 @@
@@ -1287,7 +1568,22 @@ index 5831766..18c83f8 100644
      gboolean personal_storage_only =
          g_settings_get_boolean (nautilus_preferences,
                                  NAUTILUS_PREFERENCES_PERSONAL_STORAGE_ONLY);
-@@ -2999,6 +3032,50 @@ restore_favorites (GSimpleAction *action, GVariant *parameter, gpointer data)
+@@ -1223,6 +1256,14 @@ update_places (NautilusSidebar *sidebar)
+         }
+         root = g_mount_get_default_location (mount);
+ 
++        /* A device that is open is in the list above already, and isn't on this computer. */
++        if (filer_devices_at (filer_devices_get (), root, FALSE) != NULL)
++        {
++            g_object_unref (root);
++            g_object_unref (mount);
++            continue;
++        }
++
+         if (!g_file_is_native (root))
+         {
+             network_mounts = g_list_prepend (network_mounts, mount);
+@@ -2999,6 +3040,50 @@ restore_favorites (GSimpleAction *action, GVariant *parameter, gpointer data)
      g_settings_reset (nautilus_preferences, "hidden-default-favorites");
  }
  
@@ -1338,7 +1634,7 @@ index 5831766..18c83f8 100644
  static GActionEntry entries[] =
  {
      { .name = "move-up", .activate = move_sidebar_row },
-@@ -3015,6 +3092,8 @@ static GActionEntry entries[] =
+@@ -3015,6 +3100,8 @@ static GActionEntry entries[] =
      { .name = "start", .activate = start_shortcut_cb},
      { .name = "stop", .activate = stop_shortcut_cb},
      { .name = "properties", .activate = properties_cb},
@@ -1347,7 +1643,7 @@ index 5831766..18c83f8 100644
      { .name = "empty-trash", .activate = empty_trash_cb},
      { .name = "history-trash-settings", .activate = action_history_trash_settings},
      { .name = "format", .activate = format_cb},
-@@ -3160,6 +3239,18 @@ create_row_popover (NautilusSidebar    *sidebar,
+@@ -3160,6 +3247,18 @@ create_row_popover (NautilusSidebar    *sidebar,
      if (uri != NULL)
      {
          file = g_file_new_for_uri (uri);
@@ -1366,7 +1662,7 @@ index 5831766..18c83f8 100644
          trash = g_file_new_for_uri (SCHEME_TRASH ":///");
          is_trash = g_file_equal (trash, file);
          is_recent = g_file_has_uri_scheme (file, SCHEME_RECENT);
-@@ -3371,6 +3462,16 @@ create_row_popover (NautilusSidebar    *sidebar,
+@@ -3371,6 +3470,16 @@ create_row_popover (NautilusSidebar    *sidebar,
      g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
      g_object_unref (section);
  
@@ -1383,7 +1679,7 @@ index 5831766..18c83f8 100644
      if (show_properties)
      {
          section = g_menu_new ();
-@@ -3831,6 +3932,10 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+@@ -3831,6 +3940,10 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
                               G_CALLBACK (update_places), sidebar,
                               G_CONNECT_SWAPPED);
  
@@ -1394,8 +1690,35 @@ index 5831766..18c83f8 100644
      if (g_getenv ("LUMA_FILER_FIXTURE") == NULL)
      {
          g_signal_connect_object (nautilus_trash_monitor_get (), "trash-state-changed",
+diff --git a/src/nautilus-window-slot.c b/src/nautilus-window-slot.c
+index 4f76d9f..e0e2a7a 100644
+--- a/src/nautilus-window-slot.c
++++ b/src/nautilus-window-slot.c
+@@ -46,6 +46,7 @@
+ #include <adwaita.h>
+ 
+ #include "nautilus-file.h"
++#include "nautilus-filer-devices.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-module.h"
+@@ -1893,7 +1894,13 @@ viewed_file_changed_callback (NautilusFile       *file,
+              * jumping into the runtime dir.
+              */
+ 
+-            if (!nautilus_file_has_been_unmounted (file))
++            FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++            if (device != NULL)
++            {
++                /* Which parent is still there only the other device knows: its first page, without asking. */
++                go_to_file = g_object_ref (device->location);
++            }
++            else if (!nautilus_file_has_been_unmounted (file))
+             {
+                 /* Verify also the current location to prevent jumps to parent
+                  * in case of autofs.
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index bb862a7..ec4cb60 100644
+index bb862a7..6341d13 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
 @@ -57,6 +57,8 @@
@@ -1407,17 +1730,19 @@ index bb862a7..ec4cb60 100644
  #include "nautilus-filer-nearby.h"
  #include "nautilus-files-view.h"
  #include "nautilus-global-preferences.h"
-@@ -157,6 +159,9 @@ struct _NautilusWindow
+@@ -157,6 +159,11 @@ struct _NautilusWindow
      GtkWidget *nearby_panel; /* weak */
      LumaTitleIsland *title_island;
      GtkWidget *location_box;
 +    GtkWidget *device_drives; /* the drives of another device of the person's, or NULL */
 +    char *device_asked;       /* the device whose password was asked for by itself */
++    char *device_tried;
++    GFile *looked;            /* the folder of another device in front of the person */
 +    gboolean device_was_open;
      NautilusFile *count_file;
  
      GtkWidget *network_address_bar;
-@@ -561,6 +566,74 @@ on_location_count_ready (NautilusFile *file,
+@@ -561,6 +568,81 @@ on_location_count_ready (NautilusFile *file,
          update_location_header (window);
  }
  
@@ -1444,6 +1769,7 @@ index bb862a7..ec4cb60 100644
 +    if (device == NULL)
 +    {
 +        g_clear_pointer (&window->device_asked, g_free);
++        g_clear_pointer (&window->device_tried, g_free);
 +        return NULL;
 +    }
 +    if (filer_device_open (device))
@@ -1451,8 +1777,14 @@ index bb862a7..ec4cb60 100644
 +                                                         on_device_drive_opened, window);
 +    if (window->device_drives != NULL)
 +        gtk_box_append (GTK_BOX (window->location_box), window->device_drives);
-+    if (g_str_equal (device->state, "idle") && gtk_widget_get_mapped (GTK_WIDGET (window)))
++    /* Going to a device is asking for it: also for one that couldn't be reached a while ago, once each time. */
++    if ((g_str_equal (device->state, "idle") ||
++         (g_str_equal (device->state, "away") && g_strcmp0 (window->device_tried, device->id) != 0)) &&
++        gtk_widget_get_mapped (GTK_WIDGET (window)))
++    {
++        g_set_str (&window->device_tried, device->id);
 +        filer_devices_call (filer_devices_get (), device->id, "open", NULL, NULL);
++    }
 +    if (g_str_equal (device->needs, "none") || g_str_equal (device->state, "here") == FALSE)
 +        g_clear_pointer (&window->device_asked, g_free);
 +    else if (!g_str_equal (device->needs, "wait") && g_strcmp0 (window->device_asked, device->id) != 0 &&
@@ -1492,7 +1824,7 @@ index bb862a7..ec4cb60 100644
  static void
  update_location_header (NautilusWindow *window)
  {
-@@ -627,7 +700,25 @@ update_location_header (NautilusWindow *window)
+@@ -627,7 +709,25 @@ update_location_header (NautilusWindow *window)
      {
          gtk_box_remove (GTK_BOX (window->location_meta), child);
      }
@@ -1519,29 +1851,114 @@ index bb862a7..ec4cb60 100644
      {
          append_location_crumb (window, _("Home"), home);
          if (relative != NULL && *relative != '\0')
-@@ -1832,6 +1923,8 @@ filer_is_place_root (GFile *location,
+@@ -1660,6 +1760,15 @@ filer_sync_search_item (NautilusWindow *window,
+     window->search_placeholder = g_steal_pointer (&placeholder);
+ }
+ 
++static void
++filer_chip_face (NautilusFile *file,
++                 LumaBarItem  *chip)
++{
++    g_autoptr (GdkPaintable) face = nautilus_file_get_icon_paintable (file, 42, 1, NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
++    if (face != NULL)
++        luma_bar_item_chip_set_paintable (chip, face);
++}
++
+ static void
+ update_action_center (NautilusWindow *window)
+ {
+@@ -1714,23 +1823,10 @@ update_action_center (NautilusWindow *window)
+                                       size != NULL ? size : ""))
+                 : g_strdup_printf (ngettext ("%u item", "%u items", n), n);
+             LumaBarItem *chip = luma_bar_item_new_chip (description, filer_file_glyph (file), TRUE);
+-            /* The chip wears the file's own face (v71 .who .th). */
+-            g_autoptr (GdkPaintable) preview = nautilus_file_get_icon_paintable (
+-                file, 42, gtk_widget_get_scale_factor (GTK_WIDGET (window)),
+-                NAUTILUS_FILE_ICON_FLAGS_USE_THUMBNAILS);
+-            const char *mime = nautilus_file_get_mime_type (file);
+-            g_autoptr (GFile) image = nautilus_file_get_location (file);
+-            g_autofree char *path = image != NULL && mime != NULL && g_str_has_prefix (mime, "image/")
+-                                    ? g_file_get_path (image) : NULL;
+-            g_autoptr (GdkPixbuf) scaled = path != NULL
+-                                           ? gdk_pixbuf_new_from_file_at_scale (path, 42, 28, TRUE, NULL) : NULL;
+-            if (scaled != NULL)
+-            {
+-                g_clear_object (&preview);
+-                preview = GDK_PAINTABLE (gdk_texture_new_for_pixbuf (scaled));
+-            }
+-            if (preview != NULL)
+-                luma_bar_item_chip_set_paintable (chip, preview);
++            /* The chip wears the file's own face (v71 .who .th). The picture itself is never read here: it can be
++             * big, or on another device. Its thumbnail comes by itself. */
++            filer_chip_face (file, chip);
++            g_signal_connect_object (file, "changed", G_CALLBACK (filer_chip_face), chip, 0);
+             g_signal_connect (chip, "dismissed", G_CALLBACK (on_bar_selection_dismissed), window);
+             LumaBarItem *open = nautilus_file_is_directory (file)
+                                 ? luma_bar_item_new_action ("folder-open", _("Open"), "view.open-with-default-application")
+@@ -1832,6 +1928,11 @@ filer_is_place_root (GFile *location,
          if (g_file_equal (parent, root))
              return TRUE;
      }
 +    if (filer_devices_at (filer_devices_get (), location, FALSE) != NULL)
 +        return TRUE;
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device != NULL)
++        return filer_device_drive_at (device, location) != NULL;
      g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
      if (mount != NULL)
      {
-@@ -3083,6 +3176,7 @@ nautilus_window_finalize (GObject *object)
+@@ -1915,9 +2016,29 @@ on_window_tier_changed (LumaWidthWatch *watch,
+     update_action_center (window);
+ }
+ 
++/* The folder this window shows, while anybody can see it. */
++static void
++filer_sync_look (NautilusWindow *window)
++{
++    GFile *location = window->active_slot != NULL && gtk_widget_get_mapped (GTK_WIDGET (window)) &&
++                      !gtk_window_is_suspended (GTK_WINDOW (window))
++                      ? nautilus_window_slot_get_location (window->active_slot) : NULL;
++    FilerDevice *device = filer_devices_at (filer_devices_get (), location, TRUE);
++    if (device == NULL || !filer_device_open (device))
++        location = NULL;
++    if (location == window->looked || (location != NULL && window->looked != NULL && g_file_equal (location, window->looked)))
++        return;
++    if (location != NULL)
++        filer_devices_look (filer_devices_get (), location, TRUE);
++    if (window->looked != NULL)
++        filer_devices_look (filer_devices_get (), window->looked, FALSE);
++    g_set_object (&window->looked, location);
++}
++
+ static void
+ on_location_changed (NautilusWindow *window)
+ {
++    filer_sync_look (window);
+     nautilus_window_sync_location_widgets (window);
+     update_location_header (window);
+     update_information (window);
+@@ -3083,6 +3204,11 @@ nautilus_window_finalize (GObject *object)
      g_clear_object (&window->action_more_item);
      g_clear_pointer (&window->search_placeholder, g_free);
      g_clear_pointer (&window->nearby, filer_nearby_free);
 +    g_clear_pointer (&window->device_asked, g_free);
++    g_clear_pointer (&window->device_tried, g_free);
++    if (window->looked != NULL)
++        filer_devices_look (filer_devices_get (), window->looked, FALSE);
++    g_clear_object (&window->looked);
      filer_drop_hold (window);
      filer_cancel_count (window);
  
-@@ -3677,6 +3771,9 @@ nautilus_window_init (NautilusWindow *window)
+@@ -3677,6 +3803,13 @@ nautilus_window_init (NautilusWindow *window)
                              g_object_ref (window), g_object_unref);
      }
  
 +    g_signal_connect_object (filer_devices_get (), "changed", G_CALLBACK (on_devices_changed), window, G_CONNECT_SWAPPED);
 +    g_signal_connect_object (filer_devices_get (), "trouble", G_CALLBACK (on_devices_trouble), window, G_CONNECT_SWAPPED);
++    g_signal_connect_object (filer_devices_get (), "changed", G_CALLBACK (filer_sync_look), window, G_CONNECT_SWAPPED);
++    g_signal_connect (window, "notify::suspended", G_CALLBACK (filer_sync_look), NULL);
++    g_signal_connect (window, "map", G_CALLBACK (filer_sync_look), NULL);
++    g_signal_connect_after (window, "unmap", G_CALLBACK (filer_sync_look), NULL);
 +
      luma_layer_host_install (GTK_WINDOW (window));
      window->sidebar_toggle = LUMA_SIDEBAR_TOGGLE (
