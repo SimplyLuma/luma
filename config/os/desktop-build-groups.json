@@ -155,6 +155,14 @@
         "scripts/packages/build-luma-hop-source.sh"
         ]
       },
+    "hold": {
+      "recipe": "scripts/packages/build-luma-hold.sh",
+      "paths": [
+        "src/luma-hold/",
+        "packaging/rpm/luma-hold.spec",
+        "scripts/packages/build-luma-hold.sh"
+      ]
+    },
     "hop-viewer": {
       "recipe": "scripts/packages/build-luma-hop-viewer.sh",
       "toolkit": true,

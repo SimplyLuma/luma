@@ -106,6 +106,8 @@ luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
 luma-developer-platform-0.1.0-1.luma.185.fc44.x86_64
 luma-developer-platform-sdk-0.1.0-1.luma.185.fc44.noarch
 luma-mods-0.1.0-1.luma.36.fc44.noarch
+# Changes the desktop under open apps, for a person who chose another one in Mods; nothing of it runs for others.
+luma-hold-0.1.0-1.luma.1.fc44.x86_64
 luma-monitor-0.1.0-1.luma.23.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
 luma-quick-view-46.0-1.luma.18.lumaui20260928.fc44.x86_64

@@ -68,6 +68,7 @@ fi
 "$repo_root/scripts/packages/build-luma-nearby-bridge-localsend.sh"
 "$repo_root/scripts/packages/build-luma-nearby-bridge-quickshare.sh"
 "$repo_root/scripts/packages/build-luma-approvals.sh"
+"$repo_root/scripts/packages/build-luma-hold.sh"
 "$repo_root/scripts/packages/build-prairie-core-apps.sh"
 
 mkdir -p "$output_dir"
