@@ -31,7 +31,7 @@ An app runs on one of a person's computers (the *host*) and is shown as a real w
 
 | Package | From | Notes |
 |---|---|---|
-| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, no members), `/usr/libexec/luma-borrow-view`, user units, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
+| `luma-borrow` | `packaging/rpm/luma-borrow.spec`, x86_64 and aarch64 | `/usr/libexec/luma-borrowd` mode 2755 group `luma-borrow` (sysusers, number 196, no members), `/usr/libexec/luma-borrow-view`, user units, D-Bus service. Vendored crates and offline build as `luma-hop-net.spec` |
 | `mutter`, `gtk4`, `gnome-shell`, `gnome-control-center` | patches as today | Must work with `luma-borrow` absent |
 
 `luma-borrow-proto` builds nowhere on its own; `%check` of `luma-borrow` runs its tests and fuzz.

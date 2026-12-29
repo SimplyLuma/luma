@@ -191,6 +191,8 @@ class Fake:
                 pending = self.asked.pop(a[0])
                 self.granted.add(pending[0])
                 self.start(a[0], *pending)
+        elif method == "Cancel":
+            self.asked.pop(a[0], None)
         elif method == "Revoke":
             self.granted.discard(a[0])
             for s in [s for s, v in self.sessions.items() if v["device"] == a[0]]:

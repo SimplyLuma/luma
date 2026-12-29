@@ -23,6 +23,7 @@ fn v<'a>(x: impl Into<Value<'a>>) -> OwnedValue { x.into().try_into().expect("no
 pub enum Ask {
     Borrow { request: u32, device: String, session: Option<SessionId>, window: u64, force: bool, size: (u32, u32) },
     ShowOn { request: u32, device: String, window: u64 },
+    Cancel(u32),
     GiveBack(SessionId),
     PutAway(SessionId),
     Password { request: u32, password: Secret<1024> },
@@ -162,6 +163,13 @@ impl Service {
         let password = Secret::new(&password);
         the_shell(bus, &h).await?;
         let _ = self.ask.send(Ask::Password { request, password }).await;
+        Ok(())
+    }
+
+    /// The person closed the box without a password.
+    async fn cancel(&self, request: u32, #[zbus(connection)] bus: &zbus::Connection, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        the_shell(bus, &h).await?;
+        let _ = self.ask.send(Ask::Cancel(request)).await;
         Ok(())
     }
 

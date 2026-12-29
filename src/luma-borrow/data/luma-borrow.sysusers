@@ -1,3 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # Nobody is a member: /usr/libexec/luma-borrowd is setgid to it, and Mutter, Connect Sync and luma-hop-auth know it by that.
-g luma-borrow -
+# A number of its own, not one that is chosen on each computer: the image's file has the image's number, and a computer that
+# was installed before keeps its own list of groups. 195 to 199 are nobody's in Fedora's uidgid.
+g luma-borrow 196
