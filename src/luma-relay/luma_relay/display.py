@@ -7,16 +7,17 @@ import math
 def display_scale() -> float:
     """How large programs draw, 1.0 for as large as on a plain display.
 
-    Windows programs are X11 windows. The desktop enlarges those itself, so a
-    program that did it too would be twice too large. Only with the desktop's
-    "xwayland-native-scaling" they draw at the display's scale, rounded up.
+    Windows programs are X11 windows. Luma sets "xwayland-scaling-factor" to 1
+    and enlarges those itself, so a program that did it too would be twice too
+    large. 0 means that they draw at the display's scale, rounded up.
     """
     try:
         import gi
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
-        if "xwayland-native-scaling" not in Gio.Settings.new("org.gnome.mutter").get_strv("experimental-features"):
-            return 1.0
+        factor = Gio.Settings.new("org.gnome.mutter.wayland").get_double("xwayland-scaling-factor")
+        if factor >= 0.5:
+            return float(round(factor))
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         logical = bus.call_sync(
             "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",

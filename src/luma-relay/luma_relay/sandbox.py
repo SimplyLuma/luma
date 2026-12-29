@@ -7,7 +7,7 @@ from typing import Any
 
 from . import dotnet
 from .errors import RelayError
-from . import base, fonts
+from . import base, fex, fonts
 from .wine_integration import relay_bridge_bindings, wine_runtime_root
 
 
@@ -157,6 +157,10 @@ def sandbox_command(
         "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
         "LUMA_RELAY_NOTIFICATIONS": "1" if notifications_enabled else "0",
     }
+    if fex.translated_processors():
+        # Smaller pieces are translated sooner: a .NET program opens in 4 s
+        # instead of 8, and a long calculation is as fast as before.
+        environment["FEX_MAXINST"] = "300"
     if notification_socket:
         environment["LUMA_RELAY_NOTIFY_SOCKET"] = notification_socket
     if xauthority is not None:

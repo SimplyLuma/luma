@@ -50,6 +50,7 @@ BuildRequires:  lld
 BuildRequires:  llvm
 BuildRequires:  make
 BuildRequires:  python3
+BuildRequires:  systemd-rpm-macros
 BuildRequires:  fex-emu-wine
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  cups-devel
@@ -176,6 +177,10 @@ find %{buildroot}%{winelib} -name '*.a' -delete
 
 install -D -m 0644 luma-start.exe %{buildroot}%{_datadir}/luma-relay/windows/luma-start-arm64.exe
 
+# Fedora's ntsync-autoload comes with its x86_64 Wine. A kernel without it is fine.
+install -d %{buildroot}%{_modulesloaddir}
+echo ntsync >%{buildroot}%{_modulesloaddir}/luma-wine-ntsync.conf
+
 install -d %{buildroot}%{_datadir}/wine/mono
 tar -xf %{SOURCE3} -C %{buildroot}%{_datadir}/wine/mono --no-same-owner
 
@@ -196,6 +201,7 @@ test -f %{buildroot}%{winelib}/wine/aarch64-unix/luma_relay.so
 %{_bindir}/wineserver
 %{_bindir}/wineboot
 %{winelib}/
+%{_modulesloaddir}/luma-wine-ntsync.conf
 %{_datadir}/wine/
 %exclude %{_datadir}/wine/mono
 %dir %{_datadir}/luma-relay
