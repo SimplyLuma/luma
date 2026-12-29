@@ -468,7 +468,7 @@ class ModTransactionService:
 
 
 BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin", "ListDesktops",
-                   "SetDesktop", "UseDesktop"}
+                   "SetDesktop", "UseDesktop", "KeepApps"}
 BUILTIN_RUNNER = "luma-mod-builtin.service"
 
 
@@ -489,6 +489,15 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
         return
     if method_name == "UseDesktop":
         self._use_desktop(sender, parameters.unpack()[0], invocation)
+        return
+    if method_name == "KeepApps":
+        from . import sessions
+        self._authority.check(sender, "org.projectluma.mods.switch-desktop", False)
+        try:
+            sessions.keep_apps(_caller(self, sender))
+        except sessions.SessionError as error:
+            raise TransactionError(str(error)) from error
+        invocation.return_value(None)
         return
     if method_name == "SetDesktop":
         # A desktop Mod on or off: one plain switch, no password (org.projectluma.mods.switch-desktop is
@@ -529,6 +538,13 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     invocation.return_value(GLib.Variant("(s)", (pending["id"],)))
 
 
+def _caller(self, sender) -> int:
+    """The person who asks, as the bus knows them."""
+    return self._connection.call_sync(
+        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
+        GLib.Variant("(s)", (sender,)), GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+
+
 def _use_desktop(self, sender, name, invocation) -> None:
     """Use now and Use Prairie: the caller's next sign-in is NAME ("prairie" or a turned-on desktop Mod), and
     the session they are in ends. Their own session only: the person is the caller's uid, as the bus knows it.
@@ -540,9 +556,7 @@ def _use_desktop(self, sender, name, invocation) -> None:
     if (current and current.get("result") == "running") or engine.REQUEST.exists():
         raise TransactionError("Another Mod change is still running")
     self._authority.check(sender, "org.projectluma.mods.switch-desktop", False)
-    uid = self._connection.call_sync(
-        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
-        GLib.Variant("(s)", (sender,)), GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    uid = _caller(self, sender)
     try:
         sessions.use(name, uid)
     except sessions.SessionError as error:

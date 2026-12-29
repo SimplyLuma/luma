@@ -138,7 +138,7 @@ class GalleryWindow(Gtk.ApplicationWindow):
         else:
             keeps = {desktop.name for desktop in found if desktop.keeps_apps}
             items = [replace(item, signs_out=item.name != "prairie" and item.name not in keeps) for item in items]
-        self.view = DesktopGallery(items, current, live=self.door is not None, use=self._use, look=self._look, get=self._get)
+        self.view = DesktopGallery(items, current, live=self.door is not None, use=self._use, look=self._look, get=self._get, keep=self._keep)
         self.view.connect("leave", lambda _v: self.close())
         self.view.connect("grown", lambda _v: self.door and self.door.say("grown"))
         self.view.once = self.door is None and any(not item.signs_out for item in items if item.name != "prairie")
@@ -200,6 +200,9 @@ class GalleryWindow(Gtk.ApplicationWindow):
             if self.chosen:
                 self._failed()
 
+    def _keep(self) -> None:
+        self.client.keep_apps(lambda _value, error: self.view.was_prepared(error.message if error is not None else ""))
+
     # ── a desktop that isn't here yet ─────────────────────────────────────
 
     def _get(self, name: str) -> None:
@@ -219,8 +222,10 @@ class GalleryWindow(Gtk.ApplicationWindow):
                     self.view.fetching(value.progress)
                 GLib.timeout_add(700, ask)
             else:
-                self.view.fetched("" if value is not None and value.result == "done" else
-                                  model.failure_words(value) if value is not None else error.message)
+                done = value is not None and value.result == "done"
+                self.view.fetched("" if done else model.failure_words(value) if value is not None else error.message)
+                if done and self.view.once:
+                    self._keep()  # who gets a desktop wants to change to it
 
         self.view.fetching(0.0)
         self.client.switch(name, True, started)

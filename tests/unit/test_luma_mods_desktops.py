@@ -190,6 +190,22 @@ class Service(unittest.TestCase):
             # a computer where that fails still signs in to the desktop, the way it always did
             self.assertEqual(saved.call_count, 0 if works else 1)
 
+    def test_from_the_next_sign_in_on_without_ending_this_one(self):
+        self.manifests["kde-plasma"].update(on=True, desktop={"sessions": ["/usr/share/wayland-sessions/plasma.desktop"]})
+        self.service._connection.call_sync.return_value = GLib.Variant("(u)", (1000,))
+        for saved, held in (("", "prairie"), ("gnome", "prairie"), ("plasma", "kde"), ("luma-hold", None), ("cinnamon", "")):
+            with self.subTest(saved=saved), mock.patch.object(sessions, "held_name", {"kde-plasma": "kde", "prairie": "prairie"}.get), \
+                    mock.patch("luma_mods.session_trial.saved_session", return_value=saved), \
+                    mock.patch.object(sessions, "end_session") as ended, \
+                    mock.patch.object(sessions, "run", return_value=mock.Mock(returncode=0)) as ran:
+                invocation = self.call("KeepApps", None)
+                ended.assert_not_called()
+            if held:
+                ran.assert_called_once_with("systemctl", "start", f"luma-hold-on@1000:{held}.service", check=False)
+            else:
+                ran.assert_not_called()
+            self.assertEqual(invocation.return_dbus_error.called, held == "")
+
     def test_only_a_computer_with_that_desktop_known_there(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(sessions, "HOLD", Path(folder)), \
                 mock.patch.object(engine, "device_presentation", lambda: "desktop"):

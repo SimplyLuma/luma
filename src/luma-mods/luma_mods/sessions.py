@@ -130,13 +130,31 @@ def held_name(name: str) -> str:
     return held
 
 
+def hold(uid: int, held: str) -> bool:
+    return run("systemctl", "start", f"luma-hold-on@{uid}:{held}.service", check=False).returncode == 0
+
+
+def keep_apps(uid: int) -> None:
+    """From the Mods service: the same desktop at the next sign-in, but from then on it changes under open apps."""
+    from . import builtin_engine as engine, session_trial
+    saved = session_trial.saved_session(uid)
+    if saved == "luma-hold":
+        return
+    names = ["prairie"] if saved in ("", PRAIRIE) else [
+        name for name in engine.names() if saved in {Path(path).stem.casefold() for path in
+                                                     engine.load_or_offer(name).get("desktop", {}).get("sessions", [])}]
+    held = held_name(names[0]) if names else ""
+    if not held or not hold(uid, held):
+        raise SessionError("This desktop can't be changed with your apps open")
+
+
 def use(name: str, uid: int) -> None:
     """From the Mods service (root), for the person who asked: their next sign-in is NAME ("prairie" or a
     turned-on desktop Mod). end_session() then ends the session they are in."""
     session, held = session_name(name), held_name(name)
     # From this sign-in on the desktop changes under open apps. That is what this session is for, so nobody
     # who never changed desktops runs it.
-    if held and run("systemctl", "start", f"luma-hold-on@{uid}:{held}.service", check=False).returncode == 0:
+    if held and hold(uid, held):
         return
     set_session(uid, session)
 
