@@ -268,14 +268,26 @@ def installation_for(app_id, cancellable=None):
     raise SourceUnavailable('This application source is not supported.')
 
 
+def outside_catalogue(app_id, installation, remote) -> bool:
+    """One of Luma's own apps, installed by the system, that the catalogue does not list.
+
+    Depot updates it where it is. It is not on offer: nothing here can install one."""
+    from .first_party import is_first_party
+    return (remote == 'luma' and app_id not in APPLICATIONS and not installation.get_is_user()
+            and is_first_party(app_id, installation=Path(installation.get_path().get_path())))
+
+
 def resolve(installation, app_id, architecture, cancellable=None, remote=None, branch=None):
     _ensure_catalogue()
     if app_id not in APPLICATIONS:
         _refresh()
     catalogued_remote, catalogued_branch = SOURCE_REMOTES.get(app_id, ('', ''))
+    own = outside_catalogue(app_id, installation, remote)
+    if own:
+        catalogued_remote = remote
     remote = remote or catalogued_remote or 'flathub'
     branch = branch or catalogued_branch or 'stable'
-    if (app_id not in APPLICATIONS or catalogued_remote != remote
+    if (not (own or app_id in APPLICATIONS) or catalogued_remote != remote
             or architecture not in {'x86_64', 'aarch64'} or branch not in BRANCHES):
         raise SourceUnavailable('This application source is not supported.')
     import gi
@@ -531,7 +543,7 @@ def removal_transaction(installation, ref, cancellable=None):
 
 
 def pending_updates(installations, cancellable=None):
-    """Installed catalogued applications with a newer commit on their own remote."""
+    """Installed applications with a newer commit on their own remote: catalogued ones, and Luma's own."""
     _refresh()
     import gi
     gi.require_version('Flatpak', '1.0')
@@ -544,7 +556,8 @@ def pending_updates(installations, cancellable=None):
             continue
         for ref in refs:
             if (ref.get_kind() != Flatpak.RefKind.APP or ref.get_origin() not in REMOTES
-                    or ref.get_name() not in APPLICATIONS):
+                    or not (ref.get_name() in APPLICATIONS
+                            or outside_catalogue(ref.get_name(), installation, ref.get_origin()))):
                 continue
             try:
                 validate_remote(installation.get_remote_by_name(ref.get_origin(), cancellable),

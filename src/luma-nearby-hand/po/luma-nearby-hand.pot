@@ -1,0 +1,51 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the luma-nearby-hand package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: luma-nearby-hand\n"
+"Report-Msgid-Bugs-To: https://github.com/SimplyLuma/luma/issues\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: luma_nearby_hand/daemon.py:537
+msgid "Unnamed device"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:706
+msgid "Nobody can send you anything"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:706
+msgid "Only your own devices can send you something"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:707
+msgid "Only devices you saved can send you something"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:709
+msgid "You’re asked before something is received"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:710
+msgid "Fewer devices can find this one with Beam"
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:711
+msgid ""
+"Settings and Quick Options had different choices. Now the stricter one "
+"counts everywhere. You can change it in Settings, under Nearby."
+msgstr ""
+
+#: luma_nearby_hand/daemon.py:723
+msgid "Nearby"
+msgstr ""

@@ -14,7 +14,7 @@ from pathlib import Path
 from . import capsule_refresh
 from .desktop import (applications_root, iter_records, records_root, remove_command, remove_record,
                       safe_id)
-from .errors import InstallerError
+from .errors import BackendError, InstallerError, tool_message
 from .removal import refuse_protected
 from .safety import cleanup_abandoned_user_transactions
 from .progress import Cancelled, current
@@ -64,9 +64,7 @@ def _run(arguments: list[str], *, timeout: int = 3600) -> subprocess.CompletedPr
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InstallerError(f"Application management could not complete: {error}") from error
     if result.returncode != 0:
-        message = next((line.strip() for line in reversed((result.stderr + result.stdout).splitlines())
-                        if line.strip()), "Application management failed")
-        raise InstallerError(message)
+        raise BackendError(tool_message(result.stdout, result.stderr, "Application management failed"))
     return result
 
 
@@ -173,10 +171,11 @@ def remove(application_id: str, delete_data: bool = False) -> str:
         location = record.get("installation", "user")
         if location not in {"user", "system"}:
             raise InstallerError("The Flatpak installation identity is invalid.")
-        command = ["flatpak", "uninstall", "--"+location, "--noninteractive", "--assumeyes"]
+        command = ["flatpak", "uninstall", "--"+location, "--assumeyes"]  # polkit may ask for an administrator
         if delete_data:
             command.append("--delete-data")
-        command.append(str(record["flatpak_id"]))
+        # Two branches of one app can be installed; its id alone names both, and flatpak refuses.
+        command.append(str(record.get("flatpak_ref") or record["flatpak_id"]))
         _run(command)
     elif kind == "flatpakrepo":
         _run(["flatpak", "remote-delete", "--user", str(record["remote"])])

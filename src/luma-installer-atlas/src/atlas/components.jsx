@@ -10,6 +10,7 @@
 import React, { createContext, useContext, useId, useState } from "react";
 
 import { _, format, N_ } from "../i18n.js";
+import { SelectField as SelectControl } from "./SelectField.jsx";
 
 /* Like format(), for a value that is an element: formatRich(_("Type {key}"), { key: <b>x</b> }). */
 export const formatRich = (text, values) => text.split(/(\{\w+\})/).map((part, position) => {
@@ -316,32 +317,16 @@ export const SecretField = ({ dataFirst, disabled, id, label, noun = "password",
     );
 };
 
-/**
- * A native select: keyboard, type-ahead and screen readers behave the way the
- * platform does. options: [{ value, label }] or groups [{ label, options }].
- */
-export const SelectField = ({ dataFirst, disabled, groups, id, label, notes, onChange, options, problem, value }) => (
-    <label className="install-field select" htmlFor={id} data-invalid={problem ? "true" : undefined}>
-        <span>{label}</span>
-        <select
-          id={id}
-          value={value}
-          disabled={disabled}
-          aria-invalid={problem ? "true" : undefined}
-          aria-describedby={describedByFor(id, problem, notes)}
-          data-first-control={dataFirst ? "true" : undefined}
-          onChange={event => onChange?.(event.target.value)}
-        >
-            {options && options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            {groups && groups.filter(group => group.options.length).map(group => (
-                <optgroup key={group.label} label={group.label}>
-                    {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </optgroup>
-            ))}
-        </select>
-        <ChevronGlyph />
-        <FieldMessages id={id} notes={notes} problem={problem} />
-    </label>
+/** options: [{ value, label }] or groups [{ label, options }]. Never a native <select>: see SelectField.jsx. */
+export const SelectField = ({ id, notes, problem, ...props }) => (
+    <SelectControl
+      chevron={<ChevronGlyph />}
+      describedBy={describedByFor(id, problem, notes)}
+      id={id}
+      messages={<FieldMessages id={id} notes={notes} problem={problem} />}
+      problem={problem}
+      {...props}
+    />
 );
 
 export { DateTimeField } from "./DateTimeField.jsx";

@@ -154,7 +154,7 @@ cat >"$work/viola.py" <<'PY'
 import json, urllib.request
 from luma_installer import depot_catalog, depot_flatpak
 from luma_depot.native import (NativeCatalogue, installed_flatpak_refs, inventory,
-                              identity_for_installed, installed_source)
+                              identity_for_installed, installed_source, tier_of)
 
 catalog = depot_catalog.fetch_catalog()
 entry = next((a for a in catalog.applications if a.id == 'viola'), None)
@@ -189,7 +189,9 @@ if pair is not None:
                                   branch=ref.get_branch())
     if (ref.format_ref(), ref.get_commit()) != (source.ref, source.commit):
         raise SystemExit('Installed Viola differs from the authenticated app source')
-    if app.system_state or not app.installable or app.source_title != 'Luma':
+    # An app in Luma's source that another developer makes (Viola: Rhyme Social LLC) reads "Luma Depot".
+    source_title = 'Luma' if tier_of(entry, catalog) == 'luma' else 'Luma Depot'
+    if app.system_state or not app.installable or app.source_title != source_title:
         raise SystemExit(f'Depot did not retain the installed app owner: {state}')
     if not any(identity_for_installed(record) == app.app_id
                and installed_source(record, refs) == entry.source_id for record in inventory()):

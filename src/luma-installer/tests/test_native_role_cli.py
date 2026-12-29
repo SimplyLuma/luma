@@ -3,6 +3,7 @@
 import contextlib
 import io
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -156,6 +157,17 @@ class ResolveFailures(unittest.TestCase):
             self.assertIn('{name}', sentence)
             self.assertTrue(label)
             self.assertIn(view, (None, 'app', 'updates', 'settings'))
+
+    def test_a_missing_app_is_named_from_its_launcher(self):
+        # The launcher has a TryExec that is missing, so GIO doesn't load it.
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'org.projectluma.Notes.desktop').write_text(
+                '[Desktop Entry]\nType=Application\nName=Notes\nExec=true\nTryExec=/missing\n')
+            with patch.object(roles, 'APPLICATIONS', Path(folder)):
+                self.assertEqual(roles.repair_text('org.projectluma.Notes', 'not-installed')[:2],
+                                 ('Notes is not installed', 'Notes can be installed again in Depot.'))
+                self.assertEqual(roles.repair_text('org.projectluma.Notes', 'several')[0], 'Notes needs repair')
+                self.assertEqual(roles.repair_text('org.projectluma.Leaf', 'unknown')[0], 'This application needs repair')
 
     def test_a_failed_check_is_in_the_journal_under_the_launchers_name(self):
         with patch.object(Path, 'exists', return_value=False), \

@@ -366,7 +366,7 @@ def entry(app: ThirdPartyApp):
         reference_url='', qualification='admitted',
         qualification_reason='Reviewed by Luma and delivered through Depot from Luma’s signed app source.',
         publisher=app.developer_name, summary=app.summary, app_id=app.app_id,
-        tier='verified', visibility='public',
+        tier='verified' if app.verified else '', visibility='public',
         developer=Developer(app.developer_id, app.developer_name or app.developer_id),
         branch=BRANCH, release=ReleaseInfo(app.version) if app.version else None,
         flatpak=FlatpakSource(REMOTE, app.app_id, BRANCH), sandbox='flatpak')

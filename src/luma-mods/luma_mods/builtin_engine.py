@@ -967,9 +967,11 @@ def shipped_set() -> bool:
     each from its own image: the set the image's caches were composed with
     (the Mods' files are moved into their layers after the compose), so the
     base's caches already fit and none are rebuilt. A removed default Mod or
-    any other extension needs rebuilt caches."""
+    any other extension needs rebuilt caches. Only the image's own manifests
+    say what it was composed with: a desktop the OS merely offers has none
+    here (names() lists it, load() refuses it)."""
     defaults = {}
-    for name in names():
+    for name in sorted(path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem)):
         try:
             manifest = load(name)
         except (EngineError, OSError, ValueError):

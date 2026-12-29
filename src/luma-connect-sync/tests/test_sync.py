@@ -325,9 +325,37 @@ class KeyTests(Base):
         restarted = make_device("Laptop", self.url, b.hub.device, b.hub.registration.token, b.root)
         self.assertEqual(restarted.account.refresh(), "pending", "joining, with the code to compare: not attention")
         self.assertIsNone(restarted.account.bundle())
-        self.assertEqual(restarted.account.join_view().state, "code")
+        self.assertEqual(restarted.account.waiting_join(), "compare")
+        again = restarted.account.request_join()            # Sync turned on again in Settings: the same request and code
+        self.assertEqual((again.state, again.code, again.approved), ("code", code, True))
+        restarted.account.cancel_join()                    # Esc on that sheet: approved already, so the code stays
+        self.assertEqual(restarted.account.waiting_join(), "compare")
         self.assertEqual(restarted.account.confirm_join(True).state, "approved")
+        self.assertEqual(restarted.account.waiting_join(), "")
         self.assertEqual(restarted.account.refresh(), "member")
+
+    def test_a_request_goes_on_until_it_is_over_and_then_a_new_one_is_made(self) -> None:
+        a, b = self.device("Desktop"), self.device("Laptop")
+        a.account.setup(a.account.begin_setup().entropy)
+        first = b.account.request_join()
+        self.assertEqual((first.state, b.account.waiting_join()), ("waiting", "waiting"))
+        a.account.join_requests()
+        code = b.account.join_view().code
+        self.assertEqual((b.account.request_join().join, b.account.request_join().code), (first.join, code), "asked again: the same")
+        a.account.deny(first.join)
+        self.assertEqual((b.account.refresh(), b.account.waiting_join()), ("pending", "denied"))
+        self.assertNotEqual(b.account.request_join().join, first.join)
+
+    def test_approved_with_another_code_says_what_to_do(self) -> None:
+        a, b = self.device("Desktop"), self.device("Laptop")
+        a.account.setup(a.account.begin_setup().entropy)
+        b.account.request_join()
+        a.account.join_requests()
+        a.account.approve(a.account.join_requests()[0]["id"], b.account.join_view().code)
+        self.assertEqual(b.account.confirm_join(False).state, "tampered")
+        with self.assertRaises(SyncStateError) as stopped:
+            b.account.request_join()
+        self.assertEqual(stopped.exception.code, "already_member")
 
     def test_forged_approver_half_is_refused(self) -> None:
         self.need_fake()

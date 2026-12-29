@@ -17,6 +17,41 @@ TRANSFORM = ('<g id="dock-size" transform="translate(512 512) '
              'scale(1.12) translate(-512 -512)">')
 
 
+# The calendar's lettering, "SUN" and "27", is drawn as outlines, and no drawing
+# can know the date. The theme shows a month's days without one instead, and the
+# Shell writes the day of the week and the date in these groups
+# (js/ui/lumaCalendarIcon.js), with the font given here. data-x and data-y are
+# the middle of the baseline.
+WEEKDAY = '<rect x="412" y="272" width="200" height="44" rx="22"/>'
+DAYS = ''.join(f'<circle cx="{x}" cy="{y}" r="44"/>'
+               for y in (456, 596, 736) for x in (302, 442, 582, 722))
+LETTERING = {
+    '<g fill="#ef3b36">':
+        '<g fill="#ef3b36" class="calendar-weekday" data-x="512" data-y="338" '
+        'font-family="Figtree" font-weight="600" font-size="102.9" '
+        'letter-spacing="12" text-anchor="middle">',
+    '<g fill="#000">':
+        '<g fill="#000" class="calendar-day" data-x="512" data-y="758" '
+        'font-family="Figtree" font-weight="500" font-size="428.6" '
+        'letter-spacing="-6" text-anchor="middle">',
+    '<g fill="#1f232b">':
+        '<g fill="#1f232b" class="calendar-day" data-x="512" data-y="758" '
+        'font-family="Figtree" font-weight="500" font-size="428.6" '
+        'letter-spacing="-6" text-anchor="middle">',
+}
+
+
+def named_lettering(source: bytes) -> bytes:
+    content = source.decode('utf-8')
+    for group, named in LETTERING.items():
+        marks = WEEKDAY if 'calendar-weekday' in named else DAYS
+        content, found = re.subn(re.escape(group) + r'(?:<path\b[^>]*/>)+</g>',
+                                 lambda _: f'{named}{marks}</g>', content)
+        if found != 1:
+            raise ValueError('The calendar changed; review its lettering')
+    return content.encode('utf-8')
+
+
 def sized(source: bytes) -> bytes:
     content = source.decode('utf-8')
     if content.count('</defs>') != 1 or content.count('</svg>') != 1:
@@ -60,6 +95,8 @@ def main() -> None:
                 item['bundled_source'] = bundled_source
                 item['bundled_sha256'] = bundled_hash
         output = sized(original)
+        if name == 'calendar.svg':
+            output = named_lettering(output)
         target = SIZED / name
         if args.check:
             if not target.is_file() or target.read_bytes() != output:
