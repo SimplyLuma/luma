@@ -1310,7 +1310,8 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
         if service.id == "photos" and enabled["photos"]:
             from .connect_photo_files import current
             services[-1]["notice"] = current(environment)
-            services[-1]["locked"] = bool(identity is not None and _load_state(environment).get(f"{result['hub']}|{identity.device_id}|photos-closed"))
+            state, photos = _load_state(environment), f"{result['hub']}|{identity.device_id}|photos-" if identity is not None else ""
+            services[-1]["locked"] = bool(photos and state.get(photos + "closed") and "moving" not in state.get(photos + "shown", {}))      # all of them
     result["services"] = services
     from .connect_adopt import question
     result["library_question"] = question(environment, identity)

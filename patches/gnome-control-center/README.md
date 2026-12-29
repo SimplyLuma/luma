@@ -727,3 +727,6 @@ for yet are found too.
 devices can read" speaks of Connect Sync; a second line names what Luma's apps
 send to the Hub without end-to-end encryption. Drop a kind from that line in
 the change that encrypts it.
+
+`0203-settings-sync-line-follows-locked-photos.patch`: that second line leaves
+photos out for an account whose photos are encrypted (GetState, photos_locked).

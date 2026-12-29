@@ -5028,6 +5028,10 @@ msgstr ""
 msgid "Photos, notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
 msgstr ""
 
+#: shell/cc-luma-view-sync.c:19
+msgid "Notes, contacts, calendars and the other lists of Luma’s apps sync too, but aren’t end-to-end encrypted yet: they are on Luma’s server, and Luma could read them."
+msgstr ""
+
 #: shell/cc-luma-view-sync.c:17
 msgid "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
 msgstr ""
