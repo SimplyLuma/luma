@@ -424,7 +424,7 @@ impl Remote {
                         self.wants(&mut lane).await?;
                     }
                     // Before Granted too: Hop shows that screen already.
-                    Control::DragWindow(w) => self.dragged(w),
+                    Control::DragWindow(w) => if let Some(m) = self.dragged(w) { lane.say(&m).await?; },
                     Control::HeldNow(h) => if let Some(a) = self.looks.remove(&h.request) { let _ = a.send(h.held); },
                     m if self.granted => { self.said(&mut lane, m).await?; if self.refocus() { let p = self.input.packet(false); let _ = conn.send_datagram(p); } }
                     _ => return Err(Problem::Protocol),
@@ -528,10 +528,12 @@ impl Remote {
         }
     }
 
-    fn dragged(&mut self, w: wire::DragWindow) {
-        if w.request != self.held.request { return; }
+    /// What it returns goes back: the Shell waited four seconds and no longer, and over there the window can't be seen.
+    fn dragged(&mut self, w: wire::DragWindow) -> Option<Control> {
+        if w.request != self.held.request { return None; }
         self.held.window = w.window;
-        if let Some(a) = self.held.answer.take() { let _ = a.send(w); }
+        let window = self.held.answer.take()?.send(w).err()?.window;
+        (window != 0).then_some(Control::DragBack(wire::DragBack { window, moving: false }))
     }
 
     fn drag_picture(&mut self, request: u32, p: Option<Rgba>) {
