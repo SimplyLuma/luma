@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Tue, 29 Dec 2026 07:30:00 -0600
+Subject: [PATCH] Seal says in plain words what My devices asks a password for
+
+Settings' switch and the first opening of a device after a restart asked for
+"administrator access" with polkit's own sentence.
+---
+ js/ui/lumaSealCopy.js | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/js/ui/lumaSealCopy.js b/js/ui/lumaSealCopy.js
+--- a/js/ui/lumaSealCopy.js
++++ b/js/ui/lumaSealCopy.js
+@@ -281,6 +281,15 @@ export function describe({actionId, message, appName = null, executable: exe = n
+     });
+ 
+     switch (actionId) {
++    // My devices: this computer's files on the person's other devices, and theirs here.
++    case 'org.projectluma.files.share':
++        return finish('files-share',
++            wants(appName, _('to show this computer’s files on your other devices')),
++            _('Only devices you have in Luma Connect can open them, with this computer’s password.'));
++    case 'org.projectluma.files.open-device':
++        return finish('files-open-device',
++            wants(appName, _('to open files on your other device')),
++            _('Your password makes sure that it’s you.'));
+     case 'org.freedesktop.udisks2.open-device':
+     case 'org.freedesktop.udisks2.open-device-system': {
+         const writing = UDISKS_WRITE(message);
+-- 
+2.54.0
+
