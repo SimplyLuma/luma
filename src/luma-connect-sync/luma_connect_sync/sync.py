@@ -28,6 +28,7 @@ from .crypto import CryptoError
 from .engine import Engine, LocalState, state_directory
 from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
+from .room import amount, is_full
 from .settings_choice import Choices
 
 log = logging.getLogger("luma-connect-sync")
@@ -40,6 +41,7 @@ DEFAULT_OFF = {"wallpaper"}
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
 DEFAULT_OFF_BY_CLASS = {"tv": {"passwords"}}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
+TIDY, TIDY_FULL = 86400, 4 * 3600     # how often earlier app data on the Hub is freed (room.py)
 NOT_YET_RECHECK = 12 * 3600
 # An app waiting for an update before newer data applies asks Depot to look at most this often.
 UPDATE_ASK_SECONDS = 6 * 3600
@@ -426,7 +428,7 @@ class Sync:
             return False
         if self.apps_cycle is not None and self.apps_cycle.has_work():
             return False
-        if self.waiting_and_quiet():
+        if self.waiting_and_quiet() or self._room_due():
             return False
         if self.local.get("empty:passwords") or self.local.get("empty:wifi"):
             return False                    # a store that listed nothing after a switch is asked again (device_data.unanswered)
@@ -509,7 +511,7 @@ class Sync:
                 before = self.owners.settled()
                 self.owners.settle()
                 self._count_held(again=not before)
-            self.engine.listing_fresh = True
+            self.engine.listing_fresh, self._had_no_room = True, False
             listing = self._listed()
             if only_app is None and remote_seq is not None and self._only_light_zones_changed():
                 # Another device's Continue session or settings moved the sequence (a Continue snapshot goes out on
@@ -520,31 +522,28 @@ class Sync:
                 if only_app is None:
                     self.reseal_offers()            # before the apps pass, which can take minutes on a new device
                 self._joins()
+                # App data is what fills the account. A part without room there (room.py) doesn't stop the next. The order
+                # stays: whose the sign-ins are is settled with the app data, before the passwords pass.
                 if settings["categories"]["apps"] and not only_app:
-                    self.sync_apps()
+                    self._as_there_is_room(self.sync_apps)
                 if settings["categories"]["app_data"]:
-                    self.sync_appdata(only_app)
+                    self._as_there_is_room(self.sync_appdata, only_app)
                 if not only_app and self._setting_categories():
-                    self.sync_settings()
+                    self._as_there_is_room(self.sync_settings)
                 for name, part in self._parts() if not only_app else ():
-                    self._run_part(name, part)
+                    self._as_there_is_room(self._run_part, name, part)
                 if only_app is None:
-                    self._cameras()
-                    self.sessions.refresh()
-                    self.sessions.publish()
-                    if self.sessions.take_arrived():
-                        self.emit("ContinueOfferChanged")
+                    self._as_there_is_room(self._cameras)
+                    self._as_there_is_room(self._continue)
                     if self.clipboard_on():
                         self.clipboard.tidy()
-                    self._publish_profile()
+                    self._as_there_is_room(self._publish_profile)
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()
-                    self.apps_cycle.run()
+                    self._as_there_is_room(self.apps_cycle.run)
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
-                if error.code == "quota":
-                    return self._record("attention", "New changes stay on this device until there's room.", code="quota")
                 if error.code == "rekey_pending":
                     return self._record("syncing", "Replacing keys after a device was removed.")
                 if error.status == 429:
@@ -560,13 +559,67 @@ class Sync:
                     self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed)
                 self.local.put("cycle_seq", seq_at_start if whole else None)
                 self.local.put("cycle_local", self.local_fingerprint())
+                if not self._had_no_room:
+                    self.engine.room.settled()
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
+            if only_app is None:
+                self._tidy()
             requests = self.hub.requests - requests_at_start
             if requests > 40:
                 log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
+
+    _had_no_room = False
+
+    def _as_there_is_room(self, part, *args) -> None:
+        """One part of the cycle. The Hub without room for it ends this part, not the rest."""
+        try:
+            part(*args)
+        except HubError as error:
+            if not is_full(error):
+                raise
+            self._no_room(error)
+
+    def _no_room(self, error: HubError) -> None:
+        self._had_no_room = True
+        self.engine.room.refused(error)
+
+    def _continue(self) -> None:
+        self.sessions.refresh()
+        try:
+            self.sessions.publish()
+        finally:
+            if self.sessions.take_arrived():
+                self.emit("ContinueOfferChanged")
+
+    def _room_due(self) -> bool:
+        room = getattr(getattr(self, "engine", None), "room", None)
+        return room is not None and (room.due() or self.account.activated() and self._tidy_due(room))
+
+    def _tidy_due(self, room) -> bool:
+        return time.time() - self.local.get("tidied", 0) >= (TIDY_FULL if room.note() else TIDY)
+
+    def _tidy(self) -> None:
+        """Once a day, and every few hours while there is no room: earlier states nothing names any more go (room.py)."""
+        room = self.engine.room
+        if not self._tidy_due(room):
+            return
+        self.local.put("tidied", int(time.time()))
+        if not self.settings()["categories"]["app_data"] or _held(self, "app_data"):
+            return
+        for app, target in sorted(appdata.targets(self.hub.device).items()):
+            if not target.syncs or not self.appdata.enabled(app):
+                continue
+            try:
+                room.tidy(self.appdata, target)
+            except Offline:
+                raise
+            except (HubError, appdata.SnapshotAborted, CryptoError, ValueError, KeyError, TypeError) as error:
+                if isinstance(error, HubError) and error.status == 429:
+                    raise
+                log.info("%s: earlier states are freed another time: %s", app, error)
 
     def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
         self._peers_changed(listing)
@@ -1046,6 +1099,10 @@ class Sync:
                 log.info("%s: %s; trying again at the next quiet point", app, error)
                 continue
             except HubError as error:
+                if is_full(error):
+                    self.appdata.no_room(target, error)
+                    self._no_room(error)
+                    continue
                 if error.status == 404:         # a piece the Hub doesn't have: this app's trouble alone
                     log.warning("%s: the account hasn't all of its state: %s", app, error)
                     failed[app] = target.name or app
@@ -1366,8 +1423,9 @@ class Sync:
             attention = recovery_notice(replaced)
         elif last.get("code") in {"keys_unreadable", "not_enabled"}:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
-        elif last.get("code") == "quota":
-            attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
+        full = Sync._full(self, usage) if not attention else {}
+        if full.get("reason") == "quota":
+            attention = full
         failed = Sync._apps_failed(self)
         if failed and not attention:
             others = f" and {len(failed) - 1} more app{'s' if len(failed) > 2 else ''}" if failed[1:] else ""
@@ -1379,11 +1437,14 @@ class Sync:
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
         shown = {"up_to_date": "up_to_date", "paused": "paused", "offline": "paused", "syncing": "syncing", "new": "off",
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
+        if full.get("reason") == "server_full" and not attention and shown in {"up_to_date", "syncing"}:
+            shown, last["detail"] = "paused", full["detail"]        # nothing for the person to do: waiting, not a problem
         if attention and shown == "up_to_date":
             shown = "attention"
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         # Why Sync is waiting, for a line in the Shell: the Hub paused this device ("Sync paused until 14:29."), or offline.
-        reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else None
+        reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else \
+            "server_full" if shown == "paused" and full.get("reason") == "server_full" else None
         return {"state": shown, "detail": last.get("detail", ""), "reason": reason, "attention": attention, "last_sync": last.get("last_sync"),
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
@@ -1398,6 +1459,30 @@ class Sync:
                 # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
                 "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
                 "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
+
+    def _full(self, usage: dict) -> dict:
+        """Why something of this device waits for room on the Hub, or {}."""
+        room = getattr(getattr(self, "engine", None), "room", None)
+        if room is None:
+            return {}
+        code = room.note().get("code")
+        if code == "server_full":
+            return {"reason": code, "detail": "Luma Connect has no room right now. What’s new stays on this device and goes out by itself later."}
+        if code == "quota":
+            return {"reason": code, "used": usage.get("bytes"), "quota": usage.get("quota_bytes"),
+                    "detail": "What’s new stays on this device until there’s room. To make room, delete the synced data of apps you don’t need on other devices."}
+        if not self.settings()["categories"].get("app_data", True):
+            return {}
+        waiting = sorted(((row["no_room"].get("needs", 0), app[len("app:"):]) for app, row in self._kv_prefix("app:").items()
+                          if isinstance(row, dict) and row.get("state") == "no_room" and row.get("no_room")), reverse=True) if hasattr(self, "_kv_prefix") else []
+        if not waiting:
+            return {}
+        needs, app = waiting[0]
+        name = next((target.name for one, target in appdata.targets(self.hub.device).items() if one == app), "") or app
+        others = f" {len(waiting) - 1} more app{'s wait' if len(waiting) > 2 else ' waits'} too." if waiting[1:] else ""
+        return {"reason": "quota", "used": usage.get("bytes"), "quota": usage.get("quota_bytes"), "app": app,
+                "detail": f"{name} needs {amount(needs)} more than there is room for now, so its newest data stays on this device.{others}"
+                if not room.free() else f"{name} needs {amount(needs)} and {amount(room.free())} is free, so its newest data stays on this device.{others}"}
 
     def recent_conflicts(self) -> list[dict]:
         """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card

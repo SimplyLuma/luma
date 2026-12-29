@@ -1,0 +1,28 @@
+From f142fe62785fc6720096a9b59b8f56094e31e43c Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 19:20:01 -0600
+Subject: [PATCH] Connect Sync: a full server is said as that, not as offline
+
+---
+ js/ui/lumaConnectSyncModel.js | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/js/ui/lumaConnectSyncModel.js b/js/ui/lumaConnectSyncModel.js
+index a5e4835..b79c450 100644
+--- a/js/ui/lumaConnectSyncModel.js
++++ b/js/ui/lumaConnectSyncModel.js
+@@ -158,6 +158,11 @@ export function popover(state, now) {
+         return {kind: k, icon: ICON.cloud, tone: TONE.ok, title: 'Up to date', sub: ago(state?.last_sync, now),
+             progress: null, message: '', action: null};
+     case 'paused':
++        // The server is full, for everybody (room.py): not this device's connection, and nothing to press.
++        if (state?.reason === 'server_full') {
++            return {kind: k, icon: ICON['cloud-off'], tone: TONE.none, title: 'Paused', sub: 'Luma Connect has no room right now',
++                progress: null, message: 'What’s new stays on this device and goes out by itself later.', action: null};
++        }
+         return {kind: k, icon: ICON['cloud-off'], tone: TONE.none, title: 'Paused',
+             sub: state?.metered ? 'On a metered connection' : 'Offline', progress: null, message: '',
+             action: 'Sync now'};
+-- 
+2.54.0 (Apple Git-157)
+
