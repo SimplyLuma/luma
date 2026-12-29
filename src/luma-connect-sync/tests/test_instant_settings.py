@@ -278,6 +278,7 @@ class OffersHeardTests(ListedWakeTests):
 
     def test_mid_cycle_the_offer_zones_are_listed_and_handed_to_the_reads(self) -> None:
         s = self.s
+        s._answer_joins = lambda: None          # nobody was approved here
         s._listing = None                       # the first cycle of this process is still running
         s.last = {"state": "syncing"}
         s.engine._zones = {"z-settings": {"zone": "z-settings", "seq": 9}, self.hop: {"zone": self.hop, "seq": 3}}
