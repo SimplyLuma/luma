@@ -515,9 +515,9 @@ def notice(shown: dict, device: str, asked: str = "") -> dict:
             "id": "delete", "title": f"Delete {_count(number, 'photo', 'photos')} for good?",
             "body": "They leave Luma Connect and all your devices. It can’t be undone.", "yes": "Delete", "no": "Keep Them"}}
     if shown.get("waits") in ("off", "not-member", "no-service"):
-        return {"text": f"Your photos are locked. Turn on Connect Sync on this {device} to sync them." if shown["waits"] == "off" else
-                f"Your photos are locked. Add this {device} to Connect Sync to see them here.",
-                "act": {"id": "sync", "label": "Open Luma Connect"}}
+        off = shown["waits"] == "off"
+        return {"text": f"Your photos are locked. {'Turn on Sync on' if off else 'Add'} this {device}{'' if off else ' to Sync'} to see them here.",
+                "act": {"id": "sync", "label": "Turn On Sync" if off else f"Add This {device if device == 'TV' else device.capitalize()}"}}
     if shown.get("question") == "lock":
         ask = {"id": "lock", "title": "Lock your photos so only you can open them?", "body": f"It takes a minute. {RECOVERY}",
                "yes": "Lock Photos", "no": "Not Now"}
@@ -576,7 +576,9 @@ def write_words(path: Path, said: dict) -> None:
     if not said or not path.parent.is_dir():
         path.unlink(missing_ok=True)
         return
-    value = json.dumps({"text": said["text"] + (" Open Luma Connect to choose." if said.get("ask") or said.get("act") else "")})
+    act = str((said.get("act") or {}).get("id", ""))
+    value = json.dumps({"text": said["text"] + (" Open Luma Connect to choose." if said.get("ask") else
+                                                " Open Luma Connect to lock them now." if act in ("lock", "now") else " Open Luma Connect." if act else "")})
     try:
         if path.read_text() == value:
             return
