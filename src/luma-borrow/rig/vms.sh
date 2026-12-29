@@ -20,7 +20,7 @@ case "${1:-}" in
       [ -f $m/vars.fd ] || cp /usr/share/edk2/ovmf/OVMF_VARS.fd $m/vars.fd
       if [ $m = pc ]; then side=listen n=1 p=2303; else side=connect n=2 p=2304
         [ -f wire.pid ] && kill -0 "$(cat wire.pid)" 2>/dev/null || { python3 "$(dirname "$0")/wire.py" 2304 2303 "$V/delay" </dev/null >/dev/null 2>&1 & echo $! > wire.pid; sleep .5; }; fi
-      nice -n 5 qemu-system-x86_64 -name borrow-c-$m -M q35,accel=kvm -cpu host -smp 4 -m 4G \
+      nice -n 5 qemu-system-x86_64 -name borrow-c-$m -M q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEM:-2G}" \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/ovmf/OVMF_CODE.fd -drive if=pflash,format=raw,file=$m/vars.fd \
         -drive file=$m/d.qcow2,if=virtio,format=qcow2,cache=unsafe \
         -netdev user,id=n,hostfwd=tcp:127.0.0.1:$(port $m)-:22 -device virtio-net-pci,netdev=n,mac=52:54:00:77:01:0$n \

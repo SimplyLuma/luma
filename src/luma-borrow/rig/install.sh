@@ -12,7 +12,6 @@ chown root:luma-borrow /usr/libexec/luma-borrowd; chmod 2755 /usr/libexec/luma-b
 ldconfig; glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null
 restorecon -RF /usr/lib64/mutter-18 /usr/lib64/libmutter-18* /usr/bin/mutter /usr/bin/gnome-shell /usr/share/gnome-shell /usr/lib64/gnome-shell /usr/libexec/luma-borrow* /usr/lib/systemd/user /usr/lib/python3*/site-packages/luma_* 2>/dev/null
 mkdir -p /usr/share/gnome-shell/extensions/borrow-rig@luma; cp $W/ext/* /usr/share/gnome-shell/extensions/borrow-rig@luma/
-mkdir -p /etc/luma/features.d; touch /etc/luma/features.d/borrow
 id tester >/dev/null 2>&1 || useradd -m -u 1000 -G wheel tester
 echo 'tester:rig pass 1' | chpasswd
 mkdir -p ~tester/.local/share/applications
@@ -24,7 +23,7 @@ mkdir -p ~tester/.local/share/keyrings; [ -f ~tester/.local/share/keyrings/rig ]
 chown -R tester: ~tester/.local
 mkdir -p ~tester/.config; echo yes > ~tester/.config/gnome-initial-setup-done; chown -R tester: ~tester/.config
 printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=tester\n' > /etc/gdm/custom.conf
-systemctl daemon-reload; systemctl --global enable luma-borrowd.service 2>/dev/null
+systemctl daemon-reload; systemctl --global enable luma-borrow-login.service 2>/dev/null
 systemctl start luma-hop-auth.socket; systemctl restart gdm
 for _ in $(seq 60); do loginctl list-sessions --no-legend | grep -q "tester.*seat0" && [ -S /run/user/1000/wayland-0 ] && break; sleep 1; done; sleep 4
 runuser -u tester -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus gnome-extensions enable borrow-rig@luma
