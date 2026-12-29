@@ -1,0 +1,24 @@
+#!/bin/sh
+# systemd user generator: Downloads has another name in most languages, and
+# luma-windows-ready.path watches it.
+out=$1
+file=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs
+[ -n "$out" ] && [ -r "$file" ] || exit 0
+while IFS='=' read -r key value; do
+  [ "$key" = XDG_DOWNLOAD_DIR ] || continue
+  value=${value#\"}; value=${value%\"}
+  case $value in
+    '$HOME'/?*) folder=${value#'$HOME'/}; root=%h ;;
+    /?*) folder=${value#/}; root= ;;
+    *) exit 0 ;;
+  esac
+  # Names with characters systemd or a glob reads differently are left out.
+  case $folder in Downloads|*'*'*|*'?'*|*'['*|*'%'*|*'\'*|*'"'*) exit 0 ;; esac
+  mkdir -p "$out/luma-windows-ready.path.d"
+  {
+    printf '[Path]\n'
+    printf 'PathExistsGlob=%s/%s/*.[eE][xX][eE]\n' "$root" "${folder%/}"
+    printf 'PathExistsGlob=%s/%s/*.[mM][sS][iI]\n' "$root" "${folder%/}"
+  } > "$out/luma-windows-ready.path.d/downloads.conf"
+done < "$file"
+exit 0

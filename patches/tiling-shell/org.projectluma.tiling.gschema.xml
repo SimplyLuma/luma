@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<schemalist>
+  <schema id="org.projectluma.tiling.keybindings" path="/org/projectluma/tiling/keybindings/">
+    <key name="swap-window-left" type="as">
+      <default>['&lt;Super&gt;&lt;Control&gt;Left']</default>
+      <summary>Swap places with the window on the left</summary>
+    </key>
+    <key name="swap-window-right" type="as">
+      <default>['&lt;Super&gt;&lt;Control&gt;Right']</default>
+      <summary>Swap places with the window on the right</summary>
+    </key>
+    <key name="swap-window-up" type="as">
+      <default>['&lt;Super&gt;&lt;Control&gt;Up']</default>
+      <summary>Swap places with the window above</summary>
+    </key>
+    <key name="swap-window-down" type="as">
+      <default>['&lt;Super&gt;&lt;Control&gt;Down']</default>
+      <summary>Swap places with the window below</summary>
+    </key>
+  </schema>
+</schemalist>
