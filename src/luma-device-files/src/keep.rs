@@ -200,7 +200,7 @@ impl Keep {
                     // Empty: the new one had taken its place, but not on the disk (`settle`).
                     let (new, old) = (jail::stat_at(&dir, name).ok(), jail::stat_at(&self.dir, OsStr::new(&l.id)).ok());
                     if new.is_some_and(|a| a.size == 0) && old.is_some_and(|a| a.size > 0) { let _ = rfs::unlinkat(&dir, name, AtFlags::empty()); }
-                    if jail::stat_at(&dir, name).is_err() && rfs::renameat_with(&self.dir, l.id.as_str(), &dir, name, rfs::RenameFlags::NOREPLACE).is_ok() { jail::settle(&dir, name); let _ = rfs::fsync(&dir); log::info!("a file whose place was free is back"); }
+                    if matches!(jail::stat_at(&dir, name), Err(Errno::NOENT)) && rfs::renameat_with(&self.dir, l.id.as_str(), &dir, name, rfs::RenameFlags::NOREPLACE).is_ok() { jail::settle(&dir, name); let _ = rfs::fsync(&dir); log::info!("a file whose place was free is back"); }
                 }
             }
             let _ = rfs::unlinkat(&self.dir, n.as_str(), AtFlags::empty());

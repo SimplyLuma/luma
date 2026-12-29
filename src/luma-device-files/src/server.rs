@@ -90,18 +90,29 @@ impl Server {
         self.vols.write().unwrap().push(v);
     }
     /// A disk was pulled out. Its saves stay as they are on it, with their notes.
-    pub fn remove(&self, name: &str) {
+    pub fn remove(self: &Arc<Self>, name: &str) {
         let mut v = self.vols.write().unwrap();
         let Some(i) = v.iter().position(|v| v.name == name) else { return };
         let v = v.remove(i);
         v.away.store(true, std::sync::atomic::Ordering::Relaxed);
+        v.left.notify_waiters();
         self.known.lock().unwrap().insert(name.to_string());
         let dev = v.jail.stat(b"").map(|a| a.dev).ok();
         self.files.lock().unwrap().retain(|((d, _), _)| Some(*d) != dev);
-        self.saves.lock().unwrap().retain(|_, s| s.try_lock().map_or(true, |s| !Arc::ptr_eq(&s.vol, &v)));
+        let mut busy = vec![];
+        self.saves.lock().unwrap().retain(|k, s| match s.try_lock() { Ok(s) => !Arc::ptr_eq(&s.vol, &v), Err(_) => { busy.push((*k, s.clone())); true } });
+        // What is being written this moment lets go of the disk as soon as that write has failed: until then it can't be
+        // unmounted, and not repaired.
+        if busy.is_empty() { return; }
+        let me = self.clone();
+        std::thread::spawn(move || for (k, s) in busy { let ours = Arc::ptr_eq(&s.blocking_lock().vol, &v); if ours { me.let_go_of(&k, &s); } });
+    }
+    fn let_go_of(&self, k: &(PeerKey, u64), s: &Arc<tokio::sync::Mutex<Save>>) {
+        let mut all = self.saves.lock().unwrap();
+        if all.get(k).is_some_and(|now| Arc::ptr_eq(now, s)) { all.remove(k); } // not the one that went on with the disk back
     }
     /// The disks there are now, by the list that says it (`--drives FILE`: [{"name", "path"}]).
-    pub fn drives(&self, now: &[(String, std::path::PathBuf)], brake: usize) {
+    pub fn drives(self: &Arc<Self>, now: &[(String, std::path::PathBuf)], brake: usize) {
         let have: Vec<String> = self.vols.read().unwrap().iter().map(|v| v.name.clone()).collect();
         for h in have.iter().filter(|h| !h.is_empty()) { if !now.iter().any(|(n, _)| n == h) { log::info!("{h} is gone"); self.remove(h); } }
         for (n, p) in now {
@@ -122,6 +133,13 @@ impl Server {
         let v = v.ok_or_else(|| if std::str::from_utf8(first).is_ok_and(|f| self.known.lock().unwrap().contains(f)) { Errno::NODEV } else { Errno::NOENT })?;
         if v.away.load(std::sync::atomic::Ordering::Relaxed) { return Err(Errno::NODEV); }
         Ok((v, rest))
+    }
+
+    /// The errors of a disk that was pulled out come before the news of it, and each file system has its own: a dead XFS
+    /// says EIO to everything. Told is ENODEV, and who asked waits for the disk.
+    fn why(&self, path: &[u8], e: Errno) -> i32 {
+        if !matches!(e, Errno::IO | Errno::ROFS | Errno::NODEV | Errno::NXIO) { return eno(e); }
+        match self.at(path) { Err(Errno::NODEV) => libc::ENODEV, Ok((v, _)) if v.name.is_empty() && v.gone() || !v.name.is_empty() && v.gone_soon() => libc::ENODEV, _ => eno(e) }
     }
 
     pub fn about(&self, all: Vec<DriveInfo>) {
@@ -180,6 +198,7 @@ impl Server {
         for (k, s) in all {
             let ok = self.open_for(&k.0);
             let Ok(mut s) = s.try_lock_owned() else { continue };
+            if s.vol.away.load(Relaxed) { let m = tokio::sync::OwnedMutexGuard::mutex(&s).clone(); self.let_go_of(&k, &m); continue; }
             if ok && s.streams.load(Relaxed) > 0 { continue; }
             let t = s.seen.elapsed();
             if !ok || t > PART_WAITS || !s.waiting() && !s.edits() && t > HOLD_WAITS { self.saves.lock().unwrap().remove(&k); block(move || s.drop_all()).await; }
@@ -256,7 +275,8 @@ impl Server {
             Req::Drives => { let s = self.clone(); let d = block(move || s.disks()).await; send(&mut tx, &Rsp::Drives(d)).await }
             other => {
                 let s = self.clone();
-                let r = block(move || s.simple(peer, other)).await.unwrap_or_else(|e| Rsp::Err(eno(e)));
+                let about = match &other { Req::Stat { path } | Req::Readlink { path } | Req::Space { path } => path.clone(), _ => vec![] };
+                let r = block(move || s.simple(peer, other).unwrap_or_else(|e| Rsp::Err(s.why(&about, e)))).await;
                 send(&mut tx, &r).await
             }
         }
@@ -356,7 +376,7 @@ impl Server {
             Change::Create { path, mode, excl, save } => {
                 let (v, path) = self.at(&path)?;
                 let (d, n) = v.jail.split_to_change(path)?;
-                let new = jail::stat_at(&d, n).is_err();
+                let new = match jail::stat_at(&d, n) { Ok(_) => false, Err(Errno::NOENT) => true, Err(e) => return Err(e) };
                 if new { v.create(&d, n, mode)?; } else if excl { return Err(Errno::EXIST); }
                 let a = jail::stat_at(&d, n)?;
                 if new { v.keep.made(peer, a.id()); }
@@ -420,7 +440,7 @@ impl Server {
                     let name = e.file_name().to_bytes();
                     if path.is_empty() && std::str::from_utf8(name).is_ok_and(|n| s.known.lock().unwrap().contains(n)) { continue; } // a disk has that name
                     if !jail::good_name(name) || jail::closed(&if rest.is_empty() { name.to_vec() } else { [rest, b"/", name].concat() }) { continue; }
-                    let Ok(attr) = jail::stat_at(&dir, OsStr::from_bytes(name)) else { continue };
+                    let attr = match jail::stat_at(&dir, OsStr::from_bytes(name)) { Ok(a) => a, Err(Errno::IO) => return Err(Errno::IO), Err(_) => continue }; // never a short list that looks whole
                     size += name.len() + 64;
                     batch.push(Entry { name: name.to_vec(), attr });
                     if size > MAX_FRAME / 2 {
@@ -432,7 +452,7 @@ impl Server {
                 let _ = out.blocking_send(Rsp::Entries(vec![]));
                 Ok(())
             };
-            if let Err(e) = run() { let _ = out.blocking_send(Rsp::Err(eno(e))); }
+            if let Err(e) = run() { let _ = out.blocking_send(Rsp::Err(s.why(&path, e))); }
         });
         while let Some(b) = batches.recv().await { send(&mut tx, &b).await?; }
         let _ = tx.finish();
@@ -456,7 +476,7 @@ impl Server {
                 if !jail::stat_fd(&f)?.same(&a) { return Err(Errno::AGAIN); }
                 Ok((a, b))
             };
-            if out.blocking_send(match one() { Ok((a, b)) => (Rsp::Small(a), b), Err(e) => (Rsp::Err(eno(e)), vec![]) }).is_err() { return; }
+            if out.blocking_send(match one() { Ok((a, b)) => (Rsp::Small(a), b), Err(e) => (Rsp::Err(s.why(&dir, e)), vec![]) }).is_err() { return; }
         });
         while let Some((r, b)) = ready.recv().await { send(&mut tx, &r).await?; if !b.is_empty() { tx.write_chunk(b.into()).await.map_err(io::Error::other)?; } }
         let _ = tx.finish();
@@ -488,9 +508,9 @@ impl Server {
         let saved = save.and_then(|n| self.saves.lock().unwrap().get(&(peer, n)).cloned());
         let file = match saved {
             Some(s) => Ok(s.lock().await.file.clone()),
-            None => { let s = self.clone(); block(move || s.file(&path, id)).await }
+            None => { let s = self.clone(); block(move || s.file(&path, id).map_err(|e| s.why(&path, e))).await }
         };
-        let file = match file { Ok(f) => f, Err(e) => return send(&mut tx, &Rsp::Err(eno(e))).await };
+        let file = match file { Ok(f) => f, Err(e) => return send(&mut tx, &Rsp::Err(e)).await };
         let f = file.clone();
         let a = match block(move || jail::stat_fd(f.as_fd())).await { Ok(a) => a, Err(e) => return send(&mut tx, &Rsp::Err(eno(e))).await };
         send(&mut tx, &Rsp::Attr(a)).await?;
@@ -529,11 +549,10 @@ impl Server {
         let save = match known {
             Some(s) => { s.lock().await.resumed(fin); s }
             None => {
-                let on = self.at(&path).ok().map(|(v, _)| v);
                 let (s, run) = (self.clone(), self.runs.lock().unwrap().get(&peer).copied().unwrap_or(0));
-                match block(move || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from) }).await {
+                match block(move || { let begin = || { let (v, p) = s.at(&path)?; Save::begin(&v, peer, run, id, &p.to_vec(), whole, base, None, from) }; begin().map_err(|e| s.why(&path, e)) }).await {
                     Ok(s) => { let s = Arc::new(tokio::sync::Mutex::new(s)); self.saves.lock().unwrap().insert((peer, id), s.clone()); self.work.notify_one(); s }
-                    Err(e) => { let e = if matches!(e, Errno::IO | Errno::ROFS | Errno::NXIO) && on.is_some_and(|v| v.gone()) { libc::ENODEV } else { eno(e) }; return send(&mut tx, &Rsp::Err(e)).await; }
+                    Err(e) => return send(&mut tx, &Rsp::Err(e)).await,
                 }
             }
         };
@@ -547,7 +566,19 @@ impl Server {
         let busy = Arc::new(tokio::sync::Mutex::new(()));
         // After a cut the device may have sent all it can hold, and waits to hear that it is safe: nothing else would say so.
         tokio::spawn(checkpoints(save.clone(), busy.clone(), out.clone(), 1));
-        while let Some(op) = recv::<Op>(&mut rx).await? {
+        let vol = save.lock().await.vol.clone();
+        loop {
+            let left = vol.left.notified();
+            let op = if vol.away.load(std::sync::atomic::Ordering::Relaxed) { None } else { tokio::select! { op = recv::<Op>(&mut rx) => Some(op?), _ = left => None } };
+            // Pulled out while the app has nothing to say: it hears of it now, and the disk isn't held by us.
+            let Some(op) = op else {
+                self.let_go_of(&(peer, id), &save);
+                let _ = out.send(Rsp::Err(libc::ENODEV)).await;
+                drop(out);
+                let _ = answering.await;
+                return Ok(());
+            };
+            let Some(op) = op else { break };
             let data = match op.what {
                 What::Data { len, .. } if len as usize > CHUNK => return Err(bad("piece too long")),
                 What::Data { len, .. } => { let mut b = vec![0u8; len as usize]; rx.read_exact(&mut b).await.map_err(io::Error::other)?; b }

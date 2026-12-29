@@ -100,7 +100,16 @@ impl Service {
         if let Some(s) = &self.session { s.news.notify_one(); } // the other device has to know this one's key
         self.set(id, |d| if d.state != State::Here { d.state = State::Connecting });
         self.changed().await;
-        let r = link.drives().await;
+        let mut r = link.drives().await;
+        // The first time the other device may not have heard of this one's key: Connect tells it in a few seconds, and until
+        // then it hangs up. That isn't "can't be reached".
+        for _ in 0..12 {
+            let unknown = r == Err(libc::EACCES) && *link.door.lock().unwrap() == Door::Open;
+            if !unknown && r != Err(libc::EHOSTUNREACH) || self.session.is_none() || !self.devices().iter().any(|p| p.device == id && p.here) { break; }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if unknown { link.leave().await; }
+            r = link.drives().await;
+        }
         let needs = *link.door.lock().unwrap();
         let there = r.is_ok() || r == Err(libc::EACCES) && needs != Door::Open;
         let conn = if r.is_ok() { link.conn().await.ok() } else { None };
@@ -357,6 +366,9 @@ impl Service {
         }
         account::keep(&mut new, &self.members.lock().unwrap());
         let left: Vec<String> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| !p.here && m.iter().any(|o| o.device == p.device && o.here)).map(|p| p.device.clone()).collect() };
+        // One that couldn't be reached and says now where it is: worth another try, and whoever looks at it makes it.
+        let back: Vec<(String, Vec<std::net::SocketAddr>)> = { let m = self.members.lock().unwrap(); new.iter().filter(|p| p.here && m.iter().any(|o| o.device == p.device && (!o.here || o.addrs != p.addrs))).map(|p| (p.device.clone(), p.addrs.clone())).collect() };
+        for (id, addrs) in back { self.set(&id, |d| if d.state == State::Away { d.link.moved_to(addrs); d.state = State::Idle; }); }
         let changed = { let mut m = self.members.lock().unwrap(); let c = *m != new; *m = new; c };
         let out: Vec<Device> = { let ids: Vec<String> = self.devices().into_iter().map(|p| p.device).collect(); let mut open = self.open.lock().unwrap(); let gone: Vec<String> = open.keys().filter(|k| !ids.contains(k)).cloned().collect(); gone.iter().filter_map(|k| open.remove(k)).collect() };
         drop(out); // unmounts

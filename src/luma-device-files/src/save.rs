@@ -43,6 +43,8 @@ pub struct Volume {
     dirty: AtomicBool,
     /// Pulled out: nothing more is asked of it. What was under way goes on when it is plugged in again.
     pub away: AtomicBool,
+    /// Said once when that happens: whoever waits with a file of it open lets go.
+    pub left: tokio::sync::Notify,
     dev: u64,
 }
 
@@ -127,12 +129,14 @@ impl Volume {
             if jail.loose { rfs::syncfs(std::fs::File::open(&s)?)?; }
         }
         let dev = jail.stat(b"").map_err(io::Error::from)?.dev;
-        Ok(Volume { name, away: false.into(), dev, jail, keep, saves: rfs::open(&s, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, root, dirty: false.into() })
+        Ok(Volume { name, away: false.into(), left: Default::default(), dev, jail, keep, saves: rfs::open(&s, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?, root, dirty: false.into() })
     }
     /// Whether an error means that the disk is no longer there. Btrfs has made-up device numbers: there the list says it.
     pub fn gone(&self) -> bool {
         let (a, b) = (rfs::major(self.dev), rfs::minor(self.dev));
-        if a != 0 && !jail::made_up(self.dev) && !std::path::Path::new(&format!("/sys/dev/block/{a}:{b}")).exists() || self.hurt() { self.away.store(true, Ordering::Relaxed); }
+        // Asked past what is remembered: a dead XFS says EIO, ext4 and FAT close it for writing.
+        let dead = self.jail.dir(b"").is_ok_and(|d| matches!(rfs::fstatvfs(&d).map(|_| ()), Err(Errno::IO)) || matches!(rfs::statx(&d, "", rfs::AtFlags::EMPTY_PATH | rfs::AtFlags::STATX_FORCE_SYNC, rfs::StatxFlags::INO), Err(Errno::IO)));
+        if dead || a != 0 && !jail::made_up(self.dev) && !std::path::Path::new(&format!("/sys/dev/block/{a}:{b}")).exists() || self.hurt() { self.away.store(true, Ordering::Relaxed); }
         self.away.load(Ordering::Relaxed)
     }
     /// The system lets nobody write to it any more: it found the disk's own tables damaged, as FAT's are after the power
@@ -403,7 +407,7 @@ impl Save {
                 s.file = Arc::new(File::from(fd));
                 shorten(&s.file, n.len)?;
                 // On a disk without hard links the old version may have left its place already.
-                if n.base.is_some() && jail::stat_at(&s.dir, name).is_err() && vol.keep.restore(&vol.root, &s.dir, name, &n.path) { log::info!("an earlier version is back in its place"); }
+                if n.base.is_some() && matches!(jail::stat_at(&s.dir, name), Err(Errno::NOENT)) && vol.keep.restore(&vol.root, &s.dir, name, &n.path) { log::info!("an earlier version is back in its place"); }
                 Ok(s)
             }
             Err(Errno::NOENT) => { // it has taken its name: finished, only the answer is missing
@@ -513,7 +517,7 @@ impl Save {
         self.unsynced = 0;
         point("whole: part on disk");
         let name = self.name();
-        let now = jail::stat_at(&self.dir, &name).ok();
+        let now = match jail::stat_at(&self.dir, &name) { Ok(a) => Some(a), Err(Errno::NOENT) => None, Err(e) => return Err(e) }; // a dead disk isn't an empty place
         let same = match (&now, &self.base) { (Some(a), Some(b)) => a.same(b) || self.hold == Some(a.id()) && a.size == 0, (None, _) => true, _ => false };
         let (from, part) = (self.part_dir(), self.part_name());
         let mut kept_as = None;

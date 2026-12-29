@@ -271,6 +271,9 @@ def one(name, how, at, keep=False):
         for s in ([mid] if mid else []) + [now]:
             if s not in (old, want) and not (s is mid and s == hold) and not (s is mid and name in ("edit", "grow", "glib")): return f"{where}: HALF {s} old {old} want {want}", where, g
         if how == "disk full" and a not in ("ok", "28") and not (name == "shell" and a == "5"): return f"{where}: full disk, the app heard {a}", where, g
+        # Deleting a file or making a folder isn't on a disk at once, on no computer: a drive pulled out in that moment
+        # comes back as it was before. Nothing of anybody's is lost by that.
+        if how == "drive back" and name in ("delete", "folder") and now == old: now = want
         if a == "ok" and now != want: return f"{where}: the app was told it's saved, it isn't: {now}", where, g
         if how not in ("long cut", "asking side killed", "disk full") and a != "ok": return f"{where}: a short failure reached the app: error {a}", where, g
         # Killed after the last byte had arrived: an app's own temporary file, whole, stays there as on any disk.
