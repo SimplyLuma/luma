@@ -96,22 +96,33 @@ fn render_apart<'a>(wanted: impl Iterator<Item = &'a Wanted>) -> Option<()> {
     helper.wait().ok().map(|_| ())
 }
 
-/// The helper's whole life: `--render-tiles`, one tile a line.
+/// The helper's whole life: `--render-tiles`, one tile a line, several at a time: at the very
+/// first start the desktop waits for them.
 pub fn render_main() {
     if let Some(dir) = cache_dir() {
         let _ = fs::create_dir_all(&dir);
     }
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        let mut parts = line.splitn(3, '\t');
-        let (Some(px), Some(plate), Some(file)) = (parts.next().and_then(|v| v.parse().ok()), parts.next().and_then(|v| v.parse::<f32>().ok()), parts.next()) else { continue };
-        let wanted = Wanted { file: file.into(), plate: (plate > 0.).then_some(plate), bare: plate < 0., px };
-        let (Some(target), Some(tile)) = (wanted.cached(), render(&wanted)) else { continue };
-        let part = target.with_extension(process::id().to_string());
-        let bytes: Vec<u8> = tile.iter().flat_map(|p| p.to_ne_bytes()).collect();
-        if fs::write(&part, bytes).is_ok() {
-            let _ = fs::rename(&part, &target);
+    let lines = std::sync::Mutex::new(std::io::stdin().lines());
+    let next = || lines.lock().ok()?.next()?.ok();
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) {
+            scope.spawn(|| {
+                while let Some(line) = next() {
+                    render_line(&line);
+                }
+            });
         }
-    }
+    });
+}
+
+fn render_line(line: &str) -> Option<()> {
+    let mut parts = line.splitn(3, '\t');
+    let (px, plate) = (parts.next()?.parse().ok()?, parts.next()?.parse::<f32>().ok()?);
+    let wanted = Wanted { file: parts.next()?.into(), plate: (plate > 0.).then_some(plate), bare: plate < 0., px };
+    let target = wanted.cached()?;
+    let part = target.with_extension(process::id().to_string());
+    let bytes: Vec<u8> = render(&wanted)?.iter().flat_map(|p| p.to_ne_bytes()).collect();
+    fs::write(&part, bytes).and_then(|_| fs::rename(&part, &target)).ok()
 }
 
 /// The art large, cut to the tile, lit, then averaged down: iconMask.js, once instead of every frame.

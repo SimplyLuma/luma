@@ -1539,3 +1539,9 @@ any other error begins a new check instead of leaving the prompt waiting. GNOME
 `authServices.js`), with the same open question after its first await. Drop this
 with GNOME 51 after looking at `begin()` there. Test:
 `tests/gnome-shell/unlock-check.js` in %check.
+
+`0482-the-dock-as-a-program-of-its-own.patch` starts `/usr/libexec/luma-dock`
+(`src/luma-native-shell`) in place of `dash.js` when `org.project_luma.shell-state
+native-dock` is on; it is off. `lumaNativeDock.js` is the shell's end of the
+program's pipe and stands where the Dash stood. Off, nothing changes: `dash.js`
+is imported as before, only later in the start.

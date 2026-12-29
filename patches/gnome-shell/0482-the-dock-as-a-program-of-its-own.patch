@@ -1,0 +1,1133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Mon, 28 Dec 2026 20:00:00 +0000
+Subject: [PATCH] The Dock as a program of its own, behind a switch
+
+With org.project_luma.shell-state native-dock on (off by default) the shell
+starts /usr/libexec/luma-dock and dash.js is never loaded. The shelf keeps
+placing the Dock: a see-through island holds its place, the program draws on
+a layer surface under it. Pinned apps, windows, badges, launching, previews,
+folders and the app menu stay the shell's.
+
+The program starts before the interface is built and the first frame waits
+for its picture, 0.6 s at most (2.5 s at the very first start, which makes
+the icons' pictures). When it ends, its last picture stays until the next
+one is up; after three ends within a minute dash.js takes its place.
+---
+ js/ui/dash.js             |   4 +
+ js/ui/layout.js           |   7 +-
+ js/ui/lumaDockFolders.js  |   3 +-
+ js/ui/lumaNativeDock.js   | 734 ++++++++++++++++++++++++++++++++++++++++++++++
+ js/ui/main.js             |   9 +
+ js/ui/overviewControls.js |  20 +-
+ js/ui/shelf.js            |  90 +++++-
+ js/ui/shelfArrange.js     |   9 +-
+ 8 files changed, 852 insertions(+), 24 deletions(-)
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -136,6 +136,7 @@
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
+     <file>ui/lumaShield.js</file>
++    <file>ui/lumaNativeDock.js</file>
+     <file>ui/lumaGlide.js</file>
+     <file>ui/lumaNearby.js</file>
+     <file>ui/lumaConnectSync.js</file>
+diff --git a/js/ui/dash.js b/js/ui/dash.js
+index 355502d..2e8d933 100644
+--- a/js/ui/dash.js
++++ b/js/ui/dash.js
+@@ -1404,6 +1404,10 @@ export const Dash = GObject.registerClass({
+         separator.show();
+     }
+ 
++    windowMarks(app, tile) {
++        return new DockWindows.WindowMarks(app, tile);
++    }
++
+     setFixedIconSize(size) {
+         this._fixedIconSize = true;
+         this.iconSize = size;
+diff --git a/js/ui/layout.js b/js/ui/layout.js
+index a82d0ff..31acf72 100644
+--- a/js/ui/layout.js
++++ b/js/ui/layout.js
+@@ -1219,7 +1219,12 @@ export const LayoutManager = GObject.registerClass({
+ 
+         global.window_group.visible = windowsVisible;
+         global.top_window_group.visible = windowsVisible;
+-        global.compositor.get_layer_overlay_group().visible = windowsVisible;
++        // The native Dock is a layer surface, and stays in the overview, above it.
++        const layers = global.compositor.get_layer_overlay_group();
++        const dockInOverview = Main.overview?.dash?.native && this._inOverview && Main.sessionMode.hasWindows;
++        layers.visible = windowsVisible || !!dockInOverview;
++        if (layers.get_parent() === this.uiGroup)
++            this.uiGroup.set_child_above_sibling(layers, dockInOverview ? this.overviewGroup : global.window_group);
+ 
+         this._trackedActors.forEach(this._updateActorVisibility.bind(this));
+     }
+diff --git a/js/ui/lumaDockFolders.js b/js/ui/lumaDockFolders.js
+index ed195f5..1f612a9 100644
+--- a/js/ui/lumaDockFolders.js
++++ b/js/ui/lumaDockFolders.js
+@@ -998,7 +998,8 @@ class DockFolders extends GObject.Object {
+     }
+ 
+     get separate() {
+-        if (this._settings.get_boolean('dock-folders-separate')) return true;
++        // The native Dock has no folders of its own yet: they stand beside it.
++        if (this._settings.get_boolean('dock-folders-separate') || this._shelf._dash?.native) return true;
+         const shelf = this._shelf;
+         // The legacy preference still defines an untouched default layout.
+         // After a direct move, actual membership owns the presentation: an
+diff --git a/js/ui/lumaNativeDock.js b/js/ui/lumaNativeDock.js
+new file mode 100644
+index 0000000..1539388
+--- /dev/null
++++ b/js/ui/lumaNativeDock.js
+@@ -0,0 +1,734 @@
++// The Dock as a program of its own (/usr/libexec/luma-dock), seen from the shell.
++//
++// The shelf keeps its layout: a see-through island holds the Dock's place in it and passes its
++// rectangle on. The program draws everything on that island and says what the person did; pinned
++// apps, windows, badges, launching and the app menu stay here, where they are known. The two talk
++// over the program's own pipe, one JSON object a line (src/luma-native-shell/README.md).
++
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Meta from 'gi://Meta';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as AppFavorites from './appFavorites.js';
++import {AppMenu} from './appMenu.js';
++import * as BadgeModel from './lumaDockBadgeModel.js';
++import {getBadgeSource} from './lumaDockBadges.js';
++import * as DND from './dnd.js';
++import {appIconPlateScale} from './iconMask.js';
++import * as LumaSyncRestore from './lumaConnectSyncRestore.js';
++import * as LumaWindowMotion from './lumaWindowMotion.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import * as Main from './main.js';
++import * as PopupMenu from './popupMenu.js';
++
++const PROGRAM = GLib.getenv('LUMA_DOCK') ?? '/usr/libexec/luma-dock';
++const PADDING = 10;
++// A Dock that ends is started again at once. One that ends three times in a minute stays away,
++// and dash.js takes its place until the next sign-in.
++const TRIES = 3;
++const TRIES_WITHIN_US = 60 * GLib.USEC_PER_SEC;
++// How long the first frame of the session waits for the Dock's picture, at most.
++// The very first start also makes the icons' pictures.
++const FIRST_FRAME_LIMIT = 600;
++const FIRST_START_LIMIT = 2500;
++// A first sign-in remembers no place. What stands beside the Dock then: status and clock.
++const DEFAULT_BESIDE = 164;
++const DEFAULT_GAP = 16;
++const THICKNESS = 62;
++const PLACE_FILE = GLib.build_filenamev([GLib.get_user_cache_dir(), 'luma', 'dock-place.json']);
++const LAUNCHER = 'luma:all-apps';
++const LAUNCHER_LENGTH = 40 + 9 + 1 + 9;
++
++// The program can't read the shell's resources: its picture goes to the session's own folder.
++function launcherFile() {
++    const path = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'luma-launcher.svg']);
++    if (!GLib.file_test(path, GLib.FileTest.EXISTS)) {
++        const [, svg] = Gio.File.new_for_uri('resource:///org/gnome/shell/ui/lumaPresentation/launcher.svg').load_contents(null);
++        GLib.file_set_contents(path, svg);
++    }
++    return path;
++}
++
++export function wanted() {
++    if (GLib.getenv('LUMA_NATIVE_DOCK') === '1')
++        return true;
++    const settings = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
++    return settings.settings_schema.has_key('native-dock') && settings.get_boolean('native-dock') &&
++        GLib.file_test(PROGRAM, GLib.FileTest.IS_EXECUTABLE);
++}
++
++// As in lumaDockWindows.js, which stays unloaded until a preview is wanted.
++function appWindows(app) {
++    return app.get_windows().filter(window => !window.skip_taskbar && !window.is_attached_dialog() &&
++        window.get_window_type() !== Meta.WindowType.DESKTOP);
++}
++
++let early = null;
++
++export function begin() {
++    early = new Dash();
++    return early._link.running;
++}
++
++export function takeDash() {
++    const dash = early;
++    early = null;
++    dash?.joinOverview();
++    return dash;
++}
++
++// The first frame has the Dock in it, unless the program is far too slow.
++export async function pictureUp() {
++    const dash = early;
++    if (!dash || dash.ready)
++        return;
++    const since = GLib.get_monotonic_time();
++    await new Promise(resolve => {
++        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, dash._remembered ? FIRST_FRAME_LIMIT : FIRST_START_LIMIT, () => {
++            console.warn('Luma: the Dock is late, the desktop starts without it');
++            dash._onReady = null;
++            resolve();
++            return GLib.SOURCE_REMOVE;
++        });
++        dash._onReady = () => {
++            GLib.source_remove(id);
++            resolve();
++        };
++    });
++    if (GLib.getenv('LUMA_PIECE_DEBUG'))
++        printerr(`luma-test waited ${(GLib.get_monotonic_time() - since) / 1000}`);
++}
++
++class DockLink {
++    constructor(onMessage, onLost) {
++        this._onMessage = onMessage;
++        this._onLost = onLost;
++        this._ends = [];
++        this._cancellable = new Gio.Cancellable();
++    }
++
++    get running() {
++        return !!this._to;
++    }
++
++    owns(window) {
++        return !!this._client?.owns_window(window);
++    }
++
++    start() {
++        const launcher = new Gio.SubprocessLauncher({
++            flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
++        });
++        try {
++            this._client = Meta.WaylandClient.new_subprocess(global.context, launcher, [PROGRAM]);
++        } catch (e) {
++            logError(e, 'Luma: the Dock did not start');
++            GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => this._onLost());
++            return;
++        }
++        const process = this._client.get_subprocess();
++        this._to = process.get_stdin_pipe();
++        const from = new Gio.DataInputStream({base_stream: process.get_stdout_pipe()});
++        this._read(from);
++        process.wait_async(this._cancellable, () => this._ended());
++        this._onMessage({t: 'started'});
++    }
++
++    _read(from) {
++        from.read_line_async(GLib.PRIORITY_DEFAULT, this._cancellable, (stream, result) => {
++            let line;
++            try {
++                [line] = stream.read_line_finish_utf8(result);
++            } catch {
++                return;
++            }
++            if (line === null)
++                return;
++            try {
++                this._onMessage(JSON.parse(line));
++            } catch (e) {
++                logError(e, 'Luma: a message from the Dock');
++            }
++            this._read(from);
++        });
++    }
++
++    _ended() {
++        if (this._cancellable.is_cancelled())
++            return;
++        this._to = null;
++        const now = GLib.get_monotonic_time();
++        this._ends = [...this._ends.filter(at => now - at < TRIES_WITHIN_US), now];
++        if (this._ends.length >= TRIES)
++            this._onLost();
++        else
++            this.start();
++    }
++
++    send(message) {
++        try {
++            this._to?.write_all(`${JSON.stringify(message)}\n`, null);
++        } catch (e) {
++            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.BROKEN_PIPE))
++                logError(e, 'Luma: a message to the Dock');
++        }
++    }
++
++    destroy() {
++        this._cancellable.cancel();
++        this._client?.get_subprocess()?.force_exit();
++    }
++}
++
++// Stands where the JavaScript Dash stood: the size the Dock asks for, no picture of its own.
++export const Dash = GObject.registerClass({
++    Signals: {'icon-size-changed': {}},
++}, class NativeDash extends St.Widget {
++    _init() {
++        super._init({name: 'dash', layout_manager: new Clutter.BinLayout()});
++        this.native = true;
++        this.ready = false;
++        this.iconSize = 40;
++        this._shelfEdge = null;
++        this._box = new St.Widget();
++        this.add_child(this._box);
++        this.showAppsButton = new St.Button({toggle_mode: true, visible: false});
++        this._showAppsIcon = new St.Widget({visible: false});
++        this.add_child(this._showAppsIcon);
++        this._showAppsIcon.add_child(this.showAppsButton);
++
++        this._length = 0;
++        this._boxes = {};
++        this._apps = new Map();
++        this._appSystem = Shell.AppSystem.get_default();
++        const items = () => this._queueItems();
++        this._appSystem.connectObject('installed-changed', items, 'app-state-changed', items, this);
++        Shell.WindowTracker.get_default().connectObject('tracked-windows-changed', items, 'notify::focus-app', items, this);
++        global.display.connectObject('notify::focus-window', items, this);
++        global.window_manager.connectObject('minimize', items, 'unminimize', items, this);
++        AppFavorites.getAppFavorites().connectObject('changed', items, this);
++        St.Settings.get().connectObject('notify::enable-animations', () => this._sendLook(),
++            'notify::gtk-icon-theme', items, this);
++        SurfaceMaterials.connectTreatmentChanged(() => this._sendLook());
++        this._remembered = this._recall();
++        global.compositor.get_layer_overlay_group().connectObject('child-added',
++            (_group, actor) => this._watchSurface(actor), this);
++        this._link = new DockLink(message => this._hear(message), () => this._giveUp());
++        this._link.start();
++        this.connect('destroy', () => {
++            if (this._rememberLater)
++                GLib.source_remove(this._rememberLater);
++            this._ghost?.destroy();
++            this._link.destroy();
++        });
++    }
++
++    // The overview and what it needs are there now.
++    joinOverview() {
++        this._badges = getBadgeSource();
++        this._badges.connectObject('changed', () => this._queueItems(), this);
++        Main.overview.connectObject('item-drag-begin', () => this._watchDrag(true),
++            'item-drag-end', () => this._watchDrag(false),
++            'item-drag-cancelled', () => this._watchDrag(false), this);
++        this._queueItems();
++    }
++
++    // When the program ends, its last picture stays until the next one is up.
++    _watchSurface(actor) {
++        const window = actor.meta_window;
++        if (!window || !this._link.owns(window))
++            return;
++        this._surface = actor;
++        window.connectObject('unmanaging', () => {
++            if (this._surface === actor)
++                this._surface = null;
++            if (this._shown === false || !this.ready || this._ghost || this._givenUp)
++                return;
++            try {
++                const content = actor.paint_to_content(null);
++                this._ghost = new Clutter.Actor({content, x: actor.x, y: actor.y,
++                    width: actor.width, height: actor.height});
++                actor.get_parent().insert_child_above(this._ghost, actor);
++            } catch (e) {
++                logError(e, 'Luma: the Dock\'s last picture');
++            }
++        }, this);
++    }
++
++    _dropGhost() {
++        this._ghost?.destroy();
++        this._ghost = null;
++    }
++
++    async _giveUp() {
++        if (this._givenUp)
++            return;
++        this._givenUp = true;
++        this._onReady?.();
++        console.warn('Luma: the Dock ended three times in a minute, dash.js stands in until the next sign-in');
++        try {
++            const {Dash: Today} = await import('./dash.js');
++            const today = new Today();
++            Main.overview._overview._controls.replaceDash(today);
++            Main.shelf?.replaceDash(today);
++            Main.layoutManager._updateVisibility();
++            this.destroy();
++        } catch (e) {
++            logError(e, 'Luma: dash.js could not stand in');
++        }
++    }
++
++    // ---- what the shelf and the overview ask of a Dash
++
++    get measured() {
++        return this._length > 0;
++    }
++
++    setFixedIconSize() {}
++    setShowAppsAtStart() {}
++    setMaxSize() {}
++    // The preview gives way to an app without windows.
++    _syncLabel(stand) {
++        this._link.send({t: 'label', id: stand.app.get_id(), now: true});
++    }
++
++    setShelfEdge(edge) {
++        this._shelfEdge = edge;
++        this._syncSize();
++    }
++
++    getShelfIconGeometry(window) {
++        const app = Shell.WindowTracker.get_default().get_window_app(window);
++        const box = this._boxes[app?.get_id()];
++        const island = this._place;
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        return box && island ? {x: island.stageX + box[0] * scale, y: island.stageY + box[1] * scale,
++            width: box[2] * scale, height: box[3] * scale} : null;
++    }
++
++    vfunc_get_preferred_width() {
++        return Array(2).fill(this._natural(false));
++    }
++
++    vfunc_get_preferred_height() {
++        return Array(2).fill(this._natural(true));
++    }
++
++    _natural(along) {
++        const vertical = this._shelfEdge === 'left' || this._shelfEdge === 'right';
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        return (vertical === along ? Math.max(0, this._length - 2 * PADDING) : 40) * scale;
++    }
++
++    _syncSize() {
++        this.queue_relayout();
++        Main.shelf?._queueDockWidth();
++    }
++
++    // The shelf has placed its groups: `island` is the Dock's, at its final place even while the
++    // group still slides there; `drawn` when the island has its own material (not one long bar).
++    follow(island, group, drawn, radii) {
++        const placed = group?.placement;
++        const monitor = Main.layoutManager.monitors[placed?.monitor];
++        if (!monitor || !island.has_allocation() || !group.has_allocation() || island.width < 1)
++            return false;
++        const [x, y] = island.get_transformed_position();
++        const [stageX, stageY] = [x - group.surface.translation_x, y - group.surface.translation_y];
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const place = {t: 'place', edge: placed.edge, anchor: placed.anchor, output: this._connector(monitor),
++            x: (stageX - monitor.x) / scale, y: (stageY - monitor.y) / scale,
++            screen: [monitor.width / scale, monitor.height / scale],
++            w: island.width / scale, h: island.height / scale, island: drawn, radii};
++        this._place = {...place, stageX, stageY};
++        this._on = [monitor.width / scale, monitor.height / scale];
++        const key = JSON.stringify(place);
++        if (key !== this._placeKey) {
++            this._placeKey = key;
++            this._link.send(place);
++            this._remember();
++        }
++        return true;
++    }
++
++    _connector(monitor) {
++        return global.backend.get_monitor_manager().get_logical_monitors()[monitor.index]
++            ?.get_monitors()[0]?.get_connector() ?? '';
++    }
++
++    show_(shown) {
++        this._wantShown = shown;
++        shown &&= !this._arranging;
++        if (this._shown === shown)
++            return;
++        this._shown = shown;
++        this._link.send({t: 'shown', shown});
++    }
++
++    // The last place, for the next start on the same monitors.
++    _monitorsKey() {
++        return Main.layoutManager.monitors.map(m => [m.x, m.y, m.width, m.height].join()).join(';');
++    }
++
++    // Where it stood last, or where a first sign-in puts it. The program makes it as long as
++    // today's apps need; the shelf corrects it by the pixels it is off.
++    _firstPlace() {
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (Main.sessionMode.currentMode !== 'user' || !monitor)
++            return null;
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const [width, height] = [monitor.width / scale, monitor.height / scale];
++        const kept = this._remembered;
++        if (kept) {
++            if (kept.monitors === this._monitorsKey())
++                return kept.place;
++            // Other monitors than last time: as far from the same edge, on the main one.
++            const {place, on} = kept;
++            const share = {start: 0, end: 1}[place.anchor] ?? 0.5;
++            const vertical = place.edge === 'left' || place.edge === 'right';
++            const along = (vertical ? height - on[1] : width - on[0]) * share;
++            return {...place, output: this._connector(monitor),
++                x: place.x + (vertical ? place.edge === 'right' ? width - on[0] : 0 : along),
++                y: place.y + (vertical ? along : place.edge === 'bottom' ? height - on[1] : 0)};
++        }
++        return {t: 'place', edge: 'bottom', anchor: 'center', output: this._connector(monitor), island: true, radii: [18, 18, 18, 18],
++            x: (width - DEFAULT_BESIDE) / 2, w: 0, y: height - THICKNESS - DEFAULT_GAP, h: THICKNESS};
++    }
++
++    _recall() {
++        if (Main.sessionMode.currentMode !== 'user')
++            return null;
++        try {
++            const [, bytes] = GLib.file_get_contents(PLACE_FILE);
++            const kept = JSON.parse(new TextDecoder().decode(bytes));
++            return kept.on ? kept : null;
++        } catch {
++            return null;
++        }
++    }
++
++    _remember() {
++        if (this._rememberLater || Main.sessionMode.currentMode !== 'user')
++            return;
++        this._rememberLater = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 5, () => {
++            this._rememberLater = 0;
++            const kept = new TextEncoder().encode(JSON.stringify({monitors: this._monitorsKey(),
++                on: this._on, launcher: this._lead > 0, place: this._place}));
++            GLib.mkdir_with_parents(GLib.path_get_dirname(PLACE_FILE), 0o700);
++            Gio.File.new_for_path(PLACE_FILE).replace_contents_bytes_async(new GLib.Bytes(kept), null, false,
++                Gio.FileCreateFlags.REPLACE_DESTINATION, null, (file, result) => {
++                    try {
++                        file.replace_contents_finish(result);
++                    } catch (e) {
++                        logError(e, 'Luma: the Dock\'s place was not kept');
++                    }
++                });
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    // ---- what the Dock says
++
++    _hear(m) {
++        switch (m.t) {
++        case 'started':
++            // Nothing of an earlier run is left: tell this one everything, at once.
++            // While the shell itself is still starting, the Dock stands where it stood
++            // last, so that it is there with the desktop; the shelf corrects it.
++            this._itemsKey = null;
++            this._sendLook();
++            this._sendItems();
++            if (this._place)
++                this._link.send({...this._place, animate: false});
++            else if (this._firstPlace())
++                this._link.send({...this._firstPlace(), animate: false, fit: true});
++            if (this._shown === false)
++                this._link.send({t: 'shown', shown: false});
++            break;
++        case 'size':
++            this._length = m.length - this._lead;
++            this._syncSize();
++            break;
++        case 'boxes':
++            this._boxes = m.boxes;
++            break;
++        case 'ready':
++            this.ready = true;
++            this._dropGhost();
++            this._onReady?.();
++            this._onReady = null;
++            break;
++        case 'open':
++            if (m.id === LAUNCHER) {
++                Main.shelf.dockFolders._desktopUI._drawer.toggle();
++                break;
++            }
++            this._open(this._apps.get(m.id), m);
++            break;
++        case 'pin': {
++            const favorites = AppFavorites.getAppFavorites();
++            if (m.id in favorites.getFavoriteMap())
++                favorites.moveFavoriteToPos(m.id, m.pos);
++            else
++                favorites.addFavoriteAtPos(m.id, m.pos);
++            this._itemsKey = null;
++            this._queueItems();
++            break;
++        }
++        case 'hover':
++            this._hover(m).catch(logError);
++            break;
++        case 'unpin':
++            AppFavorites.getAppFavorites().removeFavorite(m.id);
++            break;
++        case 'menu':
++            this._openMenu(this._apps.get(m.id), m.box);
++            break;
++        }
++    }
++
++    // As AppDisplay.AppIcon.activate(): a new window with Ctrl or the middle button.
++    _open(app, {how, box}) {
++        if (!app || LumaSyncRestore.redirect(app))
++            return;
++        this._dismissPreview(app);
++        const [, , modifiers] = global.get_pointer();
++        const another = app.state === Shell.AppState.RUNNING && app.can_open_new_window() &&
++            (how === 'middle' || (modifiers & Clutter.ModifierType.CONTROL_MASK) !== 0);
++        if (app.state === Shell.AppState.STOPPED || another) {
++            try {
++                LumaWindowMotion.noteLaunch(app, this._stageBox(box));
++            } catch (e) {
++                logError(e, 'Could not note where the launch came from');
++            }
++            this._link.send({t: 'launch', id: app.get_id()});
++        }
++        if (another)
++            app.open_new_window(-1);
++        else
++            app.activate();
++        Main.overview.hide();
++    }
++
++    _stageBox([x, y, width, height]) {
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        return {x: this._place.stageX + x * scale, y: this._place.stageY + y * scale,
++            width: width * scale, height: height * scale};
++    }
++
++    // ---- the previews of an app's windows are the shell's, loaded at the first hover that wants one
++
++    async _hover({id, box, how}) {
++        const app = this._apps.get(id);
++        const windows = app ? appWindows(app).length : 0;
++        const before = this._stand;
++        if (before && before.app !== app) {
++            before.hover = false;
++            this._preview?.syncHover(before, before, false);
++        }
++        this._hovered = id ?? null;
++        if (!app || !windows && !this._preview?.warm) {
++            this._stand = null;
++            return;
++        }
++        this._preview ??= (await import('./lumaDockWindows.js')).getDockPreview();
++        if (this._hovered !== id)
++            return;
++        const stand = this._standFor(app, box);
++        stand.hover = true;
++        this._stand = stand;
++        if (this._preview.syncHover(stand, stand, how === 'warm'))
++            this._link.send({t: 'quiet'});
++        else if (windows)
++            this._link.send({t: 'label', id});
++    }
++
++    // Where the preview takes an icon for: see-through, at the icon's place on the island.
++    _standFor(app, box) {
++        this._stands ??= new Map();
++        for (const [old, stand] of this._stands) {
++            if (!this._apps.has(old.get_id()) && stand !== this._stand) {
++                stand.destroy();
++                this._stands.delete(old);
++            }
++        }
++        let stand = this._stands.get(app);
++        if (!stand) {
++            stand = new St.Widget({can_focus: true});
++            stand.app = app;
++            stand.shouldShowTooltip = () => stand.hover && !this._menu?.isOpen;
++            this._stands.set(app, stand);
++            this._box.add_child(stand);
++        }
++        const at = this._stageBox(box);
++        const [x, y] = this._box.get_transformed_position();
++        stand.set_position(at.x - x, at.y - y);
++        stand.set_size(at.width, at.height);
++        return stand;
++    }
++
++    _dismissPreview(app) {
++        const stand = this._stands?.get(app);
++        if (stand)
++            this._preview?.dismiss(stand);
++    }
++
++    // What the arranging of the islands asks (shelfArrange.js).
++
++    // Is this the Dock's own surface?
++    holds(actor) {
++        for (let a = actor; a; a = a.get_parent()) {
++            if (a === this._surface)
++                return true;
++        }
++        return false;
++    }
++
++    appAt(x, y) {
++        return Object.entries(this._boxes).some(([id, box]) => {
++            const at = this._place ? this._stageBox(box) : null;
++            return id !== LAUNCHER && at && x >= at.x && y >= at.y && x < at.x + at.width && y < at.y + at.height;
++        });
++    }
++
++    // While the islands are arranged the Dock is a still picture on its own island.
++    arranging(on) {
++        this._still?.destroy();
++        this._still = null;
++        const island = Main.shelf._dockIsland;
++        if (on && this._surface && this._place) {
++            const room = this._place.stageX - this._surface.x;
++            const above = this._place.stageY - this._surface.y;
++            this._still = new Clutter.Actor({content: this._surface.paint_to_content(null),
++                width: this._surface.width, height: this._surface.height, x: -room, y: -above});
++            island.add_child(this._still);
++        }
++        island.opacity = this._still ? 255 : 0;
++        for (const part of [island._material ?? Main.shelf._dockMaterial, Main.shelf._dockIndicators])
++            part.opacity = this._still ? 0 : 255;
++        this._arranging = !!this._still;
++        this.show_(this._wantShown ?? true);
++    }
++
++    // The app menu is the shell's own, opened at the icon.
++    _openMenu(app, box) {
++        if (!app || !this._place)
++            return;
++        this._dismissPreview(app);
++        this._menu?.destroy();
++        this._menuAnchor ??= new St.Widget({name: 'lumaDockMenuAnchor', opacity: 0});
++        if (!this._menuAnchor.get_parent())
++            Main.uiGroup.add_child(this._menuAnchor);
++        const at = this._stageBox(box);
++        this._menuAnchor.set_position(at.x, at.y);
++        this._menuAnchor.set_size(at.width, at.height);
++        this._menuManager ??= new PopupMenu.PopupMenuManager(this._menuAnchor);
++        const menu = new AppMenu(this._menuAnchor, St.Side[this._place.edge.toUpperCase()],
++            {favoritesSection: true, showSingleWindows: true});
++        this._menu = menu;
++        menu.setApp(app);
++        Main.uiGroup.add_child(menu.actor);
++        this._menuManager.addMenu(menu);
++        menu.connect('destroy', () => {
++            if (this._menu === menu)
++                this._menu = null;
++        });
++        menu.open();
++    }
++
++    // ---- what the Dock is told
++
++    _sendLook() {
++        const monitor = Main.layoutManager.primaryIndex;
++        this._link?.send({t: 'look', scale: monitor < 0 ? 1 : global.display.get_monitor_scale(monitor),
++            treatment: SurfaceMaterials.effectiveTreatment(),
++            rtl: Clutter.get_default_text_direction() === Clutter.TextDirection.RTL,
++            motion: St.Settings.get().enable_animations, unpin: _('Unpin')});
++    }
++
++    _iconFile(icon) {
++        if (icon instanceof Gio.FileIcon)
++            return icon.get_file().get_path();
++        const find = name => this._theme.lookup_by_gicon(name, 1024, 0)?.get_filename();
++        return (icon ? find(icon) : null) ?? find(new Gio.ThemedIcon({name: 'application-x-executable'})) ?? '';
++    }
++
++    _queueItems() {
++        this._itemsLater ??= GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => {
++            this._itemsLater = null;
++            this._sendItems();
++        });
++    }
++
++    _sendItems() {
++        const pinned = AppFavorites.getAppFavorites().getFavoriteMap();
++        const running = this._appSystem.get_running()
++            .filter(app => !(app.get_id() in pinned) && appWindows(app).length > 0);
++        const focus = global.display.focus_window;
++        this._theme ??= new St.IconTheme();
++        // The button for all apps stays the shelf's; the Dock draws it where it stands.
++        const launcher = Main.shelf?.dockFolders?._desktopUI?._button;
++        const describe = app => {
++            const id = app.get_id();
++            const icon = app.get_icon();
++            const badge = this._badges?.get(id);
++            return {id, name: BadgeModel.badgeAccessibleName(app.get_name(), null), pinned: id in pinned,
++                movable: !app.is_window_backed(),
++                icon: this._iconFile(icon),
++                plate: icon ? appIconPlateScale(icon, true) : null,
++                windows: appWindows(app).map(w => ({focused: !!focus &&
++                    (focus === w || focus.find_root_ancestor?.() === w), minimized: w.minimized})),
++                badge: badge ? badge.kind === 'dot' ? true : BadgeModel.badgeText(badge) : null};
++        };
++        const apps = [...Object.values(pinned), ...running];
++        this._apps = new Map(apps.map(app => [app.get_id(), app]));
++        const message = {t: 'items', apps: apps.map(describe)};
++        this._lead = (launcher ? launcher.visible : this._remembered?.launcher ?? true) ? LAUNCHER_LENGTH : 0;
++        if (this._lead)
++            message.apps.unshift({id: LAUNCHER, name: _('All apps'), icon: launcherFile(), launcher: true, movable: false});
++        const key = JSON.stringify(message);
++        if (key === this._itemsKey)
++            return;
++        this._itemsKey = key;
++        this._link.send(message);
++    }
++
++    // ---- an app dragged from the app grid
++
++    _watchDrag(on) {
++        if (this._dragMonitor)
++            DND.removeDragMonitor(this._dragMonitor);
++        this._dragMonitor = null;
++        this._link.send({t: 'over'});
++        if (!on)
++            return;
++        const at = event => {
++            const p = this._place;
++            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++            const x = (event.x - p?.stageX) / scale, y = (event.y - p?.stageY) / scale;
++            return p && event.source?.app && !event.source.app.is_window_backed() &&
++                x >= 0 && y >= 0 && x < p.w && y < p.h
++                ? p.edge === 'left' || p.edge === 'right' ? y : x : null;
++        };
++        this._dragMonitor = {
++            dragMotion: event => {
++                const place = at(event);
++                this._link.send({t: 'over', id: event.source?.app?.get_id(), at: place});
++                return place === null ? DND.DragMotionResult.CONTINUE : DND.DragMotionResult.MOVE_DROP;
++            },
++            dragDrop: event => {
++                const [x, y] = global.get_pointer();
++                const source = event.dropActor?._delegate ?? event.source;
++                const place = at({x, y, source});
++                if (place === null)
++                    return DND.DragDropResult.CONTINUE;
++                this._link.send({t: 'over', id: source.app.get_id(), at: place, drop: true});
++                return DND.DragDropResult.SUCCESS;
++            },
++        };
++        DND.addDragMonitor(this._dragMonitor);
++    }
++});
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 622c52c..b7f8b4b 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -74,6 +74,8 @@ export let componentManager = null;
+ export let extensionManager = null;
+ export let panel = null;
+ export let shelf = null;
++// The Dock: a program of its own (lumaNativeDock.js) or dash.js. Only the one in use is loaded.
++export let dockModule = null;
+ export let presentation = null;
+ let powerButton = null;
+ let tvGreeter = null;
+@@ -258,6 +260,12 @@ async function _initializeUI() {
+     // working until it's updated.
+     uiGroup = layoutManager.uiGroup;
+ 
++    // The native Dock starts now, so that it is ready before the first frame.
++    dockModule = await import('./lumaNativeDock.js').then(m => m.wanted() && m.begin() ? m : null, e => {
++        logError(e, 'Luma: the native Dock');
++        return null;
++    }) ?? await import('./dash.js');
++
+     padOsdService = new PadOsd.PadOsdService();
+     xdndHandler = new XdndHandler.XdndHandler();
+     ctrlAltTabManager = new CtrlAltTab.CtrlAltTabManager();
+@@ -355,6 +363,7 @@ async function _initializeUI() {
+         loop.run();
+     });
+ 
++    await dockModule.pictureUp?.();
+     layoutManager.init();
+     if (!sessionMode.isGreeter)
+         LumaLayerShell.init();
+diff --git a/js/ui/overviewControls.js b/js/ui/overviewControls.js
+index 0d73665..469265d 100644
+--- a/js/ui/overviewControls.js
++++ b/js/ui/overviewControls.js
+@@ -7,7 +7,6 @@ import Shell from 'gi://Shell';
+ import St from 'gi://St';
+ 
+ import * as AppDisplay from './appDisplay.js';
+-import * as Dash from './dash.js';
+ import * as Main from './main.js';
+ import * as Overview from './overview.js';
+ import * as SearchController from './searchController.js';
+@@ -358,7 +357,7 @@ class ControlsManager extends St.Widget {
+             x_align: Clutter.ActorAlign.CENTER,
+         });
+ 
+-        this.dash = new Dash.Dash();
++        this.dash = Main.dockModule.takeDash?.() ?? new Main.dockModule.Dash();
+ 
+         this._workspaceAdjustment = Main.createWorkspacesAdjustment(this);
+ 
+@@ -416,8 +415,7 @@ class ControlsManager extends St.Widget {
+             this.dash,
+             this._stateAdjustment);
+ 
+-        this.dash.showAppsButton.connectObject('notify::checked',
+-            () => this._onShowAppsButtonToggled(), this);
++        this._watchShowApps();
+ 
+         Main.ctrlAltTabManager.addGroup(
+             this._workspacesDisplay,
+@@ -692,6 +690,20 @@ class ControlsManager extends St.Widget {
+         this._workspacesDisplay?.hide();
+     }
+ 
++    _watchShowApps() {
++        this.dash.showAppsButton.connectObject('notify::checked',
++            () => this._onShowAppsButtonToggled(), this);
++    }
++
++    // The shelf holds the Dash; here it is only known (lumaNativeDock.js, giveUp).
++    replaceDash(dash) {
++        this.dash.showAppsButton.disconnectObject(this);
++        this.dash = dash;
++        this.layout_manager._dash = dash;
++        this._searchController._showAppsButton = dash.showAppsButton;
++        this._watchShowApps();
++    }
++
+     _onDestroy() {
+         delete this._searchEntryBin;
+         delete this._appDisplay;
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 071491f..8c6d7e7 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -18,7 +18,6 @@ import {FocusVisible} from './lumaFocusVisible.js';
+ import {NotificationBeacon, getNotificationTray} from './lumaNotificationBeacon.js';
+ import {LumaIconMask, syncAppIconPlate} from './iconMask.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+-import {WindowMarks} from './lumaDockWindows.js';
+ import {DASH_TILE_SIZE, DIVIDER_WIDTH, SHELF_INSET, SHELF_ISLAND_RADIUS, windowMarkRow} from './shelfMetrics.js';
+ import * as Arrangement from './shelfArrangement.js';
+ import * as LiveActivity from './liveActivity.js';
+@@ -734,16 +733,7 @@ export const Shelf = GObject.registerClass({
+         // The overview Dash already owns favorites, drag/drop, Show Apps, and
+         // keyboard state. Adopt that one actor instead of running a second
+         // competing dock model during Activity View.
+-        this._dash = Main.overview.dash;
+-        this._dash.get_parent()?.remove_child(this._dash);
+-        this._dash._showAppsIcon._lumaShelf = true;
+-        this._dash.setFixedIconSize(DASH_TILE_SIZE);
+-        this._dash.setShowAppsAtStart(true);
+-        // Search opens the app catalog. Keep the Dash sizing reference,
+-        // but leave its Apps tile out of the Shelf and drop the divider.
+-        this._dash.showAppsButton?.hide();
+-        this._normaliseDockIcons();
+-        this._dash._showAppsIcon.hide();
++        this._takeDash(Main.overview.dash);
+         this._dockScroll = new St.ScrollView({
+             style_class: 'luma-shelf-dock-scroll',
+             hscrollbar_policy: St.PolicyType.EXTERNAL,
+@@ -766,7 +756,6 @@ export const Shelf = GObject.registerClass({
+             orientation: Clutter.Orientation.HORIZONTAL,
+             y_align: Clutter.ActorAlign.CENTER,
+         });
+-        this._dockStrip.add_child(this._dash);
+         this._dockPadding = new St.Bin({child: this._dockStrip});
+         this._dockContent.add_child(this._dockPadding);
+         this._dockScroll.set_child(this._dockContent);
+@@ -799,7 +788,8 @@ export const Shelf = GObject.registerClass({
+         this._dockIsland.insert_child_below(this._dockIndicators, this._dockIsland._stroke);
+         for (const adjustment of [this._dockScroll.hadjustment, this._dockScroll.vadjustment])
+             adjustment.connectObject('notify::value', () => this._queueIndicatorLayout(), this);
+-        this._dash._box.connectObject('notify::allocation', () => this._queueIndicatorLayout(), this);
++        this._dockIsland.connectObject('notify::allocation', () => this._placeNativeDock(), this);
++        this._dockStrip.connectObject('notify::allocation', () => this._dash._queueItems?.(), this);
+         Shell.WindowTracker.get_default().connectObject('notify::focus-app', () => this._queueIndicatorLayout(), this);
+ 
+         // Dock folders. One rail, in whichever island the setting puts it:
+@@ -1009,7 +999,7 @@ export const Shelf = GObject.registerClass({
+         Main.ctrlAltTabManager.addGroup(
+             this, _('Dash'), 'shell-focus-dash-symbolic');
+ 
+-        this._dash.connectObject('notify::width', () => this._queueDockWidth(), this);
++        this._placeDash();
+         this._actionsBox.connectObject('notify::width', () => this._queueDockWidth(),
+             'notify::height', () => this._queueDockWidth(), this);
+         // The status viewport fixes its allocation. Clock text can need more
+@@ -1055,7 +1045,7 @@ export const Shelf = GObject.registerClass({
+                 group.row.get_children().some(actor => actor.visible && actor.width > 0));
+             const expected = AppFavorites.getAppFavorites().getFavorites().length;
+             const ready = !Main.layoutManager._startingUp && groups.length > 0 &&
+-                this._dash._box.get_children().length >= expected && !this._widthLaterId &&
++                (this._dash.native ? this._dash.measured : this._dash._box.get_children().length >= expected) && !this._widthLaterId &&
+                 groups.every(group => group.has_allocation() && group.width > 0 && group.height > 0);
+             const key = JSON.stringify(groups.map(group => [group.x, group.y, group.width, group.height,
+                 ...group.row.get_children().filter(a => a.visible).map(a => [a.width, a.height])]));
+@@ -1066,11 +1056,53 @@ export const Shelf = GObject.registerClass({
+                 return GLib.SOURCE_CONTINUE;
+             this._initialPresentationId = 0;
+             this._initialLayoutReady = true;
++            this._placeNativeDock();
+             this.opacity = 255;
+             return GLib.SOURCE_REMOVE;
+         });
+     }
+ 
++    _takeDash(dash) {
++        this._dash = dash;
++        dash.get_parent()?.remove_child(dash);
++        dash._showAppsIcon._lumaShelf = true;
++        dash.setFixedIconSize(DASH_TILE_SIZE);
++        dash.setShowAppsAtStart(true);
++        // Search opens the app catalog. Keep the Dash sizing reference,
++        // but leave its Apps tile out of the Shelf and drop the divider.
++        dash.showAppsButton?.hide();
++        this._normaliseDockIcons();
++        dash._showAppsIcon.hide();
++    }
++
++    _placeDash() {
++        this._dockStrip.insert_child_at_index(this._dash, this._dashIndex ?? this._dockStrip.get_n_children());
++        // A native Dock draws itself, under this island and above the windows.
++        this._dockIsland.opacity = this._dash.native ? 0 : 255;
++        Shell.util_set_hidden_from_pick(this._dockIsland, !!this._dash.native);
++        this._dash.connectObject('notify::width', () => this._queueDockWidth(), this);
++        this._dash._box.connectObject('notify::allocation', () => this._queueIndicatorLayout(), this);
++
++    }
++
++    // The native Dock could not stay up: today's stands in its place.
++    replaceDash(dash) {
++        const old = this._dash;
++        old.disconnectObject(this);
++        old._box.disconnectObject(this);
++        this._dashIndex = this._dockStrip.get_children().indexOf(old);
++        this._dockStrip.remove_child(old);
++        this._takeDash(dash);
++        this._placeDash();
++        dash._box.connectObject('child-added', () => this._queueDockWidth(),
++            'child-removed', () => this._queueDockWidth(), this);
++        dash.show();
++        dash.setShelfEdge(this._edge);
++        this._normaliseDockIcons();
++        this._syncDockFolders();
++        this._sync();
++    }
++
+     _settingsChanged(key) {
+         // Dash settings' Position moves the dock's edge. Once islands are
+         // arranged, it carries every group on the dock's edge to the new one,
+@@ -2789,10 +2821,35 @@ export const Shelf = GObject.registerClass({
+         }
+     }
+ 
++    // Allocations are only right once the layout this follows has run, so the
++    // place is read a moment later, and again until the island has one.
++    _placeNativeDock() {
++        // Until the layout has settled the Dock stands where it stood last.
++        if (!this._dash.native || this._destroyed || this._nativeDockLater || !this._initialLayoutReady)
++            return;
++        this._nativeDockLater = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4, () => {
++            this._nativeDockLater = 0;
++            const group = this._groups.find(g => g.row.contains(this._dockIsland));
++            const shown = this._dockIsland.visible && this._isDesktopSession() && !group?._autoHidden;
++            this._dash.show_(shown);
++            const placed = this._dash.follow(this._dockIsland, group,
++                !group?.placement?.merged, this._dockIsland._radii);
++            if (shown && !placed && !this._nativeDockLater) {
++                this._nativeDockLater = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
++                    this._nativeDockLater = 0;
++                    this._placeNativeDock();
++                    return GLib.SOURCE_REMOVE;
++                });
++            }
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
+     _showGroup(group, shown) {
+         if ((group._autoHidden ?? false) === !shown)
+             return;
+         group._autoHidden = !shown;
++        this._placeNativeDock();
+         group.remove_transition('opacity');
+         if (shown) {
+             group.show();
+@@ -3234,6 +3291,7 @@ export const Shelf = GObject.registerClass({
+             this._trackWorkArea(false);
+         this._syncStruts(occupied, metrics);
+         this._syncAutoHide();
++        this._placeNativeDock();
+         this.emit('layout-changed');
+     }
+ 
+@@ -3326,7 +3384,7 @@ export const Shelf = GObject.registerClass({
+         for (const item of box.get_children()) {
+             const delegate = item.child?._delegate;
+             if (this._dockIndicators && delegate?._dot && !item._shelfIndicator) {
+-                const bar = new WindowMarks(delegate.app, item.child);
++                const bar = this._dash.windowMarks(delegate.app, item.child);
+                 bar._tile = item.child;
+                 item._shelfIndicator = bar;
+                 delegate._dot.opacity = 0;
+diff --git a/js/ui/shelfArrange.js b/js/ui/shelfArrange.js
+index f68cae4..f04c1f8 100644
+--- a/js/ui/shelfArrange.js
++++ b/js/ui/shelfArrange.js
+@@ -281,7 +281,8 @@ export class ShelfArrange {
+         case Clutter.EventType.KEY_PRESS: {
+             const source = event.type() === Clutter.EventType.KEY_PRESS
+                 ? global.stage.get_key_focus() : pickAt(event);
+-            return !!source && this._shelf.contains(source);
++            // A native Dock is a surface of its own under the shelf.
++            return !!source && (this._shelf.contains(source) || !!this._shelf._dash.holds?.(source));
+         }
+         default:
+             return false;
+@@ -311,7 +312,8 @@ export class ShelfArrange {
+                 console.log(`[luma-shelf] press ${button} at ${x},${y} on ${id}`);
+             if (!id)
+                 return Clutter.EVENT_PROPAGATE;
+-            if (button === Clutter.BUTTON_SECONDARY && !this._ownsContextMenu(pickAt(event))) {
++            if (button === Clutter.BUTTON_SECONDARY && !this._ownsContextMenu(pickAt(event)) &&
++                !(id === 'dock' && this._shelf._dash.appAt?.(x, y))) {
+                 this.openMenu(this._shelf.islandActorFor(id), id, x, y);
+                 return Clutter.EVENT_STOP;
+             }
+@@ -584,6 +586,7 @@ export class ShelfArrange {
+         this._menu?.close(BoxPointer.PopupAnimation.NONE);
+         this._closeShelfSurfaces();
+         this._active = true;
++        this._shelf._dash.arranging?.(true);
+         this._undo = [];
+         this._selected = select ?? grab ?? null;
+         // Arranging shows every group as itself and the live slot's ghost.
+@@ -596,6 +599,7 @@ export class ShelfArrange {
+             this._grab = null;
+             this._destroyLayer();
+             this._active = false;
++            this._shelf._dash.arranging?.(false);
+             return false;
+         }
+         this._layer.grab_key_focus();
+@@ -628,6 +632,7 @@ export class ShelfArrange {
+         if (this._drag)
+             this._cancelDrag(false);
+         this._active = false;
++        this._shelf._dash.arranging?.(false);
+         this._pending = null;
+         this._clearSelection();
+         if (this._grab) {
+-- 
+2.51.0

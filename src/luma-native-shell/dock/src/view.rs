@@ -47,6 +47,9 @@ pub struct View {
 /// Room around the island inside its surfaces: shadow, lifted icons, badges.
 pub const ROOM: f32 = 40.;
 
+/// Around an icon in the hand: its badge may stick out.
+pub const CARRY_ROOM: f32 = 12.;
+
 impl View {
     pub fn new() -> View {
         View {
@@ -107,8 +110,8 @@ impl View {
     }
 
     /// Has the usual tiles made if they are not in the cache yet (at scale 1; others follow the monitor).
-    pub fn warm(apps: &[App]) {
-        let wanted: Vec<Wanted> = apps.iter().map(|a| Self::wanted(a, DOCK_TILE as usize)).collect();
+    pub fn warm(apps: &[App], k: f32) {
+        let wanted: Vec<Wanted> = apps.iter().map(|a| Self::wanted(a, (DOCK_TILE * k).round() as usize)).collect();
         tiles(&wanted);
     }
 
@@ -287,10 +290,10 @@ impl View {
     }
 
     /// The app in the hand: a little larger, its badge with it.
-    pub fn carried(&mut self, id: &str) -> Option<(Vec<u32>, usize)> {
+    pub fn carried(&mut self, id: &str, scale: f32) -> Option<(Vec<u32>, usize)> {
         let i = self.items.iter().position(|i| i.app.id == id)?;
-        let side = (DOCK_TILE * DOCK_DRAG_SCALE * self.k).round();
-        let room = (12. * self.k).round();
+        let side = (DOCK_TILE * scale * self.k).round();
+        let room = (CARRY_ROOM * self.k).round();
         let whole = (side + 2. * room) as usize;
         let mut px = vec![0; whole * whole];
         let mut c = Canvas { px: &mut px, w: whole, h: whole };

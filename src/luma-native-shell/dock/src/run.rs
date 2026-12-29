@@ -1,6 +1,6 @@
 //! The Dock at work: its surfaces, the pointer, the finger, the keys, and what it tells the shell.
 use crate::model::*;
-use crate::view::{View, ROOM};
+use crate::view::{View, CARRY_ROOM, ROOM};
 use luma_piece::link::Link;
 use luma_piece::look::*;
 use luma_piece::motion::{now_ms, Tween};
@@ -11,7 +11,7 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::sync::atomic::Ordering;
 use luma_piece::wl::wayland_client::globals::{registry_queue_init, GlobalListContents};
 use luma_piece::wl::wayland_client::protocol::{
-    wl_buffer::{self, WlBuffer}, wl_callback::{self, WlCallback}, wl_compositor::WlCompositor, wl_keyboard::{self, WlKeyboard}, wl_output::{self, WlOutput}, wl_pointer::{self, WlPointer},
+    wl_buffer::{self, WlBuffer}, wl_callback::{self, WlCallback}, wl_compositor::WlCompositor, wl_display::WlDisplay, wl_keyboard::{self, WlKeyboard}, wl_output::{self, WlOutput}, wl_pointer::{self, WlPointer},
     wl_region::WlRegion, wl_registry, wl_seat::{self, WlSeat}, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface, wl_surface::WlSurface, wl_touch::{self, WlTouch},
 };
 use luma_piece::wl::wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
@@ -21,6 +21,10 @@ use luma_piece::wl::wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_
 
 const DRAG_START: f32 = 8.;
 const LONG_PRESS: f64 = 500.;
+const LABEL_SHOW: f32 = 150.;
+const LABEL_HIDE: f32 = 100.;
+const LAUNCH_SCALE: f32 = 3.;
+const LAUNCH_TIME: f32 = 250.;
 
 /// Something is held down on an app.
 struct Press {
@@ -33,6 +37,7 @@ struct Press {
 
 struct Dock {
     qh: QueueHandle<Dock>,
+    display: WlDisplay,
     compositor: WlCompositor,
     shm: WlShm,
     shell: ZwlrLayerShellV1,
@@ -70,6 +75,14 @@ struct Dock {
     press: Option<Press>,
     label_due: Option<f64>,
     label_of: Option<String>,
+    /// The label's picture and how much of it is seen; the shell shows a preview in its stead (`quiet`).
+    label_art: Option<(Vec<u32>, usize, usize)>,
+    label_seen: Tween,
+    label_warm: f64,
+    /// An icon that grows and fades as its app starts.
+    zoom: Option<(Vec<u32>, usize, Rect, Tween)>,
+    screen: (f32, f32),
+    floating: bool,
     told_length: f32,
     debug: bool,
 }
@@ -77,6 +90,9 @@ struct Dock {
 pub fn run() {
     // The shell says everything as it starts the Dock, and is busy itself for a while after: hear it
     // first and have the tiles ready, so that nothing is left to do once the shell can answer.
+    let debug = std::env::var_os("LUMA_PIECE_DEBUG").is_some();
+    let mark = |what: &str| if debug { eprintln!("piece {:.0} {what}", now_ms()) };
+    mark("born");
     let mut link = Link::default();
     let mut early = vec![];
     while !early.iter().any(|m: &Value| m["t"] == "items") && ready(0, 100) {
@@ -85,9 +101,13 @@ pub fn run() {
             None => return,
         }
     }
-    early.iter().filter(|m| m["t"] == "items").for_each(|m| View::warm(&apps_of(m)));
+    // The first picture is right at once on the monitor's own scale, the compositor says it only later.
+    let k = early.iter().find_map(|m| m["scale"].as_f64()).unwrap_or(1.) as f32;
+    early.iter().filter(|m| m["t"] == "items").for_each(|m| View::warm(&apps_of(m), k));
+    mark("tiles");
     let Ok(connection) = Connection::connect_to_env() else { return eprintln!("luma-dock: no compositor") };
     let (globals, mut queue) = registry_queue_init::<Dock>(&connection).expect("a registry");
+    mark("registry");
     let qh = queue.handle();
     let compositor: WlCompositor = globals.bind(&qh, 4..=6, ()).expect("wl_compositor");
     let subcompositor: WlSubcompositor = globals.bind(&qh, 1..=1, ()).expect("wl_subcompositor");
@@ -121,15 +141,16 @@ pub fn run() {
     apps_place.set_position(inner, inner);
 
     let mut dock = Dock {
-        qh, compositor, shm, shell, outputs, root, layer: None, apps, label, label_place, hand, hand_place, pointer: None, touch: None, keyboard: None,
+        qh, display: connection.display(), compositor, shm, shell, outputs, root, layer: None, apps, label, label_place, hand, hand_place, pointer: None, touch: None, keyboard: None,
         model: Model::default(), view: View::new(), unpin: "Unpin".into(), output: String::new(),
         from: Rect::default(), goal: Rect::default(), way: Tween::at(1.), outside: Rect::default(), shown: true, placed: false, configured: false, drawn: false, waiting: false, dirty: false, dirty_island: true,
-        at: None, press: None, label_due: None, label_of: None, told_length: -1., debug: std::env::var_os("LUMA_PIECE_DEBUG").is_some(),
+        at: None, press: None, label_due: None, label_of: None, label_art: None, label_seen: Tween::at(0.), label_warm: 0., zoom: None, screen: (0., 0.), floating: false, told_length: -1., debug,
     };
     // The monitors' names take another round trip: only worth it when there is a choice.
     if dock.outputs.len() > 1 {
         queue.roundtrip(&mut dock).ok();
     }
+    dock.view.k = k;
     early.iter().for_each(|m| dock.hear(m));
     let fd = connection.as_fd().as_raw_fd();
     loop {
@@ -231,6 +252,14 @@ impl Dock {
                     self.follow(now);
                 }
             }
+            Some("label") => {
+                // An app with windows: the shell has no preview to show for it now.
+                if self.view.hover.as_deref() == m["id"].as_str() && self.view.hover.is_some() && self.press.is_none() {
+                    self.label_due = Some(if m["now"] == true || self.warm(now) { now } else { now + LABEL_DELAY as f64 });
+                }
+            }
+            Some("quiet") => self.hide_label(),
+            Some("launch") => self.launch(m["id"].as_str().unwrap_or_default(), now),
             Some("focus") => {
                 let first = self.model.apps.first().map(|a| a.id.clone());
                 self.focus(first);
@@ -253,9 +282,20 @@ impl Dock {
 
     fn place(&mut self, m: &Value, now: f64) {
         let n = |k: &str| m[k].as_f64().unwrap_or(0.) as f32;
-        let goal = Rect::new(n("x"), n("y"), n("w"), n("h"));
+        let mut goal = Rect::new(n("x"), n("y"), n("w"), n("h"));
         let edge = Edge::read(m["edge"].as_str().unwrap_or("bottom"));
+        if m["fit"] == true {
+            // The place of an earlier day: as long as today's apps need, held where it was anchored.
+            let length = self.model.layout().length + 2. * DOCK_PADDING + 2.;
+            let share = match m["anchor"].as_str() { Some("start") => 0., Some("end") => 1., _ => 0.5 };
+            let (at, had) = if edge.vertical() { (&mut goal.y, &mut goal.h) } else { (&mut goal.x, &mut goal.w) };
+            *at = (*at + (*had - length) * share).round();
+            *had = length;
+        }
         let output = m["output"].as_str().unwrap_or_default().to_string();
+        if let Some(s) = m["screen"].as_array().filter(|s| s.len() == 2) {
+            self.screen = (s[0].as_f64().unwrap_or(0.) as f32, s[1].as_f64().unwrap_or(0.) as f32);
+        }
         let turned = edge != self.view.edge || output != self.output;
         self.view.edge = edge;
         self.view.island = m["island"] != false;
@@ -328,6 +368,16 @@ impl Dock {
         self.root.tidy();
         self.label.tidy();
         self.hand.tidy();
+        if self.floating && !self.dirty && !self.waiting && self.configured && self.shown {
+            // Only what floats beside the island changes: the island and its apps stay as they are.
+            let now = now_ms();
+            self.waiting = self.float(now);
+            if self.waiting {
+                self.apps.surface.frame(&self.qh, ());
+                self.apps.surface.commit();
+            }
+            self.root.surface.commit();
+        }
         if !self.dirty || self.waiting || !self.configured || !self.shown {
             return;
         }
@@ -353,11 +403,14 @@ impl Dock {
         let overflow = self.overflow() > 0.;
         let view = &mut self.view;
         self.apps.draw(&self.shm, &self.qh, (whole.0 - margin, whole.1 - margin), k, None, |c| view.draw_apps(c, b, overflow, now));
-        if self.view.moving(now) || !arrived {
-            self.dirty = true;
+        let moving = self.view.moving(now) || !arrived;
+        let floats = self.floating && self.float(now);
+        if moving || floats {
+            self.dirty = moving;
             self.waiting = true;
             self.apps.surface.frame(&self.qh, ());
-        } else if self.from != self.goal {
+        }
+        if !moving && self.from != self.goal {
             self.from = self.goal;
             self.settle();
         }
@@ -365,7 +418,7 @@ impl Dock {
         self.root.surface.commit();
         if !self.drawn {
             self.drawn = true;
-            Link::send(json!({"t": "ready", "ms": now}));
+            self.display.sync(&self.qh, Seen);
         }
     }
 
@@ -385,19 +438,84 @@ impl Dock {
             Edge::Right => (island.x - gap - pill.w, cy - pill.h / 2.),
         };
         self.label_place.set_position((x - pill.x).round() as i32, (y - pill.y).round() as i32);
-        let logical = (size.0.round() as i32, size.1.round() as i32);
-        self.label.draw(&self.shm, &self.qh, logical, k, None, |c| {
-            c.clear();
-            c.picture(Picture { px: &px, w, h }, 0, 0, 1., 0.);
-        });
-        self.label.surface.commit();
-        self.root.surface.commit();
+        let _ = size;
+        let now = now_ms();
+        self.label_art = Some((px, w, h));
+        self.label_seen = Tween::at(if self.view.motion { 0. } else { 1. });
+        self.label_seen.go(1., LABEL_SHOW, now);
+        self.floating = true;
+    }
+
+    fn warm(&self, now: f64) -> bool {
+        self.label_of.is_some() || now < self.label_warm
+    }
+
+    /// Draws the label and the growing icon; true while one of them is on its way.
+    fn float(&mut self, now: f64) -> bool {
+        let k = self.view.k;
+        let mut moving = false;
+        if let Some((px, w, h)) = &self.label_art {
+            let seen = self.label_seen.get(now);
+            if seen <= 0. && self.label_seen.to == 0. {
+                self.label_art = None;
+                self.label.hide();
+            } else {
+                let logical = ((*w as f32 / k).round() as i32, (*h as f32 / k).round() as i32);
+                self.label.draw(&self.shm, &self.qh, logical, k, None, |c| {
+                    c.clear();
+                    c.picture(Picture { px, w: *w, h: *h }, 0, 0, seen, 0.);
+                });
+                self.label.surface.commit();
+                moving |= !self.label_seen.done(now) || self.label_seen.to == 0.;
+            }
+        }
+        if let Some((px, side, at, way)) = &self.zoom {
+            let t = way.get(now);
+            if way.done(now) {
+                self.zoom = None;
+                self.hand.hide();
+            } else {
+                // Three times its size, and never over the monitor's edge.
+                let whole = (at.w * LAUNCH_SCALE).round();
+                let (sx, sy) = (at.x + (at.w - whole) / 2., at.y + (at.h - whole) / 2.);
+                let kept = |v: f32, room: f32| if room > whole { v.clamp(0., room - whole) } else { v };
+                let (x, y) = (sx + (kept(sx, self.screen.0) - sx) * t, sy + (kept(sy, self.screen.1) - sy) * t);
+                self.hand_place.set_position((x - self.outside.x).round() as i32, (y - self.outside.y).round() as i32);
+                let now_side = (at.w + (whole - at.w) * t) * k;
+                let b = Rect::new((whole * k - now_side) / 2., (whole * k - now_side) / 2., now_side, now_side);
+                self.hand.draw(&self.shm, &self.qh, (whole as i32, whole as i32), k, None, |c| {
+                    c.clear();
+                    c.picture_in(Picture { px, w: *side, h: *side }, b, 1. - t);
+                });
+                self.hand.surface.commit();
+                moving = true;
+            }
+        }
+        self.floating = moving;
+        moving
+    }
+
+    fn launch(&mut self, id: &str, now: f64) {
+        if !self.view.motion || self.press.as_ref().is_some_and(|p| p.carrying) {
+            return;
+        }
+        let at = self.app_box(id).shift(self.goal.x, self.goal.y);
+        if let (Some((px, side)), true) = (self.view.carried(id, 1.), at.w > 0.) {
+            let mut way = Tween::at(0.);
+            way.go(1., LAUNCH_TIME, now);
+            let room = CARRY_ROOM;
+            self.zoom = Some((px, side, at.grow(room), way));
+            self.floating = true;
+        }
     }
 
     fn hide_label(&mut self) {
         self.label_due = None;
         if self.label_of.take().is_some() {
-            self.label.hide();
+            let now = now_ms();
+            self.label_warm = now + LABEL_DELAY as f64;
+            self.label_seen.go(0., if self.view.motion { LABEL_HIDE } else { 0. }, now);
+            self.floating = true;
         }
     }
 
@@ -458,14 +576,19 @@ impl Dock {
         if self.view.hover == id {
             return;
         }
-        let warm = self.label_of.is_some();
+        let warm = self.warm(now);
         self.view.hover = id.clone();
         self.view.follow(&self.model, now, !self.drawn);
         self.dirty = true;
         match &id {
             Some(id) => {
-                self.ask("hover", id, "");
-                self.label_due = Some(if warm { now } else { now + LABEL_DELAY as f64 });
+                self.ask("hover", id, if warm { "warm" } else { "" });
+                // An app with windows shows them; the shell says so when it can't.
+                let bare = self.model.apps.iter().any(|a| a.id == *id && a.marks.is_empty());
+                self.label_due = bare.then(|| if warm { now } else { now + LABEL_DELAY as f64 });
+                if !bare {
+                    self.hide_label();
+                }
             }
             None => {
                 Link::send(json!({"t": "hover", "id": null}));
@@ -477,7 +600,7 @@ impl Dock {
     /// The app leaves its place and hangs on the pointer.
     fn take_up(&mut self) {
         let Some(id) = self.press.as_ref().map(|p| p.id.clone()) else { return };
-        if let Some((px, side)) = self.view.carried(&id) {
+        if let Some((px, side)) = self.view.carried(&id, DOCK_DRAG_SCALE) {
             let logical = (side as f32 / self.view.k).round() as i32;
             self.hand.draw(&self.shm, &self.qh, (logical, logical), self.view.k, None, |c| {
                 c.clear();
@@ -667,6 +790,9 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for Dock {
         match e {
             zwlr_layer_surface_v1::Event::Configure { serial, .. } => {
                 layer.ack_configure(serial);
+                if d.debug && !d.drawn {
+                    eprintln!("piece {:.0} configured", now_ms());
+                }
                 d.configured = true;
                 d.dirty = true;
                 d.dirty_island = true;
@@ -702,6 +828,14 @@ impl Dispatch<WlCallback, ()> for Dock {
         if let wl_callback::Event::Done { .. } = e {
             d.waiting = false;
         }
+    }
+}
+
+/// The compositor has taken the first picture: it is in the next frame.
+struct Seen;
+impl Dispatch<WlCallback, Seen> for Dock {
+    fn event(_: &mut Self, _: &WlCallback, _: wl_callback::Event, _: &Seen, _: &Connection, _: &QueueHandle<Self>) {
+        Link::send(json!({"t": "ready", "ms": now_ms()}));
     }
 }
 
@@ -757,8 +891,6 @@ impl Dispatch<WlPointer, ()> for Dock {
                 if let Some(i) = d.under() {
                     let id = d.model.apps[i].id.clone();
                     d.menu(&id);
-                } else {
-                    Link::send(json!({"t": "dock-menu"}));
                 }
             }
             Axis { value, .. } if d.overflow() > 0. => {
