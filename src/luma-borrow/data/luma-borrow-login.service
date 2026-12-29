@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Be ready for windows of the person's other computers
+Documentation=https://github.com/SimplyLuma/luma/tree/main/docs/borrow
+# Only where a window was shown before: luma-borrowd wrote this file. It ends by itself when that was long ago.
+ConditionPathExists=%h/.local/state/luma-borrow/used
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user --no-block start luma-borrowd.service
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+[D-BUS Service]
+Name=org.projectluma.Borrow1
+Exec=/bin/false
+SystemdService=luma-borrowd.service
