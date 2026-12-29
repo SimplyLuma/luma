@@ -12,6 +12,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {allowOverShield} from 'resource:///org/gnome/shell/ui/lumaShield.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
@@ -183,7 +184,7 @@ export class Presentation {
             style: 'background-color: transparent; border: 0; box-shadow: none;'}));
         this._statusRight = new St.BoxLayout({reactive: true, y_align: Clutter.ActorAlign.FILL});
         this._status.add_child(this._statusRight);
-        Main.layoutManager.addChrome(this._status, {affectsStruts: false, trackFullscreen: false});
+        Main.layoutManager.addChrome(allowOverShield(this._status), {affectsStruts: false, trackFullscreen: false});
         this._connect(this._status, 'notify::visible', () => this._syncStatusCompositing());
         // Quick Options belongs to the whole right side of the status bar,
         // including its inset beside a rounded corner or camera, not only the
@@ -208,7 +209,7 @@ export class Presentation {
         this._gestureBar = button(_('Home'), () => this.showHome(), 'luma-converged-home-control');
         this._gestureBar.set_child(new St.Widget({style_class: 'luma-converged-home-pill',
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}));
-        Main.layoutManager.addChrome(this._gestureBar, {affectsStruts: false, trackFullscreen: false});
+        Main.layoutManager.addChrome(allowOverShield(this._gestureBar), {affectsStruts: false, trackFullscreen: false});
         this._gestureBar.hide();
         // While the bars step aside for a fullscreen application, two thin
         // invisible bands at the top and bottom edges take the touches that

@@ -764,6 +764,27 @@ def declared_level(app: str) -> str:
     return "" if declared is None else flatpak_permissions.level(declared)[0]
 
 
+def _well_known(remote: str, installation: str) -> bool:
+    """Whether REMOTE is the source its name says. Anybody's file can name a source for this person
+    alone "flathub"; the device's own are an administrator's."""
+    if installation != "user":
+        return True
+    from .depot_flatpak import REMOTES
+    policy = REMOTES.get({"luma-system": "luma", "depot": "luma", "luma-depot": "luma"}.get(remote, remote))
+    if policy is None:
+        return remote.casefold() not in {"flathub", "luma", "depot", "built in", "fedora", "debian"}
+    import configparser
+    config = configparser.ConfigParser(interpolation=None, strict=False)
+    home = Path(os.environ.get("FLATPAK_USER_DIR") or
+                Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "flatpak")
+    try:
+        config.read(home / "repo/config", encoding="utf-8")
+        section = config[f'remote "{remote}"']
+        return section.get("url", "") in policy.urls and section.get("gpg-verify", "true").strip().lower() == "true"
+    except (OSError, UnicodeError, KeyError, configparser.Error):
+        return False
+
+
 def origin(record: dict[str, object]) -> tuple[str, str]:
     """(format, where from) for Settings' origin line."""
     kind = str(record.get("format") or "")
@@ -775,6 +796,8 @@ def origin(record: dict[str, object]) -> tuple[str, str]:
         if remote in {"luma", "luma-system"} and str(record.get("flatpak_id") or "").startswith("org.projectluma.") \
                 and str(record.get("installation") or "system") == "system":
             return "flatpak", "Built in"
+        if remote and not _well_known(remote, str(record.get("installation") or "")):
+            return "flatpak", "another source"
         return "flatpak", ("Depot" if remote in {"luma", "depot", "luma-depot"} else
                            "Flathub" if remote == "flathub" else remote or "Flatpak")
     if kind == "deb":
@@ -1066,9 +1089,9 @@ def _variant_dict(values: dict[str, object]):
 
 def _with_own(app: str, shown: dict[str, object]) -> None:
     """Settings never shows a folder as off that the Flatpak still reads: its package's own count."""
-    from . import flatpak_permissions
+    from . import flatpak_permissions, library_access
     folders = list(shown.get("folders") or [])  # type: ignore[call-overload]
-    more = [name for name in flatpak_permissions.own_folders(app) if name not in folders]
+    more = [name for name in (*flatpak_permissions.own_folders(app), *library_access.folders(app)) if name not in folders]
     if more and shown.get("level") != "all":
         shown["level"], shown["folders"] = "folders", [*folders, *more]
 
@@ -1093,8 +1116,9 @@ class AppPermissionsService:
                     or record is None and not app.startswith(app_identity.PREFIX))
 
     def _state(self, app: str):
-        from . import flatpak_permissions
-        own = () if app.startswith(app_identity.PREFIX) else tuple(flatpak_permissions.own_folders(app))
+        from . import flatpak_permissions, library_access
+        own = () if app.startswith(app_identity.PREFIX) else \
+            (*flatpak_permissions.own_folders(app), *library_access.folders(app))
         return (self.model.level(app), (*self.model.named_folders(app), *own), self.model.network(app),
                 self.model.background(app), self.model.autostart(app))
 
@@ -1201,10 +1225,15 @@ class AppPermissionsService:
                     name=str(package.get("name") or ""), uses=package.get("uses") or [],
                     desktop_app=str(package.get("format") or "") not in {"", "flatpak", "flatpakref"})),))
             elif method == "SetFileLevel":
+                from . import library_access
                 self._narrowable(app, arguments[1])
                 self.model.set_level(app, arguments[1])
+                if arguments[1] == "chooser":
+                    library_access.close(app)
             elif method == "SetFolder":
-                self.model.set_folder(app, arguments[1], bool(arguments[2]))
+                from . import library_access
+                if not library_access.choose(app, arguments[1], bool(arguments[2])):
+                    self.model.set_folder(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerOffer":
                 self.model.answer_offer(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerBlocked":

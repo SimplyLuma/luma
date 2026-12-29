@@ -733,7 +733,7 @@ def forget(app_id: str, *, installed: bool | None = None, runner=subprocess.run)
             override.unlink(missing_ok=True)
     elif not installed:
         override.unlink(missing_ok=True)
-    for path in (backup_path, _state_path(app_id)):
+    for path in (backup_path, _state_path(app_id), root / "luma/installer/library-access" / f"{app_id}.json"):
         path.unlink(missing_ok=True)
     if not installed:
         # While a copy stays, so do the guard's lines: its record stays with them, so its next run

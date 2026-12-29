@@ -13,7 +13,12 @@ from ..model.rules import fmt_count
 from ..model.world import FORMS, Item, World
 from ..pages.base import label
 
-__all__ = ["facts_card", "runs_on", "website_of"]
+__all__ = ["SEALS", "facts_card", "runs_on", "website_of"]
+
+#: What a listing's seal shows: its glyph, its word, and what it says aloud. Never taken from a name.
+SEALS = {"luma": ("badge-check", "Luma", "Made by Luma"),
+         "verified": ("shield-check", "Verified", "Verified developer"),
+         "community": ("users", "Community", "Community")}
 
 
 def website_of(item: Item) -> str:
@@ -66,7 +71,7 @@ def facts_card(world: World, item: Item, on_site=None) -> Gtk.Widget:
     else:
         card.append(_row("Rating", label("Not rated yet", "dq-fact-count")))
     made = Gtk.Box(halign=Gtk.Align.END)
-    made.append(label(item.by, "dq-fact-value"))
+    made.append(label(item.by, "dq-fact-value", ellipsize=True))
     site = website_of(item)
     if site:
         link = Gtk.Button()
@@ -77,16 +82,16 @@ def facts_card(world: World, item: Item, on_site=None) -> Gtk.Widget:
         if on_site is not None:
             link.connect("clicked", lambda _b: on_site(site))
         made.append(link)
-    # The seal, unless it only repeats the maker's name (Luma's own): Verified, or Community.
-    seal_words = {"luma": ("badge-check", "Luma"), "verified": ("shield-check", "Verified"),
-                  "community": ("users", "Community")}[item.seal]
-    if seal_words[1] != item.by:
-        seal = Gtk.Box()
-        seal.add_css_class("dq-seal")
-        seal.add_css_class(item.seal)
-        seal.append(icons.image(seal_words[0]))
-        seal.append(Gtk.Label(label=seal_words[1]))
-        made.append(seal)
+    # Every maker has one. Luma's own needs only the mark beside "Luma": the word would say it twice.
+    glyph, word, spoken = SEALS[item.seal]
+    seal = Gtk.Box(accessible_role=Gtk.AccessibleRole.IMG)
+    seal.update_property([Gtk.AccessibleProperty.LABEL], [spoken])
+    seal.add_css_class("dq-seal")
+    seal.add_css_class(item.seal)
+    seal.append(icons.image(glyph))
+    if not (item.seal == "luma" and item.by == word):
+        seal.append(Gtk.Label(label=word))
+    made.append(seal)
     card.append(_row("Made by", made))
     card.append(_row("Runs on", runs_on(item)))
     if item.app is not None and item.app.size_label:

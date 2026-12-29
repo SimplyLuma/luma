@@ -1,0 +1,10 @@
+[Unit]
+Description=Notice the first enrolled finger
+ConditionPathExists=!/etc/luma/fingerprint-sign-in
+
+[Path]
+# fprintd keeps each person's fingers in a folder of their own in here.
+PathChanged=/var/lib/fprint
+
+[Install]
+WantedBy=multi-user.target

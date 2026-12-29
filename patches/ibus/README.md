@@ -26,6 +26,11 @@ The image also sets `load-unicode-at-startup=true`
 (`config/desktop/dconf/db/luma.d/00-luma-desktop`) so the names are loaded
 with the session rather than on the first search.
 
+`0002-unicode-lists-without-walking-them.patch` makes that cheap. IBus
+appended each of the 40,000 characters to a singly linked list, which walks
+the list every time: 7.4 s of processor time at every sign-in, now 0.45 s.
+The patch prepends and reverses the list once.
+
 The release ships as a whole set: `ibus` requires `python3-ibus` and
 `ibus-libs` of the same release, and Luma images carry ibus, ibus-libs,
 ibus-gtk3, ibus-gtk4, ibus-setup and python3-ibus next to Fedora's engines.
@@ -48,9 +53,6 @@ the IBus UI, and the panel would add libdbusmenu-gtk3 to every image;
 needs it in RPMDIR: it proves the image set leaves it out and that installing
 sway with Luma's ibus-panel keeps Luma's IBus.
 
-The 4.luma.2 drop kept only the six image packages, so its ibus-panel does not
-exist and a release is never rebuilt. The change that next releases IBus
-(4.luma.3, x86_64 and aarch64) drops seven packages, the six plus
-`ibus-panel`, and adds `ibus-panel-<the ibus pin's version-release>.x86_64`
-to `repository-packages.txt`; the release commit moves it with the six pins.
+The 4.luma.2 drop kept only the six image packages; from 4.luma.3 on (x86_64
+and aarch64) a drop has seven, the six plus `ibus-panel`.
 

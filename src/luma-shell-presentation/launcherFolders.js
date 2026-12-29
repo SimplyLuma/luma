@@ -133,6 +133,13 @@ export class LauncherFolders {
             child: new St.Icon({gicon: new Gio.FileIcon({file: Gio.File.new_for_uri(
                 'resource:///org/gnome/shell/ui/lumaPresentation/launcher.svg')}), icon_size: TILE})});
         this._button.connect('clicked', () => this._drawer.toggle());
+        // On the desktop this button is the dock's Applications folder (xdndHandler.js).
+        this._button._delegate = {takesApplicationFiles: () => true};
+        // Drawn over the mark: the mark is opaque, and the dock clips what is outside the tile.
+        const mark = this._button.child;
+        this._button.child = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        this._button.child.add_child(mark);
+        this._button.child.add_child(new St.Widget({style_class: 'lumaui-launcher-drop', x_expand: true, y_expand: true}));
         this._separator = new St.Widget({style_class: 'lumaui-launcher-divider',
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
         this._shelf._dockStrip.insert_child_at_index(this._button, 0);

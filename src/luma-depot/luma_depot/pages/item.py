@@ -274,9 +274,13 @@ class ItemPage(Page):
         def confirm() -> None:
             self.shell.store.uninstall(item, device_id, self.shell.done)
 
-        self.shell.center.grow(f"unin:{device_id}", lambda: uninstall_panel(item, device.name,
-                                                                            on_cancel=self.shell.center.fold_panel,
-                                                                            on_confirm=confirm),
+        def panel() -> Gtk.Widget:
+            built = uninstall_panel(item, device.name, on_cancel=self.shell.center.fold_panel, on_confirm=confirm)
+            if device_id == world.here:
+                self.shell.store.removal_question(item, lambda line: built.say(line) if line else None)
+            return built
+
+        self.shell.center.grow(f"unin:{device_id}", panel,
                                anchor=self.bar_buttons.get("uninstall") if device_id == world.here else None)
 
     def share(self) -> None:

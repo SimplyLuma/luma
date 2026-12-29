@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sat, 26 Dec 2026 19:10:00 -0600
+Subject: [PATCH] Settings: no Weekday and Date switches where they do nothing
+
+The clock in the dash always has the day and the date (gnome-shell 0037,
+0198: "Sat Dec 26"), whatever clock-show-weekday and clock-show-date say. Both
+switches moved and nothing happened. They are gone from Date & Time on a
+desktop and a TV.
+
+A phone keeps them: the clock in its status bar is GnomeWallClock's, which
+follows both keys. They are off there by default.
+---
+ shell/cc-luma-view-system.c |  8 ++++++--
+ shell/test-luma-view.c      | 10 ++++++++++
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 90a7173..2101f50 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -1157,8 +1157,12 @@ static void datetime (View *v)
+     const char *formats[] = { "false", _("AM/PM"), "true", _("24-hour"), NULL };
+     cf_sg (v, g, "h24", _("Time format"), NULL, formats);
+   }
+-  cf_sw (v, g, "wday", _("Weekday"), NULL, NULL);
+-  cf_sw (v, g, "date", _("Date"), NULL, NULL);
++  /* The dash's clock always has the day and the date; the status bar of a phone follows these two. */
++  if (cc_luma_view_phone_device ())
++    {
++      cf_sw (v, g, "wday", _("Weekday"), NULL, NULL);
++      cf_sw (v, g, "date", _("Date"), NULL, NULL);
++    }
+   cf_sw (v, g, "secs", _("Seconds"), NULL, NULL);
+   g = cf_group (v, _("Calendar"), NULL);
+   cf_sw (v, g, "wnum", _("Week numbers"), NULL, NULL);
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index 5dae813..c821b31 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -2865,7 +2865,17 @@ static void live_region_time (void)
+   g_assert_true (has_text (view, "From your location"));
+   g_assert_true (gtk_widget_get_sensitive (find_name (view, "cf-autoZone")));
+   g_assert_false (gtk_widget_get_sensitive (find_name (view, "cf-zone")));
++  /* The dash's clock always has the day and the date: no switches for them, but on a phone, whose status bar follows them. */
++  g_assert_nonnull (find_name (view, "cf-secs"));
++  g_assert_null (find_name (view, "cf-wday")); g_assert_false (has_text (view, "Weekday"));
+   gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  g_autofree char *factor = g_strdup (g_getenv ("LUMA_FORM_FACTOR"));
++  g_setenv ("LUMA_FORM_FACTOR", "phone", TRUE);
++  window = system_window (model, "datetime", &view);
++  g_assert_nonnull (find_name (view, "cf-wday"));
++  gtk_window_destroy (GTK_WINDOW (window)); drain ();
++  if (factor) g_setenv ("LUMA_FORM_FACTOR", factor, TRUE);
++  else g_unsetenv ("LUMA_FORM_FACTOR");
+   g_unsetenv ("LUMA_SETTINGS_CLOCK");
+   window = system_window (model, "region", &view);
+   g_assert_false (has_text (view, "Your change takes effect the next time you sign in."));
+-- 
+2.52.0

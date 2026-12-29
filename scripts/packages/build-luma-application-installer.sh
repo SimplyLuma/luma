@@ -44,6 +44,8 @@ cp -R "$repo_root/src/luma-depot/luma_depot" "$source_dir/"
 # introducing a circular installed build dependency or shipping it in Valet.
 mkdir -p "$source_dir/tests/dependencies"
 cp -R "$repo_root/src/luma-android/luma_android" "$source_dir/tests/dependencies/"
+# The libraries whose later additions are brought along, written by their own code.
+cp -R "$repo_root/src/luma-leaf/luma_leaf" "$repo_root/src/luma-tide/luma_tide" "$source_dir/tests/dependencies/"
 install -m0644 "$repo_root/LICENSES/GPL-3.0-or-later.txt" "$source_dir/tests/dependencies/COPYING.GPL-3.0"
 
 cp "$repo_root/src/luma-depot/data/depot.css" "$source_dir/data/depot.css"

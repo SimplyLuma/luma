@@ -12,6 +12,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {allowOverShield} from 'resource:///org/gnome/shell/ui/lumaShield.js';
 import * as MessageList from 'resource:///org/gnome/shell/ui/messageList.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
@@ -129,7 +130,7 @@ export class CallTakeover {
         column.add_child(this._detail);
         column.add_child(this._buttons);
         this._actor.add_child(column);
-        Main.layoutManager.modalDialogGroup.add_child(this._actor);
+        Main.layoutManager.modalDialogGroup.add_child(allowOverShield(this._actor));
         this._monitorsChanged = Main.layoutManager.connect('monitors-changed', () => this._fit());
     }
 

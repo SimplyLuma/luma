@@ -12,6 +12,7 @@ from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import signal
@@ -440,6 +441,13 @@ class IntegratedWindow(AppWindow):
 
     def present_selected_frame(self):
         active = self.state.get('activeTabId') if self.state else None
+        if self.pending_page_frame and active and not self.page.frame:
+            texture, metadata = self.pending_page_frame
+            if not metadata.get('tab_id'):
+                # A new window's first frame can be captured before its tab has
+                # an id. A still page sends no second one: without this it
+                # stays blank until something on it moves.
+                self.pending_page_frame = texture, dict(metadata, tab_id=active)
         if self.pending_page_frame and self.pending_page_frame[1].get('tab_id') == active:
             self.page.set_frame(*self.pending_page_frame)
         elif self.page.frame and self.page.frame.get('tab_id') != active:
@@ -572,8 +580,14 @@ def main():
     application.register(None)
     if application.get_is_remote():
         # Let GApplication forward activation/open and unregister cleanly.
+        # A link handed over is not a session: it leaves no folder.
+        shutil.rmtree(run, ignore_errors=True)
         application.run([APP_ID, *args.urls])
         return
+    if args.interactive:
+        # Only the running browser clears up, so never its own folder's owner.
+        from session_records import forget_old_sessions
+        forget_old_sessions(args.work_root, keep=run)
     install_appkit()
     # Keep layout and rasterization unhinted together. GTK's automatic path
     # combines unhinted metrics with hinted outlines on lower-DPI monitors,
@@ -599,17 +613,20 @@ def main():
         errors.append(str(message))
         loop.quit()
         return GLib.SOURCE_REMOVE
-    from command_timeout import CommandTimeoutPolicy
-    def timeout_notice():
+    from command_timeout import CommandTimeoutPolicy, FailureContainment
+    def notice(heading, body):
         parent = windows.active_window()
         if parent:
-            dialog = Adw.AlertDialog(
-                heading='The browser is taking too long',
-                body='An operation has not responded yet. Your windows remain open. Check the result before trying again.')
+            dialog = Adw.AlertDialog(heading=heading, body=body)
             dialog.add_response('close', 'OK')
             dialog.set_default_response('close')
             dialog.set_close_response('close')
             dialog.present(parent)
+    def timeout_notice():
+        notice('The browser is taking too long',
+               'An operation has not responded yet. Your windows remain open. Check the result before trying again.')
+    def failure_notice():
+        notice('That didn’t work', 'Viola could not do what you asked. Your windows remain open. Check the result before trying again.')
     def record_timeout(item):
         print('VIOLA_COMMAND_TIMEOUT ' + json.dumps(item), flush=True)
         path = args.work_root / 'command-timeouts.json'
@@ -622,6 +639,8 @@ def main():
             print('VIOLA_COMMAND_TIMEOUT_REPORT_UNAVAILABLE', flush=True)
     timeout_policy = CommandTimeoutPolicy(
         lambda: engine.process.poll() is None, timeout_notice, record_timeout)
+    failed = FailureContainment(timeout_policy, args.interactive, error, lambda line: print(line, flush=True),
+                                failure_notice)
     def command_failed(exception):
         if timeout_policy.handle(exception):
             return GLib.SOURCE_REMOVE
@@ -631,7 +650,7 @@ def main():
             # unavailable, the browser is not.
             print('VIOLA_CHANNEL_UNAVAILABLE ' + str(exception), flush=True)
             return GLib.SOURCE_REMOVE
-        return error(str(exception))
+        return failed(exception)
     def submit(work, done=None):
         future = pool.submit(work)
         def complete(result):
@@ -642,7 +661,7 @@ def main():
                         try:
                             done(value)
                         except Exception as exception:
-                            error(str(exception))
+                            failed(exception)
                         return GLib.SOURCE_REMOVE
                     GLib.idle_add(deliver)
             except Exception as exception:
@@ -657,7 +676,7 @@ def main():
     def preview_ready(owner):
         if owner.sidebar.footer.has_preview:
             (args.work_root / 'native-media-ready').write_text('ready\n')
-    windows = NativeWindows(application, loop, submit, input_pool.submit, error,
+    windows = NativeWindows(application, loop, submit, input_pool.submit, failed,
         lambda mini=False: IntegratedWindow(application, loop, submit, errors, mini=mini), window,
         present=args.qa_present, manual=args.interactive or args.qualify_manual_identity,
         preview_ready=preview_ready)
@@ -686,9 +705,12 @@ def main():
         if not args.media_fixture.is_file() or args.media_fixture.stat().st_size > 16 * 1024 * 1024:
             raise ValueError('Media fixture must be an existing bounded test asset')
         Fixture.video_path = args.media_fixture
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
-    import threading
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = None
+    if not args.interactive:
+        # Pages for the automated fixtures; a person's browser serves nothing.
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
+        import threading
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     layout_report = {}
     def connect():
         if os.environ.get('VIOLA_QA_INVENTORY') == '1':
@@ -700,7 +722,7 @@ def main():
                                                'background': False, 'windowState': 'normal'}, timeout=60)
         windows.wait_primary()
         windows.connect(windows.primary)
-        origin = 'http://127.0.0.1:' + str(server.server_port)
+        origin = 'http://127.0.0.1:' + str(server.server_port) if server else None
         from startup_navigation import primary_startup_url
         initial_url = primary_startup_url(start_url=args.start_url, had_profile=had_profile,
             urls=args.urls, interactive=args.interactive, origin=origin,
@@ -806,9 +828,10 @@ def main():
     if not args.interactive:
         GLib.timeout_add_seconds(max(1, min(args.seconds, 3600)), lambda: loop.quit() or False)
     def presentation_diagnostics():
+        diagnostics['timer'] = 0
         active_window = windows.active_window()
         if active_window is None:
-            return GLib.SOURCE_CONTINUE
+            return GLib.SOURCE_REMOVE
         now = time.monotonic()
         samples = [sample for sample in active_window.page.presentation_samples if sample[0] >= now - 5]
         distinct = []
@@ -854,8 +877,16 @@ def main():
         temporary = args.work_root / 'presentation-live.tmp'
         temporary.write_text(json.dumps(summary) + '\n')
         temporary.replace(args.work_root / 'presentation-live.json')
-        return GLib.SOURCE_CONTINUE
-    diagnostics_timer = GLib.timeout_add_seconds(2, presentation_diagnostics) if args.interactive else None
+        return GLib.SOURCE_REMOVE
+    # Two seconds after something happened, never while nothing does: a still
+    # page leaves the last report standing.
+    diagnostics = {'timer': 0}
+    def presentation_changed(*_):
+        if not diagnostics['timer']:
+            diagnostics['timer'] = GLib.timeout_add_seconds(2, presentation_diagnostics)
+    if args.interactive:
+        windows.on_activity = presentation_changed
+        application.connect('notify::active-window', presentation_changed)
     stop_source = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: loop.quit() or False)
     try:
         loop.run()
@@ -865,8 +896,10 @@ def main():
                 tab_sync.close()
             except Exception as exception:      # quitting must never fail on sync
                 print('VIOLA_TAB_SYNC close: ' + str(exception), flush=True)
-        if diagnostics_timer:
-            GLib.source_remove(diagnostics_timer)
+        windows.on_activity = None
+        if diagnostics['timer']:
+            GLib.source_remove(diagnostics['timer'])
+            diagnostics['timer'] = 0
         receiver.stop()
         def wide_widgets(widget):
             found = []
@@ -944,8 +977,9 @@ def main():
                 '.get_toplevel(' in line for line in protocol.splitlines())
             layout_report['windows_qualification']['separate_engine_display'] = bool(
                 engine.display and engine.display.display != os.environ.get('WAYLAND_DISPLAY'))
-        server.shutdown()
-        server.server_close()
+        if server:
+            server.shutdown()
+            server.server_close()
     (run / 'integration-report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
     media_checks = layout_report.get('media_qualification', {}).get('checks', [])

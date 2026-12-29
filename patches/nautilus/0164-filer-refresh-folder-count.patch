@@ -1,0 +1,185 @@
+Subject: [PATCH] Filer: refresh the item count after directory changes
+
+The header was watching the active model only for searches. Keep the
+same signal for ordinary folders and batch their updates after loading.
+Disconnect the model and cancel pending work before disposing the UI.
+
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -122,7 +122,8 @@
+     GtkWidget *location_meta;
+     GtkWidget *location_scope;
+     GFile *search_origin;
+-    GObject *search_model;
++    GObject *location_model;
++    guint location_update_id;
+     GtkWidget *information_host;
+     LumaDetailsPane *information_pane;
+
+@@ -415,14 +416,46 @@
+
+ static void update_location_header (NautilusWindow *window);
+
+-static void
+-on_search_results_changed (GListModel     *model,
++static gboolean
++refresh_location_count (gpointer data)
++{
++    NautilusWindow *window = NAUTILUS_WINDOW (data);
++
++    window->location_update_id = 0;
++    if (window->active_slot != NULL)
++    {
++        update_location_header (window);
++    }
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_location_items_changed (GListModel     *model,
+                            guint           position,
+                            guint           removed,
+                            guint           added,
+                            NautilusWindow *window)
+ {
+-    update_location_header (window);
++    NautilusFilesView *view = window->active_slot != NULL
++                             ? nautilus_window_slot_get_current_view (window->active_slot) : NULL;
++
++    if (view == NULL)
++    {
++        return;
++    }
++    if (nautilus_files_view_get_search_query (view) != NULL)
++    {
++        update_location_header (window);
++        return;
++    }
++
++    /* The load completion handler already counts the initial listing.
++     * Coalesce live changes and skip reorders before walking it again. */
++    if (removed != added && !nautilus_window_slot_get_loading (window->active_slot) &&
++        window->location_update_id == 0)
++    {
++        window->location_update_id = g_idle_add (refresh_location_count, window);
++    }
+ }
+
+ static void
+@@ -518,19 +551,19 @@
+     guint count;
+     NautilusQuery *query = view != NULL ? nautilus_files_view_get_search_query (view) : NULL;
+     gboolean searching = query != NULL;
+-    NautilusViewModel *model = searching ? nautilus_files_view_get_private_model (view) : NULL;
+-    if (window->search_model != G_OBJECT (model))
+-    {
+-        if (window->search_model != NULL)
++    NautilusViewModel *model = view != NULL ? nautilus_files_view_get_private_model (view) : NULL;
++    if (window->location_model != G_OBJECT (model))
++    {
++        if (window->location_model != NULL)
+         {
+-            g_signal_handlers_disconnect_by_func (window->search_model,
+-                                                  G_CALLBACK (on_search_results_changed), window);
++            g_signal_handlers_disconnect_by_func (window->location_model,
++                                                  G_CALLBACK (on_location_items_changed), window);
+         }
+-        g_set_object (&window->search_model, G_OBJECT (model));
+-        if (window->search_model != NULL)
++        g_set_object (&window->location_model, G_OBJECT (model));
++        if (window->location_model != NULL)
+         {
+-            g_signal_connect (window->search_model, "items-changed",
+-                              G_CALLBACK (on_search_results_changed), window);
++            g_signal_connect (window->location_model, "items-changed",
++                              G_CALLBACK (on_location_items_changed), window);
+         }
+     }
+     const char *title = window->active_slot != NULL
+@@ -2963,6 +2996,14 @@
+
+     g_clear_weak_pointer (&window->active_slot);
+
++    g_clear_handle_id (&window->location_update_id, g_source_remove);
++    if (window->location_model != NULL)
++    {
++        g_signal_handlers_disconnect_by_func (window->location_model,
++                                              G_CALLBACK (on_location_items_changed), window);
++        g_clear_object (&window->location_model);
++    }
++
+     gtk_widget_dispose_template (GTK_WIDGET (window), NAUTILUS_TYPE_WINDOW);
+
+     G_OBJECT_CLASS (nautilus_window_parent_class)->dispose (object);
+@@ -2991,12 +3032,6 @@
+     g_clear_object (&window->selected_file);
+     g_clear_object (&window->selected_volume);
+     g_clear_object (&window->search_origin);
+-    if (window->search_model != NULL)
+-    {
+-        g_signal_handlers_disconnect_by_func (window->search_model,
+-                                              G_CALLBACK (on_search_results_changed), window);
+-        g_clear_object (&window->search_model);
+-    }
+
+     g_signal_handlers_disconnect_by_func (nautilus_file_undo_manager_get (),
+                                           G_CALLBACK (nautilus_window_on_undo_changed),
+--- a/test/automated/test-properties-about.c
++++ b/test/automated/test-properties-about.c
+@@ -213,6 +213,49 @@
+         if(contains_label(child,text))return TRUE;
+     return FALSE;
+ }
++static void
++wait_for_folder_count (NautilusWindow *window,
++                       const char     *expected)
++{
++    for (guint i = 0; i < 200; i++)
++    {
++        spin (20);
++        GtkWidget *count = find_css (GTK_WIDGET (window), "filer-location-count");
++        if (GTK_IS_LABEL (count) && g_strcmp0 (gtk_label_get_text (GTK_LABEL (count)), expected) == 0)
++        {
++            return;
++        }
++    }
++    g_error ("Folder header did not reach %s", expected);
++}
++
++static void
++live_folder_count (void)
++{
++    g_autofree char *path = g_build_filename (g_get_home_dir (), "Items", NULL);
++    g_autofree char *first = g_build_filename (path, "First", NULL);
++    g_autofree char *second = g_build_filename (path, "Second", NULL);
++    g_autoptr (GFile) folder = g_file_new_for_path (path);
++    NautilusWindow *window = nautilus_window_new ();
++
++    g_assert_cmpint (g_mkdir_with_parents (first, 0700), ==, 0);
++    gtk_window_set_default_size (GTK_WINDOW (window), 432, 480);
++    gtk_window_present (GTK_WINDOW (window));
++    nautilus_window_open_location_full (window, folder, 0, NULL);
++    /* Let the initial load and its asynchronous count request settle. */
++    spin (600);
++    wait_for_folder_count (window, "1 item");
++    g_assert_cmpint (g_mkdir (second, 0700), ==, 0);
++    wait_for_folder_count (window, "2 items");
++    g_assert_cmpint (g_rmdir (second), ==, 0);
++    wait_for_folder_count (window, "1 item");
++
++    gtk_window_destroy (GTK_WINDOW (window));
++    spin (100);
++    g_assert_cmpint (g_rmdir (first), ==, 0);
++    g_assert_cmpint (g_rmdir (path), ==, 0);
++}
++
+ typedef struct {gint64 last;gint64 maximum;guint ticks;} ResponsivenessProbe;
+ static gboolean responsiveness_tick(gpointer data)
+ {
+@@ -593,5 +636,6 @@
+     g_test_add_func("/luma/review/navigation",review_navigation);
+     g_test_add_func("/luma/about/native-mutations",fixture);
+     g_test_add_func("/luma/navigation/system-warning",system_warning);
++    g_test_add_func("/luma/navigation/live-folder-count",live_folder_count);
+     return g_test_run();
+ }
